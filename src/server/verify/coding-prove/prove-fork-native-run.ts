@@ -28,7 +28,7 @@ import { universeStampOf } from './prove-prior-run-grants.ts'
 /** Live counter (delta = hops): prior-run hops on foreign forks a DB bracket was not judged beside. */
 export const DB_FOREIGN_FORK_SET_ASIDE = 'coding_prove.db_bracket.foreign_fork_set_aside'
 
-type Fact = Readonly<HostExchangeFact>
+export type Fact = Readonly<HostExchangeFact>
 
 /**
  * `f` carried a credential neither the persona vault nor the broker's cookie jar supplied. A jar cookie needs no reading
@@ -47,15 +47,17 @@ function carriesScriptCredential(f: Fact, attestedAuthHeaders: readonly string[]
 }
 
 /** What one readable request sent, host-supplied credentials aside. */
-interface Sent {
+export interface Sent {
   /** Every whole slot value. */
   readonly values: ReadonlySet<string>
+  /** Every raw plane as sent. */
+  readonly raw: string
   /** The byte view of every raw plane, object and query keys included. */
   readonly view: string
 }
 
 /** What `f` sent (`null`: a plane the host cannot read). */
-function sentBy(f: Fact): Sent | null {
+export function sentBy(f: Fact): Sent | null {
   const attestedAuthHeaders = attestedAuthHeadersOf(f) ?? []
   if (carriesScriptCredential(f, attestedAuthHeaders)) return null
   const surface = extractRequestAddressSurface({
@@ -66,13 +68,12 @@ function sentBy(f: Fact): Sent | null {
     body: f.rawRequestBody,
   })
   if (surface.kind === 'undecidable') return null
-  return {
-    values: new Set(surface.slots.map(s => s.exact).filter(v => v !== '')),
-    view: canaryByteView(surface.rawPlanes.join('\n')),
-  }
+  const values = new Set(surface.slots.map(s => s.exact).filter(v => v !== ''))
+  const raw = surface.rawPlanes.join('\n')
+  return { values, raw, view: canaryByteView(raw) }
 }
 
-const answered = (f: Fact): string =>
+export const answered = (f: Fact): string =>
   [f.rawResponseBody ?? '', ...Object.values(f.responseHeaders ?? {})].join('\n')
 const handsCredential = (f: Fact): boolean =>
   Object.keys(f.responseHeaders ?? {}).some(h =>
@@ -91,16 +92,21 @@ interface Answer {
   readonly tokenForms: readonly string[]
 }
 
+/** Every byte form of each opaque token of `text` that `known` (a byte view) does not hold in any form. */
+export function newTokenForms(text: string, known: string): readonly string[] {
+  // @syntactic-regex: lexer RFC 4648 §4 letters and digits — token boundaries only (case kept for the base64 forms)
+  const runs = new Set(text.split(/[^A-Za-z0-9]+/))
+  return [...runs]
+    .filter(t => t.length >= MIN_TOKEN_CHARS && isOpaqueDerivedTokenValue(t))
+    .map(canaryByteForms)
+    .filter(forms => !forms.some(form => known.includes(form)))
+    .flat()
+}
+
 function answerOf(f: Fact): Answer {
   const own = sentBy(f)
   const text = answered(f)
-  // @syntactic-regex: lexer RFC 4648 §4 letters and digits — token boundaries only (case kept for the base64 forms)
-  const runs = new Set(text.split(/[^A-Za-z0-9]+/))
-  const tokenForms = [...runs]
-    .filter(t => t.length >= MIN_TOKEN_CHARS && isOpaqueDerivedTokenValue(t))
-    .map(canaryByteForms)
-    .filter(forms => !forms.some(form => own?.view.includes(form)))
-  return { f, own, text, tokenForms: tokenForms.flat() }
+  return { f, own, text, tokenForms: newTokenForms(text, own?.view ?? '') }
 }
 
 /** `sent` repeats a value of the answer: whole or cut out of it, or composed around one of its tokens. */

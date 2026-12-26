@@ -23,6 +23,7 @@
  * Fail closed: a checkout that fails on a target that forked before, is attested forkable, or has a topology the host
  * could not attest (`topologyUnattested`) is `fork_unavailable`, never a live hop, and an explicit `kovo.fork` never falls back to the live target.
  */
+import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -31,6 +32,7 @@ import {
   FORK_COUNTER,
   targetProvenForkable,
   topologyUnattested,
+  unforkableWitnessOf,
 } from './prove-fork-checkout.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { enterForkSentinels } from './prove-fork-sentinel.ts'
@@ -103,9 +105,32 @@ export const autoForkPending = ({ explore, universe }: RoundForkLedger): boolean
   explore.kind === 'fork_on_first_hop' &&
   explore.checkout !== null
 
-/** Pin a round that has not forked to the live target: none of its later hops checks a fork out. */
-export function pinCanonicalRound(ledger: RoundForkLedger): void {
-  if (ledger.explore.kind === 'fork_on_first_hop') ledger.explore = CANONICAL_FORK_PLAN
+/**
+ * Pin a round that has not forked to the live target: none of its later hops checks a fork out. `unforkable`: the
+ * attestation its own checkout was refused with (`null`: another plane pinned it, so the target may well fork).
+ */
+export function pinCanonicalRound(
+  ledger: RoundForkLedger,
+  unforkable: PermanentlyUnforkableWitness | null = null,
+): void {
+  if (ledger.explore.kind === 'fork_on_first_hop')
+    ledger.explore = { ...CANONICAL_FORK_PLAN, unforkable }
+}
+
+/** Read the standing attestation of a target no lab serves before the round's first live hop, once per round. */
+async function attestUnforkable(core: AutoForkCore, state: AutoForkRound): Promise<void> {
+  const { fork: ledger } = state
+  const { explore, universe } = ledger
+  if (explore.kind !== 'shared_recon_readonly' || explore.unforkable !== null) return
+  if (universe.kind !== 'uncommitted' || core.forkUniverse.kind !== 'no_lab') return
+  try {
+    const signal = effectiveRoundSignal(state.signal)
+    const unforkable = await unforkableWitnessOf(core.forkUniverse, signal)
+    if (ledger.explore === explore) ledger.explore = { ...explore, unforkable }
+  } catch {
+    // The round still runs live as planned: it only carries no attestation for the cores to read.
+    core.onCounter?.(`${FORK_COUNTER}.forkability_unread`)
+  }
 }
 
 /** Whether the host (not the script) forked the round, or its auto-fork checkout is on its way. */
@@ -231,6 +256,7 @@ export async function proveAutoForkDialOf(
   if (ledger.universe.kind !== 'uncommitted') return committedDialOf(ledger, onTarget)
   switch (ledger.explore.kind) {
     case 'shared_recon_readonly':
+      await attestUnforkable(core, state)
       return null
     case 'fork_released':
       throw unavailable('user.fetch', FORK_RELEASED, PROVE_FORK_USAGE)
@@ -269,7 +295,7 @@ export async function proveAutoForkDialOf(
     core.onCounter?.(`${FORK_COUNTER}.prove_auto_live_fallback`)
     if (out.kind === 'failed')
       console.warn(`[coding-prove] proof round runs live, no fork was ever proven: ${why}`)
-    pinCanonicalRound(now)
+    pinCanonicalRound(now, out.kind === 'unforkable' ? out.witness : null)
   }
   return null
 }

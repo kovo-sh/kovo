@@ -58,6 +58,7 @@ import { signRoundDbFact, type RoundDbReadSlot } from './prove-db-bracket-seal.t
 import { boundSnapshotPort } from './prove-db-universe-port.ts'
 import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { withoutOwnEarlierRounds } from './prove-own-earlier-round.ts'
 import { heldForDbSnapshot } from './prove-db-snapshot-hold.ts'
 import { roundDbUniverseOf } from './prove-fork-round-ledger.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
@@ -621,7 +622,8 @@ export type SealedRoundLedger =
 /**
  * The round's hops on its host ticks (the one counter the bracket's snapshot spans share), stamped with their round
  * persona custody (tenant / role), and every prior-run hop unstamped on that axis (never ordered after the probe or a
- * snapshot; `proveCausalRunLedger` stamps its attested tenant / role), with the broker's quiescence over the bracket's
+ * snapshot; `proveCausalRunLedger` stamps its attested tenant / role; the proof's own earlier rounds it re-ran are set
+ * aside), with the broker's quiescence over the bracket's
  * cursor span ({@link originQuiesceOf}). Sealed last: every judged exchange (`peerOwn` included) has landed.
  */
 export function sealedRoundLedgerOf(
@@ -651,7 +653,8 @@ export function sealedRoundLedgerOf(
   const factLog = evidenceFactLog(core.evidence)
   const prior = run.kind === 'run_window' ? run.priorRunExchanges : []
   const roundIds = state.exchanges.map(e => e.exchangeId)
-  const beside = factLog ? forkNativePriorRun(factLog, roundIds, prior, core.onCounter) : prior
+  const others = factLog ? withoutOwnEarlierRounds(factLog, state, prior, core.onCounter) : prior
+  const beside = factLog ? forkNativePriorRun(factLog, roundIds, others, core.onCounter) : others
   const priorRunExchanges = beside.map(raw => ({
     ...raw,
     sentOrder: null,

@@ -43,6 +43,7 @@ import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'
 import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import type { ProveCallRecord, UniversalSettlement } from './prove-sealed-round-facts.ts'
+import type { EarlierRound } from './prove-own-earlier-round.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveOobMint } from './prove-host-ports.ts'
 import { machineCode } from './settlement-result.ts'
@@ -332,6 +333,8 @@ export interface RoundState {
   preProbeObserve: PreProbeObserve
   /** The tenancy re-arms the round already sent, shared by every settlement pass and universal candidate. */
   readonly tenancyRearms: TenancyRearmLedger
+  /** The finished attempts of the same proof, oldest first (the round runner fills it; an explore round has none). */
+  earlierRounds: readonly EarlierRound[]
   /** What the running universal settlement pass falls back to at the phase deadline (`null`: no pass is running). */
   standingSettlement: StandingSettlement | null
 }
@@ -387,6 +390,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'preProbeObserve'
   | 'tenancyRearms'
   | 'standingSettlement'
+  | 'earlierRounds'
 > => ({
   choreography: newRoundChoreographyState(),
   hostClock: newRoundOrderClock(),
@@ -406,6 +410,7 @@ export const newRoundExecLedgers = (): Pick<
   preProbeObserve: 'unsent',
   tenancyRearms: { sent: new Set(), jarReplays: new Map() },
   standingSettlement: null,
+  earlierRounds: [],
 })
 
 /** The ledgers a sub-round never shares silently: each caller names its own copy (or its parent's). */

@@ -74,6 +74,7 @@ import {
 } from './prove-round2-timeout-retry.ts'
 import type { RoundProbeAdjudication } from './prove-round-probe.ts'
 import { replaysWithoutObserve } from './prove-read-observe.ts'
+import { earlierRoundOf, type EarlierRound } from './prove-own-earlier-round.ts'
 
 /** The run-scoped host state a proof round reads (owned by `CodingProveHost`). */
 export interface ProveRoundRunner {
@@ -137,6 +138,8 @@ export interface ProveRoundOut {
   cleanupWarnings: readonly ProofCleanupWarning[]
   /** A plane only the live target serves was refused because the host auto-forked the round (`prove-auto-fork.ts`). */
   canonicalDemanded: boolean
+  /** Every finished attempt of the proof through this one, oldest first (what its next round may have re-run). */
+  attempts: readonly EarlierRound[]
   /** The tag-free probe the round's settlement adjudicated (`null`: none). */
   probeAdjudication: RoundProbeAdjudication | null
   /** What the host did with the round's own pre-probe `observe` (`prove-read-observe.ts`). */
@@ -166,6 +169,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   quietWindowRace: 'none',
   cleanupWarnings: [],
   canonicalDemanded: false,
+  attempts: [],
   probeAdjudication: null,
   preProbeObserve: 'unsent',
   firstSight: null,
@@ -209,6 +213,7 @@ async function runIsolatedRound(
   cancel: AbortSignal | null,
   universe: RoundUniversePlan,
   observe: RoundObservePlan,
+  earlier: readonly EarlierRound[],
 ): Promise<ClosedRound> {
   const { core } = runner
   const sandbox = openRoundSandbox(
@@ -225,6 +230,7 @@ async function runIsolatedRound(
   const { state, roundAbort, vmContext, scope } = sandbox
   if (universe === 'canonical') pinCanonicalRound(state.fork)
   state.preProbeObserve = observe
+  state.earlierRounds = earlier
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
   pinRestoreVerificationSlot(state)
   roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
@@ -304,6 +310,7 @@ async function runIsolatedRound(
       core.onCounter?.('coding_prove.db_row_read.quiesce_race_settled')
     core.wire.endSession(state.session)
     roundOut.transcript = state.choreography.transcript.recorded(state)
+    roundOut.attempts = [...earlier, earlierRoundOf(state)]
     roundOut.probeAdjudication = state.probeAdjudication
     roundOut.preProbeObserve = state.preProbeObserve
     roundOut.lines = state.console.snapshot()
@@ -329,12 +336,23 @@ export async function runRoundInQuietWindow(
   timeoutMs: number,
   cancel: AbortSignal | null,
 ): Promise<ProveRoundAttempt> {
-  const run = (observe: RoundObservePlan) =>
-    quietWindowAttempt(runner, turn.round, input, usedPlaintexts, timeoutMs, cancel, observe)
-  const first = await run(turn.round === 1 ? 'unsent' : observePlanAfter(turn.priorRound1))
+  const run = (observe: RoundObservePlan, earlier: readonly EarlierRound[]) =>
+    quietWindowAttempt(
+      runner,
+      turn.round,
+      input,
+      usedPlaintexts,
+      timeoutMs,
+      cancel,
+      observe,
+      earlier,
+    )
+  const first = await (turn.round === 1
+    ? run('unsent', [])
+    : run(observePlanAfter(turn.priorRound1), turn.priorRound1.out.attempts))
   const settled =
     !cancel?.aborted && replaysWithoutObserve(runner.core, first)
-      ? supersedeAttempt(first, await run('ablated'))
+      ? supersedeAttempt(first, await run('ablated', first.out.attempts))
       : first
   if (turn.round === 1) return settled
   const { priorRound1 } = turn
@@ -361,10 +379,11 @@ async function quietWindowAttempt(
   timeoutMs: number,
   cancel: AbortSignal | null,
   observe: RoundObservePlan,
+  earlier: readonly EarlierRound[],
 ): Promise<ProveRoundAttempt> {
   const { core } = runner
   let universe: RoundUniversePlan = 'auto_fork'
-  const attempt = async (): Promise<ProveRoundAttempt> => {
+  const attempt = async (before: readonly EarlierRound[]): Promise<ProveRoundAttempt> => {
     const notes = new Map<string, ProveScriptNote>()
     const out = pendingRoundOut()
     const closed = await runIsolatedRound(
@@ -378,14 +397,15 @@ async function quietWindowAttempt(
       cancel,
       universe,
       observe,
+      before,
     )
     return { ...closed, notes, exchanges: out.transcript, out }
   }
-  let first = await attempt()
+  let first = await attempt(earlier)
   if (!first.result.confirmed && first.out.canonicalDemanded && !cancel?.aborted) {
     core.onCounter?.('coding_prove.fork.prove_auto_canonical_replay')
     universe = 'canonical'
-    first = supersedeAttempt(first, await attempt())
+    first = supersedeAttempt(first, await attempt(first.out.attempts))
   }
   const race = first.out.quietWindowRace
   if (first.result.confirmed || race === 'none' || cancel?.aborted) return first
@@ -395,7 +415,7 @@ async function quietWindowAttempt(
     return first
   }
   core.onCounter?.('coding_prove.quiesce.quiet_window_replay')
-  const replay = await attempt()
+  const replay = await attempt(first.out.attempts)
   const verdict = replay.result.confirmed ? 'confirmed' : 'rejected'
   core.onCounter?.(`coding_prove.quiesce.quiet_window_replay.${verdict}`)
   return supersedeAttempt(first, replay)
@@ -449,6 +469,7 @@ async function retryRound2OnTimeout(
       budget.timeoutMs,
       cancel,
       observePlanAfter(settled),
+      settled.out.attempts,
     ),
   )
   if (retry.result.confirmed) {

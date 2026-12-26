@@ -16,6 +16,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ForkHopSession, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { newForkSentinelLedger, type ForkSentinelLedger } from './prove-fork-sentinel.ts'
 import type {
@@ -64,6 +65,13 @@ export const forkHopDialOf = (
   },
 })
 
+/** The plan of a round that rides the live target. */
+export interface CanonicalForkPlan {
+  readonly kind: 'shared_recon_readonly'
+  /** The attestation that the target can never fork, once a proof round read it (`null`: unread, or no such fact). */
+  readonly unforkable: PermanentlyUnforkableWitness | null
+}
+
 /**
  * The round's auto-fork lifecycle (`RoundForkLedger.explore`), of explore and proof rounds alike. `shared_recon_readonly`:
  * the round rides the live target (no fork universe, or pinned there by a plane no fork serves).
@@ -73,7 +81,7 @@ export const forkHopDialOf = (
  * straggling hop fails closed instead of reaching the shared target as a reserved persona.
  */
 export type ExploreForkState =
-  | { readonly kind: 'shared_recon_readonly' }
+  | CanonicalForkPlan
   | {
       readonly kind: 'fork_on_first_hop'
       readonly checkout: Promise<ForkCheckout<ProveForkUniverse>> | null
@@ -81,8 +89,9 @@ export type ExploreForkState =
   | { readonly kind: 'fork_released' }
 
 /** The plan of a round that rides the live target: no hop of it ever checks a fork out. */
-export const CANONICAL_FORK_PLAN: ExploreForkState = Object.freeze({
+export const CANONICAL_FORK_PLAN: CanonicalForkPlan = Object.freeze({
   kind: 'shared_recon_readonly',
+  unforkable: null,
 })
 
 /**

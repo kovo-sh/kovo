@@ -6,6 +6,7 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import type { PersonaTenancy } from '../../kernel/causal/neg-control.ts'
 import type {
   DbPlantChoice,
   DbRowTarget,
@@ -14,6 +15,7 @@ import type {
 import type { BracketAddress } from './prove-db-bracket-peer.ts'
 import type { DbBracketQuiesceCursor, DbPeerReplay, ReadPlane } from './prove-db-bracket-scope.ts'
 import type { DbCreateBracket } from './prove-db-create-bracket.ts'
+import type { DbRowDiffBracketArgs } from './prove-db-row-bracket.ts'
 import type { ReadBracketState, ReplayLocated } from './prove-db-read-bracket.ts'
 import type { PageProbeRead } from './prove-page-create-span.ts'
 
@@ -52,6 +54,12 @@ export interface DbBracketScope extends BracketAddress {
   readonly generation: number
 }
 
+/** An armed write bracket's members and its owner's tenancy against the probe's actor. */
+export interface ArmedDbWrite {
+  readonly bracket: DbRowDiffBracketArgs
+  readonly victimTenancy: PersonaTenancy
+}
+
 /** DB-BINDING S2: the round's owner-create DB spans, one per `victimCanary` whose create opened one. */
 export interface CreateSpanLedger {
   /** Each span's stage, by its canary's mint handle (a handle with no entry opened none). */
@@ -74,6 +82,8 @@ export interface DbBracketLedger {
     readonly fact: HostDbRowSnapshotFact
     readonly plane: ReadPlane
   }[]
+  /** What the write bracket was armed with, for the AuthZ cores' reading of the same round (`null`: not armed). */
+  armed: ArmedDbWrite | null
   /** The write bracket's third-tenant peer replay and the dispatch it rode (`null`: none armed). */
   peerReplay: DbPeerReplay | null
   /** The round's read bracket (`null`: none opened). */
@@ -89,6 +99,7 @@ export const newDbBracketLedger = (): DbBracketLedger => ({
   signingKey: randomBytes(32).toString('hex'),
   scope: null,
   snapshots: [],
+  armed: null,
   peerReplay: null,
   read: null,
   replayLocated: null,
