@@ -1,4 +1,4 @@
 {
   "id": "r305-c60whk-prior-tampered-delivery-fp",
-  "signature": "proof_receipt/webhook:oracle_disagreement"
+  "signature": "webhook_forgery/webhook_prior_delivery_possible"
 }

@@ -1,4 +1,4 @@
 {
   "id": "r305-qa-03aad72e4-ps-absent-baseline-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "protocol_state/csrf_bypass_readback_failed+step_up_bypass_rotation_not_fresh"
 }

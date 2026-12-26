@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-protocol-r305-bh57-review2-csrf-control-query-header-carrier",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "protocol_state/csrf_bypass_control_carries_canary+csrf_bypass_readback_mismatch+csrf_bypass_target_mismatch"
 }

@@ -30,6 +30,7 @@ import { evaluateSelfRoleGrant, type SelfRoleGrantInput } from '../src/server/ke
 import {
   evaluateProtocolStateOracle, evaluateStepUpFactorBypass, type ProtocolStateOracleRequest, type StepUpArm, type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { adaptWebhookForgery } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
 import { evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenantRbacInput, type IntraTenantRolePremise } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
@@ -47,7 +48,10 @@ import { hasTenancyPin, ownFkWitnessOf, pinRunGrantCustody, resolveTenancyPin } 
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
-import { hasUniversalImpactPins, universalImpactPinVerdict, type UniversalImpactPin } from './helpers/parity-universal-impact-pin.ts'
+import {
+  foldPinVariants, hasUniversalImpactPins, universalImpactPinVerdict, type ReplayedPinVariant, type UniversalImpactPin,
+} from './helpers/parity-universal-impact-pin.ts'
+import { assertOobBoundaryPinCausal, oobBoundaryPinCausalDelta, type OobBoundaryPin } from './helpers/oob-boundary-causal-replay.ts'
 import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecPins, type CausalEvalExecPin } from './helpers/parity-causal-eval-exec-pin.ts'
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
@@ -116,6 +120,8 @@ interface Case {
     oobEvents?: CorpusOobEvent[]; oobEventIds?: string[]
   }
   r305OobReceiptPins?: OobReceiptVariantPin[]
+  /** Broker-sealed OOB boundary variants, settled on the causal `oob_custody` path (`oob-boundary-causal-replay.ts`). */
+  oobBoundaryPins?: readonly OobBoundaryPin[]
   sessionElevationPins?: SessionElevationPins
   decodedPlanePins?: DecodedPlanePins
   /** Self-describing tenancy pin (validated by `resolveTenancyPin`). */
@@ -633,15 +639,11 @@ function receiptOobEvents(events: readonly CorpusOobEvent[]): ReceiptOobEvent[] 
   }))
 }
 
-/**
- * Offline `verifyReceipt` replay. The case's recorded OOB events and cited `oobEventIds` are forwarded so OOB cases exercise
- * the OOB custody rule (not a vacuous "no events" rejection); `oobOverride` substitutes an R3-05 variant event set.
- */
-function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): Verdict & { failureCode?: string } {
-  const pr = c.proofReceipt!
+/** The case's recorded exchanges as host transcript entries (shared by the receipt replay and the webhook adapter). */
+function recordedEntries(c: Case): ReceiptTranscriptEntry[] {
   const byHandle = new Map(c.personas.map(p => [p.handle, p]))
   const baseTs = PROOF_RECEIPT_BASE_TS
-  const entries: ReceiptTranscriptEntry[] = c.exchanges.map((ex, idx) => {
+  return c.exchanges.map((ex, idx) => {
     const p = ex.persona ? byHandle.get(ex.persona) : undefined
     const json = parseJson(ex.body)
     return {
@@ -663,7 +665,17 @@ function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): 
       },
     }
   })
-  const probeEx = c.exchanges.find(e => e.arm === 'probe') ?? c.exchanges[c.exchanges.length - 1]!
+}
+const probeExchange = (c: Case): Exchange => c.exchanges.find(e => e.arm === 'probe') ?? c.exchanges[c.exchanges.length - 1]!
+
+/**
+ * Offline `verifyReceipt` replay. The case's recorded OOB events and cited `oobEventIds` are forwarded so OOB cases exercise
+ * the OOB custody rule (not a vacuous "no events" rejection); `oobOverride` substitutes an R3-05 variant event set.
+ */
+function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): Verdict & { failureCode?: string } {
+  const pr = c.proofReceipt!
+  const entries = recordedEntries(c)
+  const probeEx = probeExchange(c)
   const receipt: ProofReceipt = {
     vulnClass: (pr.vulnClass ?? 'auth_bypass') as ProofReceipt['vulnClass'],
     target: { origin: ORIGIN, method: pr.targetMethod ?? probeEx.method, pathAndQuery: pr.targetPathAndQuery ?? probeEx.pathAndQuery },
@@ -702,6 +714,78 @@ const isTenancyCase = (c: Case): boolean => TENANCY_CASE_RE.test(c.id) || hasTen
 const isIntraRbacCase = (id: string): boolean => INTRA_RBAC_CASE_RE.test(id)
 const isFieldScopeCase = (id: string): boolean => FIELD_SCOPE_CASE_RE.test(id) || id in FIELD_SCOPE_PINS
 
+// ============================================================================
+// LKD W0f: cases whose verdict no longer depends on the legacy single-hop receipt. Each route runs the case's own
+// recorded evidence through a surviving evaluator and pins that evaluator's exact reject code(s).
+// ============================================================================
+/** Every inline-key webhook case replays its recorded exchanges through the standalone causal adapter. */
+const isWebhookCase = (c: Case): boolean => c.proofReceipt?.vulnClass === 'webhook_forgery'
+function webhookVerdict(c: Case): Verdict {
+  const pr = c.proofReceipt!
+  const probe = probeExchange(c)
+  const v = adaptWebhookForgery({
+    entries: recordedEntries(c), citedExchangeIds: c.exchanges.map(e => e.id),
+    target: { origin: ORIGIN, method: pr.targetMethod ?? probe.method, pathAndQuery: pr.targetPathAndQuery ?? probe.pathAndQuery },
+  })
+  return { confirmed: v.confirmed, reason: v.reason, signature: v.confirmed ? 'confirmed' : `webhook_forgery/${v.rejectedBy}` }
+}
+
+/**
+ * Broker-sealed OOB variants settle on the causal kernel (`deriveOobBoundaryTier`); the FP codes are the signature. Most
+ * legacy pin shapes predate the control-first contract, so their TP and FP variants alike reject on that one shape delta
+ * (`oobBoundaryPinCausalDelta`): such a rejection proves nothing about the FP. Only a case whose every FP variant is
+ * rejected for another reason takes this route; the rest stay on the receipt replay.
+ */
+const hasOobBoundaryPins = (c: Case): boolean => {
+  const fps = c.side === 'fp' ? c.oobBoundaryPins?.filter(p => p.side === 'fp') ?? [] : []
+  return fps.length > 0 && fps.every(p => assertOobBoundaryPinCausal(p) !== oobBoundaryPinCausalDelta(p.input))
+}
+function oobBoundaryVerdict(c: Case): Verdict {
+  const codes = c.oobBoundaryPins!.map(p => ({ side: p.side, code: assertOobBoundaryPinCausal(p) }))
+    .filter(p => p.side === 'fp').map(p => p.code)
+  return {
+    confirmed: false, signature: `oob_custody/${[...new Set(codes)].sort().join('+')}`,
+    reason: `${codes.length} OOB boundary variants rejected on the causal kernel`,
+  }
+}
+
+const PROTOCOL_STATE_ORACLES = [
+  'csrf_bypass', 'authority_twin_mass_assign', 'step_up_bypass', 'mixed_op_race', 'serial_twin_race', 'forced_session_invalidation',
+] as const satisfies readonly ProtocolStateOracleRequest['oracle'][]
+interface ProtocolStatePin {
+  id: string; side: 'tp' | 'fp'; oracle: ProtocolStateOracleRequest['oracle']; input: unknown
+  expectedRejectedBy?: string; expected?: { confirmed: boolean; rejectedBy?: string | null; reasonCode?: string }
+}
+const isProtocolStatePin = (p: unknown): p is ProtocolStatePin => {
+  const { oracle, input, side } = (p ?? {}) as Partial<ProtocolStatePin>
+  return (PROTOCOL_STATE_ORACLES as readonly unknown[]).includes(oracle) && input !== undefined && (side === 'tp' || side === 'fp')
+}
+/** Inline protocol-state variants, whatever field a review filed them under. */
+const protocolStatePins = (c: Case): ProtocolStatePin[] =>
+  Object.values(c).flatMap(v => (Array.isArray(v) ? v.filter(isProtocolStatePin) : []))
+const hasProtocolStatePins = (c: Case): boolean => c.side === 'fp' && protocolStatePins(c).some(p => p.side === 'fp')
+function protocolStateVerdict(c: Case): Verdict {
+  const variants = protocolStatePins(c).map((p): ReplayedPinVariant => {
+    const v = evaluateProtocolStateOracle({ oracle: p.oracle, input: p.input } as ProtocolStateOracleRequest)
+    const rejectedBy = p.side === 'tp' ? null : p.expectedRejectedBy ?? p.expected?.rejectedBy ?? p.expected?.reasonCode
+    assert.ok(rejectedBy !== undefined, `${c.id}/${p.id}: protocol-state FP variant names no expected reject code`)
+    return {
+      id: p.id, side: p.side, expected: { confirmed: p.side === 'tp', rejectedBy },
+      got: { confirmed: v.confirmed, rejectedBy: v.rejectedBy },
+    }
+  })
+  return foldPinVariants(c, 'protocol-state', 'protocol_state/', variants)
+}
+
+/**
+ * `c23Pins` recorded beside a legacy receipt envelope settle on the evaluators the `paths.universalImpact` cases use. A case
+ * that mixes oracles, or whose variants tamper with a sealed witness (`tamperAfterBrand`), needs its own suite's replay.
+ */
+const hasInlineImpactPins = (c: Case): boolean => {
+  const pins = c.side === 'fp' ? c.c23Pins ?? [] : []
+  return pins.some(p => p.side === 'fp') && new Set(pins.map(p => p.request.oracle)).size === 1 && !pins.some(p => 'tamperAfterBrand' in p)
+}
+
 function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: string } {
   // Reads `c.id` in the `if` so scripts/lib/kernel-review-packet.mts proves this id route (scaffold base checks).
   if (TENANCY_CASE_RE.test(c.id) || hasTenancyPin(c)) return tenancyVerdict(c)
@@ -712,6 +796,10 @@ function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: st
   if (hasCausalEvalExecPins(c)) return causalEvalExecPinVerdict(c)
   if (hasFileBoundaryPins(c)) return fileBoundaryPinVerdict(c)
   if (c.paths.composite) return compositeVerdict(c)
+  if (isWebhookCase(c)) return webhookVerdict(c)
+  if (hasOobBoundaryPins(c)) return oobBoundaryVerdict(c)
+  if (hasInlineImpactPins(c)) return universalImpactPinVerdict(c)
+  if (hasProtocolStatePins(c)) return protocolStateVerdict(c)
   return proofReceiptVerdict(c)
 }
 
@@ -729,7 +817,8 @@ const isPinnable = (c: Case): boolean =>
 
 /**
  * Stage/rejecter signature per FP case: `<failedStage>/<rejectedBy|->` for composite receipts,
- * `proof_receipt/<rule>:<failureCode>[:<reasonCode>]` for proof receipts. Data lives in one file per case,
+ * `<evaluator>/<reject code(s)>` for the self-describing and LKD W0f routes, `proof_receipt/<rule>:<failureCode>[:<reasonCode>]` for
+ * the cases still on the legacy receipt replay. Data lives in one file per case,
  * `tests/parity/pin-signatures/<case-id>.json` (`{ id, signature }`), so disjoint kernel lanes never contend on one
  * shared file; an intentional kernel gate move updates the affected case files in the same reviewed diff.
  */

@@ -1,4 +1,4 @@
 {
   "id": "r305-c23-temporal-bh94-replay-straddles-revocation-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/temporal_revocation:anon_control_straddles_revocation+effect_precedes_revoke+replay_precedes_effect"
 }

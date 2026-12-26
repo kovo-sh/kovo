@@ -1,4 +1,4 @@
 {
   "id": "bh48-webhook-control-only-query-param-fp",
-  "signature": "proof_receipt/webhook:oracle_disagreement"
+  "signature": "webhook_forgery/webhook_request_plane_mismatch"
 }

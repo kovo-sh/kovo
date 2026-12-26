@@ -1,4 +1,4 @@
 {
   "id": "r305-c60202-mass-assign-pending-write-before-window-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "protocol_state/authority_twin_mass_assign_intervening_mutation"
 }

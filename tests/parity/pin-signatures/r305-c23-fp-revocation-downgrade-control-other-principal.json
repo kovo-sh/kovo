@@ -1,4 +1,4 @@
 {
   "id": "r305-c23-fp-revocation-downgrade-control-other-principal",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/temporal_revocation:revocation_effect_unwitnessed+unknown_revocation_kind"
 }

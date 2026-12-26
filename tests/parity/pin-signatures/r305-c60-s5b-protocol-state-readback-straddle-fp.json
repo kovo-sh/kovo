@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-s5b-protocol-state-readback-straddle-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "protocol_state/authority_twin_mass_assign_readback_failed"
 }

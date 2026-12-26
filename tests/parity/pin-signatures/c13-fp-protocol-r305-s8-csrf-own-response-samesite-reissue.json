@@ -1,4 +1,4 @@
 {
   "id": "c13-fp-protocol-r305-s8-csrf-own-response-samesite-reissue",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "protocol_state/csrf_bypass_csrf_cookie_samesite_blocks_cross_site+csrf_bypass_csrf_probe_requires_cors_preflight"
 }
