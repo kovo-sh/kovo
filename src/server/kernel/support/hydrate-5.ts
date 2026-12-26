@@ -7,6 +7,7 @@ import { repeatsJsonKey } from './json-leaves.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { observedFiniteNonNeg } from './typed-baseline.ts'
 import { isReadMethod, stepReadsState } from '../../oracle-invariants.ts'
+import { foldStatus } from '../../protocol/wire-outcome.ts'
 import {
   buildTerminalClassContractMap,
   resolveTerminalContractKind,
@@ -585,6 +586,22 @@ function hydrateEconomicOperands(
       return
     const qb = evaluateJsonPathNumber(parseRecJson(cb), sel),
       qf = evaluateJsonPathNumber(parseRecJson(cf), sel)
+    // c60-208b7a823d: a refused serial write bounds the quantity only as a state limit: a `409` (a `403`, `412` or `429`
+    // refuses the caller, its precondition or its pace) that followed every accepted write, so it was hit at `qf`. It
+    // bounds only a probe starting between `qb` and `qf`, where exceeding the control delta passes the refused quantity.
+    const refused = inWinMut.filter(e => !is2xx(e.step.status))
+    if (refused.length > 0) {
+      const qp = evaluateJsonPathNumber(baseJson, sel)
+      const hitAtFinal = (r: HEntry): boolean => {
+        const o = foldStatus(r.step.status)
+        const notBefore = (e: HEntry): boolean =>
+          is2xx(e.step.status) &&
+          !strictlyBeforeByHostOrder(clockArmOf(e), clockArmOf(r), clockStrictlyBefore)
+        return o.kind === 'refused' && o.refusal === 'conflict' && !inWinMut.some(notBefore)
+      }
+      if (qb === undefined || qf === undefined || qp === undefined) return
+      if (qp < Math.min(qb, qf) || qp > Math.max(qb, qf) || !refused.every(hitAtFinal)) return
+    }
     if (qb !== undefined && qf !== undefined && serialOk > 0 && qf !== qb) {
       out.controlDelta = qf - qb
       out.controlSuccessCount = serialOk
