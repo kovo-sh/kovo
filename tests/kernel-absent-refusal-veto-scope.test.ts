@@ -11,10 +11,14 @@ import type {
   AbsentAnonRefusalPair,
   RawFactExchangeInput,
 } from '../src/server/kernel/fact-graph/types.ts'
+import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import {
   classifyKernelRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
+import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { captureCorpusTenancySnapshot } from './helpers/pre-w1-tenancy-capsule.ts'
 
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
 const RECORD = {
@@ -224,4 +228,23 @@ test('every undecidable reason is registered as missing evidence, never a refuta
     assert.equal(isKernelRefutation(code), false, code)
     assert.match(classifyKernelRejectCode(code), /^(?:inconclusive|flash_suppliable)$/, code)
   }
+})
+
+test('a replay capsule keeps the controls, and one with malformed controls is refused whole', () => {
+  const c = loadInlineTenancyCorpus().find(
+    x => x.id === 'r305-rec53d-anon-soft-error-login-link-tp',
+  )!
+  const input = corpusTenancyInput(c)
+  const capsule = captureCorpusTenancySnapshot(input, evaluateTenancyCanary(input), {})
+  const withControls = (absentAnonControls: unknown): string =>
+    JSON.stringify({
+      ...capsule,
+      facts: capsule.facts.map(f => (f.absentAnonControls ? { ...f, absentAnonControls } : f)),
+    })
+  const recorded = capsule.facts.find(f => f.absentAnonControls)?.absentAnonControls
+  assert.equal(recorded?.targetId, 'item_a1')
+  const read = parseKernelInputSnapshot(withControls(recorded))
+  assert.deepEqual(read?.facts.find(f => f.absentAnonControls)?.absentAnonControls, recorded)
+  for (const bad of [null, [], {}, { ...recorded, absentId2: 7 }])
+    assert.equal(parseKernelInputSnapshot(withControls(bad)), null, JSON.stringify(bad))
 })

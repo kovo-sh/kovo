@@ -31,6 +31,11 @@ export type ExchangeClaimsRead =
 const isStrOrNull = (v: unknown): boolean => v === null || isStr(v)
 const isOptional = (v: unknown, is: (v: unknown) => boolean): boolean => v === undefined || is(v)
 
+/** The host's two absent-object controls of one anonymous fact (`AbsentAnonControls`): every member a string. */
+const isAbsentControls = (v: unknown): boolean =>
+  isRec(v) &&
+  [v.targetId, v.control1ExchangeId, v.absentId1, v.control2ExchangeId, v.absentId2].every(isStr)
+
 /** `status: null` is a recorded reading (an upgrade or exchange whose status the host never saw), judged by the kernel. */
 const isFact = (f: unknown): boolean =>
   isRec(f) &&
@@ -44,7 +49,8 @@ const isFact = (f: unknown): boolean =>
   isStrOrNull(f.actorTenant) &&
   isOptional(f.requestHeaders, isRec) &&
   isOptional(f.responseHeaders, isRec) &&
-  isOptional(f.responseBody, isStr)
+  isOptional(f.responseBody, isStr) &&
+  isOptional(f.absentAnonControls, isAbsentControls)
 
 /** Whether a persisted capsule's `facts` and claim id lists have the shape every reader indexes them by. */
 export const factsAndClaimListsDecode = (
