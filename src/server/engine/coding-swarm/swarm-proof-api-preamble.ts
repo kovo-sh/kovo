@@ -42,10 +42,9 @@ export const KOVO_SDK_RECIPE_LINES: readonly string[] = [
 
 export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts, host sandbox):
 - A script is the BODY of an async function with kovo as a global: NEVER top-level import / export or require().
-  Live HTTP goes through user.fetch. A user by persona id: const alice = kovo.user('<id>') (ids come from
-  kovo.personas, i.e. kovo.users.all); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
-  await alice.fetch(url, { method, json }) returns a Response.
-- Print observations with standard console.log(...): console.log(res.status, await res.text()).
+  Live HTTP goes through user.fetch. By id: const alice = kovo.user('<id>') (ids come from
+  kovo.personas = kovo.users.all); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
+  await alice.fetch(url, { method, json }) returns a Response; standard console.log(...) prints.
 - Explore user.fetch sends as any persona on a lab fork; without a fork, [prove-only] personas send only inside
   kovo.prove(...).
 - const page = await alice.newPage() is a Playwright page on alice's session (goto, getByRole, fill, click,
@@ -56,13 +55,13 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
   Send kovo.mint values verbatim in the target slot (never wrap or invent them);
   keep other bytes identical across arms.
-- Step-up OTP: kovo.mint('stepUpFactor', { persona: alice.id }) is alice's valid code; add decoy: true for a wrong one.
+- Step-up OTP: kovo.mint('stepUpFactor', { persona: alice.id }) is alice's valid code; decoy: true for a wrong one.
 - Recipes: multi-hop: kovo.chain(), kovo.hop(res), kovo.bindFromHop(res, '/pointer').
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
-Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
+Proofs: mark the ONE probe once with ONE call, no oracle or slot names:
   await kovo.prove({ setup?, probe, observe?, control?, witness?, twins? })
-  setup: a thunk the host runs first: it creates the record under test and returns what every later thunk receives.
+  setup: a thunk the host runs first: creates the record under test and returns what every later thunk receives.
   probe: the ONE request under test. observe: the owner's read, run right before and after the probe.
   control: the permitted or benign counterpart the probe is compared with, sent before it.
   The host sends the anonymous, third-tenant and owner-read controls itself. Shape:

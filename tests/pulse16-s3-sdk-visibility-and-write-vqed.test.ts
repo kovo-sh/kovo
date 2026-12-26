@@ -38,7 +38,7 @@ describe('SDK recipes: preamble and kovo-run --help', () => {
   it('the session preamble teaches standard console.log and never a kovo.log alias', () => {
     assert.match(
       CODING_SWARM_PROOF_API_PREAMBLE,
-      /^- Print observations with standard console\.log\(/m,
+      /returns a Response; standard console\.log\(\.\.\.\) prints\.$/m,
     )
     assert.doesNotMatch(CODING_SWARM_PROOF_API_PREAMBLE, /kovo\.log\b/)
   })
