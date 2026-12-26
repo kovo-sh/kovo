@@ -336,6 +336,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
         unresolved: 'no_witness_for_probe_persona',
         witnesses: [],
         ownerCredKey: 'owner',
+        observedIdsOf: () => new Set(),
         attempts,
         port: memberAlive,
         onCounter: () => {},

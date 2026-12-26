@@ -73,6 +73,7 @@ export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, in
         : null
     },
     seal: sub => sealHostBrowserExecRound(core, sub, input),
+    judge: sealed => buffer.hold(port => judgeBrowserExec(port, sealed)).value,
     mintNonce: sub => mintBrowserExecNonce(sub, core.runId, Date.now()),
     dispatch: (sub, persona, req) => dispatchExchange(core, sub, persona, req),
     onCounter: name => core.onCounter?.(name),

@@ -285,6 +285,8 @@ export async function drainOobRound<W extends OobRoundCapture, S>(args: {
 
 /** Host code: the registered drain window closed before the control watch the kernel needs (`inconclusive`). */
 const OOB_DRAIN_WINDOW_SHORTFALL = 'oob_drain_window_shortfall'
+/** The kernel's reason for a callback whose boundary only an external listener witnessed (escalatable). */
+const OOB_EXTERNAL_BLIND_WEBHOOK_ONLY = 'oob_external_blind_webhook_only'
 /** The kernel's control-watch coverage reason. */
 const OOB_CONTROL_WINDOW_TOO_SHORT = 'oob_control_window_too_short'
 
@@ -531,7 +533,7 @@ export async function attestRoundOobCustody(args: {
           : reasonCode === OOB_CALLBACK_UNATTRIBUTED
             ? 'The broker saw a callback, so outbound reachability is real: send the request that carried the ' +
               'live canary as the kovo.diff probe arm (or kovo.bind({ probe: res })) and re-run.'
-            : kernelCode === 'oob_external_blind_webhook_only'
+            : kernelCode === OOB_EXTERNAL_BLIND_WEBHOOK_ONLY
               ? internalSentinelFact(port.internalSentinel())
               : kernelCode === 'oob_internal_address_class_unattested'
                 ? addressClassFact(settled.input.boundary?.addressClass)
@@ -844,7 +846,8 @@ async function escalateBlindWebhook(
  * Stored-sink `retrigger_as` (`choreography/stored-sink.ts`): a committed stored flow whose trigger rode the
  * creating actor (`trigger_is_actor`) or whose control ran no trigger (`oob_control_trigger_missing`) is re-sequenced
  * control-first (`inert -> live`), each create sent as its recorded actor (`principal_a`) and every trigger hop as
- * `principal_b`, then re-attested inside the round's ONE drain window. Any other rejection is relayed verbatim.
+ * `principal_b`, then re-attested inside the round's ONE drain window. A re-attested rejection moves on to the next
+ * planned principal; the last one stands when none confirms. Any other rejection is relayed verbatim.
  */
 async function retriggerAsPrincipalB(
   port: OobHostArmPort,
@@ -864,6 +867,7 @@ async function retriggerAsPrincipalB(
     port.onCounter(`${STORED_SINK_COUNTER}.declined.${plan.reason}`)
     return rejected
   }
+  let standing = rejected
   for (const step of plan.steps) {
     // Browser render / replant steps never plan on an OOB surface.
     if (step.kind !== 'retrigger_as') continue
@@ -880,10 +884,13 @@ async function retriggerAsPrincipalB(
     port.onCounter(
       `${STORED_SINK_COUNTER}.${next.kind === 'rejected' ? `rejected.${next.reasonCode}` : 'confirmed'}`,
     )
+    if (next.kind !== 'rejected') return next
     // The causal kernel's verdict over the re-sequenced round (a clean twin's `oob_no_connection_hit` included).
-    return next
+    standing = next
+    // This principal's trigger did call back, only externally: the escalation ladder replays exactly this flow.
+    if (next.reasonCode === OOB_EXTERNAL_BLIND_WEBHOOK_ONLY) break
   }
-  return rejected
+  return standing
 }
 
 /** The host-arm I/O of one escalating round (the probe carriage, single-hop or stored flow, is resolved by the caller). */
@@ -958,7 +965,7 @@ export async function attestOobRoundWithHostArms(
     if (control.kind === 'brokered') out = await port.attest({ kind: 'minted', mint: control.mint })
   }
   if (out.kind === 'rejected') out = await retriggerAsPrincipalB(port, out)
-  if (out.kind === 'rejected' && out.reasonCode === 'oob_external_blind_webhook_only')
+  if (out.kind === 'rejected' && out.reasonCode === OOB_EXTERNAL_BLIND_WEBHOOK_ONLY)
     return escalateBlindWebhook(port, out)
   return out
 }

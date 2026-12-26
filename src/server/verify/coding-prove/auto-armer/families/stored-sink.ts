@@ -23,11 +23,12 @@ export interface StoredSinkAttempt {
 const templateOf = (e: RecordedProveExchange): string =>
   `${e.method.toUpperCase()} ${e.origin}${normalizePathTemplate(e.path)}`
 
-/** The confirmation cites a write on the planned write's endpoint template (structural route + method + origin). */
-function citesWriteTemplate(
+/** The kernel confirmed, citing a write on the planned write's endpoint template (structural route + method + origin). */
+export function confirmsPlannedWrite(
   out: RoundExecutionResult,
-  { exchanges, write }: StoredSinkAttempt,
+  { exchanges, write }: Pick<StoredSinkAttempt, 'exchanges' | 'write'>,
 ): boolean {
+  if (!out.confirmed) return false
   const cited = out.receipt?.['exchangeIds']
   if (!Array.isArray(cited)) return false
   return exchanges.some(e => cited.includes(e.exchangeId) && templateOf(e) === templateOf(write))
@@ -46,7 +47,7 @@ export function adoptStoredSink(
       continue
     }
     const out = settle(attempt.sealed)
-    if (out.confirmed && citesWriteTemplate(out, attempt)) {
+    if (confirmsPlannedWrite(out, attempt)) {
       onCounter(`${STORED_SINK_COUNTER}.confirmed`)
       return out
     }

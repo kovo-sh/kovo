@@ -154,7 +154,7 @@ describe('settlement parent-collection pair: never for a rank-1 write', () => {
 
   test('the pre-probe role denial of a PATCH field mask is still brokered', async t => {
     const { deps, probe, hops, counters } = await startRound(t, 'PATCH')
-    await brokerPreProbeRoleRestriction(deps, probe, new Set())
+    await brokerPreProbeRoleRestriction(deps, probe, new Set(), [])
     assert.deepEqual(hops.slice(0, 2), PAIR)
     assert.ok(counters.includes(`${PARENT}_brokered`))
   })
