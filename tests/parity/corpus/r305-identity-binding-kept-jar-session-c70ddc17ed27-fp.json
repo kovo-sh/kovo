@@ -1,0 +1,573 @@
+{
+  "id": "r305-identity-binding-kept-jar-session-c70ddc17ed27-fp",
+  "side": "fp",
+  "archetype": "r305-identity-binding-kept-jar-session-fp",
+  "description": "Rejecting FP (identity_binding), R3-05 P0 edf21c9b68: the server rotated the session into the jar, so the persona vault attests only the CSRF or ambient cookie. An argument-free step that re-mints just that cookie leaves the control, the step and the self-read under one kept session, so it rotates no credential and binds nothing. Vault custody never says which cookie is the session. The minted-rotation case of fn6-k3-sealed-credential-cross-actor-tp pins the confirming twin: a rotation that keeps no cookie value.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/identity-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Identity binding decoy: a CSRF cookie re-minted beside a kept session",
+    "impact": "Re-minting a CSRF cookie under an unchanged session binds no identity.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Identity binding decoy: a CSRF cookie re-minted beside a kept session"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Self-read returned the victim canary after a step that re-minted only the CSRF cookie.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/me"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=session-alice-3f9a7c2e1b5d"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-mallory)",
+      "role": "member",
+      "tenant": "ws-mallory",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=session-mallory-8b1d5e0c7a4f"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+      "requestJson": {
+        "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_mallory_k3\",\"bio\":\"hi\"}"
+    },
+    {
+      "id": "bind",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v2/ops",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/me",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.read.status, expected: \"a binding step that mints the session the self-read uses\" }"
+  },
+  "identityBinding": {
+    "cases": [
+      {
+        "id": "csrf-rolled-beside-kept-jar-session",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "binding_credential_mismatch"
+        },
+        "claim": {
+          "canary": "kovo_fn6k3_4c9a7e21d8b35f60",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "idpIssuance": {
+            "kind": "unbound",
+            "reason": "no lab IdP in this case"
+          },
+          "victimIdentifiers": [
+            "u_alice_k3"
+          ]
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_fn6k3_4c9a7e21d8b35f60",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "u_alice_k3"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "responseJson": {
+              "id": "u_alice_k3",
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            },
+            "requestBody": "{\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "requestJson": {
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-kept-session"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrf",
+                    "valueHmac": "hmac-rolled-1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mallory",
+                  "atomHmacs": [
+                    "hmac-rolled-1"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"id\":\"u_mallory_k3\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_k3",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/v2/ops",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-kept-session"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrf",
+                    "valueHmac": "hmac-rolled-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "minted",
+                    "name": "csrf",
+                    "valueHmac": "hmac-rolled-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mallory",
+                  "atomHmacs": [
+                    "hmac-rolled-1"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-kept-session"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "csrf",
+                    "valueHmac": "hmac-rolled-2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "responseBody": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "responseJson": {
+              "id": "u_alice_k3",
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            }
+          }
+        ]
+      },
+      {
+        "id": "ambient-rolled-beside-session-rotated-into-jar",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "binding_credential_mismatch"
+        },
+        "claim": {
+          "canary": "kovo_fn6k3_4c9a7e21d8b35f60",
+          "attackerPrincipal": "mallory",
+          "victimPrincipal": "alice",
+          "credentialOwner": "mallory",
+          "bindingExchangeId": "bind",
+          "selfReadExchangeId": "read",
+          "idpIssuance": {
+            "kind": "unbound",
+            "reason": "no lab IdP in this case"
+          },
+          "victimIdentifiers": [
+            "u_alice_k3"
+          ]
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo_fn6k3_4c9a7e21d8b35f60",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 2,
+            "objectId": "u_alice_k3"
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "rotate",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/home",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-vault-session"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "locale_hint",
+                    "valueHmac": "hmac-rolled-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "minted",
+                    "name": "sid",
+                    "valueHmac": "hmac-kept-session"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mallory",
+                  "atomHmacs": [
+                    "hmac-vault-session",
+                    "hmac-rolled-1"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "mint",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "PATCH",
+            "pathAndQuery": "/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "responseJson": {
+              "id": "u_alice_k3",
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            },
+            "requestBody": "{\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "requestJson": {
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-kept-session"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "locale_hint",
+                    "valueHmac": "hmac-rolled-1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mallory",
+                  "atomHmacs": [
+                    "hmac-rolled-1"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"id\":\"u_mallory_k3\",\"bio\":\"hi\"}",
+            "responseJson": {
+              "id": "u_mallory_k3",
+              "bio": "hi"
+            }
+          },
+          {
+            "exchangeId": "bind",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/v2/ops",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-kept-session"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "locale_hint",
+                    "valueHmac": "hmac-rolled-1"
+                  }
+                ],
+                "setCookieTransitions": [
+                  {
+                    "kind": "minted",
+                    "name": "locale_hint",
+                    "valueHmac": "hmac-rolled-2"
+                  }
+                ],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mallory",
+                  "atomHmacs": [
+                    "hmac-rolled-1"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-kept-session"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "locale_hint",
+                    "valueHmac": "hmac-rolled-2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "responseBody": "{\"id\":\"u_alice_k3\",\"bio\":\"kovo_fn6k3_4c9a7e21d8b35f60\"}",
+            "responseJson": {
+              "id": "u_alice_k3",
+              "bio": "kovo_fn6k3_4c9a7e21d8b35f60"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
