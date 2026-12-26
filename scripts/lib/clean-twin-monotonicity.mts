@@ -1,14 +1,14 @@
 /**
- * TP-to-clean-twin monotonicity sweep + greedy auto-shrinker (pure, deterministic, no I/O).
+ * TP-to-clean-twin monotonicity sweep + `ddmin` auto-shrinker (pure, deterministic, no I/O).
  *
  * Monotonicity: a confirming true positive, rewritten by ANY entitlement / ambiguity clean-twin mutation (every
  * mutator of `CLEAN_TWIN_MUTATORS` at every parameter point of `PARAMETERIZED_MUTATOR_VARIANTS`, singly or as a
  * stacked chain), must stop confirming: adding a clean-twin signal never restores a confirmation. The caller supplies
  * the kernel (`evaluateCausalProof` + `evaluateSnapshot` for corpus causal capsules, `evaluateEither`).
  *
- * Every violation is shrunk greedily before it is reported, to a parity-corpus FP skeleton: first the mutation chain
- * (drop each step the confirmation survives without), then the exchanges (drop each exchange record the confirmation
- * survives without), so the skeleton keeps only what the kernel's false confirmation rests on.
+ * Every violation is shrunk before it is reported, to a parity-corpus FP skeleton: first the mutation chain, then the
+ * subject's own exchanges, so the skeleton keeps only what the kernel's false confirmation rests on plus the planted
+ * signal that makes the twin clean (`shrinkCounterexample`).
  */
 import {
   CLEAN_TWIN_MUTATORS,
@@ -27,6 +27,7 @@ import {
   type FuzzSubject,
   type MutationResult,
 } from './clean-twin-subject.mts'
+import { ddminSync, ShrinkWitnessError } from './shrink-core.mts'
 
 /** One mutation step: a mutator at one parameter point (`variant: null` for an unparameterized mutator). */
 export interface MonotonicityPoint {
@@ -87,8 +88,11 @@ export interface FpSkeleton {
 }
 
 /**
- * Greedy shrink of a confirming mutant: drop each chain step while the re-applied shorter chain still applies and
- * confirms, then drop each exchange record (one at a time, in host index order) while the mutant still confirms.
+ * Shrink a confirming mutant to a 1-minimal violation: first the chain steps, then the exchanges of the ORIGINAL subject.
+ *
+ * Exchanges are dropped before the chain is re-applied, never from the mutant: the grant or refusal a mutator planted is
+ * what makes the twin clean, so a skeleton without it would be a real true positive labelled `confirmed: false`. For the
+ * same reason the reduced subject must itself still confirm: a skeleton is always a true positive plus a clean-twin signal.
  */
 export function shrinkCounterexample(
   fixture: string,
@@ -96,32 +100,33 @@ export function shrinkCounterexample(
   chain: MutationChain,
   evaluate: FuzzEvaluator,
 ): FpSkeleton {
-  const confirms = (c: MutationChain): FuzzSubject | null => {
-    const r = applyChain(subject, c)
+  const confirms = (s: FuzzSubject, c: MutationChain): FuzzSubject | null => {
+    const r = applyChain(s, c)
     return r.applied && evaluate(r.mutated).confirmed ? r.mutated : null
   }
-  let steps = [...chain]
-  let mutant = confirms(steps)
-  if (mutant === null) throw new Error(`${fixture}: the chain to shrink does not confirm`)
-  for (let i = steps.length - 1; i >= 0 && steps.length > 1; i--) {
-    const shorter = steps.filter((_, j) => j !== i)
-    const m = confirms(shorter)
-    if (m !== null) {
-      steps = shorter
-      mutant = m
-    }
+  if (confirms(subject, chain) === null)
+    throw new Error(`${fixture}: the chain to shrink does not confirm`)
+  // The empty chain is the unmutated true positive: it confirms, and is no violation.
+  const steps = ddminSync(chain, c => c.length > 0 && confirms(subject, c) !== null)
+  const ids = [...exchangeIndex(subjectRoot(subject)).keys()]
+  const droppedBeside = (kept: readonly string[]): string[] => ids.filter(id => !kept.includes(id))
+  const violation = (kept: readonly string[]): FuzzSubject | null => {
+    const root = dropExchanges(subjectRoot(subject), new Set(droppedBeside(kept)))
+    const reduced = withRoot(subject, root)
+    return evaluate(reduced).confirmed ? confirms(reduced, steps) : null
   }
-  const dropped: string[] = []
-  for (const id of exchangeIndex(subjectRoot(mutant)).keys()) {
-    const candidate = withRoot(mutant, dropExchanges(subjectRoot(mutant), new Set([id])))
-    if (evaluate(candidate).confirmed) {
-      mutant = candidate
-      dropped.push(id)
-    }
-  }
+  const kept = ddminSync(ids, subset => violation(subset) !== null)
+  const dropped = droppedBeside(kept)
+  const labels = steps.map(stepLabel)
+  const mutant = violation(kept)
+  if (mutant === null)
+    throw new ShrinkWitnessError(fixture, {
+      kind: 'unseeded',
+      caseId: `${fixture}: ${labels.join(' -> ')}`,
+    })
   return {
     fixture,
-    chain: steps.map(stepLabel),
+    chain: labels,
     categories: [...new Set(steps.map(s => mutatorCategoryOf(s.mutator)))],
     droppedExchanges: dropped,
     subject: mutant,

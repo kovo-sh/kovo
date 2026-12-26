@@ -4,10 +4,18 @@
  * A kernel oracle `spec` = a seeded TP generator + `run` + named mutations: `fp_*` are adversarial
  * clean twins (must NOT confirm), `tp_*` are benign-noise TP mutations (must stay confirmed). A fuzz
  * case is a mutation CHAIN: a random stack of stackable `tp_*` noise links, then the primary last
- * (its writes win). Every link draws from its own forked mulberry32 stream, so dropping a link never
- * perturbs the others and the signature-locked `ddmin` shrinker can minimise the noise stack.
+ * (its writes win). Every link draws from its own stream, keyed by its identity (`linkSeedsOf`), so dropping a
+ * link never perturbs the others and the signature-locked `ddmin` shrinker can minimise the noise stack.
  */
 import { createHash } from 'node:crypto'
+import {
+  createRng,
+  fnv1a,
+  formatPrngSeed,
+  linkSeedsOf,
+  type Rng,
+} from '../../../scripts/lib/seeded-rng.mts'
+import { renderRepro } from '../../../scripts/lib/shrink-core.mts'
 import * as KI from '../../../src/server/kernel/index.ts'
 import * as ASM from '../../../src/server/kernel/oracles/auth-state-machine.ts'
 import * as SCA from '../../../src/server/kernel/oracles/sca-corroborated-cve.ts'
@@ -15,12 +23,9 @@ import * as SU from '../../../src/server/kernel/oracles/signed-url-upload-policy
 import * as TD from '../../../src/server/kernel/oracles/timing-dose.ts'
 import * as WL from '../../../src/server/kernel/wire-leaves.ts'
 import * as PR from '../../../src/server/proof-receipt.ts'
-import { createRng, type Rng } from '../../kernel-prop/generators.ts'
 import * as RS from './ratchet-and-shrink.ts'
 
 // ---- seeded draws -------------------------------------------------------------------------------
-export const fnv1a = (s: string): number =>
-  [...s].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193), 0x811c9dc5) >>> 0
 const draw = (r: Rng, n: number, abc: string): string =>
   Array.from({ length: n }, () => abc[r.int(0, abc.length - 1)]).join('')
 const HEX = '0123456789abcdef'
@@ -104,7 +109,6 @@ export type Spec<P> = Core<P> & { solo?: readonly string[] } & Muts<P>
 type Exec = (chain: readonly string[], seed: number) => [base: Verdict, mutated: Verdict]
 /** `keys`: full mutation keys (`fp_x` / `tp_y`) per kind. */
 export type Oracle = { oracle: string; keys: Record<Kind, string[]>; solo: Set<string>; exec: Exec }
-const linkSeed = (seed: number, key: string, i: number) => (seed ^ fnv1a(`${key}#${i}`)) >>> 0
 export const spec = <P>(oracle: string, s: Spec<P>): Oracle => {
   const of = (k: Kind) => Object.keys(s).filter(n => n.startsWith(`${k}_`))
   const mut = (key: string): Mut<P> => {
@@ -114,7 +118,8 @@ export const spec = <P>(oracle: string, s: Spec<P>): Oracle => {
   }
   const exec: Oracle['exec'] = (chain, seed) => {
     const p = s.gen(createRng(seed))
-    const step = (q: P, k: string, i: number) => mut(k)(q, createRng(linkSeed(seed, k, i)))
+    const seeds = linkSeedsOf(seed, oracle, chain)
+    const step = (q: P, k: string, i: number) => mut(k)(q, createRng(seeds[i]!))
     return [verdictOf(() => s.run(p)), verdictOf(() => s.run(chain.reduce(step, p)))]
   }
   return { oracle, keys: { fp: of('fp'), tp: of('tp') }, solo: new Set(s.solo ?? []), exec }
@@ -125,7 +130,7 @@ export const spec = <P>(oracle: string, s: Spec<P>): Oracle => {
 export const cellId = (oracle: string, key: string): string =>
   `${oracle}:${key.slice(3)}${key.startsWith('fp_') ? ':clean' : ''}`
 /** `noise`: benign-noise links applied before `primary`. */
-type Links = { primary: string; noise: string[]; seed: number; rep: number }
+type Links = { primary: string; noise: string[]; seed: number; root: number; rep: number }
 export type FuzzCase = Links & { oracle: Oracle; kind: Kind }
 export const chainOf = (c: Pick<FuzzCase, 'noise' | 'primary'>) => [...c.noise, c.primary]
 /**
@@ -140,7 +145,7 @@ export function planCases(o: Oracle, kind: Kind, reps: number, root: number, pin
       const seed = (root ^ fnv1a(`${o.oracle}/${primary}/${rep}`)) >>> 0
       const others = o.solo.has(primary) ? [] : pool.filter(k => k !== primary)
       const noise = rep === 0 ? [] : createRng(seed ^ 0x5eed_c4a1).subset(others, 1, 2)
-      return { oracle: o, kind, primary, noise, seed, rep }
+      return { oracle: o, kind, primary, noise, seed, root, rep }
     }),
   )
 }
@@ -153,7 +158,6 @@ export const outcomeOf = (c: FuzzCase, v: Verdict): RS.QuirkCellOutcome => {
   const head = { cellId: cell, polarity, round1Confirmed: v.confirmed, adjudicator: v.adjudicator }
   return { ...head, ...signatureOf(v) } as RS.QuirkCellOutcome
 }
-const hex32 = (n: number): string => `0x${n.toString(16).padStart(8, '0')}`
 /**
  * Failure-signature-locked ddmin over the noise stack (the primary link stays pinned): reports the
  * exact seed, the 1-minimal mutation chain, and a drop-in `REGRESSION_CORPUS` entry replaying it.
@@ -166,10 +170,21 @@ export async function shrinkReport(
 ): Promise<string> {
   const run = (noise: readonly string[]) =>
     signatureOf(c.oracle.exec([...noise, c.primary], c.seed)[1])
-  const opts = { run: (x: RS.QuirkCounterexample) => run(x.quirks), knobFloors: {}, maxRuns }
+  const repro = {
+    kind: 'seeded',
+    seed: formatPrngSeed(c.root),
+    // Decimal: the fuzzer parses its env seed in base 10.
+    command: `KOVO_KERNEL_FUZZ_SEED=${c.root} node --test tests/kernel-property-fn-fp-fuzzer.test.ts`,
+  } as const
+  const opts = {
+    run: (x: RS.QuirkCounterexample) => run(x.quirks),
+    knobFloors: {},
+    maxRuns,
+    repro,
+  }
   const res = await RS.shrinkQuirkCounterexample({ quirks: c.noise, knobs: {} }, opts)
   const [chain, sig] = [[...res.minimal.quirks, c.primary], res.lockedSignature]
-  const seed = hex32(c.seed)
+  const seed = formatPrngSeed(c.seed)
   const expect = c.kind === 'fp' ? 'reject' : 'confirm'
   const budget = `${res.runs} runs${res.exhausted ? ', budget exhausted' : ''}`
   return [
@@ -178,6 +193,7 @@ export async function shrinkReport(
     `  original chain: ${chainOf(c).join(' -> ')}`,
     `  minimal chain (ddmin, ${budget}): ${chain.join(' -> ')}`,
     `  corpus: ${JSON.stringify({ oracle: c.oracle.oracle, seed, chain, expect })},`,
+    `  ${renderRepro(repro)}`,
   ].join('\n')
 }
 

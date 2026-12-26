@@ -106,14 +106,19 @@ async function runTpShrink(
   // The original's replay is never caught: a crash there would lock no signature, so it exits 2.
   const result = await shrinkQuirkCounterexample(
     { quirks: cx.quirks, knobs: cx.knobs },
-    { run, knobFloors: cx.knobFloors, maxRuns },
+    {
+      run,
+      knobFloors: cx.knobFloors,
+      maxRuns,
+      repro: { kind: 'unseeded', caseId: `--counterexample ${values.counterexample}` },
+    },
   )
   return { result, json: values.json }
 }
 
 function render(r: ShrinkResult): string {
   const sig = r.lockedSignature
-  const budget = `${r.runs} runs, ${r.erroredCandidates} errored${r.exhausted ? ', budget exhausted' : ''}`
+  const budget = `${r.runs} runs, ${r.erroredCandidates} errored${r.exhausted ? ', budget exhausted' : ''}, witness ${r.witness}`
   return [
     `tp-shrink: signature confirmed=${sig.confirmed} stage=${sig.failedStage ?? '-'} code=${sig.reasonCode}`,
     `  original: ${JSON.stringify(r.original)}`,

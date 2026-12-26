@@ -22,6 +22,7 @@
  */
 import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
+import { mulberry32 } from '../../scripts/lib/seeded-rng.mts'
 import { ddminStaged } from '../../scripts/lib/synth-llm/shrink.ts'
 
 // ---- failure identity -------------------------------------------------------------------------------------------
@@ -104,17 +105,8 @@ export function splitmix64(x: bigint): bigint {
   return z ^ (z >> 31n)
 }
 
-/** Mulberry32 over one 32-bit state: the per-step stream. */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b_79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296
-  }
-}
+// The per-step stream, re-exported for the simulators that seed from it.
+export { mulberry32 }
 
 const stepStream = (seed: bigint, index: number): (() => number) =>
   mulberry32(Number(splitmix64(seed ^ splitmix64(BigInt(index))) & 0xffff_ffffn))
