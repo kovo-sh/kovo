@@ -11,6 +11,10 @@ import {
   R305_BJ_FACTORIES,
   R305_BJ_VARIANTS,
 } from '../scripts/lib/clean-twin-mutators-r305-bj-control-landing-shift.mts'
+import {
+  R305_BK_FACTORIES,
+  R305_BK_VARIANTS,
+} from '../scripts/lib/clean-twin-mutators-r305-bk-hidden-stage-field.mts'
 import { freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
 import {
   burstAnswerOf,
@@ -24,6 +28,7 @@ import {
   AFL_ORIGIN,
   aflCustody,
   aflInput,
+  aflLoginPageRead,
 } from './helpers/anti-abuse-form-login-fixture.ts'
 
 type Input = Omit<AntiAbuseParityInput, 'authCustody'>
@@ -60,8 +65,10 @@ const controlsLand = (input: Input, pre: string, post = pre): Input => ({
   preControl: landing(input.preControl!, pre),
   validControl: landing(input.validControl!, post),
 })
+/** The burst answered by redirects: they render no form, so the round's own read of the login page rides along. */
 const withBurst = (input: Input, at: (i: number) => string): Input => ({
   ...input,
+  loginPageReads: [aflLoginPageRead()],
   invalidBurst: input.invalidBurst.map((g, i) => redirect(g, at(i))),
 })
 const ablatedTo = (b: Bracket, location: string): Bracket => ({
@@ -182,6 +189,102 @@ describe('C-39: redirect-answering failed guesses and login-bounced ablation (@k
     for (const status of [302, 404, 429, 500, null])
       assert.equal(burstAnswerOf(status, null, at), null)
   })
+})
+
+describe('hidden stage fields of a login form no guess re-renders (@kernel)', () => {
+  const STAGE = '<input type="hidden" name="flow" value="open">'
+  /** Every arm submits `flow`; the guesses vary it alone, beside the valid password. */
+  const staged = (input: Input): Input => {
+    const send = (ex: AntiAbuseExchange, flow: string): AntiAbuseExchange => ({
+      ...ex,
+      requestBody: `${String(input.validControl!.requestBody)}&flow=${flow}`,
+    })
+    return {
+      ...input,
+      preControl: send(input.preControl!, 'open'),
+      validControl: send(input.validControl!, 'open'),
+      invalidBurst: input.invalidBurst.map((g, i) => send(g, `stale-${i}`)),
+    }
+  }
+
+  test('FP guard: a burst refused on a hidden stage field rejects, its login page read or not', () => {
+    const base = staged(redirectApp())
+    for (const loginPageReads of [[aflLoginPageRead(STAGE)], [aflLoginPageRead()], [], undefined])
+      rejects({ ...base, loginPageReads }, 'anti_abuse_preauth_stage_unproven')
+  })
+
+  test('FP guard: a redirect burst without a readable login form fails closed', () => {
+    const page = String(aflLoginPageRead().responseBody)
+    for (const read of [
+      aflLoginPageRead('', { responseBody: page.replace('/login', '/newsletter') }),
+      aflLoginPageRead('', { responseBody: page.replace('name="password"', 'name="pin"') }),
+      aflLoginPageRead('', { responseBody: '<div id="root"></div>' }),
+      aflLoginPageRead('', {
+        responseHeaders: { 'content-type': 'text/html', 'x-kovo-truncated': 'true' },
+      }),
+      aflLoginPageRead('', { status: 404 }),
+      aflLoginPageRead('', { origin: 'https://app-b.example.test' }),
+      aflLoginPageRead('', { method: 'POST' }),
+      aflLoginPageRead('', { seq: 40, timestampMs: 1_797_800_060_000 }),
+    ])
+      rejects({ ...redirectApp(), loginPageReads: [read] }, 'anti_abuse_preauth_stage_unproven')
+  })
+
+  test('FP guard: a 2xx burst whose answers render no login form needs the page read too', () => {
+    const base = aflInput('vulnerable')
+    const invalidBurst = base.invalidBurst.map(g => ({ ...g, responseBody: '<p>Try again.</p>' }))
+    rejects({ ...base, invalidBurst }, 'anti_abuse_preauth_stage_unproven')
+    const v = run({ ...base, invalidBurst, loginPageReads: [aflLoginPageRead()] })
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('TP twin: a hidden field no arm submits, or a form on its own page, still confirms', () => {
+    const page = aflLoginPageRead(STAGE)
+    const bare = String(page.responseBody).replace(' action="/login"', '')
+    for (const read of [
+      page,
+      aflLoginPageRead('', { responseBody: bare }),
+      aflLoginPageRead(STAGE, { pathAndQuery: '/welcome?next=%2Fapp' }),
+    ]) {
+      const v = run({ ...redirectApp(), loginPageReads: [read] })
+      assert.equal(v.confirmed, true, v.reason)
+    }
+  })
+
+  test('TP twin: a JSON API login answering 2xx has no form to read', () => {
+    const base = aflInput('vulnerable')
+    const json = (ex: AntiAbuseExchange): AntiAbuseExchange => ({
+      ...ex,
+      requestHeaders: { 'content-type': 'application/json' },
+      requestBody: JSON.stringify(Object.fromEntries(new URLSearchParams(String(ex.requestBody)))),
+    })
+    const v = run({
+      ...base,
+      preControl: json(base.preControl!),
+      validControl: json(base.validControl!),
+      invalidBurst: base.invalidBurst.map(g => ({
+        ...json(g),
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: '{"ok":false}',
+      })),
+    })
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  for (const variant of R305_BK_VARIANTS.varyHiddenStageField)
+    test(`FP guard: Family BK varyHiddenStageField(${variant}) never confirms`, () => {
+      const mutate = R305_BK_FACTORIES.varyHiddenStageField(variant)
+      for (const input of [redirectApp(), aflInput('vulnerable')]) {
+        assert.equal(run(input).confirmed, true)
+        const twin = mutate({ kind: 'oracle_input', oracle: 'anti_abuse_parity', input })
+        if (!twin.applied) {
+          assert.equal(variant, 'unread_page')
+          continue
+        }
+        assert.ok(twin.mutated.kind === 'oracle_input')
+        rejects(twin.mutated.input as Input, 'anti_abuse_preauth_stage_unproven')
+      }
+    })
 })
 
 describe('N-B2-1: query / fragment post-login redirects need ablation-proven controls (@kernel)', () => {

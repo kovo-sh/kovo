@@ -12,7 +12,8 @@
  * drives the form login itself (`prove-anti-abuse-form-login-drive.ts`: pre-control, session readback + cookie-ablation
  * bracket, then the burst and post-control on isolated jars) and the kernel judges THAT round with its broker wire
  * custody (`projectAntiAbuseWireParityFacts`), its post-burst session readback bracket as the kernel's `tokenReadback`.
- * A failed pre-flight readback stops before any guess; a drive transport failure stops the round (both inconclusive).
+ * The drive's priming reads and the script's page reads ride along as `loginPageReads`: the kernel reads the login form's
+ * hidden fields off them, since a redirect answer renders no form. A failed pre-flight readback stops before any guess; a drive transport failure stops the round (both inconclusive).
  *
  * The kernel call here only plans that drive; the round's verdict is the builder's own evaluation of the sealed arms
  * (`projector/anti-abuse-settlement.ts`).
@@ -345,6 +346,21 @@ export async function prepareAntiAbuseParity(
     const postViews = post ? rest.splice(-3) : null
     const [readbackView, negativeView, livenessView] = rest.splice(-3)
     const postView = rest.pop()!
+    // The rendered login form: the drive's priming reads and the script's own page reads of the arms' universe. The kernel
+    // picks the ones that render it (a form may live on another path than the route it submits to).
+    const scriptReads = state.exchanges.filter(
+      e => e.method === 'GET' && e.origin === control.origin && dispatches.mayReach(e, universes),
+    )
+    const readIds = new Set([
+      ...driven.primes.map(p => p.id),
+      ...scriptReads.map(e => e.exchangeId),
+    ])
+    for (const id of [...driveIds, ...driven.bracketArmIds, ...driven.postBracketArmIds])
+      readIds.delete(id)
+    const loginPageReads = [...readIds].flatMap(id => {
+      const view = armView(id)
+      return 'kind' in view ? [] : [view]
+    })
     const driveInput: AntiAbuseParityInput = {
       invalidBurst: rest,
       validControl: postView,
@@ -355,6 +371,7 @@ export async function prepareAntiAbuseParity(
         negativeControl: postViews[1]!,
         livenessReplay: postViews[2]!,
       },
+      loginPageReads,
       preControl: preView!,
       preControlReadback: {
         readback: readbackView!,
@@ -376,7 +393,12 @@ export async function prepareAntiAbuseParity(
       kind: 'sealed',
       input: driveInput,
       control: postView,
-      exchangeIds: [...driveIds, ...driven.bracketArmIds, ...driven.postBracketArmIds],
+      exchangeIds: [
+        ...driveIds,
+        ...driven.bracketArmIds,
+        ...driven.postBracketArmIds,
+        ...loginPageReads.map(r => r.exchangeId),
+      ],
     }
   }
   return { kind: 'sealed', input: scripted, control, exchangeIds: [...armIds] }

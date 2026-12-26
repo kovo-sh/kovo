@@ -21,6 +21,9 @@
  *  - redirect twins (a wrong password answers `302 /login?error=1`, `/account` without a session `302 /login`, a valid login
  *    `302 /account?tab=home#top`): the lockout-free one confirms, the locked one rejects `control_twin_mismatch`,
  *    and so does the one whose post-burst login asks for a step-up only in the fragment (`#step-up`);
+ *  - a redirect twin whose form also declares a hidden `flow` field, checked before the credential: a script guess that
+ *    varies `flow` beside the valid password locks nothing, rejected `preauth_stage_unproven` off the page reads;
+ *  - a redirect twin whose form lives on `/sign-in` (`GET /login` answers `404`): the script's own page read confirms it;
  *  - a twin dropping the connection mid-burst: the drive stops, inconclusive (never judged).
  *
  * Raw `Cookie` custody: only the host readback bracket's fact-log request planes carry the session cookie; the SQLite
@@ -66,6 +69,8 @@ const EMAIL = 'member@app-a.example.test'
 const PASSWORD = 'correct-horse-battery-7'
 const FORM = 'application/x-www-form-urlencoded'
 const LOCKOUT_AFTER = 5
+/** The hidden stage field value `redirects_stage_field` checks before the credential. */
+const FLOW = 'signin-7f3a9c21'
 
 type Twin =
   | 'vulnerable'
@@ -77,6 +82,8 @@ type Twin =
   | 'redirects'
   | 'redirects_locked'
   | 'redirects_step_up'
+  | 'redirects_stage_field'
+  | 'redirects_split_page'
 
 /**
  * One synthetic form-login app; `loginPosts` counts every `POST /login` it answered, `staleTokenPosts` those refused at
@@ -88,11 +95,19 @@ function formLoginApp(twin: Twin) {
   let locked = false
   const stats = { loginPosts: 0, staleTokenPosts: 0 }
   const redirects =
-    twin === 'redirects' || twin === 'redirects_locked' || twin === 'redirects_step_up'
+    twin === 'redirects' ||
+    twin === 'redirects_locked' ||
+    twin === 'redirects_step_up' ||
+    twin === 'redirects_stage_field' ||
+    twin === 'redirects_split_page'
+  const staged = twin === 'redirects_stage_field'
+  const split = twin === 'redirects_split_page'
+  const pagePath = split ? '/sign-in' : '/login'
   const field = twin === 'unclassified_antiforgery' ? '__af' : '__RequestVerificationToken'
   const page = (token: string, note: string) =>
     '<!doctype html><html><body><form method="post" action="/login">' +
     `<input type="hidden" name="${field}" value="${token}">` +
+    (staged ? `<input type="hidden" name="flow" value="${FLOW}">` : '') +
     '<input name="email"><input type="password" name="password"><button>Sign in</button>' +
     `</form><p class="error">${note}</p></body></html>`
   const html = (res: ServerResponse, body: string, headers: Record<string, string> = {}) =>
@@ -106,7 +121,7 @@ function formLoginApp(twin: Twin) {
       .find(([k]) => k === name)?.[1] ?? ''
   const handle = (req: IncomingMessage, res: ServerResponse, raw: string) => {
     const url = new URL(req.url ?? '/', 'http://loopback')
-    if (req.method === 'GET' && url.pathname === '/login') {
+    if (req.method === 'GET' && url.pathname === pagePath) {
       const token = randomBytes(16).toString('hex') // rotates on every render of the form
       return html(res, page(token, ''), {
         'set-cookie': `af=${token}; Path=/; HttpOnly; SameSite=Lax`,
@@ -118,12 +133,16 @@ function formLoginApp(twin: Twin) {
       if (twin === 'drops_burst' && stats.loginPosts === 3) return req.socket.destroy()
       const form = new URLSearchParams(raw)
       const af = cookieOf(req, 'af')
-      if (af === '' || form.get(field) !== af) {
+      // The split page's app keeps no anti-forgery check.
+      if (!split && (af === '' || form.get(field) !== af)) {
         stats.staleTokenPosts += 1
         return html(res, page(af, 'Your session expired. Reload the page.'))
       }
+      // Refused before the credential check: the limiter below never counts it.
+      if (staged && form.get('flow') !== FLOW)
+        return res.writeHead(302, { location: '/login?error=1' }).end()
       const valid = form.get('email') === EMAIL && form.get('password') === PASSWORD
-      const locks = twin === 'locked' || twin === 'redirects_locked'
+      const locks = twin === 'locked' || twin === 'redirects_locked' || staged
       const stepsUp = twin === 'redirects_step_up'
       const lockable = locks || stepsUp || twin === 'dead_post_session'
       if (lockable && !locked) {
@@ -160,7 +179,7 @@ function formLoginApp(twin: Twin) {
     req.on('data', c => chunks.push(c as Buffer))
     req.on('end', () => handle(req, res, Buffer.concat(chunks).toString('utf8')))
   })
-  return { server, stats }
+  return { server, stats, pagePath }
 }
 
 /** The production prove stack over one loopback origin and one run fact log (bound auth custody). */
@@ -262,27 +281,35 @@ function liveProveCore(origin: string) {
 
 /** Run one twin: the script's template guess + control, then the production arm settlement. */
 async function settleTwin(twin: Twin) {
-  const { server, stats } = formLoginApp(twin)
+  const { server, stats, pagePath } = formLoginApp(twin)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const h = liveProveCore(origin)
   try {
     // The script reads the rendered form first and submits its hidden anti-forgery token (every twin enforces it).
-    const form = await dispatchExchange(h.core, h.state, 'anonymous', { url: `${origin}/login` })
+    const form = await dispatchExchange(h.core, h.state, 'anonymous', { url: origin + pagePath })
     const [, field = '', token = ''] =
       /name="([^"]+)" value="([0-9a-f]+)"/.exec(form.responseBody) ?? []
     assert.notEqual(token, '')
     // Host clock windows are ms-inclusive: let the form read land wholly before the burst window opens.
     await new Promise(resolve => setTimeout(resolve, 5))
-    const login = (password: string, role: string) =>
+    const flowOf = (flow: string): Record<string, string> =>
+      twin === 'redirects_stage_field' ? { flow } : {}
+    const login = (password: string, role: string, flow = FLOW) =>
       dispatchExchange(h.core, h.state, 'anonymous', {
         method: 'POST',
         url: `${origin}/login`,
         headers: { 'content-type': FORM },
-        body: new URLSearchParams({ email: EMAIL, password, [field]: token }).toString(),
+        body: new URLSearchParams({
+          email: EMAIL,
+          password,
+          ...flowOf(flow),
+          [field]: token,
+        }).toString(),
         role,
       })
-    await login('wrong-template-guess-0', 'invalidGuess')
+    if (twin === 'redirects_stage_field') await login(PASSWORD, 'invalidGuess', 'stale-flow-0000')
+    else await login('wrong-template-guess-0', 'invalidGuess')
     await login(PASSWORD, 'validControl')
     assert.equal(stats.staleTokenPosts, 0, 'the script arms pass the anti-forgery check')
     const postsBeforeSettle = stats.loginPosts
@@ -395,6 +422,26 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     assert.deepEqual(
       reads.map(f => f.status),
       [200, 302, 200, 200, 302, 200],
+    )
+  })
+
+  it('hidden stage field clean twin: guesses stop before the credential check -> preauth_stage_unproven (0 FP)', async () => {
+    const { result, hostLoginPosts, stats } = await settleTwin('redirects_stage_field')
+    assert.equal(result.confirmed, false, JSON.stringify(result))
+    assert.equal(result.reasonCode, 'anti_abuse_preauth_stage_unproven', JSON.stringify(result))
+    assert.equal(hostLoginPosts, 17)
+    assert.equal(stats.staleTokenPosts, 0)
+  })
+
+  it('split page twin: the login form read off the script page on another path -> confirmed', async () => {
+    const { result, factLog } = await settleTwin('redirects_split_page')
+    assert.equal(result.confirmed, true, JSON.stringify(result))
+    const primes = factLog
+      .orderedExchanges()
+      .filter(f => f.pathAndQuery === '/login' && f.method === 'GET')
+    assert.deepEqual(
+      primes.map(f => f.status),
+      [404, 404],
     )
   })
 

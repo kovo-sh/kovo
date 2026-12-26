@@ -140,7 +140,7 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
     )
     const ignoring = readbackPair(tr.readback, POST_SESSION, 'token_ignoring')
     // Host order: a readback sealed before the post-control never reads its minted session.
-    const early = { ...tr, readback: { ...tr.readback, seq: 19.5 } }
+    const early = { ...tr, readback: { ...tr.readback, seq: 20.5 } }
     for (const tokenReadback of [null, { ...tr, livenessReplay: null }, onPre, ignoring, early])
       assert.equal(run({ ...base, tokenReadback }).rejectedBy, 'anti_abuse_carrier_not_session')
   })
@@ -261,7 +261,7 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
   })
 
   it('replays the r305-dj-afl corpus pins, each FP beside a confirming clean twin', () => {
-    assert.equal(corpus.length, 14)
+    assert.equal(corpus.length, 15)
     for (const c of corpus) {
       assert.equal(c.side, 'fp', c.id)
       assert.ok(

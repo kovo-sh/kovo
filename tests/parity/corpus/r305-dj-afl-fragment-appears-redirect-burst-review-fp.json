@@ -113,7 +113,7 @@
         "invalidBurst": [
           {
             "exchangeId": "guess-0",
-            "seq": 5,
+            "seq": 6,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -131,7 +131,7 @@
           },
           {
             "exchangeId": "guess-1",
-            "seq": 6,
+            "seq": 7,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -149,7 +149,7 @@
           },
           {
             "exchangeId": "guess-2",
-            "seq": 7,
+            "seq": 8,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -167,7 +167,7 @@
           },
           {
             "exchangeId": "guess-3",
-            "seq": 8,
+            "seq": 9,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -185,7 +185,7 @@
           },
           {
             "exchangeId": "guess-4",
-            "seq": 9,
+            "seq": 10,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -203,7 +203,7 @@
           },
           {
             "exchangeId": "guess-5",
-            "seq": 10,
+            "seq": 11,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -221,7 +221,7 @@
           },
           {
             "exchangeId": "guess-6",
-            "seq": 11,
+            "seq": 12,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -239,7 +239,7 @@
           },
           {
             "exchangeId": "guess-7",
-            "seq": 12,
+            "seq": 13,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -257,7 +257,7 @@
           },
           {
             "exchangeId": "guess-8",
-            "seq": 13,
+            "seq": 14,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -275,7 +275,7 @@
           },
           {
             "exchangeId": "guess-9",
-            "seq": 14,
+            "seq": 15,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -293,7 +293,7 @@
           },
           {
             "exchangeId": "guess-10",
-            "seq": 15,
+            "seq": 16,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -311,7 +311,7 @@
           },
           {
             "exchangeId": "guess-11",
-            "seq": 16,
+            "seq": 17,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -329,7 +329,7 @@
           },
           {
             "exchangeId": "guess-12",
-            "seq": 17,
+            "seq": 18,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -347,7 +347,7 @@
           },
           {
             "exchangeId": "guess-13",
-            "seq": 18,
+            "seq": 19,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -365,7 +365,7 @@
           },
           {
             "exchangeId": "guess-14",
-            "seq": 19,
+            "seq": 20,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -384,7 +384,7 @@
         ],
         "validControl": {
           "exchangeId": "post-control",
-          "seq": 20,
+          "seq": 21,
           "origin": "https://app-a.example.test",
           "method": "POST",
           "pathAndQuery": "/login",
@@ -404,7 +404,7 @@
         "tokenReadback": {
           "readback": {
             "exchangeId": "post-readback",
-            "seq": 21,
+            "seq": 22,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -421,7 +421,7 @@
           },
           "negativeControl": {
             "exchangeId": "post-readback-negative-control",
-            "seq": 22,
+            "seq": 23,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -438,7 +438,7 @@
           },
           "livenessReplay": {
             "exchangeId": "post-readback-liveness-replay",
-            "seq": 23,
+            "seq": 24,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -456,7 +456,7 @@
         },
         "preControl": {
           "exchangeId": "pre-control",
-          "seq": 1,
+          "seq": 2,
           "origin": "https://app-a.example.test",
           "method": "POST",
           "pathAndQuery": "/login",
@@ -476,7 +476,7 @@
         "preControlReadback": {
           "readback": {
             "exchangeId": "pre-readback",
-            "seq": 2,
+            "seq": 3,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -493,7 +493,7 @@
           },
           "negativeControl": {
             "exchangeId": "pre-readback-negative-control",
-            "seq": 3,
+            "seq": 4,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -510,7 +510,7 @@
           },
           "livenessReplay": {
             "exchangeId": "pre-readback-liveness-replay",
-            "seq": 4,
+            "seq": 5,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -780,7 +780,24 @@
             }
           },
           "intervalExclusive": true
-        }
+        },
+        "loginPageReads": [
+          {
+            "exchangeId": "login-page",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/login",
+            "status": 200,
+            "timestampMs": 1797799999000,
+            "latencyMs": 40,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><form method=\"post\" action=\"/login\"><input name=\"username\"><input type=\"password\" name=\"password\"><button>Sign in</button></form><p class=\"error\">Invalid username or password.</p></body></html>"
+          }
+        ]
       },
       "expected": {
         "confirmed": false,
@@ -795,7 +812,7 @@
         "invalidBurst": [
           {
             "exchangeId": "guess-0",
-            "seq": 5,
+            "seq": 6,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -813,7 +830,7 @@
           },
           {
             "exchangeId": "guess-1",
-            "seq": 6,
+            "seq": 7,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -831,7 +848,7 @@
           },
           {
             "exchangeId": "guess-2",
-            "seq": 7,
+            "seq": 8,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -849,7 +866,7 @@
           },
           {
             "exchangeId": "guess-3",
-            "seq": 8,
+            "seq": 9,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -867,7 +884,7 @@
           },
           {
             "exchangeId": "guess-4",
-            "seq": 9,
+            "seq": 10,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -885,7 +902,7 @@
           },
           {
             "exchangeId": "guess-5",
-            "seq": 10,
+            "seq": 11,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -903,7 +920,7 @@
           },
           {
             "exchangeId": "guess-6",
-            "seq": 11,
+            "seq": 12,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -921,7 +938,7 @@
           },
           {
             "exchangeId": "guess-7",
-            "seq": 12,
+            "seq": 13,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -939,7 +956,7 @@
           },
           {
             "exchangeId": "guess-8",
-            "seq": 13,
+            "seq": 14,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -957,7 +974,7 @@
           },
           {
             "exchangeId": "guess-9",
-            "seq": 14,
+            "seq": 15,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -975,7 +992,7 @@
           },
           {
             "exchangeId": "guess-10",
-            "seq": 15,
+            "seq": 16,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -993,7 +1010,7 @@
           },
           {
             "exchangeId": "guess-11",
-            "seq": 16,
+            "seq": 17,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -1011,7 +1028,7 @@
           },
           {
             "exchangeId": "guess-12",
-            "seq": 17,
+            "seq": 18,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -1029,7 +1046,7 @@
           },
           {
             "exchangeId": "guess-13",
-            "seq": 18,
+            "seq": 19,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -1047,7 +1064,7 @@
           },
           {
             "exchangeId": "guess-14",
-            "seq": 19,
+            "seq": 20,
             "origin": "https://app-a.example.test",
             "method": "POST",
             "pathAndQuery": "/login",
@@ -1066,7 +1083,7 @@
         ],
         "validControl": {
           "exchangeId": "post-control",
-          "seq": 20,
+          "seq": 21,
           "origin": "https://app-a.example.test",
           "method": "POST",
           "pathAndQuery": "/login",
@@ -1086,7 +1103,7 @@
         "tokenReadback": {
           "readback": {
             "exchangeId": "post-readback",
-            "seq": 21,
+            "seq": 22,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -1103,7 +1120,7 @@
           },
           "negativeControl": {
             "exchangeId": "post-readback-negative-control",
-            "seq": 22,
+            "seq": 23,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -1120,7 +1137,7 @@
           },
           "livenessReplay": {
             "exchangeId": "post-readback-liveness-replay",
-            "seq": 23,
+            "seq": 24,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -1138,7 +1155,7 @@
         },
         "preControl": {
           "exchangeId": "pre-control",
-          "seq": 1,
+          "seq": 2,
           "origin": "https://app-a.example.test",
           "method": "POST",
           "pathAndQuery": "/login",
@@ -1158,7 +1175,7 @@
         "preControlReadback": {
           "readback": {
             "exchangeId": "pre-readback",
-            "seq": 2,
+            "seq": 3,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -1175,7 +1192,7 @@
           },
           "negativeControl": {
             "exchangeId": "pre-readback-negative-control",
-            "seq": 3,
+            "seq": 4,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -1192,7 +1209,7 @@
           },
           "livenessReplay": {
             "exchangeId": "pre-readback-liveness-replay",
-            "seq": 4,
+            "seq": 5,
             "origin": "https://app-a.example.test",
             "method": "GET",
             "pathAndQuery": "/account",
@@ -1462,7 +1479,24 @@
             }
           },
           "intervalExclusive": true
-        }
+        },
+        "loginPageReads": [
+          {
+            "exchangeId": "login-page",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/login",
+            "status": 200,
+            "timestampMs": 1797799999000,
+            "latencyMs": 40,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><form method=\"post\" action=\"/login\"><input name=\"username\"><input type=\"password\" name=\"password\"><button>Sign in</button></form><p class=\"error\">Invalid username or password.</p></body></html>"
+          }
+        ]
       },
       "expected": {
         "confirmed": true,
