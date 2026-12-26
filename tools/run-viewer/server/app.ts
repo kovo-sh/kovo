@@ -1,0 +1,296 @@
+/**
+ * The run viewer's web server: the runs list, one run's timeline, chats, steps and working files, and the built pages.
+ * Everything but the sign-in form needs a signed-in request. It only reads: no route changes a run or its folder.
+ */
+import { readdirSync, readFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { extname, join, relative, sep } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { runTimelineResponse } from '../../../src/server/api/routes/run-timeline.ts'
+import { KOVO_CONFIG_KEYS } from '../../../src/server/core/config/schema.ts'
+import { TEXT_WITHHELD } from '../../../src/server/observability/step-record.ts'
+import { redact, redactExactValues } from '../../../src/server/redact.ts'
+import type { RunPage, TextState } from '../shared.ts'
+import { databaseStamp } from './open-untouched.ts'
+import { listRunFiles, readRunFile } from './run-files.ts'
+import { type FoundRun, runDbOf, RunIndex } from './run-index.ts'
+import { lookAtRun, RunRecords, type TextRule } from './run-records.ts'
+import { SignIn, signInPage } from './sign-in.ts'
+
+export interface ViewerOptions {
+  readonly roots: readonly string[]
+  readonly token: string
+  /** The built pages. */
+  readonly pagesDir: string
+  /** Where private copies may go; never inside a run folder. */
+  readonly workRoot: string
+}
+
+/** How often a live run's folder is looked at for new records. */
+const LIVE_POLL_MS = 1_000
+
+const SECURITY_HEADERS = {
+  'cache-control': 'no-store',
+  'content-security-policy':
+    "default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
+    "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'referrer-policy': 'same-origin',
+  'x-content-type-options': 'nosniff',
+}
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+}
+
+const problem = (status: number, error: string): Response => Response.json({ error }, { status })
+const NOT_FOUND = 'Not found.'
+
+const textStateOf = (rule: TextRule): TextState =>
+  rule.kind === 'withheld' ? rule : { kind: 'shown' }
+
+/** Names Kovo gives its own rows and their kinds; a short login must not break them. */
+const OWN_KEYS: ReadonlySet<string> = new Set(['kind', 'id', 'stepId', 'runId'])
+
+function mapStrings(
+  value: unknown,
+  change: (text: string, key: string) => string,
+  key = '',
+): unknown {
+  if (typeof value === 'string') return OWN_KEYS.has(key) ? value : change(value, key)
+  if (Array.isArray(value)) return value.map(item => mapStrings(item, change, key))
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value).map(([name, item]) => [name, mapStrings(item, change, name)]),
+  )
+}
+
+/** The timeline reader trusts what Kovo recorded; the viewer takes the run's logins out of that as well. */
+async function cleanAnswer(response: Response, rule: TextRule): Promise<Response> {
+  if (!response.ok) return problem(response.status, await response.text())
+  const body: unknown = await response.json()
+  switch (rule.kind) {
+    case 'cleaned_copy':
+      return Response.json(body)
+    case 'in_place':
+      return Response.json(mapStrings(body, text => redactExactValues(text, rule.secrets)))
+    case 'withheld':
+      // Names and times stay; an error's message is the one saved text a timeline row carries.
+      return Response.json(
+        mapStrings(body, (text, key) => (key === 'message' ? TEXT_WITHHELD : text)),
+      )
+  }
+}
+
+/** Every built file by its URL path, read once, so no request path ever names a file on disk. */
+function loadPages(dir: string): ReadonlyMap<string, { type: string; bytes: Buffer }> {
+  const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile())
+  return new Map(
+    files.map(({ parentPath, name }) => {
+      const path = join(parentPath, name)
+      const type = CONTENT_TYPES[extname(name)] ?? 'application/octet-stream'
+      return [`/${relative(dir, path).split(sep).join('/')}`, { type, bytes: readFileSync(path) }]
+    }),
+  )
+}
+
+export class RunViewer {
+  private readonly index: RunIndex
+  private readonly signIn: SignIn
+  private readonly pages: ReturnType<typeof loadPages>
+  private readonly workRoot: string
+
+  constructor({ roots, token, pagesDir, workRoot }: ViewerOptions) {
+    // The timeline reader answers only where the team's setting is on, which here it always is.
+    process.env[KOVO_CONFIG_KEYS.runTimeline.env] = '1'
+    this.index = new RunIndex(roots, workRoot)
+    this.signIn = new SignIn(token)
+    this.pages = loadPages(pagesDir)
+    this.workRoot = workRoot
+  }
+
+  listen(port: number, host: string): Promise<Server> {
+    const server = createServer((request, response) => void this.serve(request, response))
+    return new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(port, host, () => resolve(server))
+    })
+  }
+
+  private async serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    let answer: Response
+    try {
+      answer = await this.answer(request)
+    } catch (error) {
+      // The message may name a folder, so it goes to the person running the viewer only.
+      console.error('run viewer:', error)
+      answer = problem(500, 'The viewer could not read this.')
+    }
+    response.writeHead(answer.status, {
+      ...SECURITY_HEADERS,
+      ...Object.fromEntries(answer.headers),
+    })
+    if (!answer.body || request.method === 'HEAD') {
+      response.end()
+      return
+    }
+    try {
+      await pipeline(Readable.fromWeb(answer.body as never), response)
+    } catch {
+      response.destroy() // the browser went away
+    }
+  }
+
+  private async answer(request: IncomingMessage): Promise<Response> {
+    const url = URL.parse(request.url ?? '/', 'http://viewer.invalid')
+    if (url === null) return problem(400, 'Bad request.')
+    const { pathname, searchParams } = url
+    if (pathname === '/sign-in' && request.method === 'POST') {
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const chunk of request as AsyncIterable<Buffer>) {
+        size += chunk.length
+        if (size > this.signIn.formBytes)
+          return signInPage(searchParams.get('next'), 'That token is not right.')
+        chunks.push(chunk)
+      }
+      return this.signIn.submit(Buffer.concat(chunks).toString('utf8'), searchParams.get('next'))
+    }
+    if (request.method !== 'GET' && request.method !== 'HEAD') return problem(405, 'Read only.')
+    const headers = new Headers()
+    for (const name of ['authorization', 'cookie', 'last-event-id']) {
+      const value = request.headers[name]
+      if (typeof value === 'string') headers.set(name, value)
+    }
+    const isApi = pathname.startsWith('/api/')
+    if (!this.signIn.accepts(headers))
+      return isApi ? problem(401, 'Sign in first.') : signInPage(`${pathname}${url.search}`)
+    if (pathname === '/api/runs') return Response.json(this.index.list())
+    if (isApi) return this.runAnswer(pathname, searchParams, headers)
+    const page =
+      this.pages.get(pathname) ?? (extname(pathname) ? null : this.pages.get('/index.html'))
+    if (!page) return problem(404, NOT_FOUND)
+    return new Response(new Uint8Array(page.bytes), { headers: { 'content-type': page.type } })
+  }
+
+  private async runAnswer(
+    path: string,
+    query: URLSearchParams,
+    headers: Headers,
+  ): Promise<Response> {
+    let parts: string[]
+    try {
+      parts = path.split('/').slice(3).map(decodeURIComponent)
+    } catch {
+      return problem(400, 'Bad request.')
+    }
+    const [runId = '', section, ...rest] = parts
+    const found = path.startsWith('/api/runs/') ? this.index.find(runId) : null
+    if (!found) return problem(404, 'Run not found.')
+    if (section === undefined) return Response.json(this.runPage(found, runId))
+    if (found.row.state.kind !== 'open' || found.dataDir === null)
+      return problem(404, 'This run cannot be opened.')
+    if (section === 'events') {
+      const since = Number(headers.get('last-event-id') ?? query.get('since') ?? 0)
+      return this.eventStream(found.dataDir, runId, Number.isSafeInteger(since) ? since : 0)
+    }
+    using run = new RunRecords(found.dataDir, runId, this.workRoot)
+    if (section === 'files') {
+      const file = query.get('path')
+      if (file === null) return Response.json(listRunFiles(run, found))
+      const content = readRunFile(run, found, file)
+      return content ? Response.json(content) : problem(404, 'This run has no such file.')
+    }
+    const [first, agentId] = rest
+    if (section !== 'timeline' || rest.length > (first === 'agents' ? 2 : 1))
+      return problem(404, NOT_FOUND)
+    if (first !== undefined && run.text.kind === 'withheld')
+      return problem(403, `Text withheld: ${run.text.reason}.`)
+    const store = () => run.asStore()
+    const answer =
+      first === undefined
+        ? runTimelineResponse(store, { kind: 'timeline', runId })
+        : first === 'agents' && agentId !== undefined
+          ? runTimelineResponse(store, {
+              ...{ kind: 'agent', runId, agentId },
+              ...{ start: query.get('start'), end: query.get('end') },
+            })
+          : runTimelineResponse(store, { kind: 'step', runId, stepId: first })
+    return cleanAnswer(answer, run.text)
+  }
+
+  private runPage({ row, dataDir }: FoundRun, runId: string): RunPage {
+    const { state } = row
+    if (state.kind === 'older_format')
+      return { kind: 'unavailable', reason: 'This run is in an older format.' }
+    if (state.kind !== 'open' || dataDir === null) {
+      const label = state.kind === 'not_copied' ? 'not copied' : 'damaged'
+      return {
+        kind: 'unavailable',
+        reason: `This run is ${label}${'reason' in state ? `: ${state.reason}` : ''}.`,
+      }
+    }
+    let run: RunRecords
+    try {
+      run = new RunRecords(dataDir, runId, this.workRoot)
+    } catch {
+      return { kind: 'unavailable', reason: 'This run is damaged: its database could not be read.' }
+    }
+    using open = run
+    const { text, status } = open
+    const secrets = text.kind === 'in_place' ? text.secrets : []
+    const goal = text.kind === 'withheld' ? null : open.goal
+    return {
+      ...{ kind: 'open', runId, app: row.app, status, running: status === 'running' },
+      name: goal === null ? `Run ${runId.slice(0, 8)}` : redact(goal, [...secrets]),
+      cursor: open.cursor(),
+      text: textStateOf(text),
+    }
+  }
+
+  /**
+   * Says when a run recorded something, by event ID. A run that is not going gets at most one message: browsers open only a
+   * few connections to one server, so finished runs must not hold any. The page asks again now and then.
+   */
+  private eventStream(dataDir: string, runId: string, since: number): Response {
+    const path = runDbOf(dataDir)
+    const look = () => lookAtRun(dataDir, runId, this.workRoot)
+    const first = look()
+    if (!first.running && first.newest <= since) return new Response(null, { status: 204 })
+    const encoder = new TextEncoder()
+    let timer: NodeJS.Timeout | undefined
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let sent = since
+        let stamp = ''
+        /** Whether to keep watching. */
+        const tell = ({ newest, running }: ReturnType<typeof look>): boolean => {
+          if (newest > sent) controller.enqueue(encoder.encode(`id: ${newest}\ndata: {}\n\n`))
+          sent = Math.max(sent, newest)
+          if (!running) controller.close()
+          return running
+        }
+        const watch = () => {
+          timer = setTimeout(() => {
+            try {
+              const now = databaseStamp(path)
+              if (now === stamp || tell(look())) {
+                stamp = now
+                watch()
+              }
+            } catch (error) {
+              controller.error(error) // the browser reconnects, and the page says what is wrong
+            }
+          }, LIVE_POLL_MS)
+        }
+        controller.enqueue(encoder.encode(': watching\n\n'))
+        if (tell(first)) watch()
+      },
+      cancel: () => clearTimeout(timer),
+    })
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+  }
+}
