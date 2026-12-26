@@ -5,9 +5,10 @@
  *   sweep:   `sweepCacheOff*` force `KOVO_GATE_UNIT_CACHE=off` on the local sweep child env AND inside the swept
  *            command itself (the pool node's own ambient env never reaches a remote sweep either).
  *   latch:   `latchConsult` writes `consult-latch.json` into the coordinator custody dir (outside the repo, never
- *            shipped) on `FULL_SWEEP_OVERDUE`, an unreadable sweep ledger, or a sweep regression. A sweep-state latch
- *            (`full_sweep_overdue` / `full_sweep_unreadable`) follows the sweep state: `releaseSweepStateLatch` closes
- *            it once the sweep is on time again, and a regression supersedes it. A regression latch, a
+ *            shipped) on `FULL_SWEEP_OVERDUE`, an unreadable sweep ledger, a red GitHub Verify run or a local sweep
+ *            regression. A sweep-state latch (`full_sweep_overdue` / `full_sweep_unreadable` / `full_sweep_github_red`)
+ *            follows the sweep state: `releaseSweepStateLatch` closes it once a green run covers main with nothing
+ *            overdue (merge-queue-full-sweep-overdue.mts), and a regression supersedes it. A regression latch, a
  *            `skipped_unit_disagreement` latch (a sweep failed a test unit an enforced gate skipped,
  *            post-merge-full-sweep.mts) or an unreadable latch file sticks until an operator removes the file. A
  *            latched coordinator ships no seed records and exports `KOVO_GATE_UNIT_CONSULT=latched` into its dispatched
@@ -38,13 +39,15 @@ const LATCH_FILE = 'consult-latch.json'
 export type LatchReason =
   | 'full_sweep_overdue'
   | 'full_sweep_unreadable'
+  | 'full_sweep_github_red'
   | 'full_sweep_regression'
   | 'skipped_unit_disagreement'
 
-/** Latch reasons that mirror the current sweep state: they close once the sweep is on time again. */
+/** Latch reasons that mirror the current sweep state: they close once a green run covers main. */
 const SWEEP_STATE_REASONS: ReadonlySet<string> = new Set<LatchReason>([
   'full_sweep_overdue',
   'full_sweep_unreadable',
+  'full_sweep_github_red',
 ])
 
 /** The latch file's recorded reason; null when it is not a JSON object with a string `reason`. */
@@ -152,7 +155,7 @@ export function latchConsult(
 }
 
 /**
- * Close a sweep-state latch (`full_sweep_overdue` / `full_sweep_unreadable`) because the sweep is on time again; logs
+ * Close a sweep-state latch (`SWEEP_STATE_REASONS`) because a green run covers main with nothing overdue; logs
  * `GATE_UNIT_CACHE_LATCH_RELEASED`. A regression latch or an unreadable latch file stays (fail closed). The file is
  * claimed by an atomic rename first, so a regression latch written concurrently is restored, never deleted. Never
  * throws.
@@ -168,7 +171,7 @@ export function releaseSweepStateLatch(env: NodeJS.ProcessEnv, log: (line: strin
     const reason = latchFileReason(claimed)
     if (reason !== null && SWEEP_STATE_REASONS.has(reason)) {
       unlinkSync(claimed)
-      log(`GATE_UNIT_CACHE_LATCH_RELEASED latch=${path} reason=${reason} (full sweep on time)`)
+      log(`GATE_UNIT_CACHE_LATCH_RELEASED latch=${path} reason=${reason} (green full sweep)`)
       return
     }
     // A regression latch landed between the read and the rename: put it back (a newer latch, if any, wins).

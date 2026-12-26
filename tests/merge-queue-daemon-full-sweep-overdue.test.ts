@@ -1,5 +1,5 @@
 /**
- * pmr-ef5296c3a3e7: a missed hourly post-merge full sweep is visible. Real process: `merge-queue-daemon.mjs --status`
+ * pmr-ef5296c3a3e7: a landing no full run covered in time is visible. Real process: `merge-queue-daemon.mjs --status`
  * on a temp repo + gate state dir whose `post-merge-full-sweep.jsonl` holds one unsettled `scheduled` row.
  */
 import assert from 'node:assert/strict'
@@ -57,6 +57,8 @@ function statusWithScheduledRow(t: TestContext, ageMs: number, settled = false):
 test('--status prints FULL_SWEEP_OVERDUE for a 2-hour-old unsettled scheduled row', t => {
   const out = statusWithScheduledRow(t, 2 * 60 * 60_000)
   assert.match(out, /FULL_SWEEP_OVERDUE sha=[0-9a-f]{40} scheduled_at=\S+ age_min=12\d /)
+  assert.match(out, /no completed GitHub Verify run on main covers this landing/)
+  assert.doesNotMatch(out, /hourly/)
 })
 
 test('--status prints nothing for a 30-minute-old unsettled row or a settled 2-hour-old one', t => {

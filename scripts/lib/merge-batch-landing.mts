@@ -215,7 +215,7 @@ export type LandingStage = 'full' | 'prepare' | 'follow'
  * `scheduleFullSweepAfterLanding`) is ledgered only once the tip is published: on entry to `follow` (origin already
  * accepted it, whether or not the local base follows) or after a passing `full`; `prepare` (and so a rejected or failed
  * push) ledgers nothing. No landing
- * spawns a runner: the hourly `kovo-merge-hourly-sweep.timer` sweeps the newest owed head, origin's included.
+ * spawns a runner: the GitHub Verify run on main settles it (ci-heal-sweep-settle.mts).
  */
 export function fastForward(
   repo: string,

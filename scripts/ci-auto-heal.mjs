@@ -10,6 +10,9 @@
  * exit, empty, MAX_LOG_BYTES hit, a failed job absent: lib/ci-log-readability.mts) skips rungs a/a'/a''/a''' (no
  * flake verdict from a partial log), logs ONE `ci_log_unreadable` row per run attempt and heals as a real red.
  *
+ * Every tick first settles the owed post-merge full sweeps the newest completed run covers (lib/ci-heal-sweep-settle.mts;
+ * one `gh run view --json jobs` per run, only while the sweep ledger has rows).
+ *
  * `$0` when green: one `gh run list` call, silent exit 0. On red it builds a bounded, structured
  * failure dossier (job names, failed steps, failing tests, <= 40 error lines, suspect commits;
  * never raw unbounded logs) and, under `--heal`, walks a bounded ladder:
@@ -87,7 +90,8 @@ import { readRedLock, retireCiRedLock } from './lib/main-red-lock-ownership.mts'
 import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT, CI_RED_NO_LOCK_EVENT,
   HEAL_STOPPED_RED_LOCK_EVENT } from './lib/ci-red-status.mts'
 import { healLockGate, mergeBlockedRedMain } from './lib/ci-heal-red-lock-gate.mts'
-import { classifyFailedLogRead, keepsRunnerLost } from './lib/ci-log-readability.mts'
+import { classifyFailedLogRead, keepsRunnerLost, readJobsJson } from './lib/ci-log-readability.mts'
+import { settleSweepsFromGithub } from './lib/ci-heal-sweep-settle.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './lib/merge-batch-publish.mts'
 import { currentOwner, ownerAlive } from './lib/boot-safe-lock.mts'
 import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
@@ -467,25 +471,6 @@ function mergeStreamJson(stdout) {
 }
 
 /**
- * `gh run view --json jobs` -> its parsed `{ jobs: [...] }`, or a fault: a non-zero / killed / timed-out gh or output
- * that is no jobs document is no answer about the run (never an empty dossier).
- */
-function readJobsJson(res) {
-  const exit = res.childExit ?? closeExit(res.code, null, '')
-  const why = clip(redact(String(res.stderr ?? '').trim().split('\n').pop() ?? ''), 200)
-  if (exit.kind !== 'exited' || exit.code !== 0) {
-    const how = exit.kind === 'exited' ? `exit ${exit.code}` : exit.kind
-    return { kind: 'fault', detail: `gh run view --json jobs: ${how}${why ? `: ${why}` : ''}` }
-  }
-  let doc
-  try { doc = JSON.parse(res.stdout) } catch (err) {
-    return { kind: 'fault', detail: `gh run view --json jobs: unparsable output: ${clip(err.message, 120)}` }
-  }
-  if (!doc || !Array.isArray(doc.jobs)) return { kind: 'fault', detail: 'gh run view --json jobs: no jobs array' }
-  return { kind: 'ok', value: doc }
-}
-
-/**
  * Main entry. `deps` = { exec, env, now, stdout }. Returns { code, result }.
  */
 export function runCiAutoHeal(opts, deps = {}) {
@@ -524,6 +509,9 @@ export function runCiAutoHeal(opts, deps = {}) {
   }
   const runs = listRuns()
   if (!runs) return { code: EXIT.FAULT, result: { status: 'FAULT', reason: 'gh_run_list_failed' } }
+  const readJobs = (id) => readJobsJson(remote(gh, ['run', 'view', id, '--repo', opts.repo, '--json', 'jobs']))
+  if (!dry) settleSweepsFromGithub({ repo: root, stateDir: dirname(paths.lockFile), runs, readJobs, event,
+    say: (l) => (deps.stderr ?? ((t) => process.stderr.write(t)))(`${l}\n`) })
   const { state: ci, run, lastGreen, settledGreen = null, newerSkipped = [], newerInProgress: pending = null } = classifyRuns(runs)
   const state = loadState(paths)
   const newerInProgress = pending && { runId: String(pending.databaseId), headSha: pending.headSha, status: pending.status }
@@ -611,8 +599,7 @@ export function runCiAutoHeal(opts, deps = {}) {
 
   // FAILED: structured dossier only.
   const runId = base.runId
-  const jobsRes = remote(gh, ['run', 'view', runId, '--repo', opts.repo, '--json', 'jobs'])
-  const jobsRead = readJobsJson(jobsRes)
+  const jobsRead = readJobs(runId)
   if (jobsRead.kind === 'fault') {
     // No jobs list is no dossier: a vacuous one would pass the job_missing check. A fault, retried on the next tick.
     ;(deps.stderr ?? ((t) => process.stderr.write(t)))(`CI_GH_RUN_VIEW_FAULT run=${runId} ${jobsRead.detail}\n`)

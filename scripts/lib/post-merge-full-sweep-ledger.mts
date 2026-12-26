@@ -1,6 +1,9 @@
 /**
  * `<state>/post-merge-full-sweep.jsonl`: the post-merge full-sweep obligation ledger (post-merge-full-sweep.mts).
  *
+ * Two runners settle it: a completed GitHub Verify run on main (`github_verify`, ci-heal-sweep-settle.mts) and, while
+ * its timer is installed, the local sweep (`passed` / `regression` / `not_reproduced`).
+ *
  * Every append and every rewrite holds the ledger lock (`<ledger>.lock`, file-lock.mts `withFileLockSync`), so a
  * landing's `scheduled` append can never be lost under the runner's compaction rewrite (tmp + rename).
  *
@@ -9,12 +12,12 @@
  *   be swept, contained by a base head, nor walked by `git rev-list`: it reads as retired (`FULL_SWEEP_ROW_RETIRED`),
  *   and a `retired` row is ledgered once so the object check never repeats for it. A retired sha covers nothing, so
  *   no conclusive head handed to `reachableFrom` is ever a missing object. Every other git fault throws (fail closed).
- * - Compaction (`appendConclusiveSweepRow`): after a conclusive row (`passed` / `regression` / `not_reproduced`) lands,
+ * - Compaction (`appendConclusiveSweepRow`): after a conclusive row (`isConclusive`) lands,
  *   the ledger keeps only what a read still needs, so the owed read stays flat as landings accumulate:
  *   - a `scheduled` row is dropped once covered (an ancestor of any conclusive head), retired or its object missing;
  *     a conclusive row (`regression` included) is dropped once retired or its object missing; every `retired` row
  *     is dropped;
- *   - a `passed` / `not_reproduced` row is dropped when a strict descendant conclusive row exists (that head covers
+ *   - a `passed` / `not_reproduced` / `github_verify` row is dropped when a strict descendant conclusive row exists (that head covers
  *     everything it covered, transitively) or a later conclusive row names the same sha; `regression` rows are kept;
  *   - a history row (`started` / `coalesced` / `inconclusive` / `unplaced`) is dropped once its sha is covered or
  *     retired (or it names no sha); a still-owed sha keeps its history.
@@ -37,7 +40,7 @@ export type SweepRedLock =
   | { readonly kind: 'locked'; readonly file: string }
   | { readonly kind: 'not_locked'; readonly reason: string; readonly heads: readonly string[] }
 
-/** One ledger row. `passed` / `regression` / `not_reproduced` cover their `sha`; `retired` voids every row of its sha. */
+/** One ledger row. `passed` / `regression` / `not_reproduced` / `github_verify` cover their `sha`; `retired` voids every row of its sha. */
 export type SweepRecord = { readonly at: string; readonly sha: string } & (
   | { readonly event: 'scheduled'; readonly base: string }
   | { readonly event: 'coalesced'; readonly holder: string }
@@ -51,6 +54,12 @@ export type SweepRecord = { readonly at: string; readonly sha: string } & (
       readonly note: string
     }
   | { readonly event: 'not_reproduced'; readonly tests: readonly string[]; readonly note: string }
+  /** A completed GitHub Verify run on `sha` whose every fast-test shard reached a verdict; `red` stays with CI heal. */
+  | {
+      readonly event: 'github_verify'
+      readonly runId: string
+      readonly verdict: 'green' | 'red'
+    }
   | { readonly event: 'inconclusive'; readonly detail: string }
   /** No executor took the sweep (`local` disabled, no pool node placed): nothing ran, the obligation stays owed. */
   | { readonly event: 'unplaced'; readonly detail: string }
@@ -64,7 +73,7 @@ export type RecordBody = DistOmit<SweepRecord, 'at' | 'sha'>
 export type ScheduledSweep = Extract<SweepRecord, { readonly event: 'scheduled' }>
 type ConclusiveBody = Extract<
   RecordBody,
-  { readonly event: 'passed' | 'regression' | 'not_reproduced' }
+  { readonly event: 'passed' | 'regression' | 'not_reproduced' | 'github_verify' }
 >
 
 /** `<state>/post-merge-full-sweep.jsonl`. */
@@ -248,6 +257,7 @@ export function appendConclusiveSweepRow(
           return !gone(r.sha)
         case 'passed':
         case 'not_reproduced':
+        case 'github_verify':
           return !gone(r.sha) && !below.has(r.sha) && lastConclusive.get(r.sha) === i
         case 'coalesced':
         case 'started':
@@ -266,5 +276,38 @@ export function appendConclusiveSweepRow(
   })
 }
 
-const isConclusive = (r: SweepRecord): boolean =>
-  r.event === 'passed' || r.event === 'regression' || r.event === 'not_reproduced'
+/** A row that settles every owed landing its `sha` contains. */
+export const isConclusive = (r: SweepRecord): r is SweepRecord & ConclusiveBody =>
+  r.event === 'passed' ||
+  r.event === 'regression' ||
+  r.event === 'not_reproduced' ||
+  r.event === 'github_verify'
+
+/** What the newest covering runs say about the base: the gate unit cache consult latch follows it. */
+export type SweepBackstop =
+  | { readonly kind: 'green' }
+  | { readonly kind: 'red'; readonly sha: string; readonly runId: string }
+  /** No covering run yet, or the newest is a local `regression` (its own latch is the operator's to clear). */
+  | { readonly kind: 'none' }
+
+/**
+ * The verdict of the newest covering heads (those no other covering head descends from; the last row of a sha counts,
+ * so a re-run of the same GitHub run replaces its verdict). Any red one is red. A git fault throws.
+ */
+export function sweepBackstop(repo: string, rows: readonly SweepRecord[]): SweepBackstop {
+  const last = new Map(rows.filter(isConclusive).map(r => [r.sha, r]))
+  for (const r of rows) if (r.event === 'retired') last.delete(r.sha)
+  if (!last.size) return { kind: 'none' }
+  const below = reachableFrom(
+    repo,
+    [...last.keys()].map(h => `${h}^@`),
+  )
+  let regressed = false
+  for (const r of last.values()) {
+    if (below.has(r.sha)) continue
+    if (r.event === 'github_verify' && r.verdict === 'red')
+      return { kind: 'red', sha: r.sha, runId: r.runId }
+    regressed ||= r.event === 'regression'
+  }
+  return { kind: regressed ? 'none' : 'green' }
+}
