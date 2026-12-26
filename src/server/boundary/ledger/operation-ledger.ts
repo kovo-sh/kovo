@@ -20,7 +20,7 @@ import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import type {
-  OperationDisposition,
+  OperationBoundaryOutcome,
   OperationLedgerRow,
   OperationLedgerSnapshot,
   OperationLedgerSource,
@@ -98,11 +98,9 @@ export function decodeOperationIntent(input: {
 }
 
 /** Boundary outcome attached to a decoded intent when it is recorded. */
-export interface OperationOutcome {
+export type OperationOutcome = OperationBoundaryOutcome & {
   readonly persona: string | null
   readonly stateId: string
-  readonly disposition: OperationDisposition
-  readonly denyReason?: string
   readonly source: OperationLedgerSource
 }
 
@@ -111,6 +109,7 @@ function rowIdentity(intent: OperationIntent, outcome: OperationOutcome): string
     intent.origin, intent.method, intent.opKey, intent.transport, intent.contentType ?? '',
     intent.bodyShape.map(s => `${s.location}:${s.name}:${s.valueType}`), intent.headerNames,
     outcome.persona, outcome.stateId, outcome.disposition, outcome.denyReason ?? '', outcome.source,
+    outcome.delivery ?? '',
   ])
 }
 
@@ -137,6 +136,7 @@ export class OperationLedger {
       this.hits.set(ledgerId, (this.hits.get(ledgerId) ?? 0) + 1)
       return existing
     }
+    const { persona, stateId, source, ...boundary } = outcome
     const row: OperationLedgerRow = Object.freeze({
       ledgerId,
       origin: intent.origin,
@@ -147,11 +147,10 @@ export class OperationLedger {
       ...(intent.contentType ? { contentType: intent.contentType } : {}),
       bodyShape: intent.bodyShape,
       headerNames: intent.headerNames,
-      persona: outcome.persona,
-      stateId: outcome.stateId,
-      disposition: outcome.disposition,
-      ...(outcome.denyReason ? { denyReason: outcome.denyReason } : {}),
-      source: outcome.source,
+      persona,
+      stateId,
+      ...boundary,
+      source,
     })
     const bytes = Buffer.byteLength(JSON.stringify(row))
     if (this.usedBytes + bytes > this.capBytes) {

@@ -10,7 +10,7 @@
 import type { ArgSlot, ProtocolTransport } from '../../protocol/operation-ir.ts'
 
 /** What happened to the observed request at the browser boundary. */
-export type OperationDisposition =
+type OperationDisposition =
   | 'sent'
   | 'denied_policy'
   | 'negotiated'
@@ -18,10 +18,27 @@ export type OperationDisposition =
   | 'quarantined'
   | 'failed_network'
 
+/**
+ * The boundary outcome of one observed request. A `sent` request was answered by the target; `delivery` says whether the
+ * page got the answer (`body_over_page_ceiling`: the body had no whole copy to give it, so the page load was aborted).
+ */
+export type OperationBoundaryOutcome =
+  | {
+      readonly disposition: 'sent'
+      readonly delivery: 'fulfilled' | 'body_over_page_ceiling'
+      readonly denyReason?: never
+    }
+  | {
+      readonly disposition: Exclude<OperationDisposition, 'sent'>
+      readonly delivery?: never
+      /** Policy / guard reason code (codes only, never free text). */
+      readonly denyReason?: string
+    }
+
 /** Where the operation intent came from (`js_ast` rows are minted by bundle analysis, not the wire). */
 export type OperationLedgerSource = 'wire' | 'denied_intent' | 'js_ast'
 
-export interface OperationLedgerRow {
+export type OperationLedgerRow = OperationBoundaryOutcome & {
   /** Stable content-derived id (64-bit hex) of the row identity; identical observations dedupe onto it. */
   readonly ledgerId: string
   /** True request origin (`parsedUrl.origin`), never the page origin. */
@@ -42,9 +59,6 @@ export interface OperationLedgerRow {
   readonly persona: string | null
   /** 64-bit affordance fingerprint of the UI state (page route) that issued the request. */
   readonly stateId: string
-  readonly disposition: OperationDisposition
-  /** Policy / guard reason code for non-`sent` dispositions (codes only, never free text). */
-  readonly denyReason?: string
   readonly source: OperationLedgerSource
 }
 

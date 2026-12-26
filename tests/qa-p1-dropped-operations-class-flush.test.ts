@@ -238,7 +238,13 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
             bodyShape: [],
             headerNames: [],
           },
-          { persona: null, stateId: '0', disposition: 'sent', source: 'wire' },
+          {
+            persona: null,
+            stateId: '0',
+            disposition: 'sent',
+            delivery: 'fulfilled',
+            source: 'wire',
+          },
         )
       finalizePhase0DiscoverySurface({
         runId,

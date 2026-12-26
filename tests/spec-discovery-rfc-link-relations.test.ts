@@ -38,15 +38,56 @@ describe('RFC 8288 Link field values', () => {
         '</a>; rel="service-desc service-doc"; type="application/openapi+json", ' +
           '<https://x.example/b>;rel=next;rel=service-desc, </c; v=1>; title="a, \\"b\\""',
       ),
-      [
-        { href: '/a', rels: ['service-desc', 'service-doc'] },
-        { href: 'https://x.example/b', rels: ['next'] },
-        { href: '/c; v=1', rels: [] },
-      ],
+      {
+        kind: 'links',
+        links: [
+          { href: '/a', rels: ['service-desc', 'service-doc'] },
+          { href: 'https://x.example/b', rels: ['next'] },
+          { href: '/c; v=1', rels: [] },
+        ],
+      },
     )
-    assert.deepEqual(parseLinkHeader(''), [])
-    assert.equal(parseLinkHeader('/spec.json; rel=service-desc'), null, 'no <uri>: malformed')
-    assert.equal(parseLinkHeader('</a> rel=service-desc'), null, 'missing ";": malformed')
+    assert.deepEqual(parseLinkHeader(''), { kind: 'links', links: [] })
+    const none = { kind: 'not_link_syntax' }
+    assert.deepEqual(parseLinkHeader('/spec.json; rel=service-desc'), none, 'no <uri>')
+    assert.deepEqual(parseLinkHeader('</a> rel=service-desc'), none, 'missing ";"')
+    assert.deepEqual(parseLinkHeader(SOFT_404), none, 'an HTML body')
+  })
+
+  it('a malformed element never hides the well-formed ones before or after it', () => {
+    const spec = '</openapi.json>; rel="service-desc"'
+    const broken = [
+      '</app.css> rel=preload',
+      '</app.css>; =style',
+      '</app.css',
+      'x; title="a, b"',
+      '</app.css>; as=',
+    ]
+    for (const bad of broken) {
+      for (const value of [`${bad}, ${spec}`, `${spec}, ${bad}`]) {
+        assert.deepEqual(
+          parseLinkHeader(value),
+          {
+            kind: 'partial',
+            links: [{ href: '/openapi.json', rels: ['service-desc'] }],
+            malformedCount: 1,
+          },
+          value,
+        )
+        assert.deepEqual(serviceDescTargets(value, base('/')), ['/openapi.json'], value)
+      }
+    }
+    // A comma inside a malformed element's quoted string starts no element.
+    const quoted = 'x; title="a, </evil.json>; rel=service-desc"'
+    assert.deepEqual(serviceDescTargets(`${quoted}, ${spec}`, base('/')), ['/openapi.json'])
+    // A trailing or doubled `;` is an empty parameter, not an error (RFC 8288 Appendix B.3).
+    assert.deepEqual(parseLinkHeader(`</openapi.json>;; rel="service-desc";, </b>;`), {
+      kind: 'links',
+      links: [
+        { href: '/openapi.json', rels: ['service-desc'] },
+        { href: '/b', rels: [] },
+      ],
+    })
   })
 
   it('accepts service-desc among other rels, ignores describedby and unregistered look-alikes', () => {

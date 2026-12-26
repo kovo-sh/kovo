@@ -11,11 +11,20 @@
 import { egressUniverseOf } from '../core/ids/exchange-universe.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { headerCI } from '../core/http/header-read.ts'
-import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
+import { readCompleteBrokerBody } from '../boundary/transport/broker-response-custody.ts'
+import type { BrokerExchangeResult } from '../boundary/transport/broker.ts'
+import {
+  decodedIdReading,
+  type ResponseIdReading,
+  type RunDisposableObjectPort,
+} from '../boundary/transport/run-disposable-objects.ts'
 import type { RuntimeForkDial } from '../core/ports/kovo-scan-runtime.ts'
 
 /** The host-recorded wire facts of one egress exchange the ledger reads (never model claims). */
-export interface DisposableEgressExchange {
+export interface DisposableEgressExchange extends Pick<
+  BrokerExchangeResult,
+  'body' | 'bodyTruncated' | 'rawResponseBodyBase64'
+> {
   readonly origin: string
   readonly method: string
   readonly pathAndQuery: string
@@ -35,11 +44,24 @@ export interface DisposableEgressHop {
   readonly roundMints?: readonly string[]
 }
 
+/** What the host could read of the response's IDs, from its capture state first (a cut body is never decoded). */
+function responseIdReadingOf(
+  res: DisposableEgressExchange,
+  responseJson: unknown,
+): ResponseIdReading {
+  const captured = readCompleteBrokerBody(res)
+  if (captured.kind === 'truncated') return { kind: 'unobserved', why: 'truncated' }
+  if (responseJson !== undefined) return decodedIdReading(responseJson)
+  if (captured.text === '') return { kind: 'empty' }
+  if (res.rawResponseBodyBase64 !== undefined) return { kind: 'opaque_binary' }
+  return { kind: 'unobserved', why: 'undecodable' }
+}
+
 export function feedDisposableObjects(
   port: RunDisposableObjectPort,
   hop: DisposableEgressHop,
   res: DisposableEgressExchange,
-  /** Decoded response JSON (`undefined` when truncated / non-JSON: only `Location` may bind). */
+  /** Decoded response JSON (`undefined` when truncated / non-JSON). */
   responseJson: unknown,
   exchangeId: string,
 ): void {
@@ -58,6 +80,7 @@ export function feedDisposableObjects(
       return
     case 'tracked': {
       const { origin, method, pathAndQuery, status } = res
+      const response = responseIdReadingOf(res, responseJson)
       if ((res.redirectPaths?.length ?? 0) > 0) {
         // The final hop's response observed these IDs on its own origin; the POST's own create response is unseen.
         port.ledger.recordReadExchange({
@@ -65,11 +88,11 @@ export function feedDisposableObjects(
           method: 'GET',
           pathAndQuery: res.finalPathAndQuery ?? pathAndQuery,
           status,
-          responseJson,
+          response,
         })
         return
       }
-      port.ledger.recordReadExchange({ origin, method, pathAndQuery, status, responseJson })
+      port.ledger.recordReadExchange({ origin, method, pathAndQuery, status, response })
       const location = headerCI(res.respHeaders, 'location')
       port.ledger.recordCreateExchange({
         origin,
@@ -77,7 +100,7 @@ export function feedDisposableObjects(
         pathAndQuery,
         status,
         locationHeader: location === '' ? null : location,
-        responseJson,
+        response,
         exchangeId,
         roundMints,
       })
