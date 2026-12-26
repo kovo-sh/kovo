@@ -230,13 +230,18 @@ export const personaLoginConfigSchema = personaLoginConfigFields.superRefine((va
 })
 export type PersonaLoginConfig = z.output<typeof personaLoginConfigSchema>
 
-/** The page a dead session is sent to. A JSON login's `loginUrl` is the API its credentials are posted to, never a page. */
-export function loginPageUrlOf(
+/**
+ * Where an app sends a dead session, by what the operator recorded: a browser login's `loginUrl` is the sign-in page, a
+ * JSON login's is the API its credentials are posted to. That is no page Kovo knows anything about, but an app that serves
+ * its form and its credential POST on one URL still redirects to it.
+ */
+export function loginTargetsOf(
   config: Pick<PersonaLoginConfig, 'adapter' | 'loginUrl'> | null | undefined,
-): string | undefined {
-  return config && canonicalPersonaLoginAdapter(config.adapter) !== 'json'
-    ? config.loginUrl
-    : undefined
+): { readonly loginUrl: string | undefined; readonly loginApiUrl: string | undefined } {
+  const recorded = config?.loginUrl
+  return canonicalPersonaLoginAdapter(config?.adapter) === 'json'
+    ? { loginUrl: undefined, loginApiUrl: recorded }
+    : { loginUrl: recorded, loginApiUrl: undefined }
 }
 
 /** Whether an account signs in with what the app mails it, and so has no password. */

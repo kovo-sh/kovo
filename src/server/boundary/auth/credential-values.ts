@@ -22,8 +22,18 @@ export const cookieCredentialValue = (value: string): CookieCredentialValue | nu
 export const bearerCredentialValue = (value: string): BearerCredentialValue | null =>
   BEARER_CREDENTIAL_RE.test(value) ? (value as BearerCredentialValue) : null
 
+/** The text a cookie value encodes: percent-encoding is no randomness of its own (`theme%3Ddark` holds no digit). */
+function percentDecoded(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value // a bare `%`: the value is what it says
+  }
+}
+
 /** Shannon entropy (bits/char) plus mixed letter/digit classes: random tokens, not words, paths, or numbers. */
-export function isTokenLike(value: CookieCredentialValue | BearerCredentialValue): boolean {
+export function isTokenLike(credential: CookieCredentialValue | BearerCredentialValue): boolean {
+  const value = percentDecoded(credential)
   if (value.startsWith('/') || value.includes('//')) return false
   if (!/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) return false
   const counts = new Map<string, number>()

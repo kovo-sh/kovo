@@ -16,7 +16,6 @@
  * fork and feeds only that fork's role-denial ledger (`roleDenialLedgerOf`; none open: no ledger at all). A hop no wire
  * tap attested a universe for is persisted without one and cuts its origin's canonical veto transcript (fail closed).
  */
-import { loginPageUrlOf } from '../../domain.ts'
 import {
   bindBrowserDispatchOpener,
   takeVisitDispatch,
@@ -156,7 +155,7 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
           x,
           traceHeaders,
           traceBody,
-          loginPageUrlOf(pRec?.loginConfig) ?? null,
+          pRec?.loginConfig?.loginUrl ?? null,
         ),
       })
       dropped += feed.dropped

@@ -11,7 +11,7 @@ import {
   reauthErrorClass,
   type SessionExpiryReason,
 } from '../auth/session-liveness.ts'
-import { loginPageUrlOf } from '../../../domain.ts'
+import { loginTargetsOf } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
@@ -115,7 +115,7 @@ function firstHopOf(
     ...{ status, headers: wireHeaders, body: capturedBodyText(res.captured) },
     bodyIncomplete: res.captured.kind === 'truncated',
     requestOrigin: liveness.origin,
-    loginUrl: loginPageUrlOf(persona?.loginConfig),
+    ...loginTargetsOf(persona?.loginConfig),
     request: { method: 'GET', pathAndQuery: liveness.pathAndQuery },
   })
   const expiry = verdict.status === 'dead' ? verdict.reason : null

@@ -28,6 +28,8 @@ import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 interface AuthLivenessCalibration extends Partial<Omit<BrowserLivenessCalibration, 'url' | 'bodySource'>> {
   requestOrigin?: string | undefined
   loginUrl?: string | null | undefined
+  /** The API a JSON login posts to: no page to verify on, yet a redirect to exactly it is a login redirect. */
+  loginApiUrl?: string | null | undefined
   /** A saved DOM fingerprint needs recapture before it can establish liveness on this route. */
   requiresWireCalibration?: true
 }
@@ -297,6 +299,8 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
   const base = requestOrigin ?? requested?.origin ?? PROBE_BASE
   const final = httpUrl(input.finalUrl, base)
   const login = httpUrl(input.loginUrl, base)
+  const loginApi = httpUrl(input.loginApiUrl, base)
+  const isLogin = (target: URL): boolean => matchesLoginUrl(target, login) || matchesLoginUrl(target, loginApi)
   // A verification route that IS the login page renders `2xx` for a dead session: it can never establish liveness.
   const verifyTarget = login && input.verificationPath !== undefined
     ? httpUrl(input.verificationPath, requestOrigin ?? login.origin) : null
@@ -308,7 +312,7 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
 
   // A followed navigation's HTTP/DOM evidence belongs to its final origin.
   if (input.finalUrl !== undefined && (!final || (base !== PROBE_BASE && final.origin !== base))) {
-    return final && moved && matchesLoginUrl(final, login)
+    return final && moved && isLogin(final)
       ? { status: 'dead', reason: 'login_redirect', redirectTarget: final.href }
       : { status: 'inconclusive', reason: 'unexpected_status' }
   }
@@ -335,12 +339,12 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
     if (drift === 'privilege_drift') return { status: 'inconclusive', reason: 'privilege_drift' }
   }
 
-  if (moved && matchesLoginUrl(landed, login)) {
+  if (moved && isLogin(landed)) {
     return { status: 'dead', reason: 'login_redirect', redirectTarget: landed.href }
   }
 
   if (status === undefined || (status >= 200 && status < 300)) {
-    if (!requested || !matchesLoginUrl(requested, login)) {
+    if (!requested || !isLogin(requested)) {
       if (onRequestedRoute && matchesAnonymousShell(input, body)) {
         return { status: 'dead', reason: 'spa_login_shell' }
       }
@@ -349,7 +353,7 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
           const header = headers[name]
           const raw = name === 'x-action-redirect' ? header?.replace(/;(?:push|replace)$/, '') : header
           const target = httpUrl(raw?.trim(), requested?.href ?? base)
-          if (target && matchesLoginUrl(target, login)) {
+          if (target && isLogin(target)) {
             return { status: 'dead', reason: 'rpc_login_redirect', redirectTarget: target.href }
           }
         }

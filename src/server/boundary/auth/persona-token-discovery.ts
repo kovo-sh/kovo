@@ -235,9 +235,6 @@ async function replaySandwich(
   const label = withCookieSession ? 'cookie-session' : 'anonymous'
   const baseline = await probe(null, withCookieSession, 'token_baseline')
   if (!baseline) return { kind: 'unstable', reason: `${label} replay baseline unavailable` }
-  // A throttled or failing target cannot tell one bearer from another.
-  if (baseline.status >= 400 && !isRefusal(baseline.status))
-    return { kind: 'unstable', reason: `${label} replay baseline answered ${baseline.status}` }
   for (const candidate of replayable) {
     const before = await probe(decoyLike(candidate), withCookieSession, 'forged_token')
     // RFC 6585 §5: the target refuses any bearer of this length, so this value cannot be its bearer.
@@ -262,6 +259,9 @@ async function replaySandwich(
         reason: `replay baseline drifted across ${candidate.path} (${label} vs ${candidate.shape} decoy after)`,
       }
     }
+    // A throttled or failing baseline is no refusal: another status than it says nothing about the bearer.
+    if (baseline.status >= 400 && !isRefusal(baseline.status))
+      return { kind: 'unstable', reason: `${label} replay baseline answered ${baseline.status}` }
     return { kind: 'confirmed', token: candidate }
   }
   return { kind: 'unconfirmed' }

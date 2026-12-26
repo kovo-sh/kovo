@@ -1,4 +1,4 @@
-import { loginPageUrlOf } from '../../../domain.ts'
+import { loginTargetsOf } from '../../../domain.ts'
 import { calibrationForRequest, detectSessionExpiry } from '../auth/session-liveness.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { RawHttpResponse } from './broker-types.ts'
@@ -20,7 +20,7 @@ export function classifyBrokerSession(
     body: response.body,
     bodyIncomplete: response.bodyTruncated,
     requestOrigin: url.origin,
-    loginUrl: loginPageUrlOf(persona?.loginConfig),
+    ...loginTargetsOf(persona?.loginConfig),
     request: {
       method,
       pathAndQuery,
