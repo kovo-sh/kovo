@@ -82,6 +82,6 @@ test('a fully sealed cross-principal 2xx + anon 401 capsule on a producer-less s
     }
     const { leads, drops } = selectWireLeads({ rows: [row], confirmed: [] })
     assert.equal(leads.length, 0, reasonCode)
-    assert.equal(drops.get('reject_class_not_admissible'), 1, reasonCode)
+    assert.equal(drops.get('reject_code_unregistered'), 1, reasonCode)
   }
 })

@@ -323,6 +323,8 @@ export function bindConfirmedFindingIdentity(
         endpoint,
         method,
         opId,
+        // A declarative replay names its inputs in model-written spec fields, which attest no mutated input.
+        mutation: { kind: 'unrecorded' },
       })
     : null
   return {

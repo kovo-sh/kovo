@@ -155,10 +155,11 @@ test('predicate 1: a non-2xx, anonymous, or unbound probe never admits', () => {
   const missing = { ...unbound.snapshot, claims: { ...unbound.snapshot.claims, probe: 'nope' } }
   assert.deepEqual(dropsOf([{ id: 'u', snapshot: missing }]), { probe_operation_unbound: 1 })
   // Own class: a hard-drop lattice class (glue / flash-suppliable / inconclusive / unknown) never admits.
-  for (const reasonCode of ['throttled_429', 'never_registered_code_xyz'])
-    assert.deepEqual(dropsOf([admissible('c', PATH, { reasonCode })]), {
-      reject_class_not_admissible: 1,
-    })
+  for (const [reasonCode, drop] of [
+    ['throttled_429', 'reject_class_not_admissible'],
+    ['never_registered_code_xyz', 'reject_code_unregistered'],
+  ] as const)
+    assert.deepEqual(dropsOf([admissible('c', PATH, { reasonCode })]), { [drop]: 1 })
 })
 
 test('predicate 2: only a committed finding suppresses its operation, opId-aware', () => {

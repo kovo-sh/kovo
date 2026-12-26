@@ -22,6 +22,7 @@
  * terminal class.
  */
 import { httpMethods, type HttpMethod, type SecondaryEndpointAnchor } from '../../../domain.ts'
+import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
@@ -37,6 +38,7 @@ import {
 } from '../../verify/confirmed-finding-copy.ts'
 import type { FindingSink } from '../../verify/finding-sink.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
+import { carrierSlot } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { routeSettlesNonAuthz } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { createProveHostKernel } from '../../verify/coding-prove/prove-host-ports.ts'
 import {
@@ -458,6 +460,56 @@ function plantingWriteAnchorOf(
   }
 }
 
+/** The test for the host-minted value a stamped arm mutated its request with; `null`: a baseline or an unstamped hop. */
+function mintedValueTestOf(
+  fact: Readonly<HostExchangeFact>,
+): ((value: string) => boolean) | null {
+  const { hostBooleanPair: pair, hostExpressionChallenge: expression } = fact
+  if (pair && pair.arm !== 'baseline') return value => value === pair.mintedValue
+  if (expression) return value => value.includes(expression.expressionSyntax)
+  return null
+}
+
+/**
+ * What the confirming rounds mutated, read from host facts only: the one request slot of the recorded wire that carries
+ * the host-minted value of every stamped arm on the attributed operation (never the `param` a script declared at mint
+ * time). An authorization route or a composite chain is a claim about the operation. No stamped arm there (a second-order
+ * proof plants on another route), a slot the wire does not single out, or arms on several slots is `unrecorded`.
+ */
+function mutationIdentityOf(
+  r: HostConfirmedProofReceipt,
+  target: ResolvedReceiptTarget,
+  recorded: readonly Readonly<HostExchangeFact>[],
+): MutationIdentity {
+  if (r.target.kind === 'chain_composite') return { kind: 'whole_operation' }
+  const route = resolveOracleRoute(r.oracle)
+  if (route !== null && !routeSettlesNonAuthz(route)) return { kind: 'whole_operation' }
+  const pathOf = (pathAndQuery: string) => pathAndQuery.split('?', 1)[0]
+  const slots = new Set<string | null>()
+  for (const f of recorded) {
+    const carries = mintedValueTestOf(f)
+    if (
+      carries === null ||
+      f.origin !== target.origin ||
+      f.method !== target.method ||
+      pathOf(f.pathAndQuery) !== pathOf(target.pathAndQuery)
+    )
+      continue
+    const sent = {
+      ...{ exchangeId: f.exchangeId, origin: f.origin, method: f.method },
+      ...{ pathAndQuery: f.pathAndQuery, requestBody: f.rawRequestBody },
+      requestHeaders: f.requestHeaders ?? {},
+    }
+    slots.add(carrierSlot(sent, carries))
+  }
+  const [slot] = slots
+  if (slots.size !== 1 || !slot) return { kind: 'unrecorded' }
+  const input = slot.startsWith('body:')
+    ? ({ kind: 'param', name: slot.slice('body:'.length), location: 'body' } as const)
+    : ({ kind: 'param', name: slot, location: 'query' } as const)
+  return { kind: 'input', input }
+}
+
 function persistHostConfirmedReceipt(
   deps: {
     readonly sink: FindingSink
@@ -539,6 +591,7 @@ function persistHostConfirmedReceipt(
     method,
     path: pathAndQuery,
     ...(opId ? { opId } : {}),
+    mutation: mutationIdentityOf(r, target, recorded),
     vulnClass: r.vulnClass,
     sourceOrigins: [...new Set([origin, ...recorded.map(f => f.origin)])],
     receipt,

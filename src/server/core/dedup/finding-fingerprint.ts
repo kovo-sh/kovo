@@ -27,6 +27,16 @@ export interface MutatedInput {
   location?: string
 }
 
+/**
+ * What a confirmed finding says its proof mutated. `input`: the one input the host attests its confirming rounds varied;
+ * `whole_operation`: the operation itself is the unit (an authorization or composite-chain claim); `unrecorded`: the
+ * host attests no single input. Only `input` adds a fingerprint component; the other arms keep the operation-wide key.
+ */
+export type MutationIdentity =
+  | { readonly kind: 'input'; readonly input: MutatedInput }
+  | { readonly kind: 'whole_operation' }
+  | { readonly kind: 'unrecorded' }
+
 export interface FindingFingerprintInput {
   origin: string
   cwe?: string | null

@@ -138,7 +138,7 @@ function multipartSlotsOf(
 }
 
 /** The sole request slot whose value carries `needle` (exact for boolean arms, substring for expressions). */
-function carrierSlot(
+export function carrierSlot(
   target: ProveExchangeCustodyTarget,
   matches: (value: string) => boolean,
   parts?: readonly RuntimeMultipartPart[],

@@ -64,6 +64,7 @@ import {
   isClassifiedRejectCode,
   isHardDropRejectClass,
   isTargetSafeCode,
+  readRejectCode,
   type RejectCodeWitness,
 } from './reject-lattice.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -155,6 +156,8 @@ export type WireLeadDrop =
   | 'probe_not_live_2xx'
   | 'probe_anonymous_on_access_control'
   | 'reject_class_not_admissible'
+  /** The reject code is in no registry (a new or misspelled one): a drop like any unknown code, named apart. */
+  | 'reject_code_unregistered'
   | 'operation_already_confirmed'
   | 'operation_kernel_refuted'
   | 'operation_anon_2xx'
@@ -170,6 +173,8 @@ export interface WireVetoedOperation extends LeadOperation {
 export interface WireLeadSelection {
   readonly leads: readonly KernelRejectLead[]
   readonly drops: ReadonlyMap<WireLeadDrop, number>
+  /** The codes behind `reject_code_unregistered`, by token. */
+  readonly unregisteredRejectCodes: ReadonlyMap<string, number>
   /** Rejected capsules whose refutation, integrity failure or Stage E gap suppresses their operation (any family). */
   readonly refutingCapsules: number
   /**
@@ -646,6 +651,7 @@ function selectFromSummaries(
 ): WireLeadSelection {
   const drops = new Map<WireLeadDrop, number>()
   const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
+  const unregisteredRejectCodes = new Map<string, number>()
   const live = rows.flatMap(r => (r.bound ? [{ r, b: r.bound }] : []))
   const holding = live.filter(({ b }) => b.holdsLeads !== 'none')
   const held = new Set(holding.flatMap(({ r, b }) => refutationKeysOf(r, b, b.holdsLeads)))
@@ -713,7 +719,13 @@ function selectFromSummaries(
     if (!reachesClaim(b.reached, b.isAccessControl)) count('probe_not_live_2xx')
     else if (b.probeIsAnon && b.isAccessControl) count('probe_anonymous_on_access_control')
     else if (isHardDropRejectClass(cls)) {
-      count('reject_class_not_admissible')
+      const reading = readRejectCode(r.reasonCode)
+      if (reading.kind === 'registered') count('reject_class_not_admissible')
+      else {
+        count('reject_code_unregistered')
+        const seen = unregisteredRejectCodes.get(reading.token) ?? 0
+        unregisteredRejectCodes.set(reading.token, seen + 1)
+      }
       if (b.refutesAlone && !isProved(r, b)) recordVeto()
     } else if (isProved(r, b)) count('operation_already_confirmed')
     else if (isRefuted(refuted, r.oracle, b)) veto('operation_kernel_refuted')
@@ -756,7 +768,10 @@ function selectFromSummaries(
   )
   // An admitted attempt on another object or persona keeps the claim open: only a claim with no lead left is vetoed.
   const wireVetoes = [...vetoed.values()].flatMap(v => (byClaim.has(v.claim) ? [] : [v.veto]))
-  return vetoDisjointSelection({ leads, drops, refutingCapsules: holding.length, wireVetoes })
+  return vetoDisjointSelection({
+    ...{ leads, drops, unregisteredRejectCodes, wireVetoes },
+    refutingCapsules: holding.length,
+  })
 }
 
 /** The pure pre-close selector: one open lead per (operation, oracle) (every admitted lead, uncapped). */
