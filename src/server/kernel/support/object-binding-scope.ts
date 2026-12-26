@@ -148,14 +148,12 @@ export interface ScopedAddress {
 
 /** Re-exported for the graph's address readers (the minted-int legs own them; see `object-binding-minted-int-legs.ts`). */
 export { exchangeOperationBinding, responseShowsKey } from './object-binding-minted-int-legs.ts'
+/** W0: moved to `shared-authz-bedrock.ts`; re-exported for importers not yet migrated. */
+export { isSmallIntKey } from './shared-authz-bedrock.ts'
 export type { MintedIntQuery, MintedIntRefusal }
 
 const TARGET_MARK = '/object'
 const scopeMark = (i: number): string => `/scope/${i}`
-
-/** A small positive decimal integer (<= 15 digits, no sign, no leading zero): never a run-unique baseline id alone. */
-export const isSmallIntKey = (t: unknown): t is string =>
-  typeof t === 'string' && t.length <= 15 && isDecimalIntKey(t)
 
 const anchorKey = (a: SlottedAnchorClaim): string | null =>
   a.kind === 'tenant_ref' || a.kind === 'prober_scope'

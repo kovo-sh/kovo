@@ -49,7 +49,7 @@ import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import { exchangeRefusal, isRefusedExchange } from '../support/canonical-refusal.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
-import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
+import { type FactCustodyView, sealFactCustodyView } from '../support/shared-authz-bedrock.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/auth-state-machine.ts` must classify (it fails `tsc` on a gap). */
 export type AuthStateMachineRejectCode =

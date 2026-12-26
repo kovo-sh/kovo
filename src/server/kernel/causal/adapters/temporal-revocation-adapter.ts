@@ -74,7 +74,7 @@ import {
   isSingleLocationUri,
   normalizedRedirectPath,
 } from '../../support/redirect-target-grammar.ts'
-import { idTokens } from '../../support/object-binding-id-plane.ts'
+import { idTokens } from '../../support/shared-authz-bedrock.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 
 /** The arm is wire-denied as an attested credit (a wire `401` / `403` or an auth-sink redirect). */

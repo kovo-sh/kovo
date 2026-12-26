@@ -36,14 +36,7 @@ import type {
 } from '../../host-db-snapshot-log.ts'
 import { comparePrivilege, normalizeRole } from '../invariants/oracle-invariants-1.ts'
 import type { ActorIdentity } from '../ir/oracle-invariants-types.ts'
-import {
-  compareHostOrder,
-  hostSpanOf,
-  strictlyBeforeByHostOrder,
-  type HostCustodyRelation,
-  type HostOrderArm,
-  type HostSpanStamp,
-} from '../support/host-order.ts'
+import type { HostOrderArm } from '../support/host-order.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
@@ -71,6 +64,7 @@ import type {
   DbRowDiffStageInput,
   PeerDischarge,
 } from './db-row-diff-types.ts'
+import { armPlace, before, notAfter, snapPlace } from './db-row-frame.ts'
 import { actorWireReachesKey } from './db-row-actor-reach.ts'
 import { carriesToken, uniformCanaryBits } from './db-row-ownership.ts'
 import {
@@ -90,33 +84,10 @@ export {
   probeRequestValues,
   type ProbeRequestValues,
 } from './db-row-diff-request-values.ts'
-
-// ---- host order (never a raw stamp comparison) ----
-
-const spanned = (s: HostSpanStamp): boolean => typeof s === 'object' && 'sent' in s
-/** Both arms carry a validated host span on the round's counter (the base relation; an untimed arm never orders). */
-const bothSpanned = (a: HostOrderArm, b: HostOrderArm): boolean =>
-  spanned(a.span) && spanned(b.span)
-export const armPlace = (arm: CustodyArm): HostOrderArm => ({
-  span: hostSpanOf(arm.fact.hostOrder?.sent, arm.fact.hostOrder?.done),
-})
-export const before = (a: HostOrderArm, b: HostOrderArm): boolean =>
-  strictlyBeforeByHostOrder(a, b, bothSpanned)
-
-/** Host tick `a` is no later than tick `b` on the round's counter (both validated stamps; `compareHostOrder` only). */
-export function notAfter(a: number, b: number): boolean {
-  const [x, y] = [{ span: hostSpanOf(a, a) }, { span: hostSpanOf(b, b) }]
-  const base = (l: HostOrderArm, r: HostOrderArm): HostCustodyRelation =>
-    bothSpanned(l, r) ? 'before' : 'unordered'
-  return bothSpanned(x, y) && compareHostOrder(y, x, base) !== 'before'
-}
+/** W0: the host-order places live in `db-row-frame.ts`; re-exported for the sibling db-row stages. */
+export { armPlace, before, snapPlace } from './db-row-frame.ts'
 
 // ---- the bracket's host order ----
-
-/** A host snapshot's place on the round's counter (its read span). */
-export const snapPlace = (s: HostDbRowSnapshotFact): HostOrderArm => ({
-  span: hostSpanOf(s.span.startOrder, s.span.endOrder),
-})
 
 /**
  * `s0 ≺ every control ≺ s1 ≺ probe ≺ s2 ≺ s3`, each link strict on host spans, the probe and every control on the

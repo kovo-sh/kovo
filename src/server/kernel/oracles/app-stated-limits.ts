@@ -40,7 +40,7 @@ import {
   isVolatileTransportHeader,
   repeatsHeaderName,
 } from '../support/request-credentials.ts'
-import { sealFactCustodyView, type FactCustodyView } from '../support/scoped-capability-lattice.ts'
+import { sealFactCustodyView, type FactCustodyView } from '../support/shared-authz-bedrock.ts'
 import { REDACTED_PLACEHOLDER_RE } from '../support/signed-url-parse.ts'
 import { sameWireBody, wireBodyIdentity } from '../support/wire-body-identity.ts'
 import { foldStatus } from '../support/typed-outcome.ts'

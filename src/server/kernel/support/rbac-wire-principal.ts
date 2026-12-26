@@ -34,12 +34,15 @@ import {
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
+import { canonicalCustodyAnchors } from './shared-authz-bedrock.ts'
 import { requestTokens, sameDecodedOperation } from './rbac-wire-readback.ts'
 import { hasRedirHdr } from './rbac-wire-visibility-calibration.ts'
 import { normStr } from '../support/tenant-identity.ts'
 import type { PrincipalRelation } from './rbac-markup-readback.ts'
 
 export { selfIdNorm }
+/** W0: moved to `shared-authz-bedrock.ts`; re-exported for importers not yet migrated. */
+export { canonicalCustodyAnchors } from './shared-authz-bedrock.ts'
 
 /**
  * Session-teardown / re-authentication response headers: any of them makes a `401` ambiguous. `WWW-Authenticate` is
@@ -81,20 +84,6 @@ export type SelfIdentity =
     }
 type Unanchored = Extract<SelfIdentity, { kind: 'unanchored' }>
 const unanchored = (reason: Unanchored['reason']): Unanchored => ({ kind: 'unanchored', reason })
-
-/** Canonical custody anchor set: normalized, non-empty, minus excluded values. */
-export function canonicalCustodyAnchors(
-  raw: readonly unknown[] | null | undefined,
-  excluded: readonly string[] = [],
-): readonly string[] {
-  const ex = new Set(excluded.map(selfIdNorm).filter(Boolean)),
-    out = new Set<string>()
-  for (const v of raw ?? []) {
-    const n = selfIdNorm(v)
-    if (n.length >= 2 && !ex.has(n)) out.add(n)
-  }
-  return Object.freeze([...out].sort())
-}
 
 type Leaves = ReadonlyMap<string, string>
 /** A response as the sealed view shows it whole, or `null` (unseen: the view cannot show it whole). */

@@ -89,6 +89,7 @@
     "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
     "src/server/kernel/causal/db-row-diff-stage.ts",
     "src/server/kernel/causal/db-row-diff-types.ts",
+    "src/server/kernel/causal/db-row-frame.ts",
     "src/server/kernel/causal/db-row-insert-stage.ts",
     "src/server/kernel/causal/db-row-ownership.ts",
     "src/server/kernel/causal/db-row-prior-replay.ts",
@@ -451,6 +452,7 @@
     "src/server/kernel/support/secondary-fk-own-witness.ts",
     "src/server/kernel/support/session-boundary.ts",
     "src/server/kernel/support/session-custody.ts",
+    "src/server/kernel/support/shared-authz-bedrock.ts",
     "src/server/kernel/support/signed-url-exchange.ts",
     "src/server/kernel/support/signed-url-mint.ts",
     "src/server/kernel/support/signed-url-parse.ts",
@@ -2066,6 +2068,16 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/db-row-frame.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/causal/db-row-insert-stage.ts",
@@ -6775,6 +6787,20 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/support/shared-authz-bedrock.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
     },
     {
       "file": "src/server/kernel/support/signed-url-exchange.ts",

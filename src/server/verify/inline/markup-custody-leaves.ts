@@ -8,7 +8,7 @@
  * request itself echoes (decoded path segments and query values) and the excluded values (tenant) never anchor: an
  * id-free read proves self identity only through what the server rendered on its own.
  */
-import { canonicalCustodyAnchors } from '../../kernel/support/rbac-wire-principal.ts'
+import { canonicalCustodyAnchors } from '../../kernel/support/shared-authz-bedrock.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { decodePathSegment } from '../../resource-harvest.ts'
 

@@ -31,13 +31,10 @@
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { sealFactTranscript } from './shared-authz-bedrock.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
 import { normStr } from './tenant-identity.ts'
-import {
-  exchangeMentions,
-  sealedRequestBody,
-  sealFactTranscript,
-} from './tenancy-wire-primitives.ts'
+import { exchangeMentions, sealedRequestBody } from './tenancy-wire-primitives.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
@@ -78,6 +75,9 @@ import type {
   PlantedRowCustody,
   SlotRole,
 } from './object-binding-types.ts'
+
+/** W0: moved to `shared-authz-bedrock.ts`; re-exported for importers not yet migrated. */
+export { idTokens } from './shared-authz-bedrock.ts'
 
 type JsonRecord = Readonly<Record<string, unknown>>
 
@@ -449,23 +449,6 @@ const idKeyHolds = (n: unknown, id: string, d = 0): boolean =>
             )) ||
         idKeyHolds(v, id, d + 1),
     ))
-/**
- * Maximal `[A-Za-z0-9_-]` runs of `s` that are id-shaped (an alphanumeric first character and a digit: the oracles'
- * `isIdSegment` over such a run); a char walk.
- */
-export function idTokens(s: string): string[] {
-  const out: string[] = []
-  let cur = ''
-  for (const ch of `${s} `) {
-    const lo = ch.toLowerCase()
-    if ((lo >= 'a' && lo <= 'z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '-') cur += ch
-    else {
-      if (/^[A-Za-z0-9]/.test(cur) && /\d/.test(cur)) out.push(cur)
-      cur = ''
-    }
-  }
-  return out
-}
 
 /**
  * `f` names `id` (veto reading: an unobservable plane counts). A long id: any whole-token mention in any plane. C10V4: a

@@ -13,15 +13,10 @@ import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { KernelHandleUniverse } from '../primitives/obligation-types.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
+import type { HostUniverseStamp } from './shared-authz-bedrock.ts'
 
-/**
- * P46: the state universe the host's dispatch ledger attests a hop reached (the live target or one lab fork), or an
- * explicit `unattested`: the hop may have touched any universe, so nothing is isolated (fail closed). Every host producer
- * and the replay hydrator must state it; leaving it out is a compile error.
- */
-export interface HostUniverseStamp {
-  readonly stateUniverse: KernelHandleUniverse
-}
+export type { HostUniverseStamp } from './shared-authz-bedrock.ts'
+
 /** A kernel input hop: `TenancyCanaryExchange` does not declare the stamp, so {@link handleUniverseOf} is its one reader. */
 type KernelHop = OracleExchangeLike & Partial<HostUniverseStamp>
 
