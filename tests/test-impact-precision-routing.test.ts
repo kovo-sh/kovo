@@ -153,6 +153,44 @@ describe('closure-lane precision routing (fixture repo)', () => {
     }
   })
 
+  test('CLI and viewer code runs its importing and directory-loading suites; an unobserved file stays FULL', t => {
+    const root = fixture(t)
+    write(root, 'packages/pr-cli/src/run.mjs', 'export const run = 1\n')
+    write(root, 'packages/pr-cli/assets/entry.mjs', 'process.exit(0)\n')
+    write(
+      root,
+      'packages/pr-cli/src/layer.mjs',
+      "export const ASSETS = new URL('../assets/', import.meta.url)\n",
+    )
+    write(root, 'packages/pr-lone/x.mjs', 'export const x = 1\n')
+    write(root, 'tools/pr-view/copy.ts', 'export const copy = 1\n')
+    for (const [name, spec] of [
+      ['cli', '../packages/pr-cli/src/run.mjs'],
+      ['layer', '../packages/pr-cli/src/layer.mjs'],
+      ['copy', '../tools/pr-view/copy.ts'],
+    ])
+      write(root, `tests/pr-${name}.test.ts`, T(`import * as m from '${spec}'\nvoid m`))
+    assertScoped(
+      closure(root, ['packages/pr-cli/src/run.mjs']),
+      ['tests/pr-cli.test.ts'],
+      ['tests/pr-copy.test.ts'],
+    )
+    assertScoped(
+      closure(root, ['tools/pr-view/copy.ts']),
+      ['tests/pr-copy.test.ts'],
+      ['tests/pr-cli.test.ts'],
+    )
+    // Nothing imports the entry file: the module that copies its directory carries the change to its suite.
+    assertScoped(
+      closure(root, ['packages/pr-cli/assets/entry.mjs']),
+      ['tests/pr-layer.test.ts'],
+      ['tests/pr-cli.test.ts'],
+    )
+    const lone = closure(root, ['packages/pr-lone/x.mjs'])
+    assert.equal(lone.mode, 'full')
+    assert.match(lone.reason, /^shipped file under packages\/ has no path referrer/)
+  })
+
   test('a deleted file is a ghost node: suites still naming it are selected, not the FULL inventory', t => {
     const root = fixture(t)
     assertScoped(closure(root, ['src/pr-gone.ts']), ['tests/gone-ref.test.ts'])
