@@ -113,6 +113,7 @@ describe('settleCausalArming', () => {
       twins: [],
       race: {
         invariant: { kind: 'single_winner', burst: empty, sequential: [] },
+        stateCustody: { kind: 'forked_equal' },
         barrierOverlap: { kind: 'host_barrier', releaseTick: 1 },
         otherWrites: [],
       },

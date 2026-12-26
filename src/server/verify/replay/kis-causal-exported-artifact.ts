@@ -24,7 +24,8 @@ const isTarget = (t: unknown): boolean =>
   isRec(t) &&
   (t.kind === 'sub_capability' ||
     t.kind === 'auth_gated_resource_id' ||
-    ((t.kind === 'anon_index' || t.kind === 'probe_index') && isStr(t.index)))
+    ((t.kind === 'anon_index' || t.kind === 'probe_index') && isStr(t.index)) ||
+    (t.kind === 'cross_tenant_template' && isStr(t.peerExport) && isStr(t.peerDownload)))
 const isExportMint = (m: unknown): boolean =>
   isRec(m) &&
   (m.kind === 'sync' || (m.kind === 'async_poll' && isStr(m.jobPoll) && isStrList(m.pollSeries)))

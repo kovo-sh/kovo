@@ -2,7 +2,7 @@
  * The `causal_authz` KIS capsule upcaster (`upcastKisCausalCapsule`, applied by the single production reader
  * `readKernelInputSnapshot`) and the JSON leaf guards it shares with the structural gate (`kis-causal-capsule.ts`).
  *
- * Two lossless steps, each a verdict-preserving re-encoding of a recorded capsule:
+ * Lossless steps, each a verdict-preserving re-encoding of a recorded capsule:
  *  - CC-W1A `v2 -> v3`: the envelope is carried byte-identical under `schemaVersion: 3` (see `upcastKisCausalCapsule`);
  *  - DJ-DB-OWNERSHIP-PLANE M6 (`upcastDbBracket`): a recorded cross-tenant DB bracket is re-encoded into the tagged
  *    bracket ADT (`db-row-diff-types.ts`). An untagged bracket is the legacy write encoding (the kernel judged every
@@ -11,7 +11,9 @@
  *    `unquiesced`, an uncertain epoch or a foreign mutation in the window: every one rejected by the stages as
  *    `db_row_diff_origin_not_quiesced`) becomes the bare `{ kind: 'unquiesced' }`. A bracket already in canonical form is
  *    returned as the same object, so a current capsule replays byte-for-byte; an unknown bracket kind is left untouched
- *    and refused whole by the gate (never coerced).
+ *    and refused whole by the gate (never coerced);
+ *  - FN6-K5: a `secret_mint` disclosure's `lowBefore` read becomes its `observed` viewer baseline (`upcastDisclosure`)
+ *    and an untagged race its `forked_equal` state custody (`upcastRace`): the one reading each had when recorded.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
@@ -119,9 +121,36 @@ function upcastDbBracket(v: unknown): unknown {
   return { kind, ...rest, originQuiesce }
 }
 
-/** The capsule's cross-tenant request with its DB bracket upcast (`causal` itself when there is none to re-encode). */
-function upcastCausalRequest(causal: unknown): unknown {
-  if (!isRec(causal) || causal.dbRowDiff === undefined) return causal
+/** A recorded `secret_mint` disclosure's bare `lowBefore` read re-encoded as the `observed` viewer baseline (C-26). */
+function upcastDisclosure(v: unknown): unknown {
+  if (!isRec(v) || v.kind !== 'secret_mint' || v.viewerBaseline !== undefined) return v
+  if (!isStr(v.lowBefore)) return v
+  const { lowBefore: arm, ...rest } = v
+  return { ...rest, viewerBaseline: { kind: 'observed', arm } }
+}
+
+/** A recorded race with no state custody claimed equal fresh baselines, the only reading there was (C-23). */
+const upcastRace = (v: unknown): unknown =>
+  isRec(v) && v.stateCustody === undefined ? { ...v, stateCustody: { kind: 'forked_equal' } } : v
+
+/** `rec` with member `key` re-encoded (`rec` itself when that member is absent or already canonical). */
+function upcastMember(
+  rec: Record<string, unknown>,
+  key: string,
+  upcast: (v: unknown) => unknown,
+): Record<string, unknown> {
+  if (rec[key] === undefined) return rec
+  const next = upcast(rec[key])
+  return next === rec[key] ? rec : { ...rec, [key]: next }
+}
+
+/** The capsule's request with every retired member re-encoded (`causal` itself when there is none). */
+function upcastCausalRequest(request: unknown): unknown {
+  if (!isRec(request)) return request
+  const onEffect = (e: unknown) => (isRec(e) ? upcastMember(e, 'disclosure', upcastDisclosure) : e)
+  const disclosed = upcastMember(request, 'disclosure', upcastDisclosure)
+  const causal = upcastMember(upcastMember(disclosed, 'effect', onEffect), 'race', upcastRace)
+  if (causal.dbRowDiff === undefined) return causal
   const dbRowDiff = upcastDbBracket(causal.dbRowDiff)
   return dbRowDiff === causal.dbRowDiff ? causal : { ...causal, dbRowDiff }
 }

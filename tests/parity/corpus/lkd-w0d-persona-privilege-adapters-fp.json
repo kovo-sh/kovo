@@ -454,8 +454,11 @@
             "plant": {
               "arm": "ex-4"
             },
-            "lowBefore": {
-              "arm": "ex-3"
+            "viewerBaseline": {
+              "kind": "observed",
+              "arm": {
+                "arm": "ex-3"
+              }
             },
             "exposure": {
               "arm": "ex-7"
@@ -825,8 +828,11 @@
             "plant": {
               "arm": "ex-4"
             },
-            "lowBefore": {
-              "arm": "ex-3"
+            "viewerBaseline": {
+              "kind": "observed",
+              "arm": {
+                "arm": "ex-3"
+              }
             },
             "exposure": {
               "arm": "ex-7"
@@ -1196,8 +1202,11 @@
             "plant": {
               "arm": "ex-4"
             },
-            "lowBefore": {
-              "arm": "ex-3"
+            "viewerBaseline": {
+              "kind": "observed",
+              "arm": {
+                "arm": "ex-3"
+              }
             },
             "exposure": {
               "arm": "ex-7"
@@ -1573,8 +1582,11 @@
             "plant": {
               "arm": "ex-4"
             },
-            "lowBefore": {
-              "arm": "ex-3"
+            "viewerBaseline": {
+              "kind": "observed",
+              "arm": {
+                "arm": "ex-3"
+              }
             },
             "exposure": {
               "arm": "ex-7"
@@ -1950,8 +1962,11 @@
             "plant": {
               "arm": "ex-4"
             },
-            "lowBefore": {
-              "arm": "ex-3"
+            "viewerBaseline": {
+              "kind": "observed",
+              "arm": {
+                "arm": "ex-3"
+              }
             },
             "exposure": {
               "arm": "ex-7"
@@ -2327,8 +2342,11 @@
             "plant": {
               "arm": "ex-4"
             },
-            "lowBefore": {
-              "arm": "ex-3"
+            "viewerBaseline": {
+              "kind": "observed",
+              "arm": {
+                "arm": "ex-3"
+              }
             },
             "exposure": {
               "arm": "ex-7"
@@ -2704,8 +2722,11 @@
             "plant": {
               "arm": "ex-4"
             },
-            "lowBefore": {
-              "arm": "ex-3"
+            "viewerBaseline": {
+              "kind": "observed",
+              "arm": {
+                "arm": "ex-3"
+              }
             },
             "exposure": {
               "arm": "ex-7"
@@ -3035,8 +3056,11 @@
           "plant": {
             "arm": "ex-2"
           },
-          "lowBefore": {
-            "arm": "ex-1"
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": {
+              "arm": "ex-1"
+            }
           },
           "exposure": {
             "arm": "ex-7"
@@ -3359,8 +3383,11 @@
           "plant": {
             "arm": "ex-2"
           },
-          "lowBefore": {
-            "arm": "ex-1"
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": {
+              "arm": "ex-1"
+            }
           },
           "exposure": {
             "arm": "ex-7"
@@ -3689,8 +3716,11 @@
           "plant": {
             "arm": "ex-2"
           },
-          "lowBefore": {
-            "arm": "ex-1"
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": {
+              "arm": "ex-1"
+            }
           },
           "exposure": {
             "arm": "ex-7"
@@ -4023,8 +4053,11 @@
             "plant": {
               "arm": "ex-2"
             },
-            "lowBefore": {
-              "arm": "ex-1"
+            "viewerBaseline": {
+              "kind": "observed",
+              "arm": {
+                "arm": "ex-1"
+              }
             },
             "exposure": {
               "arm": "ex-6"
@@ -4352,8 +4385,11 @@
             "plant": {
               "arm": "ex-2"
             },
-            "lowBefore": {
-              "arm": "ex-1"
+            "viewerBaseline": {
+              "kind": "observed",
+              "arm": {
+                "arm": "ex-1"
+              }
             },
             "exposure": {
               "arm": "ex-6"
@@ -4687,8 +4723,11 @@
             "plant": {
               "arm": "ex-2"
             },
-            "lowBefore": {
-              "arm": "ex-1"
+            "viewerBaseline": {
+              "kind": "observed",
+              "arm": {
+                "arm": "ex-1"
+              }
             },
             "exposure": {
               "arm": "ex-6"

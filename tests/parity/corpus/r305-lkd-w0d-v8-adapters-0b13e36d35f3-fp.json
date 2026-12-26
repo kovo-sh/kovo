@@ -327,7 +327,10 @@
             "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
           },
           "plant": "ex-7",
-          "lowBefore": "ex-6",
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": "ex-6"
+          },
           "exposure": "ex-10",
           "fieldPath": [
             {
@@ -547,7 +550,10 @@
             "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
           },
           "plant": "ex-6",
-          "lowBefore": "ex-5",
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": "ex-5"
+          },
           "exposure": "ex-9",
           "fieldPath": [
             {

@@ -126,7 +126,7 @@ function secretCase(f: SecretFixture = {}) {
     kind: 'secret_mint',
     mint: f.mint ?? MINT,
     plant: s.arms[1]!,
-    lowBefore: s.arms[0]!,
+    viewerBaseline: { kind: 'observed', arm: s.arms[0]! },
     exposure,
     fieldPath: SECRET_FIELD,
     anonControl: s.arms[n - 1]!,

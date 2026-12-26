@@ -8,7 +8,7 @@
  *    plus a non-trivial string / number leaf (a boolean / null carries at most one viewer-relative bit).
  *  - R2 non-owner-only taint: no projected exchange whose principal is not wire-BOUND to the custodian's (the viewer,
  *    a third member, an anonymous caller, an unobserved credential) ever sent or was served the leaf, in any host
- *    order, except the cited exposures themselves; an unprojectable fact taints. Only the custodian's own wire is
+ *    order, except the cited exposures themselves and the response of an identical repeat of one; an unprojectable fact taints. Only the custodian's own wire is
  *    exempt, so a shared catalog row, a members-wide library item or a value the viewer already saw is no disclosure.
  *  - R3 anonymous control: an anonymous read of the exposure target never shows the leaf (a public value is no leak).
  *  - R4 viewer withholding: the viewer's canonical read never shows the leaf and is a wire `401` / `403` or binds the
@@ -20,6 +20,15 @@
  * Host order, wholeness and the quiet window stay the caller's obligation tree; checks run in the caller's legacy
  * order (R3 / R5 anonymity, R1, R4, R5, R3 exposure, R2) so each pre-existing reject keeps its reason.
  */
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../../core/json/wire-json.ts'
+import { leafVisitor, walkJsonBounded } from '../../support/bounded-json-walk.ts'
+import { isDecimalIntKey } from '../../support/carries-token.ts'
+import { namesHandle } from '../../support/first-sight.ts'
+import { searchDecodedPlane } from '../../support/plane-decode.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import {
   bindCreatedEntity,
@@ -30,6 +39,96 @@ import {
   type CodecPath,
   type EntityHandle,
 } from '../entity-binding.ts'
+
+/** One viewer's identical request: a baseline and its readback, or an exposure and its repeat. */
+export const VIEWER_REQUEST = [
+  'origin',
+  'operation',
+  'object',
+  'principal',
+  'requestPlane',
+] as const
+
+/**
+ * C-27: a value sought on the wire. `text` reads as a raw / decoded substring; `decimal_int` reads as a numeral
+ * (`1250`, `"1250"`, `1.25e3`, an escaped form), never as digits inside a longer number, a timestamp or a hex id.
+ */
+export type WireNeedle =
+  | { readonly kind: 'text'; readonly raw: string }
+  | { readonly kind: 'decimal_int'; readonly digits: string }
+/** The needle of an identifier spelled `id` on the wire. */
+export const idNeedle = (id: string): WireNeedle =>
+  isDecimalIntKey(id) ? { kind: 'decimal_int', digits: id } : { kind: 'text', raw: id }
+
+function assertNever(x: never): never {
+  throw new TypeError(`unreachable private-read variant: ${JSON.stringify(x)}`)
+}
+
+/**
+ * A wire JSON body's keys, strings and numerals, each numeral as it was spelled on the wire (never its rounded double).
+ * `opaque`: not one unambiguous JSON document; `exhausted`: past the registered walk budget.
+ */
+export type JsonTexts =
+  | { readonly kind: 'opaque' }
+  | { readonly kind: 'exhausted' }
+  | {
+      readonly kind: 'json'
+      readonly keys: readonly string[]
+      readonly strings: readonly string[]
+      readonly numerals: readonly string[]
+    }
+export function jsonTexts(text: string): JsonTexts {
+  const wire = parseWireJsonText(text)
+  if (wire.kind !== 'unique') return { kind: 'opaque' }
+  const keys: string[] = []
+  const strings: string[] = []
+  const numerals: string[] = []
+  const onLeaf = (v: string | number | boolean): void => {
+    const leaf = typeof v === 'string' ? readSpelledLeaf(v) : null
+    if (leaf !== null) (leaf.valueType === 'json_number' ? numerals : strings).push(leaf.spelling)
+  }
+  const onEntry = (key: string): 'descend' => {
+    keys.push(key)
+    return 'descend'
+  }
+  const walk = walkJsonBounded(spelledJsonReading(wire), leafVisitor(onLeaf, { onEntry }))
+  return walk.kind === 'complete'
+    ? { kind: 'json', keys, strings, numerals }
+    : { kind: 'exhausted' }
+}
+
+/**
+ * `text` may name the decimal `id` as a handle ({@link namesHandle}, never a digit run inside a longer number or a hex
+ * canary), raw or under its escapes. An undecidable escape (`\u{...}`, `%uHHHH`, an exhausted decode) never rules it out.
+ */
+export function mayNameDecimal(text: string, id: string): boolean {
+  if (namesHandle(text, id)) return true
+  if (text.includes('\\u{') || text.toLowerCase().includes('%u')) return true
+  if (!text.includes('%') && !text.includes('\\') && !text.includes('&#')) return false
+  return searchDecodedPlane(text, view => namesHandle(view, id)).kind !== 'absent'
+}
+
+/**
+ * A body `text` may name the decimal `id`: raw, in a decoded JSON key or string, or (an exponent numeral, `3.18e2`) as a
+ * number no raw spelling shows; a walk past its budget never rules it out.
+ */
+export function bodyMayNameDecimal(text: string, id: string): boolean {
+  if (namesHandle(text, id)) return true
+  const json = jsonTexts(text)
+  switch (json.kind) {
+    case 'opaque':
+      return mayNameDecimal(text, id)
+    case 'exhausted':
+      return true
+    case 'json':
+      return (
+        json.numerals.some(n => n.toLowerCase().includes('e')) ||
+        [...json.keys, ...json.strings].some(t => mayNameDecimal(t, id))
+      )
+    default:
+      return assertNever(json)
+  }
+}
 
 /** Where a read binds its entity handle and serves the disclosed leaf (positional codec paths only). */
 export interface DisclosureReadSite {
@@ -53,9 +152,9 @@ export interface PrivateReadWire {
   /** The arm's whole JSON response as a codec document (anything else `unobserved`). */
   readonly document: (arm: CustodyArm) => CodecDocument
   /** Only `false` rules out that the response shows `needle` (raw, decoded or escaped). */
-  readonly shows: (arm: CustodyArm, needle: string) => boolean
+  readonly shows: (arm: CustodyArm, needle: WireNeedle) => boolean
   /** Whether the request sent `needle`; `null` is never ruled out. */
-  readonly sends: (arm: CustodyArm, needle: string) => boolean | null
+  readonly sends: (arm: CustodyArm, needle: WireNeedle) => boolean | null
   readonly served: (arm: CustodyArm) => boolean
   readonly denied: (arm: CustodyArm) => boolean
   readonly anonymous: (arm: CustodyArm) => boolean
@@ -91,8 +190,17 @@ export type PrivateReadCustody =
 const rejected = (reason: PrivateReadReject): PrivateReadCustody =>
   Object.freeze({ ok: false, reason })
 
-/** Canonical text of a leaf (`42` and `"42"` share it, so a coerced copy still vetoes). */
-const leafText = (leaf: CodecLeaf): string => (leaf.kind === 'null' ? 'null' : String(leaf.value))
+/**
+ * A leaf's needle: `42` also finds the coerced copy `"42"`. Only a safe-integer number reads as a numeral (past 2^53
+ * the decoded double no longer spells its wire digits); every other leaf keeps the broad substring reading.
+ */
+function leafNeedle(leaf: CodecLeaf): WireNeedle {
+  if (leaf.kind === 'null') return { kind: 'text', raw: 'null' }
+  const raw = String(leaf.value)
+  return leaf.kind === 'number' && Number.isSafeInteger(leaf.value)
+    ? idNeedle(raw)
+    : { kind: 'text', raw }
+}
 
 /** Exact typed scalar equality (`number` and `string` never coerce). */
 function sameScalar(a: CodecLeaf, b: CodecLeaf): boolean {
@@ -114,7 +222,7 @@ function viewerWithholds(
   arm: CustodyArm,
   leak: CustodiedLeak,
 ): PrivateReadReject | null {
-  if (wire.shows(arm, leafText(leak.leaf))) return 'baseline_exposed'
+  if (wire.shows(arm, leafNeedle(leak.leaf))) return 'baseline_exposed'
   if (wire.denied(arm)) return null
   if (!wire.served(arm)) return 'baseline_not_denied_or_masked'
   const bound = entityBoundAt({ path: site.entityPath, handle: leak.handle }, wire.document(arm))
@@ -123,25 +231,30 @@ function viewerWithholds(
 
 /**
  * R2 (non-owner-only taint): whether any projected exchange off the custodian's wire-bound principal sent or was
- * served `text`. Exempt: the cited `exposures` (the disclosure itself), the custodian's read, and exchanges `bind`
+ * served `needle`. Exempt: the cited `exposures` (the disclosure itself), the custodian's read, and exchanges `bind`
  * attests share the custodian's principal; every other fact (an unprojectable one included) is a non-owner sight.
+ * C-28: a repeat of `exposure` (one sealed {@link VIEWER_REQUEST}) is the same leaking read, so only its response is
+ * exempt: a repeat whose request may have sent the value still taints.
  */
 function nonOwnerHeld(
   p: FactEvidenceProjection,
   wire: PrivateReadWire,
   custodian: CustodyArm,
-  exposures: ReadonlySet<string>,
-  text: string,
+  exposure: CustodyArm,
+  exposures: readonly CustodyArm[],
+  needle: WireNeedle,
 ): boolean {
+  // The custodian's own read is its custody (`bind` never binds an arm to itself).
+  const cited = new Set([custodian, ...exposures].map(a => a.fact.exchangeId))
   return p.facts.some(fact => {
-    // The custodian's own read is its custody (`bind` never binds an arm to itself).
-    if (exposures.has(fact.exchangeId) || fact.exchangeId === custodian.fact.exchangeId)
-      return false
+    if (cited.has(fact.exchangeId)) return false
     const arm = p.arm(fact)
     if (arm === null) return true
     const owner = p.view.bind(custodian.ref, arm.ref, ['principal'], { baseline: null })
     if (!('kind' in owner)) return false
-    return wire.sends(arm, text) !== false || wire.shows(arm, text)
+    if (wire.sends(arm, needle) !== false) return true
+    const repeat = p.view.bind(exposure.ref, arm.ref, VIEWER_REQUEST, { baseline: null })
+    return 'kind' in repeat && wire.shows(arm, needle)
   })
 }
 
@@ -154,7 +267,7 @@ export function evaluatePrivateReadCustody(
   wire: PrivateReadWire,
   sites: { readonly privileged: DisclosureReadSite; readonly exposure: DisclosureReadSite },
   t: ProjectionDisclosureTarget,
-  exposures: ReadonlySet<string>,
+  exposures: readonly CustodyArm[],
 ): PrivateReadCustody {
   if (wire.anonymous(t.exposure)) return rejected('exposure_anonymous')
   if (!wire.anonymous(t.anonControl)) return rejected('anon_not_anonymous')
@@ -166,19 +279,19 @@ export function evaluatePrivateReadCustody(
   if (!read.ok) return rejected('privileged_unserved')
   if (read.leaf.kind !== 'string' && read.leaf.kind !== 'number') return rejected('trivial_leaf')
   const leak: CustodiedLeak = Object.freeze({ handle: bound.binding.handle, leaf: read.leaf })
-  const text = leafText(leak.leaf)
+  const needle = leafNeedle(leak.leaf)
   const withheld = viewerWithholds(wire, sites.privileged, t.lowBefore, leak)
   if (withheld !== null) return rejected(withheld)
   if (!wire.served(t.exposure)) return rejected('exposure_unserved')
-  if (wire.sends(t.exposure, text) !== false) return rejected('exposure_echoes_value')
+  if (wire.sends(t.exposure, needle) !== false) return rejected('exposure_echoes_value')
   const exposed = wire.document(t.exposure)
   if (!entityBoundAt({ path: sites.exposure.entityPath, handle: leak.handle }, exposed).ok)
     return rejected('exposure_entity_unbound')
   const shown = readCodecPath(exposed, sites.exposure.fieldPath)
   if (!shown.ok) return rejected('exposure_unread')
   if (!sameScalar(shown.leaf, leak.leaf)) return rejected('exposure_scalar_mismatch')
-  if (wire.shows(t.anonControl, text)) return rejected('anon_exposed')
-  if (nonOwnerHeld(p, wire, t.privileged, exposures, text))
+  if (wire.shows(t.anonControl, needle)) return rejected('anon_exposed')
+  if (nonOwnerHeld(p, wire, t.privileged, t.exposure, exposures, needle))
     return rejected('value_held_by_non_owner')
   return Object.freeze({ ok: true, leak })
 }

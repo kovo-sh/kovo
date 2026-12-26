@@ -430,7 +430,7 @@ function plantCase(pin: Omit<K4Pin, 'id' | 'expected'>): ReadDisclosureEffectRes
     kind: 'secret_mint',
     mint: MINT,
     plant: arms[1]!,
-    lowBefore: arms[0]!,
+    viewerBaseline: { kind: 'observed', arm: arms[0]! },
     exposure: arms[2]!,
     fieldPath: SECRET_FIELD,
     anonControl: arms[3]!,

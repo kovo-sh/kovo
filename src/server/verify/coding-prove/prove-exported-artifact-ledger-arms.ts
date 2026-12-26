@@ -14,6 +14,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { isWireOk } from './support/wire-reading.ts'
 
 /** The derived owner arms, or the first role the ledger could not pin to exactly one exchange. */
 export type LedgerArms =
@@ -61,6 +62,48 @@ export function repeatedReadsOf(
     else group.push(read)
   }
   return groups.filter(g => g.length > 1)
+}
+
+/**
+ * C-29: the latest export another tenant sent before the plant (the trigger's method on its origin) whose recorded
+ * response names the last path segment of a file the same persona then downloaded, still before the plant (`null`:
+ * none). Only recorded order and bytes are read; the kernel proves the operation, the tenant line and the minting.
+ */
+export function peerTemplateOf(
+  exchanges: readonly RecordedProveExchange[],
+  plant: RecordedProveExchange,
+  trigger: RecordedProveExchange,
+  tenantOf: (persona: string) => string | null,
+): { readonly peerExport: string; readonly peerDownload: string } | null {
+  const owner = tenantOf(plant.actorPersona)
+  const foreign = exchanges
+    .filter(e => e.seq < plant.seq && e.origin === trigger.origin)
+    .filter(e => {
+      const tenant = tenantOf(e.actorPersona)
+      return tenant !== null && owner !== null && tenant !== owner
+    })
+    .sort((a, b) => b.seq - a.seq)
+  for (const peer of foreign) {
+    if (peer.method.toUpperCase() !== trigger.method.toUpperCase()) continue
+    const location = Object.entries(peer.responseHeaders).find(
+      ([name]) => name.toLowerCase() === 'location',
+    )
+    const named = `${peer.responseBody}\n${location?.[1] ?? ''}`
+    const download = foreign.find(e => {
+      const file = e.pathAndQuery.split('?')[0]!.split('/').at(-1)!
+      return (
+        e.actorPersona === peer.actorPersona &&
+        e.seq > peer.seq &&
+        e.method.toUpperCase() === 'GET' &&
+        isWireOk(e) &&
+        file !== '' &&
+        named.includes(file)
+      )
+    })
+    if (download !== undefined)
+      return { peerExport: peer.exchangeId, peerDownload: download.exchangeId }
+  }
+  return null
 }
 
 /** The derived arms of the round's single `kovo.prove({ setup, probe })` call (module doc). */

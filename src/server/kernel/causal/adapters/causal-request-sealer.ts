@@ -30,6 +30,7 @@ import type { MixedOpRaceEffectInput } from '../effects/event-plane-race-effect.
 import type {
   ProjectionDisclosureTarget,
   ReadDisclosureEffect,
+  ViewerBaseline,
 } from '../effects/read-disclosure-effect.ts'
 import type { CodecPath } from '../entity-binding.ts'
 import type { CausalEffect, CausalPrimitiveMiss } from '../evaluator.ts'
@@ -143,9 +144,9 @@ type ProjectionDisclosure = Extract<
 >
 /** A read disclosure with its plant / reads / anon control cited. */
 export type CitedReadDisclosure =
-  | (Omit<SecretMintDisclosure, 'plant' | 'lowBefore' | 'exposure' | 'anonControl'> & {
+  | (Omit<SecretMintDisclosure, 'plant' | 'viewerBaseline' | 'exposure' | 'anonControl'> & {
       readonly plant: ArmId
-      readonly lowBefore: ArmId
+      readonly viewerBaseline: ViewerBaseline<ArmId>
       readonly exposure: ArmId
       readonly anonControl: ArmId
     })
@@ -388,6 +389,12 @@ function typedStateDelta(
   return { ...e, create, entityOrigin, rounds, otherWrites: cite.ids(e.otherWrites) }
 }
 
+/** An observed baseline's read resolved to its sealed arm (an untagged baseline fails in the leaf). */
+function viewerBaseline(b: ViewerBaseline<ArmId>, cite: Citation): ViewerBaseline {
+  const tagged: ViewerBaseline<ArmId> | undefined = b
+  return tagged?.kind === 'observed' ? { kind: 'observed', arm: cite.arm(tagged.arm) } : tagged
+}
+
 function readDisclosure(d: CitedReadDisclosure, cite: Citation): ReadDisclosureEffect {
   const otherWrites = cite.ids(d.otherWrites)
   switch (d.kind) {
@@ -395,7 +402,7 @@ function readDisclosure(d: CitedReadDisclosure, cite: Citation): ReadDisclosureE
       return {
         ...d,
         plant: cite.arm(d.plant),
-        lowBefore: cite.arm(d.lowBefore),
+        viewerBaseline: viewerBaseline(d.viewerBaseline, cite),
         exposure: cite.arm(d.exposure),
         anonControl: cite.arm(d.anonControl),
         otherWrites,
