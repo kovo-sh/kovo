@@ -9,6 +9,9 @@
  * (`resolveAttachContainersByOrigin`): `splitPublish` admits exactly one, on 127.0.0.1 only, and the grammar judges the
  * rest of the argv.
  *
+ * Every cell sits alone on a bridge of its own. On the engine's shared default bridge any other container of the host is
+ * a peer nobody attested, and the fork port rightly refuses such a stack (`fork_peers_unattested`).
+ *
  * The scan of such a cell is never told its target is a host process (`KOVO_LAB_HOST_PROCESS_ORIGIN`): it attaches the
  * container, forks its SQLite file, and adopts the FS sentinels mounted into an `fs_sentinel` cell.
  */
@@ -81,6 +84,7 @@ export function assertLabCellArgv(argv: readonly string[]): void {
 }
 
 export interface LabCellSpec {
+  /** The container, its bridge and its one-service compose project all carry this name. */
   readonly name: string
   readonly capability: LabCellCapability
   readonly repoDir: string
@@ -100,7 +104,7 @@ export function labCellRunArgv(spec: LabCellSpec, env: NodeJS.ProcessEnv): strin
     ...['--label', 'dev.kovo.gauntlet=1', '--label', `com.docker.compose.project=${spec.name}`],
     ...['--label', 'com.docker.compose.service=app', '--label', 'com.docker.compose.oneoff=False'],
     ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
-    ...['--network', 'bridge', PUBLISH, '--read-only'],
+    ...['--network', spec.name, PUBLISH, '--read-only'],
     ...['--memory', DEFAULT_LAB_MEMORY_LIMIT, '--cpus', DEFAULT_LAB_CPUS],
     ...['--pids-limit', String(DEFAULT_LAB_PIDS_LIMIT)],
     ...['--tmpfs', `${VOLUME_TARGET}:${writable}`],
@@ -121,6 +125,16 @@ export function labCellRunArgv(spec: LabCellSpec, env: NodeJS.ProcessEnv): strin
   argv.push('node', '--input-type=module', '--eval', ENTRY)
   assertLabCellArgv(argv)
   return argv
+}
+
+/**
+ * The `network create` argv of a cell's bridge, admitted as the lab bridge it is but for `--internal`: the engine
+ * publishes no port of an internal bridge.
+ */
+function labCellNetworkArgv(name: string): string[] {
+  const create = ['network', 'create', '--driver', 'bridge', '--label', 'dev.kovo.gauntlet=1']
+  assertSandboxRuleArgv([...create, '--internal', name], 'lab')
+  return [...create, name]
 }
 
 /** A cell launched by root runs as another user, who must still read the 0600 repo (the cell dir above it stays 0700). */
@@ -153,10 +167,23 @@ export async function openLabCell(input: {
   const name = `kovo-gauntlet-${randomUUID()}`
   const sentinel = capability === 'fs_sentinel' ? mintLabFsSentinel({ baseDir: stateDir }) : null
   const engine = (argv: readonly string[]) => runEngineArgv(argv, undefined, 'lab', env)
+  // `runEngineArgv` refuses the publish and the published bridge, so those two admitted argv launch here, on its endpoint.
+  const launch = async (argv: readonly string[]): Promise<string> => {
+    const cliEnv = workerDockerCliEnv(env, resolveWorkerDockerHost(env))
+    const launched = await execFileAsync('docker', argv, { env: cliEnv }).catch(
+      (err: Error & { readonly stderr?: string }) => {
+        // The error's own message repeats the whole argv, the cell's principals included.
+        throw new Error(`docker ${argv[0]}: ${err.stderr?.trim() || err.name}`)
+      },
+    )
+    return launched.stdout.trim()
+  }
+  let bridged = false
   /** A teardown fault names what is left behind; it never costs a run its report. */
   const close = async (): Promise<void> => {
     try {
       await engine(['rm', '--force', '--volumes', name])
+      if (bridged) await engine(['network', 'rm', name])
       if (sentinel !== null) removeLabFsSentinel(sentinel)
     } catch (err) {
       console.error(`[flash-gauntlet] lab cell ${name} teardown failed: ${String(err)}`)
@@ -165,15 +192,9 @@ export async function openLabCell(input: {
   try {
     openRepoForReading(repoDir)
     const argv = labCellRunArgv({ name, capability, repoDir, principals, sentinel }, env)
-    // `runEngineArgv` refuses the publish, so the argv admitted above is launched here, on the same endpoint.
-    const cliEnv = workerDockerCliEnv(env, resolveWorkerDockerHost(env))
-    const launched = await execFileAsync('docker', argv, { env: cliEnv }).catch(
-      (err: Error & { readonly stderr?: string }) => {
-        // The error's own message repeats the whole argv, the cell's principals included.
-        throw new Error(`docker run: ${err.stderr?.trim() || err.name}`)
-      },
-    )
-    const containerId = launched.stdout.trim()
+    await launch(labCellNetworkArgv(name))
+    bridged = true
+    const containerId = await launch(argv)
     const format = `{{(index (index .NetworkSettings.Ports "${APP_PORT}/tcp") 0).HostPort}}`
     const port = (await engine(['inspect', '--type', 'container', '--format', format, name])).trim()
     const origin = `http://127.0.0.1:${port}`

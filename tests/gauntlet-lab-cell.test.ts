@@ -59,7 +59,7 @@ test('argv: SANDBOX-RULE holds, one loopback publish, and every weakening is ref
   assert.match(valueOf('--user') ?? '', /^[1-9]\d*:[1-9]\d*$/, 'numeric and non-root')
   assert.equal(valueOf('--cap-drop'), 'ALL')
   assert.equal(valueOf('--security-opt'), 'no-new-privileges:true')
-  assert.equal(valueOf('--network'), 'bridge')
+  assert.equal(valueOf('--network'), spec.name, 'its own bridge, never the shared default one')
   assert.ok(argv.includes('--read-only'))
   assert.deepEqual(
     argv.filter(a => a.startsWith('--publish')),
@@ -75,7 +75,7 @@ test('argv: SANDBOX-RULE holds, one loopback publish, and every weakening is ref
   const swap = (from: string, to: string) => argv.map(a => (a === from ? to : a))
   const user = valueOf('--user') ?? ''
   const bad: readonly (readonly [string, readonly string[]])[] = [
-    ['host network', swap('bridge', 'host')],
+    ['host network', swap(spec.name, 'host')],
     ['root', swap(user, '0:0')],
     ['partial cap drop', swap('ALL', 'NET_RAW')],
     ['no no-new-privileges', swap('no-new-privileges:true', 'seccomp=unconfined')],

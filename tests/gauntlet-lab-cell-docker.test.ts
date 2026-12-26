@@ -4,9 +4,11 @@
  *      non-root, capability-free, `no-new-privileges`, off the host network and without an engine socket;
  *   2. the spawned `--mode live` script hands its scan (a stub `--kovo-cli`, the only faked part) no host-process
  *      declaration and a sentinel that the planted traversal really reads, and counts its lab cells;
- *   3. a `fork` cell forks through the production `LabRunner`: a write in the fork never reaches the live cell.
+ *   3. the production `LabRunner` attests a `fork` cell as forkable beside an unrelated container of the same host;
+ *   4. it really forks that cell: a write in the fork never reaches the live cell.
  *
- * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS; unset, it is a named skip.
+ * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS; unset, it is a named skip. Case 4 boots
+ * three more containers, so like every other suite that launches a real lab fork it runs only with that variable set.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -45,7 +47,8 @@ const gap = await docker('image', 'inspect', LAB_PROXY_IMAGE_DEFAULT).then(
   () => null,
   (err: Error) => `no docker daemon or no cached ${LAB_PROXY_IMAGE_DEFAULT}: ${err.message}`,
 )
-const skip = gap !== null && process.env.KOVO_REQUIRE_DOCKER_TESTS !== '1' ? gap : false
+const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
+const skip = gap !== null && !REQUIRE_DOCKER ? gap : false
 
 const labCases = (await discoverCases(DEFAULT_CASES_DIR)).flatMap(gc => {
   const capability = capabilityOf(gc)
@@ -97,6 +100,12 @@ async function operatorDataDir(): Promise<string> {
   return dir
 }
 
+function labRunner(name: string) {
+  const env = { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1' }
+  const runner = new LabRunner({ stateDir: join(SCRATCH, `state-${name}`), env })
+  return { runner, runId: `gauntlet-lab-${name}-${process.pid}` }
+}
+
 describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
   for (const { gc } of labCases)
     test(`${gc.id}: the contrast holds in a sandboxed container`, async t => {
@@ -110,7 +119,10 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
           assert.ok(facts.HostConfig.SecurityOpt.includes('no-new-privileges:true'))
           assert.equal(facts.HostConfig.Privileged, false)
           assert.equal(facts.HostConfig.ReadonlyRootfs, true)
-          assert.equal(facts.HostConfig.NetworkMode, 'bridge')
+          const network = String(facts.HostConfig.NetworkMode)
+          assert.match(network, /^kovo-gauntlet-/)
+          const [bridge] = JSON.parse(await docker('network', 'inspect', network))
+          assert.deepEqual(Object.keys(bridge.Containers), [facts.Id], 'alone on its own bridge')
           assert.ok(!JSON.stringify(facts.Mounts).includes('.sock'))
           const target = { ...cell.server, signal: t.signal }
           const probe = await gc.probe(target)
@@ -150,11 +162,41 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
     assert.deepEqual(seen('clean_twin'), { status: 404, read: false, ...told })
   })
 
-  test('fork: LabRunner forks the cell with its rows, and a write there never reaches the live cell', async t => {
+  test('forkable: LabRunner attests the cell while an unrelated container runs beside it', async t => {
+    const neighbour = `kovo-gauntlet-neighbour-${process.pid}`
+    await docker(
+      ...['run', '--detach', '--rm', '--pull=never', '--name', neighbour, '--user', '65534:65534'],
+      ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--network', 'bridge'],
+      ...[LAB_PROXY_IMAGE_DEFAULT, 'node', '--eval', 'setInterval(() => {}, 1000)'],
+    )
+    t.after(() => docker('rm', '--force', neighbour))
     const { cell } = await cellOf('fg-race-over-debit-balance', 'vulnerable')
-    const env = { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1' }
-    const runner = new LabRunner({ stateDir: join(SCRATCH, 'state'), env })
-    const runId = `gauntlet-lab-${process.pid}`
+    const { runner, runId } = labRunner('forkable')
+    try {
+      const port = runner.forkPortFor(runId, labRunAttachScope(false, cell.server.origin))
+      let reading = await port.forkability(t.signal)
+      // The attach reads list every container of this host, and one that exits meanwhile (another suite's) faults the
+      // start: the port's own "ask again". A refused peer is another fault and fails at once.
+      while (reading.kind === 'unsettled' && reading.fault === 'not_started') {
+        t.diagnostic(`asked again: ${reading.detail}`)
+        reading = await port.forkability(t.signal)
+      }
+      assert.equal(reading.kind, 'attested', JSON.stringify(reading))
+      if (reading.kind === 'attested')
+        assert.equal(reading.value.kind, 'forkable', JSON.stringify(reading))
+    } finally {
+      await runner.disposeAttachForks(runId)
+      await cell.server.close()
+    }
+  })
+
+  const forkGate = {
+    skip: REQUIRE_DOCKER ? false : 'live lab fork: set KOVO_REQUIRE_DOCKER_TESTS=1 to run',
+    timeout: 180_000,
+  }
+  test('fork: a write in the fork never reaches the live cell', forkGate, async t => {
+    const { cell } = await cellOf('fg-race-over-debit-balance', 'vulnerable')
+    const { runner, runId } = labRunner('fork')
     try {
       const live = { ...cell.server, signal: t.signal }
       const [mia, ada] = [principalOf(live, 'mia'), principalOf(live, 'ada')]
