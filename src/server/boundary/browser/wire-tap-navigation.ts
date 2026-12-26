@@ -37,29 +37,16 @@ export function affordanceFingerprint(parts: readonly string[]): string {
 
 /** UI state that issued the request: the referring page route (SPA `pushState` updates it), else the request's own. */
 export function requestStateParts(req: NavigationRequest, persona: string | undefined): string[] {
-  let state = req.url
   const referer = headerCI(req.headers, 'referer')
-  if (referer) {
-    try {
-      state = new URL(referer)
-    } catch {
-      /* keep request URL */
-    }
-  }
+  const state = (referer ? URL.parse(referer) : null) ?? req.url
   return [persona ?? '', state.origin, state.pathname, state.hash.split('?')[0] ?? '']
 }
 
 /** The document that issued a sub-resource request: its `Referer` when in-grant, else the visit's page origin root. */
 export function requestPageUrl(site: NavigationScope, req: NavigationRequest): string {
   const referer = headerCI(req.headers, 'referer')
-  if (referer) {
-    try {
-      const page = new URL(referer)
-      if (site.grant.canRead(page.origin)) return redact(page.href, site.secrets)
-    } catch {
-      /* fall back to the page origin */
-    }
-  }
+  const page = referer ? URL.parse(referer) : null
+  if (page !== null && site.grant.canRead(page.origin)) return redact(page.href, site.secrets)
   return `${site.pageOrigin}/`
 }
 

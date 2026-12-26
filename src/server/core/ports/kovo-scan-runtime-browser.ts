@@ -89,8 +89,22 @@ export interface RuntimeBrowserStepOutcome {
   readonly path?: string
 }
 
+/**
+ * Install receipt of the C-8 host binding on the visit's own page, before any page script ran. A `failed` page could
+ * not have reported a callback, so its silence is never a clean observation.
+ */
+export type RuntimeBrowserBindingAttachment =
+  | { readonly kind: 'attached' }
+  | {
+      readonly kind: 'failed'
+      readonly reason: 'never_attached' | 'no_cdp_session' | 'install_rejected'
+      readonly detail: string
+    }
+
 /** Host C-8 attestor snapshot of one armed visit (`BrowserExecutionAttestation` minus the nonce + sink tags). */
 export interface RuntimeBrowserAttestation {
+  /** Whether the host binding was really installed on the visit's page (host-observed, never assumed). */
+  readonly binding: RuntimeBrowserBindingAttachment
   readonly verified: boolean
   readonly callbackCount: number
   readonly rejectedAttempts: number

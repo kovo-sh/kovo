@@ -222,6 +222,7 @@ const loopbackRuntime: ScopedBrowserRuntime = {
               attestedAtMs: count > 0 ? at : null,
               callbacks,
               shortAlias: { status: 'intact' },
+              binding: { kind: 'attached' },
               priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
             },
       // The WireTap seals each document load under its own fact-log exchange id (test fill).
@@ -446,6 +447,7 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
       documentLoad: null,
       rejectedAttempts: 0,
       shortAlias: { status: 'intact' },
+      binding: { kind: 'attached' },
       priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
       startedAtMs: Date.now(),
       endedAtMs: Date.now() + 1,
@@ -491,6 +493,7 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
         documentLoad: null,
         rejectedAttempts: 0,
         shortAlias: { status: 'intact' },
+        binding: { kind: 'attached' },
         priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
         startedAtMs: Date.now(),
         endedAtMs: Date.now() + 1,

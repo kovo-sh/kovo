@@ -111,11 +111,8 @@ async function closePoolState(state: Exclude<PoolState, { kind: 'closed' }>): Pr
       return await state.browser.close()
     case 'warming': {
       // A launch that rejects started no process; its error already reached the visit that triggered it.
-      const browser = await state.launch.then(
-        launched => launched,
-        () => null,
-      )
-      await browser?.close()
+      const [launched] = await Promise.allSettled([state.launch])
+      if (launched.status === 'fulfilled') await launched.value.close()
       return
     }
     default: {

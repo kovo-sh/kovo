@@ -23,6 +23,7 @@ import type { CapturedExchange } from './credential-provenance.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { credentialMintingOrigins } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 // ---------------------------------------------------------------------------
 // Interactive Human Sign-In Egress (Separate from Strict Unattended Refresher)
@@ -50,8 +51,8 @@ export async function detectInteractiveProxyResponseError(
     ([k]) => k.toLowerCase() === 'x-kovo-egress-denied',
   )?.[1]
   if (!deniedCode) return null
-  const bodyText =
-    typeof res.text === 'function' ? (await res.text().catch(() => '')).trim().slice(0, 220) : ''
+  const deniedBody = await res.text?.().catch(reportCustodyFailure('response_body'))
+  const bodyText = (deniedBody ?? '').trim().slice(0, 220)
   if (deniedCode === 'upstream_error' || status === 502 || status === 504) {
     return `Failed to load ${attemptedUrl}: ${bodyText || 'Upstream connection failed (connection refused or unreachable).'} (HTTP ${status || 502})`
   }
@@ -92,24 +93,20 @@ export function classifyInteractiveCapturedOrigins(params: {
   let verifyOrigin = fallbackOrigin
   let verifyPath = '/'
 
-  try {
-    const parsedFinal = new URL(finalUrl)
-    if (parsedFinal.protocol === 'https:' || (allowLocalLab && parsedFinal.protocol === 'http:')) {
-      const normalizedFinal = validateAndNormalizeOriginEntry(
-        parsedFinal.origin,
-        allowLocalLab,
-        'verifyOrigin',
-        false,
-      )
-      if (normalizedFinal) {
-        verifyOrigin = normalizedFinal
-        const rawPath = `${parsedFinal.pathname || '/'}${parsedFinal.search || ''}`
-        verifyPath =
-          rawPath.startsWith('/') && !rawPath.startsWith('//') ? rawPath.slice(0, 512) : '/'
-      }
+  const parsedFinal = URL.parse(finalUrl) // an unparsable final URL keeps fallbackOrigin + '/'
+  if (parsedFinal?.protocol === 'https:' || (allowLocalLab && parsedFinal?.protocol === 'http:')) {
+    const normalizedFinal = validateAndNormalizeOriginEntry(
+      parsedFinal.origin,
+      allowLocalLab,
+      'verifyOrigin',
+      false,
+    )
+    if (normalizedFinal) {
+      verifyOrigin = normalizedFinal
+      const rawPath = `${parsedFinal.pathname || '/'}${parsedFinal.search || ''}`
+      verifyPath =
+        rawPath.startsWith('/') && !rawPath.startsWith('//') ? rawPath.slice(0, 512) : '/'
     }
-  } catch {
-    // Keep fallbackOrigin + '/'
   }
 
   const initialAppSet = new Set<string>([fallbackOrigin])
@@ -119,15 +116,13 @@ export function classifyInteractiveCapturedOrigins(params: {
   }
 
   const appApexes = new Set<string>()
+  const apexOf = (origin: string): string | null => {
+    const host = normalizeHostname(URL.parse(origin)?.hostname ?? '')
+    return !host || isMultiTenantPublicSuffix(host) ? null : (registrableApex(host) ?? null)
+  }
   const addApex = (origin: string) => {
-    try {
-      const host = normalizeHostname(new URL(origin).hostname)
-      if (!host || isMultiTenantPublicSuffix(host)) return
-      const apex = registrableApex(host)
-      if (apex) appApexes.add(apex)
-    } catch {
-      /* ignore */
-    }
+    const apex = apexOf(origin)
+    if (apex) appApexes.add(apex)
   }
   addApex(verifyOrigin)
   for (const o of initialAppSet) addApex(o)
@@ -139,15 +134,8 @@ export function classifyInteractiveCapturedOrigins(params: {
     if (sib && (sib === verifyOrigin || initialAppSet.has(sib))) return true
     // A same-apex origin the custody manifest observed minting a credential is the app's auth/IdP origin.
     if (isCredentialMintingOrigin(origin)) return false
-    try {
-      const host = normalizeHostname(new URL(origin).hostname)
-      if (!host || isMultiTenantPublicSuffix(host)) return false
-      const apex = registrableApex(host)
-      if (apex && appApexes.has(apex)) return true
-    } catch {
-      /* ignore */
-    }
-    return false
+    const apex = apexOf(origin)
+    return apex !== null && appApexes.has(apex)
   }
 
   const appOriginsSet = new Set<string>([verifyOrigin])

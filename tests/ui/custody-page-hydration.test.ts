@@ -76,7 +76,8 @@ test('real Chromium: a page of the persona opens signed in on every client-reada
   const login = await context.newPage()
   await login.goto(`${origin}/login`)
   await login.waitForFunction(() => document.title === 'ready')
-  const state = await readContextStorageState(context, login)
+  const { state, unread } = await readContextStorageState(context, login)
+  assert.deepEqual(unread, [])
   const dir = mkdtempSync(join(tmpdir(), 'kovo-custody-ui-'))
   const store = new Store(dir)
   t.after(() => {

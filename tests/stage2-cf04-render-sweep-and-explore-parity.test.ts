@@ -195,6 +195,7 @@ function runtimeOver(broker: RequestBroker): ScopedBrowserRuntime {
           attestedAtMs: null,
           callbacks: [],
           shortAlias: { status: 'intact' },
+          binding: { kind: 'attached' },
           priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
         },
         documentLoad: sealedLoad(url, `doc-${++loads}`),

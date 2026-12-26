@@ -43,6 +43,7 @@ const attestation = (
   callbackCount: channels.length,
   rejectedAttempts: o.rejected ?? 0,
   shortAlias: { status: 'intact' },
+  binding: { kind: 'attached' },
   priorNonceCalls: o.prior ?? NONE,
   attestedSinks: [],
   sinkTagsOmitted: 0,

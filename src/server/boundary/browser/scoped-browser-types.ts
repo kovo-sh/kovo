@@ -1,5 +1,6 @@
 import type { BrowserBuiltinCheck, CsrfBind } from '../../../replay-spec.ts'
 import type {
+  RuntimeBrowserBindingAttachment,
   RuntimeBrowserBindingChannel,
   RuntimeBrowserDocumentLoad,
   RuntimeBrowserInputFile,
@@ -236,6 +237,8 @@ export interface BrowserRedirectSummary {
 }
 
 export interface BrowserExecutionAttestation {
+  /** Install receipt of the binding on the attestor's root page (its first `page` target). */
+  binding: RuntimeBrowserBindingAttachment
   /** Cryptographically random per-probe nonce minted on the host (never deterministic). */
   nonce: string
   /** Page-visible C-8 long binding name (host CDP binding shim). */
@@ -526,15 +529,15 @@ export interface HostExecutionAttestor {
   readonly nonce: string
   readonly bindingName: string
   /**
-   * Install the host CDP binding (+ main-world shim) on a page via its own CDP session. Returns false (fail closed)
-   * when the page exposes no CDP channel or the install fails.
+   * Install the host CDP binding (+ main-world shim) on a page via its own CDP session. The receipt is `failed` when
+   * the page exposes no CDP channel or the install is rejected: no caller may drop it.
    */
-  attachToPage(page: PlaywrightPage): Promise<boolean>
+  attachToPage(page: PlaywrightPage): Promise<RuntimeBrowserBindingAttachment>
   /**
    * Install the same binding over an already-open host CDP session (a popup's, or an auto-attached OOPIF's child
    * session BEFORE it resumes); callbacks carry `target`. `attachToPage` is this over the page's own session.
    */
-  attachToCdp(session: HostCdpSession, target: BrowserAttestTarget): Promise<boolean>
+  attachToCdp(session: HostCdpSession, target: BrowserAttestTarget): Promise<RuntimeBrowserBindingAttachment>
   /** Immutable host-owned attestation state snapshot. */
   snapshot(): BrowserExecutionAttestation
   /** Every verified callback with its CDP frame binding, in arrival order (the snapshot's `callbacks`, frame-bound). */

@@ -58,7 +58,7 @@ export interface CausalAttestedNavigation {
   readonly navigationId: string
   readonly startedAtMs: number
   readonly endedAtMs: number
-  /** `HostExecutionAttestor.attachToPage` resolved true before any page script ran. */
+  /** The `HostExecutionAttestor` install receipt read `attached` before any page script ran. */
   readonly bindingInstalled: boolean
   /** Host-computed: the navigation request itself (URL incl. fragment, body, headers) carried the sink nonce. */
   readonly carriesNonce: boolean

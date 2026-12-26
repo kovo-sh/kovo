@@ -25,6 +25,7 @@ import {
 } from '../../run-safety-budgets.ts'
 import { sanitizeErrorText } from './auth-credential-codec.ts'
 import type { PersonaSessionPool } from './persona-auth-pool.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /** Manager state + primitives the run refreshers drive (late-bound to `PersonaAuthManager`). */
 export interface PersonaRunRefresherHost {
@@ -188,8 +189,9 @@ export async function startPersonaRunRefreshers(
                   `Session refresh warning for persona ${persona.handle}: ${safeMsg}`,
                   { personaId: persona.id, handle: persona.handle, adapter: result.adapterUsed },
                 )
-              } catch {
+              } catch (storageErr) {
                 // Storage may have closed during shutdown.
+                reportCustodyFailure('event_sink')(storageErr)
               }
             }
             // Bound to the run alone: a refresh caller that gives up waiting never cancels a renewal on the wire.

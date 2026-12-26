@@ -70,7 +70,7 @@ async function attachedAttestor(
     expectedOrigin: APP,
     priorNonces: NO_PRIOR_NONCES,
   })
-  assert.equal(await attestor.attachToPage(fake.page()), true)
+  assert.deepEqual(await attestor.attachToPage(fake.page()), { kind: 'attached' })
   const call = async (frameId: string, nonce: string, sink: string): Promise<boolean> => {
     const before = attestor.snapshot().callbackCount
     fake.run(

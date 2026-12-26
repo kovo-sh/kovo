@@ -22,6 +22,7 @@ import type { PersonaAuthManager } from './persona-auth.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { personaSignInFailureError, sanitizedOriginPath } from './session-liveness-refusal.ts'
 import { navigationStatus } from './sign-in-observation.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /** The vendor id of the fake's service file (`services/stripe.mjs`), as `kovo lab boot` registers its hosts. */
 const STRIPE = 'stripe'
@@ -132,7 +133,7 @@ export async function payLabCheckout(
     await card.waitFor({ state: 'hidden', timeout: STEP_TIMEOUT_MS })
     await page
       .waitForLoadState?.('networkidle', { timeout: SETTLE_TIMEOUT_MS })
-      .catch(() => undefined)
+      .catch(reportCustodyFailure('page_settle'))
   } catch (error) {
     // The payment may still have gone through; the caller reads the session from the fake either way.
     console.warn(

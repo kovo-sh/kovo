@@ -6,7 +6,10 @@
  * run `HostFactLog`, its composite kernel calls and counters. Shared by the pivot loopback and FP-seal suites.
  */
 import type { CompositeProofReceipt } from '../../src/server/composite-receipt.ts'
-import type { RuntimeBrowserVisitResult } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeBrowserBindingAttachment,
+  RuntimeBrowserVisitResult,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import type { ProveBrowserPort } from '../../src/server/verify/coding-prove/prove-browser.ts'
 import {
@@ -72,10 +75,17 @@ async function startNotesTarget(mode: RenderMode) {
 const authOf = (persona: string): Record<string, string> =>
   PERSONAS.some(p => p.id === persona) ? { authorization: `Bearer loopback-${persona}` } : {}
 
+const ATTACHED: RuntimeBrowserBindingAttachment = { kind: 'attached' }
+
 /** C-8-like browser: fetch the page as `persona`; attest only live binding calls carrying the armed nonce. */
-function loopbackBrowser(origin: string, armedNonces: string[]): ProveBrowserPort {
+function loopbackBrowser(
+  origin: string,
+  armedNonces: string[],
+  firstBinding: RuntimeBrowserBindingAttachment,
+): ProveBrowserPort {
   const visit = async (persona: string, url: string, armed: string | undefined) => {
     if (armed !== undefined) armedNonces.push(armed)
+    const binding = armedNonces.length === 1 ? firstBinding : ATTACHED
     const res = await fetch(url, { headers: authOf(persona) })
     const html = await res.text()
     const blocked = (res.headers.get('content-security-policy') ?? '').includes("script-src 'none'")
@@ -95,6 +105,7 @@ function loopbackBrowser(origin: string, armedNonces: string[]): ProveBrowserPor
                 verified: callbackCount > 0,
                 callbackCount,
                 shortAlias: { status: 'unattached' },
+                binding,
                 priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
               },
               rejectedAttempts: calls.length - callbackCount,
@@ -124,7 +135,10 @@ function loopbackBrowser(origin: string, armedNonces: string[]): ProveBrowserPor
 }
 
 /** A prove host on `origin` recording every hop into one run fact log, its kernel calls and counters. */
-export function recordingPivotHost(origin: string) {
+export function recordingPivotHost(
+  origin: string,
+  firstBinding: RuntimeBrowserBindingAttachment = ATTACHED,
+) {
   const factLog = new HostFactLog({ runId: 'c82-chain-browser-pivot' })
   const counters: string[] = []
   const kernelCalls: Array<{
@@ -190,7 +204,7 @@ export function recordingPivotHost(origin: string) {
   const recording = bindRecordedEvidence(factLog, send)
   const ports = proveHostTestPorts(recording.evidence)
   const armedNonces: string[] = []
-  const browser = loopbackBrowser(origin, armedNonces)
+  const browser = loopbackBrowser(origin, armedNonces, firstBinding)
   const host = createCodingProveHost({
     ...ports,
     kernel: {
@@ -231,10 +245,15 @@ export type PivotOutcome = Awaited<
   ReturnType<ReturnType<typeof recordingPivotHost>['host']['runProofScript']>
 >
 
-export async function runPivot(mode: RenderMode, script: string) {
+/** `firstBinding`: the install receipt of the first armed visit (the script's pre-plant clean twin). */
+export async function runPivot(
+  mode: RenderMode,
+  script: string,
+  firstBinding?: RuntimeBrowserBindingAttachment,
+) {
   const target = await startNotesTarget(mode)
   try {
-    const h = recordingPivotHost(target.origin)
+    const h = recordingPivotHost(target.origin, firstBinding)
     const out: PivotOutcome = await h.host.runProofScript({ oracle: 'cross_surface_pivot', script })
     return { ...h, out }
   } finally {

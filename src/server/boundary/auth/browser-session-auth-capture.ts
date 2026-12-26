@@ -11,7 +11,7 @@ import type {
 import { randomBytes } from 'node:crypto'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { decodeCapture, normalizePlaywrightStorageState } from '../custody/vault.ts'
-import { readContextStorageState } from './context-storage-state.ts'
+import { readContextStorageState, unreadPlanesNote } from './context-storage-state.ts'
 import type { CaptureSnapshot, PlaywrightStorageState } from '../custody/vault.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import {
@@ -55,6 +55,7 @@ import { attestIssuedSameSite } from './issued-same-site.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import type { BrowserDocumentResponse } from './browser-session-auth-document.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /** Normalized capture geometry/TTL resolved by `startInteractiveLoginCapture` from its options + defaults. */
 interface InteractiveCaptureGeometry {
@@ -71,14 +72,10 @@ function createVisitedUrlRecorder(
 ): (raw: string | undefined) => void {
   return (raw: string | undefined) => {
     if (!raw) return
-    try {
-      const parsed = new URL(raw)
-      if (parsed.protocol !== 'https:' && !(allowLocalLab && parsed.protocol === 'http:')) return
-      const norm = normalizeScopeOrigin(parsed.origin)
-      if (norm) visitedDocOrigins.add(norm)
-    } catch {
-      /* ignore non-HTTP URLs like about:blank / chrome-error:// */
-    }
+    const parsed = URL.parse(raw)
+    if (parsed?.protocol !== 'https:' && !(allowLocalLab && parsed?.protocol === 'http:')) return
+    const norm = normalizeScopeOrigin(parsed.origin)
+    if (norm) visitedDocOrigins.add(norm)
   }
 }
 
@@ -87,14 +84,14 @@ async function closeInteractiveCaptureResources(
   session: AuthBrowserSession,
 ): Promise<void> {
   try {
-    await cdp?.send('Page.stopScreencast').catch(() => undefined)
-  } catch {
-    /* ignore */
+    await cdp?.send('Page.stopScreencast')
+  } catch (err) {
+    reportCustodyFailure('screencast')(err)
   }
   try {
-    await cdp?.detach?.().catch(() => undefined)
-  } catch {
-    /* ignore */
+    await cdp?.detach?.()
+  } catch (err) {
+    reportCustodyFailure('handle_close')(err)
   }
   await session.close()
 }
@@ -194,7 +191,7 @@ async function pairedCaptureCalibration(
   const expectedStatus = latestDocument.status()
   if (expectedStatus < 200 || expectedStatus >= 300) return undefined
   const authenticatedBodyFp = fingerprintLoginShell(
-    await latestDocument.text?.().catch(() => undefined),
+    await latestDocument.text?.().catch(reportCustodyFailure('response_body')),
   )
   if (
     !authenticatedBodyFp ||
@@ -225,8 +222,8 @@ function createCaptureEmitter() {
     for (const listener of listeners) {
       try {
         listener(event)
-      } catch {
-        /* ignore broken subscriber */
+      } catch (err) {
+        reportCustodyFailure('capture_sink')(err) // a broken subscriber never stops the others
       }
     }
   }
@@ -249,7 +246,7 @@ async function openInteractiveScreencast(
     cdp.on('Page.screencastFrame', payload => {
       const sessionId = payload.sessionId
       if (sessionId !== undefined && cdp) {
-        void cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => undefined)
+        void cdp.send('Page.screencastFrameAck', { sessionId }).catch(reportCustodyFailure('screencast'))
       }
       const data = typeof payload.data === 'string' ? payload.data : ''
       if (!data) return
@@ -262,8 +259,9 @@ async function openInteractiveScreencast(
       maxHeight: geometry.viewport.height,
       everyNthFrame: 1,
     })
-  } catch {
-    // CDP screencast may be unavailable in mock/non-Chromium test harnesses; capture still works.
+  } catch (err) {
+    // The operator sees no live frames; the capture itself still works.
+    reportCustodyFailure('screencast')(err)
   }
 }
 
@@ -378,13 +376,8 @@ async function runInteractiveLoginCapture(
 
   page.on?.('framenavigated', (frame?: unknown) => {
     if (state !== 'active' || !page) return
-    if (frame !== undefined && typeof page.mainFrame === 'function') {
-      try {
-        if (frame !== page.mainFrame()) return
-      } catch {
-        /* ignore */
-      }
-    }
+    if (frame !== undefined && typeof page.mainFrame === 'function' && frame !== page.mainFrame())
+      return
     const nextUrl = page.url()
     if (nextUrl) {
       if (isHttpPageUrl(nextUrl)) {
@@ -438,7 +431,7 @@ async function runInteractiveLoginCapture(
       status >= 200 &&
       status < 500
     ) {
-      const fingerprint = fingerprintLoginShell(await response.text?.().catch(() => undefined))
+      const fingerprint = fingerprintLoginShell(await response.text?.().catch(reportCustodyFailure('response_body')))
       if (page.url() === targetUrl.href) anonymous = { status, fingerprint }
     }
   } catch (err) {
@@ -452,7 +445,7 @@ async function runInteractiveLoginCapture(
     lastKnownUrl = targetUrl.toString()
   }
   if (typeof page.title === 'function') {
-    lastTitle = await page.title().catch(() => '')
+    lastTitle = (await page.title().catch(reportCustodyFailure('page_title'))) ?? ''
   }
 
   const computeMetadata = (
@@ -491,14 +484,10 @@ async function runInteractiveLoginCapture(
     },
     currentUrl() {
       if (state === 'active' && page) {
-        try {
-          const u = page.url()
-          if (u && isHttpPageUrl(u)) {
-            lastKnownUrl = u
-            recordVisitedUrl(u)
-          }
-        } catch {
-          /* ignore */
+        const u = page.url()
+        if (u && isHttpPageUrl(u)) {
+          lastKnownUrl = u
+          recordVisitedUrl(u)
         }
       }
       return lastKnownUrl
@@ -570,7 +559,9 @@ async function runInteractiveLoginCapture(
       assertActive()
       state = 'completed'
       try {
-        const rawState = await readContextStorageState(context, page)
+        const { state: rawState, unread } = await readContextStorageState(context, page)
+        // The saved session lacks a plane the page may have used: the operator is told before the capture closes.
+        if (unread.length > 0) emit({ type: 'error', message: unreadPlanesNote(unread) })
         const capture = await observer.settleCustody()
         const jar = normalizePlaywrightStorageState(rawState)
         const storageState = {

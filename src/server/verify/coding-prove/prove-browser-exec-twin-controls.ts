@@ -289,6 +289,8 @@ export type InertControlUnrun =
   | 'document_off_page'
   /** The control page was never observed settled (hydration budget closed / settle cycle unreadable) while silent. */
   | 'hydration_unsettled'
+  /** The host binding was never installed on the control page: its silence was never observable. */
+  | 'binding_unattached'
 
 /**
  * Host outcome of the B4 reflected inert-mint control. `not_replayable`: the nonce did not ride the probe visit's own
@@ -348,7 +350,10 @@ async function runInertControl(
       switch (hydration.kind) {
         case 'quiesced': {
           const fired = visit.attestation.callbackCount
-          return fired > 0 ? { kind: 'fired', callbackCount: fired } : { kind: 'silent' }
+          if (fired > 0) return { kind: 'fired', callbackCount: fired }
+          return visit.attestation.binding.kind === 'attached'
+            ? { kind: 'silent' }
+            : { kind: 'unrun', reason: 'binding_unattached' }
         }
         case 'budget_exhausted':
         case 'unreadable': {
