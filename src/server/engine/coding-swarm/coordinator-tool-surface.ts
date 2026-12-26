@@ -90,8 +90,10 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'confirmations so far). openLeadCount counts the board leads open right now (not claimed, ' +
     'acquitted or confirmed); openLeads lists only the open leads posted, or given back by a stopped worker, ' +
     'since your previous call that no board update has shown you yet. hostSummary ' +
-    'is {activeChildren, maxChildren, queuedFinders, queuedProvers, liveRoutes (a count), routeCoverageFile (route-coverage.json: ' +
-    'one raw row per operation, sent or not), spendUsd, budgetUsd, secondsLeft}. ' +
+    'is {activeChildren, maxChildren, queuedFinders, queuedProvers, liveRoutes (a count), getOnlyPaths ' +
+    '(count of paths no state-changing method was sent to), unsentAllowedPaths (count of paths whose Allow header names a ' +
+    'method nobody sent), routeCoverageFile (route-coverage.json: ' +
+    'one raw row per operation, sent or not, and each such path), spendUsd, budgetUsd, secondsLeft}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',
