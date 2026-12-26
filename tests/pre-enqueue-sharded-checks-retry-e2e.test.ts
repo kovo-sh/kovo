@@ -95,7 +95,7 @@ process.exit(75)
  * DONE / END protocol from its inbox, and attests head + every batch.
  */
 const TREE_STUB = (log: string, checks: readonly (PreEnqueueResult | null)[]) => `
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 const argv = process.argv.slice(2)
 const flag = name => argv[argv.indexOf(name) + 1]
 const say = line => process.stdout.write(line + '\\n')
@@ -114,6 +114,7 @@ const ran = JSON.parse(flag('--files'))
 const token = argv.includes('--files-stream') ? flag('--files-stream') : null
 if (token) {
   const inbox = process.cwd() + '/.kovo/gate-batches/' + token
+  mkdirSync(inbox, { recursive: true }) // as the real runner does before its first WANT
   for (let n = 1; ; n++) {
     say('[gate-batch] WANT ' + token + ' ' + n + ' ' + inbox)
     const path = inbox + '/' + n
@@ -209,12 +210,14 @@ function sandbox(t: TestContext, checks: readonly (PreEnqueueResult | null)[]) {
       input: JSON.stringify(request),
       encoding: 'utf8',
     })
+  /** Every tail batch reached its shard: no run got its verdict through a lost shard's retry instead. */
+  const delivered = (stderr: string) => assert.doesNotMatch(stderr, /delivery of batch|no batch/)
   const recorded = (): Run[] =>
     readFileSync(runs, 'utf8')
       .split('\n')
       .filter(Boolean)
       .map(l => JSON.parse(l) as Run)
-  return { fanout, recorded }
+  return { fanout, recorded, delivered }
 }
 
 test('real process: a lost shard-1 plan + checks run is retried cross-node as tree --checks-only; its receipt is the verdict', t => {
@@ -224,6 +227,7 @@ test('real process: a lost shard-1 plan + checks run is retried cross-node as tr
   const s = sandbox(t, [green])
   const r = s.fanout()
   assert.equal(r.status, 0, r.stderr)
+  s.delivered(r.stderr)
   const out = JSON.parse(r.stdout) as {
     kind: string
     value: { plan: unknown; result: PreEnqueueResult }
@@ -263,6 +267,7 @@ test('real process: a second inconclusive checks run defers; a conclusive retry 
   const lost = sandbox(t, [null])
   const deferred = lost.fanout()
   assert.equal(deferred.status, 0, deferred.stderr)
+  lost.delivered(deferred.stderr)
   const d = JSON.parse(deferred.stdout) as { kind: string; detail: string }
   assert.equal(d.kind, 'inconclusive', deferred.stdout)
   assert.equal(lost.recorded().filter(x => x.role === 'checks').length, 1, 'one retry only')
@@ -271,6 +276,7 @@ test('real process: a second inconclusive checks run defers; a conclusive retry 
   const failing = sandbox(t, [red])
   const refused = failing.fanout()
   assert.equal(refused.status, 0, refused.stderr)
+  failing.delivered(refused.stderr)
   const f = JSON.parse(refused.stdout) as { kind: string; value: { result: PreEnqueueResult } }
   assert.equal(f.kind, 'conclusive', refused.stdout + refused.stderr)
   assert.ok(!f.value.result.ok && f.value.result.reason === 'tsc', JSON.stringify(f.value))
