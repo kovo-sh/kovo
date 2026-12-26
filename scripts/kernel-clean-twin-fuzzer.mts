@@ -28,7 +28,8 @@
  * and judged again. The scoped lanes' mutants are judged in memory only.
  *
  * `--polarity both` adds the benign-noise lane (`clean-twin-noise-lane.mts`): a true positive that stops confirming under
- * noise is a false negative, unless the shrink-only baseline (`tp-invariance-baseline.json`) already records its cell.
+ * noise is a false negative, unless the shrink-only baseline (`tp-invariance-baseline.json`) already records its cell. The
+ * baseline records every cell of the lane, so a drop it lacks fails at any seed and under `--soak` as well.
  *
  * Exit 0: every applied mutant, every BMC clean twin and every axiom edit rejected (0 FP), at least one mutator applied.
  * Exit 1: a mutant, a stored clean twin or a noisy clean twin confirmed; stderr carries each exact `{ fixture, mutator, variant, confirmed: true }`
@@ -501,6 +502,8 @@ function reportLosses(persisted: PersistedReport, noise: NoiseRun | null, io: Fu
   if (noise === null) return lost.length
   const { lane, diff } = noise
   for (const c of diff.regressions) io.stderr(`NOISE_RECALL_REGRESSION ${JSON.stringify(c)}\n`)
+  for (const c of diff.unbaselined)
+    io.stderr(`NOISE_RECALL_REGRESSION ${JSON.stringify({ ...c, unbaselined: true })}\n`)
   for (const cell of diff.lost)
     io.stderr(
       `NOISE_RECALL_REGRESSION ${JSON.stringify({ cell, reason: 'fixture_identity_lost' })}\n`,
@@ -508,18 +511,23 @@ function reportLosses(persisted: PersistedReport, noise: NoiseRun | null, io: Fu
   const split = lane.unreadable.filter(u => u.cause === 'split')
   for (const u of [...split, ...lane.unjudged]) io.stderr(`INCOMPLETE ${JSON.stringify(u)}\n`)
   return (
-    lost.length + diff.regressions.length + diff.lost.length + split.length + lane.unjudged.length
+    lost.length +
+    diff.regressions.length +
+    diff.unbaselined.length +
+    diff.lost.length +
+    split.length +
+    lane.unjudged.length
   )
 }
 
-/** `noise_known_fn`: drops the baseline records; `noise_unbaselined`: drops of cells it never drew (another seed, soak). */
-function noiseSummary({ lane, diff }: NoiseRun): string {
+/** The lane of a run without losses (`reportLosses`): `noise_known_fn` counts its drops, all recorded by the baseline. */
+function noiseSummary({ lane }: NoiseRun): string {
   const tp = lane.cells.filter(c => c.side === 'tp')
   const dropped = tp.filter(c => !c.confirmed).length
   return (
     ` noise_tp=${tp.length - dropped}/${tp.length} noise_decoys=${lane.cells.length - tp.length} noise_fp=0 ` +
-    `noise_regressions=0 noise_known_fn=${dropped - diff.unbaselined.length} ` +
-    `noise_unbaselined=${diff.unbaselined.length} noise_unreadable=${lane.unreadable.length}`
+    `noise_regressions=0 noise_known_fn=${dropped} noise_unbaselined=0 ` +
+    `noise_unreadable=${lane.unreadable.length}`
   )
 }
 

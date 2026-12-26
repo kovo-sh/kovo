@@ -18,7 +18,8 @@
  *   - FN death-map: every TP drop ranked by transform, oracle family and reject reason.
  *   - Shrink-only baseline (`scripts/tp-invariance-baseline.json`): a TP cell the baseline records as surviving that now
  *     drops, or whose fixture no longer confirms untransformed (a rejection or no verdict at all), fails closed; recorded
- *     FNs never block; `--update-baseline` refuses to record a regression.
+ *     FNs never block; `--update-baseline` refuses to record a regression. It records the noise lane exhaustively (~30s
+ *     more), so the clean-twin fuzzer's `--soak` and redrawn seeds tell a recorded drop from a new one.
  *   - Clean twins are never baselined: `--fail-on-fp=false` only downgrades a confirming decoy (transformed or not) to a report.
  *   - `--exhaustive`: every single transform on every applicable fixture (off the merge train; never writes a baseline).
  *   - `--cassettes <path>`: fuzz real recorded Proof-GT cassettes (confirmed TPs + clean-twin decoys) instead of the
@@ -45,6 +46,7 @@ import {
 } from './lib/clean-twin-noise-lane.mts'
 import { cassetteAlias, cassetteFixtures } from './lib/tp-invariance-cassettes.mts'
 import {
+  type BaselineDiff,
   type CellResult,
   diffBaseline,
   GATE_SEED,
@@ -59,6 +61,7 @@ import {
   runFuzz,
   type Evaluate,
   type Fixture,
+  type FuzzRun,
 } from './lib/tp-invariance-engine.mts'
 import {
   buildReport,
@@ -202,6 +205,26 @@ function fixtureSource(args: Args): FixtureSource {
   }
 }
 
+/** The run a baseline records: the gate's transforms, and every noise mutator on every capsule instead of its draw. */
+function recordedRun(fuzzed: FuzzRun, source: FixtureSource): FuzzRun {
+  const noise = runNoiseLane(source.noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, {
+    exhaustive: true,
+    seed: GATE_SEED,
+  })
+  if (noise.unjudged.length > 0)
+    throw new Error(
+      `${noise.unjudged.length} noise mutant(s) without a verdict: ${JSON.stringify(noise.unjudged)}`,
+    )
+  return withNoise(fuzzed, source, noise)
+}
+
+const withNoise = (fuzzed: FuzzRun, source: FixtureSource, noise: NoiseLane): FuzzRun => ({
+  ...fuzzed,
+  cells: [...fuzzed.cells, ...noise.cells],
+  identityMisses: [...source.skipped, ...fuzzed.identityMisses, ...noise.identityMisses],
+  unreadable: noise.unreadable,
+})
+
 function main(): number {
   const started = performance.now()
   let args: Args
@@ -225,12 +248,7 @@ function main(): number {
     seed: args.seed,
   })
   const noise = runNoiseLane(source.noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, args)
-  const run = {
-    ...fuzzed,
-    cells: [...fuzzed.cells, ...noise.cells],
-    identityMisses: [...source.skipped, ...fuzzed.identityMisses, ...noise.identityMisses],
-    unreadable: noise.unreadable,
-  }
+  const run = withNoise(fuzzed, source, noise)
   const diff = diffBaseline(run, baseline)
   const report = buildReport(run, diff)
   const ms = Math.round(performance.now() - started)
@@ -255,6 +273,16 @@ function main(): number {
   const named = (c: CellResult): CellResult => {
     const fixtureId = source.nameOf(c.fixtureId)
     return { ...c, fixtureId, cell: `${c.transformKey}::${fixtureId}` }
+  }
+  const reportRegressions = (d: BaselineDiff): void => {
+    for (const c of d.regressions)
+      process.stderr.write(`TP_INVARIANCE_REGRESSION ${JSON.stringify(c)}\n`)
+  }
+  const reportLost = (d: BaselineDiff): void => {
+    for (const cell of d.lost)
+      process.stderr.write(
+        `TP_INVARIANCE_REGRESSION ${JSON.stringify({ cell, reason: 'fixture_identity_lost' })}\n`,
+      )
   }
   let failed = false
   if (report.fpIdentityMisses > 0) {
@@ -283,18 +311,14 @@ function main(): number {
     failed ||= args.failOnFp
   }
   if (diff.regressions.length > 0) {
-    for (const c of diff.regressions)
-      process.stderr.write(`TP_INVARIANCE_REGRESSION ${JSON.stringify(c)}\n`)
+    reportRegressions(diff)
     process.stderr.write(
       `${TAG}: FAIL ${diff.regressions.length} TP cell(s) the baseline records as surviving now drop\n`,
     )
     failed = true
   }
   if (diff.lost.length > 0) {
-    for (const cell of diff.lost)
-      process.stderr.write(
-        `TP_INVARIANCE_REGRESSION ${JSON.stringify({ cell, reason: 'fixture_identity_lost' })}\n`,
-      )
+    reportLost(diff)
     process.stderr.write(
       `${TAG}: FAIL ${diff.lost.length} surviving TP cell(s) lost: their untransformed fixture no longer confirms\n`,
     )
@@ -302,7 +326,15 @@ function main(): number {
   }
   if (args.updateBaseline) {
     try {
-      writeOut(args.baseline, `${JSON.stringify(nextBaseline(run, diff), null, 2)}\n`)
+      // A gate draw that already lost a cell is refused as it stands, before the exhaustive lane runs.
+      const refused = diff.regressions.length + diff.lost.length > 0
+      const recorded = refused ? run : recordedRun(fuzzed, source)
+      const change = refused ? diff : diffBaseline(recorded, baseline)
+      if (!refused) {
+        reportRegressions(change)
+        reportLost(change)
+      }
+      writeOut(args.baseline, `${JSON.stringify(nextBaseline(recorded, change), null, 2)}\n`)
       process.stderr.write(`${TAG}: wrote ${args.baseline}\n`)
     } catch (err) {
       process.stderr.write(
