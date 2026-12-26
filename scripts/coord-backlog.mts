@@ -348,7 +348,10 @@ export function main(
       const pmrLedgerPath = ledger ? resolve(cwd, ledger) : ledgerPath(resolveStateDir(env))
       const r = reconcileSettledPmrBacklogItems({ backlogPath: file, pmrLedgerPath }, now())
       if (r.kind === 'skipped') throw new Error(`reconcile-pmr closed nothing: ${r.reason}`)
-      print(r, `closed ${r.closed.length} settled r305-pm rows\n${r.closed.map(i => `${i}\n`).join('')}`)
+      print(
+        r,
+        `closed ${r.closed.length} settled r305-pm rows\n${r.closed.map(i => `${i}\n`).join('')}`,
+      )
       return 0
     }
     const items = readBacklog(file)
