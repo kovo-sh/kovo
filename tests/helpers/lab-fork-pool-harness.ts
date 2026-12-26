@@ -84,7 +84,7 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
       {
         ...{ forkId, backend: 'cloned_server', connections: [] as never },
         ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
-        fsSentinel: { kind: 'not_mounted' },
+        fsSentinel: { kind: 'not_armed' },
       },
       async () => {
         assert.ok(running.delete(forkId), `${forkId} disposed once`)

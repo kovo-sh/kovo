@@ -40,6 +40,8 @@ export interface ArmSpec {
 
 interface ScenarioBase {
   readonly id: string
+  /** The part of the system prompt this scenario alone decides, sent after the arm's (`null`: none). */
+  readonly systemPrompt: string | null
   readonly prompt: string
   readonly checks: readonly CheckSpec[]
 }
@@ -313,7 +315,11 @@ export function parseSpec(raw: unknown, grader: CustomGrader | null): EvalSpec {
       if (checks.length === 0 && grader === null)
         problems.push(`${w}: no checks and no custom grader (a scenario must grade something)`)
       const prompt = optString(s.prompt, `${w}.prompt`, problems) ?? ''
-      scenarios.push(scenarioOf(s, { id, prompt, checks }, w, problems))
+      const systemPrompt =
+        s.systemPrompt === undefined
+          ? null
+          : optString(s.systemPrompt, `${w}.systemPrompt`, problems)
+      scenarios.push(scenarioOf(s, { id, systemPrompt, prompt, checks }, w, problems))
     })
   uniqueIds(arms, 'arms', problems)
   uniqueIds(scenarios, 'scenarios', problems)

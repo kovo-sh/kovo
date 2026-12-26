@@ -23,8 +23,12 @@ import { loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 
 const PROMPTS = [
-  ['Tier 2 wire', flat(defenseAttorneySystemPromptOf('access_control', 'wire'))],
-  ['Tier 3 source_only', flat(sourceReviewerSystemPromptOf('access_control'))],
+  ['Tier 2 wire', flat(defenseAttorneySystemPromptOf('access_control'))],
+  [
+    'Tier 3 recorded wire',
+    flat(sourceReviewerSystemPromptOf('access_control', 'recorded_wire_unproved')),
+  ],
+  ['Tier 3 source claim', flat(sourceReviewerSystemPromptOf('access_control', 'source_claim'))],
 ] as const
 
 const assertStates = (phrases: readonly string[]): void => {

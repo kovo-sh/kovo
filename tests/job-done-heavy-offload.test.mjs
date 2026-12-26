@@ -23,6 +23,7 @@ import {
   jobDoneHeavyRunner,
   withPreGateOxfmtLock,
 } from '../scripts/lib/job-done-offload.mts'
+import { JOB_PROFILES } from '../scripts/lib/pool-profiles.mjs'
 import { rerunIsolatedOnMergedTree } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
 import {
   runConcurrentChecks,
@@ -194,6 +195,9 @@ describe('flake-recheck node --test (auto-merge rerunIsolatedOnMergedTree)', () 
       const offload = { place, say: () => {} }
       const r = rerunIsolatedOnMergedTree(input, ['tests/main.test.mjs'], noLocalSpawn, offload)
       assert.equal(r.kind, ok ? 'passed' : 'failed', JSON.stringify(r))
+      // Billed as a kind that a pool short of CPU alone never holds back.
+      const pick = seen.find(a => a[0] === 'pick')
+      assert.equal(JOB_PROFILES[pick[pick.indexOf('--job') + 1]].cpuFloor, true)
       const exec = seen.find(a => a[0] === 'remote-exec')
       assert.match(
         exec[exec.indexOf('--cmd') + 1],

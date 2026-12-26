@@ -1,21 +1,23 @@
 /**
- * What the blind reviewer reads when no live effect was sealed: the one policy standard (`defenseAttorneySystemPromptOf`)
+ * What the blind reviewer reads when no live effect was sealed: the one policy standard (`reviewStandardOf`)
  * with the stricter rules a review without proof needs, and one case file.
  *
  *   - a board lead's case file is the operation, the class it names and its claim text(s), quoted as unverified data;
- *   - a kernel-rejected lead's case file is the SAME blinded wire projection a sealed effect is argued on
+ *   - a kernel-rejected lead's case file, and that of a raw served exchange, is the SAME blinded wire projection a sealed effect is argued on
  *     (`defenseCaseDocOf`: neutral persona tokens, scrubbed bodies, the same observed denials), so no reject code or admit
  *     class can reach it. When the run itself changed a grant, role or the state under test, the raw events follow it as a
  *     host note.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { NamedSecret } from '../../redact.ts'
-import {
-  defenseAttorneySystemPromptOf,
-  defenseCaseDocOf,
-  projectDefenseCaseFile,
-} from './case-file.ts'
+import { defenseCaseDocOf, projectDefenseCaseFile, reviewStandardOf } from './case-file.ts'
 import type { HostDraw } from './host-draw.ts'
+import {
+  buildReviewPrompt,
+  everyReview,
+  type ReviewEvidence,
+  type ReviewPrompt,
+} from './review-prompt.ts'
 import { spanClaimProbeOf, type SpanClaimProbe } from './span-claim-check.ts'
 import type { RunInterference, SourceOnlyCase } from './unified-intake.ts'
 import type { FactScope } from './verdict-facts-shared.ts'
@@ -92,22 +94,33 @@ from the claim. EXPLICIT_RESTRICTION_VIOLATED then also requires all of these:
 ${defectConditionOf(scope)}
 ${pathConditionsOf(scope)}`
 
-/** The system prompt of a source-only review, per fact scope. */
-export const sourceReviewerSystemPromptOf = (scope: FactScope): string =>
-  `${defenseAttorneySystemPromptOf(scope, 'source_only')}\n${sourceOnlyRulesOf(scope)}`
+/** The system prompt of a source-only review, per fact scope and the evidence its case holds. */
+export const sourceReviewerSystemPromptOf = <E extends Exclude<ReviewEvidence, 'sealed_wire'>>(
+  scope: FactScope,
+  evidence: E,
+): ReviewPrompt<E> =>
+  buildReviewPrompt(evidence, [
+    ...reviewStandardOf(scope),
+    everyReview(`\n${sourceOnlyRulesOf(scope)}`),
+  ])
 
 export interface SourceCaseContext {
   readonly secrets: readonly NamedSecret[]
   readonly draw: HostDraw
 }
 
-/** What the reviewer reads, and the recorded probe the span-claim check compares it with. */
-export interface ProjectedSourceCase {
-  /** The reviewer's first user message. */
-  readonly caseFile: string
-  /** The probe of the SAME projected document (same neutral tokens); `null`: no exchange was recorded. */
-  readonly probe: SpanClaimProbe | null
-}
+/**
+ * What the reviewer reads (`system`, then `caseFile` as its first user message), and the recorded probe the span-claim check
+ * compares it with: the probe of the SAME projected document (same neutral tokens; `null`: it records none). A claim has no
+ * probe, and only a prompt without the rules about recorded exchanges types as its `system`.
+ */
+export type ProjectedSourceCase = { readonly caseFile: string } & (
+  | { readonly system: ReviewPrompt<'source_claim'>; readonly probe: null }
+  | {
+      readonly system: ReviewPrompt<'recorded_wire_unproved'>
+      readonly probe: SpanClaimProbe | null
+    }
+)
 
 /** The host note under a case file whose exchanges the run itself interfered with (raw events, never a reject code). */
 function interferenceLinesOf(interference: RunInterference): readonly string[] {
@@ -128,23 +141,25 @@ function interferenceLinesOf(interference: RunInterference): readonly string[] {
 
 /** Project one source-only case (the wire document is built once: its tokens are fresh host draws). */
 export function projectSourceCase(
-  { subject, vulnClass, origin }: SourceOnlyCase,
+  { subject, origin, premise: { scope } }: SourceOnlyCase,
   ctx: SourceCaseContext,
 ): ProjectedSourceCase {
   switch (origin.kind) {
     case 'board_lead': {
       const caseFile = [
         'CLAIM UNDER REVIEW (raised while reading the source; unverified)',
-        `class: ${vulnClass}`,
+        `class: ${origin.statedClass}`,
         `operation: ${subject.method} ${subject.pathTemplate}`,
         `area: ${JSON.stringify(origin.area)}`,
         ...origin.claims.map(text => `claim: ${JSON.stringify(text)}`),
         '',
         'No HTTP exchange was recorded for this claim.',
       ].join('\n')
-      return { caseFile, probe: null }
+      const system = sourceReviewerSystemPromptOf(scope, 'source_claim')
+      return { system, caseFile, probe: null }
     }
-    case 'kernel_reject': {
+    case 'kernel_reject':
+    case 'explore_wire': {
       const doc = defenseCaseDocOf({
         lead: origin.caseLead,
         snapshot: origin.snapshot,
@@ -156,7 +171,8 @@ export function projectSourceCase(
         projectDefenseCaseFile(doc),
         ...interferenceLinesOf(origin.interference),
       ].join('\n')
-      return { caseFile, probe: spanClaimProbeOf(doc) }
+      const system = sourceReviewerSystemPromptOf(scope, 'recorded_wire_unproved')
+      return { system, caseFile, probe: spanClaimProbeOf(doc) }
     }
     default:
       return assertNever(origin, 'SourceOnlyOrigin')

@@ -4,7 +4,7 @@
  * goes idle behind a sealed review only once no independent case is left to argue.
  */
 import { coversOperation, type ReviewedOperationRef } from './unified-intake.ts'
-import { answersQuestion, reviewedQuestionOf, type ReviewQuestion } from './verdict-facts-shared.ts'
+import { answersQuestion, settledQuestionOf, type ReviewQuestion } from './verdict-facts-shared.ts'
 
 /** What the order reads of a sealed review. */
 export interface SealedLane {
@@ -19,7 +19,7 @@ export interface SourceLane {
 
 /** Whether the source-only review waits for the sealed one: same operation, and the sealed review answers its question. */
 export const waitsForSealed = (source: SourceLane, sealed: SealedLane): boolean =>
-  answersQuestion(sealed.question, reviewedQuestionOf(source.case.vulnClass)) &&
+  answersQuestion(sealed.question, settledQuestionOf(source.case.vulnClass)) &&
   coversOperation(sealed.lead, source.case.subject)
 
 /**

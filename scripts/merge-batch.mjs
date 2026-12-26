@@ -94,7 +94,7 @@ import { landingTurns, runBinarySplit, runBlameEjection, runSoloFanout, serialLa
 import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { composedTip, createStaticAttribution, redGateOf } from './lib/merge-batch-static-attribution.mts'
-import { createSmartTriage } from './lib/merge-batch-smart-triage.mts'
+import { createSmartTriage, newFailureIn } from './lib/merge-batch-smart-triage.mts'
 import { NO_TOP_UP } from './lib/merge-batch-top-up.mts'
 import { gateFindings, lineOwnership } from './lib/merge-batch-static-findings.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
@@ -111,6 +111,7 @@ import { preflightMergeStep } from './lib/merge-batch-git-verdict.mts'
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
 import { resolvePending } from './lib/merge-batch-pin.mts'
 import { findStaleReverts, formatStaleRevert } from './lib/stale-revert-guard.mts'
+import { findUnlandedUpstreams, formatUnlandedUpstream } from './lib/unlanded-upstream-guard.mts'
 import { blameBranchDefect } from './lib/merge-batch-defect-blame.mts'
 import { defaultBisectHosts, defaultSoloFanoutHosts, localGateState, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
 export { DEFAULT_GATE_CMD, USAGE, buildReusable, fastForward, formatTable, parseArgs, runPostLandingHooks }
@@ -200,6 +201,7 @@ export function consumeMergeHookEnv(env = process.env) {
  *   claimedAt: { [branch]: ms } (merge-train claim times -> LANDING_TIMING `claim`; lib/merge-batch-landing-timing.mts)
  *   claimWindow: ClaimWindow (speculative / critical pass: its speculative gate + settle clock -> LANDING_TIMING claim split)
  *   startHealthProbe({ repo, sha, logPath }) (gate host left drained: probe it; default: detached lib/gate-worker-health.mts --probe)
+ *   poolBusy: PoolBusy (may a named culprit gate beside the rest's retest; default: the train's pool probe)
  *   topUp(kept) => ClaimOpts | null (waiting tickets that join a red batch's retest; lib/merge-batch-top-up.mts)
  *   now() => ms
  */
@@ -343,25 +345,28 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   }
   const startBase = revParse(repo, opts.base)
   if (!startBase) throw new Error(`base ref '${opts.base}' does not resolve to a commit`)
-  // Superseded-content reverts (stale-revert-guard.mts): blamed before any gate; a git fault never lands nor blames.
-  const staleRevertClear = (base) => (b) => {
-    return foldInfraVerdict(findStaleReverts({ repo, target: base, tip: b.sha }), {
+  // Superseded-content reverts (stale-revert-guard.mts) and code of an unlanded upstream (unlanded-upstream-guard.mts):
+  // blamed before any gate; a git fault never lands nor blames.
+  const contentClear = (find, format) => (target) => (b) => {
+    return foldInfraVerdict(find({ repo, base: opts.base, target, branch: b.name, tip: b.sha }), {
       inconclusive: (f, detail) => { fault([b], 'gate', f, detail); return false },
       conclusive: (found) => {
         if (!found.length) return true
-        const note = found.map(formatStaleRevert).join('; ')
+        const note = found.map(format).join('; ')
         say(`merge-batch: ${b.name} ${short(b.sha)} blocked: ${note}`)
         set(b.name, 'GATE_FAILED', b.sha, note)
         return false
       },
     })
   }
+  const staleRevertClear = contentClear(findStaleReverts, formatStaleRevert)
+  const upstreamsLanded = contentClear(findUnlandedUpstreams, formatUnlandedUpstream)
   /** Preflight `names` on `base`: the members that may gate, in compose order; every other one gets its row here. */
   async function preflight(names, base) {
     const resolved = resolvePending(names, opts.pins, { ref: opts.base, sha: base }, { set, fault, // pins: claimed SHAs
       revParse: (ref) => revParse(repo, ref), ancestry: (a, b) => ancestry(repo, a, b) })
     // Lead (critical / drum) members compose first: a conflicting piggybacked ticket is the one deferred (merge-batch-piggyback.mts).
-    const pending = leadsFirst(resolved.filter(staleRevertClear(base)), rawOpts), ready = []
+    const pending = leadsFirst(resolved.filter(staleRevertClear(base)).filter(upstreamsLanded(base)), rawOpts), ready = []
     if (!pending.length) return ready
     const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-pre-'))
     rmSync(wt, { recursive: true, force: true })
@@ -648,10 +653,21 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     candidates.push(...ready)
     return ready
   }
+  /** May a second gate run beside one? Injected gates (tests) never probe the real pool; two local gates never overlap. */
+  const poolBusy = deps.poolBusy || (deps.gate ? POOL_HAS_ROOM : trainPoolBusy)
+  const roomBeside = async () => (deps.gate || remotePlacement) && (await poolBusy.read()).kind === 'room'
   /** SMART-TRIAGE of a red group: culprits out, the rest re-gates together; `fallback` when it names none. */
   const triage = (res, red, retries, fallback) => smartTriage(res, { gateLog: gateLogOf(res), baseRed: red?.tests ?? [], fallback, topUp,
-    regate: (rest) => test(rest, 'any'), land: (r) => land(r, retries), record: (d) => ledger.triage(d, res.baseSha),
-    regateFailed: (r) => settleFail({ ...r, triaged: true }, retries) })
+    regate: (g) => test(g, 'any'), land: (r) => land(r, retries), record: (d) => ledger.triage(d, res.baseSha), roomBeside,
+    restFailed: (r) => {
+      const { isNew, seen } = newFailureIn(gateLogOf(r), newFailureIn(gateLogOf(res), res.triagedTests ?? []).seen)
+      return settleFail({ ...r, triaged: !isNew, triagedTests: seen }, retries) // a new failing test: the model names again
+    },
+    culpritsFailed: (r) => { // gated beside the rest: a culprit whose commits the rest just landed has nothing left to fail
+      const landed = r.group.filter((b) => isAncestor(repo, b.sha, state.base))
+      for (const b of landed) set(b.name, 'NOOP', b.sha, `already in ${opts.base}`)
+      return settleFail({ ...r, group: r.group.filter((b) => !landed.includes(b)), triaged: true }, retries)
+    } })
   async function ejectOrFanout(res, red, retries) { // SMART-TRIAGE first, then SPLIT-COST b / typecheck+static findings blame
     if (!res.triaged) return triage(res, red, retries, () => ejectOrFanout({ ...res, triaged: true }, red, retries))
     const gateLog = gateLogOf(res), baseRed = red?.tests ?? []
@@ -747,7 +763,7 @@ function startLandedReview({ opts, repo, startBase, candidates, results, opusCle
   }
 }
 
-/** One gate at a time while the pool is busy: one reader per process, so its hysteresis spans the consume cycles. */
+/** Is there room for a culprit's gate beside the retest? One reader per process, so its hysteresis spans the cycles. */
 const trainPoolBusy = createPoolBusy({ probe: async () =>
   (await probePool({ nodes: loadPoolConfig().filter((n) => !n.local && n.gateDisabled !== true) })).nodes })
 
@@ -790,7 +806,6 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const candidateGate = withSpecChecks(gate, checks, settle.log) // a candidate's tip checks start beside its gate
   const io = withCycleLanding({ runMergeBatch: settleEarly, gate: candidateGate, buildTip: buildTipInChild, revParse, treeOf, queue,
     selectMember: memberSelector(planned.tipPlans, repo, base), // PARITY-PIN-SCOPE b: per-member selection union
-    poolBusy: deps.gate ? POOL_HAS_ROOM : trainPoolBusy, // injected gates (tests) never probe the real pool
     redLockPath: join(stateDir, 'main-red.lock'), pollMs, ...deps.speculative,
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
   const picker = soloHostPicker(deps, o.remoteGate || 'auto'), configured = picker === defaultSoloFanoutHosts ? probeGatePool : null

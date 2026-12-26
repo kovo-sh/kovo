@@ -38,7 +38,9 @@ type Env = Record<string, string | undefined>
 /** Lock name / telemetry label + the pool-profiles job kind each heavy job-done child is billed as. */
 export const JOB_DONE_HEAVY = Object.freeze({
   salvageChecks: Object.freeze({ label: 'salvage-checks', jobKind: 'pre-enqueue-check' }),
-  flakeRecheck: Object.freeze({ label: 'flake-recheck', jobKind: 'tsc' }),
+  // Two cores that decide whether a whole repair attempt runs: like the train's landing checks it takes the least loaded
+  // node when only CPU is short. As a `tsc` job it waited 5 minutes on a full pool and then failed the branch unread.
+  flakeRecheck: Object.freeze({ label: 'flake-recheck', jobKind: 'merge-train-check' }),
   deliverableExitCmd: Object.freeze({
     label: 'deliverable-exit-cmd',
     jobKind: 'pre-enqueue-check',

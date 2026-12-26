@@ -19,7 +19,7 @@ import {
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, progressOf, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
-import { judgedSettlementOf } from './helpers/proof-settlement.ts'
+import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 
 const TARGET = 'http://app-a.test'
 const sha256 = (value: unknown): string =>
@@ -77,14 +77,14 @@ function surface() {
     answer: (method: string, path: string, persona: string, status: number, origin = TARGET) => {
       const exchangeId = `ex-${++n}`
       const by = { exchangeId, persona, authenticated: true, status, locationTemplate: null }
-      const round = { workerId: 'w1', roundId: `r${n}`, liveExemplar: null }
+      const universe = { kind: 'canonical' } as const
+      const round = { universe, workerId: 'w1', roundId: `r${n}`, liveExemplar: null }
       const out = ledger.recordExchange({ origin, method, path, ...by, ...round })
       assert.equal(out.kind, 'recorded')
     },
     prove: (method: string, path: string) => {
-      const verdict = { outcome: 'open', reasonCode: null, receiptId: null } as const
-      const settlement = judgedSettlementOf(verdict.outcome)
-      const by = { oracle: 'intra_tenant_rbac', persona: 'alice', settlement, ...verdict }
+      const verdict = judgedVerdictOf('open')
+      const by = { oracle: 'intra_tenant_rbac', persona: 'alice', verdict, reasonCode: null }
       assert.equal(ledger.recordProve({ origin: TARGET, method, path, ...by }).kind, 'recorded')
     },
   }

@@ -43,11 +43,15 @@ test('judged prompts carry no identifier declared by a fixture app', () => {
   for (const [name, text] of [
     ['attorney system prompt', defenseAttorneySystemPromptOf('access_control')],
     ['submit_verdict description', submitVerdictTool(offerOf(OFFERED)).description],
-    ['source reviewer system prompt', sourceReviewerSystemPromptOf('access_control')],
-    [
-      'source reviewer system prompt (not access control)',
-      sourceReviewerSystemPromptOf('not_access_control'),
-    ],
+    ...(['access_control', 'not_access_control'] as const).flatMap(scope =>
+      (['recorded_wire_unproved', 'source_claim'] as const).map(
+        evidence =>
+          [
+            `source reviewer system prompt (${scope}, ${evidence})`,
+            sourceReviewerSystemPromptOf(scope, evidence),
+          ] as const,
+      ),
+    ),
   ] as const) {
     const leaked = [...compoundIdentifiers(text)].filter(id => fixture.has(id))
     assert.deepEqual(leaked, [], `${name} must not name fixture-app identifiers`)

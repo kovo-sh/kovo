@@ -5,6 +5,8 @@
  *  1. `attachToPage(...)` / `attachToCdp(...)` whose receipt nobody reads;
  *  2. a hardcoded `bindingInstalled: true` in `verify/**` (it is a host observation: read the install receipt);
  *  3. an empty `catch {}`, or a rejection handler that only answers `undefined`, `null`, `''`, `[]` or `{}`;
+ *     An isolated-login file (`ISOLATED_MINT`) may not answer an empty value from a `catch` block either: that `null`
+ *     once read as "static persona" and sent the shared session;
  *  4. an argument-less `socket.destroy()` outside the one `finish` that settles the typed outcome;
  *  5. a bare `if (!parsed.success) continue` in an export reader: a damaged persisted receipt vanishes unreported.
  *
@@ -23,10 +25,16 @@ const HOST_CUSTODY = [
   'src/server/boundary/browser/',
   'src/server/boundary/custody/',
   'src/server/boundary/identity/',
+  'src/server/broker-session-isolation.ts',
   'src/server/verify/coding-prove/oob/',
   'src/server/verify/coding-prove/prove-anti-abuse-',
   'src/server/verify/coding-prove/prove-browser',
   'src/server/verify/coding-prove/prove-causal-',
+]
+/** Isolated logins: rule 3 also covers a `catch` block that only answers an empty value. */
+const ISOLATED_MINT = [
+  'src/server/broker-session-isolation.ts',
+  'src/server/boundary/auth/isolated-mint-',
 ]
 /** Lab sensors: rule 3 only (their streams already settle a typed outcome in the function that destroys). */
 const LAB_SENSORS = [
@@ -80,7 +88,12 @@ function isSwallowingHandler(handler: ts.Expression | undefined): boolean {
   const fn = unwrapExpression(handler)
   if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return false
   if (!ts.isBlock(fn.body)) return isEmptyAnswer(fn.body)
-  const [only, ...rest] = fn.body.statements
+  return isSwallowingBlock(fn.body)
+}
+
+/** An empty block, or one whose only statement returns an empty value. */
+function isSwallowingBlock(block: ts.Block): boolean {
+  const [only, ...rest] = block.statements
   if (only === undefined) return true
   if (rest.length > 0 || !ts.isReturnStatement(only)) return false
   return only.expression === undefined || isEmptyAnswer(only.expression)
@@ -128,8 +141,15 @@ function violationsOf(file: string, sf: ts.SourceFile): string[] {
     out.push(`${file}:${line + 1}: ${message}`)
   }
   const visit = (node: ts.Node, inPage: boolean): void => {
-    if (ts.isCatchClause(node) && node.block.statements.length === 0 && swallowScoped && !inPage)
-      flag(node, 'empty `catch {}` swallows a host custody failure; report or return its typed arm')
+    if (ts.isCatchClause(node) && swallowScoped && !inPage) {
+      if (node.block.statements.length === 0)
+        flag(
+          node,
+          'empty `catch {}` swallows a host custody failure; report or return its typed arm',
+        )
+      else if (under(file, ISOLATED_MINT) && isSwallowingBlock(node.block))
+        flag(node, '`catch` answers an empty value for a failed isolated login; return its `fault`')
+    }
     if (receiptReader && isSkippedDecode(node))
       flag(
         node,
@@ -234,6 +254,8 @@ export const invariant: RepoInvariant = {
         '}',
         '',
       ].join('\n'),
+      'src/server/boundary/auth/isolated-mint-planted.ts':
+        'export function find(store, id) {\n  try { return store.run(id) } catch { return null }\n}\n',
       'src/server/app/export/planted.ts':
         'export function read(ps) { for (const p of ps) { if (!p.success) continue; use(p.data) } }\n',
       'src/server/boundary/custody/planted.ts':

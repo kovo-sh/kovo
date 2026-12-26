@@ -5,13 +5,21 @@
  * @recall-contracts-lane virtual
  */
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
+import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
 import type { LedgerFaultSpec } from '../scenarios/fault-injection-hook.ts'
 import { runCell, SWARM } from './recall-contracts.ts'
 import { runCells } from './recall-contracts-cli.ts'
 import { assertLaneCovered } from './recall-contracts-shards.ts'
 import type { TwinMode } from './sim-loopback-edge.ts'
-import { faultTripsOf } from './sim-scan.ts'
+import { createSimProvider, createSimTapes } from './sim-provider.ts'
+import { createSimRuntime } from './sim-runtime.ts'
+import { faultTripsOf, labEnv } from './sim-scan.ts'
 
 test('the shard files own every virtual seed', () => assertLaneCovered('virtual'))
 
@@ -38,8 +46,8 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     ...{ scenario: SWARM, twin: 'hardened' },
     fault: {
       file: 'src/server/engine/coding-swarm/board-lead-lifecycle.ts',
-      find: 'this.releaseWorkerClaims(e.workerId, e.seq)',
-      replace: "this.releaseWorkerClaims('nobody', e.seq)",
+      find: 'this.releaseWorkerClaims(e.workerId, e.seq, e.cause)',
+      replace: "this.releaseWorkerClaims('nobody', e.seq, e.cause)",
     },
   },
   'a rewritten prompt head is sent as it is': {
@@ -79,6 +87,60 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     },
   },
 }
+
+describe('sim:foreign_async names stray real timers only', () => {
+  /** Three overlapping model calls, each under a real request timeout as the SDK arms it; `stray` plants one more. */
+  async function modelCalls(stray: boolean) {
+    const runtime = createSimRuntime(1)
+    const { seams, profiles } = createSimProvider({
+      ...{ seed: 1, runtime, latency: createSimTapes(1).latency },
+      profiles: [{ id: 'lead', fault: () => undefined }],
+      model: { sessions: { registerSession: () => {} }, send: async () => new Response('ok') },
+      brain: () => assert.fail('the stub model plans nothing'),
+    })
+    const call = async (session: string): Promise<void> => {
+      const timeout = setTimeout(() => {}, 60_000)
+      try {
+        const headers = { 'x-session-id': session }
+        await seams.fetch!(`${profiles[0]!.endpoint}/responses`, { method: 'POST', headers })
+      } finally {
+        clearTimeout(timeout)
+      }
+    }
+    let raw: NodeJS.Timeout | undefined
+    try {
+      await runtime.run(async () => {
+        if (stray) raw = setTimeout(() => {}, 60_000)
+        await Promise.all(['a', 'b', 'c'].map(call))
+      })
+    } finally {
+      clearTimeout(raw)
+    }
+    return runtime
+  }
+
+  test('attributed request timeouts, armed and released call by call, are clean', async () =>
+    (await modelCalls(false)).assertClean())
+
+  test('one unattributed real timer beside them is caught', async () => {
+    const runtime = await modelCalls(true)
+    assert.throws(() => runtime.assertClean(), /sim:foreign_async.*Timeout=4 attributed=3/)
+  })
+
+  test('the lab `docker` takes a late statement before it fails, so no reaper polls it', async t => {
+    const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-docker-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const env = { ...process.env, ...labEnv(dir) }
+    const host = { defer: (kill: () => Promise<void>) => t.after(kill) }
+    const { child } = spawnDisposable(host, 'docker', ['exec', '-i', 'none', 'sqlite3'], { env })
+    const closed = once(child, 'close')
+    // Long enough for one that fails unread to be gone.
+    await delay(200)
+    assert.equal(child.exitCode, null, 'it waits for its statement')
+    child.stdin!.write('SELECT 1;\n')
+    assert.deepEqual(await closed, [1, null])
+  })
+})
 
 describe('each guard taken out trips its own contract', () => {
   for (const [name, { contract, scenario, twin, fault }] of Object.entries(MUTANTS))

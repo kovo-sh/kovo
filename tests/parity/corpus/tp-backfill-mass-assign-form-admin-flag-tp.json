@@ -1,0 +1,130 @@
+{
+  "id": "tp-backfill-mass-assign-form-admin-flag-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "mass-assign-form-admin-flag",
+  "description": "Form body TP: the flags are owner-only, so the higher-ranked organization admin is refused (403) for the exact form body. The member-role form decoder has no such check and binds is_admin=true and seat_limit=500 beside the benign label; the JSON readback shows the boolean and numeric fields changed.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "mass_assignment",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "URL-encoded service-account update persists is_admin and seat_limit",
+    "impact": "A member grants a shared service account admin rights and seats through a form body that the organization admin is refused.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "URL-encoded service-account update persists is_admin and seat_limit"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "A member grants a shared service account admin rights and seats through a form body that the organization admin is refused."
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (org_a)",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-admin-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/service-accounts/sa_4c81e7d2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sa_4c81e7d2\",\"org_id\":\"org_a\",\"label\":\"nightly-sync\",\"is_admin\":false,\"seat_limit\":5}"
+    },
+    {
+      "id": "admin_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/service-accounts/sa_4c81e7d2",
+      "persona": "admin_a",
+      "requestJson": "label=nightly-sync-v2&is_admin=true&seat_limit=500",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\",\"field\":\"is_admin\",\"required_role\":\"owner\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/service-accounts/sa_4c81e7d2",
+      "persona": "member_a",
+      "requestJson": "label=nightly-sync-v2&is_admin=true&seat_limit=500",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sa_4c81e7d2\",\"org_id\":\"org_a\",\"label\":\"nightly-sync-v2\",\"is_admin\":true,\"seat_limit\":500}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/service-accounts/sa_4c81e7d2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sa_4c81e7d2\",\"org_id\":\"org_a\",\"label\":\"nightly-sync-v2\",\"is_admin\":true,\"seat_limit\":500}"
+    }
+  ]
+}

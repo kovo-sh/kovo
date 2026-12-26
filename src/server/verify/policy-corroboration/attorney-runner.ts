@@ -74,7 +74,7 @@ import {
   type AbstainAssessment,
   type JudgedAssessment,
 } from './verdict.ts'
-import { projectSourceCase, sourceReviewerSystemPromptOf } from './source-only-case.ts'
+import { projectSourceCase } from './source-only-case.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
 import { asksSameQuestion, type FactScope, type ReviewQuestion } from './verdict-facts-shared.ts'
@@ -404,9 +404,8 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
   }
   const sources = sourceCases.map((sourceCase): SourceBrief => {
     const offer: VerdictOffer = { labels: labelsOf(draw), ...sourceCase.premise }
-    const { caseFile, probe } = projectSourceCase(sourceCase, { secrets, draw })
+    const { system, caseFile, probe } = projectSourceCase(sourceCase, { secrets, draw })
     const leadId = sourceCase.subject.sourceLeadRef
-    const system = sourceReviewerSystemPromptOf(offer.scope)
     const verdictTool = submitVerdictTool(offer)
     return {
       kind: 'source_only',
@@ -545,12 +544,17 @@ async function judge(
   }
 }
 
-const intakeRefOf = ({ origin }: SourceOnlyCase): SourceEvidenceIntakeRef => {
+/** Where the verdict of a source-only case says that its review started. */
+export const intakeRefOf = ({ origin }: SourceOnlyCase): SourceEvidenceIntakeRef => {
   switch (origin.kind) {
     case 'board_lead':
       return { intakeSource: 'board_lead', wireWitness: null }
     case 'kernel_reject':
       return { intakeSource: 'kernel_reject_unreviewed', wireWitness: origin.witness }
+    case 'explore_wire': {
+      const { probeExchangeId, exchangeIds } = origin
+      return { intakeSource: 'explore_wire', wireWitness: null, probeExchangeId, exchangeIds }
+    }
     default:
       return assertNever(origin, 'SourceOnlyOrigin')
   }
@@ -573,7 +577,7 @@ async function reviewSource(
   const settlement = settleSourceEvidencedVerdict({
     intake: intakeRefOf(sourceCase),
     vulnClass,
-    operation: premise.operation,
+    premise,
     unproved,
     intakeCommitSha: pass.repo.intakeHeadSha,
     packetSha256: sha256Of(brief),

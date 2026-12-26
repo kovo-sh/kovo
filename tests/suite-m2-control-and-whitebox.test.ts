@@ -34,6 +34,7 @@ import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-reg
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
 import type { HydratableTranscriptIndex } from '../src/server/v8-oracle-hydrate.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -157,7 +158,7 @@ describe('RequestBroker isolated control sessions', () => {
     }
   }
 
-  test('PersonaAuthManager.mintIsolatedPersonaSession mints fresh non-persisted token without mutating sessionPool or .session file and returns null for static personas', async t => {
+  test('PersonaAuthManager.mintIsolatedPersonaSession mints fresh non-persisted token without mutating sessionPool or .session file and is unisolatable for static personas', async t => {
     const { storage, projectId, loginPersona, staticBearer, staticHeader, authManager, createTestRun, getLoginCount } = createLoginFixture(t)
     const runId = createTestRun([loginPersona.id, staticBearer.id, staticHeader.id])
 
@@ -175,9 +176,9 @@ describe('RequestBroker isolated control sessions', () => {
     // Mint isolated session: must execute login flow and return a distinct token without touching disk or sessionPool.
     const isolated = await authManager.mintIsolatedPersonaSession('member_b', runId, { origin: targetOrigin, universe: CANONICAL_LOGIN })
     assert.equal(getLoginCount(), 2)
-    assert.ok(isolated)
-    assert.equal(isolated.headers.Authorization, 'Bearer tok_minted_seq_2_abcdef123456')
-    assert.notEqual(isolated.headers.Authorization, sharedHeaderBefore?.Authorization)
+    assert.ok(isolated.kind === 'minted')
+    assert.equal(isolated.session.headers.Authorization, 'Bearer tok_minted_seq_2_abcdef123456')
+    assert.notEqual(isolated.session.headers.Authorization, sharedHeaderBefore?.Authorization)
 
     // Shared disk session file, sessionPool, and grant persona header are completely untouched.
     assert.equal(readFileSync(grantMember.sessionPath, 'utf8'), diskBefore)
@@ -185,10 +186,14 @@ describe('RequestBroker isolated control sessions', () => {
     assert.deepEqual(buildPersonaHeader(grantMember, targetOrigin), sharedHeaderBefore)
 
     const live = { storage, origin: targetOrigin, universe: CANONICAL_LOGIN }
-    // Static non-login personas return null cleanly without making any login HTTP calls.
-    assert.equal(await authManager.mintIsolatedPersonaSession('static_viewer', runId, live), null)
-    assert.equal(await authManager.mintIsolatedPersonaSession('static_api', runId, live), null)
-    assert.equal(await authManager.mintIsolatedPersonaSession('unknown_actor', runId, live), null)
+    // A static credential is unisolatable, and an unknown persona a fault: neither makes a login HTTP call.
+    const unisolatable = { kind: 'unisolatable', why: 'static_credential' }
+    assert.deepEqual(await authManager.mintIsolatedPersonaSession('static_viewer', runId, live), unisolatable)
+    assert.deepEqual(await authManager.mintIsolatedPersonaSession('static_api', runId, live), unisolatable)
+    const unknown = await authManager.mintIsolatedPersonaSession('unknown_actor', runId, live)
+    assert.ok(unknown.kind === 'fault' && unknown.why === 'persona_not_found')
+    const lost = await authManager.mintIsolatedPersonaSession('member_b', randomUUID(), live)
+    assert.ok(lost.kind === 'fault' && lost.why === 'store_error', JSON.stringify(lost))
     assert.equal(getLoginCount(), 2)
   })
 
@@ -397,9 +402,9 @@ describe('RequestBroker isolated control sessions', () => {
         mintCalls += 1
         await new Promise(r => setTimeout(r, 25))
         if (sessionKey.includes('cookie-iso')) {
-          return { headers: {} as Record<string, string>, cookies: { sid: `isolated_sid_cookie_${mintCalls}_998877` } }
+          return mintedLogin({ headers: {} as Record<string, string>, cookies: { sid: `isolated_sid_cookie_${mintCalls}_998877` } })
         }
-        return { headers: { Authorization: `Bearer isolated_flight_tok_${mintCalls}_aabbcc` } as Record<string, string> }
+        return mintedLogin({ headers: { Authorization: `Bearer isolated_flight_tok_${mintCalls}_aabbcc` } as Record<string, string> })
       },
     })
     t.after(() => broker.disposeRun(runId))
@@ -477,7 +482,7 @@ describe('RequestBroker isolated control sessions', () => {
       },
       mintIsolatedSession: async () => {
         mintCalls += 1
-        return { headers: { Authorization: `Bearer iso_retry_tok_${mintCalls}_xyz987` } }
+        return mintedLogin({ headers: { Authorization: `Bearer iso_retry_tok_${mintCalls}_xyz987` } })
       },
       transport: async (_url, _addr, _sig, opts) => {
         const auth = opts?.headers?.Authorization ?? ''

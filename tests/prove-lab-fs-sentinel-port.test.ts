@@ -191,7 +191,7 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
                 origin: await startLab(mount, forked, hostDir),
                 fsSentinel: sentinelMounted
                   ? { kind: 'private_write_dir', hostDir }
-                  : { kind: 'not_mounted' },
+                  : { kind: 'not_carried', why: 'target_occupied' },
                 dbSnapshots: NO_FORK_DB,
                 ...FRESH_FORK_POD,
                 ...FORK_IDLE,
@@ -230,9 +230,21 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
     const after = await lab.prove(inFork('/vuln', "kovo.mint('fsSnapshot')"))
     assert.equal(after.confirmed, true, JSON.stringify(after))
     assert.deepEqual(lab.live, [])
-    const unmounted = await (await forkedLab(false)).prove(inFork('/vuln'))
+    const bare = await forkedLab(false)
+    const unmounted = await bare.prove(inFork('/vuln'))
     assert.equal(unmounted.confirmed, false)
     assert.match(JSON.stringify(unmounted), /mounts no FS sentinel dir/)
+    // A read proof lists nothing: it is refused on fork entry, naming why, before a hop dials a fork without the file.
+    const read = await bare.prove(`
+      const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(WEB_ROOT)} })
+      await kovo.http('anonymous', '/vuln/upload', {
+        method: 'POST',
+        json: { dest: s.path, content: 'benign-payload' },
+      })
+    `)
+    assert.equal(read.confirmed, false)
+    assert.match(JSON.stringify(read), /not_carried: target_occupied/)
+    assert.deepEqual([bare.live, bare.forked], [[], []], 'no hop reached any universe')
   })
 
   test('c49_fp_shared_lab_sentinel_race: concurrent write rounds serialize on the mount lock, nonces never collide', async () => {

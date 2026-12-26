@@ -47,6 +47,7 @@ import { BoardLeadLifecycle } from './board-lead-lifecycle.ts'
 import { leadDedupKey } from './board-lead-key.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
 import { assertNever } from './seam-contracts.ts'
+import { workerStatusOf, type WorkerStopCause } from './worker-stop-cause.ts'
 import {
   confirmationSeverityOf,
   type ConfirmedCapsule,
@@ -166,7 +167,7 @@ export type SwarmBoardEvent =
       readonly kind: 'lifecycle'
       readonly workerId: string
       readonly phase: 'stopped'
-      readonly reason: string
+      readonly cause: WorkerStopCause
     }
   | {
       readonly seq: number
@@ -184,7 +185,7 @@ export type SwarmBoardEvent =
 
 export type SwarmWorkerLifecycle =
   | { readonly phase: 'spawned'; readonly area: string }
-  | { readonly phase: 'stopped'; readonly reason: string }
+  | { readonly phase: 'stopped'; readonly cause: WorkerStopCause }
 
 export interface SwarmBoardDelta {
   /** Head sequence number after this delta; pass it back as the next cursor. */
@@ -316,7 +317,7 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
     case 'lifecycle':
       return e.phase === 'spawned'
         ? `#${e.seq} ${e.workerId} spawned on ${e.area}`
-        : `#${e.seq} ${e.workerId} stopped: ${e.reason}`
+        : `#${e.seq} ${e.workerId} stopped: ${workerStatusOf(e.cause)}`
     case 'confirmed': {
       const op = e.operationKey === null ? '' : ` on ${e.operationKey}`
       const capsule = e.capsule.kind === 'written' ? ` ${e.capsule.label} -> ${e.capsule.path}` : ''

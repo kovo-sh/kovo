@@ -24,6 +24,7 @@ import {
   RunSurfaceAdapter,
   type RunSurfaceAdapterOptions,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { tapExchanges } from './helpers/route-hops.ts'
 import { type WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 
 const roots: string[] = []
@@ -72,7 +73,13 @@ function ledger() {
   })
   const plane = tempDir()
   const fold = (exchanges: ExploreScriptExchange[]) =>
-    l.foldExplore({ workerId: 'w1', roundId: 'r1', exchanges, personaCount: ROSTER.length, plane })
+    l.foldExplore({
+      workerId: 'w1',
+      roundId: 'r1',
+      exchanges: tapExchanges(l, TARGET, exchanges),
+      personaCount: ROSTER.length,
+      plane,
+    })
   return { leads, fold }
 }
 

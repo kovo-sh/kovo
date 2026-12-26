@@ -20,13 +20,15 @@ import {
   classifyErrorObject,
   codeFacts,
   type EnvelopeOutcomeBasis,
+  foldItems,
   hitFacts,
   hostCeilingDecode,
+  isNonEmpty,
   isRecord,
+  type ItemRead,
   statusFacts,
   statusFailureDecode,
   statusFailureFacts,
-  worstFacts,
 } from '../wire-error.ts'
 import { bodyJsonOf, jsonValueOf, PROTOCOL_DECODE_BUDGETS, queryValueOf } from '../wire-payload.ts'
 import { isSubstantive, slotsFromRecord, valueTypeOf } from './rest.ts'
@@ -181,11 +183,7 @@ export function decodeTrpcRequest(req: ProtocolRequestView): CodecRequestMatch<'
   }
 }
 
-interface OneDecode {
-  readonly facts: OutcomeFacts
-  readonly substantive: boolean
-  readonly data?: unknown
-}
+type CallRead = Extract<ItemRead, { readonly kind: 'read' }>
 
 /** Outcome a JSON-RPC-style server code states on the tRPC wire (`null`: no such code). */
 export const numericCodeOutcome = (code: unknown): TargetOutcome | null =>
@@ -206,17 +204,26 @@ export function trpcErrorFacts(
   return hit ? { facts: hitFacts(hit), basis: hit.basis } : null
 }
 
-function decodeOne(item: unknown, status: number): OneDecode {
-  const unserved: OneDecode = { facts: statusFailureFacts(status), substantive: false }
+function decodeOne(item: unknown, status: number): CallRead {
+  const unserved: CallRead = { kind: 'read', facts: statusFailureFacts(status), substantive: false }
   if (!isRecord(item)) return unserved
   if (item.error !== undefined && item.error !== null) {
     const read = trpcErrorFacts(item.error)
-    return read ? { facts: read.facts, substantive: false } : unserved
+    return read ? { kind: 'read', facts: read.facts, substantive: false } : unserved
   }
   if (!isRecord(item.result)) return unserved
   const data = unwrapSuperJson(item.result.data)
-  return { facts: statusFacts(status), substantive: isSubstantive(data), data }
+  return { kind: 'read', facts: statusFacts(status), substantive: isSubstantive(data), data }
 }
+
+/** Why a batch reply pairs with no call list: the whole reply is a `batch_arity` error. */
+const unpairedBatch = (
+  reason: Extract<ItemRead, { readonly kind: 'unread' }>['reason'],
+): ItemRead => ({
+  kind: 'unread',
+  reason,
+  errorCause: 'batch_arity',
+})
 
 /** Classify a tRPC response (single or batched, incl. `207` multi-status), fail-closed on unknown envelopes. */
 export function decodeTrpcResponse(
@@ -241,17 +248,14 @@ export function decodeTrpcResponse(
     : n > 0
       ? Array.from({ length: Math.min(n, maxBatchItems + 1) }, (_, i) => json[i])
       : null
-  if (
-    (n > 0 && (digits.length < keys.length || digits.some(k => /^0\d/.test(k)))) ||
-    (items && items.length > maxBatchItems)
-  ) {
-    return { outcome: 'error', errorCause: 'batch_arity', hasSubstantiveData: false }
-  }
+  if (items && items.length > maxBatchItems) return foldItems([unpairedBatch('past_item_cap')])
+  if (n > 0 && (digits.length < keys.length || digits.some(k => /^0\d/.test(k))))
+    return foldItems([unpairedBatch('malformed_framing')])
   const decoded = (items ?? [res.json]).map(it => decodeOne(it, status))
   const payload = items ? decoded.map(d => d.data ?? null) : decoded[0]?.data
   return {
-    ...worstFacts(decoded.map(d => d.facts)),
-    hasSubstantiveData: decoded.some(d => d.substantive),
+    // An empty batch answered no call.
+    ...foldItems(isNonEmpty(decoded) ? decoded : [{ kind: 'unread', reason: 'malformed_framing' }]),
     ...(payload !== undefined ? { dataPayload: payload } : {}),
   }
 }

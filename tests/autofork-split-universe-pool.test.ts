@@ -61,7 +61,7 @@ function exploreLab(forkable: boolean) {
           fork: {
             forkId: 'fork-1',
             origin: 'http://127.0.0.1:41001',
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             ...FRESH_FORK_POD,
             ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,
@@ -207,7 +207,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
               containerName: `c-${at}`,
             },
             connections: [{ engine: 'sqlite', container: `c-${at}`, file: '/data/app.db' }],
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
           },
           async () => {},
         )

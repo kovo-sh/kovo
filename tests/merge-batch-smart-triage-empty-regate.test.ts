@@ -84,7 +84,12 @@ const culpritModel = async () => ({
 })
 
 /** Real runMergeBatch over [culprit, rest] with the injected gate + model; stderr muted. */
-async function runBatch(repo: string, stateDir: string, gate: GateFn) {
+async function runBatch(
+  repo: string,
+  stateDir: string,
+  gate: GateFn,
+  pool: 'busy' | 'room' = 'busy',
+) {
   const realWrite = process.stderr.write
   process.stderr.write = (() => true) as typeof process.stderr.write
   try {
@@ -99,6 +104,7 @@ async function runBatch(repo: string, stateDir: string, gate: GateFn) {
       },
       {
         gate,
+        poolBusy: { read: async () => ({ kind: pool, free: null }) },
         kernelReview: () => ({ ok: true }),
         landingChecks: async () => ({ ok: true, reason: '' }),
         skipSync: true,
@@ -203,5 +209,23 @@ test('rest lands green, then the culprit is already in the landed base: NOOP, no
   assert.deepEqual(s.merged, ['rest'])
   assert.equal(git('rev-parse', 'main'), git('rev-parse', 'rest'))
   assert.equal(status('rest'), 'MERGED')
+  assert.equal(status('culprit'), 'NOOP')
+})
+
+test('gated beside the rest, a culprit whose commits the rest landed is NOOP, never failed', async t => {
+  const { repo, stateDir, git, commit } = scratchRepo(t)
+  git('checkout', '-q', '-b', 'culprit')
+  commit({ 'src/culprit.ts': 'export const c = 1\n' }, 'culprit')
+  git('checkout', '-q', '-b', 'rest')
+  commit({ 'src/rest.ts': 'export const r = 1\n' }, 'rest')
+  git('checkout', '-q', 'main')
+  const gated: string[][] = []
+  const gate: GateFn = async ({ branches }) => {
+    gated.push(branches)
+    return { ok: branches.join(',') === 'rest', logPath: redLog(stateDir, gated.length) }
+  }
+  const { s, status } = await runBatch(repo, stateDir, gate, 'room')
+  assert.deepEqual(gated, [['culprit', 'rest'], ['rest'], ['culprit']])
+  assert.deepEqual(s.merged, ['rest'])
   assert.equal(status('culprit'), 'NOOP')
 })

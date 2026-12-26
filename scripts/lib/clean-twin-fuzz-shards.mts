@@ -237,6 +237,8 @@ interface ScopedLane {
  * The seeds the all-mutator shards cannot judge, each lane in one in-thread `fuzzCleanTwins` pass:
  * - `lifecycle`: a revocation proof claims no tenancy, so only the revocation mutator makes a clean twin of it (an owner
  *   write or an actor-naming role leaves the bug real);
+ * - `jwt-forgery`: the `jwt_oauth_bypass` TP capsules, rewritten only by the Family BH re-spelling mutators (the target's
+ *   own issued token under another base64url spelling);
  * - `db-create`: a `tenancy_canary` input whose credential custody no wire mutator rewrites (a cookie swap leaves the
  *   sealed prober fingerprint, a mutant no host records), so only the Family M DB-create arms apply;
  * - `planted-credit`: the `tenancy_canary` TP reads bound by a sealed `planted_row_custody`, rewritten only by the Family
@@ -278,6 +280,7 @@ export function fuzzScopedSeeds(
   corpus: Pick<
     CorpusSeeds,
     | 'lifecycle'
+    | 'jwtForgery'
     | 'dbCreate'
     | 'plantedCredit'
     | 'besideError'
@@ -294,6 +297,14 @@ export function fuzzScopedSeeds(
       lane: 'lifecycle',
       fixtures: corpus.lifecycle,
       mutators: CLEAN_TWIN_MUTATORS.filter(m => m.name === 'revokeEffect401To403'),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'jwt-forgery',
+      fixtures: corpus.jwtForgery,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bh_respelled_served_jws',
+      ),
       evaluate: evaluateFuzzSubject,
     },
     {

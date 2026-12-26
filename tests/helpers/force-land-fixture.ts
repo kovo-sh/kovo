@@ -25,6 +25,14 @@ export const GIT_ENV = {
   GIT_CONFIG_NOSYSTEM: '1',
 }
 export const X = 'tests/sometimes-red.test.ts'
+const PASSED = {
+  ok: true as const,
+  tsc: 'ok',
+  elapsedMs: 1,
+  selected: 1,
+  deferredBuild: 0,
+  selection: 's',
+}
 const CASE = 'settles the async queue'
 
 export function forceLandFixture(t: TestContext) {
@@ -86,21 +94,16 @@ export function forceLandFixture(t: TestContext) {
       ts: new Date().toISOString(),
     },
   ])
+  /** A passed pre-enqueue verdict for `sha`. */
+  const receipt = (branch: string, sha: string) =>
+    recordPreEnqueueVerdict(queueDir, { branch, sha, result: PASSED })
   /** Branch `name` off main changing `files`, with a passed pre-enqueue verdict for its head. */
   const head = (name: string, files: Record<string, string>): string => {
     git(repo, 'checkout', '-q', '-b', name, 'main')
     commit(files, `work on ${name}`)
     git(repo, 'checkout', '-q', 'main')
     const sha = git(repo, 'rev-parse', name)
-    const result = {
-      ok: true as const,
-      tsc: 'ok',
-      elapsedMs: 1,
-      selected: 1,
-      deferredBuild: 0,
-      selection: 's',
-    }
-    recordPreEnqueueVerdict(queueDir, { branch: name, sha, result })
+    receipt(name, sha)
     return sha
   }
   const env = { ...GIT_ENV, KOVO_STATE_DIR: queueDir, KOVO_GATE_STATE_DIR: stateDir }
@@ -122,5 +125,5 @@ export function forceLandFixture(t: TestContext) {
       { cwd: repo, encoding: 'utf8', env, timeout: 30_000 },
     )
   const queueFile = join(queueDir, 'merge-train-queue.json')
-  return { repo, origin, queueDir, stateDir, queueFile, redLog, env, git, head, cli }
+  return { repo, origin, queueDir, stateDir, queueFile, redLog, env, git, head, receipt, cli }
 }

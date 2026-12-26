@@ -44,6 +44,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
+import { surfaceOutcomeOf } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { readSurfaceCheckpoint } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { resumeRunFrontierOnOpen } from '../src/server/orchestration/run-coverage-summary.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
@@ -1477,7 +1478,9 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
     })
   }
   const outcomesOf = (rt: { readonly surfaceLedger: RunSurfaceLedger }) =>
-    rt.surfaceLedger.snapshot().operations.flatMap(o => o.proofs.map(p => p.outcome))
+    rt.surfaceLedger
+      .snapshot()
+      .operations.flatMap(o => o.proofs.map(p => surfaceOutcomeOf(p.verdict)))
 
   it('records each FINAL verdict on the operation and origin its probe attests', async () => {
     const h = harness({ transport: recordStoreTransport() })
@@ -1492,8 +1495,8 @@ describe('coding swarm seam bridge: the one surface ledger', () => {
     assert.deepEqual(others, [])
     assert.equal(row?.identity.origin, ORIGIN)
     assert.deepEqual(
-      row?.proofs.map(p => [p.outcome, p.receiptId, p.attempts]),
-      [['confirmed', ok.receiptId, 1]],
+      row?.proofs.map(p => [p.verdict, p.attempts]),
+      [[{ kind: 'confirmed', receiptId: ok.receiptId }, 1]],
     )
     const { counters } = bridge.snapshot()
     assert.equal(counters['surface.prove_outcome.confirmed'], 1)

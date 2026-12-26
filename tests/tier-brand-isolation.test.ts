@@ -368,7 +368,7 @@ const settle = (
   const input: SourceEvidenceSettleInput = {
     intake,
     vulnClass: 'authz',
-    operation: 'write',
+    premise: { scope: 'access_control', operation: 'write' },
     unproved: 'No HTTP exchange was recorded for this claim.',
     intakeCommitSha: COMMIT,
     packetSha256: 'a'.repeat(64),

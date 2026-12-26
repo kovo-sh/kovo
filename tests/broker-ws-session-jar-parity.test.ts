@@ -24,6 +24,7 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const OPTS = { timeout: 15_000 }
@@ -80,7 +81,7 @@ async function openRun(t: TestContext) {
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     mintIsolatedSession: async () => {
       logins += 1
-      return { headers: { Cookie: `sid=${ISOLATED}` } }
+      return mintedLogin({ headers: { Cookie: `sid=${ISOLATED}` } })
     },
   })
   t.after(() => broker.closeTransport())

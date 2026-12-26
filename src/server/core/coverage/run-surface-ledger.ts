@@ -17,22 +17,24 @@ import {
   type OperationSpelling,
   type ScopedOperationKey,
 } from './operation-identity.ts'
-import type {
-  MountObservation,
-  MountRecordResult,
-  ObservedMountFact,
-  RunSurfaceSnapshot,
-  SurfaceAnswer,
-  SurfaceDiscovery,
-  SurfaceDiscoverySource,
-  SurfaceExchange,
-  SurfaceExchangeResult,
-  SurfaceOperationRecord,
-  SurfacePhase,
-  SurfaceProof,
-  SurfaceProve,
-  SurfaceRecordResult,
-  SurfaceRejection,
+import {
+  surfaceOutcomeOf,
+  type MountObservation,
+  type MountRecordResult,
+  type ObservedMountFact,
+  type RunSurfaceSnapshot,
+  type SightingUniverse,
+  type SurfaceAnswer,
+  type SurfaceDiscovery,
+  type SurfaceDiscoverySource,
+  type SurfaceExchange,
+  type SurfaceExchangeResult,
+  type SurfaceOperationRecord,
+  type SurfacePhase,
+  type SurfaceProof,
+  type SurfaceProve,
+  type SurfaceRecordResult,
+  type SurfaceRejection,
 } from './surface-ledger-types.ts'
 
 interface OperationEntry {
@@ -49,18 +51,49 @@ interface OperationEntry {
 const restoredPhaseOf = (phase: SurfacePhase): SurfacePhase =>
   phase === 'prior_run' ? 'prior_run' : 'resumed'
 
-/** A resumed answer never fills the slot of a live one: only this run's exchanges can be replayed. */
+const universeSlot = (u: SightingUniverse): string => {
+  switch (u.kind) {
+    case 'canonical':
+    case 'unattested':
+      return u.kind
+    case 'fork':
+      return `fork:${u.forkId}`
+    default:
+      return assertNever(u)
+  }
+}
+
+/**
+ * `answers` split by the universe that drew them, first-seen order. Only answers of one universe are comparable: a fork's
+ * state is not the live target's nor another fork's. Unattested answers belong to no known universe and are left out.
+ */
+export function answersByUniverse(
+  answers: readonly SurfaceAnswer[],
+): ReadonlyMap<string, readonly SurfaceAnswer[]> {
+  const byUniverse = new Map<string, SurfaceAnswer[]>()
+  for (const a of answers) {
+    if (a.universe.kind === 'unattested') continue
+    const slot = universeSlot(a.universe)
+    byUniverse.set(slot, [...(byUniverse.get(slot) ?? []), a])
+  }
+  return byUniverse
+}
+
+/**
+ * A resumed answer never fills the slot of a live one (only this run's exchanges can be replayed), nor a fork's answer the
+ * live target's.
+ */
 const answerSlot = (a: SurfaceAnswer): string =>
-  JSON.stringify([a.phase, a.persona, a.status, a.locationTemplate])
+  JSON.stringify([a.phase, universeSlot(a.universe), a.persona, a.status, a.locationTemplate])
 const proofSlot = (p: SurfaceProof): string =>
   JSON.stringify([
     p.phase,
     p.oracle,
     p.persona,
-    p.outcome,
-    p.settlement.kind,
+    p.verdict.kind,
+    surfaceOutcomeOf(p.verdict),
+    p.verdict.kind === 'confirmed' ? p.verdict.receiptId : null,
     p.reasonCode,
-    p.receiptId,
   ])
 
 /** Whether a spec names the operation: the repo's own, or one the target served. */
@@ -119,15 +152,15 @@ export class RunSurfaceLedger {
     return { kind: 'recorded', key: result.identity.key, fresh }
   }
 
-  /** One settled kernel round. A `confirmed` outcome without its host receipt (or the reverse) is a caller bug. */
+  /** One settled kernel round. A `confirmed` verdict naming a blank host receipt is a caller bug. */
   recordProve(prove: SurfaceProve): SurfaceRecordResult {
-    const { origin: _o, method: _m, path: _p, ...verdict } = prove
-    if ((verdict.outcome === 'confirmed') !== (verdict.receiptId !== null))
-      throw new Error('surface ledger: confirmed proves, and only those, carry a host receipt id')
+    const { origin: _o, method: _m, path: _p, ...settled } = prove
+    if (settled.verdict.kind === 'confirmed' && settled.verdict.receiptId.trim() === '')
+      throw new Error('surface ledger: a confirmed prove carries a host receipt id')
     const result = this.identityOf(prove)
     if (result.kind === 'rejected') return this.reject(result.reason)
     const { proofs } = this.entryOf(result.identity)
-    const row: SurfaceProof = { phase: 'live', ...verdict, attempts: 1 }
+    const row: SurfaceProof = { phase: 'live', ...settled, attempts: 1 }
     const slot = proofSlot(row)
     proofs.set(slot, { ...row, attempts: (proofs.get(slot)?.attempts ?? 0) + 1 })
     return { kind: 'recorded', key: result.identity.key }

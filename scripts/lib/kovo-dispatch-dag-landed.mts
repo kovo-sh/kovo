@@ -137,7 +137,7 @@ export interface RetryLandingWhere {
 }
 
 /** `agents/<stream>` itself or a numbered retry `agents/<stream>-r<N>` (N all digits); never a longer sibling name. */
-function isStreamOrRetry(branch: string, base: string): boolean {
+export function isStreamOrRetry(branch: string, base: string): boolean {
   if (branch === base) return true
   const n = branch.startsWith(`${base}-r`) ? branch.slice(base.length + 2) : ''
   return n !== '' && [...n].every(c => c >= '0' && c <= '9')

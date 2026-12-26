@@ -7,6 +7,7 @@
  * gates, lands and pushes it), and the heal job ends handed off. Only merge-stream can waive a red lock, so a lock id
  * keeps the merge-stream landing. One path per case, no fallback between them.
  */
+import { withPlacementLane } from './pool-scheduler-priority.mts'
 
 export const MERGE_TRAIN_QUEUE_CLI = 'scripts/lib/merge-train-queue.mjs'
 
@@ -24,7 +25,11 @@ interface ExecResult {
   readonly stdout: string
   readonly stderr?: string
 }
-type Exec = (cmd: string, args: string[], opts?: { cwd: string; maxBuffer?: number }) => ExecResult
+type Exec = (
+  cmd: string,
+  args: string[],
+  opts?: { cwd: string; maxBuffer?: number; env?: NodeJS.ProcessEnv },
+) => ExecResult
 
 export type HealEnqueue =
   | { readonly kind: 'enqueued'; readonly sha: string; readonly ticket: unknown }
@@ -89,6 +94,8 @@ export function enqueueHealBranch({
   const r = exec('node', enqueueArgv(branch, sha, priority), {
     cwd: root,
     maxBuffer: 8 * 1024 * 1024,
+    // The merge lane is capped (GitHub red never locks main); its pre-enqueue check still takes the next free node.
+    env: withPlacementLane(process.env, 'critical'),
   })
   if (r.code !== 0) return { kind: 'failed', step: 'enqueue', code: r.code, output: tailOf(r) }
   return { kind: 'enqueued', sha, ticket: ticketOf(r.stdout) }

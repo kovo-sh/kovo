@@ -139,7 +139,7 @@ function lab(t: TestContext, stack: Stack) {
           fork: {
             forkId,
             origin,
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             ...FRESH_FORK_POD,
             ...FORK_IDLE,
             dbSnapshots,

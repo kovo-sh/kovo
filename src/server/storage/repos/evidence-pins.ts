@@ -20,6 +20,8 @@
  * Schema DDL is lazy (first pin write / first snapshot), mirroring `nonces.ts`.
  */
 import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
+import { assertNever } from '../../../shared/run-status.ts'
 import { attempt, StageError } from '../../core/result/stage-result.ts'
 import type { StageResult } from '../../core/result/stage-result.ts'
 
@@ -200,30 +202,49 @@ const OPTIONAL_ARTIFACT_COLUMNS = [
   ['broker_exchanges', 'req_body_artifact_id', 'blob'],
   ['replay_specs', 'proof_artifact_id', 'artifact'],
 ] as const
-const OPTIONAL_JSON_REFERENCE_COLUMNS = [
-  ['findings', 'finding'],
-  ['retest_runs', 'evidence_ids'],
-  ['facts', 'evidence_ids'],
-] as const
+/** A JSON column that cites evidence, with the shape its writer stores. */
+type EvidenceReferenceColumn =
+  | { readonly table: 'findings'; readonly column: 'finding'; readonly shape: 'finding_object' }
+  | {
+      readonly table: 'retest_runs' | 'facts'
+      readonly column: 'evidence_ids'
+      readonly shape: 'id_array'
+    }
+const OPTIONAL_JSON_REFERENCE_COLUMNS: readonly EvidenceReferenceColumn[] = [
+  { table: 'findings', column: 'finding', shape: 'finding_object' },
+  { table: 'retest_runs', column: 'evidence_ids', shape: 'id_array' },
+  { table: 'facts', column: 'evidence_ids', shape: 'id_array' },
+]
 
-function extractEvidenceIds(raw: string, table: string): string[] {
+const idArray = z.array(z.string())
+/** A finding without `evidenceIds` cites none; one whose `evidenceIds` is anything but a string list is corrupt. */
+const findingObject = z.looseObject({ evidenceIds: idArray.optional() })
+
+function citedIdsOf(parsed: unknown, shape: EvidenceReferenceColumn['shape']): readonly string[] | undefined {
+  switch (shape) {
+    case 'id_array':
+      return idArray.safeParse(parsed).data
+    case 'finding_object': {
+      const finding = findingObject.safeParse(parsed)
+      return finding.success ? (finding.data.evidenceIds ?? []) : undefined
+    }
+    default:
+      return assertNever(shape, 'EvidenceReferenceColumn.shape')
+  }
+}
+
+/** Fail closed: a reference that does not parse, or has another shape, could be protecting live evidence. */
+function extractEvidenceIds(raw: string, { table, column, shape }: EvidenceReferenceColumn): string[] {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    // Fail closed: an unreadable reference could be protecting live evidence.
     throw new StageError('corrupt_reference', `Corrupt evidence reference JSON in ${table}.`)
   }
-  const list = Array.isArray(parsed)
-    ? parsed
-    : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { evidenceIds?: unknown }).evidenceIds))
-      ? (parsed as { evidenceIds: unknown[] }).evidenceIds
-      : []
-  const out: string[] = []
-  for (const id of list) {
-    if (typeof id === 'string' && id.trim().length > 0) out.push(id.trim())
-  }
-  return out
+  const ids = citedIdsOf(parsed, shape)
+  if (ids === undefined)
+    throw new StageError('corrupt_reference', `Evidence reference ${table}.${column} is not a valid ${shape}.`)
+  return ids.map(id => id.trim()).filter(id => id.length > 0)
 }
 
 interface PinSyncPhase {
@@ -321,11 +342,12 @@ function readSnapshot(client: DatabaseSync, options: GcLivenessOptions, now: num
       if (kind === 'blob') referencedBlobs.add(row.aid)
     }
   }
-  for (const [table, column] of OPTIONAL_JSON_REFERENCE_COLUMNS) {
+  for (const reference of OPTIONAL_JSON_REFERENCE_COLUMNS) {
+    const { table, column } = reference
     if (!cols(table).has(column)) continue
     for (const row of client.prepare(`SELECT ${column} AS raw FROM ${table}`).all() as Array<{ raw: string | null }>) {
       if (!row.raw) continue
-      for (const id of extractEvidenceIds(row.raw, table)) referencedArtifacts.add(id)
+      for (const id of extractEvidenceIds(row.raw, reference)) referencedArtifacts.add(id)
     }
   }
 

@@ -10,6 +10,7 @@ import {
   type TaxonomyReviewScope,
 } from '../../../vuln-taxonomy.ts'
 import { isAuthBoundaryTerminalLabel, resolveTerminalContractKind } from '../../oracle-spec.ts'
+import { everyReview, wireReview, type PromptSection } from './review-prompt.ts'
 import type { SpanCitation } from './span-attestor.ts'
 import {
   resolveOracleRoute,
@@ -210,18 +211,23 @@ const definitionsOf = (key: SourceFactKey): string =>
     .map(([value, { means }]) => `${value} (${means})`)
     .join('; ')
 
-/** The `restrictionBasis` definitions; a role the basis turns on is never assumed. */
-export const RESTRICTION_BASIS_GUIDE =
-  `${definitionsOf('restrictionBasis')}. An actor class that is an application role, rank or tier is read only from ` +
-  "that actor's own recorded exchanges"
+/** The `restrictionBasis` definitions; a recorded actor's role the basis turns on is never assumed. */
+export const RESTRICTION_BASIS_GUIDE: readonly PromptSection[] = [
+  everyReview(definitionsOf('restrictionBasis')),
+  wireReview(
+    '. An actor class that is an application role, rank or tier is read only from ' +
+      "that actor's own recorded exchanges",
+  ),
+]
 
 /** The definitions of all five facts, one line each, for an access-control class. */
-const ACCESS_CONTROL_FACTS_GUIDE = (Object.keys(ADJUDICATION_FACT_SPECS) as SourceFactKey[])
-  .map(key => {
-    const guide = key === 'restrictionBasis' ? RESTRICTION_BASIS_GUIDE : definitionsOf(key)
-    return `Submit ${specOf(key).asks} as ${key}: ${guide}.`
-  })
-  .join('\n')
+const ACCESS_CONTROL_FACTS_GUIDE: readonly PromptSection[] = (
+  Object.keys(ADJUDICATION_FACT_SPECS) as SourceFactKey[]
+).flatMap(key => [
+  everyReview(`Submit ${specOf(key).asks} as ${key}: `),
+  ...(key === 'restrictionBasis' ? RESTRICTION_BASIS_GUIDE : [everyReview(definitionsOf(key))]),
+  everyReview('.\n'),
+])
 
 /**
  * What `requirementBasis` settles for a class that is no access-control class: the same closed values under the same truth
@@ -241,14 +247,17 @@ const DEFECT_BASIS = {
   } satisfies Readonly<Record<RequirementBasis, string>>,
 } as const
 
-const DEFECT_FACTS_GUIDE =
-  'Submit not_applicable as platformGlobalAuthority, executedBranchData, executedBranchPolicy and restrictionBasis: ' +
-  'they describe access control only.\n' +
-  `Submit ${DEFECT_BASIS.asks} as requirementBasis: ` +
-  `${REQUIREMENT_BASES.map(value => `${value} (${DEFECT_BASIS.means[value]})`).join('; ')}.`
+const DEFECT_FACTS_GUIDE: readonly PromptSection[] = [
+  everyReview(
+    'Submit not_applicable as platformGlobalAuthority, executedBranchData, executedBranchPolicy and restrictionBasis: ' +
+      'they describe access control only.\n' +
+      `Submit ${DEFECT_BASIS.asks} as requirementBasis: ` +
+      `${REQUIREMENT_BASES.map(value => `${value} (${DEFECT_BASIS.means[value]})`).join('; ')}.\n`,
+  ),
+]
 
 /** The definitions of all five facts for one scope: stated once, in the system prompt every reviewer reads. */
-export function adjudicationFactsGuideOf(scope: FactScope): string {
+export function adjudicationFactsGuideOf(scope: FactScope): readonly PromptSection[] {
   switch (scope) {
     case 'access_control':
       return ACCESS_CONTROL_FACTS_GUIDE
@@ -414,7 +423,7 @@ export type ReviewActorScope = 'cross_tenant' | 'same_tenant' | 'unscoped'
  * The one question a review argues on its operation:
  *   - `access_control`: who may run it, about the actors the class names;
  *   - `defect`: how the code treats its input or state, under the contract of its own oracle route or class;
- *   - `unspecified`: no class was stated, or none any registry knows.
+ *   - `unspecified`: no class was stated, or none any registry knows: which fact set answers it is not known.
  */
 export type ReviewQuestion =
   | { readonly kind: 'access_control'; readonly actor: ReviewActorScope }
@@ -422,6 +431,12 @@ export type ReviewQuestion =
   | { readonly kind: 'unspecified' }
 
 const UNSPECIFIED = Object.freeze({ kind: 'unspecified' }) satisfies ReviewQuestion
+
+/** A question whose fact set is known. */
+export type SettledQuestion = Exclude<ReviewQuestion, { readonly kind: 'unspecified' }>
+
+/** The class the defect review of a claim that states no known class is stored under ({@link reviewClassesOf}). */
+const UNTYPED_DEFECT_CLASS = 'unspecified_input_handling'
 
 /** The class a lead is labeled with: the oracle it names, else the `unspecified` question by name. */
 export const reviewLabelOf = (oracle: string | null): string =>
@@ -437,6 +452,7 @@ export const reviewLabelOf = (oracle: string | null): string =>
  */
 export function reviewedQuestionOf(vulnClass: string | null): ReviewQuestion {
   if (vulnClass === null) return UNSPECIFIED
+  if (vulnClass === UNTYPED_DEFECT_CLASS) return { kind: 'defect', contract: vulnClass }
   // A registered class resolves alike however it is spelled (`mass-assignment`).
   const label = vulnTaxonomyKey(vulnClass) ?? vulnClass.trim().toLowerCase()
   const entry = lookupVulnTaxonomy(label)
@@ -461,34 +477,86 @@ export function reviewedQuestionOf(vulnClass: string | null): ReviewQuestion {
   return terminal === null && entry === null && routes.length === 0 ? UNSPECIFIED : accessControl
 }
 
+/** Which fact set answers a question; `undetermined`: the claim names no known class, so each set is its own review. */
+export type ReviewScope =
+  | { readonly kind: 'known'; readonly scope: FactScope }
+  | { readonly kind: 'undetermined' }
+
 /** The facts a question answers, the contract its verdict settles and the actors it concerns. */
 interface ReviewTerms {
-  readonly scope: FactScope
+  readonly scope: ReviewScope
   readonly contract: string
   readonly actor: ReviewActorScope
 }
 
 /**
  * Every access-control class is the one contract of who may run the operation (`bola` and `intra_tenant_rbac` are one).
- * An `unspecified` question fails closed to it: it answers the full fact set, about no named actors.
+ * An `unspecified` question is a contract of its own: it never joins an access-control group (`reviewClassesOf`).
  */
 export function reviewTermsOf(question: ReviewQuestion): ReviewTerms {
   switch (question.kind) {
     case 'access_control':
-      return { scope: 'access_control', contract: 'access_control', actor: question.actor }
+      return {
+        scope: { kind: 'known', scope: 'access_control' },
+        contract: 'access_control',
+        actor: question.actor,
+      }
     case 'defect':
-      return { scope: 'not_access_control', contract: question.contract, actor: 'unscoped' }
+      return {
+        scope: { kind: 'known', scope: 'not_access_control' },
+        contract: question.contract,
+        actor: 'unscoped',
+      }
     case 'unspecified':
-      return { scope: 'access_control', contract: 'access_control', actor: 'unscoped' }
+      return { scope: { kind: 'undetermined' }, contract: 'unspecified', actor: 'unscoped' }
     default:
       return assertNever(question, 'ReviewQuestion')
   }
 }
 
-const termsOfClass = (vulnClass: string | null): ReviewTerms =>
-  reviewTermsOf(reviewedQuestionOf(vulnClass))
+const settledScopeOf = ({ kind }: SettledQuestion): FactScope => {
+  switch (kind) {
+    case 'access_control':
+      return 'access_control'
+    case 'defect':
+      return 'not_access_control'
+    default:
+      return assertNever(kind, 'SettledQuestion')
+  }
+}
 
-export const factScopeOf = (vulnClass: string | null): FactScope => termsOfClass(vulnClass).scope
+/**
+ * The classes a claim naming `oracle` is reviewed, deduplicated and stored under: its own label, and for a claim whose
+ * fact set is undetermined a second one of the other scope (`factScopeOf` tells the two apart, and they never share a row
+ * or a dedup key). Every claim of one contract has the same number of them.
+ */
+export function reviewClassesOf(oracle: string | null): readonly [string, ...string[]] {
+  const label = reviewLabelOf(oracle)
+  const { scope } = reviewTermsOf(reviewedQuestionOf(oracle))
+  switch (scope.kind) {
+    case 'known':
+      return [label]
+    case 'undetermined':
+      return [label, UNTYPED_DEFECT_CLASS]
+    default:
+      return assertNever(scope, 'ReviewScope')
+  }
+}
+
+/**
+ * The question of a class the HOST settled something under: a sealed capsule's oracle, a finding, a reviewed case. Never
+ * `unspecified`: a sealed label no registry names keeps the access-control reading (a session, the anonymous veto and
+ * the full fact set are asked of it), as does the access-control review of an untyped claim, stored under its own label.
+ */
+export function settledQuestionOf(vulnClass: string): SettledQuestion {
+  const question = reviewedQuestionOf(vulnClass)
+  return question.kind === 'unspecified' ? { kind: 'access_control', actor: 'unscoped' } : question
+}
+
+const termsOfClass = (vulnClass: string): ReviewTerms => reviewTermsOf(settledQuestionOf(vulnClass))
+
+export const factScopeOf = (vulnClass: string): FactScope =>
+  settledScopeOf(settledQuestionOf(vulnClass))
 export const reviewedContractOf = (vulnClass: string): string => termsOfClass(vulnClass).contract
 
 function routeActorScopeOf(route: ProveOracleDescriptor): ReviewActorScope {
@@ -552,7 +620,7 @@ const classNamesOf = (vulnClass: string): readonly string[] => {
  * and the two need not resolve to one contract by name alone. Within one contract the actors alone decide.
  */
 export function settlesReviewOf(settled: string, claimed: string): boolean {
-  const [answered, asked] = [reviewedQuestionOf(settled), reviewedQuestionOf(claimed)]
+  const [answered, asked] = [settledQuestionOf(settled), settledQuestionOf(claimed)]
   if (reviewTermsOf(answered).contract === reviewTermsOf(asked).contract)
     return answersQuestion(answered, asked)
   const names = classNamesOf(claimed)
@@ -572,7 +640,7 @@ The exchanges show what was sent and answered. A success status or an ordinary r
 safe implementation answers the same way. Which party sent a request, its tenant, and any observed denial listed in the
 file describe who may call the operation and say nothing about how the code treats the input.`
 
-/** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every access-control reviewer. */
+/** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every access-control reviewer whose case records exchanges. */
 export const WIRE_READING_GUIDE = `\
 ${CASE_FILE_CONTENTS}
 config_tenant is the tenant the test harness configured for a persona. No application role, rank or tier is stated for

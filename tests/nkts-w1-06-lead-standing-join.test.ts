@@ -205,6 +205,47 @@ test('Tier 3: a kernel-reject row falls with its lead; a board-lead row never do
   assert.deepEqual(h.surfaces(), { tier2: [], tier3: ['/board', '/kept'], internal: 0 })
 })
 
+test('Tier 3: a row reviewed from an unproved explore lead falls with that lead too', async t => {
+  const { storage, runId, surfaces } = await harness(t)
+  const inputOf = (path: string): VerificationLeadInput => ({
+    ...{ runId, origin: ORIGIN, method: 'GET', pathTemplate: path, operationKey: `GET ${path}` },
+    ...{ vulnClass: 'bola', oracle: 'explore_unproved', admitClass: 'explore_unproved' },
+    exchangeIds: ['x-probe', 'x-refused'],
+  })
+  for (const path of ['/kept', '/refuted', '/proved']) {
+    const { id, origin, method, pathTemplate, operationKey } = storage.upsertVerificationLead(
+      inputOf(path),
+    )
+    const verdict = mintSourceEvidence(
+      {
+        ...{ intakeSource: 'explore_wire', wireWitness: null },
+        ...{ probeExchangeId: 'x-probe', exchangeIds: ['x-probe', 'x-refused'] },
+      },
+      'The handler never checks the owner.',
+    )
+    const row = storage.recordSourceEvidencedFinding(
+      runId,
+      { sourceLeadRef: id, origin, method, pathTemplate, operationKey },
+      { ...verdict, vulnClass: 'bola' },
+      'test-model',
+      () => false,
+    )
+    assert.ok(row.intakeSource === 'explore_wire')
+    assert.deepEqual(row.leadStanding, { kind: 'standing' })
+  }
+  assert.deepEqual(surfaces().tier3, ['/kept', '/proved', '/refuted'])
+
+  storage.supersedeVerificationLeadByOperation(
+    runId,
+    ORIGIN,
+    'GET /proved',
+    'finding-1',
+    () => true,
+  )
+  assert.equal(storage.reconcileRunLeads(runId, [inputOf('/kept')]).retracted, 1)
+  assert.deepEqual(surfaces(), { tier2: [], tier3: ['/kept'], internal: 0 })
+})
+
 test('a new Tier 3 verdict replaces an orphaned row, never a standing or a dismissed one', async t => {
   const h = await harness(t)
   const kept = h.tier3(h.lead('/kept'))

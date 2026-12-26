@@ -123,7 +123,7 @@ export async function universeProve(
             ...{ forkId, backend: 'sqlite_s0', containerName: container },
             origin: await serveTarget(t, protocol, opposite(liveTwin)),
             connections: [{ engine: 'sqlite', container, file: `/data/${forkId}.db` }],
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
           },
           async () => void (forks.disposed += 1),
         ),

@@ -20,7 +20,7 @@ import type {
   ExploreScriptExchange,
   RuntimeSourceLead,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { boardLeadHost } from './helpers/swarm-board-test-factory.ts'
+import { FINISHED, boardLeadHost } from './helpers/swarm-board-test-factory.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
@@ -38,6 +38,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { type WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { tapExchanges } from './helpers/route-hops.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -190,7 +191,7 @@ describe('D1–D7 lead pipeline', () => {
     board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/billing' })
     board.markConfirmed(confirm('w1', 'r1', 'GET /billing'))
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
+    board.recordWorkerLifecycle('w1', { phase: 'stopped', cause: FINISHED })
     assert.deepEqual(boardLeadRows(board.readDeltaSince(0).events), [
       {
         seq: 1,
@@ -241,7 +242,13 @@ const ledgerHarness = () => {
   })
   const plane = tmp()
   const fold = (exchanges: ExploreScriptExchange[], roundId = 'r1', workerId = 'w1') =>
-    ledger.foldExplore({ workerId, roundId, exchanges, personaCount: 3, plane })
+    ledger.foldExplore({
+      workerId,
+      roundId,
+      exchanges: tapExchanges(ledger, TARGET, exchanges),
+      personaCount: 3,
+      plane,
+    })
   return { ledger, counters, posted, fold, plane }
 }
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
 import {
   copySurfaceCheckpoint,
   parseSurfaceCheckpoint,
@@ -12,7 +13,7 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
-import { judgedSettlementOf } from './helpers/proof-settlement.ts'
+import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 
 const TARGET = 'http://app-a.test'
 const OTHER = 'http://svc-b.test:8080'
@@ -29,6 +30,7 @@ function recorded(): RunSurfaceLedger {
     method: 'GET',
     path: '/orgs/42/members',
     exchangeId: 'ex-1',
+    universe: { kind: 'fork', forkId: 'fork-1' },
     persona: 'bob',
     authenticated: true,
     status: 403,
@@ -43,10 +45,9 @@ function recorded(): RunSurfaceLedger {
     path: '/orgs/42/members',
     oracle: 'cross_tenant_read',
     reasonCode: null,
-    receiptId: null,
   }
   const settle = (persona: string, outcome: 'open' | 'enforced_control' | 'transient_error') =>
-    ledger.recordProve({ ...prove, persona, outcome, settlement: judgedSettlementOf(outcome) })
+    ledger.recordProve({ ...prove, persona, verdict: judgedVerdictOf(outcome) })
   settle('bob', 'open')
   settle('bob', 'enforced_control')
   settle('eve', 'transient_error')
@@ -108,13 +109,49 @@ describe('surface checkpoint', () => {
       ['a repeated operation', tampered(b => b.operations.push(b.operations[0]))],
       [
         'a receipt-less confirmation',
-        tampered(b => (b.operations[0].proofs[0].outcome = 'confirmed')),
+        tampered(b => (b.operations[0].proofs[0].verdict = { kind: 'confirmed' })),
       ],
+      ['an answer without its universe', tampered(b => delete b.operations[0].answers[0].universe)],
       ['a mount off its origin', tampered(b => (b.mounts[0].origin = 'nowhere'))],
     ]
     for (const [name, body] of refused)
       assert.equal(parseSurfaceCheckpoint(body).kind, 'invalid', name)
     assert.equal(parseSurfaceCheckpoint(tampered(() => {})).kind, 'loaded', 'clean twin')
+  })
+
+  test('a version-3 row loads: its answers are unattested, its three verdict fields one verdict', () => {
+    const v3 = (proof: object) =>
+      parseSurfaceCheckpoint(
+        tampered(b => {
+          b.version = 3
+          delete b.operations[0].answers[0].universe
+          const { verdict: _v, ...rest } = b.operations[0].proofs[0]
+          b.operations[0].proofs = [{ ...rest, ...proof }]
+        }),
+      )
+    const judged = (outcome: string) => ({ kind: 'kernel_judged', outcome })
+    const unjudged = (gap: string) => ({ kind: 'unjudged', gap })
+    const lifted: [string, object, string | null, ProofSettlementState][] = [
+      ['confirmed', judged('confirmed'), 'rc-1', { kind: 'confirmed', receiptId: 'rc-1' }],
+      ['open', judged('kernel_open'), null, judgedVerdictOf('open')],
+      ['enforced_control', judged('enforced_control'), null, judgedVerdictOf('enforced_control')],
+      ['open', unjudged('host_unarmed'), null, { kind: 'host_unarmed', outcome: 'open' }],
+      ['transient_error', unjudged('transient_error'), null, judgedVerdictOf('transient_error')],
+    ]
+    for (const [outcome, settlement, receiptId, verdict] of lifted) {
+      const read = v3({ outcome, settlement, receiptId })
+      assert.ok(read.kind === 'loaded', JSON.stringify([outcome, read]))
+      const [op] = read.surface.operations
+      assert.deepEqual(op?.answers[0]?.universe, { kind: 'unattested' })
+      assert.deepEqual(op?.proofs[0]?.verdict, verdict)
+    }
+    for (const [outcome, settlement, receiptId] of [
+      ['confirmed', judged('confirmed'), null],
+      ['confirmed', judged('kernel_open'), null],
+      ['open', judged('kernel_open'), 'rc-1'],
+      ['enforced_control', unjudged('host_unarmed'), null],
+    ] as const)
+      assert.equal(v3({ outcome, settlement, receiptId }).kind, 'invalid', outcome)
   })
 
   test("a copied fact is the prior run's: never counted as this run's verdict, however often it reopens", t => {

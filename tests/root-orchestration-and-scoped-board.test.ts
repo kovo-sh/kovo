@@ -50,6 +50,7 @@ import {
 import { noHostSummary } from './helpers/host-summary.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
+import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 
 const FORKABLE = { kind: 'fork_available' } as const
 
@@ -286,8 +287,8 @@ describe('SwarmBoard scoped deltas and canonical areas', () => {
       operationKey: 'GET /x',
       origin: null,
     })
-    board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'done' })
-    board.recordWorkerLifecycle('w3', { phase: 'stopped', reason: 'done' })
+    board.recordWorkerLifecycle('w2', { phase: 'stopped', cause: FINISHED })
+    board.recordWorkerLifecycle('w3', { phase: 'stopped', cause: FINISHED })
 
     const w1 = board.readScopedDeltaFor('w1', 0)
     assert.equal(w1.cursor, board.head)
@@ -295,7 +296,7 @@ describe('SwarmBoard scoped deltas and canonical areas', () => {
       '#2 w2 spawned on src/api/admin',
       '#6 note (root -> w1) for w1 only',
       '#7 confirmed idor on GET /x by w3 (receipt r1)',
-      '#8 w2 stopped: done',
+      '#8 w2 stopped: finished',
     ])
     const w3 = board.readScopedDeltaFor('w3', 0)
     assert.deepEqual(

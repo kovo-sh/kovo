@@ -35,7 +35,7 @@ export function forkUniverseOf(
       backend: 'sqlite_s0',
       origin,
       containerName: connection.container,
-      fsSentinel: { kind: 'not_mounted' },
+      fsSentinel: { kind: 'not_armed' },
       connections: [connection],
     },
     dispose,

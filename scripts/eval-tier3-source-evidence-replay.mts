@@ -379,7 +379,7 @@ async function runScenario(
             area: 'src',
             route: `${c.method} ${c.pathTemplate}`,
             routePath: null,
-            oracle: 'authz',
+            oracle: 'auth_bypass',
             text: 'The handler returns data without checking the caller.',
           }))
     const leads = intake.kind === 'board_lead' ? [] : items.flatMap(c => run.leads.get(c.id) ?? [])

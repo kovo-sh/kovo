@@ -213,12 +213,19 @@ export type PolicyCorroboratedVerdict<T extends object> = Readonly<T> & {
 }
 
 /**
- * Where a Tier 3 Source-Evidenced review started: an agent's `kovo-board lead` (no wire context at all), or a
- * kernel-rejected, KIS-bound lead Tier 2 never LLM-reviewed (its host-witnessed wire context `W` is always carried).
+ * Where a Tier 3 Source-Evidenced review started: an agent's `kovo-board lead` (no wire context at all), a
+ * kernel-rejected, KIS-bound lead Tier 2 never LLM-reviewed (its host-witnessed wire context `W` is always carried), or a
+ * raw served exchange no prove round sealed (it names its recorded exchanges, never a kernel snapshot).
  */
 export type SourceEvidenceIntake<W extends object> =
   | { readonly intakeSource: 'board_lead'; readonly wireWitness: null }
   | { readonly intakeSource: 'kernel_reject_unreviewed'; readonly wireWitness: Readonly<W> }
+  | {
+      readonly intakeSource: 'explore_wire'
+      readonly wireWitness: null
+      readonly probeExchangeId: string
+      readonly exchangeIds: readonly string[]
+    }
 
 /**
  * Tier 3 Source-Evidenced: a blind Defense-Attorney argued a defect over source spans the host re-read at the pinned

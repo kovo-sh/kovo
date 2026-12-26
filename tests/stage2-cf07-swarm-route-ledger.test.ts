@@ -1,7 +1,8 @@
 /**
  * Stage-2 CF-07 (Rung 1, hermetic, `$0`, < 5s) over the REAL `RunSurfaceAdapter`, hop tap and browser wire-index sink:
  *
- *   (a) one oracle's `not_applicable` never retires a raw differential, a later confirmation by that oracle still does;
+ *   (a) one oracle's `not_applicable`, or another defect's confirmation, never retires a raw differential; a later
+ *       access-control confirmation does;
  *   (b) a GET prove that settled nothing, and a GET that drew no live answer, leave the route owed;
  *   (c) a browser frame's decoded `operationKey` survives into the ledger, so multiplexed operations stay distinct;
  *   (d) a front-controller `POST` is keyed by its dispatch query; REST queries and reads never fragment;
@@ -136,25 +137,27 @@ const gql = (name: string) =>
   frame('POST', '/graphql', JSON.stringify({ query: `mutation ${name} { ${name} { id } }` }))
 
 describe('(a) not_applicable never retires a raw differential', () => {
-  test('only a confirmation retires it, the same oracle upgrading its own verdict included', () => {
+  test('only an access-control confirmation retires it, the same oracle upgrading its own verdict included', () => {
     const { counters, explore, settle, postedOps } = harness()
     explore('r1', [
       ['alice', 'GET', '/api/docs/5', 200],
       ['bob', 'GET', '/api/docs/5', 404],
     ])
     assert.deepEqual(postedOps(), ['principal_split GET /api/docs/:id'])
-    settle('open_redirect', 'GET /api/docs/5', 'not_applicable')
-    assert.equal(counters['wire_lead.retired.principal_split'], undefined)
+    settle('intra_tenant_rbac', 'GET /api/docs/5', 'not_applicable')
     settle('open_redirect', 'GET /api/docs/5', null)
+    assert.equal(counters['wire_lead.retired.principal_split'], undefined)
+    settle('intra_tenant_rbac', 'GET /api/docs/5', null)
     assert.equal(counters['wire_lead.retired.principal_split'], 1)
-    settle('open_redirect', 'GET /api/docs/5', 'not_applicable')
+    settle('intra_tenant_rbac', 'GET /api/docs/5', 'not_applicable')
     assert.equal(counters['wire_lead.retired.principal_split'], 1)
   })
 
   test('a differential seen after a not_applicable still posts; after a confirmation it does not', () => {
     const { counters, explore, settle, postedOps } = harness()
-    settle('open_redirect', 'GET /api/a/1', 'not_applicable')
-    settle('open_redirect', 'GET /api/b/1', null)
+    settle('intra_tenant_rbac', 'GET /api/a/1', 'not_applicable')
+    settle('open_redirect', 'GET /api/a/1', null)
+    settle('intra_tenant_rbac', 'GET /api/b/1', null)
     explore('r1', [
       ['alice', 'GET', '/api/a/1', 200],
       ['bob', 'GET', '/api/a/1', 404],

@@ -23,6 +23,8 @@ export interface DecisionPoint {
   readonly id: string
   readonly role: DecisionRole
   readonly polarity: DecisionPolarity
+  /** The system prompt, when the scenario and not its role's arm decides it. */
+  readonly systemPrompt?: string
   readonly prompt: string
   /** Raw `CheckSpec`s (`[]`: `grade` alone decides). */
   readonly checks: readonly object[]
