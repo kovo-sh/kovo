@@ -22,9 +22,11 @@
  *      a contradiction abstains `span_claim_mismatch`, no usable report `span_claim_check_failed`. Both mints
  *      require its finding, so no conviction of either tier settles unchecked.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2) and a source-only case only through
- * `tier3-verdict-mint.ts` (`source_evidenced`, Tier 3); the two record sinks take different brands. Sealed effects are
- * queued first, then the source-only cases that wait for none of them (`attorney-lane-order.ts`). A
- * source-only case waits for the sealed ones on its own operation AND question (contract and actors), then for the source-only cases queued before it on the identical one: once one of them settled a verdict or was
+ * `tier3-verdict-mint.ts` (`source_evidenced`, Tier 3); the two record sinks take different brands. Every sealed effect
+ * settles before the first source-only case opens, so a short wall is spent on live effects first; then the source-only
+ * cases no sealed review may answer go before the ones it may (`attorney-lane-order.ts`). A source-only case reads the
+ * verdicts of the sealed ones on its own operation AND question (contract and actors), then waits for the source-only
+ * cases queued before it on the identical one: once one of them settled a verdict or was
  * acquitted (`label_intentionally_open`), that question is not argued again there, while a case of another contract (an injection beside an access-control review) or other actors (a
  * same-tenant role claim beside a cross-tenant review) keeps its own review. Every abstain is returned with its full detail (advisory telemetry);
  * nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
@@ -635,7 +637,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
       open -= 1
     }
   }
-  // Sealed conversations. They are queued first, so every one is under way before a source-only case waits on it.
+  // Sealed conversations, all of them settled before a source-only case reads the ones on its question.
   const settling: { sealed: SealedBrief; outcome: Promise<LeadJudgedOutcome> }[] = []
   // Source-only cases under way: two of one operation and question are argued one after the other, in queue order.
   const reviewing: { subject: SourceReviewSubject; vulnClass: string; outcome: SourceOutcome }[] =
@@ -678,9 +680,12 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
       timeline.settled(c, reviewEndOf(outcome, pass.signal))
       return outcome
     }
-    const results = await runBoundedParallel(briefed, pass.lanes, argueRecorded, {
-      signal: pass.signal,
-    })
+    const argueAll = (cases: readonly BriefedCase[]) =>
+      runBoundedParallel(cases, pass.lanes, argueRecorded, { signal: pass.signal })
+    // Sealed effects settle first; an abort starts no further case of either phase. `briefed` holds them in this order.
+    const sealedResults = await argueAll(briefed.filter(c => c.kind === 'sealed_effect'))
+    const sourceResults = await argueAll(briefed.filter(c => c.kind === 'source_only'))
+    const results = [...sealedResults, ...sourceResults]
     for (const [i, r] of results.entries())
       if (!r.ok) timeline.settled(briefed[i]!, reviewEndOf(WALL_EXHAUSTED, pass.signal))
     // `argueOne` never rejects, so a failed record is a case the abort kept from starting.

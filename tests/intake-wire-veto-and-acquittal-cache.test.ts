@@ -314,6 +314,7 @@ async function liveRun(t: TestContext) {
           spendUsd: () => 0,
         })),
       brandPhase2AbortSignal(graph.signal),
+      Promise.resolve(),
     )
     assert.ok(review !== null)
     await review

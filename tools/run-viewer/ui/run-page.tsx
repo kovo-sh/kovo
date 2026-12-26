@@ -7,20 +7,20 @@ import type {
   RunTimeline,
   TimelineStepPage,
 } from '../../../src/actions/run-timeline.ts'
-import { AgentChat } from '../../../src/components/run-timeline/agent-chat.tsx'
+import { AgentChat } from './run-timeline/agent-chat.tsx'
 import {
   hasRunningRow,
   parseOpen,
   serializeOpen,
-} from '../../../src/components/run-timeline/model.ts'
+} from './run-timeline/model.ts'
 import {
   LiveContent,
   Notice,
   TimelineFrame,
-} from '../../../src/components/run-timeline/page-frame.tsx'
-import { StepDetailView } from '../../../src/components/run-timeline/step-detail.tsx'
-import { TimelineTable } from '../../../src/components/run-timeline/timeline-table.tsx'
-import { useLiveJson, useTicker } from '../../../src/components/run-timeline/use-live-json.ts'
+} from './run-timeline/page-frame.tsx'
+import { StepDetailView } from './run-timeline/step-detail.tsx'
+import { TimelineTable } from './run-timeline/timeline-table.tsx'
+import { useLiveJson, useTicker } from './run-timeline/use-live-json.ts'
 import { plural, runLabel } from '../../../src/components/run/format.ts'
 import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
 import type { RunHeader, RunPage as RunAnswer } from '../shared.ts'

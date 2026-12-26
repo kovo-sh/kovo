@@ -21,7 +21,7 @@ import {
   endResultLabel,
   resultLabel,
   timelineRows,
-} from '../src/components/run-timeline/model.ts'
+} from '../tools/run-viewer/ui/run-timeline/model.ts'
 import {
   runTimelineResponse,
   type RunTimelineQuery,

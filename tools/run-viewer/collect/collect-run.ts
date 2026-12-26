@@ -22,12 +22,14 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import { renameDurable } from '../../../scripts/lib/atomic-write.mts'
 import { loadRunPersonaKeyring } from '../../../src/server/boundary/custody/vault.ts'
 import { kovoCredentialsDir } from '../../../src/server/core/config/kovo-paths.ts'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
 import { requireRedactionKeyring } from '../../../src/server/core/result/stage-result.ts'
 import { type NamedSecret, redact, redactExactValues } from '../../../src/server/redact.ts'
+import { verifyStoreSchema } from '../../../src/server/storage/store-facade-schema.ts'
 import { openReadOnlySqlite } from '../../../src/server/storage/sqlite-read-only.ts'
 import { Store } from '../../../src/server/store.ts'
 import { isTerminalRunStatus } from '../../../src/shared/run-status.ts'
@@ -35,6 +37,7 @@ import { isCurrentFormat } from '../server/run-index.ts'
 import {
   CollectionBusyError,
   type ManifestEntry,
+  OLDER_FORMAT,
   ownerOnlyDir,
   readManifest,
   recordRun,
@@ -74,7 +77,7 @@ export type CollectResult =
       readonly omittedFiles: readonly string[]
     }
   | { readonly status: 'already_collected'; readonly runId: string; readonly path: string }
-  /** Listed in the manifest with this reason; `detail` is for the person running the command only. */
+  /** Listed in the manifest with this reason, unless it is {@link OLDER_FORMAT}; `detail` is for the person running the command only. */
   | {
       readonly status: 'not_copied'
       readonly runId: string
@@ -169,6 +172,24 @@ function dataDirOf(source: string): string {
   throw new Refusal('no run database in this folder')
 }
 
+/**
+ * Whether the database lacks a table or column of the current format. One that only has more than this Kovo knows comes
+ * from a newer Kovo and is not older.
+ */
+export function isOlderFormat(db: DatabaseSync): boolean {
+  if (!isCurrentFormat(db)) return true
+  try {
+    verifyStoreSchema(db, 'read_only_snapshot')
+    return false
+  } catch (error) {
+    const drift = messageOf(error)
+    return drift.includes('missing table "') || drift.includes('missing column "')
+  }
+}
+
+const olderFormat = (): NotCopied =>
+  new NotCopied(OLDER_FORMAT, 'the run database lacks tables or columns of the current format')
+
 interface RunFacts {
   readonly runId: string
   readonly projectId: string
@@ -185,8 +206,7 @@ interface RunFacts {
 function readRunFacts(dbPath: string, wanted: string | null): RunFacts {
   const db = openReadOnlySqlite(dbPath)
   try {
-    if (!isCurrentFormat(db))
-      throw new NotCopied('older format', 'the run database lacks columns the viewer needs')
+    if (!isCurrentFormat(db)) throw olderFormat()
     // `*`: a column this run's Kovo did not have yet reads as not recorded.
     const rows = db.prepare('SELECT * FROM runs').all()
     if (wanted === null && rows.length !== 1)
@@ -216,9 +236,15 @@ function readRunFacts(dbPath: string, wanted: string | null): RunFacts {
 
 /** The run's test logins, read in place: the work copy of the database is joined to the source's own logins folder. */
 function loadLogins(work: string, dataDir: string, run: RunFacts): NamedSecret[] {
+  const db = openReadOnlySqlite(join(work, RUN_DB))
+  try {
+    if (isOlderFormat(db)) throw olderFormat()
+  } finally {
+    db.close()
+  }
   symlinkSync(kovoCredentialsDir(dataDir), kovoCredentialsDir(work), 'dir')
   const store = attemptOr(
-    'run database is damaged or from another Kovo version',
+    'run database is damaged or from a newer Kovo version',
     () => new Store(work, { readOnly: true }),
   )
   try {
@@ -395,7 +421,9 @@ function recordNotCopied(
   const listed = readManifest(dest).runs[runId]
   if (listed?.status === 'collected')
     return { status: 'already_collected', runId, path: join(dest, 'runs', runId) }
-  if (listed?.status !== 'not_copied' || listed.reason !== reason || listed.from !== request.from)
+  const isListed =
+    listed?.status === 'not_copied' && listed.reason === reason && listed.from === request.from
+  if (reason !== OLDER_FORMAT && !isListed)
     recordRun(dest, {
       status: 'not_copied',
       runId,
@@ -494,8 +522,10 @@ function collectInto(dest: string, source: string, request: CollectRequest, work
   } catch (error) {
     if (!(error instanceof NotCopied)) throw error
     const { runId } = request
-    if (runId === null)
-      return refusal(null, `${error.reason}; name the run with --run-id to list it`)
+    if (runId === null) {
+      const hint = error.reason === OLDER_FORMAT ? '' : '; name the run with --run-id to list it'
+      return refusal(null, `${error.reason}${hint}`)
+    }
     return withCollectionLock(dest, () => recordNotCopied(dest, request, runId, null, error))
   }
 }

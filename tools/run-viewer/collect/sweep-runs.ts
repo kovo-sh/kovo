@@ -8,9 +8,10 @@ import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
 import { redact } from '../../../src/server/redact.ts'
 import { assertNever } from '../../../src/shared/run-status.ts'
 import { openUntouched } from '../server/open-untouched.ts'
-import { columnsOf, dataDirOf, runDbOf, subfolders } from '../server/run-index.ts'
-import { collectRun, hasEnded, isInside, realTarget } from './collect-run.ts'
-import { type Manifest, readManifest } from './manifest.ts'
+import { columnsOf, dataDirOf, runDbOf } from '../server/run-index.ts'
+import { collectRun, hasEnded, isInside, isOlderFormat, realTarget } from './collect-run.ts'
+import { findRunFolders, labelsFromPath } from './find-run-folders.ts'
+import { type Manifest, OLDER_FORMAT, readManifest } from './manifest.ts'
 
 const DAY_MS = 86_400_000
 
@@ -26,6 +27,10 @@ export interface SweepRequest {
 /** What became of one folder or run. `runId` is null when the folder does not say which run it holds. */
 export type SweepOutcome =
   | { readonly status: 'collected' | 'already_collected' | 'unfinished'; readonly runId: string }
+  /** Passed over without a line in the runs list. */
+  | { readonly status: 'older_format'; readonly runId: string | null }
+  /** A folder below a root, often a sandbox's own, that this user may not list. */
+  | { readonly status: 'unreadable_folder'; readonly detail: string }
   | {
       readonly status: 'not_copied' | 'refused'
       readonly runId: string | null
@@ -56,32 +61,43 @@ export function destProblem(dest: string, keepOut: readonly string[]): string | 
 
 interface ListedRun {
   readonly id: string | null
-  /** Null: an older format without one. */
+  /** Null: not recorded. */
   readonly status: string | null
+  readonly older: boolean
 }
 
 function runsOf(dataDir: string, workRoot: string): ListedRun[] {
   using opened = openUntouched(runDbOf(dataDir), workRoot)
-  const columns = columnsOf(opened.db, 'runs')
-  if (!columns.has('id')) return [{ id: null, status: null }]
+  const older = isOlderFormat(opened.db)
+  if (!columnsOf(opened.db, 'runs').has('id')) return [{ id: null, status: null, older }]
   const rows = opened.db.prepare('SELECT * FROM runs').all()
   return rows.map(({ id, status }) => ({
     id: parseRunId(id),
     status: typeof status === 'string' ? status : null,
+    older,
   }))
 }
 
-function sweepRun(source: string, run: ListedRun, request: SweepRequest): SweepOutcome {
-  const { id: runId, status } = run
-  if (runId === null) {
-    const detail = `${source} names no run`
-    return { status: 'not_copied', runId, reason: 'older format', detail }
-  }
+function sweepRun(
+  root: string,
+  source: string,
+  run: ListedRun,
+  request: SweepRequest,
+): SweepOutcome {
+  const { id: runId, status, older } = run
+  if (runId === null)
+    return older
+      ? { status: 'older_format', runId }
+      : { status: 'not_copied', runId, reason: 'the run has no valid ID', detail: source }
   // Read anew each time: another machine may have delivered the run meanwhile.
   if (readManifest(request.dest).runs[runId]?.status === 'collected')
     return { status: 'already_collected', runId }
+  if (older) return { status: 'older_format', runId }
   if (status !== null && !hasEnded(source, status)) return { status: 'unfinished', runId }
-  const labels = { benchmark: null, app: null, kovoVersion: null, result: null, costUsd: null }
+  const labels = {
+    ...labelsFromPath(root, source),
+    ...{ kovoVersion: null, result: null, costUsd: null },
+  }
   const { dest, from, workRoot } = request
   const result = collectRun({ source, dest, from, runId, labels, workRoot })
   switch (result.status) {
@@ -89,6 +105,7 @@ function sweepRun(source: string, run: ListedRun, request: SweepRequest): SweepO
     case 'already_collected':
       return { status: result.status, runId }
     case 'not_copied':
+      if (result.reason === OLDER_FORMAT) return { status: 'older_format', runId }
       return { status: result.status, runId, reason: result.reason, detail: result.detail }
     case 'refused':
       return { status: result.status, runId, reason: result.reason, detail: source }
@@ -97,38 +114,59 @@ function sweepRun(source: string, run: ListedRun, request: SweepRequest): SweepO
   }
 }
 
-/** Every run in the roots: each root is a run folder itself or holds run folders. Other folders are passed over. */
+/** Every run in the roots, however deep: see {@link findRunFolders}. */
 export function* sweepRoots(request: SweepRequest): Generator<SweepOutcome> {
-  for (const root of request.roots) {
-    let folders: string[]
-    try {
-      if (!existsSync(root)) throw new Error('the folder does not exist')
-      folders = dataDirOf(root) === null ? subfolders(root) : [root]
-    } catch (error) {
-      const reason = 'root could not be read'
-      yield { status: 'refused', runId: null, reason, detail: `${root}: ${messageOf(error)}` }
+  const visited = new Set<string>()
+  for (const named of request.roots) {
+    if (!existsSync(named)) {
+      yield rootRefused(named, 'the folder does not exist')
       continue
     }
-    for (const source of folders) {
-      const dataDir = dataDirOf(source)
-      if (dataDir === null) continue
-      let runs: ListedRun[]
-      try {
-        runs = runsOf(dataDir, request.workRoot)
-      } catch (error) {
-        const reason = 'run database could not be read'
-        const detail = `${source}: ${messageOf(error)}`
-        yield { status: 'not_copied', runId: null, reason, detail }
-        continue
-      }
-      for (const run of runs) {
-        try {
-          yield sweepRun(source, run, request)
-        } catch (error) {
-          const detail = `${source}: ${messageOf(error)}`
-          yield { status: 'refused', runId: run.id, reason: 'unexpected failure', detail }
+    const root = realTarget(named)
+    for (const found of findRunFolders(root, visited)) {
+      switch (found.kind) {
+        case 'run':
+          yield* sweepFolder(root, found, request)
+          break
+        case 'unreadable': {
+          const why = messageOf(found.error)
+          yield found.path === root
+            ? rootRefused(named, why)
+            : { status: 'unreadable_folder', detail: `${found.path}: ${why}` }
+          break
         }
+        default:
+          assertNever(found)
       }
+    }
+  }
+}
+
+const rootRefused = (root: string, why: string): SweepOutcome => ({
+  ...{ status: 'refused', runId: null, reason: 'root could not be read' },
+  detail: `${root}: ${why}`,
+})
+
+function* sweepFolder(
+  root: string,
+  { source, dataDir }: { readonly source: string; readonly dataDir: string },
+  request: SweepRequest,
+): Generator<SweepOutcome> {
+  let runs: ListedRun[]
+  try {
+    runs = runsOf(dataDir, request.workRoot)
+  } catch (error) {
+    const reason = 'run database could not be read'
+    const detail = `${source}: ${messageOf(error)}`
+    yield { status: 'not_copied', runId: null, reason, detail }
+    return
+  }
+  for (const run of runs) {
+    try {
+      yield sweepRun(root, source, run, request)
+    } catch (error) {
+      const detail = `${source}: ${messageOf(error)}`
+      yield { status: 'refused', runId: run.id, reason: 'unexpected failure', detail }
     }
   }
 }

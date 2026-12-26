@@ -15,7 +15,6 @@ import {
   HOST_SUMMARY_INVALID_COUNTER,
   PassiveRunFactsLedger,
 } from '../src/server/core/coverage/host-run-telemetry.ts'
-import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
@@ -148,12 +147,14 @@ describe('SwarmBoard', () => {
     assert.equal(board.readDeltaSince(0).events.filter(e => e.kind === 'confirmed').length, 3)
   })
 
-  test('notes are bounded at the registered ceiling with telemetry; dispose drops state and refuses use', () => {
+  test('a long note is kept verbatim with no cut reported; dispose drops state and refuses use', () => {
     const cuts: number[] = []
     const board = new SwarmBoard(n => cuts.push(n))
-    const e = board.postNote('w1', 'x'.repeat(SWARM_BOARD_ENTRY_TEXT_MAX_BYTES + 10))
-    assert.deepEqual(cuts, [10])
-    assert.ok(e.kind === 'note' && e.text.includes('[10 bytes omitted'))
+    const long = `${'x'.repeat(8_192)} HTTP 200 tail`
+    const e = board.postNote('w1', long)
+    assert.deepEqual(cuts, [])
+    assert.ok(e.kind === 'note')
+    assert.equal(e.text, long)
     assert.throws(() => board.postNote('w1', '   '), /non-empty/)
     board.dispose()
     assert.equal(board.head, 0)

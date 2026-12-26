@@ -339,12 +339,15 @@ describe('discovery', () => {
   it('a repeated structural-index row trips; one operation declared twice does not', () => {
     const scope = enforce()
     withContractScope(scope, () =>
-      buildStage1StructuralIndex({ declaredRoutes: [record('/a', 9), record('/a', 2)] }),
+      buildStage1StructuralIndex({
+        declaredRoutes: [record('/a', 9), record('/a', 2)],
+        runtimeRoutes: [],
+      }),
     )
     scope.assertClean()
     const declaredRoutes = [record('/a', 2), record('/b', 5), record('/a', 2)]
     assertTrips('discovery.structural_index.sorted_unique_bijection', () =>
-      buildStage1StructuralIndex({ declaredRoutes }),
+      buildStage1StructuralIndex({ declaredRoutes, runtimeRoutes: [] }),
     )
   })
 

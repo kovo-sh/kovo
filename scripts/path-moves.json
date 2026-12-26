@@ -581,6 +581,111 @@
       "wave": "W5",
       "shimExpiresWave": "W5",
       "kind": "split"
+    },
+    {
+      "from": "src/components/run-timeline/agent-chat.tsx",
+      "to": "tools/run-viewer/ui/run-timeline/agent-chat.tsx",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/agent-life-line.tsx",
+      "to": "tools/run-viewer/ui/run-timeline/agent-life-line.tsx",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/agent-life.ts",
+      "to": "tools/run-viewer/ui/run-timeline/agent-life.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/call-body.tsx",
+      "to": "tools/run-viewer/ui/run-timeline/call-body.tsx",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/chat-feed.ts",
+      "to": "tools/run-viewer/ui/run-timeline/chat-feed.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/detail-parts.tsx",
+      "to": "tools/run-viewer/ui/run-timeline/detail-parts.tsx",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/feed.ts",
+      "to": "tools/run-viewer/ui/run-timeline/feed.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/loop-end-body.tsx",
+      "to": "tools/run-viewer/ui/run-timeline/loop-end-body.tsx",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/loop-step-body.tsx",
+      "to": "tools/run-viewer/ui/run-timeline/loop-step-body.tsx",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/model.ts",
+      "to": "tools/run-viewer/ui/run-timeline/model.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/page-frame.tsx",
+      "to": "tools/run-viewer/ui/run-timeline/page-frame.tsx",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/post-loop-step-body.tsx",
+      "to": "tools/run-viewer/ui/run-timeline/post-loop-step-body.tsx",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/step-detail.tsx",
+      "to": "tools/run-viewer/ui/run-timeline/step-detail.tsx",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/timeline-table.tsx",
+      "to": "tools/run-viewer/ui/run-timeline/timeline-table.tsx",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/components/run-timeline/use-live-json.ts",
+      "to": "tools/run-viewer/ui/run-timeline/use-live-json.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
     }
   ]
 }

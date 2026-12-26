@@ -176,7 +176,7 @@ export async function closeScan(
       },
       () => undefined,
       null,
-      (s, leads, parent) =>
+      (s, leads, parent, released) =>
         startPostLoopReview(
           s,
           leads,
@@ -195,6 +195,7 @@ export async function closeScan(
               spendUsd: () => 0,
             })),
           parent,
+          released,
         ),
     )
     const events = storage.eventsAfter(runId, 0).slice(cursor)

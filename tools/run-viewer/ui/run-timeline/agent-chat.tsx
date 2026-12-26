@@ -1,19 +1,19 @@
 /** One agent's turns as a chat beside the timeline table: Kovo's messages, the agent's replies, and its tool calls as cards. */
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
-import type { ChatTurn, RunTimeline } from '../../actions/run-timeline.ts'
-import { assertNever } from '../../shared/run-status.ts'
-import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
-import { fmtN, plural } from '../run/format.ts'
-import { Icon } from '../run/icons.tsx'
-import { cn, runBtn, runIconBtn } from '../run/tw.ts'
+import type { ChatTurn, RunTimeline } from '../../../../src/actions/run-timeline.ts'
+import { assertNever } from '../../../../src/shared/run-status.ts'
+import { Disclosure, DisclosureContent, DisclosureTrigger } from '../../../../src/components/ui/disclosure.tsx'
+import { fmtN, plural } from '../../../../src/components/run/format.ts'
+import { Icon } from '../../../../src/components/run/icons.tsx'
+import { cn, runBtn, runIconBtn } from '../../../../src/components/run/tw.ts'
 import {
   FailureCallout,
   WF_CHIP,
   WF_LOAD,
   WF_NONE,
   WF_SPIN,
-} from '../run/views/workflow-inspector-parts.tsx'
+} from '../../../../src/components/run/views/workflow-inspector-parts.tsx'
 import { AgentLifeLine, PageLink, RestartLine, type AgentLinks } from './agent-life-line.tsx'
 import { unloadedTurns } from './chat-feed.ts'
 import {

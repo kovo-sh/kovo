@@ -522,6 +522,7 @@ export async function runPhase2Replay(
     },
     (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),
     brandPhase2AbortSignal(signal),
+    Promise.resolve(), // a replay holds no live target
   )
   const wallMs = Math.round(performance.now() - startedAt)
   return scorecardOf(storage, run.id, mode.kind, cursor, wallMs)

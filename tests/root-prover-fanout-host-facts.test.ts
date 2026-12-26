@@ -169,8 +169,9 @@ describe('the unproved facts', () => {
       surface: adapter.tally(),
     })
     const open =
-      'unproved_source_routes=1 unproved_cross_persona_2xx=1 (reads=0 writes=1) ' +
-      'unproved_delete_beside_collection_403=1'
+      `unproved_source_routes=1 (${TARGET}: DELETE /keys/:id) ` +
+      `unproved_cross_persona_2xx=1 (reads=0 writes=1) (${TARGET}: DELETE /keys/:id write [alice,bob]) ` +
+      `unproved_delete_beside_collection_403=1 (${TARGET}: DELETE /keys/:id [/keys 403: bob])`
     const first = renderRootFooterDelta(rootFooterSegments(facts()), FRESH_ROOT_FOOTER)
     assert.ok(first.text.includes(` ${open} idle_worker_slots=0 `), first.text)
     assert.ok(first.text.indexOf(open) < first.text.indexOf('unvisited_graph_files=2/2'))

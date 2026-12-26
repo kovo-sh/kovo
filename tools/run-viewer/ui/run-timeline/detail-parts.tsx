@@ -1,7 +1,7 @@
 /** Building blocks shared by the step pages of every phase. */
 import type { ReactNode } from 'react'
-import { plural } from '../run/format.ts'
-import { cn, RW } from '../run/tw.ts'
+import { plural } from '../../../../src/components/run/format.ts'
+import { cn, RW } from '../../../../src/components/run/tw.ts'
 
 export type FactRow = readonly [string, ReactNode]
 

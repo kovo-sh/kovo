@@ -1,10 +1,21 @@
 import { createFileRoute, getRouteApi, Outlet, useChildMatches } from '@tanstack/react-router'
 import { useCallback, useState } from 'react'
-import { AgentChat } from '../../../components/run-timeline/agent-chat.tsx'
-import { LiveContent, Notice, TimelineFrame } from '../../../components/run-timeline/page-frame.tsx'
-import { hasRunningRow, parseOpen, serializeOpen } from '../../../components/run-timeline/model.ts'
-import { TimelineTable } from '../../../components/run-timeline/timeline-table.tsx'
-import { useLiveJson, useTicker } from '../../../components/run-timeline/use-live-json.ts'
+import { AgentChat } from '../../../../tools/run-viewer/ui/run-timeline/agent-chat.tsx'
+import {
+  LiveContent,
+  Notice,
+  TimelineFrame,
+} from '../../../../tools/run-viewer/ui/run-timeline/page-frame.tsx'
+import {
+  hasRunningRow,
+  parseOpen,
+  serializeOpen,
+} from '../../../../tools/run-viewer/ui/run-timeline/model.ts'
+import { TimelineTable } from '../../../../tools/run-viewer/ui/run-timeline/timeline-table.tsx'
+import {
+  useLiveJson,
+  useTicker,
+} from '../../../../tools/run-viewer/ui/run-timeline/use-live-json.ts'
 import { plural, runLabel } from '../../../components/run/format.ts'
 import type { RunTimeline } from '../../../actions/run-timeline.ts'
 import { NotFoundView } from '../../__root.tsx'

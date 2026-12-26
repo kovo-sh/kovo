@@ -1,7 +1,7 @@
 /**
- * The queue order of one review pass (`attorney-runner.ts`). A source-only case holds its lane while it waits for the
- * sealed reviews of its own operation and question, so the ones that wait on none run before the ones that do: a lane
- * goes idle behind a sealed review only once no independent case is left to argue.
+ * The queue order of one review pass (`attorney-runner.ts`), which settles every sealed review before it opens a
+ * source-only one. Among the source-only cases, the ones no sealed review may answer run before the ones it may: those
+ * are argued only when the sealed review left their question open.
  */
 import { coversOperation, type ReviewedOperationRef } from './unified-intake.ts'
 import { answersQuestion, settledQuestionOf, type ReviewQuestion } from './verdict-facts-shared.ts'

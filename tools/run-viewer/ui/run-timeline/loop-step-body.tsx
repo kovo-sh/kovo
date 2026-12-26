@@ -1,8 +1,8 @@
 /** What one atomic step of the continuous loop shows below its times. */
 import type { ReactNode } from 'react'
-import type { LoopStepPage } from '../../actions/run-timeline.ts'
-import { assertNever } from '../../shared/run-status.ts'
-import { fmtN, plural } from '../run/format.ts'
+import type { LoopStepPage } from '../../../../src/actions/run-timeline.ts'
+import { assertNever } from '../../../../src/shared/run-status.ts'
+import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { deathOf, leadsText, posterText, receiptsText, RESTARTS, startText } from './agent-life.ts'
 import { CallBody } from './call-body.tsx'
 import { Block, Facts, NOTE, Text } from './detail-parts.tsx'

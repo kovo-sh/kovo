@@ -2,9 +2,8 @@
  * `SwarmBoard` (C43 W0): the regex-free, append-only shared facts board of the Coordinator + Dynamic Workers spine.
  *
  * Three raw event kinds, each frozen and sequence-numbered once appended (never rewritten, reordered or bucketed):
- *   - `note`      — free text a worker or the host posts with an explicit `SwarmNoteAudience` (bounded at the
- *                   registered `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES` ceiling; every cut is reported to the truncation
- *                   sink and marked inline);
+ *   - `note`      — free text a worker or the host posts with an explicit `SwarmNoteAudience`, kept verbatim
+ *                   (outer whitespace trimmed, never cut);
  *   - `lifecycle` — a worker was `spawned` on an area or `stopped` with its raw stop reason;
  *   - `confirmed` — a kernel-settled confirmation, deduplicated STRICTLY by its host-minted receipt id and, when the
  *                   caller has one, by `oracle` + kernel `operationKey`. No route families, path regexes or text
@@ -33,7 +32,6 @@
  * every consumer (worker deltas, Coordinator footers, handoff seeds) renders.
  */
 import type { Finding } from '../../../domain.ts'
-import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { LeadAuthorship } from '../../core/ports/kovo-scan-runtime.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
@@ -58,22 +56,6 @@ import {
   type SwarmBoardReceiptPlane,
   type SwarmConfirmationInput,
 } from './shared-plane-receipts.ts'
-
-/**
- * Trim and bound one board text at the registered `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES` ceiling (shared by every swarm
- * board): a cut is reported to `onTruncated` with the omitted byte count and marked inline.
- */
-export function boundBoardEntryText(
-  text: string,
-  onTruncated: (omittedBytes: number) => void,
-): string {
-  const buf = Buffer.from(text.trim(), 'utf8')
-  if (buf.byteLength <= SWARM_BOARD_ENTRY_TEXT_MAX_BYTES) return buf.toString('utf8')
-  const omitted = buf.byteLength - SWARM_BOARD_ENTRY_TEXT_MAX_BYTES
-  onTruncated(omitted)
-  const head = buf.subarray(0, SWARM_BOARD_ENTRY_TEXT_MAX_BYTES).toString('utf8')
-  return `${head}… [${omitted} bytes omitted at the board entry ceiling]`
-}
 
 /**
  * Who a `note` is for — the explicit discriminant scoped deltas switch on (never inferred from text or key presence):
@@ -423,22 +405,17 @@ export class SwarmBoard {
   private readonly spawnAreas = new Map<string, string>()
   /** Lead dedup keys ({@link leadDedupKey}) -> the first such lead: a repeat post appends nothing. */
   private readonly leadKeys = new Map<string, SwarmBoardEvent>()
-  /** Lead seq -> its uncut text, for the leads the display ceiling clipped ({@link uncutTextOf}). */
-  private readonly uncutLeads = new Map<number, string>()
-  /** Anchor + exact (scrubbed, bounded) text of every fact on the board: a repeat post is a no-op. */
+  /** Anchor + exact (scrubbed) text of every fact on the board: a repeat post is a no-op. */
   private readonly factTexts = new Set<string>()
   private factPlane: FactPlaneState = { kind: 'unbound' }
   private receiptPlane: ReceiptPlaneState = { kind: 'unbound' }
-  private readonly onTruncated: (omittedBytes: number) => void
   private listener: SwarmBoardListener | null = null
   /** Worker id -> its session's lead persistence ({@link observeOwnLeads}). */
   private readonly ownLeadObservers = new Map<string, OwnLeadObserver>()
   private disposed = false
 
-  /** `onTruncated` reports every note cut at the registered ceiling (wired to run telemetry by the engine). */
-  constructor(onTruncated: (omittedBytes: number) => void) {
-    this.onTruncated = onTruncated
-  }
+  /** `_onTruncated` is never called: the board cuts no entry. Kept so existing callers still compile. */
+  constructor(_onTruncated: (omittedBytes: number) => void) {}
 
   /** Current head sequence number (0 = empty board). */
   get head(): number {
@@ -537,7 +514,7 @@ export class SwarmBoard {
    * canonicalized to a whole-segment path prefix ({@link canonicalLeaseArea}, no whitespace inside a segment); any
    * other (label-style) area falls back to the poster's spawn area, so a lead never starves on a label no area can
    * overlap (`board.lead_area_fallback`). An identical lead (same author kind, area, route, posted path and
-   * whitespace-folded uncut text hash) is not re-appended (`board.lead_duplicate`).
+   * whitespace-folded text hash) is not re-appended (`board.lead_duplicate`).
    */
   postLead(
     workerId: string,
@@ -553,7 +530,7 @@ export class SwarmBoard {
     if (raw.length === 0) throw new Error('SwarmBoard.postLead: target area is required')
     const lead = trimmedAnchorOf(anchor)
     const area = this.leadAreaOf(workerId, raw)
-    const body = boundBoardEntryText(text, this.onTruncated)
+    const body = text.trim()
     if (body.length === 0) throw new Error('SwarmBoard.postLead: text must be non-empty')
     const key = leadDedupKey({ authorship, area, routePath, ...lead }, text)
     const prior = this.leadKeys.get(key)
@@ -572,17 +549,15 @@ export class SwarmBoard {
       ...lead,
     })
     this.leadKeys.set(key, event)
-    const uncut = text.trim()
-    if (uncut !== body) this.uncutLeads.set(event.seq, uncut)
     if (event.kind === 'note' && event.audience === 'lead')
       this.ownLeadObservers.get(workerId)?.(event, attachedFrom)
     return { kind: 'posted', event }
   }
 
-  /** A posted lead's raw text before the display ceiling clipped it: what its durable record persists (redacted there). */
+  /** A posted lead's whole text, as on the board: what its durable record persists (redacted there). */
   uncutTextOf(lead: { readonly seq: number; readonly text: string }): string {
     this.assertLive()
-    return this.uncutLeads.get(lead.seq) ?? lead.text
+    return lead.text
   }
 
   /** A canonical whitespace-free path prefix as given, else the poster's spawn area, else the trimmed raw area. */
@@ -621,7 +596,7 @@ export class SwarmBoard {
       throw new Error('SwarmBoard.postFact: no vault scrubber bound (fail closed)')
     const { plane } = this.factPlane
     const scope = trimmedAnchorOf(anchor)
-    const body = boundBoardEntryText(plane.scrubber.scrub(text), this.onTruncated)
+    const body = plane.scrubber.scrub(text).trim()
     if (body.length === 0) throw new Error('SwarmBoard.postFact: text must be non-empty')
     const key = `${scope.origin ?? ''}\u0000${scope.route ?? ''}\u0000${scope.oracle ?? ''}\u0000${body}`
     if (this.factTexts.has(key)) {
@@ -766,7 +741,6 @@ export class SwarmBoard {
     this.operations.clear()
     this.spawnAreas.clear()
     this.leadKeys.clear()
-    this.uncutLeads.clear()
     this.factTexts.clear()
     this.factPlane = { kind: 'unbound' }
     this.receiptPlane = { kind: 'unbound' }
@@ -780,7 +754,7 @@ export class SwarmBoard {
     text: string,
     audience: SwarmNoteAudience,
   ): SwarmBoardEvent {
-    const body = boundBoardEntryText(text, this.onTruncated)
+    const body = text.trim()
     if (body.length === 0) throw new Error(`SwarmBoard.${method}: text must be non-empty`)
     return this.append({ kind: 'note', workerId, text: body, ...audience })
   }
