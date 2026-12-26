@@ -37,7 +37,10 @@ export type FailedCallInputScrub =
   | { readonly kind: 'query'; readonly pathAndQuery: string }
   | { readonly kind: 'body'; readonly requestBody: string }
 
-export type SemanticOutcome = 'ok' | 'denied' | 'not_found' | 'invalid' | 'error'
+/** What the target itself stated: the only outcomes a codec may classify off a status, code, message or frame. */
+export type TargetOutcome = 'ok' | 'denied' | 'not_found' | 'invalid' | 'error'
+/** A {@link TargetOutcome}, or `host_ceiling`: the host stopped reading, so the target's own answer is unknown. */
+export type SemanticOutcome = TargetOutcome | HostCeilingFacts['outcome']
 
 /** Canonical logical operation identity. `origin` is carried for routing but excluded from {@link formatOperationKey}. */
 export interface OperationKey {
@@ -187,7 +190,7 @@ export type DenialEvidence =
   | { readonly kind: AuthDenialKind; readonly basis: 'transport_envelope' }
 
 /** Why a reply is an `error` when no wire signal says so. */
-export type ErrorCause = 'duplicate_key' | 'batch_arity' | 'oversized'
+export type ErrorCause = 'duplicate_key' | 'batch_arity'
 
 /** The outcome of one reply, frame or batch item, with exactly the facts that outcome has. */
 export type OutcomeFacts =
@@ -200,11 +203,23 @@ export type OutcomeFacts =
   | { readonly outcome: 'invalid' }
   | { readonly outcome: 'error'; readonly errorCause?: ErrorCause }
 
-/** One codec's decode of one JSON reading of a reply. */
-export type CodecResponseDecode = OutcomeFacts & {
+/**
+ * L1-06: a `2xx` JSON reply past a host read ceiling. The limit is ours, so it states nothing about the target: never an
+ * `ok` (no credit), and never an `error` or a denial either (a large served record is no refusal).
+ */
+export interface HostCeilingFacts {
+  readonly outcome: 'host_ceiling'
+  readonly ceiling: 'json_oversized'
+}
+
+interface DecodedData {
   readonly hasSubstantiveData: boolean
   readonly dataPayload?: unknown
 }
+/** The decode of a reply (or frame) the host read: what the target stated, beside its data. */
+export type TargetResponseDecode = OutcomeFacts & DecodedData
+/** One codec's decode of one JSON reading of a reply. */
+export type CodecResponseDecode = TargetResponseDecode | (HostCeilingFacts & DecodedData)
 
 /**
  * Data beside the outcome: `partial_beside_error` is a multiplexed envelope carrying an error slot and data;

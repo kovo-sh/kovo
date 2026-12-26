@@ -10,7 +10,7 @@
  * this module stays a leaf. Pure, synchronous, zero I/O.
  */
 import { isBareEnvelope, isEmptyMember } from '../../core/http/wire-failure-token.ts'
-import type { OutcomeFacts, SemanticOutcome } from '../operation-types.ts'
+import type { OutcomeFacts, TargetOutcome } from '../operation-types.ts'
 import { type EnvelopeHit, hitFacts } from '../wire-error.ts'
 
 /** Where the envelope was read: an HTTP response body (`envelope`) or a WebSocket frame member (`frame`). */
@@ -37,8 +37,8 @@ export type EnvelopeOutcome<S extends EnvelopeOutcomeSource = EnvelopeOutcomeSou
 
 /** Transport-owned classifiers the envelope grammar reads its members through. */
 export interface EnvelopeClassifiers {
-  readonly code: (code: unknown) => SemanticOutcome | null
-  readonly text: (text: unknown) => SemanticOutcome | null
+  readonly code: (code: unknown) => TargetOutcome | null
+  readonly text: (text: unknown) => TargetOutcome | null
   /** True when one error object carries a recognized structured code, status, or message. */
   readonly recognizedError: (err: unknown) => boolean
   readonly worstErrorHit: (errs: readonly unknown[]) => EnvelopeHit
