@@ -94,7 +94,8 @@ function verifyPin(pin: PinCase, calls?: { readonly control: unknown; readonly p
       actor: { handle: p.handle, role: p.role, tenant: p.tenant, auth: 'bearer', sameSite: null },
       json: JSON.parse(ex.body),
       body: ex.body,
-      requestJson: calls && isControl ? calls.control : calls && isProbe ? calls.probe : ex.requestJson,
+      requestJson:
+        calls && isControl ? calls.control : calls && isProbe ? calls.probe : ex.requestJson,
       requestHeaders: { [p.headerName]: p.headerValue },
       responseHeaders: ex.responseHeaders,
     }
@@ -201,8 +202,18 @@ const UNDECODED: readonly UndecodedShape[] = [
   ['tRPC GET with a malformed input', 'trpc', id => trpcGet(`?input=${id}`), trpcGet('')],
   ['tRPC GET naming the object beside its input', 'trpc', id => trpcGet(`?id=${id}`), trpcGet('')],
   ['scalar JSON-RPC params', 'jsonrpc', id => rpcCall(id), rpcCall()],
-  ['JSON-RPC positional params past the decode bound', 'jsonrpc', id => rpcCall(positional(id, 32)), rpcCall()],
-  ['a JSON-RPC batch with one scalar member', 'jsonrpc', id => rpcBatch({ tab: 'all' }, id), rpcBatch({ tab: 'all' }, undefined)],
+  [
+    'JSON-RPC positional params past the decode bound',
+    'jsonrpc',
+    id => rpcCall(positional(id, 32)),
+    rpcCall(),
+  ],
+  [
+    'a JSON-RPC batch with one scalar member',
+    'jsonrpc',
+    id => rpcBatch({ tab: 'all' }, id),
+    rpcBatch({ tab: 'all' }, undefined),
+  ],
 ]
 
 for (const [name, transport, call, bare] of UNDECODED) {
