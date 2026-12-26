@@ -195,7 +195,6 @@ describe('kovo-board attach', () => {
     h.sent('w2', 'r1')
     h.ok('w2', 'claim', '1')
     h.sent('w2', 'r2')
-    h.refused('w3', /#1 is claimed by w2; nothing was attached/, 'attach', '1', ...ATTACH)
     const wire = (round: string) => [
       '--basis',
       'wire',
@@ -211,6 +210,19 @@ describe('kovo-board attach', () => {
     // The acquittal is board-local: the routed post is still the review's to check.
     assert.equal(h.events[0]?.['scope'], 'board_local')
     assert.deepEqual(h.intake(), [`${ROUTE} stored_xss`])
+  })
+
+  it("another worker's attach leaves the claim with its holder, who is told the new number", async t => {
+    const h = await harness(t)
+    h.ok('w1', ...LEAD)
+    h.ok('w2', 'claim', '1')
+    h.sent('w2', 'r1')
+    assert.match(h.ok('w3', 'attach', '1', ...ATTACH), /\(claimed by w2\)$/)
+    const told = h.board.readScopedDeltaFor('w2', 0).events.at(-1)
+    assert.ok(told?.kind === 'note' && told.audience === 'worker')
+    assert.equal(told.text, `#1 is now lead #2 on [${ROUTE}]; you hold the claim on #2`)
+    h.refused('w3', /#2 is claimed by w2/, 'claim', '2')
+    h.ok('w2', 'acquit', '2', '--basis', 'wire', '--round', 'r1', 'the other org is refused')
   })
 
   it('a confirmation boarded earlier settles the routed lead at once', async t => {

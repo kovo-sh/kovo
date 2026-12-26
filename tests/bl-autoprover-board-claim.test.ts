@@ -1,0 +1,210 @@
+/**
+ * One host Prover per lead, keyed by the lead's board seq alone: the queue, the claim a spawn takes, its transfer through
+ * `kovo-board attach`, and the cancellation reported when a lead closes under a queued or running Prover. Real board, real
+ * `kovo-board` verbs.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import type {
+  LeadProverCancellation,
+  LeadWireRow,
+} from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
+import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
+import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { operationKey } from './helpers/branded-seams.ts'
+import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+
+const ORIGIN = toCanonicalOrigin('http://app-a.test')!
+const ROUTE = operationKey('POST /api/notes')
+const ORACLE = 'stored_xss'
+const ATTACH = ['--route', ROUTE, '--oracle', ORACLE]
+
+function harness() {
+  const { board } = factBoundBoard()
+  const { leads } = board
+  const rows: LeadWireRow[] = []
+  const host = boardLeadHost({
+    readWire: cursor => ({ rows: rows.slice(cursor), cursor: rows.length }),
+  })
+  const sources = new SourceRouteSink()
+  const cancelled: LeadProverCancellation[] = []
+  leads.onProverCancelled(c => void cancelled.push(c))
+  const queue = () => leads.proverQueue().map(r => r.lead.seq)
+  const post = (text: string, route: typeof ROUTE | null = ROUTE): number =>
+    board.postLead('w1', 'src', text, { origin: null, route, oracle: ORACLE }).event.seq
+  /** What the host dispatcher does: claim a queued lead for the Prover it is about to launch. */
+  const spawn = (workerId: string, seq: number) => {
+    const row = leads.rows().find(r => r.lead.seq === seq)
+    assert.ok(row)
+    const claim = leads.claimForSpawn(workerId, { mode: 'prover', lead: row.lead }, host)
+    assert.ok(claim)
+    return claim.kind
+  }
+  const run = (workerId: string, ...argv: string[]) =>
+    runKovoBoardCommand(board, workerId, argv, undefined, sources, host)
+  const ok = (workerId: string, ...argv: string[]) => {
+    const out = run(workerId, ...argv)
+    assert.equal(out.exitCode, 0, out.text)
+    return out.text
+  }
+  const acquit = (workerId: string, seq: number) => {
+    rows.push({ origin: ORIGIN, workerId, roundId: 'r1', op: ROUTE, persona: 'bob', status: 403 })
+    ok(workerId, 'acquit', String(seq), '--basis', 'wire', '--round', 'r1', 'refused')
+  }
+  const confirm = (workerId: string) =>
+    board.markConfirmed({
+      ...{ kind: 'floor', workerId, oracle: ORACLE, receiptId: 'rcpt-1' },
+      ...{ operationKey: ROUTE, origin: ORIGIN },
+    })
+  const stop = (workerId: string) =>
+    board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'finished' })
+  return { board, leads, cancelled, queue, post, spawn, ok, acquit, confirm, stop }
+}
+
+describe('one Prover per leadId', () => {
+  it('two leads on the same (origin, route, oracle) are two queue entries and two claims', () => {
+    const h = harness()
+    const [a, b] = [h.post('copy param'), h.post('prefill param')]
+    assert.deepEqual(h.queue(), [a, b])
+    assert.equal(h.spawn('w2', a), 'claimed')
+    assert.deepEqual(h.queue(), [b])
+    assert.equal(h.spawn('w3', a), 'refused')
+    assert.equal(h.spawn('w3', b), 'claimed')
+    assert.deepEqual(h.queue(), [])
+    const holders = h.leads.rows().map(r => r.state.kind === 'claimed' && r.state.workerId)
+    assert.deepEqual(holders, ['w2', 'w3'])
+  })
+
+  it('a Prover that stopped without settling its lead reopens it but never queues a second one', () => {
+    const h = harness()
+    const a = h.post('a')
+    h.spawn('w2', a)
+    h.stop('w2')
+    assert.deepEqual([h.leads.openRows().length, h.queue()], [1, []])
+    assert.deepEqual(h.cancelled, [])
+  })
+
+  it("a lead another worker pulled leaves the queue, and is back in it when that worker's claim reopens", () => {
+    const h = harness()
+    const a = h.post('a')
+    h.ok('w5', 'claim', String(a))
+    assert.deepEqual(h.queue(), [])
+    h.stop('w5')
+    assert.deepEqual(h.queue(), [a])
+  })
+})
+
+describe('attach moves the Prover slot in place', () => {
+  for (const attacher of ['w2', 'w1'])
+    it(`a claimed lead attached by ${attacher} stays with its Prover at every board event`, () => {
+      const h = harness()
+      const a = h.post('body is stored raw', null)
+      h.spawn('w2', a)
+      const seen: number[][] = []
+      h.board.listen(() => void seen.push(h.queue()))
+      assert.match(h.ok(attacher, 'attach', String(a), ...ATTACH), /\(claimed by w2\)$/)
+      assert.ok(seen.length > 0)
+      assert.ok(seen.every(q => q.length === 0))
+      assert.deepEqual([h.queue(), h.cancelled], [[], []])
+      const routed = h.leads.rows()[1]!.lead.seq
+      assert.equal(h.spawn('w3', routed), 'refused')
+      // The moved slot is still the Prover's: closing the routed lead cancels it.
+      h.confirm('w9')
+      assert.deepEqual(
+        h.cancelled.map(c => [c.kind, c.seq, c.closedBy]),
+        [['active', routed, 'w9']],
+      )
+    })
+
+  it('a queued lead stays one queue entry, also while the routed post is being delivered', () => {
+    const h = harness()
+    const a = h.post('body is stored raw', null)
+    const seen: number[][] = []
+    h.board.listen(() => void seen.push(h.queue()))
+    h.ok('w1', 'attach', String(a), ...ATTACH)
+    const routed = h.leads.rows()[1]!.lead.seq
+    assert.deepEqual([seen, h.queue()], [[[routed]], [routed]])
+    assert.deepEqual(h.cancelled, [])
+  })
+
+  it('a lead whose Prover is gone does not queue another one through attach', () => {
+    const h = harness()
+    const a = h.post('body is stored raw', null)
+    h.spawn('w2', a)
+    h.stop('w2')
+    h.ok('w1', 'attach', String(a), ...ATTACH)
+    assert.deepEqual([h.leads.openRows().length, h.queue()], [1, []])
+  })
+
+  it('an identical earlier routed lead takes the claim over, or keeps its own Prover and cancels this one', () => {
+    for (const taken of [false, true]) {
+      const h = harness()
+      const unrouted = h.post('same text', null)
+      h.ok('w1', 'lead', 'src', ...ATTACH, 'same text')
+      const routed = h.leads.rows()[1]!.lead.seq
+      h.spawn('w2', unrouted)
+      if (taken) h.spawn('w3', routed)
+      const holder = taken ? 'w3' : 'w2'
+      assert.match(
+        h.ok('w2', 'attach', String(unrouted), ...ATTACH),
+        new RegExp(`claimed by ${holder}`),
+      )
+      assert.deepEqual(h.queue(), [])
+      const active = { kind: 'active', workerId: 'w2', seq: unrouted, closedBy: 'w2' }
+      assert.deepEqual(h.cancelled, taken ? [{ ...active, reason: `routed as #${routed}` }] : [])
+    }
+  })
+})
+
+describe('closing a lead cancels its Prover', () => {
+  it('a confirmation cancels the queued and the running Prover of every lead it settles, once', () => {
+    const h = harness()
+    const [a, b] = [h.post('a'), h.post('b')]
+    h.spawn('w2', a)
+    h.confirm('w9')
+    const fact = { closedBy: 'w9', reason: `confirmed ${ORACLE} (receipt rcpt-1)` }
+    assert.deepEqual(h.cancelled, [
+      { kind: 'active', workerId: 'w2', seq: a, ...fact },
+      { kind: 'queued', seq: b, ...fact },
+    ])
+    assert.deepEqual(h.queue(), [])
+    h.stop('w2')
+    assert.equal(h.cancelled.length, 2)
+  })
+
+  it('an acquittal cancels the queued Prover, and names the running one as its own closer', () => {
+    const h = harness()
+    const [a, b] = [h.post('a'), h.post('b')]
+    h.ok('w5', 'claim', String(a))
+    h.acquit('w5', a)
+    h.spawn('w2', b)
+    h.acquit('w2', b)
+    assert.deepEqual(h.cancelled, [
+      { kind: 'queued', seq: a, closedBy: 'w5', reason: 'acquitted by w5 (wire)' },
+      {
+        kind: 'active',
+        workerId: 'w2',
+        seq: b,
+        closedBy: 'w2',
+        reason: 'acquitted by w2 (wire)',
+      },
+    ])
+  })
+
+  it('a listener that stops the Prover inside the callback sees final state', () => {
+    const h = harness()
+    const [a, b] = [h.post('a'), h.post('b')]
+    h.spawn('w2', a)
+    h.leads.onProverCancelled(c => {
+      assert.ok(!h.queue().includes(c.seq))
+      if (c.kind === 'active') h.stop(c.workerId)
+    })
+    h.confirm('w9')
+    const kinds = h.leads.rows().map(r => [r.lead.seq, r.state.kind])
+    assert.deepEqual(kinds, [
+      [a, 'settled_confirmed'],
+      [b, 'settled_confirmed'],
+    ])
+  })
+})

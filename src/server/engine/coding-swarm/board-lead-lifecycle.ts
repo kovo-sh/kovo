@@ -18,7 +18,15 @@
  *
  * An unrouted lead (`kovo-board lead --at` with no `--route`) names code only: a source basis closes it, a wire basis
  * needs its route attached first. The board is append-only, so `attach` posts the routed lead as its own event (delivered
- * and settled like any other; the durable row takes the route in place) and closes the unrouted one; a held claim moves along with its wire cursor.
+ * and settled like any other; the durable row takes the route in place) and closes the unrouted one in the same step. The
+ * claim (its holder, wire cursor) and the Prover slot move along, whoever attached: no append listener ever sees both
+ * leads waiting for a Prover.
+ *
+ * Every live lead has one host Prover slot, keyed by its seq alone (two leads on one `(origin, route, oracle)` are two
+ * hypotheses and two slots): `queued` until a Prover is spawned on it, `held` while that Prover has the claim, then
+ * `spent`, so a lead whose Prover stopped without settling it reopens but never queues a second one. `proverQueue()`
+ * lists the waiting leads, `claimForSpawn` takes one, and `onProverCancelled` reports each lead that closed with its slot
+ * queued or held.
  *
  * A spawned Verifier (`prover`) holds its spawn lead through the same claim, and its brief names the verbs that pull the
  * next one; an Explorer (`finder`) settles no lead, so it never holds one.
@@ -72,9 +80,13 @@ type LeadAcquittalBasis =
       readonly summary: string
     }
 
+/** The lead's one host Prover: not spawned yet, holding the claim, or gone (never spawned twice). */
+type ProverSlot = 'queued' | 'held' | 'spent'
+
 type BoardLeadState =
   | {
       readonly kind: 'open'
+      readonly prover: Exclude<ProverSlot, 'held'>
       /** The board event that opened it: its own post, or the `stopped` event that gave its claim back. */
       readonly openRevision: number
     }
@@ -83,6 +95,8 @@ type BoardLeadState =
       readonly workerId: string
       /** The host's wire record at the claim: only later exchanges can falsify the lead. */
       readonly wireCursor: number
+      /** `held`: `workerId` is the Prover spawned on this lead; any other holder leaves the slot as it was. */
+      readonly prover: ProverSlot
     }
   | {
       readonly kind: 'acquitted'
@@ -163,7 +177,24 @@ type LeadAttachResult =
   | { readonly kind: 'attached'; readonly routed: BoardLeadRow }
   | { readonly kind: 'refused'; readonly reason: string }
 
-const open = (openRevision: number) => ({ kind: 'open', openRevision }) as const
+type LiveLeadState = Extract<BoardLeadState, { readonly kind: 'open' | 'claimed' }>
+type ClosedLeadState = Exclude<BoardLeadState, LiveLeadState>
+
+/** A lead that closed while its Prover was still waiting to be spawned (`queued`) or running on it (`active`). */
+export type LeadProverCancellation = {
+  readonly seq: number
+  /** Who closed it: the Prover's own id when it settled the lead itself. */
+  readonly closedBy: string
+  /** The closing state in one phrase ({@link leadStateLabel}). */
+  readonly reason: string
+} & ({ readonly kind: 'queued' } | { readonly kind: 'active'; readonly workerId: string })
+
+type ProverCancelListener = (cancelled: LeadProverCancellation) => void
+
+const open = (openRevision: number, prover: Exclude<ProverSlot, 'held'>) =>
+  ({ kind: 'open', openRevision, prover }) as const
+
+const isLive = (s: BoardLeadState): s is LiveLeadState => s.kind === 'open' || s.kind === 'claimed'
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 
@@ -233,6 +264,11 @@ export class BoardLeadLifecycle {
   /** `<worker>:<round>` of every round whose proof the kernel judged and left open. */
   private readonly rejectedRounds = new Set<string>()
   private readonly count: (name: string) => void
+  /** The unrouted lead `attachRoute` is posting the routed form of: that post is born in its place. */
+  private attaching: { readonly row: BoardLeadRow; readonly state: LiveLeadState } | null = null
+  private proverCancelListener: ProverCancelListener | null = null
+  /** Cancellations of the step in progress, delivered once its state is final ({@link notifyCancelled}). */
+  private cancelled: LeadProverCancellation[] = []
 
   constructor(count: (name: string) => void) {
     this.count = count
@@ -241,13 +277,31 @@ export class BoardLeadLifecycle {
   /** Fold one appended board event: a lead opens, a confirmation settles, a stopped worker's claims reopen. */
   observe(e: SwarmBoardEvent): void {
     if (e.kind === 'note' && e.audience === 'lead') {
-      this.leads.set(e.seq, { lead: e, origin: { kind: 'board_lead' }, state: open(e.seq) })
+      this.leads.set(e.seq, {
+        lead: e,
+        origin: { kind: 'board_lead' },
+        state: this.birthStateOf(e),
+      })
       for (const c of this.confirmations) this.settle(c)
     } else if (e.kind === 'confirmed') {
       this.confirmations.push(e)
       this.settle(e)
     } else if (e.kind === 'lifecycle' && e.phase === 'stopped')
       this.releaseWorkerClaims(e.workerId, e.seq)
+    this.notifyCancelled()
+  }
+
+  /**
+   * Bind the single Prover cancellation listener (replaces any earlier one): called synchronously, once per lead, when a
+   * lead closes with its Prover queued or running.
+   */
+  onProverCancelled(listener: ProverCancelListener): void {
+    this.proverCancelListener = listener
+  }
+
+  /** The open leads still waiting for their one host Prover, board order. */
+  proverQueue(): readonly BoardLeadRow[] {
+    return this.rows().filter(r => r.state.kind === 'open' && r.state.prover === 'queued')
   }
 
   /**
@@ -290,13 +344,16 @@ export class BoardLeadLifecycle {
     return { openLeadCount: rows.length, opened }
   }
 
-  /** Claim a spawn's lead for its worker. A refusal never holds the spawn (pass@k siblings share one lead). */
+  /** Claim a spawn's lead for its worker, as the lead's Prover. A refusal never holds the spawn (pass@k siblings share one lead). */
   claimForSpawn(
     workerId: string,
     { mode, lead }: Pick<SpawnFocus, 'mode' | 'lead'>,
     host: Pick<BoardLeadHost, 'readWire'>,
   ): SpawnLeadClaim {
-    return lead === null || mode === 'finder' ? null : this.claim(lead.seq, workerId, host)
+    if (lead === null || mode === 'finder') return null
+    const claim = this.claim(lead.seq, workerId, host)
+    if (claim.kind === 'refused' || claim.row.state.kind !== 'claimed') return claim
+    return { ...claim, row: this.move(claim.row, { ...claim.row.state, prover: 'held' }) }
   }
 
   /** Take an open lead (its holder's re-claim is a no-op that keeps the first claim's wire cursor). */
@@ -321,7 +378,12 @@ export class BoardLeadLifecycle {
     const { rows, cursor } = host.readWire(0)
     const wire = rowsOnRoute(rows, row.lead)
     if (state.kind === 'claimed') return { kind: 'claimed', row, wire }
-    const claimed = this.move(row, { kind: 'claimed', workerId, wireCursor: cursor })
+    const claimed = this.move(row, {
+      kind: 'claimed',
+      workerId,
+      wireCursor: cursor,
+      prover: state.prover,
+    })
     this.count('board.lead_claimed')
     return { kind: 'claimed', row: claimed, wire }
   }
@@ -351,17 +413,18 @@ export class BoardLeadLifecycle {
       return checked
     }
     const { basis } = checked
-    this.move(row, { kind: 'acquitted', workerId, basis: basis.kind })
+    this.close(row, { kind: 'acquitted', workerId, basis: basis.kind }, workerId)
     const scope = 'board_local'
     const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, scope }
     this.count(`board.lead_acquitted_${basis.kind}`)
     host.recordAcquittal(acquittal)
+    this.notifyCancelled()
     return { kind: 'acquitted', acquittal }
   }
 
   /**
    * Name an unrouted lead's request. `post` appends the routed lead (or finds its identical earlier post); the unrouted
-   * one then closes on it. Anyone may attach to an open lead, only the holder to a claimed one.
+   * one then closes on it. Anyone may attach: a claim stays with its holder and moves to the routed lead.
    */
   attachRoute(
     seq: number,
@@ -372,22 +435,55 @@ export class BoardLeadLifecycle {
     if (row === undefined) return this.notALead(seq)
     const { state, lead } = row
     if (lead.route !== null) return refused(`#${seq} already names ${lead.route}`)
-    if (state.kind !== 'open' && !(state.kind === 'claimed' && state.workerId === workerId))
-      return refused(`#${seq} is ${leadStateLabel(state)}`)
-    const { seq: routedSeq } = post(lead)
+    if (!isLive(state)) return refused(`#${seq} is ${leadStateLabel(state)}`)
+    this.attaching = { row, state }
+    let routedSeq: number
+    try {
+      routedSeq = post(lead).seq
+    } finally {
+      this.attaching = null
+    }
     const routed = this.leads.get(routedSeq)
     if (routed === undefined)
       throw new Error(`BoardLeadLifecycle.attachRoute: #${routedSeq} is not a lead`)
-    this.move(row, { kind: 'routed', routedSeq })
     this.count('board.lead_route_attached')
-    const carried = state.kind === 'claimed' && routed.state.kind === 'open'
-    return { kind: 'attached', routed: carried ? this.move(routed, state) : routed }
+    // A new post took this lead's place when it was appended; an earlier identical one takes it here.
+    if (this.leads.get(seq)?.state.kind !== 'routed') this.foldInto(row, state, routed, workerId)
+    this.notifyCancelled()
+    return { kind: 'attached', routed: this.leads.get(routedSeq) ?? routed }
   }
 
   clear(): void {
     this.leads.clear()
     this.confirmations.length = 0
     this.rejectedRounds.clear()
+    this.proverCancelListener = null
+    this.cancelled = []
+  }
+
+  /** A posted lead opens queued for its Prover; the routed form of an attached one takes that lead's state over. */
+  private birthStateOf({ seq }: BoardLeadEvent): BoardLeadState {
+    const from = this.attaching
+    if (from === null) return open(seq, 'queued')
+    this.attaching = null
+    this.move(from.row, { kind: 'routed', routedSeq: seq })
+    return from.state.kind === 'claimed' ? from.state : open(seq, from.state.prover)
+  }
+
+  /** Close an unrouted lead on an earlier identical routed one, which takes the claim over when it is open itself. */
+  private foldInto(
+    row: BoardLeadRow,
+    state: LiveLeadState,
+    routed: BoardLeadRow,
+    workerId: string,
+  ): void {
+    const closed = { kind: 'routed', routedSeq: routed.lead.seq } as const
+    if (state.kind !== 'claimed' || routed.state.kind !== 'open')
+      return this.close(row, closed, workerId)
+    this.move(row, closed)
+    // Each lead keeps its own slot, unless this one's Prover came along with the claim.
+    const prover = state.prover === 'held' ? 'held' : routed.state.prover
+    this.move(routed, { ...state, prover })
   }
 
   private sourceBasisOf(
@@ -457,7 +553,7 @@ export class BoardLeadLifecycle {
     for (const row of this.rows()) {
       if (row.state.kind === 'settled_confirmed' || !confirmationSettlesLead(row.lead, c)) continue
       const { receiptId, oracle } = c
-      this.move(row, { kind: 'settled_confirmed', receiptId, oracle })
+      this.close(row, { kind: 'settled_confirmed', receiptId, oracle }, c.workerId)
       this.count('board.lead_settled_confirmed')
     }
   }
@@ -465,9 +561,30 @@ export class BoardLeadLifecycle {
   private releaseWorkerClaims(workerId: string, revision: number): void {
     for (const row of this.rows()) {
       if (row.state.kind !== 'claimed' || row.state.workerId !== workerId) continue
-      this.move(row, open(revision))
+      const { prover } = row.state
+      this.move(row, open(revision, prover === 'held' ? 'spent' : prover))
       this.count('board.lead_claim_released')
     }
+  }
+
+  /** Settle a lead; a Prover it still had queued or running is cancelled when the step ends. */
+  private close(row: BoardLeadRow, closed: ClosedLeadState, closedBy: string): void {
+    const { state: prior, lead } = row
+    this.move(row, closed)
+    if (!isLive(prior) || prior.prover === 'spent') return
+    const fact = { seq: lead.seq, closedBy, reason: leadStateLabel(closed) }
+    this.cancelled.push(
+      prior.kind === 'claimed' && prior.prover === 'held'
+        ? { ...fact, kind: 'active', workerId: prior.workerId }
+        : { ...fact, kind: 'queued' },
+    )
+  }
+
+  /** Deliver the step's cancellations; the listener may re-enter the board, whose state is already final. */
+  private notifyCancelled(): void {
+    const cancelled = this.cancelled
+    this.cancelled = []
+    for (const c of cancelled) this.proverCancelListener?.(c)
   }
 
   private move(row: BoardLeadRow, state: BoardLeadState): BoardLeadRow {
