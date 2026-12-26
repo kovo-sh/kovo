@@ -5,16 +5,11 @@
  */
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { promisify } from 'node:util'
-import {
-  markSignoffDue,
-  recordSignoffAccepted,
-  registerPendingSignoff,
-} from '../scripts/pending-signoffs.mts'
 
 const SCRIPTS = resolve(import.meta.dirname, '../scripts')
 const root = mkdtempSync(join(tmpdir(), 'fn-hunt-room-reuse-'))
@@ -70,12 +65,10 @@ function world(name: string) {
     ).stdout
   const signoffs = join(state, 'pending-signoffs.jsonl')
   const accept = (milestoneId: string, sha: string, baseSha = base) => {
-    const row = { originRoom: 'council-a', milestoneId, now: at(1) }
-    const none = { expectedBranches: [], dagRunIds: [], note: null }
-    registerPendingSignoff({ ...row, ...none, baseSha }, signoffs)
-    const scope = { kind: 'milestone', milestoneId } as const
-    markSignoffDue({ ...row, scope, landedShas: [sha], dagRunIds: [] }, signoffs)
-    recordSignoffAccepted({ ...row, sha: null }, signoffs)
+    const core = { originRoom: 'council-a', milestoneId, landedShas: [sha], baseSha, note: null }
+    const times = { registeredAt: at(1), dueAt: at(2), acceptedAt: at(2) }
+    const row = { status: 'ACCEPTED', ...core, ...times, expectedBranches: [], dagRunIds: [] }
+    appendFileSync(signoffs, `${JSON.stringify(row)}\n`)
   }
   const ledger = join(state, 'next-council-ledger.json')
   const record = (sha: string, minutes: number) =>
