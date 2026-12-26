@@ -26,7 +26,8 @@ const CLASSIFIER = 'src/server/boundary/transport/broker-denial.ts'
 const DENIED = 'BrokerDenied'
 /**
  * Modules whose exported unions are closed vocabularies: the kernel, its replay gate, the role-premise ledger, the wire
- * universe, GraphQL-over-WS, and what a persona session file or an isolated login answers.
+ * universe, GraphQL-over-WS, what proves a JSON login, the storage planes a sign-in snapshot could not read, and what
+ * a persona session file or an isolated login answers.
  */
 const CLOSED_MODULES = [
   KERNEL,
@@ -37,6 +38,8 @@ const CLOSED_MODULES = [
   'src/server/boundary/auth/isolated-mint-target.ts',
   'src/server/core/ids/exchange-universe.ts',
   'src/server/boundary/transport/ws-broker.ts',
+  'src/server/boundary/auth/persona-auth-json-bundle.ts',
+  'src/server/boundary/auth/context-storage-state.ts',
 ] as const
 
 /** A closed union: the property its arms are told apart by (`null`: a union of string literals) and every tag. */

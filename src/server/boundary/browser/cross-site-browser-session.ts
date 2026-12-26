@@ -26,7 +26,7 @@ import { parseCookieHeaderPairs } from '../transport/broker-jar.ts'
 import { principalLineage } from '../transport/broker-jar-types.ts'
 import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { Grant } from '../transport/broker.ts'
-import { attachCdpWitnessBus } from './browser-witness-cdp.ts'
+import { attachCdpWitnessBus, requiredHostCdpSession } from './browser-witness-cdp.ts'
 import { attachCrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
 import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
 import {
@@ -301,8 +301,7 @@ export async function openCrossSiteBrowserSession(
     // No persona custody compares this read's cookie values: the witness hashes them under a key nobody keeps.
     const valueKey = randomBytes(32)
     const bus = await attachCdpWitnessBus(
-      context,
-      page,
+      await requiredHostCdpSession(context, page),
       browserContextId,
       v => crossSiteCookieHmac(valueKey, v),
       [],

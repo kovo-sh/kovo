@@ -108,7 +108,7 @@ describe('a followed document redirect is brokered (real Chromium, loopback app)
       const heading = (await live.locator('h1').textContent()) ?? ''
       const witness = live.navCustody.execWitness()
       if (witness.kind !== 'armed') return assert.fail('lease must be armed')
-      const load = (await witness.seal()).documents.at(-1)
+      const load = (await witness.seal()).windows[0]?.documents.at(-1)
       const hops = load?.wire.hops.map(h => [h.url.replace(app.origin, ''), h.status]) ?? []
       return { heading, hops }
     } finally {

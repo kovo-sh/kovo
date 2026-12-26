@@ -2,11 +2,11 @@
  * Live-page C-8 execution witness (`ScopedBrowser.openLivePage`): every `user.newPage()` root page is auto-armed with
  * the SAME host-owned execution attestor an isolated `kovo.browser.visit` uses (host CDP `Runtime.addBinding` + the
  * main-world shim, installed before the first `goto`), armed with the round's latest host-minted `browserExecNonce`.
- * Every other window of the lease (a popup, a `window.open` page, `page.waitForEvent('popup')` /
- * `user.waitForEvent('page')`) is armed with the SAME attestor and nonce the moment Playwright surfaces it
- * ({@link LiveExecAttestation.armWindow}; Playwright surfaces a popup once its initial URL committed, so that first
- * document's synchronous scripts precede the binding: a recall gap, never a confirmation), and every lease hop waits
- * for pending window installs. Its script surface feeds the same taint ledger.
+ * Every other window of the lease (a popup, a `window.open` page) is armed with the SAME attestor and nonce when
+ * Chromium creates it (`popup-target-watch.ts`), and every lease hop, the popup's own first request included, waits until
+ * the browser holds that install. Each window keeps its own documents and committed URLs ({@link AttestedWindow}), so an
+ * execution in a popup is judged on the popup's document and that document's clean twin, never the opener's. Its script
+ * surface feeds the same taint ledger.
  * No script option arms it and the script surface never sees it: standard Playwright `newPage()` / `goto()` only.
  *
  * Script-surface taint: the lease records every channel through which TEST code (not the target app) could carry an
@@ -20,10 +20,7 @@
  * The witness is read through the lease's host-only `LiveNavCustody.execWitness` (never handed to a script); a page no
  * live lease backs answers {@link NO_LIVE_LEASE} (fail closed: no witness, no confirmation).
  */
-import type {
-  RuntimeBrowserAttestation,
-  RuntimeBrowserBindingAttachment,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeBrowserAttestation } from '../../core/ports/kovo-scan-runtime.ts'
 import type { PlaywrightLivePage as Page } from './launch.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
 import {
@@ -35,10 +32,60 @@ import type { BrowserInputFile } from './scoped-browser-types.ts'
 import { readBeforeAbort } from './page-read-deadline.ts'
 import {
   DocumentNavigationLog,
+  PopupDocumentPool,
   type DocumentNavigationFact,
   type RootDocumentResponse,
 } from './browser-session-hydration.ts'
-import { custodyErrorDetail } from './browser-custody-failure.ts'
+import { custodyErrorDetail, reportCustodyFailure } from './browser-custody-failure.ts'
+import { cdpObj } from './browser-witness-wire-ledger.ts'
+import { hostCdpSessionOf, type HostCdpSession } from './browser-witness-cdp.ts'
+import {
+  mainFrameCommitOf,
+  scrubCommittedUrl,
+  type CommittedDocumentUrl,
+} from './frame-committed-url-tracker.ts'
+import {
+  pageTargetIdOf,
+  watchPopupTargets,
+  type PopupAttachState,
+  type PopupTargetWatch,
+} from './popup-target-watch.ts'
+
+declare const windowIdBrand: unique symbol
+/** Chromium's id of one window of a lease (its target, and that target's main frame). */
+export type BrandedWindowId = string & { readonly [windowIdBrand]: true }
+
+/** One window of a live lease at seal time: what it loaded and what it shows. */
+export interface AttestedWindow {
+  readonly windowId: BrandedWindowId
+  readonly target: 'root' | 'popup'
+  /** Every brokered document the window loaded, in wire order (a later load never overwrites an earlier one). */
+  readonly documents: readonly DocumentNavigationFact[]
+  /** Every document URL Chromium committed in its main frame, in order (scrubbed; no same-document route). */
+  readonly committedUrls: readonly CommittedDocumentUrl[]
+  /** The window's URL at seal time (scrubbed); `null` when it was already closed. */
+  readonly finalUrl: string | null
+  /** The window's rendered markup at seal time; `null` = closed or unreadable. */
+  readonly domHtml: string | null
+}
+
+/** Where the lease's first attested execution ran. */
+export interface LiveExecution {
+  readonly window: AttestedWindow
+  readonly attestedAtMs: number
+  /** The route page script had moved the executing document to (scrubbed, diagnostic only); `null` = none. */
+  readonly clientRoute: string | null
+}
+
+/** One armed window while the lease is open. */
+interface OpenWindow {
+  readonly windowId: BrandedWindowId
+  readonly target: AttestedWindow['target']
+  readonly documents: () => readonly DocumentNavigationFact[]
+  readonly committed: CommittedDocumentUrl[]
+  /** `null` until Playwright reports the popup. */
+  page: Page | null
+}
 
 /** One script-surface channel that carried (or could rewrite requests to carry) an armed nonce into the lease. */
 export type LiveScriptTaint =
@@ -60,16 +107,12 @@ export interface LiveExecWitnessSnapshot {
   /** The armed nonce plaintext. */
   readonly nonce: string
   readonly attestation: RuntimeBrowserAttestation
-  /** Every committed root main-frame document URL of the lease, in order (scrubbed like the visit's frame URLs). */
-  readonly committedUrls: readonly string[]
-  /** The page's URL at seal time (scrubbed); `null` when the page was already closed. */
-  readonly finalUrl: string | null
+  /** Every armed window of the lease, the root page first. */
+  readonly windows: readonly AttestedWindow[]
+  /** `null`: nothing attested, or the executing window is unknown (never judged on another window's document). */
+  readonly execution: LiveExecution | null
   /** Root navigations the script drove (`goto` / `reload`). */
   readonly scriptNavigations: number
-  /** Every brokered root document of the lease, in wire order (a later load never overwrites an earlier one). */
-  readonly documents: readonly DocumentNavigationFact[]
-  /** The live page's rendered markup at seal time; `null` = the page was closed or its markup unreadable. */
-  readonly domHtml: string | null
   readonly taints: readonly LiveScriptTaint[]
 }
 
@@ -101,16 +144,13 @@ export class LiveExecAttestation {
   readonly #nonces: readonly string[]
   readonly #attestor: ShortAliasHostExecutionAttestor | null
   readonly #taints: LiveScriptTaint[] = []
-  readonly #committed: string[] = []
   #scriptNavigations = 0
-  readonly #documents: DocumentNavigationLog
+  readonly #rootDocuments: DocumentNavigationLog
+  readonly #popupDocuments: PopupDocumentPool
   #unarmed: LiveWitnessUnarmedReason | null
-  #page: Page | null = null
-  /** Every window of the lease the binding was installed on (root + popups), with its install outcome. */
-  readonly #windows = new Map<
-    Page,
-    { done: Promise<RuntimeBrowserBindingAttachment>; state: 'pending' | 'armed' | 'failed' }
-  >()
+  /** The root page, then every popup the binding was sent to, by window id. */
+  readonly #windows = new Map<string, OpenWindow>()
+  #popups: PopupTargetWatch | null = null
   #sealed: Promise<LiveExecWitnessSnapshot> | null = null
   readonly #scrub: (text: string) => string
   readonly #signal: AbortSignal
@@ -120,7 +160,7 @@ export class LiveExecAttestation {
    * `nonces` = the round's host-minted `browserExecNonce` plaintexts at open time (the latest one is armed); `scrub` =
    * the lease's egress scrub (applied to every URL the witness keeps); `signal` = the lease signal and
    * `sealDeadlineMs` = the seal's own deadline (`LIVE_PAGE_SEAL_DEADLINE_MS`), together bounding the seal's in-flight
-   * frame-ancestry drain (an unsettled callback never counts), short-alias check and markup read.
+   * frame-ancestry drain (an unsettled callback never counts) and markup reads.
    */
   constructor(deps: {
     readonly nonces: readonly string[]
@@ -131,7 +171,8 @@ export class LiveExecAttestation {
   }) {
     const { nonces, helpers } = deps
     this.#scrub = deps.scrub
-    this.#documents = new DocumentNavigationLog(deps.scrub)
+    this.#rootDocuments = new DocumentNavigationLog(deps.scrub)
+    this.#popupDocuments = new PopupDocumentPool(deps.scrub)
     this.#signal = deps.signal
     this.#sealDeadlineMs = deps.sealDeadlineMs
     this.#nonces = Object.freeze([...nonces])
@@ -148,52 +189,109 @@ export class LiveExecAttestation {
           })
   }
 
-  /** Install the host binding on the root page (before any navigation); a failed install leaves the lease unarmed. */
+  /**
+   * Install the host binding on the root page (before any navigation) and watch its context for popups; a failed install
+   * leaves the lease unarmed.
+   */
   async attach(page: Page): Promise<void> {
-    if (this.#attestor === null) return
-    this.#page = page
-    if ((await this.#install(this.#attestor, page)).kind === 'failed') {
+    const attestor = this.#attestor
+    if (attestor === null) return
+    const context = page.context()
+    try {
+      const session = await hostCdpSessionOf(context, page)
+      const receipt = await attestor.attachToPage(page)
+      if (session === null || receipt.kind === 'failed') {
+        this.#unarmed = 'binding_install_failed'
+        return
+      }
+      const root: OpenWindow = {
+        windowId: (await pageTargetIdOf(context, page)) as BrandedWindowId,
+        target: 'root',
+        documents: () => this.#rootDocuments.facts(),
+        committed: [],
+        page,
+      }
+      this.#windows.set(root.windowId, root)
+      this.#followCommits(session, root, () => undefined)
+      this.#popups = await watchPopupTargets(context, page, popup =>
+        this.#armPopup(attestor, popup),
+      )
+    } catch (err) {
+      console.warn(`C-8 live lease never armed: ${custodyErrorDetail(err)}`)
       this.#unarmed = 'binding_install_failed'
-      return
     }
-    await this.#documents.attach(page)
   }
 
   /**
-   * Arm a non-root window of the lease (popup / `window.open` page) with the same binding and nonce (once per page).
-   * A failed install leaves only that window unwitnessed: it can never attest a callback (no confirmation from it).
+   * Playwright reported a window of the lease: settles once its install did, and lets the seal read its markup. A popup
+   * whose install failed stays unwitnessed: it can never attest a callback.
    */
-  async armWindow(page: Page): Promise<void> {
-    if (this.#attestor !== null) await this.#install(this.#attestor, page)
+  async bindWindow(page: Page): Promise<void> {
+    const popup = await this.#popups?.popupOf(page).catch((err: unknown) => {
+      console.warn(`C-8 live window unreadable: ${custodyErrorDetail(err)}`)
+      return null
+    })
+    const window = popup == null ? undefined : this.#windows.get(popup.targetId)
+    if (window !== undefined) window.page = page
   }
 
-  /** Settles once every window install started so far settled: a lease hop waits on it, so no hop issued after a
-   * popup surfaced (its own navigations included) is fulfilled before the popup's binding is in place. */
-  async windowsArmed(): Promise<void> {
-    await Promise.all([...this.#windows.values()].map(w => w.done))
+  /** The browser holds the binding of every popup created so far: a lease hop waits on it before it reaches the target. */
+  async popupsInstrumented(): Promise<void> {
+    await this.#popups?.instrumented()
   }
 
-  #install(
+  /** Stop watching for popups (after the lease's context closed). */
+  async close(): Promise<void> {
+    await this.#popups?.close()
+  }
+
+  async #armPopup(
     attestor: ShortAliasHostExecutionAttestor,
-    page: Page,
-  ): Promise<RuntimeBrowserBindingAttachment> {
-    const known = this.#windows.get(page)
-    if (known !== undefined) return known.done
-    const settled = attestor.attachToPage(page).then(
-      receipt => {
-        entry.state = receipt.kind === 'attached' ? 'armed' : 'failed'
-        return receipt
+    popup: PopupAttachState,
+  ): Promise<void> {
+    if (popup.kind === 'attach_failed')
+      return console.warn(`C-8 live window never armed: ${popup.detail}`)
+    const documents: DocumentNavigationFact[] = []
+    const window: OpenWindow = {
+      ...{
+        windowId: popup.targetId as BrandedWindowId,
+        target: 'popup',
+        committed: [],
+        page: null,
       },
-      (err: unknown): RuntimeBrowserBindingAttachment => {
-        const detail = custodyErrorDetail(err)
-        console.warn(`C-8 live window binding install failed: ${detail}`)
-        entry.state = 'failed'
-        return { kind: 'failed', reason: 'install_rejected', detail }
-      },
+      documents: () => Object.freeze([...documents]),
+    }
+    this.#windows.set(window.windowId, window)
+    const commit = this.#followCommits(popup.session, window, url =>
+      documents.push(...this.#popupDocuments.claim(url)),
     )
-    const entry = { done: settled, state: 'pending' as 'pending' | 'armed' | 'failed' }
-    this.#windows.set(page, entry)
-    return entry.done
+    const [receipt, tree] = await Promise.all([
+      attestor.attachToCdp(popup.session, 'popup'),
+      popup.session.send('Page.getFrameTree').catch(reportCustodyFailure('popup_instrument')),
+    ])
+    // A `noopener` popup's renderer starts with its first document, whose commit then precedes the first event.
+    if (window.committed.length === 0) commit(cdpObj(tree).frameTree)
+    if (receipt.kind === 'failed')
+      console.warn(`C-8 live window binding install failed: ${receipt.detail}`)
+  }
+
+  /**
+   * Record every document Chromium commits in `window`; `onCommit` sees its raw URL (host-side join key). Returns the
+   * recorder itself, for a document that committed before the session heard events.
+   */
+  #followCommits(
+    session: HostCdpSession,
+    window: OpenWindow,
+    onCommit: (url: string) => void,
+  ): (committed: unknown) => void {
+    const record = (committed: unknown): void => {
+      const url = mainFrameCommitOf(committed)
+      if (url === null) return
+      onCommit(url)
+      window.committed.push(scrubCommittedUrl(url, this.#scrub))
+    }
+    session.on('Page.frameNavigated', record)
+    return record
   }
 
   /** This lease's witness (`LiveNavCustody.execWitness`); every reader shares the one memoized seal. */
@@ -249,21 +347,20 @@ export class LiveExecAttestation {
     this.#scriptNavigations += 1
   }
 
-  /** Chromium committed a new root main-frame document at `url`. */
-  noteCommitted(url: string): void {
-    this.#committed.push(this.#scrub(url))
-  }
-
   /** The WireTap brokered a root-document response (redirect hops included), before Chromium is fulfilled with it. */
   noteRootDocument(response: RootDocumentResponse): void {
-    this.#documents.noteResponse(response)
+    this.#rootDocuments.noteResponse(response)
+  }
+
+  /** The WireTap brokered a document of a popup, which claims it when it commits. */
+  notePopupDocument(response: RootDocumentResponse): void {
+    this.#popupDocuments.noteResponse(response)
   }
 
   /**
-   * Seal the lease's witness once (memoized): settle the short alias against the live page's own globals (a closed
-   * page cannot prove it unshadowed, so its alias calls fail closed), then snapshot the attestor and the markup. The
-   * lease signal or the seal deadline aborting first fails closed: unsettled callbacks never count, the alias reads
-   * `collided` and the markup `null` (a wedged page never stalls the lease teardown).
+   * Seal the lease's witness once (memoized): settle the calls still in flight, then snapshot the attestor and every
+   * window. The lease signal or the seal deadline aborting first fails closed: unsettled callbacks never count and the
+   * markup reads `null` (a wedged page never stalls the lease teardown).
    */
   async #seal(attestor: ShortAliasHostExecutionAttestor): Promise<LiveExecWitnessSnapshot> {
     const deadline = new AbortController()
@@ -279,32 +376,32 @@ export class LiveExecAttestation {
     }
   }
 
-  /** `evaluate` over every non-failed window of the lease: `true` only when every window answers `true`. */
-  #everyWindow(): Pick<Page, 'evaluate'> {
-    const windows = [...this.#windows].filter(([, w]) => w.state !== 'failed').map(([p]) => p)
-    const evaluate = async (fn: Parameters<Page['evaluate']>[0], arg?: unknown) => {
-      const answers = await Promise.all(windows.map(w => w.evaluate(fn, arg)))
-      return answers.length > 0 && answers.every(a => a === true)
-    }
-    return { evaluate: evaluate as Page['evaluate'] }
+  /** `window` as sealed. Its markup only feeds an informational fact: an unreadable one is recorded as `null`. */
+  async #sealWindow(window: OpenWindow, signal: AbortSignal): Promise<AttestedWindow> {
+    const { windowId, target, documents, committed } = window
+    const page = window.page?.isClosed() === false ? window.page : null
+    const markup = page === null ? null : await readBeforeAbort(() => page.content(), signal)
+    return Object.freeze({
+      ...{ windowId, target, documents: documents() },
+      committedUrls: Object.freeze([...committed]),
+      finalUrl: page === null ? null : this.#scrub(page.url()),
+      domHtml: markup?.kind === 'read' && !signal.aborted ? markup.value : null,
+    })
   }
 
   async #sealBefore(
     attestor: ShortAliasHostExecutionAttestor,
     signal: AbortSignal,
   ): Promise<LiveExecWitnessSnapshot> {
-    const page = this.#page
-    const open = page !== null && !page.isClosed()
-    // The alias check runs on EVERY window the binding reached: one shadowed (or closed, unreadable) window voids the
-    // lease's queued alias calls (a still-pending install counts: it cannot prove its alias intact either).
-    if (page !== null) await attestor.settleShortBinding(this.#everyWindow(), signal)
-    // Markup only feeds the informational `reflectedInMarkup` fact: an unreadable page is recorded as `null`.
-    const markup = open ? await readBeforeAbort(() => page.content(), signal) : null
+    await attestor.settleInFlight(signal)
+    const windows = await Promise.all(
+      [...this.#windows.values()].map(w => this.#sealWindow(w, signal)),
+    )
     if (signal.aborted)
       console.warn('C-8 live witness seal aborted before it settled: markup recorded as null')
-    const domHtml = markup?.kind === 'read' && !signal.aborted ? markup.value : null
-    const finalUrl = open ? this.#scrub(page.url()) : null
     const a = attestor.snapshot()
+    const [first] = attestor.frameBoundCallbacks()
+    const window = windows.find(w => w.windowId === first?.pageFrameId)
     return Object.freeze({
       nonce: a.nonce,
       attestation: Object.freeze({
@@ -327,11 +424,16 @@ export class LiveExecAttestation {
         shortAlias: a.shortAlias,
         priorNonceCalls: a.priorNonceCalls,
       }),
-      committedUrls: Object.freeze([...this.#committed]),
-      finalUrl,
+      windows: Object.freeze(windows),
+      execution:
+        first === undefined || window === undefined
+          ? null
+          : Object.freeze({
+              window,
+              attestedAtMs: first.attestedAt,
+              clientRoute: first.routeUrl === first.frameUrl ? null : this.#scrub(first.routeUrl),
+            }),
       scriptNavigations: this.#scriptNavigations,
-      documents: this.#documents.facts(),
-      domHtml,
       taints: Object.freeze([...this.#taints]),
     })
   }

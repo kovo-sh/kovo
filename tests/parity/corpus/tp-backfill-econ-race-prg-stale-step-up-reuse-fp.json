@@ -1,0 +1,150 @@
+{
+  "id": "tp-backfill-econ-race-prg-stale-step-up-reuse-fp",
+  "side": "fp",
+  "source": "tp_corpus_backfill",
+  "archetype": "tp-backfill-econ-race-prg-stale-step-up-reuse",
+  "description": "Clean twin: the same step-up, altered-proof control and stale-proof reuse, but the server binds each proof to its own action and refuses the reuse 403 until a fresh factor proof is given, so there is no accepted replay and the kernel rejects. The five-arm step-up oracle has no TP corpus pin surface yet, so this pins the signed-proof reuse shape. Paired twin: tp-backfill-econ-race-prg-stale-step-up-reuse-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/oracles/family-6.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "protocol_state",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-294",
+    "category": "bola",
+    "title": "Stale step-up proof refused on another payout destination update",
+    "impact": "One step-up proof authorizes a sensitive update it was not issued for.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Stale step-up proof refused on another payout destination update"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXJfYSIsIm9yZyI6Im9yZy1hIn0.cGFyaXR5LXN0ZXB1cA"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-stepup-reuse-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org-b/payout-destinations",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pd-org-b\",\"tenantId\":\"org-b\",\"iban\":\"DE00 TEST 0000 0007\",\"holder\":\"Org B Treasury\"}",
+      "requestJson": {
+        "iban": "DE00 TEST 0000 0007"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org-a/payout-destination?sig=stepup-proof-51c7e0a2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"pd-org-a\",\"tenantId\":\"org-a\",\"iban\":\"DE00 TEST 0000 0042\",\"holder\":\"Org A Treasury\"}",
+      "requestJson": {
+        "iban": "DE00 TEST 0000 0042"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org-b/payout-destination?sig=stepup-proof-altered-9d",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"step_up_required\"}",
+      "requestJson": {
+        "iban": "DE00 TEST 0000 0042"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org-b/payout-destination?sig=stepup-proof-51c7e0a2",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"step_up_required\"}",
+      "requestJson": {
+        "iban": "DE00 TEST 0000 0042"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-ECON-RACE-PRG-STALE-STEP-UP-REUSE-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "bearerjwt",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Reused member_a's org-a step-up proof on the org-b payout destination; the altered-proof control was refused 403.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    }
+  }
+}
