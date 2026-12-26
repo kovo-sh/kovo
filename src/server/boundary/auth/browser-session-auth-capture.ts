@@ -161,7 +161,7 @@ function buildCapturedBrowserBundle(
     ...meta.capturedAppOrigins.filter(o => o !== meta.verifyOrigin),
     meta.verifyOrigin,
   ]
-  const headersByOrigin = new Map(observedByOrigin)
+  const headersByOrigin = new Map<string, Readonly<Record<string, string>>>(observedByOrigin)
   for (const [origin, proven] of issued.headersByOrigin)
     headersByOrigin.set(origin, { ...headersByOrigin.get(origin), ...proven })
   const { observedHeaders: headers, observedHeadersByOrigin } = buildObservedHeaderMaps(

@@ -19,7 +19,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
-import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -166,7 +165,6 @@ async function pipeline(t: TestContext, headOk: boolean) {
       applyBatchResults: (claims, results, o) =>
         q.applyBatchResults(claims, results, { ...o, file }),
     },
-    poolBusy: POOL_HAS_ROOM,
     redLockPath: join(dir, 'main-red.lock'),
     recordCriticalLane: () => {},
     pollMs: 1,

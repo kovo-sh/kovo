@@ -115,11 +115,19 @@ describe('live wire OpenAPI feedback', () => {
     const del = JSON.parse(rows[0]!) as {
       method: string
       pathTemplate: string
-      guardChain: string[]
+      security: unknown
     }
     assert.deepEqual(
-      [del.method, del.pathTemplate, del.guardChain],
-      ['DELETE', '/app-context/api/v1/items/:id', ['bearer']],
+      [del.method, del.pathTemplate, del.security],
+      [
+        'DELETE',
+        '/app-context/api/v1/items/:id',
+        {
+          kind: 'required',
+          alternatives: [[{ scheme: 'bearer', scopes: [] }]],
+          allowsAnonymous: false,
+        },
+      ],
     )
     assert.equal(h.counts.get('route_ledger.served_spec_documents'), 1)
     assert.equal(h.counts.get('route_ledger.served_spec_ops'), 3)
@@ -129,6 +137,38 @@ describe('live wire OpenAPI feedback', () => {
     assert.equal(
       readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n').length,
       3,
+    )
+  })
+
+  it('publishes every multiplexed sibling once, also where the ledger keys them as one operation', () => {
+    const h = harness()
+    const post = (name: string) => ({ post: { parameters: [{ name, in: 'query' }] } })
+    const get = (name: string) => ({ get: { parameters: [{ name, in: 'query' }] } })
+    const spec = JSON.stringify({
+      openapi: '3.0.3',
+      paths: {
+        '/index.php?action=approve': post('invoiceId'),
+        '/index.php?action=export': post('format'),
+        '/reports?view=own': get('page'),
+        '/reports?view=all': get('orgId'),
+      },
+    })
+    h.fold([h.ex('/openapi.json', 200, spec)])
+    h.fold([h.ex('/openapi.json', 200, spec)])
+    assert.deepEqual(discoveredOps(h.ledger), [
+      'GET /reports',
+      'POST /index.php?action=approve',
+      'POST /index.php?action=export',
+    ])
+    const rows = readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n')
+    assert.deepEqual(
+      rows.map(line => (JSON.parse(line) as { opKey: string }).opKey),
+      [
+        'http:GET /reports?view=all',
+        'http:GET /reports?view=own',
+        'http:POST /index.php?action=approve',
+        'http:POST /index.php?action=export',
+      ],
     )
   })
 

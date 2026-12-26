@@ -1,11 +1,20 @@
 /**
  * The fork template of an attached stack's running primary (`layer: runtime`), read once from the engine's own `inspect`:
  * image, env, entrypoint / cmd, workdir, mounts, networks, cgroup limits, the container port behind the attached origin and
- * the numeric user its forks run as. A document that does not answer one of them throws.
+ * the numeric user its forks run as. A document that does not answer one of them throws; a mount of a type no fork can
+ * own a copy of is answered as `unsupported_mounts`, so no template without it ever launches.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { attachTmpfsMounts } from './lab-attach-fork-launch.ts'
-import type { AttachForkTemplate, AttachMount, PrimaryUser } from './lab-attach-fork-launch.ts'
+import type {
+  AttachForkTemplate,
+  AttachMount,
+  InspectedAttachMount,
+  PrimaryEntrypoint,
+  PrimaryUser,
+  UnsupportedAttachMount,
+} from './lab-attach-fork-launch.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
 import type { ContainerQuota, ContainerQuotas } from './lab-runner-boot.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -15,9 +24,53 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
-const asStrings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
 const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+/** `Config[key]` as a string list, empty when the engine leaves it out or null; any other shape throws. */
+function configStrings(config: Record<string, unknown>, key: 'Env' | 'Entrypoint' | 'Cmd') {
+  const value = config[key] ?? []
+  if (Array.isArray(value) && value.every((v): v is string => typeof v === 'string')) return value
+  throw new Error(`lab attach fork: Config.${key} is not a list of strings`)
+}
+
+/** Engines report a cleared entrypoint as null, `[]` or `['']`; an empty executable with arguments throws. */
+function primaryEntrypoint(config: Record<string, unknown>): PrimaryEntrypoint {
+  const [head = '', ...args] = configStrings(config, 'Entrypoint')
+  if (head !== '') return { kind: 'argv', head, args }
+  if (args.length === 0) return { kind: 'none' }
+  throw new Error('lab attach fork: Config.Entrypoint has arguments but no executable')
+}
+
+/** One `.Mounts` entry; one without a type, target, access or (volume, bind) source throws. */
+function inspectedMount(raw: unknown): InspectedAttachMount {
+  const { Type: type, Destination: target, RW, Name, Source } = asRecord(raw)
+  if (typeof type !== 'string' || type === '' || typeof target !== 'string' || target === '')
+    throw new Error('lab attach fork: a .Mounts entry has no Type / Destination')
+  if (typeof RW !== 'boolean')
+    throw new Error(`lab attach fork: the .Mounts entry at ${target} has no RW`)
+  const readOnly = !RW
+  const source = (value: unknown): string => {
+    if (typeof value === 'string' && value !== '') return value
+    throw new Error(`lab attach fork: the ${type} mount at ${target} names no source`)
+  }
+  switch (type) {
+    case 'volume':
+      return { kind: 'volume', name: source(Name), target, readOnly }
+    case 'bind':
+      return { kind: 'bind', source: source(Source), target, readOnly }
+    case 'tmpfs':
+      return { kind: 'tmpfs', target, readOnly }
+    default:
+      return { kind: 'unsupported', type, target, readOnly }
+  }
+}
+
+/** The document's `.Mounts`, each entry decoded (none when null or absent); any other shape throws. */
+function inspectedMounts(value: unknown): InspectedAttachMount[] {
+  const mounts = value ?? []
+  if (!Array.isArray(mounts)) throw new Error('lab attach fork: .Mounts is not an array')
+  return (mounts as unknown[]).map(inspectedMount)
+}
 
 /** A numeric `uid:gid` string, or null (names, a bare uid, or anything else). */
 function numericUidGid(value: string): { uid: number; gid: number } | null {
@@ -66,13 +119,22 @@ function run(exec: DbPlantExecutor, argv: string[], signal: AbortSignal): Promis
   return exec.run(argv, signal)
 }
 
+/** The primary's template, or its mounts no fork can own a copy of (a standing fact: its fork is refused). */
+export type AttachForkTemplateRead =
+  | { readonly kind: 'template'; readonly template: AttachForkTemplate }
+  | {
+      readonly kind: 'unsupported_mounts'
+      readonly primaryContainer: AttachForkTemplate['primaryContainer']
+      readonly mounts: readonly [UnsupportedAttachMount, ...UnsupportedAttachMount[]]
+    }
+
 /** Container `id`'s template, the one publishing `origin`'s port (an engine fault rejects). */
 export async function readAttachForkTemplate(
   exec: DbPlantExecutor,
   id: string,
   origin: string,
   signal: AbortSignal,
-): Promise<AttachForkTemplate> {
+): Promise<AttachForkTemplateRead> {
   const raw = await run(
     exec,
     ['inspect', '--type', 'container', '--format', '{{json .}}', id],
@@ -87,31 +149,42 @@ export async function readAttachForkTemplate(
       `lab attach fork: ${id} publishes no tcp container port behind every address of host port ${attachOriginPort(origin)}`,
     )
   const envEntries = new Map<string, string>()
-  for (const entry of asStrings(config.Env)) {
+  for (const entry of configStrings(config, 'Env')) {
     const eq = entry.indexOf('=')
     if (eq > 0) envEntries.set(entry.slice(0, eq), entry.slice(eq + 1))
   }
   const env = Object.fromEntries(envEntries)
   const mounts: AttachMount[] = []
-  for (const m of Array.isArray(doc.Mounts) ? doc.Mounts : []) {
-    const mount = asRecord(m)
-    const target = asString(mount.Destination)
-    const readOnly = mount.RW === false
-    if (mount.Type === 'volume')
-      mounts.push({ kind: 'volume', name: asString(mount.Name), target, readOnly })
-    else if (mount.Type === 'bind')
-      mounts.push({ kind: 'bind', source: asString(mount.Source), target, readOnly })
-  }
-  const host = asRecord(doc.HostConfig)
-  const tmpfs = attachTmpfsMounts(doc.Mounts, host.Tmpfs)
+  const unsupported: UnsupportedAttachMount[] = []
+  const inspected = inspectedMounts(doc.Mounts)
+  for (const m of inspected)
+    switch (m.kind) {
+      case 'volume':
+      case 'bind':
+        mounts.push(m)
+        break
+      case 'tmpfs':
+        break // the fork's own fresh one, below
+      case 'unsupported':
+        unsupported.push(m)
+        break
+      default:
+        return assertNever(m)
+    }
   const fullId = asString(doc.Id)
   const name = asString(doc.Name)
-  return {
+  const primaryContainer = { name: name.startsWith('/') ? name.slice(1) : name, id: fullId }
+  const [head, ...rest] = unsupported
+  if (head !== undefined)
+    return { kind: 'unsupported_mounts', primaryContainer, mounts: [head, ...rest] }
+  const host = asRecord(doc.HostConfig)
+  const tmpfs = attachTmpfsMounts(inspected, host.Tmpfs)
+  const template: AttachForkTemplate = {
     image: asString(doc.Image),
-    primaryContainer: { name: name.startsWith('/') ? name.slice(1) : name, id: fullId },
+    primaryContainer,
     env,
-    entrypoint: asStrings(config.Entrypoint),
-    cmd: asStrings(config.Cmd),
+    entrypoint: primaryEntrypoint(config),
+    cmd: configStrings(config, 'Cmd'),
     workdir: asString(config.WorkingDir),
     user: await primaryUser(exec, fullId, asString(config.User), signal),
     quotas: primaryQuotas(host),
@@ -121,6 +194,7 @@ export async function readAttachForkTemplate(
     internalPort: publication.containerPort,
     originBase: forkOriginBase(origin),
   }
+  return { kind: 'template', template }
 }
 
 async function primaryUser(

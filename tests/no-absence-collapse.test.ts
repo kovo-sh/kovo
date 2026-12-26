@@ -25,6 +25,7 @@ const RULE_OF_FILE: readonly (readonly [prefix: string, rule: string])[] = [
   ['decode-', 'decode-error-as-wire-failure'],
   ['arity-', 'arity-one-to-null'],
   ['stamp-', 'host-order-stamp-dropped'],
+  ['evidence-pins', 'shape-mismatch-to-empty'],
 ]
 
 for (const [rel, text] of Object.entries(invariant.fixtures.violating))

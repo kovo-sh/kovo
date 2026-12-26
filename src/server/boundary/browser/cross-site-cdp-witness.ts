@@ -7,7 +7,7 @@
  *   cookie NAMES Chromium attached or blocked; values never leave the ledger unhashed).
  * - Two-stage OOPIF hit-test: `DOM.getNodeForLocation` on the page must land on the iframe element owning a witnessed
  *   OOPIF (`controlComputed`), and the same viewport point translated into that iframe's content box must land on an
- *   element of the cross-site document (`iframeComputed`); the hit control's effective rendered opacity is read through
+ *   element of the cross-site document (`iframeComputed`), each point read in its own frame's scrolled document; the hit control's effective rendered opacity is read through
  *   CDP `DOM` + `CSS.getComputedStyleForNode` (never page JS).
  * - Trusted framed click: `dispatchClick` sends `Input.dispatchMouseEvent` from the host (span `done` stamped right
  *   before `mouseReleased` leaves), and an isolated-world capture `click` listener reports the activation the receiving
@@ -27,7 +27,7 @@ import {
   type CdpWitnessSession,
   type CdpWitnessTarget,
 } from './browser-witness-wire-ledger.ts'
-import type { CdpWitnessBus } from './browser-witness-cdp.ts'
+import type { CdpWitnessBus, CdpWitnessConsumer } from './browser-witness-cdp.ts'
 import { WitnessRetention } from './witness-retention.ts'
 import type { HostExecutionAttestor } from './scoped-browser-types.ts'
 
@@ -123,6 +123,26 @@ export type CrossSiteWitnessExecution =
   | { readonly kind: 'armed'; readonly attestor: HostExecutionAttestor }
   | { readonly kind: 'unarmed' }
 
+declare const pointSpace: unique symbol
+/** CSS px from a frame's visible top-left corner: what a click is dispatched at and a box model is measured in. */
+export type ViewportPoint = Readonly<{ x: number; y: number }> & {
+  readonly [pointSpace]: 'viewport'
+}
+/** CSS px from a frame's document origin, scrolled-off part included: what `DOM.getNodeForLocation` takes. */
+type DocumentPoint = Readonly<{ x: number; y: number }> & { readonly [pointSpace]: 'document' }
+
+/** The whole-pixel viewport point Chromium's input events carry. */
+export const viewportPoint = (x: number, y: number): ViewportPoint =>
+  ({ x: Math.round(x), y: Math.round(y) }) as ViewportPoint
+
+/** `point` in the document of `send`'s frame, by the scroll offset Chromium itself reports for that frame. */
+async function documentPointOf(send: CdpSend, point: ViewportPoint): Promise<DocumentPoint> {
+  const { pageX, pageY } = obj((await send('Page.getLayoutMetrics')).cssLayoutViewport)
+  const [left, top] = [num(pageX), num(pageY)]
+  if (left === null || top === null) throw new Error('cross_site_layout_viewport_unreadable')
+  return { x: Math.round(point.x + left), y: Math.round(point.y + top) } as DocumentPoint
+}
+
 export type CrossSiteHitTest =
   | {
       readonly kind: 'hit'
@@ -158,7 +178,7 @@ export interface CrossSiteDispatchedClick {
   readonly hitTest: CrossSiteHitTest
   readonly dispatchedClicksInContext: number
   /** The rounded viewport point (CSS px) the host dispatched the click at. */
-  readonly point: { readonly x: number; readonly y: number }
+  readonly point: ViewportPoint
   /** Top-level embedder document URL at dispatch (`Page.getFrameTree`; `null`: unreadable). */
   readonly embedderUrl: string | null
   /** Host clock: `sent` before `mouseMoved`, `done` right before `mouseReleased` leaves the host. */
@@ -183,12 +203,9 @@ export interface CrossSiteCdpWitness {
   /** Records past the retention ceiling (counted, never kept). */
   omitted(): number
   /** Two-stage hit-test of the viewport point through the iframe owning a witnessed OOPIF. */
-  hitTest(point: { readonly x: number; readonly y: number }): Promise<CrossSiteHitTest>
+  hitTest(point: ViewportPoint): Promise<CrossSiteHitTest>
   /** Host-dispatched single left click at the viewport `point` (`Input.dispatchMouseEvent`), hit-tested first. */
-  dispatchClick(point: {
-    readonly x: number
-    readonly y: number
-  }): Promise<CrossSiteDispatchedClick>
+  dispatchClick(point: ViewportPoint): Promise<CrossSiteDispatchedClick>
   /** Every host-dispatched click of this context, in dispatch order. */
   dispatchedClicks(): readonly CrossSiteDispatchedClick[]
   /** `Page.javascriptDialogOpening` events witnessed on the page or any OOPIF. */
@@ -314,6 +331,19 @@ export async function attachCrossSiteCdpWitness(
   bus: CdpWitnessBus,
   execution: CrossSiteWitnessExecution,
 ): Promise<CrossSiteCdpWitness> {
+  const frames = crossSiteFrameWitness(execution)
+  await bus.join(frames.consumer)
+  return frames.over(bus)
+}
+
+/**
+ * A frame witness before its page's bus exists: a popup's bus opens with `consumer` as one of its first readers, so a
+ * message or click of the popup's very first document is witnessed; `over` is the witness read through that bus.
+ */
+export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
+  readonly consumer: CdpWitnessConsumer
+  readonly over: (bus: CdpWitnessBus) => CrossSiteCdpWitness
+} {
   const oopifs: CdpOopifTarget[] = []
   const messages: CrossSitePostMessage[] = []
   const isolatedClicks: ObservedIsolatedClick[] = []
@@ -336,7 +366,8 @@ export async function attachCrossSiteCdpWitness(
     else omitted += 1
   }
   /** One witnessed CDP event from the page or an OOPIF. */
-  const onEvent = ({ target, key: session }: CdpWitnessSession, method: string, params: Json) => {
+  const onEvent = (source: CdpWitnessSession, method: string, params: Json) => {
+    const { target, key: session } = source
     if (method === 'Runtime.bindingCalled' && params.name === POST_MESSAGE_BINDING) {
       const key = cdpIdKey(session, num(params.executionContextId))
       const frameId = key === null ? undefined : contextFrames.get(key)
@@ -375,24 +406,26 @@ export async function attachCrossSiteCdpWitness(
       if (id !== null) frameGone(id)
     } else if (method === 'Page.frameNavigated' && target === 'page' && !survivalSealed) {
       const frame = obj(params.frame)
-      if (frame.parentId === undefined && str(frame.id) === bus.page.frameId)
+      if (frame.parentId === undefined && str(frame.id) === source.frameId)
         embedderTopLevelNavs += 1
     }
   }
 
   const installListeners = async (send: CdpSend): Promise<void> => {
-    // `Runtime.bindingCalled` is delivered only to a session with the Runtime domain enabled.
-    await send('Runtime.enable')
-    await send('Runtime.addBinding', {
-      name: POST_MESSAGE_BINDING,
-      executionContextName: WITNESS_WORLD,
-    })
-    await send('Runtime.addBinding', { name: CLICK_BINDING, executionContextName: WITNESS_WORLD })
-    await send('Page.addScriptToEvaluateOnNewDocument', {
-      source: WITNESS_LISTENER_SCRIPT,
-      worldName: WITNESS_WORLD,
-      runImmediately: true,
-    })
+    // `Runtime.bindingCalled` is delivered only to a session with the Runtime domain enabled. Sent in one flight: a
+    // popup does not wait for the host.
+    const bind = (name: string) =>
+      send('Runtime.addBinding', { name, executionContextName: WITNESS_WORLD })
+    await Promise.all([
+      send('Runtime.enable'),
+      bind(POST_MESSAGE_BINDING),
+      bind(CLICK_BINDING),
+      send('Page.addScriptToEvaluateOnNewDocument', {
+        source: WITNESS_LISTENER_SCRIPT,
+        worldName: WITNESS_WORLD,
+        runImmediately: true,
+      }),
+    ])
   }
 
   /** The armed attestor over one OOPIF session. */
@@ -423,160 +456,172 @@ export async function attachCrossSiteCdpWitness(
       reportOopifFailure(targetId)(err)
     }
   }
-  await bus.join({
+  const consumer: CdpWitnessConsumer = {
     instrument: session =>
       session.target === 'page' ? installListeners(session.send) : instrumentOopif(session),
     onEvent,
     onDetached: session => {
       if (session.frameId !== null) frameGone(session.frameId)
     },
-  })
-  const rootSend = bus.page.send
-
-  const nodeAt = async (send: CdpSend, x: number, y: number): Promise<Json> => {
-    await send('DOM.getDocument', { depth: 0 })
-    const at = await send('DOM.getNodeForLocation', {
-      x: Math.round(x),
-      y: Math.round(y),
-      includeUserAgentShadowDOM: false,
-      ignorePointerEventsNone: false,
-    })
-    const backendNodeId = num(at.backendNodeId)
-    return backendNodeId === null
-      ? {}
-      : { ...obj((await send('DOM.describeNode', { backendNodeId })).node), backendNodeId }
   }
+  const over = (bus: CdpWitnessBus): CrossSiteCdpWitness => {
+    const rootSend = bus.page.send
 
-  const hitTest = async (point: { x: number; y: number }): Promise<CrossSiteHitTest> => {
-    const owner = await nodeAt(rootSend, point.x, point.y)
-    const ownerId = num(owner.backendNodeId)
-    const frameId = str(owner.frameId)
-    const child = frameId === null ? undefined : bus.children().find(c => c.frameId === frameId)
-    if (owner.nodeName !== 'IFRAME' || frameId === null || ownerId === null || child === undefined)
+    const nodeAt = async (send: CdpSend, point: DocumentPoint): Promise<Json> => {
+      await send('DOM.getDocument', { depth: 0 })
+      const at = await send('DOM.getNodeForLocation', {
+        x: point.x,
+        y: point.y,
+        includeUserAgentShadowDOM: false,
+        ignorePointerEventsNone: false,
+      })
+      const backendNodeId = num(at.backendNodeId)
+      return backendNodeId === null
+        ? {}
+        : { ...obj((await send('DOM.describeNode', { backendNodeId })).node), backendNodeId }
+    }
+
+    const hitTest = async (point: ViewportPoint): Promise<CrossSiteHitTest> => {
+      const owner = await nodeAt(rootSend, await documentPointOf(rootSend, point))
+      const ownerId = num(owner.backendNodeId)
+      const frameId = str(owner.frameId)
+      const child = frameId === null ? undefined : bus.children().find(c => c.frameId === frameId)
+      if (
+        owner.nodeName !== 'IFRAME' ||
+        frameId === null ||
+        ownerId === null ||
+        child === undefined
+      )
+        return {
+          kind: 'miss',
+          stage: 'control',
+          detail: `control_hit_${String(owner.nodeName ?? 'nothing').toLowerCase()}`,
+        }
+      const box = obj((await rootSend('DOM.getBoxModel', { backendNodeId: ownerId })).model)
+      const [left = 0, top = 0] = list(box.content).map(v => num(v) ?? 0)
+      // A box model is measured in the viewport, so the difference is a point of the iframe's own viewport.
+      const framed = viewportPoint(point.x - left, point.y - top)
+      const inner = await nodeAt(child.send, await documentPointOf(child.send, framed))
+      const nodeName = str(inner.nodeName)
+      const innerId = num(inner.backendNodeId)
+      if (nodeName === null || innerId === null || nodeName === 'HTML' || nodeName === '#document')
+        return { kind: 'miss', stage: 'iframe', detail: 'iframe_hit_document_root' }
+      const attrs = list(inner.attributes).map(a => String(a))
+      const idAt = attrs.findIndex((a, i) => i % 2 === 0 && a === 'id')
       return {
-        kind: 'miss',
-        stage: 'control',
-        detail: `control_hit_${String(owner.nodeName ?? 'nothing').toLowerCase()}`,
+        kind: 'hit',
+        controlComputed: { nodeName: 'IFRAME', frameId },
+        iframeComputed: { nodeName, elementId: idAt >= 0 ? (attrs[idAt + 1] ?? null) : null },
+        top: { hitNodeId: ownerId, iframeOwnerNodeId: ownerId, contentFrameId: frameId },
+        child: { frameId, hitNodeId: innerId, controlNodeId: innerId },
+        controlOpacity: await effectiveControlOpacity(child.send, innerId),
       }
-    const box = obj((await rootSend('DOM.getBoxModel', { backendNodeId: ownerId })).model)
-    const [left = 0, top = 0] = list(box.content).map(v => num(v) ?? 0)
-    const inner = await nodeAt(child.send, point.x - left, point.y - top)
-    const nodeName = str(inner.nodeName)
-    const innerId = num(inner.backendNodeId)
-    if (nodeName === null || innerId === null || nodeName === 'HTML' || nodeName === '#document')
-      return { kind: 'miss', stage: 'iframe', detail: 'iframe_hit_document_root' }
-    const attrs = list(inner.attributes).map(a => String(a))
-    const idAt = attrs.findIndex((a, i) => i % 2 === 0 && a === 'id')
+    }
+
+    const activationAfter = (frameId: string, afterMs: number): CrossSiteClickAction | null => {
+      const seen = isolatedClicks.find(c => c.frameId === frameId && c.receivedAt > afterMs)
+      if (seen === undefined) return null
+      return {
+        sealed: true,
+        hasUserGesture: seen.isTrusted && seen.userActivation,
+        frameId,
+        hostSpan: { sent: seen.receivedAt, done: seen.receivedAt },
+      }
+    }
+
+    const dispatchClick = async (point: ViewportPoint) => {
+      const hit = await hitTest(point)
+      const childFrameId = hit.kind === 'hit' ? hit.top.contentFrameId : null
+      const preClickAttachedFrameId =
+        childFrameId !== null && attachedFrames.has(childFrameId) ? childFrameId : null
+      const embedderNavigationsAtClick = embedderTopLevelNavs
+      const at = { x: point.x, y: point.y }
+      const embedderUrl = str(obj(obj((await rootSend('Page.getFrameTree')).frameTree).frame).url)
+      const sent = hostNow()
+      await rootSend('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at })
+      const press = { ...at, button: 'left', clickCount: 1 }
+      await rootSend('Input.dispatchMouseEvent', { type: 'mousePressed', ...press })
+      // Stamped before `mouseReleased` leaves the host: any activation it causes is received strictly after `done`.
+      const done = hostNow()
+      await rootSend('Input.dispatchMouseEvent', { type: 'mouseReleased', ...press })
+      const record: CrossSiteDispatchedClick = {
+        hitTest: hit,
+        dispatchedClicksInContext: dispatched.length + 1,
+        point,
+        embedderUrl,
+        hostSpan: { sent, done },
+        preClickAttachedFrameId,
+        embedderNavigationsAtClick,
+        clickAction: () => (childFrameId === null ? null : activationAfter(childFrameId, done)),
+      }
+      dispatched.push(record)
+      return record
+    }
+
+    /** The latest witness-world context id of `child`'s frame (`null`: none reported yet). */
+    const witnessContextOf = (child: CdpWitnessSession): number | null => {
+      let latest: number | null = null
+      for (const [key, frameId] of contextFrames) {
+        const prefix = `${child.key}:`
+        if (frameId === child.frameId && key.startsWith(prefix))
+          latest = Number(key.slice(prefix.length))
+      }
+      return latest
+    }
+
+    const drain = async (signal: AbortSignal): Promise<void> => {
+      const aborted = new Promise<void>(r =>
+        signal.addEventListener('abort', () => r(), { once: true }),
+      )
+      await bus.attachesSettled(signal)
+      // One task turn in each OOPIF's witness world (page scripts cannot stall it). A rejection means the context is
+      // already gone: the frame navigated, so its request already entered CDP; either outcome completes the flush.
+      const flushes = bus.children().map(child => {
+        const contextId = witnessContextOf(child)
+        if (contextId === null) return Promise.resolve()
+        const expression = 'new Promise(r => setTimeout(r, 0))'
+        return child
+          .send('Runtime.evaluate', { expression, contextId, awaitPromise: true })
+          .then(flushEnded, flushEnded)
+      })
+      await Promise.race([Promise.all(flushes), aborted])
+      await bus.drain(signal, () => true)
+    }
+
     return {
-      kind: 'hit',
-      controlComputed: { nodeName: 'IFRAME', frameId },
-      iframeComputed: { nodeName, elementId: idAt >= 0 ? (attrs[idAt + 1] ?? null) : null },
-      top: { hitNodeId: ownerId, iframeOwnerNodeId: ownerId, contentFrameId: frameId },
-      child: { frameId, hitNodeId: innerId, controlNodeId: innerId },
-      controlOpacity: await effectiveControlOpacity(child.send, innerId),
+      requests: () =>
+        bus.hops().map(({ requestId, target, exchange: ex, blockedCookies }) => ({
+          requestId,
+          target,
+          url: ex.url === '' ? null : ex.url,
+          method: ex.method === '' ? null : ex.method,
+          attachedCookieNames:
+            ex.attachedCookies.kind === 'lossless'
+              ? ex.attachedCookies.cookies.map(c => c.name)
+              : [],
+          blockedCookies,
+          extraInfoSeen: ex.attachedCookies.kind === 'lossless',
+          responseStatus: ex.status === 0 ? null : ex.status,
+        })),
+      oopifTargets: () => [...oopifs],
+      postMessages: () => [...messages],
+      omitted: () => omitted + bus.omitted(),
+      hitTest,
+      dispatchClick,
+      dispatchedClicks: () => [...dispatched],
+      dialogEventsCount: () => dialogEvents,
+      frameSurvival: (childFrameId, click) => ({
+        preClickAttachedFrameId: click.preClickAttachedFrameId,
+        postClickAttachedFrameId: attachedFrames.has(childFrameId) ? childFrameId : null,
+        embedderTopLevelNavigations: embedderTopLevelNavs - click.embedderNavigationsAtClick,
+      }),
+      drain,
+      sealSurvival: () => {
+        survivalSealed = true
+      },
     }
   }
-
-  const activationAfter = (frameId: string, afterMs: number): CrossSiteClickAction | null => {
-    const seen = isolatedClicks.find(c => c.frameId === frameId && c.receivedAt > afterMs)
-    if (seen === undefined) return null
-    return {
-      sealed: true,
-      hasUserGesture: seen.isTrusted && seen.userActivation,
-      frameId,
-      hostSpan: { sent: seen.receivedAt, done: seen.receivedAt },
-    }
-  }
-
-  const dispatchClick = async (point: { readonly x: number; readonly y: number }) => {
-    const hit = await hitTest(point)
-    const childFrameId = hit.kind === 'hit' ? hit.top.contentFrameId : null
-    const preClickAttachedFrameId =
-      childFrameId !== null && attachedFrames.has(childFrameId) ? childFrameId : null
-    const embedderNavigationsAtClick = embedderTopLevelNavs
-    const at = { x: Math.round(point.x), y: Math.round(point.y) }
-    const embedderUrl = str(obj(obj((await rootSend('Page.getFrameTree')).frameTree).frame).url)
-    const sent = hostNow()
-    await rootSend('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at })
-    const press = { ...at, button: 'left', clickCount: 1 }
-    await rootSend('Input.dispatchMouseEvent', { type: 'mousePressed', ...press })
-    // Stamped before `mouseReleased` leaves the host: any activation it causes is received strictly after `done`.
-    const done = hostNow()
-    await rootSend('Input.dispatchMouseEvent', { type: 'mouseReleased', ...press })
-    const record: CrossSiteDispatchedClick = {
-      hitTest: hit,
-      dispatchedClicksInContext: dispatched.length + 1,
-      point: at,
-      embedderUrl,
-      hostSpan: { sent, done },
-      preClickAttachedFrameId,
-      embedderNavigationsAtClick,
-      clickAction: () => (childFrameId === null ? null : activationAfter(childFrameId, done)),
-    }
-    dispatched.push(record)
-    return record
-  }
-
-  /** The latest witness-world context id of `child`'s frame (`null`: none reported yet). */
-  const witnessContextOf = (child: CdpWitnessSession): number | null => {
-    let latest: number | null = null
-    for (const [key, frameId] of contextFrames) {
-      const prefix = `${child.key}:`
-      if (frameId === child.frameId && key.startsWith(prefix))
-        latest = Number(key.slice(prefix.length))
-    }
-    return latest
-  }
-
-  const drain = async (signal: AbortSignal): Promise<void> => {
-    const aborted = new Promise<void>(r =>
-      signal.addEventListener('abort', () => r(), { once: true }),
-    )
-    await bus.attachesSettled(signal)
-    // One task turn in each OOPIF's witness world (page scripts cannot stall it). A rejection means the context is
-    // already gone: the frame navigated, so its request already entered CDP; either outcome completes the flush.
-    const flushes = bus.children().map(child => {
-      const contextId = witnessContextOf(child)
-      if (contextId === null) return Promise.resolve()
-      const expression = 'new Promise(r => setTimeout(r, 0))'
-      return child
-        .send('Runtime.evaluate', { expression, contextId, awaitPromise: true })
-        .then(flushEnded, flushEnded)
-    })
-    await Promise.race([Promise.all(flushes), aborted])
-    await bus.drain(signal, () => true)
-  }
-
-  return {
-    requests: () =>
-      bus.hops().map(({ requestId, target, exchange: ex, blockedCookies }) => ({
-        requestId,
-        target,
-        url: ex.url === '' ? null : ex.url,
-        method: ex.method === '' ? null : ex.method,
-        attachedCookieNames:
-          ex.attachedCookies.kind === 'lossless' ? ex.attachedCookies.cookies.map(c => c.name) : [],
-        blockedCookies,
-        extraInfoSeen: ex.attachedCookies.kind === 'lossless',
-        responseStatus: ex.status === 0 ? null : ex.status,
-      })),
-    oopifTargets: () => [...oopifs],
-    postMessages: () => [...messages],
-    omitted: () => omitted + bus.omitted(),
-    hitTest,
-    dispatchClick,
-    dispatchedClicks: () => [...dispatched],
-    dialogEventsCount: () => dialogEvents,
-    frameSurvival: (childFrameId, click) => ({
-      preClickAttachedFrameId: click.preClickAttachedFrameId,
-      postClickAttachedFrameId: attachedFrames.has(childFrameId) ? childFrameId : null,
-      embedderTopLevelNavigations: embedderTopLevelNavs - click.embedderNavigationsAtClick,
-    }),
-    drain,
-    sealSurvival: () => {
-      survivalSealed = true
-    },
-  }
+  return { consumer, over }
 }
 
 /** A witness-world flush completed, or its context was destroyed by a navigation (both end the task turn). */

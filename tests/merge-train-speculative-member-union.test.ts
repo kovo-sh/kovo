@@ -24,7 +24,6 @@ import {
   type MemberSelection,
   type SelectMember,
 } from '../scripts/lib/merge-train-speculative-member-union.mts'
-import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -123,7 +122,6 @@ async function runPipeline(t: TestContext, select: SelectMember) {
         stale: [],
       }),
     },
-    poolBusy: POOL_HAS_ROOM,
     redLockPath: join(stateDir, 'main-red.lock'),
     recordCriticalLane: () => {},
     pollMs: 1,

@@ -654,7 +654,7 @@ export function dequeueReadyBatch({
         attempts: (e.attempts || 0) + 1,
       })
       delete e.claimStop // a fresh claim: an earlier claimant's stop record is settled
-      if (joins.length) e.joinedBatch = joins[0].claimedAt
+      if (joins.length) e.joinedBatch = joins[0].joinedBatch ?? joins[0].claimedAt
       else delete e.joinedBatch
     }
     if (ready.length && claimant === process.pid) {

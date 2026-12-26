@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { z } from 'zod'
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { canonicalizeLeadOperationKey } from '../../core/url/lead-operation-key.ts'
@@ -72,10 +73,26 @@ export interface VerificationLeadListOptions {
   readonly disposition?: VerificationLeadDisposition
 }
 
-/** What `reconcileRunLeads` left: the reviewable admitted rows, and how many stale open rows it deleted. */
+/** A stored lead whose JSON column did not hold its declared shape; the write replaced it with the admitted facts. */
+export interface MalformedLeadColumn {
+  readonly leadId: string
+  readonly column: LeadJsonColumn
+}
+
+/**
+ * What `reconcileRunLeads` left: the reviewable admitted rows, how many stale open rows it deleted, and the admitted
+ * rows it found corrupt and rewrote.
+ */
 export interface ReconciledRunLeads {
   readonly leads: readonly StoredVerificationLead[]
   readonly retracted: number
+  readonly malformedExisting: readonly MalformedLeadColumn[]
+}
+
+interface WrittenLead {
+  readonly lead: StoredVerificationLead
+  /** The corrupt prior row this write replaced (`null`: none, or it was readable). */
+  readonly replacedMalformed: MalformedLeadColumn | null
 }
 
 /** Lead identity (the `verification_leads_identity` unique index). */
@@ -119,25 +136,54 @@ function assertDisposition(value: string, leadId: string): VerificationLeadDispo
   )
 }
 
-const parseJson = <T>(text: string, column: string, id: string): T => {
+type LeadJsonColumn = 'exchange_ids_json' | 'evidence_json'
+
+/** A stored lead row read against its declared JSON shapes: the lead, or the column that does not hold one. */
+type LeadRowDecode =
+  | { readonly kind: 'decoded'; readonly lead: StoredVerificationLead }
+  | { readonly kind: 'malformed'; readonly leadId: string; readonly column: LeadJsonColumn }
+
+const exchangeIdsShape = z.array(z.string())
+const evidenceShape = z.record(z.string(), z.unknown())
+
+/** The parsed text, or `undefined` (no JSON text parses to it, so every shape above rejects it). */
+function jsonOf(text: string): unknown {
   try {
-    return JSON.parse(text) as T
-  } catch (error) {
-    throw new InvariantError(
-      'invariant.verification_lead_json',
-      `verification_leads.${column} of lead ${id} is not valid JSON: ${(error as Error).message}`,
-    )
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+function decodeRow(row: LeadRow): LeadRowDecode {
+  const { exchangeIdsJson, evidenceJson, ...rest } = row
+  const malformed = (column: LeadJsonColumn): LeadRowDecode => ({
+    kind: 'malformed',
+    leadId: row.id,
+    column,
+  })
+  const exchangeIds = exchangeIdsShape.safeParse(jsonOf(exchangeIdsJson))
+  if (!exchangeIds.success) return malformed('exchange_ids_json')
+  const evidence = evidenceShape.safeParse(jsonOf(evidenceJson))
+  if (!evidence.success) return malformed('evidence_json')
+  return {
+    kind: 'decoded',
+    lead: {
+      ...rest,
+      exchangeIds: exchangeIds.data,
+      evidence: evidence.data,
+      operatorDisposition: assertDisposition(row.operatorDisposition, row.id),
+    },
   }
 }
 
 function fromRow(row: LeadRow): StoredVerificationLead {
-  const { exchangeIdsJson, evidenceJson, ...rest } = row
-  return {
-    ...rest,
-    exchangeIds: parseJson<string[]>(exchangeIdsJson, 'exchange_ids_json', row.id),
-    evidence: parseJson<Record<string, unknown>>(evidenceJson, 'evidence_json', row.id),
-    operatorDisposition: assertDisposition(row.operatorDisposition, row.id),
-  }
+  const read = decodeRow(row)
+  if (read.kind === 'decoded') return read.lead
+  throw new InvariantError(
+    'invariant.verification_lead_json',
+    `verification_leads.${read.column} of lead ${read.leadId} is not valid JSON of its declared shape.`,
+  )
 }
 
 function assertLeadIdentity(identity: VerificationLeadIdentity): void {
@@ -183,14 +229,15 @@ export class VerificationLeadsRepository {
    */
   upsertVerificationLead(input: VerificationLeadInput): StoredVerificationLead {
     assertLeadIdentity(input)
-    return this.source.transaction(() => this.writeLead(input), { behavior: 'immediate' })
+    return this.source.transaction(() => this.writeLead(input).lead, { behavior: 'immediate' })
   }
 
   /**
    * Make the run's stored leads exactly what this close admitted, in one transaction: write every admitted lead and
    * delete each open, unsuperseded row it no longer admits (newer wire evidence refuted it). Operator triage and
    * finding supersession are never erased. `leads` are the reviewable admitted rows, in admission order: a dismissed or
-   * superseded one is left out, and a `reverify_requested` one keeps its id and disposition.
+   * superseded one is left out, and a `reverify_requested` one keeps its id and disposition. A stale row is deleted
+   * without being decoded, so its corruption never rolls back the healthy leads.
    */
   reconcileRunLeads(runId: string, admitted: readonly VerificationLeadInput[]): ReconciledRunLeads {
     for (const input of admitted) {
@@ -203,24 +250,35 @@ export class VerificationLeadsRepository {
     }
     return this.source.transaction(
       () => {
-        const rows = admitted.map(input => this.writeLead(input))
-        const kept = new Set(rows.map(r => r.id))
-        const stale = this.listVerificationLeadsForRun(runId, { disposition: 'open' }).filter(
-          l => !kept.has(l.id),
-        )
-        for (const { id } of stale)
-          this.db.delete(verificationLeads).where(eq(verificationLeads.id, id)).run()
-        const leads = rows.filter(
-          l => l.operatorDisposition !== 'dismissed' && l.supersededByFindingId === null,
-        )
-        return { leads, retracted: stale.length }
+        const written = admitted.map(input => this.writeLead(input))
+        const kept = new Set(written.map(w => w.lead.id))
+        const t = verificationLeads
+        const stale = this.db
+          .select({ id: t.id })
+          .from(t)
+          .where(
+            and(
+              eq(t.runId, runId),
+              isNull(t.supersededByFindingId),
+              eq(t.operatorDisposition, 'open'),
+            ),
+          )
+          .all()
+          .filter(l => !kept.has(l.id))
+        for (const { id } of stale) this.db.delete(t).where(eq(t.id, id)).run()
+        const leads = written
+          .map(w => w.lead)
+          .filter(l => l.operatorDisposition !== 'dismissed' && l.supersededByFindingId === null)
+        const malformedExisting = written.flatMap(w => w.replacedMalformed ?? [])
+        return { leads, retracted: stale.length, malformedExisting }
       },
       { behavior: 'immediate' },
     )
   }
 
-  private writeLead(input: VerificationLeadInput): StoredVerificationLead {
+  private writeLead(input: VerificationLeadInput): WrittenLead {
     const now = Date.now()
+    let replacedMalformed: MalformedLeadColumn | null = null
     const existing = this.byIdentity(input)
     const facts = {
       method: input.method.toUpperCase(),
@@ -254,8 +312,12 @@ export class VerificationLeadsRepository {
       const changed = (Object.keys(facts) as (keyof typeof facts)[]).some(
         key => existing[key] !== facts[key],
       )
-      if (!changed) return fromRow(existing)
-      const attempts = carriesNewAttempt(fromRow(existing), input) ? 1 : 0
+      if (!changed) return { lead: fromRow(existing), replacedMalformed }
+      const prior = decodeRow(existing)
+      if (prior.kind === 'malformed')
+        replacedMalformed = { leadId: prior.leadId, column: prior.column }
+      // An unreadable row cannot show what it already held, so its repair never counts as a new attempt.
+      const attempts = prior.kind === 'decoded' && carriesNewAttempt(prior.lead, input) ? 1 : 0
       this.db
         .update(verificationLeads)
         .set({
@@ -266,7 +328,7 @@ export class VerificationLeadsRepository {
         .where(eq(verificationLeads.id, existing.id))
         .run()
     }
-    return fromRow(this.byIdentity(input)!)
+    return { lead: fromRow(this.byIdentity(input)!), replacedMalformed }
   }
 
   /** Leads of one run, oldest first; superseded leads only when `includeSuperseded`. */

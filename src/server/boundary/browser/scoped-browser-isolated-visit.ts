@@ -4,7 +4,6 @@
  * facade-owned pinned helpers (destructive-payload screen, secret collection, C-8 attestation) and the
  * loopback-proxy factory reach this module through {@link IsolatedBrowserHost}.
  */
-import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   bindRecordedExchangeId,
   bindRootDocumentPage,
@@ -12,7 +11,7 @@ import {
   scopedContextOptions,
   seededContextOptions,
 } from './browser-session-hydration.ts'
-import { createHash, randomInt } from 'node:crypto'
+import { randomInt } from 'node:crypto'
 import { BrokerDenied } from '../transport/broker.ts'
 import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
@@ -23,6 +22,7 @@ import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact } from '../../redact.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { NamedSecret } from '../../redact.ts'
+import type { RuntimeBrowserBindingAttachment } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   attachHydrationCspProbe,
   awaitHydrationQuiesceAndCsp,
@@ -31,7 +31,7 @@ import {
 import { HOP_LEASE_ONLY, installWireTap, isXhrRecord } from './wire-tap.ts'
 import { deniesOrigin } from './wire-tap-nav-ledger.ts'
 import { pageResponseOf } from './wire-tap-page-response.ts'
-import type { WireTapContext, WireTapRoute } from './wire-tap.ts'
+import type { WireTapContext } from './wire-tap.ts'
 import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
@@ -44,21 +44,23 @@ import {
 import { browserWsPrincipalOf, BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
 import { WsConnectPermits } from './ws-connect-permits.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
-import { RunScopedGrantCache } from './browser-run-scoped-grant-cache.ts'
+import {
+  behindSubresourceGate,
+  gatedSiteOf,
+  PassiveSubresourceGate,
+  type SubresourceGatePolicy,
+  type SubresourcePinStore,
+} from './passive-subresource-gate.ts'
+import { watchPopupTargets, type PopupTargetWatch } from './popup-target-watch.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
 import { attachPassiveDialogObserver, DIALOG_NONCE_SEEN_EVENT } from './scoped-browser-attestor.ts'
 import type { DialogNonceSeen } from './scoped-browser-attestor.ts'
 import {
   forkConfinedGrant,
-  isUnscopedSubresourceOrigin,
   PassiveSubresourceLedger,
-  passiveSubresourceAssetScope,
-  passiveSubresourceGrant,
   validateSafeSelector,
-  verifySubresourceIntegrity,
   wireTapDeps,
 } from './scoped-browser-request-policy.ts'
-import type { PassiveSubresourceReference } from './scoped-browser-request-policy.ts'
 import { runInteractiveActions } from './scoped-browser-interactive.ts'
 import { routeEveryHop } from './wire-tap-native-hops.ts'
 import { assembleProbeVisitResult, captureProbeSnapshot } from './scoped-browser-probe-snapshot.ts'
@@ -84,7 +86,6 @@ import type {
   PlaywrightPage,
   ScopedBrowserOptions,
 } from './scoped-browser-types.ts'
-import { reportCustodyFailure } from './browser-custody-failure.ts'
 
 /**
  * Short-binding alphabet: head `[a-z$]` (never `_`, so legacy `_x` / UMD underscore globals are out of range), tail
@@ -125,17 +126,15 @@ export interface VisitLoopbackProxyParams {
   wsPermits: WsConnectPermits
 }
 
-/** {@link HostExecutionAttestor} plus the collision-checked short alias binding. */
+/** {@link HostExecutionAttestor} plus the short alias binding. */
 export interface ShortAliasHostExecutionAttestor extends HostExecutionAttestor {
   /** The registered short alias, `null` when the attestor was created without one. */
   readonly shortBindingName: string | null
   /**
-   * Run the collision check on the navigated page and settle queued alias callbacks (idempotent after the first read).
-   * Must run after navigation settles and before `HostExecutionAttestor.snapshot`; unsettled callbacks never count.
-   * The outcome (status + voided nonce-matching calls) is recorded ONLY in `snapshot().shortAlias`.
-   * `signal` is the visit deadline: the in-flight origin-read drain stops when it aborts (unsettled calls never count).
+   * Wait until every call that arrived is judged (its frame read), before `HostExecutionAttestor.snapshot`. `signal` is
+   * the visit deadline: a call still unsettled when it aborts never counts.
    */
-  settleShortBinding(page: Pick<PlaywrightPage, 'evaluate'>, signal: AbortSignal): Promise<void>
+  settleInFlight(signal: AbortSignal): Promise<void>
 }
 
 /** Helpers that stay physically in the `scoped-browser.ts` facade (path-pinned) and are handed to the sub-modules. */
@@ -235,175 +234,6 @@ export function captureConsoleMessages(
   })
 }
 
-/** Read-through pin of one document-referenced subresource: the first fetched 2xx bytes every later visit sees. */
-interface PinnedSubresource {
-  readonly status: number
-  readonly headers: Record<string, string> | undefined
-  readonly contentType: string | undefined
-  readonly bytes: Buffer
-  readonly sha256: string
-}
-
-// kovo-cap: physical:BROWSER_PASSIVE_SUBRESOURCE_PINS — per-grant pinned subresource entries / total body bytes.
-const PASSIVE_SUBRESOURCE_PIN_ENTRIES = 512
-// kovo-cap: physical:BROWSER_PASSIVE_SUBRESOURCE_PINS
-const PASSIVE_SUBRESOURCE_PIN_BYTES = 33_554_432
-
-interface SubresourcePins {
-  readonly entries: Map<string, PinnedSubresource>
-  bytes: number
-}
-
-/**
- * Host read-through pin cache keyed by the visit grant (one bound grant spans a round's probe AND control visits) and
- * the exact subresource URL: both arms execute byte-identical (SHA-256 pinned) third-party code, and a re-visit never
- * re-fetches it (offline / no-egress benches stay deterministic). One store per `ScopedBrowser`, evicted per run by
- * `ScopedBrowser.releaseRun`.
- */
-export type SubresourcePinStore = RunScopedGrantCache<SubresourcePins>
-
-export function createSubresourcePinStore(): SubresourcePinStore {
-  return new RunScopedGrantCache<SubresourcePins>(() => ({ entries: new Map(), bytes: 0 }))
-}
-
-type WireTapHandler = (route: WireTapRoute) => Promise<void> | void
-
-/**
- * Document-referenced passive subresource gate wrapped around the ONE WireTap route handler. On an attestation-armed
- * visit it owns only origins nothing else in the visit's scope admits ({@link isUnscopedSubresourceOrigin}); there it
- * admits exactly the credential-free `GET` of a `<script src>` / stylesheet `<link href>` URL an in-scope document of
- * this visit referenced, loaded as that resource type, through the WireTap/broker as passive asset hydration (no
- * persona, session jar, cookie / `Authorization` / `x-*` header). The first 2xx bytes are SRI-checked (an `integrity`
- * mismatch or unparseable value refuses fail-closed) and SHA-256 pinned; later visits are served the pinned bytes.
- * Everything else on an owned origin (unreferenced URL, non-GET, XHR / fetch, other resource types) is refused.
- */
-class PassiveSubresourceGate {
-  /** Asset origin of the admitted hop whose WireTap site is resolving right now (set only synchronously around it). */
-  admittedOrigin: string | null = null
-
-  readonly ledger: PassiveSubresourceLedger
-  private readonly owns: (origin: string) => boolean
-  private readonly pins: SubresourcePins
-  private readonly refuse: (origin: string) => void
-
-  constructor(
-    ledger: PassiveSubresourceLedger,
-    owns: (origin: string) => boolean,
-    pins: SubresourcePins,
-    refuse: (origin: string) => void,
-  ) {
-    this.ledger = ledger
-    this.owns = owns
-    this.pins = pins
-    this.refuse = refuse
-  }
-
-  /** The WireTap's context: every handler it registers runs behind this gate. */
-  wrap(context: PlaywrightContext): WireTapContext {
-    // Playwright contexts carry `clearCookies` (jar-deleted cookie mirror) beyond the narrow `PlaywrightContext` type.
-    const { addCookies, clearCookies } = context as PlaywrightContext &
-      Pick<WireTapContext, 'clearCookies'>
-    return {
-      route: (url, handler) => routeEveryHop(context, url, route => this.intercept(route, handler)),
-      ...(addCookies ? { addCookies: addCookies.bind(context) } : {}),
-      ...(clearCookies ? { clearCookies: clearCookies.bind(context) } : {}),
-    }
-  }
-
-  private async deny(route: WireTapRoute, origin: string): Promise<void> {
-    this.refuse(origin)
-    await route.abort('blockedbyclient').catch(reportCustodyFailure('route_abort'))
-  }
-
-  private async intercept(route: WireTapRoute, next: WireTapHandler): Promise<void> {
-    const request = route.request()
-    const raw = request.url()
-    const url = URL.canParse(raw) ? new URL(raw) : null
-    if (
-      url === null ||
-      (url.protocol !== 'http:' && url.protocol !== 'https:') ||
-      !this.owns(url.origin)
-    ) {
-      return next(route)
-    }
-    const ref = this.ledger.referenceFor(url)
-    if (
-      ref === undefined ||
-      request.method().toUpperCase() !== 'GET' ||
-      request.resourceType() !== ref.kind
-    ) {
-      return this.deny(route, url.origin)
-    }
-    const pinned = this.pins.entries.get(ref.href)
-    if (pinned !== undefined) return this.serve(route, ref, url.origin, pinned)
-    // The WireTap resolves its site synchronously inside `next`: only this hop sees the widened passive asset grant.
-    this.admittedOrigin = url.origin
-    let handled: Promise<void> | void
-    try {
-      handled = next(this.pinning(route, ref, url.origin))
-    } finally {
-      this.admittedOrigin = null
-    }
-    await handled
-  }
-
-  private async serve(
-    route: WireTapRoute,
-    ref: PassiveSubresourceReference,
-    origin: string,
-    pin: PinnedSubresource,
-  ): Promise<void> {
-    const integrity = verifySubresourceIntegrity(ref.integrity, pin.bytes)
-    if (integrity === 'mismatch' || integrity === 'unparseable') return this.deny(route, origin)
-    this.ledger.recordPinned(ref.href, pin.sha256)
-    await route
-      .fulfill({
-        status: pin.status,
-        ...(pin.headers ? { headers: pin.headers } : {}),
-        ...(pin.contentType ? { contentType: pin.contentType } : {}),
-        body: pin.bytes,
-      })
-      .catch(reportCustodyFailure('route_fulfill'))
-  }
-
-  /** The brokered response pins (SRI-checked) before Chromium sees it; a concurrent earlier pin wins. */
-  private pinning(
-    route: WireTapRoute,
-    ref: PassiveSubresourceReference,
-    origin: string,
-  ): WireTapRoute {
-    return {
-      request: () => route.request(),
-      abort: code => route.abort(code),
-      fulfill: async response => {
-        const status = response.status ?? 200
-        if (status < 200 || status >= 300) return route.fulfill(response)
-        const body = response.body ?? ''
-        const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8')
-        const existing = this.pins.entries.get(ref.href)
-        if (existing !== undefined) return this.serve(route, ref, origin, existing)
-        const full =
-          this.pins.entries.size >= PASSIVE_SUBRESOURCE_PIN_ENTRIES ||
-          this.pins.bytes + bytes.length > PASSIVE_SUBRESOURCE_PIN_BYTES
-        // A subresource the host can no longer pin would differ between arms: refused fail-closed, never unpinned.
-        if (full) return this.deny(route, origin)
-        const pin: PinnedSubresource = {
-          status,
-          headers: response.headers,
-          contentType: response.contentType,
-          bytes,
-          sha256: createHash('sha256').update(bytes).digest('hex'),
-        }
-        const integrity = verifySubresourceIntegrity(ref.integrity, bytes)
-        if (integrity === 'mismatch' || integrity === 'unparseable') return this.deny(route, origin)
-        this.pins.entries.set(ref.href, pin)
-        this.pins.bytes += bytes.length
-        return this.serve(route, ref, origin, pin)
-      },
-    }
-  }
-}
-
 /** Validate a one-shot visit before any browser context opens; returns the normalized target. */
 function validateIsolatedVisit(host: IsolatedBrowserHost, req: BrowserVisitRequest, grant: Grant) {
   const { hasDestructiveInput } = host.helpers
@@ -425,6 +255,11 @@ function validateIsolatedVisit(host: IsolatedBrowserHost, req: BrowserVisitReque
     ? validateSameSiteFetch(req.sameSiteFetch, grant, hasDestructiveInput)
     : null
   return { tier, initialOrigin, targetUrl, actions, validatedFetch }
+}
+
+/** A popup whose binding install was rejected attests nothing: reported, never silent. */
+function warnUnarmedPopup(receipt: RuntimeBrowserBindingAttachment): void {
+  if (receipt.kind === 'failed') console.warn(`C-8 popup never armed: ${receipt.detail}`)
 }
 
 /** The closed visit outcome of `facts`: the visit's hydration quiescence kind is its outcome `kind`. */
@@ -513,22 +348,24 @@ export async function runIsolatedVisit(
     subresources.recordDenied(origin)
   }
   const subresources = new PassiveSubresourceLedger()
-  // Only an attestation-armed (C-8) visit admits document-referenced third-party code; unarmed visits keep every
-  // unscoped origin refused by the WireTap exactly as before.
-  const attested = req.attestationNonce !== undefined
-  const gate = new PassiveSubresourceGate(
-    subresources,
-    whenCanonicalOrigin(
-      origin =>
-        attested &&
-        isUnscopedSubresourceOrigin(origin, grant, host.assetScopeFor(req), allowLocalLab),
-    ),
-    host.subresourcePins.valueFor(grant, req.runId),
-    origin => {
-      grant.audit('denied', origin)
-      onDenied(origin)
-    },
-  )
+  // Only an attestation-armed (C-8) visit runs the page's third-party code; an unarmed one keeps every unscoped origin
+  // refused by the WireTap.
+  const armed = req.attestationNonce !== undefined
+  const subresourceGate: SubresourceGatePolicy = armed
+    ? {
+        kind: 'document_referenced',
+        gate: new PassiveSubresourceGate({
+          ...{ grant, allowLocalLab, ledger: subresources },
+          assetScope: () => host.assetScopeFor(req),
+          pins: host.subresourcePins.valueFor(grant, req.runId),
+          refuse: url => {
+            const { origin } = new URL(url)
+            grant.audit('denied', origin)
+            onDenied(origin)
+          },
+        }),
+      }
+    : { kind: 'strict_scope_only', reason: 'unarmed_visit' }
   const attestor = host.helpers.createHostExecutionAttestor({
     nonce: req.attestationNonce,
     expectedOrigin: initialOrigin,
@@ -539,10 +376,12 @@ export async function runIsolatedVisit(
   let ownedProxy: EgressLoopbackProxy | null = null
   let ownedContext: PlaywrightContext | null = null
   let ownedPage: PlaywrightPage | null = null
+  let popups: PopupTargetWatch | null = null
   let teardown: Promise<void> | null = null
   const forceClose = (): Promise<void> =>
     (teardown ??= (async () => {
       const [openPage, openContext, openProxy] = [ownedPage, ownedContext, ownedProxy]
+      await popups?.close()
       if (openPage) await disposeBounded('isolated visit page', () => openPage.close())
       if (openContext) await disposeBounded('isolated visit context', () => openContext.close())
       if (openProxy) await disposeBounded('isolated visit loopback proxy', () => openProxy.close())
@@ -606,33 +445,42 @@ export async function runIsolatedVisit(
 
     // 100% network interception: every document, script, stylesheet, iframe, XHR, fetch, image, and redirect
     // is routed strictly through RequestBroker or aborted with blockedbyclient. Zero direct network egress!
-    // A gate-admitted document-referenced subresource hop (`gate.admittedOrigin`) resolves a passive asset site: the
-    // origin joins the asset scope for this hop only, and no session label / CSRF binding (so no jar) rides it.
-    const tapContext = gate.wrap(context)
+    // A gate-admitted subresource hop resolves a passive asset site (`gatedSiteOf`).
+    // Playwright contexts carry `clearCookies` (jar-deleted cookie mirror) beyond the narrow `PlaywrightContext` type.
+    const { addCookies, clearCookies } = context as PlaywrightContext &
+      Pick<WireTapContext, 'clearCookies'>
+    const tapContext: WireTapContext = {
+      route: (url, handler) =>
+        routeEveryHop(context, url, behindSubresourceGate(subresourceGate, handler)),
+      ...(addCookies ? { addCookies: addCookies.bind(context) } : {}),
+      ...(clearCookies ? { clearCookies: clearCookies.bind(context) } : {}),
+    }
+    const admitHop = req.quiesceOf ?? HOP_LEASE_ONLY
     bindLabVendorSession(tapContext, labVendor.session)
     await installWireTap(tapContext, wireTapDeps, () => {
-      const assetOrigin = gate.admittedOrigin
-      const assetScope = host.assetScopeFor(req)
-      return {
+      return gatedSiteOf(subresourceGate, {
         broker: host.broker,
-        grant: assetOrigin === null ? grant : passiveSubresourceGrant(grant, assetOrigin),
+        grant,
         tier,
         allowLocalLab,
-        assetScope:
-          assetOrigin === null ? assetScope : passiveSubresourceAssetScope(assetScope, assetOrigin),
+        assetScope: host.assetScopeFor(req),
         pageOrigin: initialOrigin,
         persona: req.persona,
         validatedFetch,
         brokerScope: {
-          session: assetOrigin === null ? req.session : undefined,
+          session: req.session,
           sessionGroupRole: req.sessionGroupRole,
-          csrfBind: assetOrigin === null ? req.csrfBind : undefined,
+          csrfBind: req.csrfBind,
           runId: req.runId,
           assignmentId: req.assignmentId,
           traceId: req.traceId,
           forkDial,
         },
-        quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY,
+        // A popup's first request reaches the target only once the popup carries the visit's binding.
+        quiesceOf: async origin => {
+          await popups?.instrumented()
+          return await admitHop(origin)
+        },
         requestGuard: req.requestGuard,
         secrets,
         timeoutMs: Math.max(2_000, timeoutMs - (Date.now() - started)),
@@ -676,7 +524,7 @@ export async function runIsolatedVisit(
             for (const notify of xhrWaiters) notify(rec)
           }
         },
-      }
+      })
     })
 
     const page = await acquireUnderSignal(deadline, {
@@ -695,10 +543,17 @@ export async function runIsolatedVisit(
       req.attestationNonce ?? null,
     )
     // C-8: Register host-minted isolated callback binding on the page before navigation.
-    const armed = await attestor.attachToPage(page)
+    const receipt = await attestor.attachToPage(page)
     // The receipt also rides `snapshot().binding`: a settlement never reads this visit's silence as a clean observation.
-    if (armed.kind === 'failed' && req.attestationNonce !== undefined)
-      console.warn(`C-8 armed visit runs without its host binding (${armed.reason})`)
+    if (receipt.kind === 'failed' && armed)
+      console.warn(`C-8 armed visit runs without its host binding (${receipt.reason})`)
+    // A clean twin's silence covers the windows its page opens, not the page alone.
+    if (receipt.kind === 'attached' && armed)
+      popups = await watchPopupTargets(context, page, popup =>
+        popup.kind === 'attached_at_creation'
+          ? attestor.attachToCdp(popup.session, 'popup').then(warnUnarmedPopup)
+          : Promise.resolve(console.warn(`C-8 popup never armed: ${popup.detail}`)),
+      )
     // Passive diagnostic only: a nonce-bearing dialog is logged, never attested; no script listener, so host-dismissed.
     attachPassiveDialogObserver(page, {
       nonces: [attestor.nonce],
@@ -736,9 +591,7 @@ export async function runIsolatedVisit(
       dwellMs: req.waitAfterLoadMs ?? 0,
     })
     deadline.throwIfAborted()
-    // C-8 alias: settled against the navigated page's own globals; a shadowed alias never attests and its outcome
-    // rides `snapshot().shortAlias` to the visit result.
-    await attestor.settleShortBinding(page, deadline)
+    await attestor.settleInFlight(deadline)
 
     const canaryToken = req.canaryToken ?? null
     const snapshot = await captureProbeSnapshot(page, {

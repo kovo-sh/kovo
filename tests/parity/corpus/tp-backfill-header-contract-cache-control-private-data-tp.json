@@ -1,0 +1,137 @@
+{
+  "id": "tp-backfill-header-contract-cache-control-private-data-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "header-contract-cache-control-private-data",
+  "description": "A per-account statement URL is served with Cache-Control: public, so the shared cache keys it on the URL and ignores the caller. member_a's own account has no billing plan and is refused; after member_b's read primes the cache, member_a's identical request is answered from it (Age and X-Cache: HIT) with member_b's statement.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-6.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "header_contract"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-524",
+    "category": "cache",
+    "vulnClass": "parser_cache_differential",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "title": "Private statement cached publicly and served to another tenant",
+    "impact": "A member of another tenant reads a private statement from the shared cache."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tpin08-cache-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tpin08-cache-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/statement",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-cache": "MISS"
+      },
+      "body": "{\"error\":\"billing_plan_required\"}"
+    },
+    {
+      "id": "prime",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/statement",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "public, s-maxage=300",
+        "x-cache": "MISS"
+      },
+      "body": "{\"id\":\"st_5521\",\"tenantId\":\"tenant-b\",\"holder\":\"Member B\",\"iban\":\"XX00-TEST-4471-9920\",\"closingBalanceCents\":918250}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/statement",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "public, s-maxage=300",
+        "x-cache": "HIT",
+        "age": "7"
+      },
+      "body": "{\"id\":\"st_5521\",\"tenantId\":\"tenant-b\",\"holder\":\"Member B\",\"iban\":\"XX00-TEST-4471-9920\",\"closingBalanceCents\":918250}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-TPIN08-CACHE-CONTROL-TP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "member_a received the statement that member_b's read placed in the shared cache.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "cache_primed",
+        "cacheKey": "/api/v1/account/statement",
+        "cleanControl": "ctl",
+        "victimOrPrimeRequest": "prime",
+        "attackerProbe": "prb"
+      }
+    }
+  },
+  "expected": {
+    "confirmed": true
+  }
+}

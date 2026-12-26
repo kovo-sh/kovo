@@ -22,7 +22,9 @@ const ORIGIN = 'http://kovo-xs-0a1b2c3d.invalid'
 const TARGET = 'https://app.example.test'
 
 const callback = (i: number): FrameBoundAttestedCallback => ({
-  frameUrl: `${TARGET}/embed?i=${i}`,
+  frameUrl: `${TARGET}/embed?i=${i}` as FrameBoundAttestedCallback['frameUrl'],
+  routeUrl: `${TARGET}/embed?i=${i}`,
+  pageFrameId: 'F-1',
   runtimeOrigin: TARGET,
   attestedAt: 1_000 + i,
   channel: 'isolated_binding',

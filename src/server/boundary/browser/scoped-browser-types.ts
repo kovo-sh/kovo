@@ -14,6 +14,7 @@ import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { HostCdpSession } from './browser-witness-cdp.ts'
+import type { CommittedDocumentUrl } from './frame-committed-url-tracker.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
 import type { BrowserQuiesceOf, WireTapCapturedFrame, WireTapJsChunk } from './wire-tap.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
@@ -272,7 +273,7 @@ export interface BrowserExecutionAttestation {
    * absent only on a snapshot re-derived from recorded custody (which keeps no per-callback tuples).
    */
   callbacks?: BrowserAttestedCallback[]
-  /** The C-8 short alias outcome; a `collided` alias voids even nonce-matching alias calls (`voidedCalls`). */
+  /** Whether the C-8 short alias was installed beside the long binding. */
   shortAlias: RuntimeBrowserShortAlias
   /** Settled-nonce ledger tally of calls presenting a prior armed nonce of the run (C94 M1). */
   priorNonceCalls: RuntimeBrowserPriorNonceCalls
@@ -281,12 +282,9 @@ export interface BrowserExecutionAttestation {
 /** Binding a verified C-8 callback came through (the kernel's `browser_exec` witness channel). */
 export type BrowserBindingChannel = RuntimeBrowserBindingChannel
 
-/** C-8 short-alias collision-check state (see {@link RuntimeBrowserShortAlias}). */
-export type ShortBindingStatus = RuntimeBrowserShortAlias['status']
-
 /** One verified C-8 binding callback: the invoking frame's URL and the origin its script actually executed in. */
 export interface BrowserAttestedCallback {
-  /** URL of the frame the call's `executionContextId` was bound to at callback time (host frame tree, by frameId). */
+  /** URL the calling frame's document was committed at (the frame the call's `executionContextId` was bound to). */
   frameUrl: string
   /**
    * The invoking frame's Chromium security origin read host-side by frameId (opaque / sandboxed never verifies);
@@ -299,8 +297,13 @@ export interface BrowserAttestedCallback {
 
 /** A live attestor's verified callback with its host CDP frame binding (never re-derived from recorded custody). */
 export interface FrameBoundAttestedCallback extends BrowserAttestedCallback {
+  readonly frameUrl: CommittedDocumentUrl
+  /** The frame's URL when its ancestry was read: a client-side route when page script moved it (diagnostic only). */
+  readonly routeUrl: string
   /** Chromium frame id the call's `executionContextId` was bound to (the host CDP session's own frame tree). */
   readonly frameId: string
+  /** Main frame of the target that frame lives in: Chromium's id of the window (or OOPIF) itself. */
+  readonly pageFrameId: string
   /** Which host CDP session carried the call: the visit's page, a popup it opened, or an out-of-process iframe. */
   readonly target: BrowserAttestTarget
 }

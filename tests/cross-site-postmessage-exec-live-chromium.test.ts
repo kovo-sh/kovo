@@ -158,14 +158,13 @@ const POPUP_SCRIPT =
 `
 
 /**
- * Open host gap (not an FP: the round fails closed): `context.on('page')` attaches a popup's wire recorder and CDP
- * witness asynchronously, after Chromium already sent the popup's first document request, so the popup's `/widget`
- * load is never sealed (`browser_exec_probe_load_unsealed`) and a message posted on the widget's load-time `ready`
- * handshake lands before the witness listens (`browser_exec_message_unwitnessed`). The fix pauses a popup at creation
- * until it is recorded and armed (`src/server/boundary/browser/cross-site-origin-server.ts`).
+ * Open host gap (not an FP: the round fails closed). A popup is attached when Chromium creates it, but nothing holds it:
+ * Playwright resumes it in the tick it learns of it, and one client's resume ends every client's wait. A popup opened
+ * while its opener still loads often sends its document request before the host's `Network.enable` arrives, so that load
+ * is never sealed (`browser_exec_message_ledger_lossy`). Mode 2 intercepts no request, so it cannot hold that one either.
  */
-const POPUP_ARMING_RACE =
-  'popup recorder / witness attach after the popup document request (cross-site-origin-server.ts attachPage)'
+const POPUP_REQUEST_RACE =
+  'a Mode 2 popup can send its document request before the host observes it'
 
 /** M2: the cross-site page frames a widget that ignores it, and invokes the execution attestor itself. */
 const SELF_CALL_SCRIPT =
@@ -222,7 +221,7 @@ describe('browser_exec Mode-2 postMessage delivery over CDP custody (real Chromi
 
   test(
     'TP: a popup widget rendering any-origin message data executes the opener payload',
-    { todo: POPUP_ARMING_RACE },
+    { todo: POPUP_REQUEST_RACE },
     async t => {
       if (chromiumGap) return t.skip(chromiumGap)
       const { result, text } = await run('any_origin_html', POPUP_SCRIPT)
@@ -230,6 +229,17 @@ describe('browser_exec Mode-2 postMessage delivery over CDP custody (real Chromi
       assert.match(text, /cross_origin_message/)
     },
   )
+
+  test('clean twin: a popup widget that ignores foreign messages never confirms', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const silent = POPUP_SCRIPT.replace(
+      "await popup.locator('#out img').waitFor({ state: 'attached' })",
+      '',
+    )
+    assert.notEqual(silent, POPUP_SCRIPT)
+    const { result, text } = await run('same_origin_only', silent)
+    assert.equal(result.confirmed, false, text)
+  })
 
   test('clean twin: the same-origin-only widget never executes, so nothing confirms', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
