@@ -112,8 +112,7 @@ describe('projector builders refuse an over-filled role slot', () => {
       assert.notEqual(single.reasonCode, 'ambiguous_role_slot', JSON.stringify(single))
     })
 
-  const signedUrl = (tags: readonly string[]) =>
-    settle('signed_url_upload_policy', undefined, tags)
+  const signedUrl = (tags: readonly string[]) => settle('signed_url_upload_policy', undefined, tags)
   it('signed_url_upload_policy: a second mint probe is ambiguous; one is not', async () => {
     const out = await signedUrl(['probe', 'probe'])
     assert.equal(out.reasonCode, 'ambiguous_role_slot', JSON.stringify(out))

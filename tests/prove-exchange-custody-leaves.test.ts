@@ -95,7 +95,12 @@ describe('canary mint custody', () => {
   test('a prg_witness surfaces as a second owner seed and is never the bound owner canary', () => {
     const witness: ProveCanaryMint = { handle: 'h-w', kind: 'prg_witness', plaintext: 'kovo_tc_w' }
     const mints = [witness, seed()]
-    const send = { ...OWNER_SEND, exchangeId: 'x2', seq: 2, settled: { kind: 'http', status: 302 } } as const
+    const send = {
+      ...OWNER_SEND,
+      exchangeId: 'x2',
+      seq: 2,
+      settled: { kind: 'http', status: 302 },
+    } as const
     attributeCanaryMints(mints, ['h-seed'], OWNER_SEND)
     attributeCanaryMints(mints, ['h-w'], send)
     assert.deepEqual(

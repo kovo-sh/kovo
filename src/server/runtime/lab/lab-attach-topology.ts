@@ -50,12 +50,7 @@ function endpointsOf({ networks }: RunningContainer): readonly unknown[] | null 
     const aliases = readEngineList(Aliases, 'Aliases')
     const dnsNames = readEngineList(DNSNames, 'DNSNames')
     if (aliases.kind === 'malformed' || dnsNames.kind === 'malformed') return null
-    endpoints.push([
-      name,
-      NetworkID ?? null,
-      [...aliases.items].sort(),
-      [...dnsNames.items].sort(),
-    ])
+    endpoints.push([name, NetworkID ?? null, [...aliases.items].sort(), [...dnsNames.items].sort()])
   }
   return endpoints
 }
