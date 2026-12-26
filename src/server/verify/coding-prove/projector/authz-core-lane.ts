@@ -4,6 +4,7 @@
  *  - the core confirms: that witnessed verdict settles the round;
  *  - the effect is real but the wire proves no policy: the rejection says so (`effect_policy_open`), and names what is
  *    missing. It is never a confirmation; the round's lead stays open for the Tier 2 review;
+ *  - the round is unjudged (a read that may disprove its claim got no answer): no core reads it, and it stays unjudged;
  *  - the core refuses, or the round is no claim of it: the round keeps its own result verbatim.
  */
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
@@ -18,6 +19,7 @@ import { evidenceFactLog } from '../prove-host-ports.ts'
 import { proberIdentityAttestationOf } from '../prove-prior-run-custody.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
 import { machineCode } from '../prove-terminal-evidence.ts'
+import { isUnjudged } from '../unjudged-reason.ts'
 import { sealAttestedRound, type AttestedRound, type AuthzCoreBuild } from './attested-round.ts'
 import { buildAuthzEffectInput, openReasonOf } from './authz-effect-input.ts'
 import { buildWireRbacInput } from './wire-rbac-input.ts'
@@ -73,7 +75,8 @@ export function settleOnAuthzCore(
   family: AuthzCoreFamily,
   standing: RoundExecutionResult,
 ): RoundExecutionResult {
-  if (standing.confirmed || standing.peerRetarget !== undefined) return standing
+  if (standing.confirmed || isUnjudged(standing) || standing.peerRetarget !== undefined)
+    return standing
   const round = sealAttestedRound(core, state)
   if (round === null) return standing
   const count = (name: string): void => core.onCounter?.(`coding_prove.authz.${family}.${name}`)
