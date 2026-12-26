@@ -15,6 +15,7 @@ import type {
   TenancyCanaryInput,
   TenancyCanaryVerdict,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
+import { stampHostOrderBySeq } from './helpers/tenancy-exchange-map.ts'
 
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -74,11 +75,49 @@ const seed = (extra: object = {}): TenancyCanaryInput => {
   }
 }
 type Mutate = ReturnType<typeof softReplyBeside>
-const judge = (mutate: Mutate, extra: object = {}): TenancyCanaryVerdict => {
+const ABSENT = ['item_q7', 'item_z4'] as const
+/** `input` with the host's two absent-item controls of its soft reply: each absent item gets `reply` with its own id. */
+const withAbsentControls = (input: TenancyCanaryInput, reply: object): TenancyCanaryInput => {
+  const controls = ABSENT.map((id, i) => ({
+    ...exchange(
+      `abs${i}`,
+      2000 + i,
+      null,
+      200,
+      JSON.parse(JSON.stringify(reply).replaceAll('item_a1', id)),
+    ),
+    path: `/api/items/${id}`,
+  }))
+  const cite = (x: TenancyCanaryExchange): TenancyCanaryExchange =>
+    x.exchangeId === 'be_soft'
+      ? {
+          ...x,
+          absentAnonControls: {
+            targetId: 'item_a1',
+            control1ExchangeId: 'abs0',
+            absentId1: ABSENT[0],
+            control2ExchangeId: 'abs1',
+            absentId2: ABSENT[1],
+          },
+        }
+      : x
+  return stampHostOrderBySeq({
+    ...input,
+    anonExchanges: (input.anonExchanges ?? []).map(cite),
+    transcript: [...(input.transcript ?? []).map(cite), ...controls],
+  })
+}
+/** `absentReply`: what an item that does not exist gets (by default a bare refusal, showing no record). */
+const judge = (
+  mutate: Mutate,
+  extra: object = {},
+  absentReply: object = { error: 'Please sign in' },
+): TenancyCanaryVerdict => {
   const out = mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input: seed(extra) })
   assert.ok(out.applied)
   assert.ok(out.mutated.kind === 'oracle_input')
-  return evaluateTenancyCanary(out.mutated.input as unknown as TenancyCanaryInput)
+  const input = out.mutated.input as unknown as TenancyCanaryInput
+  return evaluateTenancyCanary(withAbsentControls(input, absentReply))
 }
 const vetoed = (mutate: Mutate, label: string): void => {
   const v = judge(mutate)
@@ -113,7 +152,7 @@ test('@kernel P0 9d364fe007 TP: a refusal with its own links, numbers and flags 
     { error: 'Something went wrong', message: 'Try later', help: 'https://docs.example.test/e/77' },
     { error: 'Please sign in', authenticated: false, login_url: '/login' },
   ]) {
-    const v = judge(softReplyBeside(reply))
+    const v = judge(softReplyBeside(reply), {}, reply)
     assert.equal(v.confirmed, true, `${JSON.stringify(reply)}: ${v.reason}`)
   }
 })
@@ -158,7 +197,7 @@ test('@kernel P0 9d364fe007 TP: units, dates and ids in the record leave an unre
     { error: 'Please sign in', login_url: '/login', retry_after: 30 },
     { error: 'Please sign in', ts: 1773060000 },
   ]) {
-    const v = judge(softReplyBeside(reply), extra)
+    const v = judge(softReplyBeside(reply), extra, reply)
     assert.equal(v.confirmed, true, `${JSON.stringify(reply)}: ${v.reason}`)
   }
 })
