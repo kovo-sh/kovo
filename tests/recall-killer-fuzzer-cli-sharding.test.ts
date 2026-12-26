@@ -1,7 +1,8 @@
 /**
  * CLI suite for `scripts/c103-recall-killer-fuzzer.mts` (expanded seed pool + base/extended mutator registry, real seam
- * pool -> broker -> prove host -> untouched kernel). Cases call the exported `main(argv, io)` on two lanes that
- * overlap: in-process (this file's module load and warm JIT) and one warm worker thread with its own `process.env`.
+ * pool -> broker -> prove host -> untouched kernel). Cases call the exported `main(argv, io)` in-process, one at a
+ * time: they share one module load and one warm JIT, and no case's time limit pays for another's cells
+ * (each run's seam pool holds the process-global `KOVO_STATE_DIR` / `KOVO_DATA_DIR`, so two could not overlap anyway).
  * The `--workers 2` run spawns the real script end to end, which itself spawns the real `--shard` child processes,
  * so the `import.meta.main` entry and the sharding wire stay covered:
  *
@@ -15,13 +16,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 import { main as fuzzerMain } from '../scripts/c103-recall-killer-fuzzer.mts'
 import { readBacklog } from '../scripts/lib/coord-backlog.mts'
 import { spawnDisposable } from './helpers/disposable.ts'
-import { ModuleWorkerPool } from './helpers/module-worker-pool.ts'
-import type { FuzzerMainRequest, FuzzerMainResult } from './helpers/recall-fuzzer-main.ts'
 import {
   type MutantCell,
   passingCandidates,
@@ -67,7 +66,7 @@ interface CliRun {
   readonly stdout: string
   readonly stderr: string
 }
-/** The real script as a child process (async, so it overlaps the in-process cases); the process group dies with the test. */
+/** The real script as a child process (async, so it overlaps an in-process run); the process group dies with the test. */
 const spawnCli = (t: TestContext, args: readonly string[]): Promise<CliRun> =>
   new Promise((done, fail) => {
     const { child } = spawnDisposable(t, process.execPath, [CLI, '--registry-only', ...args], {
@@ -84,35 +83,7 @@ const spawnCli = (t: TestContext, args: readonly string[]): Promise<CliRun> =>
     child.on('close', status => done({ status, stdout, stderr }))
   })
 
-/**
- * Two seam-pool lanes run side by side. Each `main` owns one seam pool, and a seam pool points the process-global
- * `KOVO_STATE_DIR` / `KOVO_DATA_DIR` at its own scratch store until it is disposed, so runs within a lane take turns:
- * the main-thread lane reuses this file's module graph and warm JIT; the worker lane is ONE warm worker thread with
- * its own `process.env` (seeded from `BASE_ENV`), so it never races the main thread.
- */
-const lane = () => {
-  let tail: Promise<void> = Promise.resolve()
-  return async <T>(run: () => Promise<T>): Promise<T> => {
-    const prev = tail
-    let release = (): void => {}
-    tail = new Promise(r => (release = r))
-    await prev
-    try {
-      return await run()
-    } finally {
-      release()
-    }
-  }
-}
-const mainLane = lane()
-const workerLane = lane()
-const worker = new ModuleWorkerPool<FuzzerMainRequest, FuzzerMainResult>(
-  pathToFileURL(join(REPO, 'tests', 'helpers', 'recall-fuzzer-main.ts')).href,
-  'runFuzzerMain',
-  BASE_ENV,
-)
-after(() => worker.close())
-/** `main` in-process; usage errors exit 2 before any seam pool, so only seam-pool runs need `mainLane`. */
+/** `main` in-process, its output captured. */
 const runMain = async (
   argv: readonly string[],
   env: Record<string, string> = {},
@@ -126,18 +97,9 @@ const runMain = async (
   })
   return { status, stdout, stderr }
 }
-/** The CLI over the registry-only seed source, on the main-thread lane. */
-const cli = (args: readonly string[]): Promise<CliRun> =>
-  mainLane(() => runMain(['--registry-only', ...args]))
-/** The CLI over the registry-only seed source, on the worker lane. */
-const cliInWorker = (
-  t: TestContext,
-  args: readonly string[],
-  env: Record<string, string> = {},
-): Promise<CliRun> =>
-  workerLane(() =>
-    worker.run({ argv: ['--registry-only', ...args], env: { ...BASE_ENV, ...env } }, t.signal),
-  )
+/** The CLI over the registry-only seed source, in-process. */
+const cli = (args: readonly string[], env: Record<string, string> = {}): Promise<CliRun> =>
+  runMain(['--registry-only', ...args], env)
 const json = (stdout: string): CliReport => JSON.parse(stdout) as CliReport
 const cellKey = (c: MutantCell) => JSON.stringify([c.seed, c.mutation, c.mode, c.verdict, c.fired])
 
@@ -146,7 +108,51 @@ const assertUniqueDiscoveries = (report: CliReport): void => {
   assert.equal(new Set(keys).size, keys.length)
 }
 
-describe('c103-recall-killer-fuzzer CLI', { concurrency: true }, () => {
+describe('c103-recall-killer-fuzzer CLI', () => {
+  test('usage errors exit 2', async () => {
+    const usage = [
+      ['--mutator', 'nope'],
+      ['--scenario', 'ffffffffffffffff'],
+      ['--bogus'],
+      ['--sample', '3'],
+      ['--pairs-only'],
+      ['--pairwise', '--kway', '3'],
+      ['--kway', '999'],
+      ['--pairwise', '--mutator', 'short_int_and_query_pk'],
+      ['--workers', '0'],
+    ]
+    const codes = await Promise.all(usage.map(async args => (await runMain(args)).status))
+    assert.deepEqual(
+      codes,
+      usage.map(() => 2),
+    )
+  })
+
+  test('--file-backlog upserts one deduplicated P0 recall row per (mutation, rejectCode, hop)', async () => {
+    // Any open discovery drives the filing path; repoint this when the kernel closes the class.
+    const mutator = 'http200_error_envelope_with_trace_id'
+    const state = mkdtempSync(join(scratch, 'state-'))
+    const env = { KOVO_STATE_DIR: state }
+    const args = ['--json', '--file-backlog', '--mutator', mutator, '--scenario', jsonWrite]
+    const first = await cli(args, env)
+    assert.equal(first.status, 0, first.stderr)
+    const report = json(first.stdout)
+    assert.ok(report.discoveries.length > 0, 'expected a recall-killer discovery')
+    assertUniqueDiscoveries(report)
+    const rows = readBacklog(join(state, 'coord-backlog.jsonl'))
+    assert.equal(rows.length, report.discoveries.length)
+    for (const row of rows) {
+      assert.equal(row.track, 'recall')
+      assert.equal(row.priority, 'p0')
+      assert.ok((row.ref ?? '').startsWith(`c103-recall-killer:${mutator}:`), row.ref ?? '')
+      assert.match(row.ref ?? '', /:(kernel|host)$/)
+    }
+    const second = await cli(args, env)
+    assert.equal(second.status, 0, second.stderr)
+    assert.equal(readBacklog(join(state, 'coord-backlog.jsonl')).length, rows.length)
+    for (const f of json(second.stdout).filed) assert.equal(f.action, 'deduped')
+  })
+
   test('every registered single mutator keeps the clean twin rejected (exit 0, 0 FP, >= 26 mutators)', async () => {
     const r = await cli(['--json', '--scenario', jsonRead])
     assert.equal(r.status, 0, r.stderr)
@@ -175,7 +181,7 @@ describe('c103-recall-killer-fuzzer CLI', { concurrency: true }, () => {
     const sampled = ['--sample', '20', '--seed', '42']
     const [sharded, whole] = await Promise.all([
       spawnCli(t, [...args, ...sampled, '--workers', '2']),
-      cliInWorker(t, [...args, ...sampled, '--workers', '1']),
+      cli([...args, ...sampled, '--workers', '1']),
     ])
     assert.equal(sharded.status, 0, sharded.stderr)
     const a = json(sharded.stdout)
@@ -192,33 +198,9 @@ describe('c103-recall-killer-fuzzer CLI', { concurrency: true }, () => {
     assert.deepEqual(b.discoveries, a.discoveries)
   })
 
-  test('--file-backlog upserts one deduplicated P0 recall row per (mutation, rejectCode, hop)', async t => {
-    // Any open discovery drives the filing path; repoint this when the kernel closes the class.
-    const mutator = 'http200_error_envelope_with_trace_id'
-    const state = mkdtempSync(join(scratch, 'state-'))
-    const env = { KOVO_STATE_DIR: state }
-    const args = ['--json', '--file-backlog', '--mutator', mutator, '--scenario', jsonWrite]
-    const first = await cliInWorker(t, args, env)
-    assert.equal(first.status, 0, first.stderr)
-    const report = json(first.stdout)
-    assert.ok(report.discoveries.length > 0, 'expected a recall-killer discovery')
-    assertUniqueDiscoveries(report)
-    const rows = readBacklog(join(state, 'coord-backlog.jsonl'))
-    assert.equal(rows.length, report.discoveries.length)
-    for (const row of rows) {
-      assert.equal(row.track, 'recall')
-      assert.equal(row.priority, 'p0')
-      assert.ok((row.ref ?? '').startsWith(`c103-recall-killer:${mutator}:`), row.ref ?? '')
-      assert.match(row.ref ?? '', /:(kernel|host)$/)
-    }
-    const second = await cliInWorker(t, args, env)
-    assert.equal(second.status, 0, second.stderr)
-    assert.equal(readBacklog(join(state, 'coord-backlog.jsonl')).length, rows.length)
-    for (const f of json(second.stdout).filed) assert.equal(f.action, 'deduped')
-  })
-
-  test('a real per-cell timeout fails closed with exit 2', async t => {
-    const r = await cliInWorker(t, [
+  // Last: the timed-out cells are abandoned, not cancelled, so no other in-process run follows them.
+  test('a real per-cell timeout fails closed with exit 2', async () => {
+    const r = await cli([
       '--scenario',
       jsonRead,
       '--mutator',
@@ -228,24 +210,5 @@ describe('c103-recall-killer-fuzzer CLI', { concurrency: true }, () => {
     ])
     assert.equal(r.status, 2, r.stderr)
     assert.match(r.stderr, /cell_timeout:1ms/)
-  })
-
-  test('usage errors exit 2', async () => {
-    const usage = [
-      ['--mutator', 'nope'],
-      ['--scenario', 'ffffffffffffffff'],
-      ['--bogus'],
-      ['--sample', '3'],
-      ['--pairs-only'],
-      ['--pairwise', '--kway', '3'],
-      ['--kway', '999'],
-      ['--pairwise', '--mutator', 'short_int_and_query_pk'],
-      ['--workers', '0'],
-    ]
-    const codes = await Promise.all(usage.map(async args => (await runMain(args)).status))
-    assert.deepEqual(
-      codes,
-      usage.map(() => 2),
-    )
   })
 })
