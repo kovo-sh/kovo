@@ -115,7 +115,9 @@ describe('stream end', () => {
       kind: 'error_frame',
     })
     assert.deepEqual(
-      (['[DONE]', { type: 'message_stop' }, { type: 'message_delta' }] as const).map(isDoneSentinel),
+      (['[DONE]', { type: 'message_stop' }, { type: 'message_delta' }] as const).map(
+        isDoneSentinel,
+      ),
       [true, true, false],
     )
   })

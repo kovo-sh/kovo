@@ -443,8 +443,7 @@ export function failureFromHttpStatus(
   const effectiveStatus = status === 429 && body && isQuotaResponseBody(body) ? 402 : status
   const overflow =
     (effectiveStatus === 400 || effectiveStatus === 413) &&
-    (effectiveStatus === 413 ||
-      structuredErrorTokens(body ?? '').some(isContextOverflowCode))
+    (effectiveStatus === 413 || structuredErrorTokens(body ?? '').some(isContextOverflowCode))
   if (overflow) {
     const message = msg || 'The model provider rejected the request due to context length.'
     return failureFromKind('context_overflow', message, ctx, { status: effectiveStatus })
