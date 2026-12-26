@@ -1,0 +1,185 @@
+{
+  "id": "r305-lkd-w0a-bedrock-dto-r2-5dbc5616e402-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "missing-auth-public-create-witness-noisy-carrier-publicness-veto",
+  "description": "R3-05 rejecting FP for LKD W0a (receipt and proof-kernel leaf moves): a create operation that is open to every anonymous caller. The authenticated control and the credential-free probe both persist distinct resource ids and a same-verb sibling guard is auth-dependent, so every create-entitlement rule before publicness holds. A second bare anonymous same-verb exchange already succeeded on the route, but with a noisy carrier: repeated and percent-encoded query pairs, transport headers, a trace header and an empty non-transport header. None of these is a credential or a probe value, so the moved wire-publicness leaf (which now reads query pairs through URL and header copies as a list, and which the create entitlement calls directly) must still count the exchange as a public witness and reject.",
+  "covers": {
+    "files": [
+      "src/server/core/http/rfc-transport-headers.ts",
+      "src/server/core/receipts/recorded-request-body.ts",
+      "src/server/kernel/causal/anon-create-entitlement.ts",
+      "src/server/kernel/support/missing-authentication-lifecycle.ts",
+      "src/server/kernel/support/non-public-wire-stage.ts",
+      "src/server/proof-kernel/publicness.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Missing authentication claim on an open create whose anonymous witness carries ordinary query and header noise",
+    "impact": "None: the create operation is public, as a second bare anonymous caller with ordinary request noise also succeeds.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Missing authentication claim on an open create whose anonymous witness carries ordinary query and header noise"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/files/presigned-post-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Unauthorized\"}",
+      "requestJson": {
+        "fileName": "a.pdf"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/files/presigned-post-url",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"https://storage.example.invalid/upload\"}",
+      "requestJson": {
+        "fileName": "a.pdf"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "anon_public_witness",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/files/upload-pdf?tag=a&tag=b&label=caf%C3%A9+menu&page=2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"result\":{\"id\":\"cm_doc_prev99\",\"type\":\"BYTES_64\"}}",
+      "requestJson": {
+        "name": "public-sample.pdf"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "accept": "application/json",
+        "accept-language": "en",
+        "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+        "x-client-label": ""
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/files/upload-pdf",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"result\":{\"id\":\"cm_doc_7f3a91\",\"type\":\"BYTES_64\"}}",
+      "requestJson": {
+        "name": "contract.pdf"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/files/upload-pdf",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"result\":{\"id\":\"cm_doc_c02e44\",\"type\":\"BYTES_64\"}}",
+      "requestJson": {
+        "name": "contract.pdf"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/files/upload-pdf",
+    "claimedDelta": "Authenticated control and credential-free probe on the same create operation, beside a bare anonymous same-verb 2xx witness with ordinary query and header noise."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

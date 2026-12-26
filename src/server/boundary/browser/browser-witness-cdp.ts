@@ -20,7 +20,6 @@ import {
 } from '../../core/ports/browser-witness.ts'
 import {
   CdpWireLedger,
-  cdpNum,
   cdpObj,
   cdpStr,
   crossSiteHostNow,
@@ -29,7 +28,7 @@ import {
   type CdpWitnessSession,
   type CdpWitnessedHop,
 } from './browser-witness-wire-ledger.ts'
-import type { PlaywrightBrowserContext, PlaywrightLivePage } from './launch.ts'
+import { CdpChildChannel } from './cdp-child-channel.ts'
 
 const WITNESSED_EVENTS = [
   'Network.requestWillBeSent',
@@ -130,27 +129,36 @@ export function hostCdpSessionOf(context: unknown, page: object): Promise<HostCd
   return opening
 }
 
+/** The page's one host CDP session; a page that exposes none can carry no witness. */
+export async function requiredHostCdpSession(
+  context: unknown,
+  page: object,
+): Promise<HostCdpSession> {
+  const session = await hostCdpSessionOf(context, page)
+  if (session === null) throw new Error('cross_site_page_exposes_no_cdp_session')
+  return session
+}
+
 interface MutableSession extends CdpWitnessSession {
   frameId: string | null
 }
 
 interface ChildSession {
   readonly session: MutableSession
-  readonly listeners: Map<string, ((params: unknown) => void)[]>
-  readonly pending: Map<number, { resolve: (v: CdpJson) => void; reject: (e: Error) => void }>
+  readonly channel: CdpChildChannel
   readonly joined: Set<CdpWitnessConsumer>
 }
 
 const errorOf = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)))
 
 /**
- * Open the page's witness bus (call before the page navigates; a popup's is opened as soon as it is reported). A popup may
- * already be running, so a reader that must miss none of its events is one of `first`: it hears every event from
+ * Open the witness bus of the page behind `cdp` (call before the page navigates; a popup's as soon as Chromium created
+ * it). A popup never waits for the host, so a reader that must miss none of its events is one of `first`: its
+ * instrumentation leaves with the bus's own first commands, before any answer, and it hears every event from
  * `Network.enable` on, where a later {@link CdpWitnessBus.join} hears only what follows the whole attach.
  */
 export async function attachCdpWitnessBus(
-  context: PlaywrightBrowserContext,
-  page: PlaywrightLivePage,
+  cdp: HostCdpSession,
   browserContextId: string,
   hmac: (value: string) => string,
   first: readonly CdpWitnessConsumer[],
@@ -162,14 +170,11 @@ export async function attachCdpWitnessBus(
   const attaches = new Set<Promise<void>>()
   const waiters = new Set<() => void>()
   const gaps: BrowserWitnessGap[] = []
-  let seq = 0
   let preexisting = true
   const wake = (): void => {
     for (const w of [...waiters]) w()
   }
   const ledger = new CdpWireLedger(browserContextId, hmac, wake)
-  const cdp = await hostCdpSessionOf(context, page)
-  if (cdp === null) throw new Error('cross_site_page_exposes_no_cdp_session')
   const send: CdpSend = async (method, params) => cdpObj(await cdp.send(method, params))
   const on = (event: string, listener: (params: CdpJson) => void): void =>
     cdp.on(event, payload => listener(cdpObj(payload)))
@@ -200,18 +205,6 @@ export async function attachCdpWitnessBus(
     session.frameId = ledger.seed(tree)
     return cdpStr(cdpObj(tree.frame).url) ?? ''
   }
-  const childSend =
-    (sessionId: string, pending: ChildSession['pending']): CdpSend =>
-    (method, params = {}) =>
-      new Promise<CdpJson>((resolve, reject) => {
-        const id = ++seq
-        pending.set(id, { resolve, reject })
-        const message = JSON.stringify({ id, method, params })
-        send('Target.sendMessageToTarget', { sessionId, message }).catch((err: unknown) => {
-          pending.delete(id)
-          reject(errorOf(err))
-        })
-      })
   const instrumentOnce = async (
     child: ChildSession,
     consumer: CdpWitnessConsumer,
@@ -231,19 +224,7 @@ export async function attachCdpWitnessBus(
   on('Target.receivedMessageFromTarget', params => {
     const child = children.get(cdpStr(params.sessionId) ?? '')
     if (child === undefined) return
-    const message = cdpObj(JSON.parse(cdpStr(params.message) ?? '{}'))
-    const id = cdpNum(message.id)
-    if (id !== null) {
-      const waiter = child.pending.get(id)
-      child.pending.delete(id)
-      if (message.error !== undefined) waiter?.reject(new Error(JSON.stringify(message.error)))
-      else waiter?.resolve(cdpObj(message.result))
-      return
-    }
-    const method = cdpStr(message.method)
-    if (method === null) return
-    dispatch(child.session, method, cdpObj(message.params))
-    for (const listener of child.listeners.get(method) ?? []) listener(cdpObj(message.params))
+    child.channel.receive(params.message, (method, event) => dispatch(child.session, method, event))
   })
   on('Target.detachedFromTarget', params => {
     const sessionId = cdpStr(params.sessionId) ?? ''
@@ -252,9 +233,7 @@ export async function attachCdpWitnessBus(
     children.delete(sessionId)
     ledger.detached(child.session)
     for (const consumer of consumers) consumer.onDetached(child.session)
-    for (const waiter of child.pending.values())
-      waiter.reject(new Error('cross_site_oopif_detached'))
-    child.pending.clear()
+    child.channel.detached('cross_site_oopif_detached')
     wake()
   })
   on('Target.attachedToTarget', params => {
@@ -266,19 +245,19 @@ export async function attachCdpWitnessBus(
     // was issued sent nothing unseen before it (until then its requests are the parent session's, and witnessed). One
     // older than the bus (a late-reported popup's) may have sent any time before.
     const attachedAt = preexisting ? Number.NEGATIVE_INFINITY : crossSiteHostNow()
-    const pending: ChildSession['pending'] = new Map()
-    const listeners: ChildSession['listeners'] = new Map()
+    const channel = new CdpChildChannel(message =>
+      send('Target.sendMessageToTarget', { sessionId, message }),
+    )
     const session: MutableSession = {
       target: 'oopif',
       key: `oopif:${sessionId}`,
       targetId,
       url: cdpStr(info.url) ?? '',
       frameId: null,
-      send: childSend(sessionId, pending),
-      on: (event, listener) =>
-        void listeners.set(event, [...(listeners.get(event) ?? []), listener]),
+      send: channel.send,
+      on: channel.on,
     }
-    const child: ChildSession = { session, listeners, pending, joined: new Set() }
+    const child: ChildSession = { session, channel, joined: new Set() }
     children.set(sessionId, child)
     const running = params.waitingForDebugger === false
     const late = running && !preexisting
@@ -310,9 +289,11 @@ export async function attachCdpWitnessBus(
       })
     attaches.add(task)
   })
-  await enable(root)
-  // The tree names the document committed now: one replaced before the answer stays unknown.
-  if (mainDocument === seeded) seeded.origin = ledger.originOf(root.frameId)
+  const enabled = enable(root).then(() => {
+    // The tree names the document committed now: one replaced before the answer stays unknown.
+    if (mainDocument === seeded) seeded.origin = ledger.originOf(root.frameId)
+  })
+  await Promise.all([enabled, ...first.map(consumer => consumer.instrument(root))])
   await send('Target.setAutoAttach', {
     autoAttach: true,
     waitForDebuggerOnStart: true,
@@ -320,7 +301,6 @@ export async function attachCdpWitnessBus(
     filter: [{ type: 'iframe', exclude: false }],
   })
   preexisting = false
-  for (const consumer of consumers) await consumer.instrument(root)
 
   const waitUntil = (signal: AbortSignal, settled: () => boolean): Promise<void> =>
     new Promise<void>(resolve => {

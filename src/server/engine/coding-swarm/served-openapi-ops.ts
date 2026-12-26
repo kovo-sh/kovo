@@ -23,6 +23,7 @@ import {
 import { parseJsonOrYaml } from '../../discovery/providers/phase0/surface-parsers.ts'
 import {
   extractDeclaredRouteIR,
+  multiplexSuffixOf,
   routeTemplateOf,
 } from '../../discovery/route-ir/declared-spec-routes.ts'
 import { declaredReferenceScope } from '../../discovery/providers/phase0/declared-surface.ts'
@@ -34,7 +35,7 @@ import { openapiRouteRow, PROJECT_SPEC_SOURCE_DIR, type OpenapiRouteRow } from '
 
 /** One archived body's declared rows plus the codec's truncation / parse telemetry (never silent). */
 export interface ServedSpecRoutes extends DeclaredSpecReadGaps {
-  /** `op`: the ledger's `METHOD /template` key (`normalizePathTemplate`d, in-scope cross-origin servers keep their origin). */
+  /** `op`: `METHOD /template[multiplex suffix]` (`normalizePathTemplate`d, in-scope cross-origin servers keep their origin). */
   readonly rows: readonly { readonly op: string; readonly row: OpenapiRouteRow }[]
   readonly truncated: readonly RouteIRTruncation[]
   readonly parseFailures: number
@@ -75,7 +76,7 @@ export function servedSpecRoutesOf(
       const where = route.origin === target ? '' : route.origin
       const path = routeTemplateOf(route.routePath)
       return {
-        op: `${canonicalMethod(r.method)} ${where}${normalizePathTemplate(path)}`,
+        op: `${canonicalMethod(r.method)} ${where}${normalizePathTemplate(path)}${multiplexSuffixOf(r.multiplex)}`,
         row: { ...openapiRouteRow(r, route, target), sourceFile: artifact },
       }
     })

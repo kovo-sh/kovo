@@ -55,6 +55,7 @@ import type {
 } from './scoped-browser-live-page-types.ts'
 import {
   forkConfinedGrant,
+  PassiveSubresourceLedger,
   validateSafeSelector,
   wireTapDeps,
 } from './scoped-browser-request-policy.ts'
@@ -78,14 +79,14 @@ import {
   isStaticResourceType,
   tappedBodyOf,
 } from './wire-tap-resource-types.ts'
-import { admitVisitSecrets } from './wire-tap-page-response.ts'
+import { admitVisitSecrets, pageResponseOf } from './wire-tap-page-response.ts'
 import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import {
   bindRootDocumentPage,
   commitsDocument,
-  followedRedirectOf,
+  isPopupDocumentRequest,
   isTopLevelDocumentExchange,
   jarMirrorSecrets,
   mirrorJarDelta,
@@ -97,10 +98,12 @@ import { hostCdpSessionOf } from './browser-witness-cdp.ts'
 import { routeEveryHop } from './wire-tap-native-hops.ts'
 import {
   CdpNavRequestListener,
+  deniedRequestOf,
   deniesOrigin,
   isSubmitRequest,
   WireTapNavLedger,
   type CdpNavAttach,
+  type DeniedRequest,
   type RootNavAttempt,
 } from './wire-tap-nav-ledger.ts'
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
@@ -108,6 +111,12 @@ import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
 import { livePageJarOf } from './scoped-browser-live-page-jar.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
+import {
+  behindSubresourceGate,
+  gatedSiteOf,
+  PassiveSubresourceGate,
+  type SubresourceGatePolicy,
+} from './passive-subresource-gate.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../../core/budgets/run-safety-budgets-witness.ts'
 
@@ -188,12 +197,20 @@ function asLivePlaywrightContext(raw: unknown): BrowserContext {
   return context as BrowserContext
 }
 
-/** The WireTap's context view; its route runs behind the lease's sealed entry (a `navigate` lease passes through). */
-function tapContextOf(context: BrowserContext, entry: LiveEntryCustody): WireTapContext {
+/**
+ * The WireTap's context view; its route runs behind the lease's sealed entry (a `navigate` lease passes through), then the
+ * subresource gate.
+ */
+function tapContextOf(
+  context: BrowserContext,
+  entry: LiveEntryCustody,
+  subresourceGate: SubresourceGatePolicy,
+): WireTapContext {
   return {
     route: async (url, handler) => {
+      const gated = behindSubresourceGate(subresourceGate, handler)
       await routeEveryHop(context, url, route =>
-        hopRequestStore.run(route.request(), () => entry.route(route, handler)),
+        hopRequestStore.run(route.request(), () => entry.route(route, gated)),
       )
     },
     addCookies: cookies => context.addCookies(cookies),
@@ -312,8 +329,8 @@ export async function openIsolatedLivePage(
   // The origins this page's hops reached (a round-jar rotation re-mirrors only those).
   const hopOrigins = new Set<string>()
   const quiesceOf: BrowserQuiesceOf = async origin => {
-    // A surfaced popup is armed before any later hop of the lease (its own navigations included) reaches the target.
-    await witness.windowsArmed()
+    // A popup carries the binding before any hop of the lease (its own first request included) reaches the target.
+    await witness.popupsInstrumented()
     const admitted: BrowserHopQuiesce = { ...(await req.quiesceOf(origin)) }
     hopOrigins.add(origin)
     if (round !== null) {
@@ -331,6 +348,29 @@ export async function openIsolatedLivePage(
     () => navLedger.submitResponses(),
     () => witness.witness(),
   )
+  const onDenied = (denied: DeniedRequest): void => {
+    if (deniesOrigin(denied)) blockedOrigins.add(denied.origin)
+    entry.recordAttempt(navLedger.recordDenied(denied))
+  }
+  // Every live page runs the app a visitor would: the scripts its documents reference load, whether or not the round
+  // armed an execution witness (a redirect proof has none). One the gate refuses is a host intervention as before.
+  const subresources = new PassiveSubresourceLedger()
+  const subresourceGate: SubresourceGatePolicy = {
+    kind: 'document_referenced',
+    gate: new PassiveSubresourceGate({
+      ...{ grant, allowLocalLab, ledger: subresources, assetScope: () => assetScope },
+      pins: host.subresourcePins.valueFor(grant, req.runId ?? undefined),
+      refuse: (url, code) => {
+        grant.audit('denied', new URL(url).origin)
+        const reason = { kind: 'policy', code, offGrant: true } as const
+        onDenied(deniedRequestOf(url, { kind: 'not_top_level_document' }, reason))
+      },
+    }),
+  }
+  if (req.entry.kind === 'sealed') {
+    const { url, body } = req.entry.document
+    subresources.observeDocument(url, String(body))
+  }
   const jarRunId = host.broker.resolveJarKey(jarScope, grant).runId
   const lifetime = new AbortController()
   // Register-close-before-await (`browser-resource-custody.ts`): the teardown below keys on the resources that exist; a
@@ -355,6 +395,7 @@ export async function openIsolatedLivePage(
         },
         closeContext: async () => {
           await context?.close()
+          await witness.close()
         },
         closeProxy: async () => {
           await proxy?.close()
@@ -418,96 +459,97 @@ export async function openIsolatedLivePage(
     })
     signal.throwIfAborted()
     let navigation: LiveNavigation | null = null
-    const site = (nav: LiveNavigation): WireTapSite => ({
-      broker: host.broker,
-      grant,
-      tier,
-      allowLocalLab,
-      assetScope,
-      pageOrigin: nav.origin,
-      persona: req.persona ?? undefined,
-      validatedFetch: null,
-      brokerScope: jarScope,
-      quiesceOf,
-      requestGuard: tapGuard,
-      secrets,
-      timeoutMs: resolveVisitTimeoutMs({}),
-      signal: lifetime.signal,
-      xhrBodyBudget: { chars: 0 },
-      readOnlyPrivileged: tier <= 1 ? { primaryHref: nav.href } : null,
-      onDenied: denied => {
-        if (deniesOrigin(denied)) blockedOrigins.add(denied.origin)
-        entry.recordAttempt(navLedger.recordDenied(denied))
-      },
-      onRecord: (record, event, raw) => {
-        const exchange = event.exchange
-        if (event.assetHydration) return
-        if (exchange === null) {
-          // An admitted operation-bearing round hop the broker never answered may still have reached the wire.
+    const site = (nav: LiveNavigation): WireTapSite =>
+      gatedSiteOf(subresourceGate, {
+        broker: host.broker,
+        grant,
+        tier,
+        allowLocalLab,
+        assetScope,
+        pageOrigin: nav.origin,
+        persona: req.persona ?? undefined,
+        validatedFetch: null,
+        brokerScope: jarScope,
+        quiesceOf,
+        requestGuard: tapGuard,
+        secrets,
+        timeoutMs: resolveVisitTimeoutMs({}),
+        signal: lifetime.signal,
+        xhrBodyBudget: { chars: 0 },
+        readOnlyPrivileged: tier <= 1 ? { primaryHref: nav.href } : null,
+        onDenied,
+        onRecord: (record, event, raw) => {
+          const exchange = event.exchange
+          if (event.assetHydration) return
+          if (exchange === null) {
+            // An admitted operation-bearing round hop the broker never answered may still have reached the wire.
+            if (
+              round !== null &&
+              event.hop.admission !== null &&
+              !isStaticResourceType(record.resourceType)
+            )
+              inOpener(() => round.onUnrecorded())
+            return
+          }
+          const chromium = hopRequestStore.getStore()
+          withheld.assertAnswerable(chromium)
+          // Known before Chromium requests them, and read from the bytes it executes.
+          const loaded = exchange.status >= 200 && exchange.status < 300
+          if (record.resourceType === 'document' && loaded)
+            subresources.observeDocument(event.url.href, String(pageResponseOf(exchange, raw).body))
+          const exchangeRef = req.onExchange?.(exchange, raw) ?? null
+          // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
+          const sentOrder =
+            event.hop.admission === null ? undefined : sentTicks.get(event.hop.admission)
           if (
             round !== null &&
-            event.hop.admission !== null &&
-            !isStaticResourceType(record.resourceType)
-          )
-            inOpener(() => round.onUnrecorded())
-          return
-        }
-        withheld.assertAnswerable(hopRequestStore.getStore())
-        const exchangeRef = req.onExchange?.(exchange, raw) ?? null
-        // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
-        const sentOrder =
-          event.hop.admission === null ? undefined : sentTicks.get(event.hop.admission)
-        if (
-          round !== null &&
-          !isStaticResourceType(record.resourceType) &&
-          sentOrder !== undefined
-        ) {
-          const { method, resourceType, headers, body } = event.hop
-          const request = { method, resourceType, headers, body }
-          const chromium = hopRequestStore.getStore()
-          const from = chromium?.redirectedFrom() ?? null
-          const hop = {
-            url: event.url,
-            request,
-            exchange,
-            wireView: pageHopWireView(raw, exchange, grant),
-            exchangeRef,
-            sentOrder,
-            doneOrder: round.tick(),
-            redirectedFrom: from === null ? null : (committedHops.get(from) ?? null),
+            !isStaticResourceType(record.resourceType) &&
+            sentOrder !== undefined
+          ) {
+            const { method, resourceType, headers, body } = event.hop
+            const request = { method, resourceType, headers, body }
+            const from = chromium?.redirectedFrom() ?? null
+            const hop = {
+              url: event.url,
+              request,
+              exchange,
+              wireView: pageHopWireView(raw, exchange, grant),
+              exchangeRef,
+              sentOrder,
+              doneOrder: round.tick(),
+              redirectedFrom: from === null ? null : (committedHops.get(from) ?? null),
+            }
+            const committed = inOpener(() => round.commit(hop))
+            if (committed !== null) entry.noteLeaseExchange(committed)
+            if (committed !== null && chromium !== undefined) committedHops.set(chromium, committed)
           }
-          const committed = inOpener(() => round.commit(hop))
-          if (committed !== null) entry.noteLeaseExchange(committed)
-          if (committed !== null && chromium !== undefined) committedHops.set(chromium, committed)
-        }
-        if (isTopLevelDocumentExchange(exchange)) {
           const { status } = exchange
-          const redirect = followedRedirectOf(exchange)
-          witness.noteRootDocument({
-            url: event.url.href,
-            status,
-            exchangeRef,
-            redirect,
-            respondedAtMs: Date.now(),
-          })
-          if (commitsDocument(status)) {
-            navLedger.noteRootDocumentResponse()
-            entry.noteBrokeredEntry(exchangeRef, exchange)
+          const document = {
+            ...{ url: event.url.href, status, exchangeRef, respondedAtMs: Date.now() },
+            redirect: event.redirect,
           }
-        }
-        // Recorded before the WireTap fulfills it: the page can only act on it at a later lease tick.
-        if (isSubmitRequest(record.method, record.resourceType))
-          navLedger.recordSubmitResponse(
-            {
-              method: record.method.toUpperCase(),
-              origin: event.url.origin,
-              path: event.url.pathname,
-            },
-            exchange.status,
-          )
-      },
-    })
-    const tapContext = tapContextOf(leaseContext, entry)
+          if (chromium !== undefined && isPopupDocumentRequest(chromium))
+            witness.notePopupDocument(document)
+          if (isTopLevelDocumentExchange(exchange)) {
+            witness.noteRootDocument(document)
+            if (commitsDocument(status)) {
+              navLedger.noteRootDocumentResponse()
+              entry.noteBrokeredEntry(exchangeRef, exchange)
+            }
+          }
+          // Recorded before the WireTap fulfills it: the page can only act on it at a later lease tick.
+          if (isSubmitRequest(record.method, record.resourceType))
+            navLedger.recordSubmitResponse(
+              {
+                method: record.method.toUpperCase(),
+                origin: event.url.origin,
+                path: event.url.pathname,
+              },
+              status,
+            )
+        },
+      })
+    const tapContext = tapContextOf(leaseContext, entry, subresourceGate)
     bindLabVendorSession(tapContext, labVendor.session)
     await installWireTap(tapContext, wireTapDeps, () => {
       if (navigation !== null) return site(navigation)
@@ -556,8 +598,7 @@ export async function openIsolatedLivePage(
       latch,
     }
 
-    // Every page of the context (popups included) gets the passive observer the moment Chromium creates it, and every
-    // page other than the root the lease's C-8 binding (the root is armed explicitly before its first `goto`).
+    // Every page of the context (popups included) gets the passive observer the moment Playwright reports it.
     let rootOpened: Page | null = null
     const observers = new WeakMap<Page, PassiveDialogObserver>()
     const observe = (page: Page): PassiveDialogObserver => {
@@ -574,7 +615,7 @@ export async function openIsolatedLivePage(
     }
     leaseContext.on('page', page => {
       observe(page)
-      if (rootOpened !== null && page !== rootOpened) void witness.armWindow(page)
+      if (rootOpened !== null && page !== rootOpened) void witness.bindWindow(page)
     })
 
     const wrap = (page: Page, root: boolean): ScopedLivePage => {
@@ -631,8 +672,8 @@ export async function openIsolatedLivePage(
               `live page waitForEvent supports 'popup' and 'close' only, got ${String(event)}`,
             )
           const popup = await latch.run(() => page.waitForEvent('popup', options))
-          // Armed (memoized with the context's `page` event) before the script can drive the popup.
-          await witness.armWindow(popup)
+          // Its binding answered before the script can drive the popup.
+          await witness.bindWindow(popup)
           return wrap(popup, false)
         },
         keyboardPress: async key => {
@@ -724,7 +765,6 @@ export async function openIsolatedLivePage(
     rootPage.on('framenavigated', frame => {
       if (frame !== rootPage.mainFrame()) return
       navLedger.noteRootFrameNavigated()
-      witness.noteCommitted(frame.url())
     })
     return { page: wrap(rootPage, true), navCustody: entry.custody, closed }
   } catch (error) {

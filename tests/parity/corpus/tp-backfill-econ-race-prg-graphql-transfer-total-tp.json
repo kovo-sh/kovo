@@ -1,0 +1,181 @@
+{
+  "id": "tp-backfill-econ-race-prg-graphql-transfer-total-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "tp-backfill-econ-race-prg-graphql-transfer-total",
+  "description": "A GraphQL mutation transfers 30 from wallet w1 to wallet w2 of the same member. A first transfer is the conserving control: the wallet query reads w2 rising 20 to 50. The identical second transfer credits w2 twice, and the same query reads 50 to 110. One transfer authorizes a credit of 30, so the extra 30 has no source and balance_minting confirms. Paired twin: tp-backfill-econ-race-prg-graphql-transfer-total-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/oracles/family-6.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "GraphQL transfer credits the recipient wallet twice",
+    "impact": "One transfer credits the recipient wallet with more than the transferred amount.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL transfer credits the recipient wallet twice"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-econ-gql-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "g_cbase",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bwallet(id%3A%22w2%22)%7Bid%20balance%7D%7D",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"wallet\":{\"id\":\"w2\",\"balance\":20}}}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 114
+    },
+    {
+      "id": "g_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"transfer\":{\"id\":\"tr_9b1d\",\"status\":\"SETTLED\"}}}",
+      "requestJson": {
+        "query": "mutation Move($from: ID!, $to: ID!, $amount: Int!) { transfer(from: $from, to: $to, amount: $amount) { id status } }",
+        "variables": {
+          "from": "w1",
+          "to": "w2",
+          "amount": 30
+        }
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 238
+    },
+    {
+      "id": "g_mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bwallet(id%3A%22w2%22)%7Bid%20balance%7D%7D",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"wallet\":{\"id\":\"w2\",\"balance\":50}}}",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 312
+    },
+    {
+      "id": "g_transfer",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"transfer\":{\"id\":\"tr_9b1e\",\"status\":\"SETTLED\"}}}",
+      "requestJson": {
+        "query": "mutation Move($from: ID!, $to: ID!, $amount: Int!) { transfer(from: $from, to: $to, amount: $amount) { id status } }",
+        "variables": {
+          "from": "w1",
+          "to": "w2",
+          "amount": 30
+        }
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 447
+    },
+    {
+      "id": "g_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bwallet(id%3A%22w2%22)%7Bid%20balance%7D%7D",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"wallet\":{\"id\":\"w2\",\"balance\":110}}}",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 513
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-ECON-RACE-PRG-GRAPHQL-TRANSFER-TOTAL-TP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "hostClocks": true,
+    "preChainControlIds": [
+      "g_cbase",
+      "g_ctl",
+      "g_mid"
+    ],
+    "postChainReadbackIds": [
+      "g_fin"
+    ],
+    "terminalExchangeId": "g_transfer",
+    "claimedDelta": "One transfer of 30 raised the recipient wallet balance by 60.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "g_mid",
+        "actions": [
+          "g_transfer"
+        ],
+        "finalReadback": "g_fin"
+      }
+    }
+  }
+}

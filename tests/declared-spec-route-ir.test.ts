@@ -77,6 +77,12 @@ function repo(files: Record<string, string>): { root: string; [Symbol.dispose]()
   return { root, [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }) }
 }
 
+const requires = (scheme: string) => ({
+  kind: 'required',
+  alternatives: [[{ scheme, scopes: [] }]],
+  allowsAnonymous: false,
+})
+
 describe('extractDeclaredRouteIR', () => {
   it('projects every OpenAPI operation with declared slots, security labels, and its spec-line anchor', () => {
     using r = repo({
@@ -98,7 +104,7 @@ describe('extractDeclaredRouteIR', () => {
       get.line,
       OPENAPI_JSON.split('\n').findIndex(l => l.includes('"/docs/{docId}"')) + 1,
     )
-    assert.deepEqual(get.guardChain, ['bearerAuth'])
+    assert.deepEqual(get.security, requires('bearerAuth'))
     // Header params are kept like on the project-spec ingest path (one shared `in` -> location mapping).
     assert.deepEqual(get.paramSlots, [
       { name: 'docId', location: 'path' },
@@ -107,8 +113,8 @@ describe('extractDeclaredRouteIR', () => {
     ])
     assert.equal(get.provenance, 'proven')
     assert.deepEqual(
-      res.records.find(rec => rec.method === 'DELETE')!.guardChain,
-      [],
+      res.records.find(rec => rec.method === 'DELETE')!.security,
+      { kind: 'anonymous_only' },
       'operation-level `security: []`',
     )
     assert.deepEqual(res.records.find(rec => rec.method === 'POST')!.paramSlots, [
@@ -130,7 +136,7 @@ describe('extractDeclaredRouteIR', () => {
     assert.equal(res.records.length, 1)
     const put = res.records[0]!
     assert.equal(put.opKey, 'http:PUT /admin/users/:id')
-    assert.deepEqual(put.guardChain, ['apiKey'])
+    assert.deepEqual(put.security, requires('apiKey'))
     assert.deepEqual(put.paramSlots, [
       { name: 'id', location: 'path' },
       { name: 'role', location: 'body' },

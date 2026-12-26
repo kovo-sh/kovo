@@ -18,6 +18,7 @@ import { hostDraw } from '../causal/db-row-create-binding.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import type { SightingExchange } from '../support/first-sight.ts'
+import { isAsciiDigit, isAsciiLetter } from '../support/object-binding-prg-arms.ts'
 import { foldUnreservedEscapes } from '../support/request-plane-diffs.ts'
 import { isMaskedWireValue, isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
@@ -81,11 +82,25 @@ function graphqlSlots(x: Hop) {
   })
 }
 
-/** The one flat string record a JSON or form body spells, under its declared media type (`null`: any other body). */
+/** The one media-type parameter that selects no representation: both codecs decode UTF-8 anyway. */
+const isUtf8Charset = (param: string): boolean =>
+  param === 'charset=utf-8' || param === 'charset="utf-8"'
+
+/** A field name both codecs read as itself: a form may read `a[b]` or `a.b` as a path and `_method` as a directive. */
+const isPlainFieldName = (name: string): boolean =>
+  isAsciiLetter(name.charAt(0)) &&
+  [...name].every(c => isAsciiLetter(c) || isAsciiDigit(c) || c === '_' || c === '-')
+
+/**
+ * The one flat string record a JSON or form body spells, under its declared media type (`null`: any other body, a
+ * media-type parameter that may be a semantic argument, as `profile=` is, or a field name with two readings).
+ */
 function flatFields(x: Hop): { media: string; key: string } | null {
   const { headers, body } = x.request
   if (headers.kind === 'duplicate_key' || typeof body !== 'string') return null
-  const media = (headers.entries.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+  const declared = (headers.entries.get('content-type') ?? '').split(';')
+  const [media = '', ...params] = declared.map(part => part.trim().toLowerCase())
+  if (!params.every(isUtf8Charset)) return null
   const json = media === 'application/json' ? jsonBody(x) : null
   const isForm = media === 'application/x-www-form-urlencoded'
   const form = isForm ? parseDecodedFormUrlEncodedPlane(body) : null
@@ -94,7 +109,10 @@ function flatFields(x: Hop): { media: string; key: string } | null {
     : form?.kind === 'unique'
       ? form.entries
       : null
-  if (fields === null || fields.some(([, value]) => typeof value !== 'string')) return null
+  const isFlat = fields?.every(
+    ([name, value]) => isPlainFieldName(name) && typeof value === 'string',
+  )
+  if (!fields || !isFlat) return null
   return { media, key: JSON.stringify([...fields].sort()) }
 }
 

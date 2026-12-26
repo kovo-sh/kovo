@@ -9,10 +9,12 @@
  *
  * An arm is one run-level step under its own deadline: a read that gives up waiting never leaves it half known.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { TARGET_LOG_READ_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { DRIVERS } from './db-engine/driver.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
+  type AdminDbLogin,
   inspectContainerMeta,
   redactSecrets,
   resolveAdminDbConnection,
@@ -161,6 +163,26 @@ async function recoverOrphan(
   return true
 }
 
+/**
+ * The login a server is armed and restored through, or why there is none. An app login is no admin: the server itself
+ * refuses it a missing global privilege, which fails the arm.
+ */
+function armLoginOf(
+  admin: AdminDbLogin,
+):
+  | { readonly kind: 'login'; readonly conn: SqlServerConn }
+  | { readonly kind: 'refused'; readonly detail: string } {
+  switch (admin.kind) {
+    case 'admin':
+    case 'app_login_only':
+      return { kind: 'login', conn: admin.conn }
+    case 'refused':
+      return admin
+    default:
+      return assertNever(admin, 'AdminDbLogin')
+  }
+}
+
 /** The admin login of `containerId`, which serves an orphaned arm's data, from its own image env (the ledger has none). */
 async function orphanLogin(
   exec: DbPlantExecutor,
@@ -168,13 +190,14 @@ async function orphanLogin(
   containerId: string,
   signal: AbortSignal,
 ): Promise<SqlServerConn> {
-  const meta = await inspectContainerMeta(exec, containerId, signal)
-  if (meta === null) throw new Error('its container cannot be inspected')
-  const server = await serverConnection(meta, engine, exec, signal)
+  const read = await inspectContainerMeta(exec, containerId, signal)
+  if (read.kind === 'unreadable')
+    throw new Error(`its container cannot be inspected: ${read.detail}`)
+  const server = await serverConnection(read.meta, engine, exec, signal)
   if (server.kind !== 'connection' && server.kind !== 'catalog_login')
     throw new Error(`its login is not attested (${server.kind})`)
   if (server.conn.engine === 'sqlite') throw new Error('its login names no server')
-  const admin = await resolveAdminDbConnection(server.conn, exec, signal)
+  const admin = armLoginOf(await resolveAdminDbConnection(server.conn, exec, signal))
   if (admin.kind === 'refused') throw new Error(`its admin login is refused: ${admin.detail}`)
   return admin.conn
 }
@@ -275,7 +298,7 @@ export function createSqlLogArms(exec: DbPlantExecutor, stateDir: string): SqlLo
 
   const start = async (conn: SqlServerConn): Promise<SqlLogArmOutcome> => {
     const signal = AbortSignal.timeout(TARGET_LOG_READ_TIMEOUT_MS)
-    const admin = await resolveAdminDbConnection(conn, exec, signal)
+    const admin = armLoginOf(await resolveAdminDbConnection(conn, exec, signal))
     if (admin.kind === 'refused') return unavailable('db_admin_login_refused')
     const idArgv = ['inspect', '--type', 'container', '--format', '{{.Id}}', conn.container]
     const containerId = fullContainerId.parse((await run(exec, idArgv, signal)).trim())

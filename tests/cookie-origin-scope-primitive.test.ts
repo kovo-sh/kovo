@@ -148,11 +148,12 @@ test('n6: the refresh observer never captures credentials of a sibling port or s
   observer.observeRouted(
     fakeRequest('http://app.scope.example/api', { authorization: 'Bearer plain_scheme_token' }),
   )
-  assert.deepEqual(observer.snapshot().flatHeaders, {})
   assert.equal(observer.snapshot().headersByOrigin.size, 0)
   observer.observeRouted(
     fakeRequest('https://app.scope.example/api', { authorization: 'Bearer target_token_value' }),
   )
-  assert.deepEqual(observer.snapshot().flatHeaders, { Authorization: 'Bearer target_token_value' })
-  assert.deepEqual([...observer.snapshot().headersByOrigin.keys()], [target])
+  assert.deepEqual(
+    [...observer.snapshot().headersByOrigin],
+    [[target, { Authorization: 'Bearer target_token_value' }]],
+  )
 })

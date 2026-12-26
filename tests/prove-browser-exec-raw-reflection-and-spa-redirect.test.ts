@@ -139,7 +139,9 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
     })
     const calls = req.attestationNonce ? bindingCalls(html) : []
     const ok = calls.filter(n => n === req.attestationNonce).length
-    const frameUrl = frameOverride === null ? page.url : new URL(frameOverride, origin).href
+    // The host names a frame by the document Chromium committed: a pushState route stays its shell.
+    const committed = routed === start.pathname ? page.url : start.href
+    const frameUrl = frameOverride === null ? committed : new URL(frameOverride, origin).href
     const result: BrowserVisitResult = {
       ...QUIESCED_VISIT_OUTCOME,
       origin: req.origin,
@@ -292,14 +294,11 @@ describe('single-visit redirect attributes the executing page to the attesting f
     assert.equal(fp.reasonCode, 'binding_not_invoked', JSON.stringify(fp))
   })
 
-  // C55-K5 known FN: the probe's WireTap document is the `/spa/` shell, a different page than the routed
-  // frame the payload executed in, so a pushState-routed visit fails closed (never unattributed, never confirmed).
-  it('client-side router: fails closed on the C55-K5 executing-frame gate, never confirms on the clean twin', async () => {
+  it('client-side router: confirms on the document that executed, never on the clean twin (0 FP)', async () => {
     frameOverride = null
     twin = 'vulnerable'
-    const fn = await prove(twinVisits('/spa/'))
-    assert.equal(fn.confirmed, false, JSON.stringify(fn))
-    assert.equal(fn.reasonCode, 'executing_frame_off_page', JSON.stringify(fn))
+    const tp = await prove(twinVisits('/spa/'))
+    assert.equal(tp.confirmed, true, JSON.stringify(tp))
     twin = 'clean'
     const fp = await prove(twinVisits('/spa/'))
     assert.equal(fp.confirmed, false, JSON.stringify(fp))

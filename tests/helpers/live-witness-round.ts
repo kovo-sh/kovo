@@ -6,7 +6,10 @@
 import type { RuntimeBrowserBindingAttachment } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { PlaywrightLivePage } from '../../src/server/boundary/browser/launch.ts'
-import type { BrowserExecutionAttestation } from '../../src/server/boundary/browser/scoped-browser-types.ts'
+import type {
+  BrowserExecutionAttestation,
+  FrameBoundAttestedCallback,
+} from '../../src/server/boundary/browser/scoped-browser-types.ts'
 import { LiveExecAttestation } from '../../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import type { ShortAliasHostExecutionAttestor } from '../../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
 import type { LiveNavCustody } from '../../src/server/boundary/browser/scoped-browser-live-page-types.ts'
@@ -222,9 +225,15 @@ export function attestorHelper(calls: number) {
         shortBindingName: null,
         attachToPage: async () => ({ kind: 'attached' }),
         attachToCdp: async () => ({ kind: 'attached' }),
-        settleShortBinding: async () => undefined,
+        settleInFlight: async () => undefined,
         snapshot,
-        frameBoundCallbacks: () => [],
+        frameBoundCallbacks: () =>
+          (snapshot().callbacks ?? []).map(c => ({
+            ...c,
+            frameUrl: c.frameUrl as FrameBoundAttestedCallback['frameUrl'],
+            ...{ frameId: ROOT_WINDOW, pageFrameId: ROOT_WINDOW, routeUrl: c.frameUrl },
+            target: 'page',
+          })),
         verifySinks: () => [],
       } as ShortAliasHostExecutionAttestor
     },
@@ -232,11 +241,35 @@ export function attestorHelper(calls: number) {
   return { helpers, execute }
 }
 
-const fakePage = {
-  isClosed: () => false,
-  content: async () => '<html><body><ul><li>stored</li></ul></body></html>',
-  url: () => FEED,
-} as unknown as PlaywrightLivePage
+const ROOT_WINDOW = 'root'
+
+/** A lease's root page over a scripted CDP session; `commit` is Chromium committing a document in it. */
+export function leasePage(): {
+  readonly page: PlaywrightLivePage
+  readonly commit: (url: string) => void
+} {
+  const onNavigated: ((params: unknown) => void)[] = []
+  const session = {
+    send: async (method: string) =>
+      method === 'Target.getTargetInfo' ? { targetInfo: { targetId: ROOT_WINDOW } } : {},
+    on: (event: string, listener: (params: unknown) => void) => {
+      if (event === 'Page.frameNavigated') onNavigated.push(listener)
+    },
+  }
+  const page = {
+    context: () => ({ newCDPSession: async () => session }),
+    isClosed: () => false,
+    content: async () => '<html><body><ul><li>stored</li></ul></body></html>',
+    url: () => FEED,
+  }
+  return {
+    page: page as unknown as PlaywrightLivePage,
+    commit: url => {
+      const frame = { id: ROOT_WINDOW, loaderId: 'L1', url }
+      for (const listener of onNavigated) listener({ frame })
+    },
+  }
+}
 
 /** A lease's host-only custody double (a script page with no driven action beyond its entry `goto`). */
 export const custodyDouble = (execWitness: LiveNavCustody['execWitness']): LiveNavCustody =>
@@ -362,7 +395,8 @@ export async function liveRound(
       signal: new AbortController().signal,
       sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
     })
-    await lease.attach(fakePage)
+    const { page, commit } = leasePage()
+    await lease.attach(page)
     const custody = custodyDouble(() => lease.witness())
     await withLiveWitnessEntry(state, async (_p, _c, op) => op())(v, custody, async () => {
       lease.noteUrl(new URL(FEED))
@@ -375,7 +409,7 @@ export async function liveRound(
           redirect: null,
           respondedAtMs: Date.now(),
         })
-      lease.noteCommitted(FEED)
+      commit(FEED)
       attestor.execute()
       await taint(lease, mint.nonce)
     })

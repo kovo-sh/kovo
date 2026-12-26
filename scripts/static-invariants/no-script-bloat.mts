@@ -103,7 +103,6 @@ const BASELINE_JSONS: readonly string[] = [
   'scripts/adt-primitive-debt-baseline.json',
   'scripts/arbitrary-caps-baseline.json',
   'scripts/architecture-ratchets-baseline.json',
-  'scripts/bl-heuristic-baseline.json',
   'scripts/brand-casts-baseline.json',
   'scripts/evidence-binding-baseline.json',
   'scripts/fixture-contamination-baseline.json',
