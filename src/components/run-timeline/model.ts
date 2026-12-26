@@ -1,8 +1,5 @@
 /** Pure model of the run timeline page: which rows show, what each one says, and where the keyboard goes next. */
-import type {
-  RunTimeline,
-  TimelineStepPage,
-} from '../../server/observability/run-timeline-tracer.ts'
+import type { RunTimeline, TimelineStepPage } from '../../actions/run-timeline.ts'
 import { assertNever } from '../../shared/run-status.ts'
 
 type Phase = RunTimeline['phases'][number]
@@ -279,8 +276,7 @@ export function keyAction(
       return focus(rows.find(candidate => candidate.id === row.parentId))
     case 'Enter':
       if (action.kind === 'open_step') return action
-      if (action.kind === 'toggle')
-        return { kind: 'set_open', id: row.id, open: !action.expanded }
+      if (action.kind === 'toggle') return { kind: 'set_open', id: row.id, open: !action.expanded }
       return null
     default:
       return null

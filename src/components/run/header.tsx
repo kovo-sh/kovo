@@ -297,7 +297,16 @@ export function RunHeader() {
         </div>
       )}
       <span className="relative flex flex-none items-center gap-1.5" ref={wrap} data-testid="run-header-actions">
-        {detail.runTimelineEnabled && <Link to="/runs/$runId/timeline" params={{ runId: r.id }} className={cn(runBtn({ variant: 'ghost' }), 'no-underline')} data-testid="run-timeline-link">Timeline</Link>}
+        {detail.runTimelineEnabled && (
+          <Link
+            to="/runs/$runId/timeline"
+            params={{ runId: r.id }}
+            className={cn(runBtn({ variant: 'ghost' }), 'no-underline')}
+            data-testid="run-timeline-link"
+          >
+            Timeline
+          </Link>
+        )}
         {action}
         <button
           type="button"

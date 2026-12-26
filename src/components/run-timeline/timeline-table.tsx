@@ -1,7 +1,7 @@
 /** The timeline as a network-panel-style tree: one row per phase, step and atomic step, over one shared time axis. */
 import { useEffect, useRef } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
-import type { RunTimeline } from '../../server/observability/run-timeline-tracer.ts'
+import type { RunTimeline } from '../../actions/run-timeline.ts'
 import { Icon } from '../run/icons.tsx'
 import type { IconName } from '../run/icons.tsx'
 import { cn } from '../run/tw.ts'
@@ -17,7 +17,8 @@ import {
 } from './model.ts'
 import type { RowStatus, TimeAxis, TimelineRow } from './model.ts'
 
-const COLUMNS = 'grid min-w-[880px] grid-cols-[minmax(290px,1.2fr)_216px_104px_92px_minmax(180px,2fr)]'
+const COLUMNS =
+  'grid min-w-[880px] grid-cols-[minmax(290px,1.2fr)_216px_104px_92px_minmax(180px,2fr)]'
 const CELL = 'flex min-w-0 items-center px-2.5'
 
 const TONES: Record<RowStatus['tone'], { icon: IconName; text: string; bar: string }> = {

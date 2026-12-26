@@ -5,7 +5,7 @@ import { hasRunningRow, parseOpen, serializeOpen } from '../../../components/run
 import { TimelineTable } from '../../../components/run-timeline/timeline-table.tsx'
 import { useLiveJson, useTicker } from '../../../components/run-timeline/use-live-json.ts'
 import { plural, runLabel } from '../../../components/run/format.ts'
-import type { RunTimeline } from '../../../server/observability/run-timeline-tracer.ts'
+import type { RunTimeline } from '../../../actions/run-timeline.ts'
 import { NotFoundView } from '../../__root.tsx'
 
 type TimelineSearch = { open?: string }
@@ -72,11 +72,16 @@ function LoadedTimeline({
         activeId={activeId}
         onActivate={onActivate}
         stepHref={stepId => {
-          const query = search.open === undefined ? '' : `?${new URLSearchParams({ open: search.open })}`
+          const query =
+            search.open === undefined ? '' : `?${new URLSearchParams({ open: search.open })}`
           return `/runs/${runId}/timeline/${stepId}${query}`
         }}
         onOpenChange={open =>
-          void navigate({ search: { open: serializeOpen(open) }, replace: true, resetScroll: false })
+          void navigate({
+            search: { open: serializeOpen(open) },
+            replace: true,
+            resetScroll: false,
+          })
         }
         onOpenStep={stepId =>
           void navigate({ to: '/runs/$runId/timeline/$stepId', params: { runId, stepId }, search })

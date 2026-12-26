@@ -68,7 +68,9 @@ export function LiveContent<T>({
   return (
     <>
       {state.staleReason && (
-        <Notice>Showing the last loaded state. The latest refresh failed: {state.staleReason}</Notice>
+        <Notice>
+          Showing the last loaded state. The latest refresh failed: {state.staleReason}
+        </Notice>
       )}
       {children(state.data)}
     </>

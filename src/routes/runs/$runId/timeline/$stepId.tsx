@@ -4,7 +4,7 @@ import { StepDetailView } from '../../../../components/run-timeline/step-detail.
 import { useLiveJson, useTicker } from '../../../../components/run-timeline/use-live-json.ts'
 import { runLabel } from '../../../../components/run/format.ts'
 import { FilePreview } from '../../../../components/run/views/run-files-viewer.tsx'
-import type { TimelineStepPage } from '../../../../server/observability/run-timeline-tracer.ts'
+import type { TimelineStepPage } from '../../../../actions/run-timeline.ts'
 
 export const Route = createFileRoute('/runs/$runId/timeline/$stepId')({ component: StepRoute })
 

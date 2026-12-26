@@ -255,7 +255,10 @@ test('a failed code graph marks its parents while later steps still show', () =>
   assert.ok(rows.includes('3 render the brief: ok'))
   assert.ok(stepPage(rec.events, 'parse the repository files').includes('The parser stopped.'))
   const page = stepPage(rec.events, 'render the brief')
-  assert.ok(page.includes('# Brief\n&lt;app-a&gt; &amp; every line of it'), 'the full text, escaped')
+  assert.ok(
+    page.includes('# Brief\n&lt;app-a&gt; &amp; every line of it'),
+    'the full text, escaped',
+  )
 })
 
 test('an older run says so and shows no time, bar or success', () => {
@@ -338,11 +341,14 @@ test('new run events trigger a refresh, and a dropped stream resumes after the l
     onRecorded: () => void (refreshes += 1),
   })
   const deliver = (id: number) =>
-    streams.at(-1)!.onmessage!.call(
-      null as unknown as EventSource,
-      new MessageEvent('message', { lastEventId: String(id) }),
-    )
-  const drop = () => streams.at(-1)!.onerror!.call(null as unknown as EventSource, new Event('error'))
+    streams
+      .at(-1)!
+      .onmessage!.call(
+        null as unknown as EventSource,
+        new MessageEvent('message', { lastEventId: String(id) }),
+      )
+  const drop = () =>
+    streams.at(-1)!.onerror!.call(null as unknown as EventSource, new Event('error'))
   deliver(7)
   assert.equal(refreshes, 0, 'already covered by the loaded page')
   deliver(8)

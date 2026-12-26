@@ -1,7 +1,7 @@
 /** One atomic step: when it ran, how it ended, and everything the host recorded about it. */
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import type { TimelineStepPage } from '../../server/observability/run-timeline-tracer.ts'
+import type { TimelineStepPage } from '../../actions/run-timeline.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { fmtN, plural } from '../run/format.ts'
 import { Icon } from '../run/icons.tsx'
@@ -237,13 +237,7 @@ function Facts({ rows }: { rows: readonly (readonly [string, ReactNode])[] }) {
   )
 }
 
-function Table({
-  head,
-  rows,
-}: {
-  head: readonly string[]
-  rows: readonly (readonly string[])[]
-}) {
+function Table({ head, rows }: { head: readonly string[]; rows: readonly (readonly string[])[] }) {
   const cell = 'border-0 border-b border-line px-2.5 py-1.5 text-left align-top'
   return (
     <div className="max-w-[900px] overflow-x-auto rounded-control border border-line">
