@@ -54,6 +54,7 @@ import {
 } from './prove-settlement-tenancy-tap.ts'
 import { drainPageCreateLanding } from './prove-page-create-span.ts'
 import { pinCanonicalRound } from './prove-auto-fork.ts'
+import { countForkIsolation } from './prove-fork-isolation.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
 import {
@@ -261,7 +262,9 @@ async function runIsolatedRound(
         await drainPageCreateLanding(state)
         // A forked round settles on the fork its probe ran in (disposed with the round, below).
         enterSettlementFork(state)
-        return close(await runner.settle(core, state, input, usedPlaintexts))
+        const result = await runner.settle(core, state, input, usedPlaintexts)
+        countForkIsolation(state, core.onCounter)
+        return close(result)
       }),
     ).catch(async (err: unknown): Promise<RoundExecutionResult> => {
       const ended = settlementTransportRejection(err, inferPathTemplate(input, state), onCounter)

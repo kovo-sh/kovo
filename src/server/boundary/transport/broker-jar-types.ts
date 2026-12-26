@@ -23,6 +23,8 @@ export interface JarCookieEntry {
   /** Origin of the latest `Set-Cookie` write: what an origin purge matches, never the cookie's reach (its `scope`). */
   origin: string
   readonly cookie: CustodyCookie
+  /** Copied, at some clone, out of a live jar (a write of the jar's own responses is not): never fork custody. */
+  readonly liveSeeded: boolean
   /** Epoch ms of the most recent Set-Cookie write for this jar entry. */
   setAt: number
   /**

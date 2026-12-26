@@ -36,6 +36,7 @@ import { queryPairsOf } from './prove-exchange-views.ts'
 import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
 import { recordForkScope } from './prove-fork-universe.ts'
+import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import { assertNoWithheldPageHop } from './prove-live-page-write-seal.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
@@ -185,7 +186,7 @@ export async function enrolCrossSitePageExchanges(
           usedHandles: [],
         }),
       })
-      recordForkScope(state, recorded.exchangeId, page)
+      recordForkScope(state, recorded.exchangeId, page, UNREAD_FORK_SESSION)
       core.onCounter?.(ENROLLED)
     }
   }

@@ -7,6 +7,7 @@ import { cookieHeaderPairs, type VaultCookieScope } from './boundary/transport/b
 import type { NamedSecret } from './redact.ts'
 import { assertNever } from '../shared/run-status.ts'
 import type { ForkLoginLatches, SessionIntent } from './boundary/auth/fork-session-contracts.ts'
+import type { S0SessionVault } from './boundary/auth/s0-session-vault.ts'
 import type { RuntimeHopRound } from './core/ports/kovo-scan-runtime-http.ts'
 import type { BoundaryStore as Store } from './core/ports/boundary-storage.ts'
 import type { RuntimeForkDial } from './core/ports/kovo-scan-runtime-http.ts'
@@ -640,6 +641,8 @@ function isolatedSessionPrincipal(personaHandle: string, headers: Record<string,
 export interface ResolvedBrokerPersonaHeaders {
   readonly kind: 'resolved'
   readonly personaHeaders: Record<string, string> | undefined
+  /** Where a fork hop's credential comes from; a live hop always rides a `live` one. */
+  readonly credentialSource: 'live' | 's0_immutable_vault' | 'fork_local_login'
   readonly isolatedKey: string | null
   /**
    * The session an expiry of this exchange re-logs in: `isolatedKey`, except that a fork hop still riding the shared
@@ -683,6 +686,8 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   isolatedSessions: IsolatedSessionCache
   /** What this run's forks taught about the sessions their clones lose. */
   forkLogins: ForkLoginLatches
+  /** The run's credentials as they stood before its first hop. */
+  s0Vault: S0SessionVault
   mintIsolatedSession?: MintIsolatedSessionHandler
   raceBurst?: boolean
 }): Promise<EffectiveBrokerPersonaHeaders> {
@@ -694,6 +699,7 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   const forkKey = req.forkDial !== undefined && personaHandle ? forkSessionKey(req.forkDial.forkId, ownKey) : null
   const universe: LoginUniverse = req.forkDial === undefined ? CANONICAL_LOGIN : { kind: 'fork', dial: req.forkDial }
   const isolatedKey = forkKey ?? ownKey
+  const loginSource = universe.kind === 'fork' ? 'fork_local_login' : 'live'
   if (refreshedHeaders) {
     // A retry rides the login its re-mint cached: it keeps that login's own time, so later hops see one credential.
     const login = isolatedKey && personaHandle
@@ -713,10 +719,14 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
     return {
       ...{ kind: 'resolved', personaHeaders: refreshedHeaders, isolatedKey, recoveryKey: isolatedKey, isolatedMintedAt: mintedAt },
       ...{ isolatedCookieScopes: login?.cookieScopes ?? [], isolatedFreshMint: null },
+      credentialSource: login === null ? 'live' : loginSource,
     }
   }
+  // A fork hop rides the pre-run credential itself, never the live copy of it a later re-login may replace.
+  const vaultKey = req.forkDial && personaHandle ? { runId, personaHandle, origin: initialOrigin } : null
+  const frozen = vaultKey && params.s0Vault.frozenCopyOf(vaultKey, fallbackHeaders)
   const shared: ResolvedBrokerPersonaHeaders = {
-    ...{ kind: 'resolved', personaHeaders: fallbackHeaders },
+    ...{ kind: 'resolved', personaHeaders: frozen ?? fallbackHeaders, credentialSource: frozen ? 's0_immutable_vault' : 'live' },
     ...{ isolatedKey: null, recoveryKey: forkKey, isolatedMintedAt: 0, isolatedCookieScopes: [], isolatedFreshMint: null },
   }
   if (!isolatedKey || !personaHandle || !mintIsolatedSession) return shared
@@ -727,19 +737,21 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   const held = ownKey === null ? isolatedSessions.cached(mintKey) : null
   const latchKey = { runId, s0Epoch: req.forkDial?.s0Epoch ?? null, personaHandle }
   const latched = ownKey === null && held === null && params.forkLogins.requiresLogin(latchKey, req)
-  if (ownKey === null && ((held === null && !latched) || req.authMutation)) return shared
+  const leftVault = ownKey === null && held === null && frozen === null && vaultKey !== null && req.forkDial !== undefined &&
+    params.s0Vault.requiresForkLogin(vaultKey, req.forkDial, req) ? { key: vaultKey, dial: req.forkDial } : null
+  if (ownKey === null && ((held === null && !latched && leftVault === null) || req.authMutation)) return shared
   const outcome: IsolatedSessionMintOutcome =
     held === null
       ? await isolatedSessions.getOrMint(mintKey, loginIn(mintIsolatedSession, universe))
       : { kind: 'session', lookup: held }
   switch (outcome.kind) {
     case 'unisolatable':
+      if (leftVault) params.s0Vault.noteFailedLogin(leftVault.key, leftVault.dial, outcome.kind)
       return shared
     case 'mint_failed':
-      if (latched) {
-        params.forkLogins.releaseFailed(latchKey, outcome.error)
-        return shared
-      }
+      if (leftVault) params.s0Vault.noteFailedLogin(leftVault.key, leftVault.dial, outcome.error)
+      if (latched) params.forkLogins.releaseFailed(latchKey, outcome.error)
+      if (latched || leftVault) return shared
       return { kind: 'isolated_mint_failed', isolatedKey, personaHandle, error: outcome.error }
     case 'session': {
       const { lookup } = outcome
@@ -749,7 +761,7 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
       const isolatedFreshMint = evicts ? { origin: initialOrigin, startedAt, headers: lookup.headers } : null
       return {
         ...{ kind: 'resolved', personaHeaders: lookup.headers, isolatedKey, recoveryKey: isolatedKey, isolatedMintedAt: lookup.mintedAt },
-        ...{ isolatedCookieScopes: lookup.cookieScopes, isolatedFreshMint },
+        ...{ isolatedCookieScopes: lookup.cookieScopes, isolatedFreshMint, credentialSource: loginSource },
       }
     }
     default:

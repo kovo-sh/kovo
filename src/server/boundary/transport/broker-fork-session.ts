@@ -15,6 +15,14 @@ import { personaLoginKey } from './broker-session-generations.ts'
 import type { PersonaSessionSentinel } from './persona-session-sentinel.ts'
 import { callerCarrierRejected, vaultCarried } from './persona-caller-carrier.ts'
 import { exchangeSessionEnd, sessionExpiryTrigger } from './persona-custody-host.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import type {
+  ForkHopSession,
+  ForkSessionGap,
+  RuntimeForkDial,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
+import type { BrokerHttpRequest } from './broker-types.ts'
 
 /** Storage event: a fork's own re-login failed; the exchange is no evidence and the live session is untouched. */
 const FORK_RELOGIN_FAILED_EVENT = 'broker.fork_session.relogin_failed'
@@ -79,4 +87,47 @@ function forkRefreshTrigger(x: PersonaSessionSentinel, signal: SessionExpirySign
     signal.reason,
     exchangeSessionEnd({ callerRevocation: x.callerRevocation }),
   )
+}
+
+/** Why the cookies one hop sends are not all its fork's own (`null`: they are, or they are vault cookies). */
+export function forkCookieGapOf(
+  req: Pick<BrokerHttpRequest, 'hostCookieSlotSwap'>,
+  { binding, eligibleJarEntries }: NonNullable<ExchangeHopState['hopCookieLineage']>,
+): ForkSessionGap | null {
+  if (req.hostCookieSlotSwap !== undefined) return 'caller_credential'
+  const inherited = binding.jarCookieNames.some(name =>
+    (eligibleJarEntries.get(name) ?? []).some(entry => entry.liveSeeded),
+  )
+  return inherited ? 'live_jar_cookie' : null
+}
+
+/** The session an exchange on `dial` rode, every redirect hop included. A gap outranks the credential's own custody. */
+export function forkHopSessionOf(
+  { forkId }: Pick<RuntimeForkDial, 'forkId'>,
+  s: Pick<
+    ExchangeHopState,
+    | 'effectivePersona'
+    | 'forkCookieGap'
+    | 'initialOrigin'
+    | 'personaHandle'
+    | 'url'
+    | 'wireCredentialProvenance'
+  >,
+): ForkHopSession {
+  const gap = (reason: ForkSessionGap): ForkHopSession => ({ kind: 'unattested', reason })
+  const { authMutated, callerAuthHeaderNames } = s.wireCredentialProvenance
+  if (s.url.origin !== s.initialOrigin) return gap('cross_origin_hop')
+  if (authMutated || callerAuthHeaderNames.length > 0) return gap('caller_credential')
+  if (s.forkCookieGap !== null) return gap(s.forkCookieGap)
+  const { personaHeaders, credentialSource } = s.effectivePersona
+  if (!s.personaHandle || personaHeaders === undefined) return { kind: 'anonymous', forkId }
+  switch (credentialSource) {
+    case 'live':
+      return gap('live_credential')
+    case 's0_immutable_vault':
+    case 'fork_local_login':
+      return { kind: credentialSource, forkId, personaHandle: s.personaHandle }
+    default:
+      return assertNever(credentialSource, 'BrokerCredentialSource')
+  }
 }

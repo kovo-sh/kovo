@@ -47,6 +47,7 @@ import {
   type HopDial,
   type HopDialSource,
 } from './prove-fork-universe.ts'
+import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import { admitPageHop } from './prove-live-page-write-seal.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import { acquireSurfaceCsrfPreWindow } from './choreography/csrf-surface-custody.ts'
@@ -293,7 +294,8 @@ export function openPlaywrightRoundRecorder(
           usedHandles: [...usedHandles],
         }),
       })
-      recordForkScope(state, recorded.exchangeId, { dial: page })
+      const session = exchange.forkSession ?? UNREAD_FORK_SESSION
+      recordForkScope(state, recorded.exchangeId, { dial: page }, session)
       recordDiffArmPageHop(recorded, hop.redirectedFrom)
       queuePageCreateLanding(core, state, recorded)
       core.onCounter?.(LIVE_ROUND_HOP_COMMITTED)

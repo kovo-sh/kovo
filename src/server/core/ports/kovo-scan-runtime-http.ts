@@ -121,6 +121,31 @@ export interface RuntimeForkDial {
   readonly s0Epoch: string | null
 }
 
+/** Why the broker cannot say that a fork hop's session owes nothing to the live run. */
+export type ForkSessionGap =
+  /** It rode the live run's current credential, which is not the one frozen before the run. */
+  | 'live_credential'
+  /** It sent a jar cookie the fork's jar inherited from a live one and no response of the fork re-issued. */
+  | 'live_jar_cookie'
+  /** It sent a credential of the caller's, or a mutated one. */
+  | 'caller_credential'
+  /** A redirect left the target origin. */
+  | 'cross_origin_hop'
+  /** The hop's channel reports no session reading. */
+  | 'channel_unread'
+
+/** Which session one fork-dialed hop rode, read by the broker off the credential and cookies it sent. */
+export type ForkHopSession =
+  /** No persona credential. */
+  | { readonly kind: 'anonymous'; readonly forkId: string }
+  /** `s0_immutable_vault`: the credential frozen before the run's first hop. `fork_local_login`: minted on this fork. */
+  | {
+      readonly kind: 's0_immutable_vault' | 'fork_local_login'
+      readonly forkId: string
+      readonly personaHandle: string
+    }
+  | { readonly kind: 'unattested'; readonly reason: ForkSessionGap }
+
 /** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
 export interface RuntimeHostCookieSlotSwap {
   readonly name: string
@@ -290,6 +315,8 @@ export interface RuntimeHttpResponse {
   readonly jarLineage?: JarLineage
   /** The jar entries this persona read presented (host custody only); absent = not a snapshotted hop. */
   readonly jarSnapshot?: RuntimeJarSnapshotHandle
+  /** The session this fork-dialed hop rode; absent = a live hop, or no broker read it. */
+  readonly forkSession?: ForkHopSession
   /** DJ-RCP S3 (CE-13/CE-21): the broker cut at least one raw response `Set-Cookie` line; absent = no cut attested. */
   readonly responseSetCookieHeaderTruncated?: boolean
   /** Absent = no broker attested the wire request: a CSRF token-carrier read fails closed (the token may have ridden). */

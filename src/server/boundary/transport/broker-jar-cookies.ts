@@ -57,6 +57,7 @@ export function parseSetCookieHeaderEntries(
           partition: parsed.partitioned ? { kind: 'declared' } : { kind: 'none' },
           lifetime: until === null ? { kind: 'session' } : { kind: 'until', at: until },
         },
+        liveSeeded: false,
         setAt: now,
         rotatedFromResponse: true,
         writeCount: 0,
