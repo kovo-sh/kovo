@@ -16,12 +16,9 @@ import {
 } from '../../core/http/auth-denial-codes.ts'
 import { isGenericFailureToken } from '../../core/http/wire-failure-token.ts'
 import { decodeMultipartEnvelope } from '../multipart-envelope.ts'
-import {
-  decodeNextFlightPayload,
-  httpAuthDenialKind,
-  isFlightMediaType,
-  readNextActionResponse,
-} from '../../core/http/next-flight.ts'
+import type { FlightCeilingReason } from '../../core/http/flight-framing.ts'
+import { type FlightPayloadRead, readFlightPayload } from '../../core/http/flight-payload-read.ts'
+import { httpAuthDenialKind, isFlightMediaType } from '../../core/http/next-flight.ts'
 import type {
   ArgSlot,
   CodecRequestMatch,
@@ -29,6 +26,7 @@ import type {
   DecodedOperation,
   ProtocolRequestView,
   ProtocolResponseView,
+  RestBodyRead,
 } from '../operation-types.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
@@ -53,6 +51,7 @@ import {
   isRecord,
   outcomeFromHttpStatus,
   statusFacts,
+  statusFailureDecode,
   worstErrorHit,
 } from '../wire-error.ts'
 import {
@@ -200,6 +199,52 @@ function jsonBodyArgs(
   return out
 }
 
+/** The text opens as a JSON container, or its media type is JSON (`application/json`, any `+json` suffix). */
+function claimsJson(req: Pick<ProtocolRequestView, 'headers'>, text: string): boolean {
+  const media = (headerCI(req.headers, 'content-type').split(';')[0] ?? '').trim().toLowerCase()
+  const head = text.trimStart()[0]
+  return media === 'application/json' || media.endsWith('+json') || head === '{' || head === '['
+}
+
+/** A multipart body is read only when its envelope decodes and every part is a named field. */
+function multipartBodyRead(req: ProtocolRequestView, text: string): RestBodyRead {
+  if (text.length > MAX_JSON_PARSE_CHARS) return { kind: 'unread', reason: 'oversized' }
+  const env = decodeMultipartEnvelope(headerCI(req.headers, 'content-type'), text)
+  return env?.boundarySource === 'header' &&
+    env.parts.length > 0 &&
+    env.parts.every(part => part.name !== null)
+    ? { kind: 'fields' }
+    : { kind: 'unread', reason: 'multipart_undecodable' }
+}
+
+/** How {@link decodeRestRequest} read the body, by the same precedence: JSON object, form, multipart, then the rest. */
+function restBodyReadOf(req: ProtocolRequestView): RestBodyRead {
+  const { body } = req
+  if (body.kind === 'absent') return { kind: 'none' }
+  const json = bodyJsonOf(body)
+  if (isRecord(json)) return { kind: 'fields' }
+  if (body.kind === 'pre_parsed_lossy') return { kind: 'document', value: body.value }
+  const text = body.rawText
+  if (text.trim() === '') return { kind: 'none' }
+  if (hasMediaType(req.headers, 'application/x-www-form-urlencoded')) return { kind: 'fields' }
+  if (hasMediaType(req.headers, 'multipart/form-data')) return multipartBodyRead(req, text)
+  switch (body.kind) {
+    case 'json_unique':
+      return { kind: 'document', value: json }
+    case 'json_duplicate_key':
+      return { kind: 'unread', reason: 'json_duplicate_key' }
+    case 'json_oversized':
+      return { kind: 'unread', reason: 'oversized' }
+    case 'text':
+      return {
+        kind: 'unread',
+        reason: claimsJson(req, text) ? 'malformed_json' : 'other_media_type',
+      }
+    default:
+      return assertNever(body)
+  }
+}
+
 /** REST request: `METHOD /normalized/path`; args from query, path `:id` slots, and a JSON / form body. */
 export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch<'rest'> {
   const argSlots: ArgSlot[] = []
@@ -242,6 +287,7 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch<'
   const isReadOperation = isReplaySafeReadMethod(req.method)
   return {
     transport: 'rest',
+    bodyRead: restBodyReadOf(req),
     fidelity: { kind: 'exact' },
     opId: `${req.method} ${req.pathTemplate}`,
     isReadOperation,
@@ -281,22 +327,61 @@ export function classifyErrorEnvelope(json: unknown): EnvelopeHit | null {
   return envelopeHitOf(decodeErrorEnvelope(json, 'envelope'))
 }
 
-/** 2xx RSC Flight body via the Flight classifier: auth digests / login redirects deny, error rows never `ok`. */
-function decodeFlightOverRest(res: ProtocolResponseView): CodecResponseDecode {
-  const { cls, denialKind } = readNextActionResponse({
-    status: res.status,
-    headers: res.headers,
-    body: res.bodyText ?? null,
-  })
-  if (denialKind !== null) return flightDenialDecode(cls, denialKind)
-  if (cls !== 'success') return { outcome: 'error', hasSubstantiveData: false }
-  const data = decodeNextFlightPayload(res.bodyText ?? '') // non-strict: `$L` refs stay raw
-  return {
-    outcome: 'ok',
-    hasSubstantiveData: isSubstantive(data),
-    ...(data !== undefined ? { dataPayload: data } : {}),
+/**
+ * One Flight reading as a decode. The host's own ceiling is no answer of the target (`host_ceiling`); a cut or cyclic
+ * stream stays an untyped `error`; a success whose value cannot be named stays an `ok` with no data.
+ */
+export function flightReadDecode(read: FlightPayloadRead, status: number): CodecResponseDecode {
+  switch (read.kind) {
+    case 'refused':
+      return flightDenialDecode(read.cls, read.denialKind)
+    case 'data':
+      return {
+        outcome: 'ok',
+        hasSubstantiveData: isSubstantive(read.value),
+        dataPayload: read.value,
+      }
+    case 'no_data':
+      return { outcome: 'ok', hasSubstantiveData: false }
+    case 'target_error':
+      return { outcome: 'error', hasSubstantiveData: false }
+    case 'not_flight':
+      return statusFailureDecode(status)
+    case 'unread':
+      return unreadFlightDecode(read.reason)
+    default:
+      return assertNever(read)
   }
 }
+
+function unreadFlightDecode(reason: FlightCeilingReason): CodecResponseDecode {
+  switch (reason) {
+    case 'host_ceiling':
+      return { outcome: 'host_ceiling', ceiling: 'flight_oversized', hasSubstantiveData: false }
+    case 'cut_mid_chunk':
+    case 'ref_overflow_or_cycle':
+      return { outcome: 'error', hasSubstantiveData: false }
+    case 'dangling_ref':
+    case 'ambiguous_row_id':
+      return { outcome: 'ok', hasSubstantiveData: false }
+    default:
+      return assertNever(reason)
+  }
+}
+
+function assertNever(value: never): never {
+  throw new TypeError(`unhandled REST codec reading ${JSON.stringify(value)}`)
+}
+
+/** 2xx RSC Flight body: auth digests / login redirects deny, error rows never `ok`; `$L` refs stay raw (non-strict). */
+const decodeFlightOverRest = (res: ProtocolResponseView): CodecResponseDecode =>
+  flightReadDecode(
+    readFlightPayload(
+      { status: res.status, headers: res.headers, body: res.bodyText ?? null },
+      false,
+    ),
+    res.status,
+  )
 
 // @syntactic-regex: wire-grammar `ENVELOPE_KEYS` — JSON error-envelope slot names (a subset), not a semantic wordlist
 const DIRECT_REST_CODE_KEYS: ReadonlySet<string> = new Set(['code', 'type', 'error'])

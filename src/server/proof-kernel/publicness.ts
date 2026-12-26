@@ -472,12 +472,12 @@ export function assessPublicness(args: {
   })
   // No value-based exclusion here (`VALUE-BASED-CREDENTIAL-FREE` R3-05 review): an authenticated probe's differential
   // values include object selectors (`?id=x` vs a denied `?id=y`), so an anonymous same-object 2xx stays public.
-  // Audit 15 (A1): an anonymous 2xx whose body was cut (or repeats a key) has no single reading; its whole body may be
-  // the very payload, so losing its bytes never lifts the veto (a `json`-less read is otherwise skipped).
+  // Audit 15 (A1): an anonymous 2xx whose body was cut, repeats a key or passes a host read ceiling has no single reading;
+  // it may be the very payload, so losing its bytes never lifts the veto (a `json`-less read is otherwise skipped).
   const servedReading = (step: ImpactStep): 'read' | 'unread' | 'none' =>
     step.json !== undefined && step.json !== null
       ? 'read'
-      : stepBodyAmbiguous(step)
+      : stepBodyAmbiguous(step) || decodeStepResponse(step).outcome === 'host_ceiling'
         ? 'unread'
         : 'none'
   const anonymousRead = [

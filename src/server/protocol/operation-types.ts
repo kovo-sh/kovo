@@ -99,9 +99,30 @@ export type WsFraming =
       readonly hasRefusedBatch: boolean
     }
 
+/**
+ * What the REST codec read of a request body. `args` holds only the `fields` reading, so a body of any other shape is
+ * named here instead of looking like a request that sent none.
+ */
+export type RestBodyRead =
+  /** No body, or a blank one. */
+  | { readonly kind: 'none' }
+  /** A JSON object, form or multipart body: every field is in `args`. */
+  | { readonly kind: 'fields' }
+  /** A JSON array or scalar root. */
+  | { readonly kind: 'document'; readonly value: unknown }
+  | {
+      readonly kind: 'unread'
+      readonly reason:
+        | 'other_media_type'
+        | 'malformed_json'
+        | 'json_duplicate_key'
+        | 'multipart_undecodable'
+        | 'oversized'
+    }
+
 /** The closed per-transport facts of a decoded request, discriminated on `transport`. */
 export type OperationFacts =
-  | { readonly transport: 'rest' }
+  | { readonly transport: 'rest'; readonly bodyRead: RestBodyRead }
   | {
       readonly transport: 'graphql'
       readonly isBatch: boolean
@@ -204,12 +225,12 @@ export type OutcomeFacts =
   | { readonly outcome: 'error'; readonly errorCause?: ErrorCause }
 
 /**
- * L1-06: a `2xx` JSON reply past a host read ceiling. The limit is ours, so it states nothing about the target: never an
+ * L1-06: a `2xx` JSON or Flight reply past a host read ceiling. The limit is ours, so it states nothing about the target: never an
  * `ok` (no credit), and never an `error` or a denial either (a large served record is no refusal).
  */
 export interface HostCeilingFacts {
   readonly outcome: 'host_ceiling'
-  readonly ceiling: 'json_oversized'
+  readonly ceiling: 'json_oversized' | 'flight_oversized'
 }
 
 interface DecodedData {

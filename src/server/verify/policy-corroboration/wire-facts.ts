@@ -47,6 +47,7 @@ import {
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import { restObjectArgs } from './rest-object-args.ts'
 import {
   foldOutcome,
   foldStatus,
@@ -506,13 +507,13 @@ export function maskMinted(value: unknown, minted: readonly string[]): unknown {
 
 /**
  * The decoded arguments that name a request's object. On a multiplexed transport they include GraphQL inline literals
- * (`invoice(id: 1)`), and `null` marks a request the protocol cannot decode in full; a REST request is never `null`.
+ * (`invoice(id: 1)`). `null` marks a request the protocol cannot decode in full, a REST body it cannot read included.
  */
 export function objectArgsOf(
   f: KisFact,
   decoded: DecodedRequest,
 ): Readonly<Record<string, unknown>> | null {
-  if (decoded.transport === 'rest') return decoded.args
+  if (decoded.transport === 'rest') return restObjectArgs(decoded)
   const meta = decodeRequestArgsMeta(protocolInputOf(f), decoded)
   return meta.decodeSucceeded ? meta.args : null
 }
