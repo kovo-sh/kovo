@@ -5,6 +5,10 @@
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostReceiptRefusalCode } from '../../core/ports/reject-reason-codes.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
+import {
+  confirmedOracleRefs,
+  type OracleRef,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 
 /** The identity a confirmed receipt persists under, or the typed reason the host refuses to persist it. */
@@ -26,6 +30,24 @@ export function confirmingRound(outcome: ProofScriptOutcome): Record<string, unk
     if (round && typeof round === 'object') return round as Record<string, unknown>
   }
   return null
+}
+
+/**
+ * The oracle classes a confirmed proof settles on the board: the confirming round's own settled mode / class / oracle
+ * first, then the `--mode` the prove named.
+ */
+export function settledOracleRefsOf(
+  oracle: string,
+  mode: string | null,
+  outcome: ProofScriptOutcome,
+): readonly OracleRef[] {
+  const round = confirmingRound(outcome)
+  return confirmedOracleRefs(oracle, [
+    round?.['mode'],
+    round?.['vulnClass'],
+    round?.['oracle'],
+    mode,
+  ])
 }
 
 /**

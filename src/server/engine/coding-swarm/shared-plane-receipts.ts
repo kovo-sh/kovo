@@ -31,6 +31,10 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import type { PersistedProveArtifact } from '../../verify/coding-prove/prove-artifact.ts'
+import {
+  confirmedOracleRefs,
+  type OracleRef,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
 import type { ConfirmedFindingRef } from '../../verify/finding-sink.ts'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
@@ -114,6 +118,8 @@ export type SwarmConfirmationInput =
       readonly kind: 'agentic'
       readonly workerId: string
       readonly oracle: string
+      /** The oracle classes its receipt proves (`settledOracleRefsOf`). */
+      readonly settles: readonly OracleRef[]
       readonly receiptId: string
       readonly operationKey: string | null
       readonly origin: CanonicalOrigin | null
@@ -213,6 +219,7 @@ export function agenticConfirmationOf(
   workerId: string,
   c: {
     readonly oracle: string
+    readonly settles: readonly OracleRef[]
     readonly subject: string | null
     readonly origin: CanonicalOrigin | null
     readonly receiptId: string
@@ -224,8 +231,20 @@ export function agenticConfirmationOf(
     published === null
       ? { kind: 'worker_script', scriptSource: script }
       : { kind: 'host_published', proof: published }
-  const { oracle, receiptId, subject: operationKey, origin } = c
-  return { kind: 'agentic', workerId, oracle, receiptId, operationKey, origin, proof }
+  const { oracle, settles, receiptId, subject: operationKey, origin } = c
+  return { kind: 'agentic', workerId, oracle, settles, receiptId, operationKey, origin, proof }
+}
+
+/** The oracle classes a confirmation proves; the floor carries no receipt facts, so its oracle name alone decides. */
+export function provedOracleRefsOf(input: SwarmConfirmationInput): readonly OracleRef[] {
+  switch (input.kind) {
+    case 'floor':
+      return confirmedOracleRefs(input.oracle, [])
+    case 'agentic':
+      return input.settles
+    default:
+      return assertNever(input, 'SwarmConfirmationInput')
+  }
 }
 
 /** `[A-Za-z0-9_-]`: the characters a host canary marker run spans (`countHostMarkers`). */

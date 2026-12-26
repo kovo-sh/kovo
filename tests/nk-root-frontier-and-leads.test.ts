@@ -2,6 +2,7 @@
  * A lead is off `open_leads` only while a worker holds its claim, or once its exact route and oracle is confirmed on
  * the board. A holder that stops without that gives the lead back (`$0`, no LLM).
  */
+import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
@@ -64,7 +65,8 @@ function rootHarness() {
   const open = (): number => Number(/ open_leads=(\d+)/.exec(root.hostFacts())?.[1] ?? '0')
   const confirm = (receiptId: string, oracle: string, op: string): void => {
     const proof = { kind: 'worker_script', scriptSource: 'return 1' } as const
-    const base = { kind: 'agentic', workerId: 'w1', receiptId, proof } as const
+    const settles = confirmedOracleRefs(oracle, [])
+    const base = { kind: 'agentic', workerId: 'w1', receiptId, settles, proof } as const
     assert.ok(
       board.markConfirmed({ ...base, oracle, operationKey: operationKey(op), origin: null }),
     )

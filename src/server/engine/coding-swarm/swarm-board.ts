@@ -43,6 +43,7 @@ import {
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
+import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { BoardLeadLifecycle } from './board-lead-lifecycle.ts'
 import { leadDedupKey } from './board-lead-key.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
@@ -52,6 +53,7 @@ import {
   confirmationSeverityOf,
   type ConfirmedCapsule,
   type HostConfirmedProof,
+  provedOracleRefsOf,
   type SwarmBoardReceiptPlane,
   type SwarmConfirmationInput,
 } from './shared-plane-receipts.ts'
@@ -174,6 +176,8 @@ export type SwarmBoardEvent =
       readonly kind: 'confirmed'
       readonly workerId: string
       readonly oracle: string
+      /** The oracle classes it proves: what settles a lead. */
+      readonly settles: readonly OracleRef[]
       readonly receiptId: string
       /** The confirmed operation; `null` when the proof names none that is method-exact. */
       readonly operationKey: CanonicalOperationKey | null
@@ -674,6 +678,7 @@ export class SwarmBoard {
       kind: 'confirmed',
       workerId,
       oracle,
+      settles: provedOracleRefsOf(c),
       receiptId,
       operationKey,
       origin,

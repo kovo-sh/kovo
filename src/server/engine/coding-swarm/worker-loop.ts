@@ -31,6 +31,8 @@ import {
   type TurnProgress,
 } from '../../core/budgets/turn-gate.ts'
 import { agenticConfirmationOf } from './shared-plane-receipts.ts'
+import { settledOracleRefsOf } from './seam-receipt-identity.ts'
+import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { recordBoardConfirmation } from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
 import { renderSwarmBoardEvent } from './swarm-board.ts'
@@ -155,6 +157,8 @@ export function createSwarmRunLedger(): SwarmRunLedger {
 /** One kernel-settled confirmation a worker scored (receipt-bearing; `subject`: its method-exact operation, or `null`). */
 export interface MinimalConfirmation {
   readonly oracle: string
+  /** The oracle classes the receipt proves. */
+  readonly settles: readonly OracleRef[]
   readonly subject: string | null
   /** The origin the host recorded its probe on (`null`: none attested). */
   readonly origin: CanonicalOrigin | null
@@ -745,8 +749,9 @@ class MinimalCodingWorker {
       const settled = settledOracleOf(oracle, outcome)
       const subject = confirmedSubjectOf(outcome, args.op ?? undefined)
       const origin = attestedOriginOf(outcome)
+      const settles = settledOracleRefsOf(settled, args.mode ?? null, outcome)
       const { receiptId } = outcome
-      this.boardConfirmation({ oracle: settled, subject, origin, receiptId }, script)
+      this.boardConfirmation({ oracle: settled, settles, subject, origin, receiptId }, script)
     }
     if (r.confirmed && outcome.escalation)
       rt.telemetry.recordCounter('coding_prove.confirm_escalation_rendered')

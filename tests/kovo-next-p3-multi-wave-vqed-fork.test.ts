@@ -2,6 +2,7 @@
  * KOVO-NEXT-P3: the byte-identical KV-prefix `attempt_group` fork with first-`CONFIRMED` sibling cancel and the board's
  * calibrated-severity confirmation tally.
  */
+import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -71,6 +72,7 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
   const settles = (workerId: string) => ({
     workerId,
     oracle: 'bola',
+    settles: confirmedOracleRefs('bola', []),
     operationKey: LEAD.route,
     origin: null,
   })
@@ -197,6 +199,7 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
       kind: 'agentic',
       workerId: 'w1',
       oracle: 'bola',
+      settles: confirmedOracleRefs('bola', []),
       receiptId: 'r1',
       operationKey: 'GET /items/:id',
       origin: null,

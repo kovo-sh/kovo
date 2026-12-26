@@ -18,6 +18,7 @@
  * and the runner log. No file named `runner.log` exists in this tree: the runner's log surface is the target server log
  * as the host persists it for the agent (`kovo.targetLogs` lines in the round output). Non-vacuity: the same 5-encoding scan must hit every canary on the raw wire / raw log.
  */
+import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -489,6 +490,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
       {
         origin: null,
         oracle: 'cross_tenant_read',
+        settles: confirmedOracleRefs('cross_tenant_read', []),
         subject: `GET ${r1.exchanges[0]!.path}`,
         receiptId: 'rcpt-cred-exfil-1',
       },

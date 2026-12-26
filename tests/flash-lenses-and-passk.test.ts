@@ -6,6 +6,7 @@
  *   2. When one attempt of a group confirms, the host posts an `attempt_group` fact to the running siblings and Root.
  *   3. `finish_scan` stays ungated (`FINISH-SCAN-POLICY: a`): no attempt / lead state holds it.
  */
+import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -85,6 +86,7 @@ const confirm = (workerId: string, receiptId: string): SwarmConfirmationInput =>
   kind: 'agentic',
   workerId,
   oracle: 'bola',
+  settles: confirmedOracleRefs('bola', []),
   receiptId,
   operationKey: 'GET /items/:id',
   origin: null,

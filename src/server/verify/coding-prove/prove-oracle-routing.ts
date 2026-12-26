@@ -9,6 +9,7 @@
  * route with the registry-derived catalog dialects that settle through it. Every other name table here (canonical
  * list, alias lookup) is derived from it, and a catalog dialect naming an unroutable oracle fails closed at load.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import {
   isOobLabel,
@@ -249,6 +250,90 @@ export function settlementOracleName(name: string): string {
   // The terminal arm dispatches a kernel family by its exact id, so an alias of its route settles as that family.
   if (listed !== undefined) return isKernelFamily(listed.canonical) ? listed.canonical : name
   return nearMissRouteOf(normalized)?.claim ?? name
+}
+
+declare const canonicalOracle: unique symbol
+/** A route's canonical name, minted only by {@link parseOracleRef}. */
+export type CanonicalOracleId = string & { readonly [canonicalOracle]: true }
+
+/**
+ * What an oracle name speaks for: a whole `route`, one `narrower` class of a route that settles several distinct ones
+ * (`cmdi` of `compute_expr`), or a name no route owns.
+ */
+export type OracleRef =
+  | { readonly kind: 'route'; readonly canonical: CanonicalOracleId }
+  | { readonly kind: 'narrower'; readonly canonical: CanonicalOracleId; readonly sub: string }
+  | { readonly kind: 'unlisted'; readonly normalized: string }
+
+/**
+ * The class `name` declares within `route`: the route's own kernel class when both share a taxonomy entry (`sql_injection`
+ * and `sqli_boolean` are both `sqli`), else the name itself when it has a taxonomy entry or is a registry mode; `null`
+ * when the registry does not say (`cors`, or the canonical name of a multi-class route).
+ */
+function declaredClassOf(route: ProveOracleDescriptor, name: string): string | null {
+  const id = lookupVulnTaxonomy(name)?.id
+  if (id !== undefined && id === lookupVulnTaxonomy(route.kernelVulnClass)?.id) return id
+  return id !== undefined || route.spec.modes.some(m => m.mode === name) ? name : null
+}
+
+/** Whether the route's own names declare more than one class, so one name's proof is none of another's. */
+const settlesSeveralClasses = (route: ProveOracleDescriptor): boolean =>
+  new Set(route.aliases.map(a => declaredClassOf(route, a)).filter(c => c !== null)).size > 1
+
+/**
+ * Normalize an oracle name (canonical, alias in any case, or near miss) into its {@link OracleRef}. An alias of a
+ * multi-class route whose class the registry does not declare stays narrower under its own name (never the whole route).
+ */
+export function parseOracleRef(name: string): OracleRef {
+  const route = resolveOracleRoute(name)
+  if (route === null) return { kind: 'unlisted', normalized: normalizeOracleName(name) }
+  const canonical = route.canonical as CanonicalOracleId
+  const settled = normalizeOracleName(settlementOracleName(name))
+  const declared = declaredClassOf(route, settled)
+  if (!settlesSeveralClasses(route) || (declared === null && settled === route.canonical))
+    return { kind: 'route', canonical }
+  return { kind: 'narrower', canonical, sub: declared ?? settled }
+}
+
+/**
+ * The refs a confirmation of `oracle` proves. On a multi-class route: the first of the host-`attested` names (receipt
+ * facts, most specific first), the called name, then the route's kernel class (the class a receipt naming none persists
+ * under) that declares a class of this route; plus the called name itself when the registry declares no class for it.
+ */
+export function confirmedOracleRefs(
+  oracle: string,
+  attested: readonly unknown[],
+): readonly OracleRef[] {
+  const called = parseOracleRef(oracle)
+  const route = resolveOracleRoute(oracle)
+  if (route === null || !settlesSeveralClasses(route)) return [called]
+  const classOf = (name: unknown): string | null =>
+    typeof name === 'string' && resolveOracleRoute(name) === route
+      ? declaredClassOf(route, normalizeOracleName(settlementOracleName(name)))
+      : null
+  const sub = [...attested, oracle, route.kernelVulnClass].map(classOf).find(c => c !== null)
+  const undeclared = called.kind === 'narrower' && classOf(oracle) === null
+  if (sub === undefined) return [called]
+  const canonical = route.canonical as CanonicalOracleId
+  return [{ kind: 'narrower', canonical, sub }, ...(undeclared ? [called] : [])]
+}
+
+/** Whether a confirmation proving `confirmed` settles a lead naming `lead`: a whole-route lead takes any class of it. */
+export function oracleRefSettles(lead: OracleRef, confirmed: OracleRef): boolean {
+  switch (lead.kind) {
+    case 'route':
+      return confirmed.kind !== 'unlisted' && confirmed.canonical === lead.canonical
+    case 'narrower':
+      return (
+        confirmed.kind === 'narrower' &&
+        confirmed.canonical === lead.canonical &&
+        confirmed.sub === lead.sub
+      )
+    case 'unlisted':
+      return confirmed.kind === 'unlisted' && confirmed.normalized === lead.normalized
+    default:
+      return assertNever(lead, 'OracleRef')
+  }
 }
 
 function requireRoute(canonical: string): ProveOracleDescriptor {

@@ -9,6 +9,7 @@
  *   (e) an infra relabel keeps the round's own hint; a lead naming no oracle never cancels its pass@k sibling;
  *   (f) a held `finish_scan` joins the running child: a Root that only re-issues it ends the scan without polling.
  */
+import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -363,6 +364,7 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
       origin: null,
       workerId: 'w4',
       oracle: 'bola',
+      settles: confirmedOracleRefs('bola', []),
       operationKey: operationKey(route),
     })
     assert.deepEqual(cancelled, ['w1'])

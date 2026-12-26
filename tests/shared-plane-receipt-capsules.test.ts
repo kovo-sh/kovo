@@ -3,6 +3,7 @@
  * `receipts/<receiptId>.json` capsule + one `confirmed-findings.jsonl` line through the board's receipt plane; a sibling
  * reads the host-persisted `scriptSource` back from disk; a capsule a host canary marker survives in is refused.
  */
+import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -88,6 +89,7 @@ test('every new confirmed row writes one capsule + index line; duplicates write 
   )
   const c = {
     oracle: 'cross_tenant_read',
+    settles: confirmedOracleRefs('cross_tenant_read', []),
     subject: 'GET /api/orders/:id/lines',
     origin: null,
     receiptId: 'rcpt-agentic-2',
@@ -137,6 +139,7 @@ test('a sibling reads the host-persisted scriptSource back cleanly (credentials 
   )
   const c = {
     oracle: 'cross_tenant_read',
+    settles: confirmedOracleRefs('cross_tenant_read', []),
     subject: 'GET /api/orders/:id',
     origin: null,
     receiptId: 'rcpt-3',
@@ -149,7 +152,13 @@ test('a sibling reads the host-persisted scriptSource back cleanly (credentials 
   assert.ok(!source.includes('eyJhbGciOiJIUzI1NiJ9'), 'the bearer credential is redacted')
 
   // A runtime that published no host proof for the receipt still records the worker's own script, uncalibrated.
-  const bare = { oracle: 'bola', subject: 'GET /x', origin: null, receiptId: 'rcpt-4' }
+  const bare = {
+    oracle: 'bola',
+    settles: confirmedOracleRefs('bola', []),
+    subject: 'GET /x',
+    origin: null,
+    receiptId: 'rcpt-4',
+  }
   const row = h.board.markConfirmed(agenticConfirmationOf(h.board, 'w2', bare, SCRIPT))
   assert.ok(row)
   assert.equal((h.capsule('rcpt-4')['proof'] as Record<string, unknown>)['source'], 'worker_script')
@@ -161,7 +170,13 @@ test('a host canary marker in a capsule refuses the write fail-closed', t => {
   h.capsules.bindPlane({ hostDir: h.hostDir, mountedAt: '/kovo-shared' })
   // A marker in a free-form value is scrubbed (the capsule still writes, the marker never reaches disk).
   const marked = `${SCRIPT}\n// seeded ${CANARY}`
-  const c = { oracle: 'bola', subject: 'GET /a', origin: null, receiptId: 'rcpt-5' }
+  const c = {
+    oracle: 'bola',
+    settles: confirmedOracleRefs('bola', []),
+    subject: 'GET /a',
+    origin: null,
+    receiptId: 'rcpt-5',
+  }
   assert.ok(h.board.markConfirmed(agenticConfirmationOf(h.board, 'w1', c, marked)))
   assert.ok(
     !readFileSync(join(h.hostDir, RECEIPT_CAPSULES_SUBDIR, 'rcpt-5.json'), 'utf8').includes(CANARY),
@@ -179,7 +194,13 @@ test('a host canary marker in a capsule refuses the write fail-closed', t => {
     { findingId: 'rcpt-6', created: true, calibration: CALIBRATED },
     planted,
   )
-  const p = { oracle: 'cross_tenant_read', subject: 'GET /b', origin: null, receiptId: 'rcpt-6' }
+  const p = {
+    oracle: 'cross_tenant_read',
+    settles: confirmedOracleRefs('cross_tenant_read', []),
+    subject: 'GET /b',
+    origin: null,
+    receiptId: 'rcpt-6',
+  }
   const row = h.board.markConfirmed(agenticConfirmationOf(h.board, 'w1', p, SCRIPT))
   assert.ok(row && row.kind === 'confirmed')
   assert.deepEqual(row.capsule, { kind: 'withheld', reason: 'host_marker_survived' })
