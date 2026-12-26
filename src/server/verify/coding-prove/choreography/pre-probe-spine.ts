@@ -8,7 +8,9 @@
  *   1. `owner_prg_readback` (FL-ANCHOR-ID): the owner's read of its PRG `302` / `303` create's `Location`;
  *   2. `owner_baseline_read`: the owner's read of the probe's exact target when its create returned the probed id but
  *      not the canary;
- *   3. `attacker_baseline`: the prober's REST parent-collection read of a same-tenant peer pair.
+ *   3. `owner_baseline_reread` (`public-relation-reread.ts`): the owner's single canary read replayed when its JSON
+ *      declares a public audience, so the kernel can tell a rotating page notice from a relation of the record;
+ *   4. `attacker_baseline`: the prober's REST parent-collection read of a same-tenant peer pair.
  *
  * Tenancy `write` / `delete` (`anchor < baseline < controls < stability < probe`, whoever owns each arm):
  *   1. `owner_baseline_read`: an in-round owner create the script never read back;
@@ -18,6 +20,7 @@
  *   4. the anonymous control ({@link PreProbeAnonMode}) on the round's isolated `control` jar;
  *   5. `control_first_peer`: the probe's request as a THIRD-tenant principal on its own forgery plane;
  *   6. `post_control_reread`: the owner's baseline replayed, the witness that the controls left the target as it was.
+ *   An owner-canary round gets the read spine's public-audience `owner_baseline_reread` right after arm 1.
  *   Arms 3, 5 and 6 are the CONTROL_FIRST set of a CANARY-LESS round, the one the causal kernel settles alone
  *   (`prove-canaryless-write-settlement.ts`). A round whose owner canary was served keeps its post-probe controls: a
  *   served pre-probe peer write would land the probe's own mutation canary first (`intervening_mutation`) and erase a
@@ -88,6 +91,7 @@ import {
 } from './families/rbac-witnesses.choreography.ts'
 import { memberAliveProbeOf, rbacRunScopedDeps } from './families/rbac.choreography.ts'
 import { slugSafeParentCollectionOf } from './path-parent.ts'
+import { publicRelationRereadArms } from './public-relation-reread.ts'
 
 /** The spine's arm sends. An anonymous arm rides the round's isolated `control` jar on either lane. */
 export interface PreProbeLanes {
@@ -134,6 +138,7 @@ export async function runPreProbeSpine(
   if (intent.mode !== 'read') return runTenancyWriteSpine(spine, intent.mode)
   await readPrgCreatedLocation(core, state, lanes.round, onCounter)
   await readNonEchoingCreate(core, state, hop, lanes.round, onCounter)
+  await rereadPublicRelation(spine)
   await sendArms(spine, attackerBaselineArm(core, state, hop, decoded), lanes.hop)
 }
 
@@ -145,6 +150,13 @@ async function sendArms(
   if (arms.length > 0) await runArmSandwich(state, { intent, arms, onCounter }, dispatch)
 }
 
+/** Never inside an open DB write bracket: a served owner read in its window vetoes the DB row diff. */
+async function rereadPublicRelation(spine: Spine): Promise<void> {
+  const { core, state, hop, lanes } = spine
+  if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return
+  await sendArms(spine, publicRelationRereadArms(core, state, hop.persona), lanes.round)
+}
+
 const anonArmOf = (
   { core, state, hop, decoded, onCounter }: Spine,
   mode: PreProbeAnonMode,
@@ -154,6 +166,7 @@ async function runTenancyWriteSpine(spine: Spine, mode: TenancyWriteMode): Promi
   const { core, state, hop, decoded, lanes, onCounter } = spine
   // A replay-safe probe (a GET state change) has no CONTROL_FIRST set.
   const anchor = isReplaySafeReadMethod(hop.method) ? null : await controlFirstAnchorOf(spine)
+  if (anchor === null) await rereadPublicRelation(spine)
   if (mode === 'write')
     await sendArms(spine, attackerBaselineArm(core, state, hop, decoded), lanes.hop)
   const set = anchor === null ? null : await controlFirstSetOf(spine, mode, anchor)
