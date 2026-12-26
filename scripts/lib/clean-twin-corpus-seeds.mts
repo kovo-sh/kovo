@@ -50,6 +50,10 @@ import {
   FORCED_LOGOUT_PIN_KEY,
   forcedLogoutSeedsOf,
 } from './clean-twin-corpus-forced-logout-seeds.mts'
+import {
+  CREDENTIAL_REDEMPTION_PIN_KEY,
+  credentialRedemptionSeedsOf,
+} from './clean-twin-corpus-credential-redemption-seeds.mts'
 import { CSWSH_PIN_KEY, cswshSeedsOf } from './clean-twin-corpus-cswsh-seeds.mts'
 import {
   SQL_CONTAINMENT_PIN_KEY,
@@ -318,6 +322,8 @@ export interface CorpusSeeds {
   readonly conservation: FuzzFixture[]
   /** Every confirming TP `publicDataPins` input (`clean-twin-corpus-forced-logout-seeds.mts`): Families BL and BN's seeds. */
   readonly forcedLogout: FuzzFixture[]
+  /** Every confirming `credentialRedemptionPins` base (`clean-twin-corpus-credential-redemption-seeds.mts`): Family BO's seeds. */
+  readonly credentialRedemption: FuzzFixture[]
   /** Every confirming TP `write_field_mask` `c32Pins` input (`clean-twin-corpus-field-mask-seeds.mts`): Family X's seeds. */
   readonly fieldMask: FuzzFixture[]
   /** Every confirming TP capability-readback `bh83Pins` input (`clean-twin-corpus-owner-demotion-seeds.mts`): Family AF's seeds. */
@@ -381,6 +387,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const clickjacking: FuzzFixture[] = []
   const conservation: FuzzFixture[] = []
   const forcedLogout: FuzzFixture[] = []
+  const credentialRedemption: FuzzFixture[] = []
   const fieldMask: FuzzFixture[] = []
   const ownerDemotion: FuzzFixture[] = []
   const sqlContainment: FuzzFixture[] = []
@@ -416,6 +423,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       conservation.push(...conservationSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(FORCED_LOGOUT_PIN_KEY))
       forcedLogout.push(...forcedLogoutSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(CREDENTIAL_REDEMPTION_PIN_KEY))
+      credentialRedemption.push(...credentialRedemptionSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(FIELD_MASK_PIN_KEY))
       fieldMask.push(...fieldMaskSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(OWNER_DEMOTION_PIN_KEY))
@@ -477,6 +486,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     clickjacking,
     conservation,
     forcedLogout,
+    credentialRedemption,
     fieldMask,
     ownerDemotion,
     sqlContainment,

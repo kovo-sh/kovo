@@ -115,6 +115,12 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = evaluateProtocolStateOracle({ oracle: 'forced_session_invalidation', input })
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
     }
+    case 'credential_redemption': {
+      type Req = Extract<ProtocolStateOracleRequest, { oracle: 'credential_redemption' }>
+      const input = subject.input as Req['input']
+      const v = evaluateProtocolStateOracle({ oracle: 'credential_redemption', input })
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
     case 'browser_clickjacking': {
       const v = evaluateBrowserClickjacking(subject.input as BrowserClickjackingInput)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
@@ -289,6 +295,8 @@ interface ScopedLane {
  * - `forced-logout`: the `forced_session_invalidation` TP rounds, rewritten only by the Family BL public-root mutator (a
  *   global expiry behind public data) and the Family BN mutators (the bystander read's anonymous replay denied by a
  *   gate that is not the session: recorded before the bystander's first read, or dropping a gate cookie too);
+ * - `credential-redemption`: the `credential_redemption` TP rounds, rewritten only by the Family BO mutators (both secrets
+ *   belong to one client the actor numbered itself, cross-referenced or nested in the served tree);
  * - `browser-exec-peer-denied`: the app-frame `browser_exec` TPs whose control is the peer's denial, rewritten only by
  *   the Family AN unread-request mutators (an exchange whose request body the view never reads whole, interposed before
  *   a control re-presenting the peer's rendered token);
@@ -333,6 +341,7 @@ export function fuzzScopedSeeds(
     | 'clickjacking'
     | 'conservation'
     | 'forcedLogout'
+    | 'credentialRedemption'
     | 'browserExecPeerDenied'
   >,
 ): FuzzReport {
@@ -439,6 +448,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.wireRbac,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_bi_wire_rbac_binding',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'credential-redemption',
+      fixtures: corpus.credentialRedemption,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bo_own_client_keys',
       ),
       evaluate: evaluateFuzzSubject,
     },
