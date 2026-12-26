@@ -225,7 +225,9 @@ export function sameOperationOutsiderDenied(
       norm(e.actorTenant) !== norm(ownerTenant) &&
       norm(e.actorTenant) !== norm(probe.actorTenant) &&
       norm(e.actorRole) === norm(probe.actorRole) &&
-      !exchanges.some(f => mayTarget(f) && f.actorPersona === e.actorPersona && isHttp2xx(f.status)),
+      !exchanges.some(
+        f => mayTarget(f) && f.actorPersona === e.actorPersona && isHttp2xx(f.status),
+      ),
   )
 }
 

@@ -53,7 +53,11 @@ import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from '../p
 import { rbacTwinProbeArms } from '../prove-rbac-twin-arms.ts'
 import { custodiedCreatedLocation } from '../prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
-import { isHttp2xx, isTenantAttributedActor, requestTargetsReading } from '../prove-request-targets.ts'
+import {
+  isHttp2xx,
+  isTenantAttributedActor,
+  requestTargetsReading,
+} from '../prove-request-targets.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { hopSettlementIntentOf } from '../prove-universal-intent.ts'
 import {

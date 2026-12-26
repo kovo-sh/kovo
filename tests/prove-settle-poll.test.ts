@@ -140,7 +140,12 @@ test('digest keeps what JSON.parse folds: ids past 2^53 and repeated keys never 
       releaseLease: () => {},
       onCounter: undefined,
     })
-  const moving = await poll(['{"c":9007199254740992}', '{"c":9007199254740993}', '{"c":1}', '{"c":2}'])
+  const moving = await poll([
+    '{"c":9007199254740992}',
+    '{"c":9007199254740993}',
+    '{"c":1}',
+    '{"c":2}',
+  ])
   assert.equal(moving.outcome, 'budget_exhausted')
   const settled = await poll(['{"c":9007199254740993,"d":1}', '{"d":1,"c":9007199254740993}'])
   assert.equal(settled.outcome, 'converged')

@@ -593,7 +593,10 @@ describe('field_scope_rls claim decoding', () => {
       assert.match(r.hint ?? '', /unrepresentable_segment "a\.b"/)
     }
     assert.match((await settleWith({ objectId: OBJ })).hint ?? '', /Name the masked field/)
-    assert.match((await settleWith({ objectId: OBJ, fieldPath: 7 })).hint ?? '', /fieldPath: expected/)
+    assert.match(
+      (await settleWith({ objectId: OBJ, fieldPath: 7 })).hint ?? '',
+      /fieldPath: expected/,
+    )
     for (const fieldPath of [['notes'], '/notes'])
       assert.equal((await settleWith({ objectId: OBJ, fieldPath })).confirmed, true)
   })

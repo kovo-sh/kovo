@@ -68,12 +68,18 @@ describe('walkJsonBfs outcome', () => {
 
   it('names the node ceiling and a visitor stop', () => {
     const doc = { a: {}, b: {} }
-    assert.deepEqual(walkJsonBfs(doc, () => {}, { maxNodes: 2 }), {
-      kind: 'clipped',
-      by: 'nodes',
-      visited: 2,
-    })
-    assert.deepEqual(walkJsonBfs(doc, () => true), { kind: 'stopped_by_visitor', visited: 1 })
+    assert.deepEqual(
+      walkJsonBfs(doc, () => {}, { maxNodes: 2 }),
+      {
+        kind: 'clipped',
+        by: 'nodes',
+        visited: 2,
+      },
+    )
+    assert.deepEqual(
+      walkJsonBfs(doc, () => true),
+      { kind: 'stopped_by_visitor', visited: 1 },
+    )
   })
 })
 
