@@ -1282,15 +1282,63 @@ DOCKER_FIDELITY_PATHS_RE='^(Dockerfile[^/]*|docker-compose[^/]*\.yml|worker/.+|s
 DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/discovery/repo-topology\.ts'
 DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
+WARM_FORK_DOCKER_TEST="tests/ffr-warm-resets-pg-docker.test.ts"
+WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/(lab-fork-warm-pod|lab-fork-write-surface|lab-fork-shared-mounts|lab-fork-launch-pipeline)\.ts$'
 
 # run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff / no Docker on this host, 75 (declared
 # infra fault, no verdict) on a host fault (git diff, node pin helper, cd), else the suite's exit code (a boundary
 # diff with Docker present but no suite in the merged tree fails closed).
+# A warm-fork lab runtime diff (WARM_FORK_DOCKER_PATHS_RE) first runs the real PostgreSQL reset suite, whatever the
+# state of the kovo-worker image: no Docker daemon is 75 there (never a skip), and its failure returns at once.
+# merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
-  local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched
+  local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched wf_touched
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
     return 75
+  fi
+  # run_pinned_docker_suite <node --test args...>: the suite's exit code from the merged tree, 75 on a host fault.
+  run_pinned_docker_suite() {
+    local rc=0
+    set +e
+    # `env -u NODE_TEST_CONTEXT`: an inherited node:test context makes `node --test` skip the file and exit 0 (silent pass).
+    # The pinned node, not the distro one: an off-pin node:test can hang on pending promises until its timeout.
+    (
+      # SCRIPT_DIR is this script's dir: set at the top of merge-stream.sh, and by merge-batch-landing.mts's LANDING_SH
+      # (which evals this function text in `bash -c`, where BASH_SOURCE is `main`). Fail closed, never the distro node.
+      pin_helper="${SCRIPT_DIR:-}/lib/prefer-mise-node.sh"
+      if [[ -z "${SCRIPT_DIR:-}" || ! -f "$pin_helper" ]]; then
+        echo "merge-stream: cannot load ${pin_helper} (SCRIPT_DIR unset or wrong); no verdict (infra fault)" >&2
+        exit 75
+      fi
+      cd "$dir" || exit 75
+      # shellcheck source=lib/prefer-mise-node.sh
+      . "${SCRIPT_DIR}/lib/prefer-mise-node.sh"
+      declare -F prefer_mise_node >/dev/null || { echo "merge-stream: ${pin_helper} defines no prefer_mise_node" >&2; exit 75; }
+      prefer_mise_node
+      env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test "$@"
+    ) >&2
+    rc=$?
+    set -e
+    return "$rc"
+  }
+  wf_touched="$(printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE" | head -n 4 | paste -sd, - || true)"
+  if [[ -n "$wf_touched" ]]; then
+    if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+      echo "merge-stream: warm-fork runtime diff (${wf_touched}) needs ${WARM_FORK_DOCKER_TEST} but this host has no" \
+        "Docker daemon; failing closed with no verdict (infra fault)" >&2
+      return 75
+    fi
+    if [[ ! -f "${dir}/${WARM_FORK_DOCKER_TEST}" ]]; then
+      echo "merge-stream: ${WARM_FORK_DOCKER_TEST} missing from the merged tree; failing closed" >&2
+      return 1
+    fi
+    echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
+    run_pinned_docker_suite "$WARM_FORK_DOCKER_TEST" || rc=$?
+    if (( rc != 0 )); then
+      echo "merge-stream: warm-fork docker resets (${WARM_FORK_DOCKER_TEST}) exited ${rc}" >&2
+      return "$rc"
+    fi
   fi
   # `|| true`: no boundary match (grep exit 1) / early `head` close must not trip the caller's pipefail.
   touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
@@ -1317,27 +1365,7 @@ run_docker_fidelity() {
     return 1
   fi
   echo "== merge-stream: docker boundary fidelity (${touched})" >&2
-  set +e
-  # `env -u NODE_TEST_CONTEXT`: an inherited node:test context makes `node --test` skip the file and exit 0 (silent pass).
-  # The pinned node, not the distro one: an off-pin node:test can hang on pending promises until its timeout.
-  (
-    # SCRIPT_DIR is this script's dir: set at the top of merge-stream.sh, and by merge-batch-landing.mts's LANDING_SH
-    # (which evals this function text in `bash -c`, where BASH_SOURCE is `main`). Fail closed, never the distro node.
-    pin_helper="${SCRIPT_DIR:-}/lib/prefer-mise-node.sh"
-    if [[ -z "${SCRIPT_DIR:-}" || ! -f "$pin_helper" ]]; then
-      echo "merge-stream: cannot load ${pin_helper} (SCRIPT_DIR unset or wrong); no verdict (infra fault)" >&2
-      exit 75
-    fi
-    cd "$dir" || exit 75
-    # shellcheck source=lib/prefer-mise-node.sh
-    . "${SCRIPT_DIR}/lib/prefer-mise-node.sh"
-    declare -F prefer_mise_node >/dev/null || { echo "merge-stream: ${pin_helper} defines no prefer_mise_node" >&2; exit 75; }
-    prefer_mise_node
-    env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test --test-timeout=60000 "$DOCKER_FIDELITY_TEST"
-  ) >&2
-  rc=$?
-  set -e
-  return "$rc"
+  run_pinned_docker_suite --test-timeout=60000 "$DOCKER_FIDELITY_TEST"
 }
 
 # stamp_merge_gate_note <base_sha> <merged_sha>: `merge-gate: PASS <digest> <tree-sha>` on the
@@ -2252,7 +2280,8 @@ fi
 df_rc=0
 run_docker_fidelity "$WORKTREE_DIR" "$BASE_SHA" "$MERGED_SHA" || df_rc=$?
 if (( df_rc != 0 )); then
-  fail_check "$df_rc" "$NODE_TEST_EXITS_REF" "GATE_FAILED" "docker boundary fidelity (${DOCKER_FIDELITY_TEST})"
+  fail_check "$df_rc" "$NODE_TEST_EXITS_REF" "GATE_FAILED" \
+    "docker boundary fidelity (${DOCKER_FIDELITY_TEST}, or ${WARM_FORK_DOCKER_TEST} on a warm-fork diff)"
 fi
 
 # 4.5 Independent kernel review lane check (R3-05).
