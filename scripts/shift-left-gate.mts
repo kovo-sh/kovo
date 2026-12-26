@@ -157,6 +157,7 @@ const SHIFT_LEFT_LENSES = Object.freeze([
     scopeGlobs: [
       'src/components/**',
       'src/routes/**',
+      'tools/run-viewer/ui/**',
       'src/actions*.ts',
       'src/actions/**',
       'src/shared/**',

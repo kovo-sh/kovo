@@ -87,5 +87,6 @@ hand sends nothing.
 
 ```sh
 node --test tests/run-viewer-app.test.ts tests/run-viewer-collect.test.ts tests/run-viewer-sweep.test.ts
+node --test tests/ui/run-viewer.test.ts
 npx tsc --noEmit -p tools/run-viewer/tsconfig.json
 ```

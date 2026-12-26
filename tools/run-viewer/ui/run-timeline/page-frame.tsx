@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { StatePanel } from '../ui/state-panel.tsx'
+import { StatePanel } from '../../../../src/components/ui/state-panel.tsx'
 import type { LiveJson } from './use-live-json.ts'
 
 /** Full-page frame shared by the timeline and its step pages. */

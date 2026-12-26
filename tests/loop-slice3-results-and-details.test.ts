@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import type { AgentChat, LoopStepPage } from '../src/actions/run-timeline.ts'
-import { chatBlocks, resultLabel, timelineRows } from '../src/components/run-timeline/model.ts'
+import { chatBlocks, resultLabel, timelineRows } from '../tools/run-viewer/ui/run-timeline/model.ts'
 import {
   runTimelineResponse,
   type RunTimelineQuery,

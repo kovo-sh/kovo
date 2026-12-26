@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import type { AgentChat, LoopStepPage } from '../src/actions/run-timeline.ts'
-import { barOf, timeAxis, timelineRows } from '../src/components/run-timeline/model.ts'
+import { barOf, timeAxis, timelineRows } from '../tools/run-viewer/ui/run-timeline/model.ts'
 import {
   runTimelineResponse,
   type RunTimelineQuery,

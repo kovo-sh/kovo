@@ -11,7 +11,7 @@ const LEGACY_PROP_MIRROR_EFFECTS: Readonly<Record<string, number>> = {
   'src/components/project/ProjectSourcesTab.tsx': 1,
   'src/routes/settings.tsx': 1,
 }
-const SCAN_DIRS = ['src/components', 'src/routes'] as const
+const SCAN_DIRS = ['src/components', 'src/routes', 'tools/run-viewer/ui'] as const
 
 /** 1-based lines of `useEffect`s whose body only calls `setX(dep)` setters with values listed in the deps array. */
 export function propMirrorEffectLines(sf: ts.SourceFile): number[] {
@@ -94,7 +94,16 @@ export const invariant: RepoInvariant = {
     return out
   },
   fixtures: {
-    clean: { ...LEGACY_TREE, 'src/components/Reset.tsx': RESET },
-    violating: { ...LEGACY_TREE, 'src/routes/new.tsx': MIRROR, 'src/components/Reset.tsx': RESET },
+    clean: {
+      ...LEGACY_TREE,
+      'src/components/Reset.tsx': RESET,
+      'tools/run-viewer/ui/Reset.tsx': RESET,
+    },
+    violating: {
+      ...LEGACY_TREE,
+      'src/routes/new.tsx': MIRROR,
+      'src/components/Reset.tsx': RESET,
+      'tools/run-viewer/ui/new.tsx': MIRROR,
+    },
   },
 }

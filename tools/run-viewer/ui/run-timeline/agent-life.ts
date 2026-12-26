@@ -1,5 +1,5 @@
 /** How an agent's start, stop and restart read, in its chat and on their own pages. */
-import type { AgentLifeStep, ChatStep, LoopStepPage } from '../../actions/run-timeline.ts'
+import type { AgentLifeStep, ChatStep, LoopStepPage } from '../../../../src/actions/run-timeline.ts'
 
 type DetailOf<K extends AgentLifeStep['detail']['kind']> = Extract<
   AgentLifeStep['detail'],

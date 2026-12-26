@@ -1,9 +1,9 @@
 /** What the page of one tool call shows below its times, by what the call was. */
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import type { LoopStepPage } from '../../actions/run-timeline.ts'
-import { assertNever } from '../../shared/run-status.ts'
-import { fmtN, plural } from '../run/format.ts'
+import type { LoopStepPage } from '../../../../src/actions/run-timeline.ts'
+import { assertNever } from '../../../../src/shared/run-status.ts'
+import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { leadsText } from './agent-life.ts'
 import { Block, Facts, NOTE, Table, Text, type FactRow } from './detail-parts.tsx'
 import {
@@ -307,14 +307,16 @@ function Relayed({ rows }: { rows: readonly RelayedRow[] }) {
   )
 }
 
-/** Another step's page, with the timeline's own search kept so that Back still finds the chat. */
+/**
+ * Another step's page, with the timeline's own search kept so that Back still finds the chat. Relative, because Kovo and
+ * the run viewer have the step page at different addresses.
+ */
 function StepLink({ stepId, children }: { stepId: string; children: ReactNode }) {
   return (
     <Link
-      from="/runs/$runId/timeline/$stepId"
-      to="/runs/$runId/timeline/$stepId"
-      params={previous => ({ ...previous, stepId })}
-      search={previous => previous}
+      to="."
+      params={(previous: object) => ({ ...previous, stepId })}
+      search={(previous: object) => previous}
       className="text-accent-text no-underline hover:underline"
     >
       {children}

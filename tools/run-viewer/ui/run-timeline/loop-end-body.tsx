@@ -1,7 +1,7 @@
 /** What one step of "End the loop" shows below its times. */
-import type { LoopEndPage } from '../../actions/run-timeline.ts'
-import { assertNever } from '../../shared/run-status.ts'
-import { plural } from '../run/format.ts'
+import type { LoopEndPage } from '../../../../src/actions/run-timeline.ts'
+import { assertNever } from '../../../../src/shared/run-status.ts'
+import { plural } from '../../../../src/components/run/format.ts'
 import { leadsText } from './agent-life.ts'
 import { Block, NOTE, Table } from './detail-parts.tsx'
 import { agentResult, groupStatus } from './model.ts'
