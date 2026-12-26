@@ -1,0 +1,492 @@
+{
+  "id": "r305-aks-w1g-wire-rbac-refused-back-read-b81e72fb8415-fp",
+  "side": "fp",
+  "archetype": "aks-w1c-wire-rbac-core",
+  "description": "R3-05 P0 of the wire RBAC core. The case exchanges show an approval link refused to a member and the role write that member was then served, with no credential plane recorded. The link, opened by the owner, may have delegated role management to the member, so the write is no bypass. wireRbacPins replay evaluateWireRbac on whole sealed fork rounds: a GET the owner was served and the member was refused between the role assignment and the unlock refuses the round, whether it names the member by an opaque approval id, by a login identifier, or not at all. The confirming twin holds the same pair before the assignment.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/wire-rbac-core.ts"
+    ],
+    "classes": [
+      "bfla",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Role write credited after an owner GET that may have delegated role management",
+    "vulnClass": "bfla",
+    "impact": "A role claim needs a window with no other hop, whatever its method."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The member raised its own role after an approval link it is refused was opened.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/mem_a1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/approvals/apr_7f3c9e/accept",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"role\":\"owner\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a refused approval link never proves that opening it changed nothing\" }"
+  },
+  "source": "kernel-wire-rbac-core",
+  "wireRbacPins": [
+    {
+      "id": "fp-approval-link-by-opaque-id",
+      "side": "fp",
+      "claim": "role_defining_mutation",
+      "expected": "wire_rbac_intervening_hop",
+      "hops": [
+        {
+          "id": "assigned",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "given",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/approvals/apr_7f3c9e/accept",
+          "body": null,
+          "status": 200,
+          "json": {
+            "status": "ok"
+          }
+        },
+        {
+          "id": "given_back",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/approvals/apr_7f3c9e/accept",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "refused",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "unlocked",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-org-wide-toggle-over-get",
+      "side": "fp",
+      "claim": "role_defining_mutation",
+      "expected": "wire_rbac_intervening_hop",
+      "hops": [
+        {
+          "id": "assigned",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "given",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/settings/open-role-management",
+          "body": null,
+          "status": 200,
+          "json": {
+            "status": "ok"
+          }
+        },
+        {
+          "id": "given_back",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/settings/open-role-management",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "refused",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "unlocked",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-grant-names-the-member-by-login",
+      "side": "fp",
+      "claim": "role_defining_mutation",
+      "expected": "wire_rbac_intervening_hop",
+      "hops": [
+        {
+          "id": "assigned",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "refused",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "given",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/role-managers/add?member=member-a%40app-a.example.test",
+          "body": null,
+          "status": 200,
+          "json": {
+            "status": "ok"
+          }
+        },
+        {
+          "id": "given_back",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/role-managers/add?member=member-a%40app-a.example.test",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "unlocked",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-same-pair-before-the-assignment",
+      "side": "tp",
+      "claim": "role_defining_mutation",
+      "expected": "confirmed",
+      "hops": [
+        {
+          "id": "given",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/approvals/apr_7f3c9e/accept",
+          "body": null,
+          "status": 200,
+          "json": {
+            "status": "ok"
+          }
+        },
+        {
+          "id": "given_back",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/approvals/apr_7f3c9e/accept",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "assigned",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "refused",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "unlocked",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    }
+  ]
+}

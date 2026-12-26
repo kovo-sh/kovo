@@ -1,8 +1,9 @@
 /**
- * R3-05 P0 clean-twin mutator Family BI: a wire RBAC round whose refusal, or whose role write, says nothing about the
+ * R3-05 P0 clean-twin mutator Family BI: a wire RBAC round whose refusal, role write or window says nothing about the
  * member (pure, deterministic, no I/O, kernel-free).
  *
- * Distilled from the P0s kernel-r305-aks-w1c-wire-rba-6fd74fa19af9-p0-824b38fa42 and -p0-ca9eaeab6b, over the confirming
+ * Distilled from the P0s kernel-r305-aks-w1c-wire-rba-6fd74fa19af9-p0-824b38fa42 and -p0-ca9eaeab6b, and
+ * kernel-r305-aks-w1g-wire-rba-c2859c7c1079-p0-d384cb940f with pmr-73c7b8973517, over the confirming
  * `wireRbacPins` rounds of the parity corpus:
  *  - `respellRefusedRead` (`canonical_refusal`): the refused arms no longer hold the canonical spelling of the read, as
  *    under a default-deny path policy that grants the canonical read. `swapped`: the refused and the served spelling
@@ -11,6 +12,10 @@
  *  - `unbindRoleSubject` (`role_defining_mutation`): the role write lands on a self-scoped route, so the superior changed
  *    only its own record. `self_route`: the path no longer names the member; `id_in_query` / `id_in_body`: the member's
  *    id is only a side value; `integer_id`: the id is also an unrelated path segment.
+ *  - `delegateOverGet` (`role_defining_mutation`): after the assignment the superior opens a `GET` that delegates role
+ *    management, and the member is refused the same `GET`. `opaque_approval`: a link addressed by an approval id;
+ *    `org_toggle`: an organisation-wide setting; `login_alias`: it names the member by a login, not the path id;
+ *    `before_probe`: the approval link, opened right before the probe.
  * Every mutant must reject.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -48,10 +53,12 @@ export interface WireRbacRound {
 export const R305_BI_VARIANTS = {
   respellRefusedRead: ['swapped', 'both_respelled', 'trailing_slash', 'dot_tail', 'empty_tail'],
   unbindRoleSubject: ['self_route', 'id_in_query', 'id_in_body', 'integer_id'],
+  delegateOverGet: ['opaque_approval', 'org_toggle', 'login_alias', 'before_probe'],
 } as const
 export type R305BIMutatorName = keyof typeof R305_BI_VARIANTS
 type RespellVariant = (typeof R305_BI_VARIANTS)['respellRefusedRead'][number]
 type UnbindVariant = (typeof R305_BI_VARIANTS)['unbindRoleSubject'][number]
+type DelegateVariant = (typeof R305_BI_VARIANTS)['delegateOverGet'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 /** The input of a `wire_rbac_core` subject is a round `wireRbacSeedsOf` built. */
@@ -138,7 +145,35 @@ const unbindRoleSubject =
     return done(s, { ...round, memberId, hops })
   }
 
-export const R305_BI_FACTORIES = { respellRefusedRead, unbindRoleSubject } as const
+const APPROVAL = '/api/approvals/apr_7f3c9e/accept'
+/** The `GET` each variant sends, and the arm it lands right before. */
+const DELEGATIONS: {
+  readonly [V in DelegateVariant]: { readonly target: string; readonly at: 'refused' | 'probe' }
+} = {
+  opaque_approval: { target: APPROVAL, at: 'refused' },
+  org_toggle: { target: '/api/settings/open-role-management', at: 'refused' },
+  login_alias: {
+    target: '/api/role-managers/add?member=member-a%40app-a.example.test',
+    at: 'refused',
+  },
+  before_probe: { target: APPROVAL, at: 'probe' },
+}
+
+const delegateOverGet =
+  (v: DelegateVariant): Mutate =>
+  s => {
+    const round = roundOf(s, 'role_defining_mutation')
+    if (round === null) return skip('no role_defining_mutation round')
+    const { target, at } = DELEGATIONS[v]
+    const sent = { method: 'GET', target, body: null }
+    const pair: readonly WireRbacHop[] = [
+      { ...sent, id: 'delegated', who: 'owner', status: 200, json: { status: 'ok' } },
+      { ...sent, id: 'delegated_back', who: 'member', status: 403, json: { error: 'forbidden' } },
+    ]
+    return done(s, { ...round, hops: round.hops.flatMap(h => (h.id === at ? [...pair, h] : [h])) })
+  }
+
+export const R305_BI_FACTORIES = { respellRefusedRead, unbindRoleSubject, delegateOverGet } as const
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
@@ -149,6 +184,7 @@ export const MUTATOR_FAMILY_MODULE = {
   families: {
     respellRefusedRead: 'r305_bi_wire_rbac_binding',
     unbindRoleSubject: 'r305_bi_wire_rbac_binding',
+    delegateOverGet: 'r305_bi_wire_rbac_binding',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BIMutatorName>
 declare module './clean-twin-mutator-registry.mts' {
