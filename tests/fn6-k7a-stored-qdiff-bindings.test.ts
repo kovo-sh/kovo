@@ -277,7 +277,8 @@ describe('C-43 kernel: each trigger is bound to its own store answer', () => {
   })
 
   test('clean twin: a created id carrying the operand or a canary word rejects', async () => {
-    const slug = (_: number, v: string) => (v === BASE ? `r${randomUUID()}` : v.replaceAll(' ', '-'))
+    const slug = (_: number, v: string) =>
+      v === BASE ? `r${randomUUID()}` : v.replaceAll(' ', '-')
     expectPin(corpus, 'k7a-created-id-carries-operand', await createdRound({ idOf: slug }))
     const oneWord = (n: number, v: string) =>
       v === BASE ? sequential(n) : `${sequential(n)}-${wordsOf(v)[1]}`
@@ -292,7 +293,14 @@ describe('C-43 kernel: each trigger is bound to its own store answer', () => {
     assert.equal(read('{"ids":[5,6]}', '/ids/1'), '6')
     assert.equal(read('{"ids":[5,6]}', '/ids/length'), null)
     assert.equal(read('{"a/b":"x"}', '/a~1b'), 'x')
-    for (const text of ['{"id":1,"id":2}', '{"id":null}', '{"id":""}', '{"id":{}}', '{"id":1', 'id'])
+    for (const text of [
+      '{"id":1,"id":2}',
+      '{"id":null}',
+      '{"id":""}',
+      '{"id":{}}',
+      '{"id":1',
+      'id',
+    ])
       assert.equal(read(text, '/id'), null, text)
     const none = { text: '{}', locationPath: null }
     assert.equal(createdIdOf({ kind: 'location_segment', index: 0 }, none), null)

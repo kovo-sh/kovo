@@ -177,7 +177,9 @@ export function captureQueryDifferentialSnapshot(
  * is exactly `fixed`.
  */
 const withTriggerBinding = (round: QueryDiffRound): QueryDiffRound =>
-  'order' in round && round.order === 'store_then_trigger' && !Object.hasOwn(round, 'triggerBinding')
+  'order' in round &&
+  round.order === 'store_then_trigger' &&
+  !Object.hasOwn(round, 'triggerBinding')
     ? { ...round, triggerBinding: { kind: 'fixed' } }
     : round
 
