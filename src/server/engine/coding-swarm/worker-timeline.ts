@@ -3,6 +3,7 @@
  * (`observability/loop-timeline.ts`). It only reads facts the pool and the board already hold.
  */
 import { join } from 'node:path'
+import { writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
 import type { AgentCutOff, HeldLead } from '../../observability/loop-timeline.ts'
 import { redact } from '../../redact.ts'
 import type { RootWorkerSpec } from './root-orchestration.ts'
@@ -14,9 +15,12 @@ import { isRootConversationId } from './types.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 import type { WorkerStopCause } from './worker-stop-cause.ts'
 
+/** The system prompt every sub-worker of the run shares, in the engine's scratch root. */
+const PROMPT_FILE = 'sub-agent-system-prompt.md'
+
 /** The pool's run-wide parts a sub-worker's records read. */
 interface WorkerTimelineRun {
-  readonly rt: Pick<MinimalSwarmRuntime, 'loopTimeline' | 'vaultSecrets'>
+  readonly rt: Pick<MinimalSwarmRuntime, 'loopTimeline' | 'timeline' | 'vaultSecrets'>
   readonly board: SwarmBoard
   readonly scratchRoot: string
   /** The run's own signal, not the sub-worker's. */
@@ -77,6 +81,10 @@ export function startWorkerTimeline(
     },
     scrub: text => redact(text, rt.vaultSecrets()),
     cutOffBy: () => cutOffOf(run.signal),
+    savePrompt: text => {
+      writeFileAtomic(join(scratchRoot, PROMPT_FILE), text, 0o600)
+      return rt.timeline.files(scratchRoot, [PROMPT_FILE])[0]!
+    },
   })
   return {
     openWorkspace: open =>

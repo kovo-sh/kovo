@@ -1,11 +1,18 @@
 /** What one atomic step of the continuous loop shows below its times. */
+import type { ReactNode } from 'react'
 import type { LoopStepPage } from '../../actions/run-timeline.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { fmtN, plural } from '../run/format.ts'
 import { deathOf, leadsText, posterText, receiptsText, startText } from './agent-life.ts'
 import { Block, Facts, NOTE, PRE } from './detail-parts.tsx'
 
-export function LoopStepBody({ page: { detail, row, systemPrompt } }: { page: LoopStepPage }) {
+export function LoopStepBody({
+  page: { detail, row, systemPrompt },
+  renderFile,
+}: {
+  page: LoopStepPage
+  renderFile: (path: string) => ReactNode
+}) {
   switch (detail.kind) {
     case 'updates_read':
       return detail.texts.length ? (
@@ -94,7 +101,11 @@ export function LoopStepBody({ page: { detail, row, systemPrompt } }: { page: Lo
           />
           <Text title="Brief" text={detail.brief} />
           {systemPrompt?.kind === 'saved' ? (
-            <Text title="System prompt, the same for every sub-agent" text={systemPrompt.value} />
+            <Block
+              title={`System prompt, the same for every sub-agent, ${plural(systemPrompt.file.bytes, 'byte')}`}
+            >
+              {renderFile(systemPrompt.file.path)}
+            </Block>
           ) : (
             systemPrompt && <p className={NOTE}>{systemPrompt.reason}</p>
           )}

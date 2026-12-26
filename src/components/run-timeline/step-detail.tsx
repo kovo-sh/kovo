@@ -59,7 +59,7 @@ export function StepDetailView({
       </div>
       <Outcome state={row.state} />
       {'turn' in page ? (
-        <LoopStepBody page={page} />
+        <LoopStepBody page={page} renderFile={renderFile} />
       ) : 'phase' in page ? (
         <PostLoopStepBody page={page} />
       ) : (

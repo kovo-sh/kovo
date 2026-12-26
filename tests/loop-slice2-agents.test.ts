@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -34,6 +34,7 @@ import {
 } from '../src/server/observability/loop-timeline.ts'
 import type { RunTimeline } from '../src/server/observability/run-timeline-tracer.ts'
 import type { RunTimelineEvent } from '../src/server/observability/step-record.ts'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import type { Store } from '../src/server/store.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -148,6 +149,7 @@ async function runAgents(
   const page = (stepId: string) => get<LoopStepPage>({ kind: 'step', runId, stepId })
   return {
     store,
+    scratch,
     runId,
     seen,
     chat,
@@ -287,11 +289,16 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
     const [startPage] = pages.slice(-3)
     assert.deepEqual([startPage!.agent.id, startPage!.turn], [id, null])
     assert.ok(startPage!.systemPrompt?.kind === 'saved')
-    prompts.add(startPage!.systemPrompt.value)
+    prompts.add(startPage!.systemPrompt.file.path)
   }
   const [prompt] = prompts
   assert.equal(prompts.size, 1)
-  assert.equal(prompt, run.seen.w1![0]![0]!.content, 'the prompt the model was sent')
+  const sent = String(run.seen.w1![0]![0]!.content)
+  assert.equal(
+    readFileSync(join(run.scratch, prompt!), 'utf8'),
+    sent,
+    'the prompt the model was sent',
+  )
 
   const finder = lifeOf(chats.get('w1')!, 'agent_started').detail
   assert.deepEqual([finder.startedBy, finder.role, finder.lead], ['root', 'finder', null])
@@ -327,6 +334,9 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
   }
   for (const [where, value] of Object.entries(texts))
     assert.equal(JSON.stringify(value).includes(SECRET), false, where)
+
+  const saved = JSON.stringify(run.store.eventsAfter(run.runId, 0, 10_000))
+  assert.ok(sent.includes('ambiguous_multi_oracle') && !saved.includes('ambiguous_multi_oracle'))
 
   const size = (some: typeof events) =>
     `${some.length} events, ${some.reduce((sum, { detail }) => sum + Buffer.byteLength(JSON.stringify(detail)), 0)} bytes`
@@ -395,7 +405,8 @@ const agent = (agentId: string, more: Partial<StartedAgent> = {}): StartedAgent 
   ...{ agentId, sessionId: `run-1:${agentId}`, signal: new AbortController().signal },
   ...{ role: 'finder', area: 'src', route: null, brief: 'read', lead: null },
   ...{ start: { by: 'root', toolCallId: 'c1' }, scrub: text => text.replaceAll(SECRET, '[gone]') },
-  ...{ cutOffBy: () => 'run_stopped', ...more },
+  ...{ cutOffBy: () => 'run_stopped', savePrompt: () => assert.fail('no session opened') },
+  ...more,
 })
 const FINISHED = {
   cause: { kind: 'session_ended', status: 'finished' },
@@ -497,7 +508,7 @@ test('what ended the run is read from its typed abort reason, and the Root’s s
     const board = new SwarmBoard(() => {})
     const life = startWorkerTimeline(
       {
-        rt: { loopTimeline: session(), vaultSecrets: () => [] },
+        rt: { loopTimeline: session(), timeline: UNRECORDED_TURN0, vaultSecrets: () => [] },
         ...{ board, scratchRoot: '/scratch', signal: run.signal },
       },
       {

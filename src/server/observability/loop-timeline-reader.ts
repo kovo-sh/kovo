@@ -15,6 +15,7 @@ import {
   type AgentStop,
   type EndedRecord,
   type LoopStep,
+  type SavedFile,
   type ServedModelCall,
   type StartedRecord,
   type StopReason,
@@ -133,6 +134,10 @@ export interface AgentLifeStep {
   readonly detail: AgentLifeDetail
 }
 
+type SavedPrompt =
+  | { readonly kind: 'saved'; readonly file: SavedFile }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 export interface LoopStepPage {
   readonly row: LoopStepRow
   readonly agent: AgentRef
@@ -140,7 +145,7 @@ export interface LoopStepPage {
   readonly turn: Pick<LoopTurnRow, 'id' | 'name'> | null
   readonly detail: TurnStepDetail | AgentLifeDetail
   /** Of a sub-worker's start step, the system prompt it shares with every other one; else null. */
-  readonly systemPrompt: SavedTranscript<string> | null
+  readonly systemPrompt: SavedPrompt | null
 }
 
 interface LoopTurn extends LoopTurnRow {
@@ -164,7 +169,7 @@ interface ReadAgent {
 
 function readRecords(events: readonly RunTimelineEvent[]) {
   const steps = new Map<string, StoredStep>()
-  const systemPrompts = new Map<string, string>()
+  const systemPrompts = new Map<string, SavedFile>()
   const lostByAttempt = new Map<string, number>()
   let unreadableRecords = 0
   for (const event of events) {
@@ -184,7 +189,7 @@ function readRecords(events: readonly RunTimelineEvent[]) {
       else unreadableRecords += 1
     } else if (event.kind === SYSTEM_PROMPT_EVENT) {
       const parsed = systemPromptSchema.safeParse(event.detail)
-      if (parsed.success) systemPrompts.set(parsed.data.systemPromptId, parsed.data.text)
+      if (parsed.success) systemPrompts.set(parsed.data.systemPromptId, parsed.data.file)
       else unreadableRecords += 1
     }
   }
@@ -206,7 +211,7 @@ export class LoopReader {
   readonly lostWrites: number
   readonly unreadableRecords: number
   private readonly runIsExecuting: boolean
-  private readonly systemPrompts: ReadonlyMap<string, string>
+  private readonly systemPrompts: ReadonlyMap<string, SavedFile>
   private readonly attempts: readonly string[]
   /** By `agentKeyOf`. */
   private readonly agents: ReadonlyMap<string, ReadAgent>
@@ -290,11 +295,11 @@ export class LoopReader {
     }
   }
 
-  private promptOf(id: string): SavedTranscript<string> {
-    const value = this.systemPrompts.get(id)
-    return value === undefined
+  private promptOf(id: string): SavedPrompt {
+    const file = this.systemPrompts.get(id)
+    return file === undefined
       ? { kind: 'unavailable', reason: 'The system prompt was not recorded.' }
-      : { kind: 'saved', value }
+      : { kind: 'saved', file }
   }
 
   private readAgent(own: readonly StoredStep[]): ReadAgent {

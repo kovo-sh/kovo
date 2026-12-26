@@ -247,6 +247,13 @@ async function recordAgents(
       ...{ agentId, sessionId: agentId, signal, area: 'src/items', scrub: String, ...more },
       brief: `The brief of ${agentId}\n${'Read every handler. '.repeat(40)}END OF BRIEF`,
       cutOffBy: () => 'run_stopped',
+      savePrompt: text => {
+        const path = 'sub-agent-system-prompt.md'
+        const scratch = join(dataDir, 'scratch', runId)
+        mkdirSync(scratch, { recursive: true })
+        writeFileSync(join(scratch, path), text)
+        return { path, bytes: text.length }
+      },
     })
   const open = async (agentId: string, life: LoopAgentLife) => {
     await life.workspace(

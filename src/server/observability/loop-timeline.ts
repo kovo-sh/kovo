@@ -35,6 +35,10 @@ const transcriptRefSchema = z.strictObject({
 })
 export type TranscriptRef = z.infer<typeof transcriptRefSchema>
 
+/** A text kept in the run's scratch folder, as the run-file viewer names it. */
+const savedFileSchema = z.strictObject({ path: z.string(), bytes: count })
+export type SavedFile = z.infer<typeof savedFileSchema>
+
 const heldLeadSchema = z.strictObject({ seq: count, route: z.string().nullable() })
 /** A board lead an agent held without settling it. */
 export type HeldLead = z.infer<typeof heldLeadSchema>
@@ -52,7 +56,7 @@ const agentStartSchema = z.strictObject({
   ]),
   lead: z.strictObject({ seq: count, postedBy: z.string() }).nullable(),
   brief: z.string(),
-  /** Every sub-worker of an attempt has the same system prompt, saved once as a `SYSTEM_PROMPT_EVENT`. */
+  /** Every sub-worker of an attempt has the same system prompt: one file, named by one `SYSTEM_PROMPT_EVENT`. */
   systemPromptId: z.string(),
 })
 export type AgentStart = z.infer<typeof agentStartSchema>
@@ -168,7 +172,7 @@ export type EndedRecord = z.infer<typeof endedSchema>
 export const systemPromptSchema = z.strictObject({
   v: z.literal(1),
   systemPromptId: z.string(),
-  text: z.string(),
+  file: savedFileSchema,
 })
 
 // --- Recording ---------------------------------------------------------------------------------------------------
@@ -210,6 +214,11 @@ export interface StartedAgent
   readonly agentId: string
   /** What cut it off; read only once `signal` is aborted. */
   readonly cutOffBy: () => AgentCutOff
+  /**
+   * Writes the scrubbed system prompt to the run's scratch folder. It stays out of the run's events, whose readers would
+   * take the reject codes it explains for ones the run produced.
+   */
+  readonly savePrompt: (text: string) => SavedFile
 }
 
 /** A sub-worker's steps outside its turns. */
@@ -276,7 +285,7 @@ export function openLoopTimeline(
     openAgent: agent => {
       if (agent.kind === 'root') {
         const cutOffBy = () => 'run_stopped' as const
-        const root = { ...agent, agentId: ROOT_AGENT_ID, cutOffBy }
+        const root = { ...agent, agentId: ROOT_AGENT_ID, cutOffBy, savePrompt: null }
         agents.set(agent.sessionId, new AgentRecorder(writer, transcriptFile, root))
       }
       const recorder = agents.get(agent.sessionId)
@@ -286,11 +295,12 @@ export function openLoopTimeline(
     hostMessage: message => {
       const recorder = agents.get(message.sessionId)
       if (!recorder) return
-      if (message.role === 'system' && !systemPromptSaved && recorder.agentId !== ROOT_AGENT_ID)
+      const { savePrompt } = recorder
+      if (message.role === 'system' && !systemPromptSaved && savePrompt !== null)
         systemPromptSaved = writer.write(() => [
           SYSTEM_PROMPT_EVENT,
           'The system prompt every sub-worker shares',
-          { v: 1, systemPromptId, text: recorder.scrubbed(message.text) },
+          { v: 1, systemPromptId, file: savePrompt(recorder.scrubbed(message.text)) },
         ])
       recorder.hostMessage(message)
     },
@@ -343,7 +353,11 @@ class RecordWriter {
   }
 }
 
-type RecordedAgent = Omit<LoopAgent, 'kind'> & Pick<StartedAgent, 'agentId' | 'cutOffBy'>
+type RecordedAgent = Omit<LoopAgent, 'kind'> &
+  Pick<StartedAgent, 'agentId' | 'cutOffBy'> & {
+    /** Null for the Root: Turn-0 records its opening. */
+    readonly savePrompt: StartedAgent['savePrompt'] | null
+  }
 
 class AgentRecorder implements LoopAgentRecorder {
   private readonly writer: RecordWriter
@@ -366,6 +380,10 @@ class AgentRecorder implements LoopAgentRecorder {
 
   get agentId(): string {
     return this.agent.agentId
+  }
+
+  get savePrompt(): RecordedAgent['savePrompt'] {
+    return this.agent.savePrompt
   }
 
   started({ role, area, route, start, lead, brief }: StartedAgent, systemPromptId: string): void {
