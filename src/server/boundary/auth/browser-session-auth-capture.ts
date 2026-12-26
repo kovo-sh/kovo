@@ -246,7 +246,9 @@ async function openInteractiveScreencast(
     cdp.on('Page.screencastFrame', payload => {
       const sessionId = payload.sessionId
       if (sessionId !== undefined && cdp) {
-        void cdp.send('Page.screencastFrameAck', { sessionId }).catch(reportCustodyFailure('screencast'))
+        void cdp
+          .send('Page.screencastFrameAck', { sessionId })
+          .catch(reportCustodyFailure('screencast'))
       }
       const data = typeof payload.data === 'string' ? payload.data : ''
       if (!data) return
@@ -431,7 +433,9 @@ async function runInteractiveLoginCapture(
       status >= 200 &&
       status < 500
     ) {
-      const fingerprint = fingerprintLoginShell(await response.text?.().catch(reportCustodyFailure('response_body')))
+      const fingerprint = fingerprintLoginShell(
+        await response.text?.().catch(reportCustodyFailure('response_body')),
+      )
       if (page.url() === targetUrl.href) anonymous = { status, fingerprint }
     }
   } catch (err) {

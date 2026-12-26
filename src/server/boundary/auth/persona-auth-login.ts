@@ -514,7 +514,8 @@ export async function browserLoginStrategy(
       }
     }
 
-    await page.waitForLoadState?.('networkidle', { timeout: 5_000 })
+    await page
+      .waitForLoadState?.('networkidle', { timeout: 5_000 })
       .catch(reportCustodyFailure('page_settle'))
     // The code field may show a moment after the password page went away.
     await firstReached(page, [renders(OTP_INPUT)], 500)

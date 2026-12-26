@@ -109,7 +109,9 @@ export async function assertBrowserSessionLive(params: {
   const probeFn: LivenessProbeFn = async () => {
     const startingUrl = page.url()
     const belongsToDocument = responseBindsDocument(startingUrl)
-    const body = belongsToDocument ? await response.text?.().catch(reportCustodyFailure('response_body')) : undefined
+    const body = belongsToDocument
+      ? await response.text?.().catch(reportCustodyFailure('response_body'))
+      : undefined
     const finalUrl = page.url()
     const navigationStable =
       belongsToDocument && finalUrl === startingUrl && responseBindsDocument(finalUrl)

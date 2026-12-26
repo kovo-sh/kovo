@@ -508,7 +508,9 @@ export function createCustodyExchangeRecorder(): {
     const resourceType = request.resourceType?.()
     // A closed-page body read has no text; the headers above remain evidence.
     const text = readsBody(resourceType, status)
-      ? await untilCutoff(Promise.resolve(response.text?.()).catch(reportCustodyFailure('response_body')))
+      ? await untilCutoff(
+          Promise.resolve(response.text?.()).catch(reportCustodyFailure('response_body')),
+        )
       : undefined
     if (text === SETTLE_CUTOFF) truncated = true
     else if (text !== undefined && text.length > CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars)

@@ -380,7 +380,10 @@ export async function assembleProbeVisitResult(
   const finalUrl = egress.redactText(finalUrlRaw, 'browser_result')
   // kovo-cap: render:browser-result-title (bounded page title in the visit report)
   const title = egress
-    .redactText((await page.title().catch(reportCustodyFailure('page_title'))) ?? '', 'browser_result')
+    .redactText(
+      (await page.title().catch(reportCustodyFailure('page_title'))) ?? '',
+      'browser_result',
+    )
     .slice(0, 300)
   // Walked over the live WireTap exchanges: `sanitizeBrowserResult` copies every object, so the navigation facts bound
   // to exchange identity are unreachable from its output. The visit opens with `page.goto(initialHref)` (a GET).

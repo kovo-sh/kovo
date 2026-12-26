@@ -537,7 +537,10 @@ export interface HostExecutionAttestor {
    * Install the same binding over an already-open host CDP session (a popup's, or an auto-attached OOPIF's child
    * session BEFORE it resumes); callbacks carry `target`. `attachToPage` is this over the page's own session.
    */
-  attachToCdp(session: HostCdpSession, target: BrowserAttestTarget): Promise<RuntimeBrowserBindingAttachment>
+  attachToCdp(
+    session: HostCdpSession,
+    target: BrowserAttestTarget,
+  ): Promise<RuntimeBrowserBindingAttachment>
   /** Immutable host-owned attestation state snapshot. */
   snapshot(): BrowserExecutionAttestation
   /** Every verified callback with its CDP frame binding, in arrival order (the snapshot's `callbacks`, frame-bound). */

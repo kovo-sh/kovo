@@ -135,7 +135,7 @@ function subresourceFacts(probe: BrowserAttestationRecord): string {
  * page's raw reflection, voided alias calls and subresource metrics.
  */
 function kernelReasonFacts(reason: string, probe: BrowserAttestationRecord): string | null {
-  if (reason === 'probe_binding_absent' && probe.binding.kind === 'failed')
+  if (probe.binding.kind === 'failed')
     return `bindingInstall=${probe.binding.reason} (${probe.binding.detail})`
   if (reason !== 'binding_not_invoked') return null
   const { shortAlias } = probe

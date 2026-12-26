@@ -150,7 +150,9 @@ describe('sign-in storage custody', () => {
 
 it('a best-effort step reports its scrubbed failure and stays silent only for a target already gone', t => {
   const warn = t.mock.method(console, 'warn', () => undefined)
-  const gone = Object.assign(new Error('Target page has been closed'), { name: 'TargetClosedError' })
+  const gone = Object.assign(new Error('Target page has been closed'), {
+    name: 'TargetClosedError',
+  })
   assert.equal(reportCustodyFailure('route_abort')(gone), undefined)
   assert.equal(warn.mock.callCount(), 0)
   const scrub = (text: string) => text.replaceAll('s3cret', '[redacted]')

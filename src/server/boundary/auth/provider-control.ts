@@ -127,7 +127,8 @@ async function followProviderControl(
       selectors.map(selector => ({ selector, state: 'visible' })),
       timeoutMs,
     )
-    await page.waitForLoadState?.('networkidle', { timeout: 5_000 })
+    await page
+      .waitForLoadState?.('networkidle', { timeout: 5_000 })
       .catch(reportCustodyFailure('page_settle'))
   }
   await settled()

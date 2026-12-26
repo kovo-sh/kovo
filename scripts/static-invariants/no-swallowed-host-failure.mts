@@ -48,7 +48,10 @@ function isDiscarded(call: ts.Node): boolean {
   const { parent } = call
   if (ts.isExpressionStatement(parent)) return true
   if (ts.isAwaitExpression(parent) || ts.isVoidExpression(parent)) return isDiscarded(parent)
-  if (ts.isExpression(parent) && unwrapExpression(parent) === unwrapExpression(call as ts.Expression))
+  if (
+    ts.isExpression(parent) &&
+    unwrapExpression(parent) === unwrapExpression(call as ts.Expression)
+  )
     return isDiscarded(parent)
   if (ts.isPropertyAccessExpression(parent) && ts.isCallExpression(parent.parent))
     return ['catch', 'finally'].includes(parent.name.text) && isDiscarded(parent.parent)
@@ -116,7 +119,10 @@ function violationsOf(file: string, sf: ts.SourceFile): string[] {
       node.name.text === 'bindingInstalled' &&
       unwrapExpression(node.initializer).kind === ts.SyntaxKind.TrueKeyword
     )
-      flag(node, 'hardcoded `bindingInstalled: true`; carry the host install receipt (`binding.kind`)')
+      flag(
+        node,
+        'hardcoded `bindingInstalled: true`; carry the host install receipt (`binding.kind`)',
+      )
     if (!ts.isCallExpression(node)) return ts.forEachChild(node, c => visit(c, inPage))
     const call = memberCall(node)
     if (call !== null && ATTACH.has(call.name) && isDiscarded(node))
@@ -128,7 +134,10 @@ function violationsOf(file: string, sf: ts.SourceFile): string[] {
           ? node.arguments[1]
           : undefined
     if (swallowScoped && !inPage && isSwallowingHandler(handler))
-      flag(node, 'rejection handler answers an empty value; report the failure or return its typed arm')
+      flag(
+        node,
+        'rejection handler answers an empty value; report the failure or return its typed arm',
+      )
     if (custody && isSocketDestroy(node) && owningFunction(node) !== 'finish')
       flag(node, 'bare `socket.destroy()` outside `finish`; settle the typed outcome there')
     const serialized = inPage || (call !== null && IN_PAGE.has(call.name))
