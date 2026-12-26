@@ -17,7 +17,6 @@ import {
 } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import { createKernel, witnessAuthzVerdict, type BoundKernel } from '../src/server/kernel/index.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   dryQuiesceEligibilityOf,
@@ -182,7 +181,10 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
   it('replays when a quiet wire would flip the race reject to confirmed (eligible)', () => {
     const { kernel, judged } = windowKernel(true)
     const evaluations = settleTapped(kernel, racedInput(2))
-    assert.equal(dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }, 'kernel_input'), 'eligible')
+    assert.equal(
+      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }, 'kernel_input'),
+      'eligible',
+    )
     const quiet = judged.at(-1)!.originQuiesceProof
     assert.deepEqual(quiet, {
       ...racedInput(2).originQuiesceProof,
@@ -208,12 +210,15 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
       'unprobed',
       'non-race rejects never probe',
     )
-    assert.equal(dryQuiesceEligibilityOf(kernel, { tenancy: [], causal: [] }, 'kernel_input'), 'unprobed')
+    assert.equal(
+      dryQuiesceEligibilityOf(kernel, { tenancy: [], causal: [] }, 'kernel_input'),
+      'unprobed',
+    )
   })
 
   it('a host-window race beside a re-judged tenancy reject still replays (never ineligible)', () => {
     const evaluations = settleTapped(windowKernel(false).kernel, racedInput(1))
-    const core = { quietWindowRaces: new Map() } as unknown as ProveHostCore
+    const core = { quietWindowRaces: new Map<string, QuietWindowRace>() }
     const raceOf = (...sources: readonly QuietWindowRace[]) => {
       for (const source of sources)
         noteQuietWindowRace(core, 'round', QUIET_WINDOW_RACE_REJECT, source)
@@ -228,7 +233,7 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
   })
 
   it('a reject that is no race leaves no mark', () => {
-    const core = { quietWindowRaces: new Map() } as unknown as ProveHostCore
+    const core = { quietWindowRaces: new Map<string, QuietWindowRace>() }
     noteQuietWindowRace(core, 'round', 'uncertain_epoch', 'host_window')
     noteQuietWindowRace(core, 'round', null, 'kernel_input')
     assert.equal(takeQuietWindowRace(core, 'round'), null)

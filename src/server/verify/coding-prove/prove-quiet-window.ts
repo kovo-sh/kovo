@@ -245,7 +245,7 @@ export type QuietWindowRace = 'kernel_input' | 'host_window'
  * One `host_window` race keeps the round's mark, whatever else raced beside it.
  */
 export function noteQuietWindowRace(
-  core: ProveHostCore,
+  core: Pick<ProveHostCore, 'quietWindowRaces'>,
   session: string,
   reject: string | null,
   race: QuietWindowRace,
@@ -255,7 +255,10 @@ export function noteQuietWindowRace(
 }
 
 /** Round end: the session's quiet-window race, `null` when none (the mark is dropped, bounded by live rounds). */
-export function takeQuietWindowRace(core: ProveHostCore, session: string): QuietWindowRace | null {
+export function takeQuietWindowRace(
+  core: Pick<ProveHostCore, 'quietWindowRaces'>,
+  session: string,
+): QuietWindowRace | null {
   const race = core.quietWindowRaces.get(session) ?? null
   core.quietWindowRaces.delete(session)
   return race
