@@ -121,7 +121,7 @@ You review whether one HTTP operation of an application behaves as its own sourc
   everyReview(`\
 The application repository is mounted read-only at /repos. Use bash (rg, sed -n, cat, ls, jq, ast-grep, python3)
 to read the source that serves this operation: its routes, middleware, guards, policies, ORM scopes and config.
-/tmp is writable and emptied after every command. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
+Your private scratch directory is /kovo-scratch. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
 verifier's SDK if you need its vocabulary. There is no network.
 ${UNTRUSTED_DATA_RULE}
 Question: does the source explicitly restrict this operation so that the actor should NOT have obtained what the
@@ -217,7 +217,7 @@ You review whether one HTTP operation of an application handles untrusted input 
   everyReview(`\
 The application repository is mounted read-only at /repos. Use bash (rg, sed -n, cat, ls, jq, ast-grep, python3)
 to read the source that serves this operation: its routes, middleware, handlers, helpers, libraries and config.
-/tmp is writable and emptied after every command. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
+Your private scratch directory is /kovo-scratch. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
 verifier's SDK if you need its vocabulary. There is no network.
 ${UNTRUSTED_DATA_RULE}
 Question: does production code on this operation's path carry untrusted input into a dangerous sink, or break a safety

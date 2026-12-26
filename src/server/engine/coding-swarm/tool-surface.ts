@@ -233,7 +233,8 @@ export const ATTORNEY_BASH_TOOL: SwarmLlmToolDef = {
     description: [
       'Run a command line in your sandbox (bash). Several bash calls in one turn run in call order.',
       'Mounts: /repos (the application repository, read-only), /kovo-shared (read-only: kovo.d.ts and docs/*.md).',
-      '/tmp is writable and emptied after every command. No network. One extra command:',
+      '/kovo-scratch is not mounted in this review: write to /tmp, which is emptied after every command.',
+      'No network. One extra command:',
       '  kovo-graph overview|symbols|callers|callees|subclasses|decorated [--without]|sql ...   read-only code',
       '    graph of /repos (rg -n ... | kovo-graph symbols - maps hits to enclosing defs; --help)',
       'Available container tools: rg, jq, python3, ast-grep (sg), opengrep. Output past the sandbox ceiling is',
