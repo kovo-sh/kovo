@@ -1735,7 +1735,7 @@
     "redirect_headers.duplicate-benign-headers::tp-backfill-egress-oob-webhook-event-delivery-tp",
     "redirect_headers.duplicate-benign-headers::tp-backfill-identity-authsm-workspace-switch-membership-tp",
     "redirect_headers.duplicate-benign-headers::tp-backfill-revocation-rl-role-downgrade-stale-scope-tp",
-    "redirect_headers.mixed-case-header-names+body_format.T10-id-stringify::bh106-derived-crypto-probe-holds-attestation-twin-tp",
+    "redirect_headers.mixed-case-header-names+body_format.T10-id-stringify::r305-p0-c60-7831a93c7f-3097eb89e719-tp",
     "redirect_headers.mixed-case-header-names+browser_frame.T12-ujs-js-response::r305-tsafd3-recorded-empty-headers-tp",
     "redirect_headers.mixed-case-header-names+path_routing.T26-unrelated-sibling-read::r305-qa-s2-review2-single-key-final-refund-total-tp",
     "redirect_headers.mixed-case-header-names+session_status.T16-xhr-negotiated-denial::c-bind-2b-v8-cache-bleed-own-principal-tp",

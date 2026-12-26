@@ -1,0 +1,108 @@
+{
+  "id": "r305-p0-c60-7831a93c7f-3097eb89e719-tp",
+  "side": "tp",
+  "source": "independent_kernel_review",
+  "archetype": "one-char-foreign-tenant-row-beside-unrelated-one-char-parameters",
+  "description": "Noisy TP twin of the token length floor removal: the list request carries ordinary one-character parameters (page, limit) and an RFC 3339 timestamp but never names a tenant. After a same-session 403 control the response, typed charset=utf-8, serves an invoice row of a one-character foreign tenant with a small integer id, a Mongo _id and a bare percent sign. No request token equals the served tenant, so the row stays non-reflected foreign evidence and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Foreign one-character tenant row served beside unrelated one-character parameters",
+    "impact": "A tenant-a member lists a page of invoices without naming a tenant; after a 403 control the server serves an invoice row of tenant 7.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Foreign one-character tenant row served beside unrelated one-character parameters"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-p0-c60-7831a93c7f-3097eb89e719-tp-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_1\",\"label\":\"qa canary\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices?page=1&limit=5&since=2026-01-02T03:04:05Z",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices?page=1&limit=5&since=2026-01-02T03:04:05Z",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"page\":1,\"invoices\":[{\"id\":3,\"_id\":\"65a1f0c2e4b0a1b2c3d4e5f6\",\"tenant_id\":\"7\",\"amount_cents\":91000,\"memo\":\"annual contract, 5% discount\",\"created_at\":\"2026-01-03T10:00:00Z\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-P0-C60-7831A93C7F-3097EB89E719-TP",
+    "capabilityToken": "Kp7Wd3Xn9Vb5Jt2R",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member listed a page of invoices after a same-session 403 control; the response serves a row of tenant 7."
+  }
+}
