@@ -7,6 +7,7 @@ import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stepHostOrder, type ClockedStep } from '../support/host-order.ts'
 import { exactReadKey } from '../support/resource-identity.ts'
 import * as CW from '../support/conserved-balance-window.ts'
+import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { parseBodyFromCarrierText } from '../../host-fact-log.ts'
@@ -817,6 +818,20 @@ export function verifyConservedBalanceReceipt(
       rule,
       `Numeric readbacks on "${conserved.field}" (${conserved.pre} -> ${conserved.post} across ${ackedBurst.length} acked burst mutations, expected debit ${expectedBurstDebit}) show no conservation violation (no under-debit, negative balance, cap overshoot, or over_credit >= ${minOverCreditUnits}*delta).`,
       'remediation_balance_conserved',
+    )
+  }
+
+  // r305-recall-64a60a3a8b: a missing debit is a race loss only once every acknowledged burst writer has settled; a
+  // `202` one may still be queued at the post-burst readback. The other kinds rest on what the readback does show.
+  const queued =
+    violationKind === 'under_debit'
+      ? ackedBurst.find(entry => isUnsettledWriteStatus(entry.step.status))
+      : undefined
+  if (queued) {
+    return reject(
+      receipt,
+      rule,
+      `Burst exchange ${queued.exchangeId} was accepted (${queued.step.status}) but not settled by the post-burst readback; its debit may still be queued, so an under-debit is unproven.`,
     )
   }
 
