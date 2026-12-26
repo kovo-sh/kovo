@@ -126,7 +126,8 @@ const causalOf = (s: FuzzSubject): CausalProofRequest | null =>
     : null
 
 /** `kernel.evaluateCausalProof` on a causal capsule's exact request; a throw or any other subject raises. */
-export const evaluateCausalCapsule = (s: FuzzSubject): FuzzVerdict => verdictOf(observeCausalProof(s))
+export const evaluateCausalCapsule = (s: FuzzSubject): FuzzVerdict =>
+  verdictOf(observeCausalProof(s))
 
 /** Both kernel entrypoints on a causal capsule as captured. */
 export const IN_MEMORY_EVALUATORS: readonly ModelEvaluator[] = [
@@ -384,7 +385,11 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       Array.isArray(parsed.causalSealerPins) ? parsed.causalSealerPins : []
     ) as CausalSealerPin[]
     for (const pin of pins) {
-      sealerPins.push({ fixture: `${CORPUS_REL}/${file}#${pin.id}`, caseId: String(parsed.id), pin })
+      sealerPins.push({
+        fixture: `${CORPUS_REL}/${file}#${pin.id}`,
+        caseId: String(parsed.id),
+        pin,
+      })
       if (pin.side !== 'tp') continue
       const relational = claimsRelationalBoundary(pin.request)
       const lifecycleFamily = LIFECYCLE_FAMILIES.has(pin.request.family)

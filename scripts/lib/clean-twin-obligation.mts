@@ -79,7 +79,8 @@ export type JointVerdict =
  */
 export function jointVerdict(observations: readonly Observation[]): JointVerdict {
   const [first] = observations
-  if (first === undefined) return { kind: 'none', cause: 'no_verdict', why: 'no entrypoint observed the subject' }
+  if (first === undefined)
+    return { kind: 'none', cause: 'no_verdict', why: 'no entrypoint observed the subject' }
   for (const o of observations)
     if (o.kind !== 'confirmed' && o.kind !== 'rejected')
       return { kind: 'none', cause: 'no_verdict', why: describeObservation(o) }

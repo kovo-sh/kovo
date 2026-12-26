@@ -146,9 +146,7 @@ export function recordPersisted(
     evaluate: (subject, at) => {
       const live = evaluate(subject)
       const drawn =
-        at.mutator === null
-          ? live.confirmed
-          : drawsPersisted(plan, `${at.fixture}|${at.mutator}`)
+        at.mutator === null ? live.confirmed : drawsPersisted(plan, `${at.fixture}|${at.mutator}`)
       if (drawn && isCausalCapsule(subject)) record(subject, at)
       return live
     },

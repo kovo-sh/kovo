@@ -34,11 +34,7 @@ import {
 } from './tp-invariance-replay.mts'
 import { assertHostOrderKept, conserveContentLength } from './tp-invariance-conservation.mts'
 import { STACK_MIN_EFFECTIVE, TOP_STACKS, type TransformStack } from './tp-invariance-stacks.mts'
-import {
-  pairwiseCombos,
-  WIRE_TRANSFORMS,
-  type WireTransform,
-} from './tp-invariance-transforms.mts'
+import { pairwiseCombos, WIRE_TRANSFORMS, type WireTransform } from './tp-invariance-transforms.mts'
 
 export interface Fixture {
   readonly id: string

@@ -553,7 +553,8 @@ const fileBoundary = spec<FbQ>('file_boundary', {
 })
 // ---- header_contract: CORS credentialed read + open redirect, each with a benign control --------
 const HC_T = 'https://app.target.test'
-const hc = (input: object): Raw => KERNEL.evaluateHeaderContract(input as KERNEL.HeaderContractInput)
+const hc = (input: object): Raw =>
+  KERNEL.evaluateHeaderContract(input as KERNEL.HeaderContractInput)
 type Anon = { status: number; body: string; headers: Hdrs }
 type CorsP = { canary: string; path: string; email: string; acao: string; acac: boolean }
 type CorsQ = CorsP & { anon: Anon | null; body: string | null; extra: Hdrs }

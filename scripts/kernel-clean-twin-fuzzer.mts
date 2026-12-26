@@ -158,8 +158,7 @@ function parseArgs(argv: readonly string[]): Args {
       const v = argv[++i]
       if (v !== 'reject' && v !== 'both') throw new Error(`${a} is reject or both`)
       polarity = v
-    }
-    else throw new Error(`unknown argument ${a}`)
+    } else throw new Error(`unknown argument ${a}`)
   }
   if (bmcTier === 'deep' && !scenarios) throw new Error('--deep and --no-scenarios are exclusive')
   if (allowSealedKnownLive && !scenarios)
@@ -381,7 +380,10 @@ async function runLanes(
     )
     return threw === undefined ? POOL_FAULT_EXIT : 2
   }
-  const fuzzed = mergeFuzzReports([fuzzEnd.value.fuzz, ...(scopedFuzz === null ? [] : [scopedFuzz])])
+  const fuzzed = mergeFuzzReports([
+    fuzzEnd.value.fuzz,
+    ...(scopedFuzz === null ? [] : [scopedFuzz]),
+  ])
   const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
   const elapsedMs = Math.round(performance.now() - started)
   return settleFuzzerRun(
@@ -484,10 +486,11 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
 }
 
 /** Cells and seeds of the noise lane where a clean twin confirmed. */
-const noiseFalsePositives = ({ lane }: NoiseRun): { noise: string; confirmed: true }[] => [
-  ...lane.identityMisses.filter(m => m.side === 'fp' && m.confirmed).map(m => m.id),
-  ...lane.cells.filter(c => c.side === 'fp' && c.confirmed).map(c => c.cell),
-].map(noise => ({ noise, confirmed: true }))
+const noiseFalsePositives = ({ lane }: NoiseRun): { noise: string; confirmed: true }[] =>
+  [
+    ...lane.identityMisses.filter(m => m.side === 'fp' && m.confirmed).map(m => m.id),
+    ...lane.cells.filter(c => c.side === 'fp' && c.confirmed).map(c => c.cell),
+  ].map(noise => ({ noise, confirmed: true }))
 
 /** Report every true positive the store or benign noise lost, and every case without a verdict; how many there were. */
 function reportLosses(persisted: PersistedReport, noise: NoiseRun | null, io: FuzzerIo): number {

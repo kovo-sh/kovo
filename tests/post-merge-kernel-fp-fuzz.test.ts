@@ -39,7 +39,10 @@ test('classifySoak: a breach fails, an exit without one names no verdict', () =>
   assert.deepEqual(of(1, `${FP}\nkernel-clean-twin-fuzzer: FAIL 1\n`), ['fail', [FP]])
   assert.deepEqual(of(2, `${FN}\n`), ['fail', [FN]])
   // An older commit whose fuzzer has no soak, a dead worker pool, a timeout, a kill.
-  assert.deepEqual(of(2, 'kernel-clean-twin-fuzzer: unknown argument --soak\n'), ['inconclusive', []])
+  assert.deepEqual(of(2, 'kernel-clean-twin-fuzzer: unknown argument --soak\n'), [
+    'inconclusive',
+    [],
+  ])
   assert.deepEqual(of(75, ''), ['inconclusive', []])
   assert.deepEqual(of(124, `${FP}\n`), ['inconclusive', []])
   assert.deepEqual(of(137, ''), ['inconclusive', []])
@@ -101,11 +104,7 @@ function landed(t: TestContext, o: { readonly probe: string | null; readonly soa
     `#!/bin/sh\nset -eu\n${STRIP}\nshift\nHOME='${home}' exec /bin/sh -c "$*"\n`,
     0o755,
   )
-  put(
-    join(bin, 'scp'),
-    `#!/usr/bin/env bash\nset -eu\n${STRIP}\ncp "\${1#*:}" "\${2#*:}"\n`,
-    0o755,
-  )
+  put(join(bin, 'scp'), `#!/usr/bin/env bash\nset -eu\n${STRIP}\ncp "\${1#*:}" "\${2#*:}"\n`, 0o755)
   const state = join(dir, 'state')
   const receipt = join(dir, 'receipt.json')
   const {

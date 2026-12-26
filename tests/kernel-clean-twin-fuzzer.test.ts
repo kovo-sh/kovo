@@ -735,11 +735,7 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
     assert.equal((await cli('--bogus')).status, 2)
     for (const flags of [['--soak'], ['--polarity', 'both']])
       assert.equal((await cli('--no-scenarios', ...flags)).status, 2)
-    for (const flags of [
-      ['--polarity', 'neither'],
-      ['--seed', '0xzz'],
-      ['--seed'],
-    ])
+    for (const flags of [['--polarity', 'neither'], ['--seed', '0xzz'], ['--seed']])
       assert.equal((await cli('--fast', ...flags)).status, 2)
     // The BMC lane runs with the corpus lanes: `--deep` without them would silently check nothing.
     assert.equal((await cli('--no-scenarios', '--deep')).status, 2)
@@ -859,13 +855,22 @@ describe('persisted replay and the two polarities', () => {
       confirmed,
       reason: 'r',
     })
-    const lane = { cells: [cell('tp', true)], identityMisses: [], unreadable: [], unjudged: [], idle: [] }
+    const lane = {
+      cells: [cell('tp', true)],
+      identityMisses: [],
+      unreadable: [],
+      unjudged: [],
+      idle: [],
+    }
     const diff = { regressions: [], healed: [], unbaselined: [], lost: [] }
     assert.equal(settle({ noise: { lane, diff } }).status, 0)
     const lost = cell('tp', false)
     const regressed = { lane: { ...lane, cells: [lost] }, diff: { ...diff, regressions: [lost] } }
     assert.equal(settle({ noise: regressed }).status, 2)
-    assert.equal(settle({ noise: { lane: { ...lane, cells: [cell('fp', true)] }, diff } }).status, 1)
+    assert.equal(
+      settle({ noise: { lane: { ...lane, cells: [cell('fp', true)] }, diff } }).status,
+      1,
+    )
     const split = [{ id: 's', cause: 'split' as const, why: 'split:a,b' }]
     assert.equal(settle({ noise: { lane: { ...lane, unreadable: split }, diff } }).status, 2)
   })
@@ -890,6 +895,9 @@ describe('persisted replay and the two polarities', () => {
     const count = (key: string) => Number(new RegExp(` ${key}=(\\d+)`).exec(r.stdout)?.[1])
     for (const key of ['persisted_capsules', 'persisted_mutants', 'noise_decoys'])
       assert.ok(count(key) > 0, key)
-    assert.deepEqual([count('fp'), count('noise_regressions'), count('noise_unbaselined')], [0, 0, 0])
+    assert.deepEqual(
+      [count('fp'), count('noise_regressions'), count('noise_unbaselined')],
+      [0, 0, 0],
+    )
   })
 })

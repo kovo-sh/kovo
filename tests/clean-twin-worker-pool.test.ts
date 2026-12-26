@@ -93,7 +93,8 @@ const { causal } = loadAllCorpusSeeds()
 const SAMPLED = { kind: 'sampled', seed: 1 } as const
 /** The fixtures of a one-fixture fuzz job: 1 while the pool still serves. */
 const servesOne = async (): Promise<number> =>
-  (await pool.submit({ kind: 'fuzz', fixtures: causal.slice(0, 1), persisted: SAMPLED })).fuzz.fixtures
+  (await pool.submit({ kind: 'fuzz', fixtures: causal.slice(0, 1), persisted: SAMPLED })).fuzz
+    .fixtures
 
 test('the fuzz lane on the pool is exactly one fuzzCleanTwins pass over the same fixtures', async () => {
   // Subject 0 twice more (once as a copy), apart: a repeated subject is judged once, reported under each fixture.
@@ -125,11 +126,14 @@ test('a job that throws rejects PoolJobThrew and its worker keeps serving', asyn
     fixture: 'bad',
     subject: { kind: 'oracle_input', oracle: 'nope', input: {} },
   } as const
-  await assert.rejects(pool.submit({ kind: 'fuzz', fixtures: [bad], persisted: SAMPLED }), (err: unknown) => {
-    assert.ok(err instanceof PoolJobThrew)
-    assert.match(err.message, /unsupported oracle-input oracle "nope"/)
-    return true
-  })
+  await assert.rejects(
+    pool.submit({ kind: 'fuzz', fixtures: [bad], persisted: SAMPLED }),
+    (err: unknown) => {
+      assert.ok(err instanceof PoolJobThrew)
+      assert.match(err.message, /unsupported oracle-input oracle "nope"/)
+      return true
+    },
+  )
   assert.equal(await servesOne(), 1)
 })
 
@@ -165,7 +169,10 @@ test('shard ranges tile [0, count) contiguously', () => {
 
 test('a job that cannot be cloned to a worker rejects PoolJobThrew and leaves the pool serving', async () => {
   const unclonable = { fixture: 'fn', subject: { kind: 'kis', snapshot: () => null } } as const
-  await assert.rejects(pool.submit({ kind: 'fuzz', fixtures: [unclonable], persisted: SAMPLED }), PoolJobThrew)
+  await assert.rejects(
+    pool.submit({ kind: 'fuzz', fixtures: [unclonable], persisted: SAMPLED }),
+    PoolJobThrew,
+  )
   await assert.rejects(runFuzzShards(pool, [unclonable], SAMPLED), PoolJobThrew)
   assert.equal(await servesOne(), 1)
 })
