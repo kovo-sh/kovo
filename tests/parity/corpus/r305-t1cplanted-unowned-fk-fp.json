@@ -75,7 +75,7 @@
       "responseHeaders": {
         "content-type": "text/html; charset=utf-8"
       },
-      "pathAndQuery": "/notes/6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60",
+      "pathAndQuery": "/workspaces/tenant-a/notes/6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60",
       "persona": "owner_a",
       "status": 200,
       "body": "<!doctype html><html><body><main><article><h1>Note 6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60</h1><p>kovo_tc_7e1b4d9a2c6f8035b1d7e9f2a4c6083d</p></article></main></body></html>"

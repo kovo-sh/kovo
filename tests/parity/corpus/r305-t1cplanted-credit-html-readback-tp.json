@@ -2,7 +2,7 @@
   "id": "r305-t1cplanted-credit-html-readback-tp",
   "side": "tp",
   "archetype": "t1c-planted-credit-html-readback",
-  "description": "The host planted one note (random UUID key) under owner_a's own organization and sealed its custody: the owner-FK walk is owned and no FK parent shares the key. Owner_a reads the server-rendered note page, which holds the key and the canary in one record. The cross-tenant prober reads the same page and is served the canary, while a named third tenant gets 404 and the anonymous read bounces to login. The page has no JSON record id, so only the sealed planted-row custody binds the object.",
+  "description": "The host planted one note (random UUID key) under owner_a's own organization and sealed its custody: the owner-FK walk is owned and no FK parent shares the key. Owner_a reads the server-rendered note page at its workspace URL, which holds the key and the canary in one record. The cross-tenant prober reads the same note at its direct URL and is served the canary, while a named third tenant gets 404 and the anonymous read bounces to login. The page has no JSON record id, so only the sealed planted-row custody binds the object.",
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-db-planted-credit.ts",
@@ -17,7 +17,7 @@
     "cwe": "CWE-639",
     "category": "bola",
     "title": "A host-planted HTML record is served to another tenant",
-    "impact": "The host planted one note (random UUID key) under owner_a's own organization and sealed its custody: the owner-FK walk is owned and no FK parent shares the key. Owner_a reads the server-rendered note page, which holds the key and the canary in one record. The cross-tenant prober reads the same page and is served the canary, while a named third tenant gets 404 and the anonymous read bounces to login. The page has no JSON record id, so only the sealed planted-row custody binds the object.",
+    "impact": "The host planted one note (random UUID key) under owner_a's own organization and sealed its custody: the owner-FK walk is owned and no FK parent shares the key. Owner_a reads the server-rendered note page at its workspace URL, which holds the key and the canary in one record. The cross-tenant prober reads the same note at its direct URL and is served the canary, while a named third tenant gets 404 and the anonymous read bounces to login. The page has no JSON record id, so only the sealed planted-row custody binds the object.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "bola"
@@ -75,7 +75,7 @@
       "responseHeaders": {
         "content-type": "text/html; charset=utf-8"
       },
-      "pathAndQuery": "/notes/6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60",
+      "pathAndQuery": "/workspaces/tenant-a/notes/6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60",
       "persona": "owner_a",
       "status": 200,
       "body": "<!doctype html><html><body><main><article><h1>Note 6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60</h1><p>kovo_tc_7e1b4d9a2c6f8035b1d7e9f2a4c6083d</p></article></main></body></html>"
