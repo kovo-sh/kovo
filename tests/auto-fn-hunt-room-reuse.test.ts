@@ -126,9 +126,7 @@ describe('fn-hunt room reuse', { concurrency: true }, () => {
     await w.record(m2, 60)
     w.accept('m2', m2)
     const other = w.commit('src/server/runtime/unrelated.ts', 61)
-    assert.deepEqual((await w.hunt(200)).skipped, [
-      { slug: 'council-a', reason: 'already_hunted' },
-    ])
+    assert.deepEqual((await w.hunt(200)).skipped, [{ slug: 'council-a', reason: 'already_hunted' }])
     w.accept('m3', w.commit('src/server/engine/a.test.ts', 62), other)
     assert.deepEqual((await w.hunt(200)).skipped, [{ slug: 'council-a', reason: 'no_recall_loc' }])
 
