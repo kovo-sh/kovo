@@ -50,6 +50,8 @@ export function makeMergeLockRepo(t: TestContext): MergeLockRepo {
   const gateMark = join(state, 'gate-saw')
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    // The host's own registry may park `local`; this fixture gates in place on any host.
+    KOVO_COMPUTE_POOL: JSON.stringify({ nodes: ['local'] }),
     KOVO_GATE_STATE_DIR: state,
     KOVO_MERGE_WARM_SLOTS: '0',
     KOVO_NO_REMOTE_SYNC: '1',

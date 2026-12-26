@@ -47,6 +47,9 @@ function makeTempDir(t: { after: (fn: () => void) => void }, prefix: string): st
   return dir
 }
 
+/** The host's own pool registry may park `local`; every child here gates in place on any host. */
+const HOST_ENV = { ...process.env, KOVO_COMPUTE_POOL: JSON.stringify({ nodes: ['local'] }) }
+
 async function initGuardedTempRepo(t: TestContext, prefix: string): Promise<{
   repo: string
   stateDir: string
@@ -56,9 +59,9 @@ async function initGuardedTempRepo(t: TestContext, prefix: string): Promise<{
   const repo = makeTempDir(t, prefix)
   const stateDir = makeTempDir(t, `${prefix}state-`)
   const gitRaw = (args: string[], extraEnv: Record<string, string> = {}) =>
-    spawnAsync(t, 'git', args, { cwd: repo, signal: t.signal, env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, ...extraEnv } })
+    spawnAsync(t, 'git', args, { cwd: repo, signal: t.signal, env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir, ...extraEnv } })
   const git = async (...args: string[]) => {
-    const res = await spawnAsync(t, 'git', args, { cwd: repo, signal: t.signal, env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir } })
+    const res = await spawnAsync(t, 'git', args, { cwd: repo, signal: t.signal, env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir } })
     if (res.status !== 0) throw new Error(`git ${args.join(' ')} exited ${res.status}: ${res.stderr}`)
     return res.stdout.trim()
   }
@@ -75,7 +78,7 @@ async function initGuardedTempRepo(t: TestContext, prefix: string): Promise<{
 
   const installRes = await spawnAsync(t, 'bash', [INSTALL_GUARD_SH, '--repo', repo], {
     cwd: repo, signal: t.signal,
-    env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir },
+    env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir },
   })
   assert.equal(installRes.status, 0, `install-main-guard.sh failed: ${installRes.stderr}`)
   assert.equal(await git('config', '--get', 'core.hooksPath'), '.githooks')
@@ -183,7 +186,7 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
       [MERGE_STREAM_SH, 'feat/queued', '--base', 'main', '--gate-cmd', 'true', '--dry-run', '--json'],
       {
         cwd: repo, signal: t.signal,
-        env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
+        env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
       },
     )
     const redJson = JSON.parse(redRes.stdout.trim().split('\n').pop() ?? '{}') as { ok: boolean; status: string }
@@ -195,7 +198,7 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     // Our own gates still lock main: an operator hold blocks the landing until --clear-red-lock re-verifies it.
     const hold = await spawnAsync(t, 'bash', [MERGE_STREAM_SH, '--set-red-lock', 'operator hold'], {
       cwd: repo, signal: t.signal,
-      env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir },
+      env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir },
     })
     assert.equal(hold.status, 0, hold.stderr)
     const blockedRes = await spawnAsync(t, 
@@ -203,7 +206,7 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
       [MERGE_STREAM_SH, 'feat/queued', '--base', 'main', '--gate-cmd', 'true', '--json'],
       {
         cwd: repo, signal: t.signal,
-        env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
+        env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
       },
     )
     assert.notEqual(blockedRes.status, 0, 'our own lock must block merge-stream.sh')
@@ -217,7 +220,7 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
       [MERGE_STREAM_SH, 'feat/queued', '--base', 'main', '--clear-red-lock', '--gate-cmd', 'true', '--json'],
       {
         cwd: repo, signal: t.signal,
-        env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
+        env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
       },
     )
     assert.equal(clearRes.status, 0, `merge-stream.sh --clear-red-lock failed: ${clearRes.stderr}`)
@@ -245,7 +248,7 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
       [MERGE_STREAM_SH, 'feat/offline', '--base', 'main', '--gate-cmd', 'true', '--verbose'],
       {
         cwd: repo, signal: t.signal,
-        env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: '/nonexistent/gh-missing' },
+        env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: '/nonexistent/gh-missing' },
       },
     )
     assert.equal(offlineRes.status, 0, `offline merge-stream failed: ${offlineRes.stderr}`)
@@ -273,14 +276,14 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     const mergeRes = await spawnAsync(t, 
       'bash',
       [MERGE_STREAM_SH, 'feat/legit', '--base', 'main', '--skip-ci-check', '--gate-cmd', 'true'],
-      { cwd: repo, signal: t.signal, env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir } },
+      { cwd: repo, signal: t.signal, env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir } },
     )
     assert.equal(mergeRes.status, 0, mergeRes.stderr)
 
     // Pulse with green CI and only queued fast-forward -> ZERO ACTION NON-QUEUE MERGE, CI GREEN.
     const cleanPulse = await spawnAsync(t, 'bash', [PARALLEL_PULSE_SH], {
       cwd: repo, signal: t.signal,
-      env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: greenGh },
+      env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: greenGh },
     })
     assert.equal(cleanPulse.status, 0, cleanPulse.stderr)
     assert.equal(cleanPulse.stdout.includes('ACTION NON-QUEUE MERGE'), false, `unexpected non-queue alert: ${cleanPulse.stdout}`)
@@ -295,7 +298,7 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     // Pulse with red CI -> MUST print BOTH `ACTION NON-QUEUE MERGE` AND `CI RED`!
     const redPulse = await spawnAsync(t, 'bash', [PARALLEL_PULSE_SH], {
       cwd: repo, signal: t.signal,
-      env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
+      env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
     })
     assert.equal(redPulse.status, 0, redPulse.stderr)
     assert.match(redPulse.stdout, /ACTION NON-QUEUE MERGE/)
@@ -304,7 +307,7 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     // JSON mode also exposes structured nonQueueMerges and ci.state === 'red'.
     const redPulseJson = await spawnAsync(t, 'bash', [PARALLEL_PULSE_SH, '--json'], {
       cwd: repo, signal: t.signal,
-      env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
+      env: { ...HOST_ENV, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
     })
     assert.equal(redPulseJson.status, 0, redPulseJson.stderr)
     const parsed = JSON.parse(redPulseJson.stdout) as {
