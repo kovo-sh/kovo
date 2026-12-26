@@ -72,8 +72,9 @@ export function resolveProveWire(
   raw: ProveRawWire,
 ): ResolvedProveWire {
   const resolvedHref = substituteUrlHandles(raw.url, targetOrigin, mints)
-  const resolvedHeaders: Record<string, string> = {}
-  for (const [k, v] of Object.entries(raw.headers)) resolvedHeaders[k] = replaceHandlesRaw(v, mints)
+  const resolvedHeaders = Object.fromEntries(
+    Object.entries(raw.headers).map(([k, v]) => [k, replaceHandlesRaw(v, mints)] as const),
+  )
   const resolvedWireBody = raw.wireBody
     ? mapProveWireBodyText(raw.wireBody, t => replaceHandlesRaw(t, mints))
     : undefined
