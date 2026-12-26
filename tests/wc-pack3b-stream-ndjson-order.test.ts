@@ -30,7 +30,8 @@ const CANARY = 'kc_7Qm2Xv9Lr4Tz8Np3'
 
 function decode(body: string, contentType: string) {
   const sink = newSink(MAX_WIRE_LEAVES)
-  const format = decodeWireBody(body, contentType, sink)
+  const read = decodeWireBody(body, contentType, sink)
+  const format = read.kind === 'decoded' ? read.format : read.kind
   return { format, sink, values: sink.leaves.map(l => l.value) }
 }
 
@@ -82,9 +83,9 @@ describe('kernel NDJSON body decoder (declared only)', () => {
 
   test('a full sink stops the walk and marks the set truncated (existing leaf budget, no new cap)', () => {
     const sink = newSink(2)
-    assert.equal(
+    assert.deepEqual(
       decodeWireBody('{"a":"1","b":"2"}\n{"c":"3"}\n', 'application/x-ndjson', sink),
-      'ndjson',
+      { kind: 'decoded', format: 'ndjson' },
     )
     assert.deepEqual([sink.leaves.length, sink.truncated], [2, true])
   })

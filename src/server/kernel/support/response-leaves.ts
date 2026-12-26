@@ -29,6 +29,7 @@ import {
   KERNEL_ARCHIVE_MAX_DECODED_BYTES,
   type ArchiveFormat,
 } from '../wire-archive-leaves.ts'
+import { assertNever, wireNumeral } from '../wire-body-dispatch.ts'
 import {
   isPdfRegular,
   isPdfSpace,
@@ -59,9 +60,11 @@ export type ResponseLeaves =
 
 /** Case-folded, trimmed scalar identity text (`''` for non-string / non-number values). */
 export const selfIdNorm = (v: unknown): string =>
-  typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
-    ? String(v).trim().toLowerCase()
-    : ''
+  typeof v === 'string'
+    ? v.trim().toLowerCase()
+    : typeof v === 'number' && Number.isFinite(v)
+      ? wireNumeral(v).toLowerCase()
+      : ''
 
 /** Path-keyed JSON scalar leaves; `null` for an absent root or past the registered JSON walk budget. */
 export function jsonPathLeaves(root: unknown): Map<string, string> | null {
@@ -331,13 +334,18 @@ function pdfInt(b: Uint8Array, at: number, end: number): { value: number; next: 
   const value = Number(latin1(b.subarray(s, k)))
   return k > s && Number.isSafeInteger(value) ? { value, next: k } : null
 }
-/** Direct `/Length N`; `null` for an indirect (`N G R`) or absent length (the stream ends at `endstream`). */
-function pdfDictLength(b: Uint8Array, dict: PdfDict): number | null {
+/** `direct` `/Length N`; `to_endstream` for an indirect (`N G R`) or absent length. */
+type PdfStreamLength =
+  | { readonly kind: 'direct'; readonly bytes: number }
+  | { readonly kind: 'to_endstream' }
+function pdfDictLength(b: Uint8Array, dict: PdfDict): PdfStreamLength {
   const k = pdfDictKey(b, dict, PDF_LENGTH)
-  if (k < 0) return null
+  if (k < 0) return { kind: 'to_endstream' }
   const n = pdfInt(b, k, dict[1]) ?? reject('undecodable')
   const gen = pdfInt(b, n.next, dict[1])
-  return gen !== null && b[skipPdfSpace(b, gen.next, dict[1])] === 82 ? null : n.value
+  return gen !== null && b[skipPdfSpace(b, gen.next, dict[1])] === 82
+    ? { kind: 'to_endstream' }
+    : { kind: 'direct', bytes: n.value }
 }
 /** `none`, a single `FlateDecode`, or `other` (image codecs, filter chains: no text leaves). */
 function pdfDictFilter(b: Uint8Array, dict: PdfDict): 'none' | 'flate' | 'other' {
@@ -434,8 +442,8 @@ function pdfLeaves(b: Uint8Array, mode: LeafMode): Map<string, string> {
       const begin = at + PDF_STREAM.length + (src[at + PDF_STREAM.length] === 13 ? 2 : 1)
       const length = pdfDictLength(src, dict)
       let dataEnd: number, next: number
-      if (length !== null) {
-        dataEnd = begin + length
+      if (length.kind === 'direct') {
+        dataEnd = begin + length.bytes
         if (dataEnd > last) reject('truncated')
         next = skipPdfSpace(src, dataEnd, last)
         if (!bytesAt(src, next, PDF_ENDSTREAM)) reject('undecodable')
@@ -470,21 +478,22 @@ function pdfLeaves(b: Uint8Array, mode: LeafMode): Map<string, string> {
 }
 
 type ExportFormat = ArchiveFormat | 'pdf'
-type ExportBytes = {
-  readonly format: ExportFormat
-  readonly bytes: Uint8Array
-  readonly truncated: boolean
-}
+/** Host custody of an export: its `whole` bytes, a `cut` prefix (never decoded) or bytes that are no canonical base64. */
+type ExportBytes =
+  | { readonly kind: 'whole'; readonly format: ExportFormat; readonly bytes: Uint8Array }
+  | { readonly kind: 'cut' }
+  | { readonly kind: 'undecodable' }
 const exportFormat = (b: Uint8Array): ExportFormat | null =>
   bytesAt(b, 0, PDF_MAGIC) ? 'pdf' : archiveFormat(b)
 /** Archive / PDF bytes from host custody, else from a text body that round-trips losslessly; `null` = not an export. */
-function exportBytes(r: ResponseCarrier): ExportBytes | { readonly kind: 'undecodable' } | null {
+function exportBytes(r: ResponseCarrier): ExportBytes | null {
   if (r.binary !== undefined) {
     const b64 = r.binary.bodyBase64
     const bytes = Buffer.from(b64, 'base64')
     if (bytes.toString('base64') !== b64) return { kind: 'undecodable' }
     const format = exportFormat(bytes)
-    return format === null ? null : { format, bytes, truncated: r.binary.truncated !== false }
+    if (format === null) return null
+    return r.binary.truncated === false ? { kind: 'whole', format, bytes } : { kind: 'cut' }
   }
   const body = typeof r.body === 'string' ? r.body : ''
   // Cheap pre-filter (same verdict): a ZIP / PDF opens with its magic; a gzip stream is never well-formed UTF-8 text.
@@ -493,7 +502,7 @@ function exportBytes(r: ResponseCarrier): ExportBytes | { readonly kind: 'undeco
   if (!body.isWellFormed() || body.includes('\uFFFD')) return null
   const bytes = Buffer.from(body, 'utf8'),
     format = exportFormat(bytes)
-  return format === null ? null : { format, bytes, truncated: false }
+  return format === null ? null : { kind: 'whole', format, bytes }
 }
 /** Decoded export leaves; `binaryMembers`: archive members read as no text (always `0` for a PDF). */
 interface ExportLeaves {
@@ -507,8 +516,22 @@ type ExportProjection =
 /** The binary-export projection of one response; `null` when it is no archive / PDF export (the text path applies). */
 function binaryExportLeaves(r: ResponseCarrier, mode: LeafMode): ExportProjection | null {
   const src = exportBytes(r)
-  if (src === null || 'kind' in src) return src
-  if (src.truncated) return { kind: 'truncated' }
+  if (src === null) return null
+  switch (src.kind) {
+    case 'undecodable':
+      return src
+    case 'cut':
+      return { kind: 'truncated' }
+    case 'whole':
+      return wholeExport(src, mode)
+    default:
+      return assertNever(src)
+  }
+}
+function wholeExport(
+  src: Extract<ExportBytes, { kind: 'whole' }>,
+  mode: LeafMode,
+): ExportProjection {
   try {
     const x =
       src.format === 'pdf'

@@ -1500,6 +1500,7 @@
         "src/server/kernel/support/econ-binding.ts::ctlRead",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
+        "src/server/kernel/support/observed-baseline.ts::baselineSettlement",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",

@@ -21,6 +21,7 @@ import { sealLiveEvidenceView, witnessedExchangeError } from './evidence-view/se
 import type { AttestedExchangeRef } from '../../shared/brands.ts'
 import type { EvidenceView, WirePlane } from './evidence-view/types.ts'
 import {
+  assertNever,
   decodeWireBody,
   MAX_WIRE_LEAVES,
   newSink,
@@ -29,6 +30,7 @@ import {
   type Sink,
   stringLeaf,
   walkInto,
+  type WireBodyDecode,
   type WireBodyFormat,
   type WireLeaf,
 } from './wire-body-dispatch.ts'
@@ -66,11 +68,62 @@ export interface WireLeafInput {
   /** Pre-parsed JSON body; when defined it replaces body decoding. */
   readonly json?: unknown
 }
-export interface WireLeafExtraction {
+interface WireLeafSetBase {
   readonly leaves: readonly WireLeaf[]
-  readonly bodyFormat: WireBodyFormat | 'none' | 'opaque'
-  /** A physical ceiling was hit or the stream was cut: callers MUST fail closed. */
-  readonly truncated: boolean
+}
+/**
+ * One message's leaves, closed over the two facts an absence claim needs. `opaque`: no decoder read the body, so it has
+ * no body leaves (header leaves stay). `cut` / `opaque_cut`: a physical ceiling was hit, the stream was cut or a repeated
+ * key was folded, so callers MUST fail closed. `truncated` and `bodyFormat` are literal per arm, never free-floating.
+ */
+export type WireLeafExtraction =
+  | (WireLeafSetBase & {
+      readonly kind: 'complete'
+      readonly truncated: false
+      readonly bodyFormat: WireBodyFormat | 'none'
+    })
+  | (WireLeafSetBase & {
+      readonly kind: 'opaque'
+      readonly truncated: false
+      readonly bodyFormat: 'opaque'
+    })
+  | (WireLeafSetBase & {
+      readonly kind: 'cut'
+      readonly truncated: true
+      readonly bodyFormat: WireBodyFormat | 'none'
+    })
+  | (WireLeafSetBase & {
+      readonly kind: 'opaque_cut'
+      readonly truncated: true
+      readonly bodyFormat: 'opaque'
+    })
+
+/** `set` with its remainder unseen: the same leaves and body format, never complete again. */
+function cutLeafSet(set: WireLeafExtraction): WireLeafExtraction {
+  switch (set.kind) {
+    case 'complete':
+      return { ...set, kind: 'cut', truncated: true }
+    case 'opaque':
+      return { ...set, kind: 'opaque_cut', truncated: true }
+    case 'cut':
+    case 'opaque_cut':
+      return set
+    default:
+      return assertNever(set)
+  }
+}
+/** The leaves of a body read whole by a decoder; `null` when it was cut or no decoder read it (fail closed). */
+export function wholeWireLeaves(set: WireLeafExtraction): readonly WireLeaf[] | null {
+  switch (set.kind) {
+    case 'complete':
+      return set.leaves
+    case 'opaque':
+    case 'cut':
+    case 'opaque_cut':
+      return null
+    default:
+      return assertNever(set)
+  }
 }
 
 // kovo-cap: physical:WIRE_BODY_CHARS — never decode more than 1 MiB of body text (a clipped prefix is never decoded).
@@ -157,29 +210,34 @@ function headerLeaves(headers: WireHeadersLike | null | undefined, sink: Sink): 
 
 // --- Public extraction API ---
 
-/** Full extraction with the body format and the fail-closed `truncated` flag. */
+/** Full extraction: one closed {@link WireLeafExtraction} arm, `cut` / `opaque_cut` when the message was not seen whole. */
 export function extractWireLeafSet(input: WireLeafInput): WireLeafExtraction {
   const sink = newSink(MAX_WIRE_LEAVES)
   if (input === null || typeof input !== 'object')
-    return { leaves: [], bodyFormat: 'none', truncated: true }
+    return { kind: 'cut', leaves: [], bodyFormat: 'none', truncated: true }
   headerLeaves(input.headers, sink)
-  let bodyFormat: WireLeafExtraction['bodyFormat'] = 'none'
+  let decoded: WireBodyDecode | null = null
   if (input.json !== undefined) {
     walkInto(sink, input.json, 'json:', 'json')
-    bodyFormat = 'json'
+    decoded = { kind: 'decoded', format: 'json' }
   } else if (typeof input.body === 'string' && input.body.trim()) {
     const body = input.body
     if (body.length > MAX_WIRE_BODY_CHARS)
-      return { leaves: sink.leaves, bodyFormat: 'opaque', truncated: true }
+      return { kind: 'opaque_cut', leaves: sink.leaves, bodyFormat: 'opaque', truncated: true }
     const ct =
       typeof input.contentType === 'string'
         ? input.contentType
         : (wireHeaderValues(input.headers).values.get('content-type')?.[0] ?? '')
-    bodyFormat = decodeWireBody(body, ct, sink)
+    decoded = decodeWireBody(body, ct, sink)
   } else if (input.body !== undefined && input.body !== null && typeof input.body !== 'string') {
     sink.truncated = true
   }
-  return { leaves: sink.leaves, bodyFormat, truncated: sink.truncated }
+  const { leaves } = sink
+  const set: WireLeafExtraction =
+    decoded?.kind === 'opaque'
+      ? { kind: 'opaque', leaves, bodyFormat: 'opaque', truncated: false }
+      : { kind: 'complete', leaves, bodyFormat: decoded?.format ?? 'none', truncated: false }
+  return sink.truncated ? cutLeafSet(set) : set
 }
 
 /** Values of every leaf at an exact canonical path. */
@@ -368,7 +426,7 @@ function sealedResponse(ex: WitnessedWireExchange): {
   const body = responseBodyText(ex)
   const set = extractWireLeafSet({ body, headers: ex.responseHeaders ?? null })
   // Header leaves stay (presence); an unshowable body marks the whole set truncated (absence fails closed).
-  return { set: body === null ? { ...set, truncated: true } : set, body }
+  return { set: body === null ? cutLeafSet(set) : set, body }
 }
 /** Response leaves of a witnessed exchange, read through the EvidenceView seal. */
 export const responseWireLeaves = (ex: WitnessedWireExchange): WireLeafExtraction =>
