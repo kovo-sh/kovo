@@ -5,11 +5,7 @@
 import type { ProveStatementJournalPort } from '../verify/coding-prove/prove-statement-probe.ts'
 import { runDeadlineReserveMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
-import {
-  declaredParentTenantOf,
-  httpMethods,
-  type HttpMethod,
-} from '../../domain.ts'
+import { declaredParentTenantOf, httpMethods, type HttpMethod } from '../../domain.ts'
 import type { PersonaAuthManager } from '../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'

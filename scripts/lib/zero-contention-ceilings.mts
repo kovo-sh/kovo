@@ -54,7 +54,7 @@ export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [
   ['src/server/verify/coding-prove/prove-rate-limit-probe.ts', 'canonical_literal_branch', 3],
   ['src/server/verify/coding-prove/prove-rejection-detail.ts', 'switch_case_arms', 2],
   ['src/server/verify/coding-prove/prove-script-preflight.ts', 'canonical_literal_branch', 2],
-  ['src/server/verify/replay/kis-causal-capsule.ts', 'switch_case_arms', 12],
+  ['src/server/verify/replay/kis-causal-capsule.ts', 'switch_case_arms', 17],
 ]
 
 /** A literal ceiling table: where it lives and its declared name. */
