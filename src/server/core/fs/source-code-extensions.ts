@@ -2,7 +2,8 @@
  * File extensions that name program source: code in a language, or a template that embeds one. Data, configuration,
  * markup, style and schema formats (`.json`, `.yaml`, `.toml`, `.lock`, `.sql`, `.graphql`, `.css`, `.svg`, `.xml`,
  * `.html`, `.md`) are deliberately absent: they may hold values, never first-party logic. One table, read by the
- * credentials-directory custody rules (`secret-workspace-path.ts`, `safety-primitives.ts`) and by the repo walk's `sourceFileEligibilityOf`.
+ * credentials-directory custody rules (`secret-workspace-path.ts`, `safety-primitives.ts`) and by the repo walk's
+ * `sourceFileEligibilityOf`.
  */
 const SOURCE_CODE_EXTENSIONS: Readonly<Record<string, true>> = {
   // ECMAScript family and its single-file components

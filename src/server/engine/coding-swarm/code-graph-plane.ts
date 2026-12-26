@@ -187,7 +187,10 @@ function readyOpeningLine(plane: RunSharedPlane, summary: string): string {
   return `${pointer}\n${summary.trimEnd()}`
 }
 
-/** The source files the plane's graph holds or has no grammar for (`CodeGraphFrontier`); an unreadable graph is counted and reads as `none`. */
+/**
+ * The source files the plane's graph holds or has no grammar for (`CodeGraphFrontier`); an unreadable graph is
+ * counted and reads as `none`.
+ */
 export function readCodeGraphIndex(
   planeHostDir: string,
   bump: (name: string) => void,

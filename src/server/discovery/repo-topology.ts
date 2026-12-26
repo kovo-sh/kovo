@@ -14,7 +14,8 @@
  * unlistable directory, unreadable file) is counted in `truncated`; nothing is dropped silently. Pruned dependency /
  * VCS / tool-cache trees, gitignored paths (build output included), symlinks, binaries (NUL byte in the sniff window)
  * and withheld paths (`workspacePathCustodyOf`) are excluded from both docs by design, not truncation; the withheld files are
- * counted per cause and never named. The declared-spec candidates among them go to the host's spec readers only (`withheldSpecPaths`, `withheldSdlPaths`). The pruned trees are listed in `repo-tree.md`, because their name
+ * counted per cause and never named. The declared-spec candidates among them go to the host's spec readers only
+ * (`withheldSpecPaths`, `withheldSdlPaths`). The pruned trees are listed in `repo-tree.md`, because their name
  * table (`PRUNED_DIRS` / `NOISE_DIRS`) is a Residual Heuristic (Debt) that can hide first-party source. An unreadable
  * repository root fails fast.
  */

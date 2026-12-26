@@ -13,7 +13,8 @@
  *     `code-graph.sqlite` + `code-graph.md` build (`code-graph-plane.ts`) over the same repo root. Declared-spec
  *     routes are advisory leads: the surface ledger lists them as `declared_spec` operations, unsent until a request
  *     reaches one. The repo's GraphQL root fields go to `graphql-operations.jsonl` (`declared-graphql-surface.ts`): a schema
- *     names no URL, so they join the ledger once the wire shows the path that serves them. Black-box runs have no repo, so nothing is written; `read().repoTree` serves the same
+ *     names no URL, so they join the ledger once the wire shows the path that serves them. Black-box runs have no repo,
+ *     so nothing is written; `read().repoTree` serves the same
  *     digest to the Coordinator opening;
  *   - read: the live wire templates (the seam vault port: captured catalog + session routes) and the live role-denial
  *     ledger pairs (query-stripped paths), the same two inputs the app projector writes. Each template
