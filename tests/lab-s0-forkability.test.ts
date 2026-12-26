@@ -81,6 +81,7 @@ const INFO_FAULT = {
   code: 1,
   stderr: 'Cannot connect to the Docker daemon',
 } as const
+const PS_FAULT = { ...INFO_FAULT, argvHas: ['ps', '--all'] } as const
 
 /** `app-a` cut down to `services`; the ones in `uploads` also mount its uploads volume. */
 function stack(services: readonly string[], uploads: readonly string[] = []): ShimTopology {
@@ -238,7 +239,8 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     const first = await h.port.forkability(t.signal)
     assert.equal(valueOf(first).kind, 'forkable', 'the next caller asks again')
 
-    h.shim.setFault(INFO_FAULT)
+    // The locality settled for good; the containers are listed on every admission.
+    h.shim.setFault(PS_FAULT)
     assert.equal((await h.admit()).kind, 'unavailable', 'a checkout is still re-admitted')
     assert.equal(await h.port.forkability(t.signal), first)
     assert.deepEqual(spawned(h.shim), [])
@@ -275,9 +277,9 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     h.shim.setTopology({ ...topology, containers: [recreated] })
     assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_primary_drifted')
     assert.deepEqual([starts.count, h.drops], [1, ['ready']])
-    h.shim.setFault(INFO_FAULT) // any other fault keeps the started universe
+    h.shim.setFault(PS_FAULT) // any other fault keeps the started universe
     h.shim.setTopology(topology)
-    assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_engine_locality_unattested')
+    assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_mounts_unattested')
     h.shim.setFault({ kind: 'none' })
     assert.equal(valueOf(await h.port.forkability(t.signal)).kind, 'forkable')
     assert.deepEqual([starts.count, h.drops], [2, ['ready']])
