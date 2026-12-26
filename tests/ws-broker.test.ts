@@ -19,6 +19,7 @@ import { mock, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
@@ -428,7 +429,7 @@ test('frame budget fails closed with counted truncation; invalid plans and out-o
   }
 })
 
-test('a client-failed 101 keeps its reason; an HTTP refusal and a missing subprotocol are no error', async () => {
+test('a client-failed 101 keeps its reason; an HTTP refusal and a missing subprotocol are no error', async t => {
   const run = async (origin: string) =>
     withLab(broker =>
       broker.probeWebsocket(
@@ -459,18 +460,12 @@ test('a client-failed 101 keeps its reason; an HTTP refusal and a missing subpro
     }
   }
 
-  const refusing = createServer()
-  refusing.on('upgrade', (_req, socket: Socket) => {
+  const refusing = await listenDisposable(t, (_req, res) => res.writeHead(426).end())
+  refusing.server.on('upgrade', (_req, socket: Socket) => {
     socket.on('error', () => socket.destroy())
     socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
   })
-  refusing.listen(0, '127.0.0.1')
-  await once(refusing, 'listening')
-  try {
-    const out = await run(`http://127.0.0.1:${(refusing.address() as AddressInfo).port}`)
-    assert.deepEqual([out.connected, out.upgradeStatus, out.error], [false, 403, null])
-    assert.deepEqual(out.graphqlWs?.end, { kind: 'not_started', why: 'upgrade_rejected' })
-  } finally {
-    refusing.close()
-  }
+  const out = await run(refusing.origin)
+  assert.deepEqual([out.connected, out.upgradeStatus, out.error], [false, 403, null])
+  assert.deepEqual(out.graphqlWs?.end, { kind: 'not_started', why: 'upgrade_rejected' })
 })
