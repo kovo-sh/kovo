@@ -51,7 +51,7 @@ const BLOCKER = manifest('blocker.json', [
 ])
 const CLEAN = manifest('clean.json', [...chain(['p', 'q', 'r']), { id: 's', dependsOn: ['p'] }])
 const DEEP_MANIFEST_OVERRIDE = manifest('deep-override.json', chain(['e', 'f', 'g', 'h']), {
-  allowDeepDagReason: 'justified serial cutover',
+  allowDeepDagReason: 'e, f, g, h: justified serial cutover',
 })
 
 const env = { PATH: process.env.PATH ?? '', HOME: dir, KOVO_POOL_OFF: '1' }
@@ -88,13 +88,13 @@ describe('dag-parallelism gate fails closed pre-spawn', () => {
       '--dag',
       DEEP,
       '--allow-deep-dag',
-      'justified serial cutover',
+      'a, b, c, d: justified serial cutover',
     ])
     assert.equal(v.code, 0, v.stderr)
     assert.equal(JSON.parse(v.stdout).ok, true)
     const lines: string[] = []
     const opts = parseDispatchArgs(
-      ['--dag', DEEP, '--allow-deep-dag', 'justified serial cutover'],
+      ['--dag', DEEP, '--allow-deep-dag', 'a, b, c, d: justified serial cutover'],
       {
         env,
         cwd: REPO,
@@ -104,7 +104,7 @@ describe('dag-parallelism gate fails closed pre-spawn', () => {
     assert.equal(opts.dagCriticalPath.criticalPathDepth, 4)
     assert.ok(
       lines.includes(
-        '[kovo-dispatch] DAG_PARALLELISM_OVERRIDE codes=CRITICAL_PATH_TOO_DEEP reason="justified serial cutover"',
+        '[kovo-dispatch] DAG_PARALLELISM_OVERRIDE codes=CRITICAL_PATH_TOO_DEEP reason="a, b, c, d: justified serial cutover"',
       ),
       lines.join('\n'),
     )
@@ -123,6 +123,25 @@ describe('dag-parallelism gate fails closed pre-spawn', () => {
         l => l.includes('DAG_PARALLELISM_OVERRIDE') && l.includes('justified serial cutover'),
       ),
     )
+  })
+
+  it('refuses an override that misses a flagged job id, with a fix line that passes when pasted', async () => {
+    const v = await dispatch([
+      '--validate',
+      '--dag',
+      DEEP,
+      '--allow-deep-dag',
+      'a, b and d-2: scan',
+    ])
+    assert.equal(v.code, 2)
+    assert.match(v.stderr, /must name every job it overrides; missing c, d\b/)
+    const fixed = /"allowDeepDagReason": ("(?:[^"\\]|\\.)*")/.exec(
+      JSON.parse(v.stdout).errors[0].message,
+    )
+    assert.ok(fixed, v.stdout)
+    const pasted = JSON.parse(fixed[1]!) as string
+    const ok = await dispatch(['--validate', '--dag', DEEP, '--allow-deep-dag', pasted])
+    assert.equal(ok.code, 0, ok.stderr)
   })
 
   it('fails closed on a missing or short (< 8 chars) override reason', async () => {
