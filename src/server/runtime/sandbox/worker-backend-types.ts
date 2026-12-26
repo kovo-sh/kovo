@@ -363,10 +363,7 @@ export interface WorkerHost {
     signal: AbortSignal,
   ): Promise<void>
   /** Stage an immutable, secret-stripped `/repos` snapshot tracked in the exit ledger. */
-  prepareReposMount(
-    reposDir: string,
-    options: { sessionId: string },
-  ): PreparedReposMount
+  prepareReposMount(reposDir: string, options: { sessionId: string }): PreparedReposMount
   /** Per-container `/kovo-ipc` host dir (tmpfs or DooD scratch) with owner/group-only modes. */
   makeOneShotIpcDir(sessionId: string | undefined): string
   /** Worker image: explicit input, then `KOVO_WORKER_IMAGE`, then the pinned default tag. */

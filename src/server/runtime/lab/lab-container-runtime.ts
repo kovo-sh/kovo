@@ -103,5 +103,10 @@ export async function resolveLabRuntime(
   const runtime = classifyContainerRuntime(info, version, host)
   return runtime.kind === 'unclassified'
     ? { kind: 'resolved', runtime: 'podman', env: chosen.env, source: 'probe_unclassified' }
-    : { kind: 'resolved', runtime: runtime.profile.engine, env: chosen.env, source: 'probe_classified' }
+    : {
+        kind: 'resolved',
+        runtime: runtime.profile.engine,
+        env: chosen.env,
+        source: 'probe_classified',
+      }
 }

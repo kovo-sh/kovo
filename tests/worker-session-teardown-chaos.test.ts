@@ -303,7 +303,8 @@ for (const [route, call] of Object.entries(CONTAINER_CALLS)) {
         assert.equal(backend.tracked, kept ? 1 : 0)
         const warned = warn.mock.calls.some(c => String(c.arguments[0]).includes('exit reaper'))
         assert.equal(warned, kept)
-        if (kept) t.after(() => mounts.forEach(dir => rmSync(dir, { recursive: true, force: true })))
+        if (kept)
+          t.after(() => mounts.forEach(dir => rmSync(dir, { recursive: true, force: true })))
       })
     }
 

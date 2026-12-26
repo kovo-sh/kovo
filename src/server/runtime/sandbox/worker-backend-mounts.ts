@@ -357,7 +357,10 @@ function resolveSdkMountArgs(shared: string, env: NodeJS.ProcessEnv): string[] {
  */
 export class ReposMountMissingError extends WorkerSandboxStartupError {
   constructor(reposDir: string) {
-    super('REPOS_MOUNT_MISSING', `the requested repository root ${JSON.stringify(reposDir)} does not exist.`)
+    super(
+      'REPOS_MOUNT_MISSING',
+      `the requested repository root ${JSON.stringify(reposDir)} does not exist.`,
+    )
     this.name = 'ReposMountMissingError'
   }
 }
