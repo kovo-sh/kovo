@@ -30,6 +30,7 @@ import type {
   StoredStep,
 } from '../../../../kernel/causal/effects/observational-quotient-effect.ts'
 import { settleQueryDifferentialRound } from '../../../../kernel/index.ts'
+import { foldOutcome } from '../../../../protocol/wire-outcome.ts'
 import { queryDifferentialOutcomeOf } from '../../../inline/non-authz-dispatch.ts'
 import { type ArmSenders, armSenderOf } from '../../../replay/kis-arm-sender.ts'
 import {
@@ -50,6 +51,7 @@ import {
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import { inferPathTemplate, type RoundState } from '../../prove-round-state.ts'
 import { mutatedInputOf, TRUE_ARM_ERROR } from '../../prove-mutated-input-refusal.ts'
+import { type FalseArmResponseFacts, withRejectFacts } from '../../prove-reject-facts-types.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
 import type { JudgeBuffer } from '../judge-buffer.ts'
@@ -67,6 +69,8 @@ export interface JudgedQueryDiffRound {
   readonly exchangeIds: readonly string[]
   /** The cited exchanges that carried a mutated operand (never a baseline or a trigger read). */
   readonly mutatedIds: readonly string[]
+  /** The cited exchanges of the false arms, in window order (a stored round: each store, then its trigger). */
+  readonly falseIds: readonly string[]
   readonly verdict: ReturnType<typeof settleQueryDifferentialRound>
 }
 
@@ -355,6 +359,38 @@ function mutatedIdsOf(round: QueryDiffRound): readonly string[] {
     : round.injected.map(x => x.store.exchangeId)
 }
 
+function falseIdsOf(round: QueryDiffRound): readonly string[] {
+  if ('arms' in round) return [round.arms.false_1.exchangeId, round.arms.false_2.exchangeId]
+  if ('kind' in round) return []
+  return round.order === 'randomized_pairs'
+    ? round.injected.flatMap(x => (x.polarity === 'false' ? [x.arm.exchangeId] : []))
+    : round.injected.flatMap(x =>
+        x.polarity === 'false' ? [x.store.exchangeId, x.trigger.exchangeId] : [],
+      )
+}
+
+/** The kernel's code for a window whose baselines and true arms were served and a false arm was not. */
+const FALSE_ARM_ERROR = 'false_arm_error'
+
+/**
+ * The recorded answers of the false arms the kernel read as no predicate result: every one whose folded outcome (the
+ * kernel's own fold over the same exchange view, a `200` error envelope included) is not `ok`. `null`: none recorded.
+ */
+function falseArmResponseOf(
+  { falseIds }: JudgedQueryDiffRound,
+  { exchanges }: RoundState,
+): FalseArmResponseFacts | null {
+  const ids = new Set(falseIds)
+  const arms = exchanges.flatMap((e, i) => {
+    if (!ids.has(e.exchangeId)) return []
+    const { kind: outcome } = foldOutcome(toOutcomeOracleExchange(e))
+    if (outcome === 'ok') return []
+    const { exchangeId, status, responseBody: body } = e
+    return [{ step: i + 1, exchangeId, status, outcome, body }]
+  })
+  return arms.length === 0 ? null : { kind: 'false_arm_response', arms }
+}
+
 /** Who sent each arm of `round`, off the host's own exchange records (an arm with no record stays unlisted). */
 function sendersOf(state: RoundState, round: QueryDiffRound): ArmSenders {
   const ids = new Set(queryDiffExchangesOf(round).map(e => e.exchangeId))
@@ -381,7 +417,12 @@ export function judgeQueryDiffRound(
         ),
     }),
   })
-  return { exchangeIds: citedIdsOf(round), mutatedIds: mutatedIdsOf(round), verdict }
+  return {
+    exchangeIds: citedIdsOf(round),
+    mutatedIds: mutatedIdsOf(round),
+    falseIds: falseIdsOf(round),
+    verdict,
+  }
 }
 
 export const settle: ProjectorSettle<QueryDiffEvidence> = ({
@@ -435,6 +476,8 @@ export const settle: ProjectorSettle<QueryDiffEvidence> = ({
   const replayNote =
     notes.length > 0 ? `; host replayed untried boolean styles: ${notes.join(', ')}` : ''
   const relay = relayed(settled, 'wire_windows', replayNote)
+  if (reasonCode === FALSE_ARM_ERROR)
+    return withRejectFacts(relay, falseArmResponseOf(settled, state))
   if (relay.confirmed || reasonCode !== TRUE_ARM_ERROR) return relay
   // A retest reads this: the kernel's code says the true arms failed, only the recorded answers say how.
   const windows = [

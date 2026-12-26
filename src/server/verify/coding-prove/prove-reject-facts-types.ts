@@ -8,6 +8,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
+import type { TypedOutcomeKind } from '../../protocol/wire-outcome.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
 import type {
   DischargerTactic,
@@ -385,6 +386,25 @@ export interface StoredTwinParityDrift {
   readonly twin: TwinRequestFingerprint
 }
 
+/** One false arm of a `query_differential` window the target did not serve, as recorded. */
+export interface FalseArmResponse {
+  /** 1-based step of the exchange in the round. */
+  readonly step: number
+  readonly exchangeId: string
+  /** The raw wire status (a `200` whose envelope carries an error keeps its `200`). */
+  readonly status: number
+  /** The exchange's folded wire / envelope outcome (never `ok`). */
+  readonly outcome: Exclude<TypedOutcomeKind, 'ok'>
+  /** The recorded response body (a target leaf, scrubbed and clipped at the rejection boundary). */
+  readonly body: string
+}
+
+/** How the target answered the false arms a `query_differential` window was rejected on, in recorded order. */
+export interface FalseArmResponseFacts {
+  readonly kind: 'false_arm_response'
+  readonly arms: readonly FalseArmResponse[]
+}
+
 /** Closed sentinel: the settlement computed no structured witness (telemetry: `witness_kind.none`). */
 interface UnwitnessedFacts {
   readonly kind: 'unwitnessed'
@@ -410,6 +430,7 @@ export type RoundRejectFacts =
   | DeniedReadPairGapFacts
   | StoredRenderGapFacts
   | StoredTwinParityDrift
+  | FalseArmResponseFacts
   | UnwitnessedFacts
 
 export type RoundRejectKind = RoundRejectFacts['kind']
@@ -492,6 +513,8 @@ export function rejectFactsWithLeaves(
         probe: fingerprintLeaves(facts.probe, leaf),
         twin: fingerprintLeaves(facts.twin, leaf),
       }
+    case 'false_arm_response':
+      return { ...facts, arms: facts.arms.map(a => ({ ...a, body: leaf(a.body) })) }
     case 'field_scope_claim_gap':
       return { ...facts, contentType: facts.contentType === null ? null : leaf(facts.contentType) }
     case 'tenancy_topology_gap':
