@@ -15,9 +15,9 @@ import {
   WF_SPIN,
 } from '../run/views/workflow-inspector-parts.tsx'
 import { unloadedTurns } from './chat-feed.ts'
-import { argumentsPreview, atomStatus, atomTime, chatBlocks, durationOf } from './model.ts'
-import { fmtClock, turnUsage, type ChatBlock, type RowTime } from './model.ts'
-import { fmtDuration, StatusLabel } from './timeline-table.tsx'
+import { argumentsPreview, atomStatus, stepTimeTexts, turnBlocks } from './model.ts'
+import { turnTimeTexts, turnUsage, type ChatBlock } from './model.ts'
+import { StatusLabel } from './timeline-table.tsx'
 import { useAgentChat } from './use-live-json.ts'
 
 /** Distance from an end, in pixels, that counts as being there. */
@@ -227,7 +227,7 @@ export function AgentChat({
             <Turn
               turn={chatTurn}
               // Only a running turn reads the clock, so a tick leaves every other turn alone.
-              now={chatTurn.state.end.kind === 'running' ? now : 0}
+              now={isRunning(chatTurn) ? now : 0}
               stepHref={stepHref}
               onOpenStep={onOpenStep}
             />
@@ -276,13 +276,16 @@ function Unloaded({
   )
 }
 
-function dividerText({ name, state, steps }: ChatTurn, now: number): string {
-  const time: RowTime = { kind: 'recorded', startedAt: state.startedAt, end: state.end }
-  const usage = turnUsage(steps)
+const isRunning = ({ state }: ChatTurn): boolean =>
+  state.kind === 'recorded' && state.end.kind === 'running'
+const hasFailed = ({ state }: ChatTurn): boolean =>
+  state.kind === 'recorded' && state.outcome === 'failed'
+
+function dividerText(turn: ChatTurn, now: number): string {
+  const usage = turnUsage(turn.steps)
   return [
-    name,
-    fmtClock(state.startedAt),
-    fmtDuration(durationOf(time, now)),
+    turn.name,
+    ...turnTimeTexts(turn, now),
     usage ? plural(usage.tokens, 'token') : '— tokens',
     usage ? `$${usage.costUsd.toFixed(4)}` : '— cost',
   ].join(' -- ')
@@ -300,12 +303,12 @@ const Turn = memo(function Turn({
         className={cn(
           'sticky top-0 z-[1] m-0 flex items-center gap-2 bg-panel py-2 text-[11.5px] font-medium tabular-nums',
           'before:h-px before:flex-1 before:bg-line-2 after:h-px after:flex-1 after:bg-line-2',
-          turn.state.outcome === 'failed' ? 'text-danger' : 'text-fg-muted',
+          hasFailed(turn) ? 'text-danger' : 'text-fg-muted',
         )}
       >
         {dividerText(turn, now)}
       </h3>
-      {chatBlocks(turn.steps).map((block, index) => (
+      {turnBlocks(turn).map((block, index) => (
         <Block key={index} block={block} turn={turn.position} now={now} {...links} />
       ))}
     </section>
@@ -336,6 +339,12 @@ function Block({
   ...links
 }: { block: ChatBlock; turn: number; now: number } & CardLinks) {
   switch (block.kind) {
+    case 'updates_not_recorded':
+      return (
+        <p data-from="kovo" className={cn(SUBTLE, 'max-w-[88%] self-start px-2.5')}>
+          Kovo’s messages: not recorded
+        </p>
+      )
     case 'updates':
       return (
         <>
@@ -413,7 +422,8 @@ function Reply({ block: { row, detail } }: { block: Extract<ChatBlock, { kind: '
           <StatusLabel status={atomStatus(row)} />
         </Message>
       )
-    case 'succeeded': {
+    case 'succeeded':
+    case 'from_transcript': {
       const { saved } = detail
       if (saved.kind !== 'saved')
         return (
@@ -513,7 +523,7 @@ function ToolCard({
         </span>
       )}
       <span className="tabular-nums text-fg-subtle">
-        {fmtClock(row.startedAt)} · {fmtDuration(durationOf(atomTime(row), now))}
+        {stepTimeTexts(row, now).join(' · ')}
       </span>
     </a>
   )

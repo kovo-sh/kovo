@@ -204,6 +204,24 @@ function loopRecorder(
   return { record, close: () => transcript.close() }
 }
 
+/** The Root's transcript of a run older than the loop's records. */
+async function saveOldTranscript(store: Store, runId: string) {
+  const { sessionId } = store.makeWorker(
+    ...([store.run(runId), 'investigation', undefined, 'scan', 'scan'] as const),
+  )
+  const transcript = createV9DurableTranscriptWriter({ directory: store.directory, sessionId })
+  for (let turn = 1; turn <= 3; turn += 1)
+    transcript.recordTurn({
+      ...{ assetId: 'root', branchId: `${runId}:coordinator`, turn, turnsExecuted: turn },
+      ...{ thinking: `Weighing turn ${turn}`, text: `The old reply of turn ${turn}` },
+      entries: ['a', 'b'].map(name => ({
+        ...{ callId: `call|${turn}/${name}`, tool: 'bash', arguments: { command: `ls ${name}` } },
+        ...{ result: `old output ${turn} ${name}`, isError: name === 'b' },
+      })),
+    })
+  await transcript.close()
+}
+
 /** Writes event rows beside the running server, which holds the store's lock. */
 const eventsTable = (dataDir: string) => ({
   event(runId: string, kind: string, message: string, detail: Record<string, unknown>) {
@@ -238,6 +256,8 @@ test('run timeline page', async t => {
   const finished = loopRecorder(store, dataDir, loopRunId)
   for (let turn = 1; turn <= 30; turn += 1) await finished.record(turn)
   await finished.close()
+  const transcriptRunId = createRun(store, projectId, 'An older run with a transcript')
+  await saveOldTranscript(store, transcriptRunId)
   store.close() // the server takes the data directory's lock
   const shared = join(dataDir, 'scratch', runId, 'shared')
   mkdirSync(shared, { recursive: true })
@@ -540,6 +560,31 @@ test('run timeline page', async t => {
     await page.getByRole('row', { name: /^Continuous loop not recorded for this run/ }).waitFor()
     assert.equal(await page.locator('[data-bar]').count(), 0)
     await checkLayout('older-run')
+  })
+
+  await t.test('an older run with a transcript shows its chat and what was not recorded', async () => {
+    await page.goto(`${server.origin}/runs/${transcriptRunId}/timeline?open=continuous_loop`)
+    await row('Root (3 turns)').getByText('times not recorded').waitFor()
+    await row('Root (3 turns)').click()
+    await turn(3).getByText('The old reply of turn 3').waitFor()
+    assert.match(
+      (await turn(3).getByTestId('turn-divider').textContent()) ?? '',
+      /^Turn 3 -- saved \d\d:\d\d:\d\d\.\d{3} -- duration not recorded -- — tokens -- — cost$/,
+    )
+    const kovo = turn(3).locator('[data-from=kovo]')
+    assert.deepEqual(await kovo.allTextContents(), ['Kovo’s messages: not recorded'])
+    assert.equal(await turns.getByTestId('ran-together').count(), 0)
+    const card = turn(3).locator('[data-step]').first()
+    assert.match(await card.innerText(), /saved \d\d:\d\d:\d\d\.\d{3} · duration not recorded$/)
+    await turn(3).getByText('returned an error').waitFor()
+    await checkLayout('older-run-chat')
+    await card.click()
+    await page.getByText('old output 3 a').waitFor()
+    await page.getByText('duration not recorded').waitFor()
+    await checkLayout('older-run-tool-call')
+    await page.goBack()
+    await card.waitFor()
+    assert.equal(await card.evaluate(el => el === document.activeElement), true)
   })
 
   await t.test('without the dev setting there is no link and no page', async () => {
