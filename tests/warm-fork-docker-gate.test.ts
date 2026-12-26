@@ -1,7 +1,7 @@
 /**
- * A diff touching a warm-fork lab runtime file runs the real PostgreSQL reset suite before it lands: merge-stream.sh
- * run_docker_fidelity invokes it with KOVO_REQUIRE_DOCKER_TESTS=1 whatever the state of the kovo-worker image, hands it
- * to a pool node when this host has no Docker daemon (its exit is the verdict, 75 none), and costs an unrelated diff
+ * A diff touching a warm-fork lab runtime file runs the real PostgreSQL and MySQL reset suites side by side before it
+ * lands: merge-stream.sh run_docker_fidelity invokes them with KOVO_REQUIRE_DOCKER_TESTS=1 whatever the state of the kovo-worker image, hands them
+ * to pool nodes when this host has no Docker daemon (their exit is the verdict, 75 none), and costs an unrelated diff
  * nothing.
  * Real processes: the real function text (extracted exactly as merge-batch-landing.mts does) and a real git repo, with
  * `docker` and `node` shims that log each call (< 5s, no Docker daemon).
@@ -31,10 +31,19 @@ const WARM_FILES = [
   `${LAB}/lab-fork-write-surface.ts`,
   `${LAB}/lab-fork-shared-mounts.ts`,
   `${LAB}/lab-fork-launch-pipeline.ts`,
+  `${LAB}/lab-fork-warm-reset.ts`,
+  `${LAB}/lab-fork-cloned-server.ts`,
+  `${LAB}/lab-fork-pg-server.ts`,
+  `${LAB}/lab-fork-pg-warm-reset.ts`,
+  `${LAB}/lab-fork-mysql-server.ts`,
 ]
 const WARM_SUITE = 'tests/ffr-warm-resets-pg-docker.test.ts'
+const MYSQL_SUITE = 'tests/vel-b-warm-reset-mysql-docker.test.ts'
 const FIDELITY_SUITE = 'tests/docker-boundary-fidelity.test.ts'
 const WARM_RUN = `node require=1 context=unset --test ${WARM_SUITE}`
+const MYSQL_RUN = `node require=1 context=unset --test ${MYSQL_SUITE}`
+/** Both suites run side by side: their order in the log means nothing. */
+const WARM_RUNS = [WARM_RUN, MYSQL_RUN]
 const FIDELITY_RUN = `node require=1 context=unset --test --test-timeout=60000 ${FIDELITY_SUITE}`
 
 const tmp = mkdtempSync(join(tmpdir(), 'warm-fork-gate-'))
@@ -54,7 +63,12 @@ function git(...args: string[]): string {
 }
 
 const repo = join(tmp, 'repo')
-put(join(repo, WARM_SUITE), '// run only through the node shim\n')
+const PG_IMAGES = 'postgres:16-alpine postgres:12-alpine node:24-bookworm-slim'
+const MYSQL_IMAGES = 'mysql:8.0 mariadb:11.4'
+/** A tagged suite, run only through the node shim. */
+const tagged = (images: string): string => `/**\n * @landing-docker-images ${images}\n */\n`
+put(join(repo, WARM_SUITE), tagged(PG_IMAGES))
+put(join(repo, MYSQL_SUITE), tagged(MYSQL_IMAGES))
 put(join(repo, FIDELITY_SUITE), '// run only through the node shim\n')
 put(join(repo, 'worker/a.txt'), 'a\n')
 git('init', '-q')
@@ -84,6 +98,7 @@ put(
   `#!/usr/bin/env bash
 echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*" >>"$CALLS"
 [[ "$*" == *"${WARM_SUITE}" ]] && exit "$WARM_RC"
+[[ "$*" == *"${MYSQL_SUITE}" ]] && exit "$MYSQL_RC"
 exit "$FIDELITY_RC"
 `,
   0o755,
@@ -105,14 +120,22 @@ interface Host {
   docker: 'up' | 'down' | 'absent'
   image: 'fresh' | 'stale' | 'missing'
   warmRc: number
+  mysqlRc: number
   fidelityRc: number
 }
-const HOST: Host = { docker: 'up', image: 'missing', warmRc: 0, fidelityRc: 0 }
+const HOST: Host = { docker: 'up', image: 'missing', warmRc: 0, mysqlRc: 0, fidelityRc: 0 }
 
 /** Commit a change to `files` on top of `base` (dropping `removed`) and run the real function over that range. */
-function gate(files: readonly string[], host: Partial<Host> = {}, removed: readonly string[] = []) {
+function gate(
+  files: readonly string[],
+  host: Partial<Host> = {},
+  removed: readonly string[] = [],
+  added: Readonly<Record<string, string>> = {},
+  from = base,
+) {
   const h = { ...HOST, ...host }
-  git('checkout', '-q', '--detach', base)
+  git('checkout', '-q', '--detach', from)
+  for (const [file, text] of Object.entries(added)) put(join(repo, file), text)
   for (const file of files) put(join(repo, file), 'changed\n')
   for (const file of removed) rmSync(join(repo, file))
   git('add', '-A')
@@ -133,11 +156,12 @@ echo "rc=$rc"`
       CALLS: calls,
       MS,
       REPO: repo,
-      BASE: base,
+      BASE: from,
       TIP: tip,
       INFO_RC: h.docker === 'up' ? '0' : '1',
       IMAGE: h.image,
       WARM_RC: String(h.warmRc),
+      MYSQL_RC: String(h.mysqlRc),
       FIDELITY_RC: String(h.fidelityRc),
     },
   })
@@ -151,26 +175,44 @@ echo "rc=$rc"`
 }
 
 for (const file of WARM_FILES) {
-  test(`${file} runs the reset suite, and its exit code is the verdict`, () => {
+  test(`${file} runs both reset suites, and their exit codes are the verdict`, () => {
     const pass = gate([file])
     assert.equal(pass.rc, 0, pass.err)
-    assert.deepEqual(pass.suites, [WARM_RUN])
-    const fail = gate([file], { warmRc: 1 })
-    assert.equal(fail.rc, 1, fail.err)
-    assert.deepEqual(fail.suites, [WARM_RUN])
+    assert.deepEqual(pass.suites.toSorted(), WARM_RUNS)
+    for (const failing of [{ warmRc: 1 }, { mysqlRc: 1 }]) {
+      const fail = gate([file], failing)
+      assert.equal(fail.rc, 1, fail.err)
+      assert.deepEqual(fail.suites.toSorted(), WARM_RUNS)
+    }
   })
 }
+
+test('one suite failing outranks the other giving no verdict; no verdict alone is 75', () => {
+  for (const [warmRc, mysqlRc, rc] of [
+    [75, 1, 1],
+    [1, 75, 1],
+    [75, 0, 75],
+    [0, 75, 75],
+  ] as const) {
+    const got = gate([WARM_FILES[0]!], { warmRc, mysqlRc })
+    assert.equal(got.rc, rc, got.err)
+  }
+})
 
 for (const docker of ['down', 'absent'] as const) {
   test(`docker ${docker}: the suite runs on a pool node, whose exit is the verdict and never a skip`, () => {
     for (const warmRc of [0, 1, 75]) {
       const got = gate(WARM_FILES, { docker, warmRc })
       assert.equal(got.rc, warmRc, got.err)
-      const [run, ...rest] = got.suites
-      assert.deepEqual(rest, [])
-      const images = 'postgres:16-alpine postgres:12-alpine node:24-bookworm-slim'
       const at = `${join(scriptDir, 'lib/merge-docker-suite.mts')} --root ${repo}`
-      assert.ok(run?.endsWith(` ${at} --images ${images} --test ${WARM_SUITE}`), run)
+      const handed = [
+        [MYSQL_IMAGES, MYSQL_SUITE],
+        [PG_IMAGES, WARM_SUITE],
+      ] as const
+      const runs = got.suites.toSorted()
+      assert.equal(runs.length, handed.length)
+      for (const [k, [images, suite]] of handed.entries())
+        assert.ok(runs[k]?.endsWith(` ${at} --images ${images} --test ${suite}`), runs[k])
       for (const named of WARM_FILES) assert.ok(got.err.includes(named), got.err)
     }
   })
@@ -234,23 +276,52 @@ test('the pool runner reads the suite exit; a missing daemon or image is no verd
 test('a merged tree without the reset suite fails closed', () => {
   const got = gate([WARM_FILES[0]!], {}, [WARM_SUITE])
   assert.equal(got.rc, 1, got.err)
-  assert.deepEqual(got.suites, [])
+  assert.deepEqual(got.suites, [MYSQL_RUN])
   assert.match(got.err, /ffr-warm-resets-pg-docker\.test\.ts missing from the merged tree/)
+})
+
+test('a diff cannot drop a suite by untagging it, and a new tagged suite runs without a list to edit', () => {
+  const untagged = gate([WARM_FILES[0]!, MYSQL_SUITE])
+  assert.equal(untagged.rc, 0, untagged.err)
+  assert.deepEqual(untagged.suites.toSorted(), WARM_RUNS)
+  const added = 'tests/another-engine-docker.test.ts'
+  // A test that only quotes the tag (as this file does) is no suite.
+  const quoted = "const t = '/**\\n * @landing-docker-images x\\n */'\n"
+  const more = gate([WARM_FILES[0]!], {}, [], {
+    [added]: tagged('sqlite:1'),
+    'tests/quotes-the-tag.test.ts': quoted,
+  })
+  assert.equal(more.rc, 0, more.err)
+  assert.deepEqual(
+    more.suites.toSorted(),
+    [`node require=1 context=unset --test ${added}`, ...WARM_RUNS].toSorted(),
+  )
+})
+
+test('no tagged suite at either end fails closed', () => {
+  git('checkout', '-q', '--detach', base)
+  for (const suite of [WARM_SUITE, MYSQL_SUITE]) rmSync(join(repo, suite))
+  git('commit', '-qam', 'no suites')
+  const got = gate([WARM_FILES[0]!], {}, [], {}, git('rev-parse', 'HEAD'))
+  assert.equal(got.rc, 1, got.err)
+  assert.deepEqual(got.suites, [])
+  assert.match(got.err, /no test carries '@landing-docker-images '/)
 })
 
 test('a stale worker image skips only the boundary suite', () => {
   const got = gate([WARM_FILES[0]!], { image: 'stale' })
   assert.equal(got.rc, 0, got.err)
-  assert.deepEqual(got.suites, [WARM_RUN])
+  assert.deepEqual(got.suites.toSorted(), WARM_RUNS)
 })
 
-test('with a fresh worker image both suites run, and either failure blocks', () => {
+test('with a fresh worker image the boundary suite runs after the reset suites, and either failure blocks', () => {
   const both = gate([WARM_FILES[0]!], { image: 'fresh' })
   assert.equal(both.rc, 0, both.err)
-  assert.deepEqual(both.suites, [WARM_RUN, FIDELITY_RUN])
+  assert.deepEqual(both.suites.slice(0, 2).toSorted(), WARM_RUNS)
+  assert.deepEqual(both.suites.slice(2), [FIDELITY_RUN])
   const warm = gate([WARM_FILES[0]!], { image: 'fresh', warmRc: 1 })
   assert.equal(warm.rc, 1, warm.err)
-  assert.deepEqual(warm.suites, [WARM_RUN])
+  assert.deepEqual(warm.suites.toSorted(), WARM_RUNS)
   const fidelity = gate([WARM_FILES[0]!], { image: 'fresh', fidelityRc: 1 })
   assert.equal(fidelity.rc, 1, fidelity.err)
 })

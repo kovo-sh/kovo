@@ -10,6 +10,8 @@
  *
  * Gate: runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image FAILS it (never pulled). Every
  * container is non-root, `--cap-drop ALL`, `no-new-privileges`, on internal networks only (SANDBOX-RULE).
+ * A warm-fork diff runs it before landing (merge-stream.sh `run_docker_fidelity`), on a node that holds these images:
+ * @landing-docker-images mysql:8.0 mariadb:11.4
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
