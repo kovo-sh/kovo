@@ -11,8 +11,13 @@
  *    round, and no burst arm / post-control rides the pre-control's jar (its freshly minted session).
  * 4. Same pre-auth stage: every arm sends the same non-cookie context headers and CSRF wire binding, carries no
  *    caller-supplied anti-forgery field (a stale token the binder did not attach: `classifyAntiForgeryFormField`, or a
- *    hidden input the re-rendered form declares), and every guess rode the post-control's exact jar state (same jar,
+ *    hidden input the login page declares), and every guess rode the post-control's exact jar state (same jar,
  *    same incarnation): each guess reached the stage the control passed (a fresh, unprimed jar never stands in).
+ *    The hidden inputs are read off the login form itself, as each guess's answer re-renders it or as a sealed read
+ *    before the pre-control rendered it. With neither (a redirect burst whose login page was never read) nothing rules
+ *    a stage field out, so the gate fails closed. That form must take every guessed field as a password input: a button,
+ *    select, code or decoy text field may be refused before the credential. Only a JSON API login (JSON sent, JSON
+ *    answered `2xx`) has no form to read; a guessed field any earlier page read declares hidden still rejects it.
  * 5. Twin controls: pre- and post-control send the same request (anti-forgery fields aside) and answer the same status,
  *    whole redirect target (fragment included) and minted / cleared cookie names (a step-up or pending-MFA answer after
  *    the burst differs).
@@ -32,7 +37,14 @@ import type {
   ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
 import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
-import { htmlFormScopes } from '../../core/http/html-wire-codec.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
+import {
+  decodeHtmlWireCharRefs,
+  htmlAttributeOf,
+  htmlFormScopes,
+  htmlTokens,
+  type HtmlToken,
+} from '../../core/http/html-wire-codec.ts'
 import type {
   SetCookieTransition,
   WireBindingHmac,
@@ -45,7 +57,7 @@ import {
   negativeControlRefuses,
   type ReadbackBracket,
 } from './anti-abuse-readback-control.ts'
-import { outcomeIsAuthDenial, type TypedOutcome } from './typed-outcome.ts'
+import { foldStatus, outcomeIsAuthDenial, outcomeIsOk, type TypedOutcome } from './typed-outcome.ts'
 
 /** One arm's broker wire custody (run-scoped HMACs and names only, never a credential value). */
 export interface AntiAbuseArmWireCustody {
@@ -77,6 +89,12 @@ export interface WireParityArm {
   readonly ref: AttestedExchangeRef
   readonly fields: ReadonlyMap<string, string>
 }
+/** One sealed `GET` of a page on the target origin, at its absolute URL (a candidate login page render). */
+export interface WireParityPageRead {
+  readonly id: string
+  readonly ref: AttestedExchangeRef
+  readonly url: string
+}
 export interface WireParityGateInput {
   readonly facts: AntiAbuseWireParityFacts
   readonly view: EvidenceView
@@ -88,6 +106,8 @@ export interface WireParityGateInput {
   /** `null`: no sealed pre-control bound (C-BIND-1) to the post-control's operation. */
   readonly preControl: WireParityArm | null
   readonly postControl: WireParityArm
+  /** Sealed page reads; only those before the pre-control that render the target's login form are read. */
+  readonly pageReads: readonly WireParityPageRead[]
   /** The pre-control session readback and its host ablation bracket, host-ordered after the pre-control (`null`: none). */
   readonly readback: ReadbackBracket | null
   /** The post-control session readback (`tokenReadback`) and its bracket, host-ordered after the post-control (`null`: none). */
@@ -156,20 +176,84 @@ function cookieValue(lines: readonly string[], name: string, setCookie: boolean)
   const value = own.length === 1 ? own[0]!.slice(name.length + 1).trim() : ''
   return value || null
 }
-/** Hidden inputs the re-rendered login form(s) declare (WHATWG form scopes; a cut page declares nothing readable). */
-function hiddenFormFields(view: EvidenceView, ref: AttestedExchangeRef): Set<string> {
+/** What one page declares: every live hidden input's name, and whether it renders the target's login form. */
+interface PageDeclaration {
+  readonly hidden: readonly string[]
+  readonly loginForm: boolean
+}
+const attrOf = (tag: HtmlToken, name: string): string =>
+  decodeHtmlWireCharRefs(htmlAttributeOf(tag, name) ?? '').trim()
+const nameOf = (tag: HtmlToken): string => attrOf(tag, 'name').normalize('NFC')
+const typeIs = (tag: HtmlToken, type: 'hidden' | 'password'): boolean =>
+  tag.name === 'input' && attrOf(tag, 'type').toLowerCase() === type
+/**
+ * The page at `url` as declared. Hidden inputs are read page-wide (a `form` attribute associates one from outside its
+ * form). The login form submits to `target` (WHATWG: no `action` is the page itself) and takes every `varying` field as
+ * a password input, the one control HTML itself marks as a credential. A cut page declares nothing.
+ */
+function pageDeclaration(
+  view: EvidenceView,
+  ref: AttestedExchangeRef,
+  url: string,
+  target: AuthCustodyRoute,
+  varying: readonly string[],
+): PageDeclaration {
   const text = view.rawBodyText(ref, 'response')
-  const out = new Set<string>()
-  if ('kind' in text) return out
-  for (const scope of htmlFormScopes(view.read(text)))
-    for (const tag of scope.contents) {
-      const attr = (n: string) => tag.attributes.find(a => a.name === n)?.value
-      if (tag.name === 'input' && attr('type')?.trim().toLowerCase() === 'hidden') {
-        const name = attr('name')?.trim()
-        if (name) out.add(name)
-      }
-    }
-  return out
+  if ('kind' in text) return { hidden: [], loginForm: false }
+  const html = view.read(text)
+  const submitsToTarget = (form: HtmlToken): boolean => {
+    const action = attrOf(form, 'action')
+    if (!URL.canParse(action, url)) return false
+    const { origin, pathname } = new URL(action, url)
+    return origin + pathname === target.origin + target.path
+  }
+  return {
+    hidden: htmlTokens(html)
+      .filter(t => !t.inTemplate && typeIs(t, 'hidden'))
+      .map(nameOf)
+      .filter(Boolean),
+    loginForm: htmlFormScopes(html).some(({ form, contents }) => {
+      const secrets = new Set(contents.filter(t => typeIs(t, 'password')).map(nameOf))
+      return submitsToTarget(form) && varying.every(name => secrets.has(name))
+    }),
+  }
+}
+/**
+ * Every hidden input the login form declares, over the burst's own answers and the page reads before the pre-control.
+ * `null`: some guess's answer re-renders no login form and no read rendered it either (a JSON API login has none).
+ */
+function declaredStageFields(
+  input: WireParityGateInput,
+  pre: WireParityArm,
+): ReadonlySet<string> | null {
+  const { view, burst, target } = input
+  const varying = [...(burst[0]?.fields.keys() ?? [])].filter(
+    name => new Set(burst.map(b => b.fields.get(name))).size > 1,
+  )
+  const declarationOf = (ref: AttestedExchangeRef, url: string) =>
+    pageDeclaration(view, ref, url, target, varying)
+  const answers = burst.map(b => declarationOf(b.ref, target.origin + target.path))
+  const earlier = input.pageReads
+    .filter(
+      p => input.before(p.id, pre.id) && outcomeIsOk(foldStatus(view.read(view.status(p.ref)))),
+    )
+    .map(p => declarationOf(p.ref, p.url))
+  const reads = earlier.filter(page => page.loginForm)
+  // The answer's type too: the request's alone is the caller's choice, and an HTML app may parse a JSON body.
+  const jsonApi = burst.every(
+    b =>
+      outcomeIsOk(foldStatus(view.read(view.status(b.ref)))) &&
+      (['request', 'response'] as const).every(plane =>
+        hasMediaType(
+          { 'content-type': headerValues(view, b.ref, plane, 'content-type')?.[0] ?? '' },
+          'application/json',
+        ),
+      ),
+  )
+  if (!jsonApi && reads.length === 0 && !answers.every(page => page.loginForm)) return null
+  // A script-driven form names no target, so any earlier page declaring a guessed field hidden counts.
+  const guessedHidden = earlier.flatMap(page => page.hidden.filter(n => varying.includes(n)))
+  return new Set([...[...answers, ...reads].flatMap(page => page.hidden), ...guessedHidden])
 }
 /** Every sealed request / response plane of the arms (a negative-control stand-in must be unseen on all of them). */
 function priorWire(view: EvidenceView, refs: readonly AttestedExchangeRef[]): string[] {
@@ -313,7 +397,13 @@ export function evaluateWireParityGate(input: WireParityGateInput): WireParityGa
       'isolated_unbound_burst_jar',
       'An arm rode an ambient carrier.',
     )
-  const hidden = new Set(burst.flatMap(b => [...hiddenFormFields(view, b.ref)]))
+  const hidden = declaredStageFields(input, pre)
+  if (hidden === null)
+    return mit(
+      'preauth_stage_unproven',
+      'login_page_read_before_pre_control',
+      'No sealed read of the login form shows which fields are hidden stage fields.',
+    )
   const callerToken = [pre, post, ...burst].some(arm =>
     [...arm.fields].some(([n, v]) => hidden.has(n) || classifyAntiForgeryFormField(n, v) !== null),
   )

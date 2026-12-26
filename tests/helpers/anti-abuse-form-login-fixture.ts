@@ -140,10 +140,29 @@ const accountReadback = (
   responseBody: live ? `{"id":7,"email":"${PRINCIPAL}"}` : '{"error":"unauthenticated"}',
 })
 
+/** The anonymous `GET /login` a browser sends before submitting the form, sealed before the pre-control. */
+export const aflLoginPageRead = (
+  hidden = '',
+  over: Partial<AntiAbuseExchange> = {},
+): AntiAbuseExchange => ({
+  exchangeId: 'login-page',
+  seq: 1,
+  origin: AFL_ORIGIN,
+  method: 'GET',
+  pathAndQuery: AFL_LOGIN,
+  status: 200,
+  timestampMs: BASE_TS - 1000,
+  latencyMs: 40,
+  requestHeaders: {},
+  responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+  responseBody: FAILED_PAGE.replace('<button>', `${hidden}<button>`),
+  ...over,
+})
+
 /** The full kernel input for one mutation of the synthetic form login. */
 export function aflInput(mutation: AflMutation): Omit<AntiAbuseParityInput, 'authCustody'> {
   const cookie = mutation === 'antiforgery_churn' ? 'af' : 'sid'
-  const rb = accountReadback('pre-readback', 2, BASE_TS + 1000, cookie, PRE_SESSION, true)
+  const rb = accountReadback('pre-readback', 3, BASE_TS + 1000, cookie, PRE_SESSION, true)
   const route = mutation === 'antiforgery_churn' ? 'token_ignoring' : 'token_bound'
   const preControlReadback = readbackPair(rb, PRE_SESSION, route)
   const burstStart = BASE_TS + 10_000
@@ -152,13 +171,13 @@ export function aflInput(mutation: AflMutation): Omit<AntiAbuseParityInput, 'aut
   const csrf = (tag: string) => (mutation === 'stale_csrf' ? `&csrf_token=${hex(tag)}` : '')
   const pre = login(
     'pre-control',
-    1,
+    2,
     BASE_TS,
     form('correct-horse', csrf('pre')),
     signedIn(cookie, PRE_SESSION),
   )
   const invalidBurst = Array.from({ length: 15 }, (_, i) =>
-    login(`guess-${i}`, 5 + i, burstStart + i * 1000, form(`wrong-${i}`, csrf(`stale-${i}`)), {
+    login(`guess-${i}`, 6 + i, burstStart + i * 1000, form(`wrong-${i}`, csrf(`stale-${i}`)), {
       requestHeaders: { 'content-type': mutation === 'wrong_content_type' ? 'text/plain' : FORM },
     }),
   )
@@ -170,7 +189,7 @@ export function aflInput(mutation: AflMutation): Omit<AntiAbuseParityInput, 'aut
         : signedIn(cookie, POST_SESSION)
   const validControl = login(
     'post-control',
-    20,
+    21,
     burstStart + 15_000,
     form('correct-horse', csrf('fresh')),
     postOver,
@@ -179,7 +198,7 @@ export function aflInput(mutation: AflMutation): Omit<AntiAbuseParityInput, 'aut
   // post-control; a locked endpoint answers no private redirect, so the host sends none.
   const postRb = accountReadback(
     'post-readback',
-    21,
+    22,
     burstStart + 16_000,
     cookie,
     POST_SESSION,

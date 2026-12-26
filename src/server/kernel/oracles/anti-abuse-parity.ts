@@ -142,6 +142,8 @@ export interface AntiAbuseParityInput {
   readonly preControlReadback?: AntiAbuseTokenReadback | null
   /** DJ-AFL: broker wire custody proving a `2xx` / redirect burst arm a failed guess (`anti-abuse-wire-parity.ts`). */
   readonly wireParity?: AntiAbuseWireParityFacts | null
+  /** Host-recorded `GET`s that may render the login form (the drive's priming reads): the hidden fields it declares. */
+  readonly loginPageReads?: readonly AntiAbuseExchange[]
 }
 export interface AntiAbuseParityVerdict {
   readonly confirmed: boolean
@@ -801,7 +803,12 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     preRb = input.preControlReadback ?? null
   const bracketArms = [readback, negative, liveness, pre, preRb?.readback, preRb?.negativeControl]
   bracketArms.push(preRb?.livenessReplay)
-  const sealed = armViews([...all.map(a => a.ex), ...bracketArms.filter(x => x != null)])
+  const pageReads = input.loginPageReads ?? []
+  const sealed = armViews([
+    ...all.map(a => a.ex),
+    ...bracketArms.filter(x => x != null),
+    ...pageReads,
+  ])
   if (!sealed)
     return rej('malformed_exchange', 'valid_exchange_record', 'Host custody refused the seal.')
   const { view, stamps } = sealed
@@ -1098,6 +1105,15 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     const guess = extractGuess(ex, route.query, body)
     return guess.ok ? { id: ex.exchangeId, ref, fields: guess.fields } : null
   }
+  /** The sealed page reads on the target origin (never a burst / control id). */
+  const sealedPageReads = () =>
+    pageReads.flatMap(ex => {
+      const ref = seenIds.has(ex.exchangeId) ? null : view.ref(ex.exchangeId)
+      const route = parseTarget(ex)
+      if (!ref || 'kind' in ref || route?.method !== 'GET' || route.origin !== target!.origin)
+        return []
+      return [{ id: ex.exchangeId, ref, url: route.origin + ex.pathAndQuery.trim() }]
+    })
   const preBracket = () => {
     const [r, n, l] = [preRb?.readback, preRb?.negativeControl, preRb?.livenessReplay]
     const a = pre && r ? readArm(r, pre.exchangeId) : null
@@ -1119,6 +1135,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
         burst: orderedBurst.map(b => ({ id: b.ex.exchangeId, ref: b.ref, fields: b.fields })),
         preControl: preArm(pre),
         postControl: { id: ctrl.exchangeId, ref: ctrlRef!, fields: ctrlFields },
+        pageReads: sealedPageReads(),
         readback: preBracket(),
         postReadback:
           rb && nc && live
