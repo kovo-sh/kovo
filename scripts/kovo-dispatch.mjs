@@ -68,7 +68,7 @@ import { CYBER_REFUSAL_REASONS, workerModelPinArgv } from './lib/dispatch-cyber-
 import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { analyzeDagCriticalPath, formatCriticalPathSummary } from './lib/dag-parallelism-lint.mts'
 import { ALLOW_DEEP_DAG_FLAG, DAG_PARALLELISM_VIOLATION, dagParallelismGate } from './lib/dag-parallelism-lint.mts'
-import { formatDagParallelismHint, lintDagParallelism } from './lib/dag-parallelism-lint.mts'
+import { formatDagParallelismHint, headImportGraph, lintDagParallelism } from './lib/dag-parallelism-lint.mts'
 import { WORKER_SELF_CHECK_STREAM_ENV, WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
 import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalizeLabels } from './lib/dispatch-title-why.mjs'
 import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
@@ -427,8 +427,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          soundness fix, or the fix-forward of an open post-merge review P0. The last two also need
                          --emergency-ref <audit-or-incident-ref> (DAG "emergencyRef").
   --allow-deep-dag <reason>  --dag / --append only: launch despite a DAG_PARALLELISM_VIOLATION (critical path > 3 hops, a > 5
-                         src/scripts-file blocker with >= 2 waiters, or a CLI-wide --after-branch barrier); >= 8 chars,
-                         logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
+                         src/scripts-file blocker with >= 2 waiters, or a CLI-wide --after-branch barrier); >= 8 chars, names every
+                         flagged job id, logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
   --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort for that Opus reviewer (model stays pinned; omitted: the
                          reviewer's default). Per job: "reviewEffort" wins over the CLI default.
   --review-model ${REVIEW_MODEL_CHOICES.join('|')}  R3-05 reviewer (default ${DEFAULT_REVIEW_MODEL}: claude-opus-5-6). Kernel reviews
@@ -2199,7 +2199,8 @@ export async function runKovoDispatch(argv, deps = {}) {
       return 0
     }
     const dagPath = opts.dagCriticalPath ?? null // gated fail-closed in parseDispatchArgs (DAG_PARALLELISM_VIOLATION)
-    const dagHints = dagPath ? [...lintDagParallelism(opts.dag, { targetBranch: opts.targetBranch }), ...dagPath.warnings] : []
+    const lintOpts = { targetBranch: opts.targetBranch, loadImportGraph: headImportGraph(resolve(cwd, opts.repo ?? '.')) }
+    const dagHints = dagPath ? [...lintDagParallelism(opts.dag, lintOpts), ...dagPath.warnings] : []
     for (const h of dagHints) say(formatDagParallelismHint(h))
     if (dagPath && opts.dryRun) say(formatCriticalPathSummary(dagPath))
     opts.dagParallelismHints = dagHints
