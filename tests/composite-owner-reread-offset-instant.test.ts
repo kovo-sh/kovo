@@ -16,8 +16,14 @@ import {
   terminalOf,
 } from './helpers/composite-owner-planted.ts'
 
-const reread = (was: object, now: object): CorpusCase =>
-  deletion([json({ ...NOTE, ...was }), json({ ...NOTE, ...now })])
+/** The owner's two rereads before another tenant's member deletes the note. */
+const reread = (was: object, now: object): CorpusCase => {
+  const c = deletion([json({ ...NOTE, ...was }), json({ ...NOTE, ...now })])
+  const personas = c.personas.map(p =>
+    p.handle === 'user_b' ? { ...p, tenant: 'tenant_b', roleLabel: 'member (tenant_b)' } : p,
+  )
+  return { ...c, personas }
+}
 const read = (c: CorpusCase): string => terminalOf(evaluateCompositeAuthzTerminal, c)
 
 test('@kernel TP twin: a clock that runs on qualifies in any zone, across midnight too', () => {
@@ -27,6 +33,9 @@ test('@kernel TP twin: a clock that runs on qualifies in any zone, across midnig
     ['2026-03-02T03:00:00+09:00', '2026-03-02T03:00:05+09:00'],
     ['2026-03-01T21:30:00.120-0500', '2026-03-01T21:30:00.480-0500'],
     ['2026-03-01T21:30:00Z', '2026-03-01T21:31:00Z'],
+    // Local noon: the local date is the UTC date.
+    ['2026-03-01T12:00:00-05:00', '2026-03-01T12:01:00-05:00'],
+    ['2026-03-01T12:00:00+09:00', '2026-03-01T12:01:00+09:00'],
   ]) {
     const c = reread({ updated_at: was }, { updated_at: now })
     assert.equal(read(c), 'qualified', now)
