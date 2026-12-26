@@ -1,17 +1,19 @@
 /**
  * The warm-pod reset port of one launched fork (`layer: runtime`; built by
  * `lab-fork-coordinator.ts` on an executor that ends with the fork, read by `prove-explore-fork-warm.ts` through `resetWarmPod`): a round that drifted the fork's DB
- * can be put back to `S_0` under the running app instead of costing a cold fork.
+ * can be put back to its reset point under the running app instead of costing a cold fork.
  *
- *   - What a reset replays was staged offline while `S_0` froze and rode the clone's own data volume, so a healthy fork
+ *   - What a cloned server's reset replays was staged offline while `S_0` froze and rode the clone's own data volume, so a healthy fork
  *     (a proof fork included) runs nothing for a reset it may never need.
- *   - An app that wrote its DB while it booted is not at `S_0` before its first round, so the replay leaves another digest
- *     than that round began with: the caller re-reads the digest after every reset and discards such a fork (cold).
- *   - A SQLite fork's file is one `embedded_sqlite` store, put back in place from its own `S_0` copy
- *     (`lab-fork-sqlite-reset.ts`). A clone without its frozen server is a typed `unresettable` store: it goes cold.
+ *   - A server whose app wrote its DB while it booted is not at `S_0` before its first round, so the replay leaves another
+ *     digest than that round began with: the caller re-reads the digest after every reset and discards such a fork (cold).
+ *   - A SQLite fork's file is one `embedded_sqlite` store that goes back, in place, to the copy taken of it once the app was
+ *     healthy ({@link sqlitePostBootReset}), so what the app wrote while booting is part of its reset point. A clone without its frozen server is a typed `unresettable` store: it goes cold.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
+import { sqliteClientArgv } from './db-plant-sqlite-client.ts'
+import { describeSqliteClientResolution, resolveSqliteClient } from './lab-db-discovery.ts'
 import type {
   ClonedServerLive,
   ClonedServerS0,
@@ -20,7 +22,13 @@ import type {
 } from './lab-fork-cloned-server.ts'
 import type { SqliteForkStore } from './lab-fork-sqlite-reset.ts'
 import { replaySqliteS0 } from './lab-fork-sqlite-reset.ts'
-import type { WarmPodJournalPolicy, WarmPodResetPort, WarmPodSidecar } from './lab-fork-warm-pod.ts'
+import type {
+  WarmPodDbReset,
+  WarmPodJournalPolicy,
+  WarmPodResetPort,
+  WarmPodSidecar,
+} from './lab-fork-warm-pod.ts'
+import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** How an engine puts a running clone back to its `S_0`. */
 export interface ClonedServerWarmReset<L extends ClonedServerLive, X extends object> {
@@ -69,7 +77,10 @@ function sidecarsOf(exec: DbPlantExecutor, stores: ForkResetStores): readonly Wa
         return {
           kind: 'cloned_db',
           engine,
-          resetToTemplate: signal => warmReset.replay({ exec, spec, container, signal }),
+          restore: {
+            kind: 'frozen_s0',
+            resetToTemplate: signal => warmReset.replay({ exec, spec, container, signal }),
+          },
           journal: warmReset.journalOf(spec, container),
         }
       })
@@ -78,10 +89,77 @@ function sidecarsOf(exec: DbPlantExecutor, stores: ForkResetStores): readonly Wa
         {
           kind: 'embedded_sqlite',
           engine: 'sqlite',
-          resetToTemplate: signal => replaySqliteS0(exec, stores.store, signal),
+          restore: sqlitePostBootReset(exec, stores.store),
         },
       ]
     default:
       return assertNever(stores, 'ForkResetStores')
   }
+}
+
+/**
+ * The post-boot reset of one fork's SQLite file: its baseline is a page-exact online backup beside the file, on the fork's
+ * own copy (never the run's shared `S_0`), so it goes with the fork. A capture that fails, or none, refuses every reset.
+ */
+function sqlitePostBootReset(exec: DbPlantExecutor, store: SqliteForkStore): WarmPodDbReset {
+  const { capture, restore } = baselineCopies(store)
+  let taken = false
+  return {
+    kind: 'post_boot',
+    takeBaseline: async signal => {
+      if (taken) throw new Error('sqlite reset: the post-boot baseline was already taken')
+      if (store.kind === 'in_container') await createEmptyCopy(exec, store.conn, signal)
+      await replaySqliteS0(exec, capture, signal)
+      taken = true
+    },
+    resetToBaseline: async signal => {
+      if (!taken) throw new Error('sqlite reset: no post-boot baseline was taken')
+      await replaySqliteS0(exec, restore, signal)
+    },
+  }
+}
+
+/** The two online backups of a baseline: the live file onto its copy, and that copy back over the live file. */
+function baselineCopies(store: SqliteForkStore): {
+  readonly capture: SqliteForkStore
+  readonly restore: SqliteForkStore
+} {
+  switch (store.kind) {
+    case 'host_staged': {
+      const { hostFile } = store
+      const copy = `${hostFile}${BASELINE_SUFFIX}`
+      return {
+        capture: { ...store, hostFile: copy, s0File: hostFile, journals: 'beside_file' },
+        restore: { ...store, s0File: copy },
+      }
+    }
+    case 'in_container': {
+      const { conn } = store
+      const copy = `${conn.file}${BASELINE_SUFFIX}`
+      return {
+        capture: { ...store, conn: { ...conn, file: copy }, s0File: conn.file },
+        restore: { ...store, s0File: copy },
+      }
+    }
+    default:
+      return assertNever(store, 'SqliteForkStore')
+  }
+}
+
+const BASELINE_SUFFIX = '.kovo-post-boot'
+
+/** An empty database at the baseline's path: a container client's backup writes only over a file that exists. */
+async function createEmptyCopy(
+  exec: DbPlantExecutor,
+  conn: Extract<SqliteForkStore, { kind: 'in_container' }>['conn'],
+  signal: AbortSignal,
+): Promise<void> {
+  const resolution = await resolveSqliteClient(conn, exec, signal)
+  if (resolution.kind === 'no_sqlite_client')
+    throw new Error(`sqlite reset: ${describeSqliteClientResolution(resolution)}`)
+  const copy = `${conn.file}${BASELINE_SUFFIX}`.replaceAll("'", "''")
+  const sql = `ATTACH ':memory:' AS kovo_empty; VACUUM kovo_empty INTO '${copy}'`
+  const argv = sqliteClientArgv(conn, resolution.client, sql, 'write')
+  assertSandboxRuleArgv(argv, 'lab')
+  await exec.run(argv, signal)
 }

@@ -34,6 +34,7 @@ import {
   mountsAttestable,
   resetOrReuseWarmPod,
   resetWarmPod,
+  takeDbBaselines,
 } from '../../runtime/lab/lab-fork-warm-pod.ts'
 import type {
   PodHeapIsolation,
@@ -170,6 +171,8 @@ export class WarmExploreForks {
   readonly #warned = new Set<DbUnattestedReason>()
   /** Whether this run already logged a refused reset (the counter counts every one). */
   #resetWarned = false
+  /** Whether this run already logged a failed post-boot DB baseline (the counter counts every one). */
+  #baselineWarned = false
   /** Whether this run already logged a failed mount snapshot (the counter counts every one). */
   #snapshotWarned = false
   /** Aborts at run close: ends every read and reset a draining round still runs. */
@@ -253,7 +256,10 @@ export class WarmExploreForks {
     return { ...fork, dispose: () => (settled ??= this.#tracked(settle())) }
   }
 
-  /** A fresh fork's DB before its first hop, its cloned mounts snapshotted; neither for a fork no later round can get. */
+  /**
+   * A fresh fork's DB before its first hop, its reset points taken; neither for a fork no later round can get. The DB
+   * baseline comes first: the digest then speaks for it, and a baseline file in a cloned mount is in that mount's snapshot.
+   */
   async #atFirstLease(
     caller: RuntimeRoundCaller,
     fork: ProveForkUniverse,
@@ -261,8 +267,24 @@ export class WarmExploreForks {
   ): Promise<DbStateDigest> {
     if (warmForkOwnerOf(caller) === null)
       return { kind: 'unattested', reason: 'caller_keeps_no_fork', detail: caller.kind }
+    await this.#takeBaselines(fork, signal)
     const [db] = await Promise.all([this.#readDb(fork, signal), this.#snapshotMounts(fork, signal)])
     return db
+  }
+
+  /** Take `fork`'s post-boot DB baselines (never throws: a store without its baseline refuses its reset, so goes cold). */
+  async #takeBaselines(fork: ProveForkUniverse, signal: AbortSignal): Promise<void> {
+    if (!mountsAttestable({ reset: fork.warmReset, writeSurface: fork.writeSurface })) return
+    try {
+      await takeDbBaselines(fork.warmReset, signal)
+    } catch (error) {
+      this.#onCounter?.('coding_prove.fork.explore_db_baseline_failed')
+      if (this.#baselineWarned || signal.aborted) return
+      this.#baselineWarned = true
+      console.warn(
+        `[coding-prove] warm explore fork DB baseline not taken: ${forkErrorText(error)}`,
+      )
+    }
   }
 
   /** Snapshot the mounts `fork` cloned (never throws: a fork without its snapshot is refused by its reset, so goes cold). */
