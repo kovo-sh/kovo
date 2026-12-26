@@ -3,7 +3,8 @@
  * worker fixes them in one turn instead of bouncing after a 20+ minute queue wait:
  *   - STALE_REVERT (the real scripts/lib/stale-revert-guard.mts CLI, exit 75 = INCONCLUSIVE, never a pass);
  *   - the per-commit Parity-case / Contract-change trailer (the real scripts/self-check-kernel-parity.sh -> the real
- *     scripts/check-contract-change.ts, always run: the checker alone decides kernel membership);
+ *     scripts/check-contract-change.ts, always run: the checker alone decides kernel membership) and, in the same step,
+ *     the TP-twin rule (stubbed here; the real one runs in self-check-tp-twins.test.ts);
  *   - the zero-contention registries / generated-index ratchet, run with `--base <fork point>`.
  * The real self-check runs in a temp git checkout; only tsc, oxfmt, test selection, the static ratchets and the
  * kernel purity / manifest freshness and the zero-contention checker are stubs (its own behavior is pinned by its suites; here: wiring + base + failure surfacing).
@@ -39,6 +40,12 @@ const ZC_STUB =
   'if (process.env.ZC_RC === "1") console.log("FAIL oracle-modules x.ts is stale")\n' +
   'process.exit(Number(process.env.ZC_RC ?? 0))\n'
 
+/** The review-gate stub echoes its argv and fails with the rule's message when $TWIN_RC is 1. */
+const TWIN_STUB =
+  'console.log("twin argv: " + process.argv.slice(2).join(" "))\n' +
+  'if (process.env.TWIN_RC === "1") console.error("  - Rejecting FP pin \\"veto-fp\\" has no confirming TP twin")\n' +
+  'process.exit(Number(process.env.TWIN_RC ?? 0))\n'
+
 function checkout(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(join(tmpdir(), 'self-check-hygiene-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -54,6 +61,7 @@ function checkout(t: { after(fn: () => void): void }) {
   put('scripts/check-oxfmt-changed.mjs', stub(['oxfmt-changed: OK'], 0))
   put('scripts/lib/pre-enqueue-static-ratchets.mts', stub(['static ratchets: PASS'], 0))
   put('scripts/check-zero-contention-registries.ts', ZC_STUB)
+  put('scripts/check-kernel-review.ts', TWIN_STUB)
   put('node_modules/typescript/bin/tsc', stub([], 0))
   put(SELF_CHECK_SELECT, selectionStub([]))
   put(SELF_CHECK_RUN, '')
@@ -96,7 +104,7 @@ const selfCheck = (dir: string, env: NodeJS.ProcessEnv = {}) => {
 }
 const failedSteps = (out: string) => /^worker-self-check: FAILED_STEPS=(.*)$/m.exec(out)?.[1] ?? ''
 const HYGIENE = 'merge-enqueue hygiene (stale-revert, zero-contention registries)'
-const TRAILERS = 'per-commit Parity-case / Contract-change trailers'
+const TRAILERS = 'per-commit Parity-case / Contract-change trailers + TP twins'
 
 test('real process: a clean branch passes all three hygiene guards (zero-contention gets the fork point)', t => {
   const { dir, commit } = checkout(t)
@@ -139,6 +147,16 @@ test('real process: a kernel commit without a trailer fails the trailer step wit
   assert.equal(r.status, 1, r.stdout + r.stderr)
   assert.equal(failedSteps(r.stdout), TRAILERS)
   assert.match(r.stdout, /"Contract-change: <id> <reason>" commit trailer/)
+})
+
+test('real process: a missing TP twin fails the trailer step on a non-kernel branch, message in the summary', t => {
+  const { dir, commit } = checkout(t)
+  commit({ 'src/a.ts': 'export const a = 1\n' }, 'feat: a')
+  const r = selfCheck(dir, { TWIN_RC: '1' })
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.equal(failedSteps(r.stdout), TRAILERS)
+  assert.match(r.stdout, /^twin argv: --tp-twins-only --root .+ --base [0-9a-f]{40}$/m)
+  assert.match(r.stdout, /^ {3}\| .*"veto-fp" has no confirming TP twin$/m)
 })
 
 test('real process: a Contract-change trailer satisfies the trailer step', t => {
