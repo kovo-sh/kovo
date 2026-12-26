@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
+  canonicalizeApprovalHeaders,
   computeApprovalHeadersDigest,
   evaluateLeaseEligibility,
 } from '../src/server/approval-pattern.ts'
@@ -334,4 +335,23 @@ describe('lease carrier keys share the route-subject gate (no second key vocabul
     const login = hostLease('{"account":"alice","password":"x","email":"a@app-a.test"}')
     assert.equal(login.eligible, true, login.reason ?? '')
   })
+})
+
+test('approval header canonicalization keeps names that collide with Object.prototype', () => {
+  const headers = Object.fromEntries([
+    ['__proto__', 'a'],
+    ['constructor', 'b'],
+    ['X-Dup', '1'],
+    ['x-dup', '2'],
+  ])
+  assert.deepEqual(Object.entries(canonicalizeApprovalHeaders(headers)), [
+    ['__proto__', 'a'],
+    ['constructor', 'b'],
+    ['x-dup', '1, 2'],
+  ])
+  assert.notEqual(
+    computeApprovalHeadersDigest(headers),
+    computeApprovalHeadersDigest({ ...headers, ['__proto__']: 'other' }),
+    'the digest binds every header value',
+  )
 })

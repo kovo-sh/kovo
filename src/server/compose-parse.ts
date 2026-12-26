@@ -122,7 +122,7 @@ export function interpolateComposeString(
 
 /** Parse a compose `.env` file body into an explicit key/value map without touching `process.env`. */
 export function parseComposeEnvFile(content: string): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const rawLine of content.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const trimmed = rawLine.trim()
     if (!trimmed || trimmed.startsWith('#')) continue
@@ -135,9 +135,9 @@ export function parseComposeEnvFile(content: string): Record<string, string> {
     if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
       val = val.slice(1, -1)
     }
-    out[key] = val
+    out.set(key, val)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 /**
@@ -188,22 +188,23 @@ export function synthesizeComposeEnv(input: {
   envExample?: string
   seed: string
 }): ComposeEnvSynthesis {
-  const env: Record<string, string> = {}
-  for (const [key, value] of Object.entries(input.env ?? {})) if (value !== undefined) env[key] = value
-  const example = input.envExample ? parseComposeEnvFile(input.envExample) : {}
+  const env = new Map<string, string>()
+  for (const [key, value] of Object.entries(input.env ?? {})) if (value !== undefined) env.set(key, value)
+  const example = new Map(Object.entries(parseComposeEnvFile(input.envExample ?? '')))
   const fromExample: string[] = []
   const synthesized: string[] = []
   for (const key of collectRequiredComposeEnvKeys(input.composeYaml)) {
-    if (env[key] !== undefined && env[key] !== '') continue
-    if (example[key]) {
-      env[key] = example[key]
+    if (env.get(key)) continue
+    const exampleValue = example.get(key)
+    if (exampleValue) {
+      env.set(key, exampleValue)
       fromExample.push(key)
       continue
     }
-    env[key] = createHash('sha256').update(`${input.seed}\0${key}`).digest('hex')
+    env.set(key, createHash('sha256').update(`${input.seed}\0${key}`).digest('hex'))
     synthesized.push(key)
   }
-  return { env, fromExample, synthesized }
+  return { env: Object.fromEntries(env), fromExample, synthesized }
 }
 
 /** Load one Compose YAML document into plain JS values with `${VAR}` interpolation applied to string values. */
