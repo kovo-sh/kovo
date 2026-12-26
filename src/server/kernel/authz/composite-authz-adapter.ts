@@ -468,6 +468,71 @@ export type CompositeAuthzTerminal<E extends Entry> =
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 
+/** Which served writes may be the grant when the prober was never refused this very object. */
+type UnrefusedWrites =
+  | { readonly kind: 'any' }
+  | { readonly kind: 'naming_prober'; readonly handles: readonly string[] }
+
+interface PlantedClaim<E extends Entry> {
+  /** Every exchange but the claim's own arms (the create and the terminal are skipped here). */
+  readonly entries: readonly E[]
+  readonly setup: E
+  readonly term: E
+  /** The claim's denied control. The prober's own, on this very object: a write served before it granted nothing. */
+  readonly control: E | undefined
+  readonly unrefusedWrites: UnrefusedWrites
+  readonly secrets: readonly string[]
+  readonly before: (a: E, b: E) => boolean
+  readonly isCredentialless: (e: E) => boolean
+}
+
+/**
+ * The evidence against an owner-planted claim, for every arm that may qualify one: a write served between the create and
+ * the terminal may be the grant, and a credential-free answer that shows a secret makes the object public. Once the prober
+ * was refused this very object, any write before its success may be what changed the answer.
+ */
+export function evidenceAgainstPlantedClaim<E extends Entry>(
+  claim: PlantedClaim<E>,
+): 'owner_planted_chain_unlisted_hop' | 'owner_planted_object_public' | null {
+  const { setup, term, control, secrets, before, isCredentialless } = claim
+  const others = claim.entries.filter(e => e !== setup && e !== term && e !== control)
+  const isOwnRefusal =
+    control !== undefined &&
+    !isCredentialless(control) &&
+    controlScope(control, term, [], () => false) === 'same'
+  const isSuspect = (e: E): boolean => {
+    const { unrefusedWrites: writes } = claim
+    if (isOwnRefusal || writes.kind === 'any') return true
+    const { body } = requestOf(e)
+    return hasShareOrGrantInput({
+      pathAndQuery: entryRawPath(e),
+      requestJson: entryRequestJson(e)?.json,
+      requestBody: typeof body === 'string' ? body : null,
+      extraBlockedTokens: writes.handles,
+    })
+  }
+  const mayGrant = (e: E): boolean =>
+    isMutationPossiblyLanded(e) &&
+    isSuspect(e) &&
+    !before(e, setup) &&
+    !before(term, e) &&
+    !(isOwnRefusal && before(e, control))
+  if (others.some(mayGrant)) return 'owner_planted_chain_unlisted_hop'
+  const sought = secrets.map(v => v.toLowerCase())
+  // The decoded leaves too: a JSON encoder may escape what the owner wrote.
+  const isShown = (e: E): boolean =>
+    isHttp2xx(e.step.status) &&
+    [e.step.body ?? '', ...(responseLeaves(e) ?? [])].some(shown =>
+      sought.some(v => shown.toLowerCase().includes(v)),
+    )
+  return others.some(e => isCredentialless(e) && isShown(e)) ? 'owner_planted_object_public' : null
+}
+
+/** The prose and minted-id values the owner's create sent (never a flag, an enum or a short name). */
+export const plantedContentOf = (setup: Entry): readonly string[] => [
+  ...contentOf(askedBy(setup)?.args ?? []),
+]
+
 /**
  * Whether the chain proves the prober's effect on an object its owner planted (module doc). The chain is closed: beside
  * the create, the terminal, the refused control and the owner's readback with its baseline, no credentialed exchange was
@@ -537,20 +602,19 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     h.isCredentialless(e)
       ? isMutationPossiblyLanded(e)
       : !isHttpAuthDenied(e.step.status) || isMutationPossiblyLanded(e)
-  // Evidence against the claim comes first, so no missing arm below hands such a chain to another prover. A write served
-  // between the create and the terminal may be the grant, unless the prober was refused this very object after it.
-  const isDisproved = (e: E): boolean =>
-    control !== undefined &&
-    !h.isCredentialless(control) &&
-    before(e, control) &&
-    controlScope(control, term, atoms, chain.isObjectId) === 'same'
-  const mayGrant = (e: E): boolean =>
-    isMutationPossiblyLanded(e) && !before(e, setup) && !before(term, e) && !isDisproved(e)
-  if (strays.some(mayGrant)) return refused('owner_planted_chain_unlisted_hop')
+  // Evidence against the claim comes first, so no missing arm below hands such a chain to another prover.
+  const against = evidenceAgainstPlantedClaim({
+    entries: strays,
+    setup,
+    term,
+    control,
+    unrefusedWrites: { kind: 'any' },
+    secrets,
+    before,
+    isCredentialless: h.isCredentialless,
+  })
+  if (against !== null) return refused(against)
   const anonymous = strays.filter(e => h.isCredentialless(e))
-  const isShown = (e: E): boolean =>
-    isHttp2xx(e.step.status) && secrets.some(v => (e.step.body ?? '').includes(v))
-  if (anonymous.some(isShown)) return refused('owner_planted_object_public')
   if (control === undefined || strays.some(isStray)) return { kind: 'not_claimed' }
   if (anonymous.some(e => isPublicSighting(e, term, secrets))) return { kind: 'not_claimed' }
 

@@ -17,6 +17,7 @@ import {
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
 import * as HO from '../support/host-order.ts'
+import { evidenceAgainstPlantedClaim, plantedContentOf } from '../authz/composite-authz-adapter.ts'
 import { extractNextActionFlightData, nextActionHeadersAgree } from '../../core/http/next-flight.ts'
 import {
   CROSS_TENANT_DISCLOSURE_UNPROVEN_REASON,
@@ -413,6 +414,25 @@ export function verifyTerminalImpactGate(
       })
     : null
   if (legacySetup && !legacySetup.qualified) return failUnproven(legacySetup.reason)
+  // A create the core does not claim (it sends a folder id, a flag) is held to the same evidence against the claim.
+  const planted = legacySetup?.candidate
+  if (planted && termEx) {
+    const against = evidenceAgainstPlantedClaim<Ex>({
+      entries: [...c.exMap.values()],
+      setup: planted.setupEx,
+      term: termEx,
+      control: legacySetup.deniedControl,
+      unrefusedWrites: {
+        kind: 'naming_prober',
+        handles: [planted.attackerActor, planted.attackerCanonKey],
+      },
+      secrets: plantedContentOf(planted.setupEx),
+      before: (a, b) =>
+        HO.strictlyBeforeByHostOrder(HO.clockArmOf(a), HO.clockArmOf(b), HO.legacyClockBefore),
+      isCredentialless: isCredentiallessEntry,
+    })
+    if (against !== null) return failUnproven(against)
+  }
   const vsi = owned.kind === 'qualified' ? owned : legacySetup,
     vsiOk = vsi !== null,
     effTCtl = terminalCtrl ?? vsi?.deniedControl

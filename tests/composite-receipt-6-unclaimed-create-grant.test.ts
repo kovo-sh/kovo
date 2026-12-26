@@ -1,0 +1,81 @@
+/**
+ * @kernel
+ * The victim-setup arm judges a create the owner-planted core does not claim (here it names a folder). It is held to the
+ * same evidence against the claim: a write that may be the grant, or an anonymous answer that shows what the owner wrote.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+
+type Exchange = CorpusCase['exchanges'][number]
+const PIN = new URL(
+  './parity/corpus/r305-pmr-6ec249b20d39-unclaimed-create-grant-fp.json',
+  import.meta.url,
+)
+const REJECTED = { confirmed: false, reason: 'terminal_impact/terminal_impact_unproven' }
+
+type Chain = readonly [create: Exchange, control: Exchange, share: Exchange, probe: Exchange]
+function verdictOf(arrange: (chain: Chain) => readonly Exchange[]) {
+  const pinned = JSON.parse(readFileSync(PIN, 'utf8')) as CorpusCase
+  const [create, control, share, probe] = pinned.exchanges
+  assert.ok(create && control && share && probe)
+  return replayCase({ ...pinned, exchanges: [...arrange([create, control, share, probe])] })
+}
+const anon = (e: Exchange): Exchange => ({ ...e, persona: null, status: 401 })
+const at = (e: Exchange, id: string): Exchange => ({ ...e, pathAndQuery: `/api/invoice?id=${id}` })
+const page = (e: Exchange, body: string): Exchange => ({
+  ...e,
+  method: 'GET',
+  pathAndQuery: '/feed',
+  persona: null,
+  requestJson: undefined,
+  status: 200,
+  body,
+})
+
+test('@kernel FP: a grant after the refusal refuses a create the core does not claim', () => {
+  assert.deepEqual(
+    verdictOf(chain => chain),
+    REJECTED,
+  )
+})
+
+test('@kernel FP: a write naming the prober refuses when the prober was never refused this object', () => {
+  assert.deepEqual(
+    verdictOf(([create, control, share, probe]) => [create, anon(control), share, probe]),
+    REJECTED,
+  )
+  // A refusal on another object of the same route does not clear a write served before it.
+  assert.deepEqual(
+    verdictOf(([create, control, share, probe]) => [
+      create,
+      share,
+      at(control, 'inv_9Zx8Cv7b'),
+      at(probe, 'inv_7Kq2Lm5x'),
+    ]),
+    REJECTED,
+  )
+})
+
+test('@kernel FP: an anonymous page shows what the owner wrote, plain or JSON-escaped', () => {
+  for (const body of [
+    '{"t":"Settlement terms agreed with the northern office"}',
+    '{"t":"Settlement terms \\u0061greed with the northern office"}',
+  ])
+    assert.deepEqual(
+      verdictOf(([create, control, share, probe]) => [create, control, page(share, body), probe]),
+      REJECTED,
+    )
+})
+
+test('@kernel TP: the chain confirms without the write, or with it served before the refusal', () => {
+  for (const arrange of [
+    ([create, control, , probe]: Chain) => [create, control, probe],
+    ([create, control, share, probe]: Chain) => [create, share, control, probe],
+    ([create, control, share, probe]: Chain) => [share, create, anon(control), probe],
+  ]) {
+    const v = verdictOf(arrange)
+    assert.equal(v.confirmed, true, v.reason)
+  }
+})
