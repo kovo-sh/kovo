@@ -13,11 +13,10 @@ import * as diagnostics from '../src/server/verify/diagnostics/counterfactual-di
 import {
   captureTenancyCanarySnapshot,
   type KernelInputSnapshotV1,
-  readKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { evaluateSnapshot } from '../src/server/verify/replay/kis-evaluate-snapshot.ts'
-import { kisInsertExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { MEMBER_FP, OWNER_FP, roleCapsule } from './helpers/proof-gt-rbac-cassette.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CORPUS_DIR = join(ROOT, 'tests/parity/corpus')
@@ -50,35 +49,28 @@ function deepFreeze<T>(v: T): T {
 interface CorpusFile {
   readonly id: string
   readonly expected: { readonly confirmed: boolean }
-  readonly rbacSnapshotPins?: readonly { readonly id: string; readonly snapshot: unknown }[]
   readonly tenancyPin?: unknown
 }
 
-/** The first recorded capsule of each stratum: a rejected RBAC pin, a confirmed and a rejected tenancy case. */
+/** One capsule of each stratum: a confirmed and a refused role round, the first confirmed and rejected tenancy case. */
 function recordedCapsules(): Map<string, KernelInputSnapshotV1> {
   const kernel = createKernel()
-  const out = new Map<string, KernelInputSnapshotV1>()
+  const out = new Map<string, KernelInputSnapshotV1>([
+    ['rbac:confirmed', roleCapsule(OWNER_FP, 'GET /api/reports/{id}')],
+    ['rbac:rejected', roleCapsule(MEMBER_FP, 'GET /api/reports/{id}')],
+  ])
   for (const name of readdirSync(CORPUS_DIR).sort()) {
     if (!name.endsWith('.json')) continue
     const text = readFileSync(join(CORPUS_DIR, name), 'utf8')
-    if (!text.includes('"rbacSnapshotPins"') && !text.includes('"tenancyPin"')) continue
+    if (!text.includes('"tenancyPin"')) continue
     const c = JSON.parse(text) as CorpusFile
-    const pin = c.rbacSnapshotPins?.[0]
-    if (pin && !out.has('rbac:rejected')) {
-      const read = readKernelInputSnapshot(
-        JSON.stringify(pin.snapshot),
-        kisInsertExchangeResolver([]),
-      )
-      assert.ok(read.ok, `${c.id}/${pin.id}: recorded capsule must read back`)
-      out.set('rbac:rejected', read.snapshot)
-    }
     const key = `tenancy:${c.expected.confirmed ? 'confirmed' : 'rejected'}`
     if (c.tenancyPin !== undefined && !out.has(key)) {
       const input = corpusTenancyInput(c as unknown as PinnedCorpusCase)
       const meta = input.bindingLedger ? { bindingLedger: input.bindingLedger } : {}
       out.set(key, captureTenancyCanarySnapshot(input, kernel.evaluateTenancyCanary(input), meta))
     }
-    if (out.size === 3) break
+    if (out.size === 4) break
   }
   return out
 }
@@ -98,6 +90,7 @@ test('the diagnostic module re-exports the one evaluator', () => {
 test('replays deeply frozen recorded capsules deterministically, without writing to them', () => {
   const capsules = recordedCapsules()
   assert.deepEqual([...capsules.keys()].sort(), [
+    'rbac:confirmed',
     'rbac:rejected',
     'tenancy:confirmed',
     'tenancy:rejected',

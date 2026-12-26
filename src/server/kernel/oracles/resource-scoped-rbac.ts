@@ -57,6 +57,7 @@ export type ResourceScopedRbacRejectCode =
   | AbsentRefusalUndecidableReason
   | 'anon_denial_unbound'
   | 'member_alive_unbound'
+  | 'origin_not_quiesced'
   | 'priv_control_unbound'
   | 'probe_names_entitlement'
   | 'probe_names_self'

@@ -13,14 +13,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 
-import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { CapturedWireFrame } from '../src/server/core/ports/run-graph.ts'
-import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { ensurePreProbeRoleWitness } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import { backfillRoleDenialLedgerFromPhase0 } from '../src/server/verify/coding-prove/live-role-denial-backfill.ts'
-import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
-import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://app.local'
@@ -62,7 +57,7 @@ type Att = {
 function runBackfill(
   frames: readonly CapturedWireFrame[],
   att: (f: CapturedWireFrame, i: number) => Att | null,
-  ledger = new LiveRoleDenialLedger({ custodyOf: () => [] }),
+  ledger = new LiveRoleDenialLedger({}),
 ) {
   const events: { kind: string; outcome: unknown }[] = []
   const byId = new Map(frames.map((f, i) => [f.hostExchangeId, att(f, i)]))
@@ -166,7 +161,7 @@ describe('Phase-0 role-denial backfill', () => {
   })
 
   test('a ledger that already recorded live exchanges refuses the backfill outright', () => {
-    const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+    const ledger = new LiveRoleDenialLedger({})
     ledger.recordExchange({
       exchangeId: 'live_1',
       origin: ORIGIN,
@@ -210,152 +205,4 @@ before(async () => {
 after(async () => {
   server.closeAllConnections()
   await new Promise<void>(r => server.close(() => r()))
-})
-
-let sent = 0
-async function loopbackSend(
-  req: AliveProbeRequest,
-  signal: AbortSignal,
-): Promise<RecordedRequestExchange> {
-  const res = await fetch(`${base}${req.pathAndQuery}`, {
-    headers: { 'x-test-persona': req.credKey },
-    redirect: 'manual',
-    signal,
-  })
-  const responseHeaders = Object.fromEntries(res.headers.entries())
-  return {
-    exchangeId: `armed_${(sent += 1)}`,
-    origin: req.origin,
-    method: 'GET',
-    pathAndQuery: req.pathAndQuery,
-    persona: req.credKey,
-    status: res.status,
-    responseHeaders,
-    responseBody: await res.text(),
-    timestampMs: Date.now(),
-  }
-}
-const boundPort = (): RbacMemberAlivePort => ({
-  kind: 'bound',
-  send: loopbackSend,
-  budgetMs: () => 2000,
-})
-const probe = (pathAndQuery: string, over: { method?: string; clearCookie?: boolean } = {}) => ({
-  origin: ORIGIN,
-  method: over.method ?? 'GET',
-  pathAndQuery,
-  actorPersona: 'member',
-  status: 200,
-  responseHeaders: over.clearCookie ? { ...JSON_HDR, 'set-cookie': 'sid=; Max-Age=0' } : JSON_HDR,
-})
-async function armOnce(
-  p: ReturnType<typeof probe>,
-  over: Partial<Parameters<typeof ensurePreProbeRoleWitness>[0]> = {},
-) {
-  const counters: string[] = []
-  const before = hits.length
-  const out = await ensurePreProbeRoleWitness({
-    probe: p,
-    unresolved: 'read_premise_no_same_handler_denial',
-    witnesses: [],
-    ownerCredKey: 'admin',
-    observedIdsOf: () => new Set(),
-    attempts: newRoleWitnessAttempts(),
-    port: boundPort(),
-    onCounter: c => counters.push(c),
-    ...over,
-  })
-  return { out, counters, sent: hits.slice(before) }
-}
-
-describe('RBAC pre-probe witness armer', () => {
-  test('a GET read-framing gap brokers owner then member reads of the query-stripped probe path, once', async () => {
-    const attempts = newRoleWitnessAttempts()
-    const first = await armOnce(probe('/api/reports/7?view=full'), { attempts })
-    assert.equal(first.out.kind, 'brokered')
-    assert.ok(first.out.kind === 'brokered' && first.out.memberStatus === 403)
-    assert.deepEqual(first.sent, [
-      { persona: 'admin', path: '/api/reports/7' },
-      { persona: 'member', path: '/api/reports/7' },
-    ])
-    assert.deepEqual(first.counters, ['coding_prove.auto_armer.rbac_witness_brokered'])
-    // Zero automatic re-proof loops: the same target in the same run never re-brokers.
-    const again = await armOnce(probe('/api/reports/7?view=full'), { attempts })
-    assert.deepEqual(again.out, { kind: 'not_armed', reason: 'already_attempted' })
-    assert.equal(again.sent.length, 0)
-  })
-
-  test('session-ending GETs are never armed past the first cleared cookie', async () => {
-    const probeCookie = await armOnce(probe('/api/reports/8?view=full', { clearCookie: true }))
-    assert.deepEqual(probeCookie.out, { kind: 'not_armed', reason: 'cookie_mutating_read' })
-    assert.equal(probeCookie.sent.length, 0)
-    const ownerCookie = await armOnce(probe('/api/session-end?view=full'))
-    assert.equal(ownerCookie.out.kind, 'owner_cookie_mutating')
-    assert.deepEqual(
-      ownerCookie.sent.map(h => h.persona),
-      ['admin'],
-    )
-  })
-
-  test('an owner that is not served stops before any member read (no 403 fishing)', async () => {
-    const r = await armOnce(probe('/api/locked/1?view=full'))
-    assert.deepEqual(r.out, { kind: 'owner_not_served', status: 403 })
-    assert.deepEqual(
-      r.sent.map(h => h.persona),
-      ['admin'],
-    )
-  })
-
-  test('the retired parent-entity child route, non-GET, resolved and non-read gaps send nothing', async () => {
-    const cases: [
-      ReturnType<typeof probe>,
-      Partial<Parameters<typeof ensurePreProbeRoleWitness>[0]>,
-      string,
-    ][] = [
-      [probe('/api/projects/7/docs/1'), {}, 'no_framing_extension'],
-      [probe('/api/reports/7?view=full', { method: 'POST' }), {}, 'probe_not_get'],
-      [probe('/api/reports/7?view=full'), { unresolved: null }, 'premise_resolved'],
-      [
-        probe('/api/reports/7?view=full'),
-        { unresolved: 'missing_member_active_exchange' },
-        'not_read_framing_gap',
-      ],
-      [probe('/api/reports/7?view=full'), { ownerCredKey: null }, 'no_outranking_owner'],
-      [
-        probe('/api/reports/7?view=full'),
-        { port: { kind: 'unavailable', reason: 'x' } },
-        'seam_unavailable',
-      ],
-    ]
-    for (const [p, over, reason] of cases) {
-      const r = await armOnce(p, over)
-      assert.deepEqual(r.out, { kind: 'not_armed', reason })
-      assert.equal(r.sent.length, 0, reason)
-      assert.deepEqual(r.counters, [`coding_prove.auto_armer.rbac_witness.${reason}`])
-    }
-  })
-
-  test('a target the live ledger already witnessed is not re-brokered', async () => {
-    const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
-    for (const [i, credKey] of ['admin', 'member'].entries())
-      ledger.recordExchange({
-        exchangeId: `w_${i}`,
-        origin: ORIGIN,
-        method: 'GET',
-        pathAndQuery: '/api/reports/5',
-        status: credKey === 'admin' ? 200 : 403,
-        credKey,
-        tenant: 'acme',
-        dispatchedAfter: 0,
-        ...custodyStamps({}),
-        requestHeaders: { accept: 'application/json' },
-        responseHeaders: JSON_HDR,
-        responseBody: credKey === 'admin' ? '{"id":5}' : '{"error":"forbidden"}',
-      })
-    const witnesses = ledger.witnesses({ origin: ORIGIN, tenant: 'acme' })
-    assert.equal(witnesses.length, 1)
-    const r = await armOnce(probe('/api/reports/5?view=full'), { witnesses })
-    assert.deepEqual(r.out, { kind: 'not_armed', reason: 'already_witnessed' })
-    assert.equal(r.sent.length, 0)
-  })
 })

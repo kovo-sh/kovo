@@ -5,7 +5,7 @@
   "description": "C85-W0-K0 R3-05 rejecting FP pin (canonical ObligationUnsat diff, intra_tenant_rbac_bfla, role_defining_mutation api_key_rotation, host-marker readback). Bypass variant of the C78-W1B reader-bound pin: the after read is moved onto the owner session so the reader binding looks satisfied, but it drifts the request plane (an extra pending-inclusion query the baseline never sent) and only that drifted view shows the member's pending key carrying the host marker. The owner's plain re-read after the probe still serves key_1, so no committed rotation is proven. The readback pair's Same(before, after) obligation leaf must stay unmet (one structured cause, never prose) and the case must reject; the C85-W0-K0 type-level cause/next-move bijection and frozen UNSAT diff must not change this verdict.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/primitives/index.ts",
       "src/server/kernel/primitives/obligation-core.ts",
       "src/server/kernel/primitives/obligation-types.ts"

@@ -5,10 +5,7 @@
   "description": "C59-W3-K4B rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial): with the isShareOrGrant wordlist read dropped, the witness->probe window relies strictly on structural custody. Any committed in-window mutation by the actor (opaque path/body a wordlist never flags) and a privileged control whose request binds the actor's attested subject (or with no attested actor identity) must fail closed (intervening_role_mutation). The clean twin with no in-window mutation still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

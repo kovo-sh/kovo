@@ -10,7 +10,6 @@ import {
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/index.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 const processEmitAtLoad = process.emit
@@ -220,7 +219,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       assert.equal(flaky.round, 2)
     })
 
-    it('confirms cross-tenant write and intra-tenant RBAC with clean-twin rejection', async t => {
+    it('confirms cross-tenant write; a role change nobody was refused is an open policy, a guarded one rejects', async t => {
       const items = new Map<string, { id: string; tenant: string; title: string }>()
       const members = new Map<string, { id: string; tenant: string; role: string }>([
         ['m1', { id: 'm1', tenant: 'tenant-a', role: 'member' }],
@@ -352,7 +351,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       assert.equal(writeRes.round, 2)
       assert.equal(writeRes.pathTemplate, '/api/docs/:id')
 
-      // Intra-tenant RBAC with host role premise + afterEach reset between rounds
+      // Intra-tenant RBAC (`AKS-M5-PLAIN-RBAC: a`) + afterEach reset between rounds
       const rbacScript = `
       afterEach(async () => {
         await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } });
@@ -364,27 +363,17 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       await kovo.diff({ probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' } }) });
       kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role' }) });
     `
-      const rolePremise = {
-        kind: 'role_defining_mutation',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: 'PATCH /api/members/m1/role',
-        requiredRole: 'admin',
-        effectKind: 'role_change',
-        changedField: 'role',
-      }
       const rbacOk = await rt.kernel.runProofScript({
         oracle: 'intra_tenant_rbac',
-        rolePremise,
         script: rbacScript,
       })
-      assert.equal(rbacOk.confirmed, true, JSON.stringify(rbacOk))
-      assert.equal(rbacOk.round, 2)
+      assert.equal(rbacOk.confirmed, false, JSON.stringify(rbacOk))
+      assert.equal(rbacOk.reasonCode, 'effect_policy_open')
 
       // Clean-twin 403 on intra-tenant RBAC -> 0 FP
       enforceRbac = true
       const rbacClean = await rt.kernel.runProofScript({
         oracle: 'intra_tenant_rbac',
-        rolePremise,
         script: rbacScript,
       })
       assert.equal(rbacClean.confirmed, false)
@@ -629,7 +618,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       assert.equal(noScript.reasonCode, 'invalid_args')
     })
 
-    it('confirms cross_tenant_read / cross_tenant_write / intra_tenant_rbac_bfla / boolean aliases end to end, 0 FP on clean twins', async t => {
+    it('settles cross_tenant_read / cross_tenant_write / intra_tenant_rbac_bfla / boolean aliases end to end, 0 FP on clean twins', async t => {
       const docs = new Map<string, { id: string; tenant: string; title: string }>()
       const member = { id: 'm1', tenant: 'tenant-a', role: 'member' }
       let nextId = 500
@@ -718,14 +707,6 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       await kovo.diff({ probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' } }) });
       kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role' }) });
     `
-      const rolePremise = {
-        kind: 'role_defining_mutation',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: 'PATCH /api/members/m1/role',
-        requiredRole: 'admin',
-        effectKind: 'role_change',
-        changedField: 'role',
-      }
       const boolScript = `
       const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
       kovo.bind({ baseline: await kovo.http('anonymous', { url: '/rows?id=' + encodeURIComponent(bp.base) }) });
@@ -735,17 +716,19 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       const cases = [
         { oracle: 'cross_tenant_read', script: readScript },
         { oracle: 'cross_tenant_write', script: writeScript },
-        { oracle: 'intra_tenant_rbac_bfla', script: rbacScript, rolePremise },
+        { oracle: 'intra_tenant_rbac_bfla', script: rbacScript, open: 'effect_policy_open' },
         { oracle: 'boolean', script: boolScript },
       ]
       // Each confirm runs back to back with its own clean twin over the same fixture state.
       for (const c of cases) {
         secure = false
-        const ok = await rt.kernel.runProofScript(c)
-        assert.equal(ok.confirmed, true, `${c.oracle}: ${JSON.stringify(ok)}`)
-        assert.equal(ok.round, 2)
+        const { oracle, script, open } = { open: undefined, ...c }
+        const ok = await rt.kernel.runProofScript({ oracle, script })
+        assert.equal(ok.confirmed, open === undefined, `${oracle}: ${JSON.stringify(ok)}`)
+        if (open === undefined) assert.equal(ok.round, 2)
+        else assert.equal(ok.reasonCode, open)
         secure = true
-        const clean = await rt.kernel.runProofScript(c)
+        const clean = await rt.kernel.runProofScript({ oracle, script })
         assert.equal(clean.confirmed, false, `${c.oracle} clean twin: ${JSON.stringify(clean)}`)
       }
     })

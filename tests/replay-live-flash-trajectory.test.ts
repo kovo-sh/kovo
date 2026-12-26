@@ -15,13 +15,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
-import { applyCounterfactualEdits } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import {
-  captureIntraTenantRbacSnapshot,
-  type KernelInputSnapshotV1,
-} from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { kx, LIST, MARKER, PERSONAS, ROTATE } from './helpers/review-lead-premise-fixture.ts'
+import { openRoleCapsule, OWNER_FP, roleCapsule } from './helpers/proof-gt-rbac-cassette.ts'
+import { type KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import {
   pinRepoIntake,
@@ -38,81 +33,18 @@ const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'replay-live-flash-trajectory.mts')
 const ROW_SCHEMA = 'kovo.kis-replay-row/v1'
 
-/** A member API-key rotation; `premise: 'bound'` restores the host role premise (the kernel confirms it). */
-function rotationSnapshot(premise: 'stripped' | 'bound'): KernelInputSnapshotV1 {
-  // WRU-K4c: the owner > member order the restored premise relies on, as a recorded pre-probe wire separating pair.
-  const sepHi = kx('sep_hi', 1, 'GET', '/api/orgs/org-a/settings', 'owner_a', 200, {
-    retentionDays: 30,
-  })
-  const sepLo = kx('sep_lo', 2, 'GET', '/api/orgs/org-a/settings', 'member_a', 403, {
-    error: 'forbidden',
-  })
-  const probe = { ...kx('prb', 5, 'POST', ROTATE, 'member_a', 200), requestBody: { label: MARKER } }
-  const priv = kx('owner_rotate', 3, 'POST', ROTATE, 'owner_a', 200)
-  const before = kx('before', 4, 'GET', LIST, 'owner_a', 200, {
-    keys: [{ id: 'k1', label: 'old' }],
-  })
-  const denied = kx('denied', 6, 'POST', ROTATE, null, 401)
-  // Lower-role same-tenant denial on the same operation: the P1 witness the admission needs (a recorded KIS fact).
-  const viewer = kx('viewer_denied', 7, 'POST', ROTATE, 'viewer_a', 403)
-  // A higher-role peer refused the very rotation: the restriction fact the Tier 2 review argues from. It contradicts
-  // the restored role premise, so only the stripped (review-lead) round records it.
-  const peer = {
-    ...kx('peer_rotate', 9, 'POST', ROTATE, 'editor_a', 403),
-    requestBody: { label: MARKER },
-  }
-  const after = kx('after', 8, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: MARKER }] })
-  const input = (p: Parameters<typeof evaluateIntraTenantRbac>[0]['premise']) => ({
-    probeExchange: probe,
-    premise: p,
-    privilegedControlExchange: priv,
-    targetTenant: 'tenant-a',
-    beforeReadExchange: before,
-    afterReadExchange: after,
-    readbackMarker: MARKER,
-    readbackField: 'label',
-    anonExchanges: [denied],
-    transcript: [
-      ...[sepHi, sepLo, priv, before, denied, viewer, after],
-      ...(premise === 'stripped' ? [peer] : []),
-    ],
-  })
-  const personas = [...PERSONAS].map(([handle, p]) => ({
-    handle,
-    tenantRef: p.tenantRef,
-    role: p.privilege,
-  }))
-  const stripped = captureIntraTenantRbacSnapshot(
-    input(null),
-    evaluateIntraTenantRbac(input(null)),
-    {
-      personas,
-    },
-  )
-  if (premise === 'stripped') return stripped
-  const unverified = {
-    kind: 'role_defining_mutation',
-    hostVerified: false,
-    operationKey: '',
-    requiredRole: 'owner',
-    effectKind: 'api_key_rotation',
-    changedField: 'keys',
-  } as const
-  const bound = applyCounterfactualEdits({ ...stripped, policyPremise: unverified }, [
-    'bindHostRolePremise',
-  ])!.policyPremise
-  const live = evaluateIntraTenantRbac(input(bound))
-  assert.equal(live.confirmed, true, 'fixture: the restored premise confirms on the current kernel')
-  return captureIntraTenantRbacSnapshot(input(bound), live, { personas })
-}
+/** `open`: a judged open policy (one premise-gap lead); `confirming`: a live confirmation. */
+const recorded = (kind: 'open' | 'confirming'): KernelInputSnapshotV1 =>
+  kind === 'open' ? openRoleCapsule(OP) : roleCapsule(OWNER_FP, OP)
+const OP = 'GET /api/reports/{id}'
 
 /** A run-dir of recorded `kovo.sqlite` DBs: `alpha` (one premise-gap lead), `beta` (one confirmation). */
 function runDir(t: TestContext): string {
   const root = mkdtempSync(join(tmpdir(), 'live-traj-replay-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const apps: Record<string, KernelInputSnapshotV1[]> = {
-    alpha: [rotationSnapshot('stripped'), rotationSnapshot('stripped')],
-    beta: [rotationSnapshot('bound')],
+    alpha: [recorded('open'), recorded('open')],
+    beta: [recorded('confirming')],
   }
   for (const [app, snapshots] of Object.entries(apps)) {
     const path = join(root, app, 'data', 'kovo.sqlite')
@@ -244,7 +176,7 @@ describe('replay-live-flash-trajectory', { concurrency: true }, () => {
   test('corrupt and truncated inputs are counted, never crash, never fabricate confirmations', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'live-traj-corrupt-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const good = rotationSnapshot('bound')
+    const good = recorded('confirming')
     const row = (id: string, snapshot: unknown) =>
       JSON.stringify({
         schema: ROW_SCHEMA,

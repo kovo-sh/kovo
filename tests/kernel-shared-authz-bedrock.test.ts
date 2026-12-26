@@ -18,8 +18,6 @@ import * as capabilityLattice from '../src/server/kernel/support/capability-latt
 import { hostSpanOf } from '../src/server/kernel/support/host-order.ts'
 import * as idPlane from '../src/server/kernel/support/object-binding-id-plane.ts'
 import * as bindingScope from '../src/server/kernel/support/object-binding-scope.ts'
-import * as premiseKit from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
-import * as principal from '../src/server/kernel/support/rbac-wire-principal.ts'
 import * as bedrock from '../src/server/kernel/support/shared-authz-bedrock.ts'
 import * as wirePrimitives from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import type { CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
@@ -58,9 +56,6 @@ test('each former module path hands out the bedrock leaf itself (no second imple
   assert.equal(wirePrimitives.sealFactTranscript, bedrock.sealFactTranscript)
   assert.equal(idPlane.idTokens, bedrock.idTokens)
   assert.equal(bindingScope.isSmallIntKey, bedrock.isSmallIntKey)
-  assert.equal(premiseKit.readOwnPrimaryId, bedrock.readOwnPrimaryId)
-  assert.equal(premiseKit.isSerialEntityId, bedrock.isSerialEntityId)
-  assert.equal(principal.canonicalCustodyAnchors, bedrock.canonicalCustodyAnchors)
   assert.equal(capabilityLattice.hasAmbiguousQuerySyntax, bedrock.hasAmbiguousQuerySyntax)
   assert.equal(custodyView.sealFactCustodyView, bedrock.sealFactCustodyView)
   assert.equal(runVetoes.armPlace, frame.armPlace)
@@ -78,17 +73,6 @@ test('id tokens, small-integer keys and primary ids keep their floors', () => {
   assert.equal(bedrock.readOwnPrimaryId({ id: 0, uuid: 'row-0001' }), 'row-0001')
   assert.equal(bedrock.readOwnPrimaryId({ ownerId: 'row-0001' }), null)
   assert.equal(bedrock.readOwnPrimaryId({ id: 'x'.repeat(129) }), null)
-})
-
-test('custody anchors are normalized, deduplicated, sorted and never an excluded value', () => {
-  assert.deepEqual(
-    bedrock.canonicalCustodyAnchors(
-      ['Zed@app.test', 'zed@app.test', 'tenant-a', 'x', null, 'abc'],
-      ['tenant-a'],
-    ),
-    ['abc', 'zed@app.test'],
-  )
-  assert.deepEqual(bedrock.canonicalCustodyAnchors(null), [])
 })
 
 test('ambiguous query spellings are never folded', () => {

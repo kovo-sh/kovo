@@ -70,19 +70,21 @@ export const settleHandleSquat = (
 export async function settleProveIntraTenantRbac(
   ...[stubs, exchanges, ...rest]: RbacStubArgs
 ): Promise<ProveRbacSettlementResult> {
-  const { hostOrder, wireAuthCustodyOf, armIdentityOf, ...ports } = stubs
+  const { hostOrder, wireAuthCustodyOf, armIdentityOf, kernelSnapshots, ...ports } = stubs
   const planes = { hostOrder, wireAuthCustodyOf, armIdentityOf }
   const deps: ProveRbacSettlementDeps = {
     ...ports,
-    sealEnvelope: (_onCounter, witnessIds) => stubRoundEnvelope(exchanges, planes, witnessIds),
+    sealEnvelope: () => stubRoundEnvelope(exchanges, planes),
   }
-  const buffer = openJudgeBuffer(deps)
+  const buffer = openJudgeBuffer({ ...deps, kernelSnapshots })
   const result = buffer.judge(await sealProveIntraTenantRbac(buffer, deps, exchanges, ...rest))
   buffer.commit()
   return result
 }
 
-type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope'> & EnvelopeStubs
+type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope'> &
+  Pick<JudgePort, 'kernelSnapshots'> &
+  EnvelopeStubs
 type RbacStubArgs =
   AfterBuffer<typeof sealProveIntraTenantRbac> extends [unknown, infer E, ...infer Rest]
     ? [stubs: RbacStubs, exchanges: E, ...rest: Rest]

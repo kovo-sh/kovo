@@ -480,33 +480,6 @@ export function windowGrantVetoes(
   return outsideGrantVetoes(ex, f, owner, i.probeExchange, sameObject, ctx)
 }
 /**
- * W2A-B P0-3: a round grant (proof-pool fact `grantId`) sealed before the privileged `control` was sent is a prior grant:
- * it vetoes per `outsideGrantVetoes` over the pre-control run context, exactly as a pre-anchor grant does. A safe read
- * (RFC 9110: no state change, method not overridden) re-scopes no one unless the prober issued it (a GET invite hop).
- * An exchange the pool cannot resolve, or one the seal does not surely place before `control`, vetoes (fail closed).
- */
-export function preControlGrantVetoes(
-  i: ScopeInput,
-  grantId: string,
-  control: OracleExchangeLike,
-  owner: string,
-): boolean {
-  const pool = proofPool(i),
-    ex = pool.find(x => oracleFactId(x) === grantId)
-  if (ex === undefined) return true
-  const cv = sealScope([ex, control, ...pool, ...(i.priorRunGrants ?? [])])
-  if (!cv.before(ex, control)) return true
-  const f = cv.fact(ex)
-  if (f.isReadOperation && !isMethodOverridden(f) && !proberIssued(ex, i.probeExchange))
-    return false
-  const pre = (x: OracleExchangeLike): boolean => cv.before(x, control)
-  const run = [...(i.priorRunGrants ?? []), ...pool.filter(pre)],
-    proof = pool.filter(x => !pre(x)),
-    ctx = () => scopeCtx(cv, proof, run, owner, i.probeExchange)
-  if (foreignForkInert(ex, f, pool, ctx)) return false
-  return outsideGrantVetoes(ex, f, owner, i.probeExchange, false, ctx)
-}
-/**
  * C10V4-INWINDOW-GRANT-SCOPE: a grant sealed strictly inside the window (sent after the anchor completed) is exempt only
  * when the BH95 classifier clears it AND it is positively a REST grant on a same-template leaf sibling of the proof
  * object: path `<probe template up to the proof id with only that id swapped>/<sub>`, a foreign prober, a persona-

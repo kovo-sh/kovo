@@ -5,8 +5,7 @@
   "description": "R3-05 independent review of the probe-bound marker probe-answer witness fix (44ab7692f3; intra_tenant_rbac_bfla). Strongest bypass variant tried: the member PATCH of record 42 is refused as a change; the probe submits the marker under two keys, the app echoes one into a sticky form slot and records the other in a nested lastAttempt singleton that the probe's own 200 JSON echoes under the template-slot id and the owner readback mirrors. Neither slot states record 42's own identity, so the probe-bound binding must fail closed (missing_readback_field) even when the probe answer witnesses one key; the base tree confirmed it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

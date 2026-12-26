@@ -6,7 +6,7 @@
   "description": "P47 rejecting FP: the followed-gate-bounce TP where the anonymous DELETE re-requested after the landing is served 204. The delete is public, so the member's own delete crosses no role boundary.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/followed-login-bounce.ts"
     ],
     "classes": [

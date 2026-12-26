@@ -5,7 +5,7 @@
   "description": "Independent R3-05 rejecting FP pin for C85-W0-CAP (kernel/support/oracle-availability.ts same_tenant declared-rank witness + intra-tenant-rbac confirmation kernel). Two authenticated same-tenant principals carry a declared role (member, rank 1) and an undeclared/opaque role (clinical_reviewer, sentinel rank -1 from rankRole/intraTenantRoleRank). Neither witnessedPersonaPairings('same_tenant') nor intra-tenant-rbac may treat a negative/opaque rank as strictly below a declared role without lattice calibration; both must fail closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/oracle-availability.ts"
     ],
     "classes": [

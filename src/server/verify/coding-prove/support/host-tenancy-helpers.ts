@@ -18,13 +18,13 @@ import {
   type HostExchangeFact,
   type HostFactLogOptions,
 } from '../../../host-fact-log.ts'
-import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../../../kernel/index.ts'
+import type { HostCanaryMintRecord } from '../../../kernel/index.ts'
 import { isHighEntropyTenancyCanary } from '../../../kernel/support/value-provenance.ts'
 import { buildPersonaDirectory, HOST_MARKER_RE } from './host-persona-directory.ts'
 import { parseJsonSafe } from '../../adjudicator/v11-claim-adjudicator.ts'
 import { carriesBodyTruncatedMark } from '../prove-web-response.ts'
 
-export type { HostCanaryMintRecord, IntraTenantRolePremise }
+export type { HostCanaryMintRecord }
 export { registerBaselineIdsFromExchange } from '../../inline/live-tenancy-baseline-helpers.ts'
 export { ownScopeOfRecorded } from './host-persona-directory.ts'
 export { liveExchangeWallClock } from '../oob/custody-snapshot.ts'

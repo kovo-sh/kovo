@@ -13,7 +13,6 @@ import { describe, test } from 'node:test'
 import { normalizePathTemplate } from '../src/server/core/url/path-shape.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { ProveQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
-import { type ProveRbacPersona } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   NO_ARM_IDENTITY,
@@ -21,6 +20,7 @@ import {
   NO_WIRE_AUTH_CUSTODY,
 } from './helpers/prove-host-test-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
+import type { ProveRbacPersona } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 
 const ORIGIN = 'http://127.0.0.1:4521'
 const CANARY = 'kovo-mut-2b7e4c19d0a5f836'
@@ -105,14 +105,11 @@ async function settle(exchanges: RecordedProveExchange[], minted: readonly strin
       kernel: createKernel(),
       personas: PERSONAS,
       personaInfoOf: p => PERSONAS.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
-      credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: name => void counters.push(name),
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),
-      factLogSeqOf: () => null,
-      memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
@@ -142,7 +139,7 @@ const REROUTE = 'coding_prove.rbac.refused_then_done.premise_gap_reroute'
 async function assertPremiseGapKept(round: RecordedProveExchange[], rerouted: boolean) {
   const { out, counters } = await settle(round)
   assert.equal(out.confirmed, false, String(out.hint))
-  assert.equal(out.reasonCode, 'missing_role_restriction_premise', String(out.hint))
+  assert.equal(out.reasonCode, 'effect_policy_open', String(out.hint))
   assert.equal(out.receipt, undefined)
   assert.equal(counters.includes(REROUTE), rerouted)
   assert.equal(out.hint?.includes(' refused_then_done=') ?? false, rerouted, String(out.hint))

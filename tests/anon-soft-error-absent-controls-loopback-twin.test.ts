@@ -86,7 +86,6 @@ async function prove(t: Pick<TestContext, 'after'>, app: App) {
   const port: ProveKernelSnapshotPort = {
     kind: 'bound',
     onTenancyCanaryEvaluated: (input, verdict) => void tapped.push({ input, verdict }),
-    onRbacKernel: unexpected('rbac'),
     onProjectorSettled: unexpected('projector'),
     onCausalProofEvaluated: () => undefined,
     onScenarioOracleEvaluated: unexpected('scenario'),

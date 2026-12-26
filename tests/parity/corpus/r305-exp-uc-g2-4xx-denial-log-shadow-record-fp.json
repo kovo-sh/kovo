@@ -5,7 +5,7 @@
   "description": "EXP-UC-G2 R3-05 review rejecting FP (intra_tenant_rbac_bfla): a member PATCH answered 403 carrying the host marker; the server never commits the field but rewrites a pre-existing activity scalar with a denial message that embeds the submitted value. The 4xx path admits only exactly the submitted value under the submitted key, at the resource root or under single-key envelopes, read back on the REST probe's own path. g2Pins: denial-log scalar, pre-existing last-rejected shadow record, readback off the probe path (all reject probe_not_ok) plus a confirming committed 403 twin under a single-key envelope.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

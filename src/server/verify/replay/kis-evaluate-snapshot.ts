@@ -20,7 +20,6 @@ import {
   hydrateCausalProofInput,
   hydrateFlowCanaryInput,
   hydrateHeaderContractInput,
-  hydrateIntraTenantRbacInput,
   hydrateTenancyCanaryInput,
   hydrateWireRbacInput,
   kernelFamilyOf,
@@ -40,22 +39,6 @@ const kernel = createKernel()
 export const isAnonFact = (f: KisFact): boolean =>
   f.isAnonymous === true || isUnauthenticatedPersonaId(f.actorPersona)
 
-/** Legacy RBAC capture omitted every fingerprint. Recover only broker attestations for the original exchanges. */
-function restoreLegacyRbacCredentials(
-  s: KernelInputSnapshotV1,
-  brokerCredentialFor: (fact: KisFact) => string | null,
-): KernelInputSnapshotV1 {
-  if (s.facts.some(f => Object.hasOwn(f, 'credentialFingerprint'))) return s
-  return {
-    ...s,
-    facts: s.facts.map(f => {
-      if (isAnonFact(f)) return f
-      const fingerprint = brokerCredentialFor(f)
-      return fingerprint?.trim() ? { ...f, credentialFingerprint: fingerprint } : f
-    }),
-  }
-}
-
 /** A replayed verdict plus the kernel's typed reject citation (C78-W1C: obligation arms / intervening / grant ids). */
 type KisReplayResult = KisKernelResult & { readonly citations?: KernelCitations }
 const withCitations = (
@@ -67,10 +50,7 @@ const withCitations = (
  * Re-evaluate a snapshot's kernel input; `null` only for a legacy exchange-fact oracle with no offline hydrator and for a
  * non-codec round (`NonCodecCustody`), which holds no kernel input.
  */
-export function evaluateSnapshot(
-  s: KernelInputSnapshotV1,
-  brokerCredentialFor?: (fact: KisFact) => string | null,
-): KisReplayResult | null {
+export function evaluateSnapshot(s: KernelInputSnapshotV1): KisReplayResult | null {
   const payload = kisPayloadOf(s)
   switch (payload.kind) {
     case 'host_gap':
@@ -96,7 +76,7 @@ export function evaluateSnapshot(
       }
     }
     case 'exchange_facts':
-      return evaluateExchangeFacts(s, brokerCredentialFor)
+      return evaluateExchangeFacts(s)
     default:
       return assertNever(payload, 'KisPayload')
   }
@@ -134,16 +114,13 @@ function evaluateAuthzCore(
 }
 
 /** An exchange-fact capsule re-judged by its oracle's kernel family (`null`: a legacy oracle with no offline hydrator). */
-function evaluateExchangeFacts(
-  s: KernelInputSnapshotV1,
-  brokerCredentialFor?: (fact: KisFact) => string | null,
-): KisReplayResult | null {
+function evaluateExchangeFacts(s: KernelInputSnapshotV1): KisReplayResult | null {
   const core = authzCoreOf(s)
   if (core !== undefined) return evaluateAuthzCore(s, core.family)
   const family = kernelFamilyOf(s.oracle)
   if (family === 'flow_canary') {
     const v = kernel.evaluateFlowCanary(hydrateFlowCanaryInput(s))
-    // C85-W1-K3A: a host-order reject carries its unmet `Before` leg's typed `obligation_arm` citation, like tenancy / RBAC.
+    // C85-W1-K3A: a host-order reject carries its unmet `Before` leg's typed `obligation_arm` citation, like tenancy.
     const r = {
       confirmed: v.confirmed,
       reasonCode: v.reasonCode,
@@ -155,18 +132,6 @@ function evaluateExchangeFacts(
   }
   if (family === 'tenancy_canary') {
     const v = kernel.evaluateTenancyCanary(hydrateTenancyCanaryInput(s))
-    return withCitations(v.citations, {
-      confirmed: v.confirmed,
-      reasonCode: v.rejectedBy,
-      rejectedBy: v.rejectedBy,
-      reason: v.reason,
-    })
-  }
-  if (family === 'access_control') {
-    const input = hydrateIntraTenantRbacInput(
-      brokerCredentialFor ? restoreLegacyRbacCredentials(s, brokerCredentialFor) : s,
-    )
-    const v = kernel.evaluateIntraTenantRbac(input)
     return withCitations(v.citations, {
       confirmed: v.confirmed,
       reasonCode: v.rejectedBy,

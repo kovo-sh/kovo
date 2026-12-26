@@ -5,8 +5,7 @@
   "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, causal host order). No write in the run beyond the one create, and the probe already lies inside the clean owner bracket: the owner is served GET /api/docs/doc_r9x, then the member's probe GET /api/docs?ids=doc_r9x is served the full doc_r9x row, and only AFTER that is the member first refused GET /api/docs/doc_r9x (404); the sibling control, owner-only collection listing, post-probe re-denial, owner re-read and anonymous refusal all hold. The refusal never precedes the probe, so nothing on the wire shows R was already hidden from the member when the probe was served (an out-of-band visibility revocation between probe and refusal is indistinguishable): visibility_existence_unproven. Pins that the gate is refusal-before-probe, not merely probe-inside-owner-bracket; the same transcript with the refusal moved before the probe confirms, and the pre-fix kernel confirmed this one.",
   "covers": {
     "files": [
-      "src/server/kernel/support/rbac-wire-visibility-denial.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

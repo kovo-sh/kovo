@@ -6,9 +6,8 @@
   "description": "R3-05 independent review of c60-e6fa9a0081 (principalCredParity header-plane atom contrast): clean twin of v10-intra-tenant-rbac-probe-marker-bind-tp where the 'member' label carries the owner's own Bearer credential re-encoded under a case-folded RFC 9110 auth scheme beside an identical jar cookie. The two serialized credential planes differ only by an equivalent encoding, so they share one credential atom value: one principal under two labels. principalCredParity must read them as unknown (never distinct), so the mutation is the owner editing its own client and the kernel rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/lattice-role-order.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts",
       "src/server/kernel/support/request-credentials.ts"
     ],
     "classes": [

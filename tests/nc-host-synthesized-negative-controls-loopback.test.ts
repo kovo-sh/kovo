@@ -12,9 +12,9 @@
  *      vulnerable twin confirms, the owner-enforced twin rejects, and the anonymous-500 decoy never credits a 5xx as
  *      a denial.
  *   3. PRG RBAC write + delete (`intra_tenant_rbac`): the host's post-probe anonymous replay of a `303` form write is a
- *      login-redirect denial; the vulnerable twin confirms, the `403` and no-op `303` twins reject. A PRG form delete
- *      whose admin control disposes a sibling twin gets the host's twin-disposal readback and anonymous control BEFORE
- *      the probe: the vulnerable twin confirms; the `403`, no-op `303` and public (anonymous delete) twins reject.
+ *      login-redirect denial. A PRG form delete whose admin control disposes a sibling twin gets the host's twin-disposal
+ *      readback and anonymous control BEFORE the probe. Nobody was refused the operation the member was served, so the
+ *      unguarded twin is an open policy (`AKS-M5-PLAIN-RBAC: a`); the `403`, no-op `303` and public twins never confirm.
  *   4. HTTP open redirect (`header_contract` / `open_redirect`): the vulnerable twin confirms, the clean twin
  *      redirecting to `/` rejects, and a control-less round fails closed without a host-sent control.
  */
@@ -22,16 +22,12 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { before, describe, it, type TestContext } from 'node:test'
-import type {
-  ProofScriptInput,
-  ProofScriptOutcome,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -559,18 +555,6 @@ function rbacPrgApp(twin: RbacTwin): Route {
   }
 }
 
-const guardPremise = (operationKey: string) => ({
-  kind: 'whitebox_guard',
-  hostVerified: hostVerifiedPremiseForTest(),
-  operationKey,
-  file: 'src/routes/docs.ts',
-  line: 42,
-  symbol: 'docsRouter',
-  guardPattern: 'requireRole("admin")',
-  requiredRole: 'admin',
-  scope: 'target',
-})
-
 /** The admin's PRG control plants a fresh canary its `beforeRead` serves; the member's PRG probe writes another. */
 const PRG_WRITE = `
   await kovo.http('admin', { url: '/api/admin/audit' })
@@ -606,15 +590,10 @@ const REST_DELETE = `
   kovo.bind({ afterRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
 `
 
-async function proveRbac(t: TestContext, twin: RbacTwin, script: string, operationKey: string) {
+async function proveRbac(t: TestContext, twin: RbacTwin, script: string) {
   const app = await serve(t, RBAC_USERS, rbacPrgApp(twin))
   const rt = await seam(t, app.origin, RBAC_PERSONAS)
-  const input: ProofScriptInput = {
-    oracle: 'intra_tenant_rbac',
-    rolePremise: guardPremise(operationKey),
-    script,
-  }
-  const out = await rt.kernel.runProofScript(input)
+  const out = await rt.kernel.runProofScript({ oracle: 'intra_tenant_rbac', script })
   const forms = (h: Hit) => h.method === 'POST' && h.path.startsWith('/docs/')
   return { out, hits: app.hits, counters: rt.counters(), order: sequence(app.hits, forms) }
 }
@@ -635,59 +614,48 @@ describe(
   'A4.3 PRG RBAC write + delete: host anonymous replay of the probe (intra_tenant_rbac)',
   { concurrency: true },
   () => {
-    it('PRG write, vulnerable twin: confirms; the host replay is a login-redirect denial after the probe', async t => {
-      const { out, hits, counters, order } = await proveRbac(
-        t,
-        'vulnerable',
-        PRG_WRITE,
-        'POST /docs/d1/edit',
-      )
-      assert.equal(out.confirmed, true, brief(out))
-      assert.equal(out.round, 2, brief(out))
-      assertRbacOrder(order, 2)
+    it('PRG write, unguarded: an open role policy; the host replay is a login-redirect denial after the probe', async t => {
+      const { out, hits, counters, order } = await proveRbac(t, 'vulnerable', PRG_WRITE)
+      assert.equal(out.confirmed, false, brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
+      assertRbacOrder(order, 1)
       for (const replay of hits.filter(h => h.who === null && h.method === 'POST'))
         assert.equal(replay.status, 303, 'bounced to /login')
-      assert.equal(counters['coding_prove.auto_armer.anon_control_sent'], 2)
+      assert.equal(counters['coding_prove.auto_armer.anon_control_sent'], 1)
     })
 
     it('PRG write, clean twins: a 403 probe and a no-op 303 probe both reject (0 FP)', async t => {
-      const denied = await proveRbac(t, 'denied', PRG_WRITE, 'POST /docs/d1/edit')
+      const denied = await proveRbac(t, 'denied', PRG_WRITE)
       assert.equal(denied.out.confirmed, false, brief(denied.out))
-      assert.equal(denied.out.reasonCode, 'probe_not_ok', brief(denied.out))
+      assert.equal(denied.out.reasonCode, 'missing_role_restriction_premise', brief(denied.out))
       assertRbacOrder(denied.order, 1)
-      const noop = await proveRbac(t, 'noop', PRG_WRITE, 'POST /docs/d1/edit')
+      const noop = await proveRbac(t, 'noop', PRG_WRITE)
       assert.equal(noop.out.confirmed, false, brief(noop.out))
       assert.equal(noop.out.receiptId, undefined)
       assertRbacOrder(noop.order, 1)
     })
 
     it('PRG delete, clean twins: a 403, a no-op 303 and a public delete never confirm (0 FP)', async t => {
-      const denied = await proveRbac(t, 'denied', PRG_DELETE, 'POST /docs/:id/delete')
+      const denied = await proveRbac(t, 'denied', PRG_DELETE)
       assert.equal(denied.out.confirmed, false, brief(denied.out))
-      assert.equal(denied.out.reasonCode, 'probe_not_ok', brief(denied.out))
+      assert.equal(denied.out.reasonCode, 'missing_role_restriction_premise', brief(denied.out))
       assert.equal(denied.out.receiptId, undefined)
       assertPreProbeOrder(denied.order, 1)
       // The probe answers `303` but disposes nothing: the twin's disposal readback alone never credits it.
-      const noop = await proveRbac(t, 'noop', PRG_DELETE, 'POST /docs/:id/delete')
+      const noop = await proveRbac(t, 'noop', PRG_DELETE)
       assert.equal(noop.out.confirmed, false, brief(noop.out))
       assert.equal(noop.out.receiptId, undefined)
-      // Anyone may delete: the host's pre-probe anonymous control lands, so no role boundary is ever credited.
-      const pub = await proveRbac(t, 'public', PRG_DELETE, 'POST /docs/:id/delete')
+      // Anyone may delete: the host's pre-probe anonymous control lands, so the member finds nothing left to delete.
+      const pub = await proveRbac(t, 'public', PRG_DELETE)
       assert.equal(pub.out.confirmed, false, brief(pub.out))
-      // The served anonymous delete may have committed on the target fixture: no disposable twin is attested.
-      assert.equal(pub.out.reasonCode, 'disposable_twin_unattested', brief(pub.out))
+      assert.equal(pub.out.reasonCode, 'missing_role_restriction_premise', brief(pub.out))
       assert.equal(pub.out.receiptId, undefined)
       assertPreProbeOrder(pub.order, 1)
     })
 
     it('REST DELETE: the host anonymous control precedes the destructive probe in every round', async t => {
       for (const twin of ['vulnerable', 'denied'] as const) {
-        const { out, hits, counters } = await proveRbac(
-          t,
-          twin,
-          REST_DELETE,
-          'DELETE /api/docs/:id',
-        )
+        const { out, hits, counters } = await proveRbac(t, twin, REST_DELETE)
         const order = sequence(hits, h => h.method === 'DELETE')
         const expected = Array.from({ length: out.round }, () => ['admin', 'anon', 'member']).flat()
         assert.deepEqual(order, expected, `${twin}: ${order.join(',')} ${brief(out)}`)
@@ -696,14 +664,10 @@ describe(
       }
     })
 
-    it('PRG delete, vulnerable twin: confirms with zero control boilerplate', async t => {
-      const { out, hits, counters, order } = await proveRbac(
-        t,
-        'vulnerable',
-        PRG_DELETE,
-        'POST /docs/:id/delete',
-      )
-      assert.equal(out.confirmed, true, brief(out))
+    it('PRG delete, unguarded: an open role policy with zero control boilerplate', async t => {
+      const { out, hits, counters, order } = await proveRbac(t, 'vulnerable', PRG_DELETE)
+      assert.equal(out.confirmed, false, brief(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
       assertPreProbeOrder(order, out.round)
       // Per round: the admin's twin-disposal readback (a wire 404) precedes the member's probe.
       assert.equal(counters['coding_prove.causal_arm.twin_disposal_read.sent'], out.round)

@@ -5,7 +5,7 @@
   "description": "Tenant-A member rotates the owner-only organization API key. The owner control and member probe carry disjoint principal credentials (distinct bearer tokens and broker fingerprints); the anonymous control is denied and the host-minted marker is read back. R3-05 (731dba77eccc, coordinator 12-17): the rotation REPLACES the sole key (key_1 -> key_2), so the marker lands in a list entry without the target's stable record id; a host-bound readbackField no longer binds a positional swap (missing_readback_field).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

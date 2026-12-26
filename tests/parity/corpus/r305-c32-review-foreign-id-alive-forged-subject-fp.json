@@ -5,10 +5,7 @@
   "description": "C32 final Opus sign-off rejecting FP (P0, intra_tenant_rbac_bfla): memberAlive is either an entity read GET /api/projects/p1 -> {\"id\":\"p1\"} or a non-principal counter GET /api/notifications/count -> {\"id\":\"cnt_1\",\"unread\":3} while actorSubject forges \"p1\" or \"cnt_1\" to disguise member self-mutation PATCH /api/users/u_member3 as non-self. Must fail closed via ID-free read + principal-identity shape + cross-transcript self-ID sweep.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": ["bfla", "authorization"]
   },

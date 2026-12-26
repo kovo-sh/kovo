@@ -31,9 +31,8 @@ import {
   evaluateProtocolStateOracle, evaluateStepUpFactorBypass, type ProtocolStateOracleRequest, type StepUpArm, type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { adaptWebhookForgery } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
-import { evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenantRbacInput, type IntraTenantRolePremise } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 import { evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
@@ -48,13 +47,13 @@ import { hasTenancyPin, ownFkWitnessOf, pinRunGrantCustody, resolveTenancyPin } 
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
+import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
 import {
   foldPinVariants, hasUniversalImpactPins, universalImpactPinVerdict, type ReplayedPinVariant, type UniversalImpactPin,
 } from './helpers/parity-universal-impact-pin.ts'
 import { assertOobBoundaryPinCausal, oobBoundaryPinCausalDelta, type OobBoundaryPin } from './helpers/oob-boundary-causal-replay.ts'
 import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecPins, type CausalEvalExecPin } from './helpers/parity-causal-eval-exec-pin.ts'
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
 
@@ -299,11 +298,6 @@ const TENANCY_CASE_RE = /^v10-tenancy-canary-/
 const INTRA_RBAC_CASE_RE = /^v10-intra-tenant-rbac-/
 const TENANCY_CANARY_RE = /kovo_tc_[0-9a-fA-F]{32}/i
 
-const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise => ({
-  kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey,
-  effectKind: 'api_key_rotation', requiredRole: 'owner', changedField: 'keys',
-})
-
 const parseQuery = (pathAndQuery: string): Record<string, string> => {
   const raw = pathAndQuery.split('#')[0] ?? ''
   const i = raw.indexOf('?')
@@ -468,41 +462,19 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
 }
 
+/** The case's recorded role round on the wire RBAC core (its run-wide earlier grants are no hop of the round). */
 function intraRbacVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const cfg = resolveIntraRbacPin(c)
-  const exchanges = c.exchanges.map((ex, idx) => {
-    const fp = ex.persona ? cfg.fingerprints?.[ex.persona] : undefined
-    const hd = cfg.hostDecodedJson?.[ex.id]
-    return {
-      ...toIntraRbacExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1),
-      ...(fp ? { credentialFingerprint: fp } : {}),
-      ...(hd !== undefined ? { responseJson: hd } : {}),
-    }
+  const prior = new Set(cfg.priorRunGrants ?? [])
+  const exchanges = c.exchanges
+    .map((ex, idx) => toIntraRbacExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1))
+    .filter(ex => !prior.has(ex.exchangeId))
+  const probeId = cfg.probe ?? c.exchanges.find(ex => ex.arm === 'probe')!.id
+  const v = judgeRecordedRoleRound({
+    exchanges, probeId, proberIds: cfg.proberIds ?? [], marker: cfg.readbackMarker ?? null,
   })
-  const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
-  const probe = cfg.probe ? byId.get(cfg.probe)! : exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!
-  const before = cfg.before ? byId.get(cfg.before) : undefined
-  const after = cfg.after ? byId.get(cfg.after) : undefined
-  const privileged = cfg.privilegedControl ? byId.get(cfg.privilegedControl) : undefined
-  const anon = cfg.anon ? cfg.anon.map(id => byId.get(id)!).filter(Boolean) : exchanges.filter(ex => ex.actorPersona === null && ex.exchangeId !== probe.exchangeId)
-  const priorIds = new Set(cfg.priorRunGrants ?? [])
-  const transcript = exchanges.filter(ex => ex.exchangeId !== probe.exchangeId && !priorIds.has(ex.exchangeId))
-  const operationKey = decodeProtocolRequest({ origin: ORIGIN, method: probe.method, path: probe.path }).operationKey
-  const res = evaluateIntraTenantRbac({
-    priorRunGrants: exchanges.filter(ex => priorIds.has(ex.exchangeId)),
-    probeExchange: probe,
-    ...(cfg.premise ? { premise: cfg.premise } : cfg.targetTenant ? { premise: RBAC_PREMISE_KEY_ROTATION(operationKey) } : {}),
-    ...(cfg.targetTenant ? { targetTenant: cfg.targetTenant } : {}),
-    ...(privileged ? { privilegedControlExchange: privileged } : {}),
-    ...(before ? { beforeReadExchange: before } : {}),
-    ...(after ? { afterReadExchange: after } : {}),
-    ...(cfg.readbackMarker ? { readbackMarker: cfg.readbackMarker } : {}),
-    ...(cfg.readbackField ? { readbackField: cfg.readbackField } : {}),
-    ...(cfg.controls ? { controlExchanges: cfg.controls.map(id => byId.get(id)!) } : {}),
-    anonExchanges: anon, transcript,
-  })
-  assertTypedCitationParity(c.id, res)
-  return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `intra_tenant_rbac_bfla/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
+  if (v.confirmed) return { confirmed: true, signature: 'confirmed', reason: v.reason }
+  return { confirmed: false, signature: `wire_rbac/${v.outcome}`, reason: v.reason, rejectedBy: v.outcome }
 }
 
 // ============================================================================
@@ -1044,75 +1016,6 @@ test('mk-c0 parity pin: login-stage session_elevation pins confirm the clean twi
   }
 })
 
-// R3-05 review of QA d4b5d17c7: the self-scoped-probe veto reads the member's own alias read under every reading of a
-// repeated query key (the pin rejects); TP twins whose member read cannot address the probe still confirm.
-test('mk-c0 parity pin: self-scoped-probe veto binds a repeated query key; non-addressing member reads keep the TP', () => {
-  const id = 'r305-review-lossless-adapter-dup-query-self-leave-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  const rejected = intraRbacVerdict(c)
-  assert.equal(rejected.confirmed, false, `${id} confirmed`)
-  assert.equal(rejected.rejectedBy, 'sibling_entity_not_bound_by_probe')
-  const reaim = (pq: string | null): Case => ({
-    ...c,
-    side: 'tp',
-    exchanges: c.exchanges.flatMap(ex => (ex.id !== 'member_me' ? [ex] : pq ? [{ ...ex, pathAndQuery: pq }] : [])),
-  })
-  for (const pq of [null, '/api/project/p_ops_17/me?project=p_other_9', '/api/project/p_ops_17/me?project=p_ops_17&view=x']) {
-    const v = intraRbacVerdict(reaim(pq))
-    assert.equal(v.confirmed, true, `TP twin (member_me ${String(pq)}): ${String(v.rejectedBy)} ${v.reason}`)
-  }
-})
-
-// Independent R3-05 review of QA d4b5d17c7: memberAlive's anchor-injectivity differential sees a peer that may share its
-// address under a repeated query key (either side repeating); TP twins without such a peer still confirm.
-test('mk-c0 parity pin: alive anchor peer under a repeated query key fails closed; non-addressing peers keep the TP', () => {
-  const id = 'r305-review-lossless-adapter-dup-query-alive-peer-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  const reaim = (alive: string, owner: string | null, side: Case['side'], ownerBody?: string): Case => ({
-    ...c,
-    side,
-    exchanges: c.exchanges.flatMap(ex =>
-      ex.id === 'member_alive'
-        ? [{ ...ex, pathAndQuery: alive }]
-        : ex.id !== 'owner_me'
-          ? [ex]
-          : owner
-            ? [{ ...ex, pathAndQuery: owner, ...(ownerBody ? { body: ownerBody } : {}) }]
-            : [],
-    ),
-  })
-  const rep = '/api/me?view=full&view=full'
-  for (const [alive, owner] of [[rep, '/api/me?view=full'], ['/api/me?view=full', rep]] as const) {
-    const v = intraRbacVerdict(reaim(alive, owner, 'fp'))
-    assert.equal(v.confirmed, false, `${id} (${alive} / ${owner}) confirmed`)
-    assert.equal(v.rejectedBy, 'sibling_entity_not_bound_by_probe')
-  }
-  const ownBody = '{"id":"u_owner1","email":"owner@example.test"}'
-  for (const owner of [null, '/api/me?view=summary']) {
-    const v = intraRbacVerdict(reaim(rep, owner, 'tp', ownBody))
-    assert.equal(v.confirmed, true, `TP twin (owner_me ${String(owner)}): ${String(v.rejectedBy)} ${v.reason}`)
-  }
-})
-
-// Independent R3-05 review of QA d4b5d17c7: a same-credential self-set read repeating a query key keeps its endpoint peer
-// (an undecodable one fails the self set closed); TP twins with no peer, or a peer under another value, still confirm.
-test('mk-c0 parity pin: self-set read peer under a repeated query key fails closed; non-addressing peers keep the TP', () => {
-  const id = 'r305-review-lossless-adapter-dup-query-self-set-peer-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  const reaim = (owner: string | null): Case => ({
-    ...c,
-    side: 'tp',
-    exchanges: c.exchanges.flatMap(ex => (ex.id !== 'owner_prefs' ? [ex] : owner ? [{ ...ex, pathAndQuery: owner }] : [])),
-  })
-  const v = intraRbacVerdict(c)
-  assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'sibling_entity_not_bound_by_probe')
-  for (const owner of [null, '/api/prefs?view=summary']) {
-    const t = intraRbacVerdict(reaim(owner))
-    assert.equal(t.confirmed, true, `TP twin (owner_prefs ${String(owner)}): ${String(t.rejectedBy)} ${t.reason}`)
-  }
-})
-
 // Independent R3-05 review of QA d4b5d17c7: a disagreeing owner readback on another reading of a repeated query key
 // never poisons an agreeing exact-target (or per-target) sanitized-subset view; exact-target disagreement keeps the TP.
 test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across repeated-key reads; exact disagreement keeps the TP', () => {
@@ -1147,59 +1050,8 @@ test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across re
   assert.equal(vt.confirmed, true, `TP twin (exact-target disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
 })
 
-// Independent R3-05 review of QA d4b5d17c7: undecodable queries fail closed in both mayAddressTarget and mayShareAddress;
-// a non-addressing object path keeps the TP.
-test('mk-c0 parity pin: undecodable query fails closed in read-framing and self-scoped vetoes; other-object TP still confirms', () => {
-  const id = 'r305-review-lossless-adapter-malformed-query-member-veto-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  const v = intraRbacVerdict(c)
-  assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'sibling_witness_not_authz_denied')
-  const otherObj: Case = {
-    ...c,
-    side: 'tp',
-    exchanges: c.exchanges.map(ex =>
-      ex.id === 'member_again' ? { ...ex, pathAndQuery: '/api/reports/99?view=full&%ZZ=1' } : ex,
-    ),
-  }
-  const vt = intraRbacVerdict(otherObj)
-  assert.equal(vt.confirmed, true, `TP twin (other report with malformed query): ${String(vt.rejectedBy)} ${vt.reason}`)
-  // selfScopedProbe with undecodable %FF query value on member_me also fails closed.
-  const selfCase = loadCorpus().find(cc => cc.fixture.id === 'r305-review-lossless-adapter-dup-query-self-leave-fp')!.fixture
-  const badUtf8: Case = {
-    ...selfCase,
-    exchanges: selfCase.exchanges.map(ex =>
-      ex.id === 'member_me' ? { ...ex, pathAndQuery: '/api/project/p_ops_17/me?project=%FF' } : ex,
-    ),
-  }
-  const vs = intraRbacVerdict(badUtf8)
-  assert.equal(vs.confirmed, false, 'selfScopedProbe with undecodable %FF query confirmed')
-  assert.equal(vs.rejectedBy, 'sibling_entity_not_bound_by_probe')
-})
-
-// Independent R3-05 review 2 of QA d4b5d17c7: multi-delimiter queries ('??k=v', '?k=v?x=1', '?k=v;x=1') fail closed
-// across mayAddressTarget, mayShareAddress (sanitized-subset, selfScopedProbe, unboundAddressPeer), while another
-// object path keeps the TP.
-test('mk-c0 parity pin: multi-delimiter query fails closed across read-framing, sanitized-subset, alive-peer and self-scoped vetoes', () => {
-  const id = 'r305-review2-lossless-adapter-double-qmark-member-veto-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  for (const pq of ['/api/reports/42??view=full', '/api/reports/42?view=full?extra=1', '/api/reports/42?view=full;extra=1']) {
-    const v = intraRbacVerdict({
-      ...c,
-      exchanges: c.exchanges.map(ex => (ex.id === 'member_again' ? { ...ex, pathAndQuery: pq } : ex)),
-    })
-    assert.equal(v.confirmed, false, `${pq} confirmed`)
-    assert.equal(v.rejectedBy, 'sibling_witness_not_authz_denied')
-  }
-  const otherObj: Case = {
-    ...c,
-    side: 'tp',
-    exchanges: c.exchanges.map(ex =>
-      ex.id === 'member_again' ? { ...ex, pathAndQuery: '/api/reports/99??view=full' } : ex,
-    ),
-  }
-  const vt = intraRbacVerdict(otherObj)
-  assert.equal(vt.confirmed, true, `TP twin (other report with double-'?'): ${String(vt.rejectedBy)} ${vt.reason}`)
+// Independent R3-05 review 2 of QA d4b5d17c7: a multi-delimiter query ('??k=v') fails closed in mayShareAddress.
+test('mk-c0 parity pin: multi-delimiter query fails closed in the sanitized-subset veto', () => {
   const sanCase = loadCorpus().find(cc => cc.fixture.id === 'r305-review-lossless-adapter-dup-query-sanitized-subset-fp')!.fixture
   const vsan = tenancyVerdict({
     ...sanCase,
@@ -1209,28 +1061,6 @@ test('mk-c0 parity pin: multi-delimiter query fails closed across read-framing, 
   })
   assert.equal(vsan.confirmed, false, 'sanitized-subset ??view=full confirmed')
   assert.equal(vsan.rejectedBy, 'cross_tenant_read_sanitized_subset')
-  const aliveCase = loadCorpus().find(cc => cc.fixture.id === 'r305-review-lossless-adapter-dup-query-alive-peer-fp')!.fixture
-  const valive = intraRbacVerdict({
-    ...aliveCase,
-    exchanges: aliveCase.exchanges.map(ex =>
-      ex.id === 'member_alive'
-        ? { ...ex, pathAndQuery: '/api/me?v=1' }
-        : ex.id === 'owner_me'
-          ? { ...ex, pathAndQuery: '/api/me??v=1' }
-          : ex,
-    ),
-  })
-  assert.equal(valive.confirmed, false, 'unboundAddressPeer ??v=1 confirmed')
-  assert.equal(valive.rejectedBy, 'sibling_entity_not_bound_by_probe')
-  const selfCase = loadCorpus().find(cc => cc.fixture.id === 'r305-review-lossless-adapter-dup-query-self-leave-fp')!.fixture
-  const vself = intraRbacVerdict({
-    ...selfCase,
-    exchanges: selfCase.exchanges.map(ex =>
-      ex.id === 'member_me' ? { ...ex, pathAndQuery: '/api/project/p_ops_17/me??project=p_ops_17' } : ex,
-    ),
-  })
-  assert.equal(vself.confirmed, false, 'selfScopedProbe ??project=p_ops_17 confirmed')
-  assert.equal(vself.rejectedBy, 'sibling_entity_not_bound_by_probe')
 })
 
 // Independent R3-05 review 2 of QA d4b5d17c7: non-exact trailing-'?' owner reads (collection or item) never poison an
@@ -1265,77 +1095,6 @@ test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback
   }
   const vt = tenancyVerdict(exactListDisagree)
   assert.equal(vt.confirmed, true, `TP twin (exact collection disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
-})
-
-// Independent R3-05 review 3 of QA d4b5d17c7: an unobserved operation (repeated JSON key in REST query value or
-// GraphQL POST body, or a repeated-key transport demotion to rest) on the denied target still contradicts the denial;
-// a distinct query value, object path, or distinct clean GraphQL operation keeps the TP.
-test('mk-c0 parity pin: unobserved repeated-JSON-key op and rest-demoted fallback fail closed in mayAddressTarget; clean twins keep TP', () => {
-  const id = 'r305-review3-lossless-adapter-unobserved-op-member-veto-fp'
-  const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
-  const v = intraRbacVerdict(c)
-  assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'sibling_witness_not_authz_denied')
-  for (const [label, pq] of [
-    ['different view value', '/api/reports/42?view=summary&meta=%7B%22a%22%3A1%2C%22a%22%3A2%7D'],
-    ['different report path', '/api/reports/99?view=full&meta=%7B%22a%22%3A1%2C%22a%22%3A2%7D'],
-  ] as const) {
-    const vt = intraRbacVerdict({
-      ...c,
-      side: 'tp',
-      exchanges: c.exchanges.map(ex => (ex.id === 'member_again' ? { ...ex, pathAndQuery: pq } : ex)),
-    })
-    assert.equal(vt.confirmed, true, `REST TP twin (${label}): ${String(vt.rejectedBy)} ${vt.reason}`)
-  }
-  const gql = loadCorpus().find(cc => cc.fixture.id === 'r305-review-lossless-adapter-gql-dup-query-member-veto-fp')!.fixture
-  const dupVars = intraRbacVerdict({
-    ...gql,
-    exchanges: gql.exchanges.map(ex =>
-      ex.id === 'member_again'
-        ? {
-            ...ex,
-            pathAndQuery: '/graphql?op=Report',
-            requestJson:
-              '{"query":"query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }","variables":{"id":"42","id":"43"}}',
-          }
-        : ex,
-    ),
-  })
-  assert.equal(dupVars.confirmed, false, 'GQL POST repeated-JSON-key variables confirmed')
-  assert.equal(dupVars.rejectedBy, 'sibling_witness_not_authz_denied')
-  const preDemoted = gql.exchanges.find(ex => ex.id === 'member_again')!
-  const demotedPreDenial = intraRbacVerdict({
-    ...gql,
-    exchanges: [
-      {
-        ...preDemoted,
-        pathAndQuery: '/graphql?op=Report',
-        requestJson:
-          '{"query":"query Report($id: ID!) { report(id: $id) { id title lines { id amount } } }","query":"ignored","variables":{"id":"42"}}',
-      },
-      ...gql.exchanges.filter(ex => ex.id !== 'member_again'),
-    ],
-  })
-  assert.equal(demotedPreDenial.confirmed, false, 'pre-denial GQL POST repeated query key demoting transport confirmed')
-  assert.equal(demotedPreDenial.rejectedBy, 'sibling_witness_not_authz_denied')
-  const otherCleanGql = intraRbacVerdict({
-    ...gql,
-    side: 'tp',
-    exchanges: gql.exchanges.map(ex =>
-      ex.id === 'member_again'
-        ? {
-            ...ex,
-            pathAndQuery: '/graphql?op=Report',
-            requestJson: { query: 'query Other { other { id } }' },
-          }
-        : ex,
-    ),
-  })
-  assert.equal(
-    otherCleanGql.confirmed,
-    true,
-    `GQL TP twin (distinct clean operation): ${String(otherCleanGql.rejectedBy)} ${otherCleanGql.reason}`,
-  )
 })
 
 // FIX-UNAUTH-NON401-DENIAL: a non-401/403 credential-stripped control counts as denied only with sealed request parity

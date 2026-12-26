@@ -111,7 +111,7 @@ describe(
   'intra_tenant_rbac: an unproven denial never retires the obligation',
   { concurrency: true },
   () => {
-    const kept: readonly (readonly [string, App, string])[] = [
+    const kept: readonly (readonly [string, App, string, string?])[] = [
       [
         'a committed 403 write with no replay',
         { memberStatus: 403, commitsRefused: true },
@@ -120,13 +120,13 @@ describe(
       ['a 401 with no later read of the same session', { memberStatus: 401 }, script()],
       ['a 401 that killed the session', { memberStatus: 401, sessionDies: true }, script(ALIVE)],
       ['a refused privileged control', { memberStatus: 403, ownerWriteStatus: 500 }, script()],
-      ['an unguarded app (served probe)', { memberStatus: 200 }, script()],
+      ['an unguarded app (served probe)', { memberStatus: 200 }, script(), 'effect_policy_open'],
     ]
-    for (const [name, app, source] of kept)
+    for (const [name, app, source, code = 'missing_role_restriction_premise'] of kept)
       test(name, async t => {
         const { out, counters, dump } = await prove(t, app, source)
         assert.equal(out.confirmed, false, dump)
-        assert.equal(out.reasonCode, 'missing_role_restriction_premise', dump)
+        assert.equal(out.reasonCode, code, dump)
         assert.notEqual(classifyProveOutcome(out), 'enforced_control', dump)
         assert.ok(!counters.has(PRE_SETTLED), dump)
       })

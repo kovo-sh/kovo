@@ -6,8 +6,7 @@
   "description": "BH53 R3-05 review round 2: member-removal probe deletes case-sensitive opaque id mbr_Q7xK, but the owner before/after readbacks target sibling mbr_q7xk (200 -> 404). Ids that differ only by letter case are distinct objects, so the readback is not the probe target (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

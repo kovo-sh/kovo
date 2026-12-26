@@ -33,7 +33,7 @@ import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { bothRoles } from './helpers/review-offer.ts'
-import { PREMISE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { tenancySnapshot } from './helpers/tenancy-kis-fixture.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { promptAwarePolicy, type PromptRequest } from '../scripts/lib/synth-llm/policies.ts'
@@ -143,12 +143,10 @@ async function recordRun(dir: string): Promise<void> {
       if (request !== undefined)
         storage.recordExchangeRequestBody(created.id, id, JSON.stringify(request))
     }
-    // Rejected live only for its missing role premise; with the premise bound today's kernel confirms the capsule.
-    const capsule = JSON.parse(strippedSnapshotRow('without_peer_refusal').snapshotJson)
-    const operationKey = 'POST /api/orgs/org-a/api-keys/rotate'
+    // Rejected live by an earlier kernel; today's kernel confirms the capsule.
     const saved = saveKernelInputSnapshot(
       storage,
-      { ...capsule, policyPremise: { ...PREMISE, operationKey, hostVerified: true } },
+      { ...tenancySnapshot(), outcome: 'rejected', reasonCode: 'retired_reject_code' },
       { runId: created.id },
     )
     assert.ok(saved.saved)
@@ -159,7 +157,7 @@ async function recordRun(dir: string): Promise<void> {
 }
 
 const TRACES = [
-  ['fixed', 'POST /api/orgs/{org}/api-keys/rotate', 'T1_already_fixed', 'capsule'],
+  ['fixed', 'GET /api/items/{id}', 'T1_already_fixed', 'capsule'],
   ['foreign-delete', 'DELETE /projects/:id', 'T1_host_bug', 'broker_reconstruction'],
   ['member-put', 'PUT /items/:id', 'T1_wire_unprovable_effect_observed', 'broker_reconstruction'],
   ['noop-patch', 'PATCH /notes/:id', 'T1_wire_unprovable_unobserved', 'broker_reconstruction'],
@@ -225,7 +223,7 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
       run: 'app-a',
       severity: 'high',
       operation,
-      actor: 'member_a',
+      actor: id === 'fixed' ? 'member_b' : 'member_a',
     }))
     const manifest = join(dir, 'census-manifest.json')
     writeFileSync(manifest, JSON.stringify({ schema: CENSUS_MANIFEST_SCHEMA, traces }))

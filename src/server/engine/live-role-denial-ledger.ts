@@ -4,9 +4,8 @@
  * pathAndQuery, canonical body) and pairs an owner control (2xx, decoded `ok`, substantive) with a member denial (403,
  * typed `denied` 2xx, JSON GET 401/403 operation denial, or GET page denial: 401/403/non-self redirect vs owner 200) by a
  * DIFFERENT principal of the SAME non-empty tenant under non-credential (incl. attested custody header) parity. Anonymous
- * / cross-tenant / batched (C68) exchanges never pair; expiry-classified denials are dropped; `memberAlive` is a custody-
- * anchored JSON self read (C50) or 2-read differential markup self read (C68) of the denial's own session generation and
- * pair round. Unsafe-method denials pass a host-observed anti-forgery control. `LIVE_ROLE_DENIAL_LEDGER_BUDGETS`.
+ * / cross-tenant / batched (C68) exchanges never pair; expiry-classified denials are dropped. Unsafe-method denials pass a
+ * host-observed anti-forgery control. `LIVE_ROLE_DENIAL_LEDGER_BUDGETS`.
  */
 import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
@@ -14,22 +13,13 @@ import { isStrictSafeMethod } from '../core/http/crud-methods.ts'
 import { assertNever } from '../run-status.ts'
 import { operationIsBatch } from '../protocol/operation-calls.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
-import { parseJsonSafe } from '../protocol/json-path-helpers.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
   attestedAuthHeaderNames,
-  isCustodyAnchoredRead,
-  type LiveDynamicDenialWitness,
-} from '../verify/inline/live-dynamic-role-premises.ts'
-import { isRoleDenialWitness } from '../verify/inline/live-dynamic-role-premises-helpers.ts'
+  isRoleDenialWitness,
+  type LiveRoleDenialWitness,
+} from '../verify/inline/role-denial-witness.ts'
 import { ForkRoleDenialLedgers } from './live-role-denial-forks.ts'
-import { PersonaLoginIdentities } from './live-persona-login-identity.ts'
-import {
-  aliveAdmission,
-  LiveDenialAliveWindows,
-  type AliveEvent,
-  type MemberClass,
-} from './live-role-denial-alive.ts'
 import {
   classifyExchange,
   entryIdentity,
@@ -37,18 +27,13 @@ import {
   isServedSide,
   lacksCarrier,
   routeFacts,
-  softShape,
-  softWindow,
   toWitnessSnapshot,
   type Classified,
+  type MemberClass,
   type RouteFacts,
-  type SoftCandidate,
 } from './live-role-denial-classify.ts'
-import { MarkupAliveObserver } from './live-role-denial-markup-alive.ts'
 import { SameOriginTranscriptLog } from './live-role-denial-transcript.ts'
 import type { SameOriginTranscript } from '../verify/coding-prove/prove-host-ports.ts'
-
-export { personaCustodyIdentifiers } from '../boundary/auth/vault-auth-custody-facts.ts'
 
 export const LIVE_DENIAL_LEDGER_PAIRS_RECORDED = 'rbac.live_denial_ledger.pairs_recorded'
 export const LIVE_DENIAL_LEDGER_TRUNCATED = 'rbac.live_denial_ledger.truncated'
@@ -62,8 +47,8 @@ export type LedgerHostOrder =
   | { readonly kind: 'unsequenced' }
 /**
  * Session custody of a fed exchange (Audit #1 P0-2). `attested`: the broker-attested credential generation of the sent
- * hop. `unattested`: no generation is known, so it never bridges a 401. `expired`: the liveness verdict read session loss
- * (login redirect, auth challenge, superseded generation), so the exchange is never a pair nor a self read.
+ * hop. `unattested`: no generation is known. `expired`: the liveness verdict read session loss (login redirect, auth
+ * challenge, superseded generation), so the exchange is never a pair.
  */
 export type LedgerSession =
   | { readonly kind: 'attested'; readonly generation: string }
@@ -99,7 +84,7 @@ export interface LiveRoleDenialExchange {
   /** C62: the host order this exchange is indexed under. */
   readonly hostOrder: LedgerHostOrder
 }
-/** `visibility_not_found` (DJ-VIS S1): a member `GET` 404 vs an owner 2xx; it feeds only the visibility premise. */
+/** `visibility_not_found` (DJ-VIS S1): a member `GET` 404 vs an owner 2xx, never a role denial. */
 export type LiveRoleDenialKind = 'operation_denial' | 'page_denial' | 'visibility_not_found'
 export interface LiveRoleDenialPair {
   readonly kind: LiveRoleDenialKind
@@ -112,8 +97,6 @@ export interface LiveRoleDenialPair {
   readonly ownerExchangeId: string
   readonly memberExchangeId: string
   readonly memberStatus: number
-  /** First custody-anchored GET 2xx by the member AFTER its denial (same session generation when known), else `null`. */
-  readonly memberAliveExchangeId: string | null
 }
 export type LiveRoleDenialCounter =
   | typeof LIVE_DENIAL_LEDGER_PAIRS_RECORDED
@@ -121,48 +104,25 @@ export type LiveRoleDenialCounter =
 export interface LiveRoleDenialLedgerOptions {
   readonly count?: (counter: LiveRoleDenialCounter) => void
   readonly maxPairs?: number
-  /**
-   * C50: broker/vault custody identifiers of a principal `credKey` (`personaCustodyIdentifiers` of the run persona).
-   * The one custody source for every recording path (required: every host wiring states its custody source); an empty
-   * list => that principal never has a `memberAlive`.
-   */
-  readonly custodyOf: (credKey: string) => readonly string[]
 }
 
 interface LedgerRecord {
   readonly pair: LiveRoleDenialPair
   /** Pair identity: every re-witness of one pair shares it (`pairs()` reports its latest record). */
   readonly pairKey: string
-  /** C68: 1-based re-witness round of `pairKey`; a read sent after a later round's denial never back-fills this one. */
-  readonly round: number
   readonly key: string
   readonly parity: string
   readonly ownerCarriage: string
   readonly memberCarriage: string
-  readonly memberSeq: number
   /** Host order where the kernel's witness->probe window opens: the earlier of the owner / member `seq`. */
   readonly windowStart: number
   readonly memberClass: MemberClass
-  readonly memberGeneration: string | null
-  readonly aliveSameGeneration: boolean
   readonly attestedAuthHeaders: readonly string[]
   readonly ownerSnapshot: RecordedRequestExchange
   readonly memberSnapshot: RecordedRequestExchange
-  readonly aliveSnapshot: RecordedRequestExchange | null
   readonly route: RouteFacts
 }
 const B = LIVE_ROLE_DENIAL_LEDGER_BUDGETS
-/** Member classes whose exchange opens a post-denial liveness window (exhaustive: a new class must pick a side). */
-const OPENS_DENIAL_WINDOW: Readonly<Record<MemberClass, boolean>> = {
-  forbidden: true,
-  unauth: true,
-  redirect_away: true,
-  typed_denied: true,
-  soft_2xx: false,
-  other_status: false,
-  not_found: false,
-}
-
 /** The denial a member variant of `memberClass` witnesses against owner control `o`; `null`: none. */
 function denialKindOf(o: Classified, memberClass: MemberClass): LiveRoleDenialKind | null {
   const get = o.method === 'GET'
@@ -196,14 +156,7 @@ export class LiveRoleDenialLedger {
   /** Pair identity -> its LATEST `records` index (re-witnesses append; earlier windows stay recorded verbatim). */
   private readonly pairAt = new Map<string, number>()
   private readonly records: LedgerRecord[] = []
-  private readonly windows: LiveDenialAliveWindows
-  private readonly markup: MarkupAliveObserver
-  /** C50 per-principal login identity: vault custody plus learned caller-relative ids (cookie-session usernames). */
-  private readonly identities: PersonaLoginIdentities<AliveEvent>
-  private readonly softCandidates: SoftCandidate[] = []
-  /** Soft identity -> its LATEST `softCandidates` index (same-shape re-witnesses append; a shape change never does). */
-  private readonly softAt = new Map<string, number>()
-  /** DJ-SDR S2: every fed exchange per origin (anonymous / tenantless included): the soft-200 veto transcript. */
+  /** DJ-SDR S2: every fed exchange per origin (anonymous / tenantless included). */
   private readonly transcript: SameOriginTranscriptLog
   /** n14 host order of every witness snapshot this ledger minted (dies with the snapshot). */
   private readonly snapshotOrder = new WeakMap<
@@ -214,19 +167,12 @@ export class LiveRoleDenialLedger {
   /** The ledgers of the forks this run's proof rounds dial: never merged into this (canonical) one. */
   readonly forks: ForkRoleDenialLedgers
 
-  /** `canonical`: the login identities a proof fork's ledger starts from (`null`: this is the run's canonical ledger). */
-  constructor(
-    opts: LiveRoleDenialLedgerOptions,
-    canonical: PersonaLoginIdentities<AliveEvent> | null = null,
-  ) {
+  constructor(opts: LiveRoleDenialLedgerOptions) {
     this.count = opts.count ?? (() => undefined)
     this.maxPairs = Math.min(opts.maxPairs ?? B.maxPairs, B.maxPairs)
     const truncated = () => this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
-    this.identities = new PersonaLoginIdentities(opts.custodyOf, truncated, canonical)
-    this.windows = new LiveDenialAliveWindows(truncated)
-    this.markup = new MarkupAliveObserver(k => this.identities.custodyFor(k), truncated)
     this.transcript = new SameOriginTranscriptLog(truncated)
-    this.forks = new ForkRoleDenialLedgers(() => new LiveRoleDenialLedger(opts, this.identities))
+    this.forks = new ForkRoleDenialLedgers(() => new LiveRoleDenialLedger(opts))
   }
 
   /** Host order stamp: read synchronously when a request is handed to the transport (feeds `dispatchedAfter`). */
@@ -250,7 +196,7 @@ export class LiveRoleDenialLedger {
   }
   /**
    * One ROLE pair per identity (its latest re-witness); `witnesses()` keeps every recorded window of both planes. A
-   * `visibility_not_found` pair feeds only the visibility premise, never the run's role-denial surface or counters.
+   * `visibility_not_found` pair never feeds the run's role-denial surface or counters.
    */
   pairs(): readonly LiveRoleDenialPair[] {
     return Object.freeze(this.latestRolePairs())
@@ -274,24 +220,18 @@ export class LiveRoleDenialLedger {
     this.transcript.record(ex, { kind: 'unsequenced' })
   }
 
-  /** Observed custody-anchored GET endpoint for `(credKey, origin)` (re-checks session liveness post-denial). */
-  aliveProbeTarget(credKey: string, origin: string): string | null {
-    return this.windows.target(credKey.trim(), origin.trim().toLowerCase().replace(/\/+$/, ''))
-  }
-
   /**
-   * Plain-data denial witnesses (`owner`, `member`, `memberAlive` exchanges) for dynamic kernel premise resolution: the
-   * full re-witness history in record order (the prove host keeps those before its probe, then the freshest leads).
+   * Plain-data denial witnesses (`owner`, `member` exchanges): the full re-witness history in record order.
    */
   witnesses(filter?: {
     readonly origin?: string
     readonly tenant?: string
     readonly memberCredKey?: string
-  }): readonly LiveDynamicDenialWitness[] {
+  }): readonly LiveRoleDenialWitness[] {
     const wantOrigin = filter?.origin?.trim().toLowerCase().replace(/\/+$/, '')
     const wantTenant = filter?.tenant?.trim().toLowerCase()
     const wantMember = filter?.memberCredKey?.trim().toLowerCase()
-    const out: LiveDynamicDenialWitness[] = []
+    const out: LiveRoleDenialWitness[] = []
     for (const r of this.admittedRecords()) {
       if (wantOrigin && r.pair.origin !== wantOrigin) continue
       if (wantTenant && r.pair.tenant !== wantTenant) continue
@@ -305,63 +245,10 @@ export class LiveRoleDenialLedger {
           tenant: r.pair.tenant,
           ownerExchange: r.ownerSnapshot,
           memberExchange: r.memberSnapshot,
-          memberAliveExchange: r.aliveSnapshot,
-          memberCustody: this.identities.custodyFor(r.pair.memberCredKey),
           attestedAuthHeaders: r.attestedAuthHeaders,
-          aliveSameGeneration: r.aliveSameGeneration,
           ...r.route,
         }),
       )
-    }
-    const softHeads = new Set([...this.softAt.values()].map(i => this.softCandidates[i]))
-    for (const cand of this.softCandidates) {
-      for (const [o, m] of [
-        [cand.a, cand.b],
-        [cand.b, cand.a],
-      ] as const) {
-        if (o.side.kind !== 'owner' || (wantOrigin && o.origin !== wantOrigin)) continue
-        if (
-          (wantTenant && o.tenant !== wantTenant) ||
-          (wantMember && m.credKey.toLowerCase() !== wantMember)
-        )
-          continue
-        // Rank-free prefilter: the member's template recurs on another recorded request; rank + invariants downstream.
-        // One corroborating candidate (its latest re-witness) per other request: history never multiplies corroboration.
-        const corr = this.softCandidates.filter(
-          x =>
-            softHeads.has(x) &&
-            x !== cand &&
-            x.a.key !== cand.a.key &&
-            [x.a, x.b].some(s => s.credKey === m.credKey && s.template === m.template),
-        )
-        if (corr.length === 0) continue
-        // Every other principal's receipt of the same template (rank decides downstream: an owner receipt refutes).
-        const peers = [...this.index.values()].flatMap(slot =>
-          slot.filter(
-            c => c.credKey !== m.credKey && c.tenant === m.tenant && c.template === m.template,
-          ),
-        )
-        out.push(
-          Object.freeze({
-            kind: m.method === 'GET' && !o.jsonResponse ? 'page_denial' : 'operation_denial',
-            origin: o.origin,
-            method: o.method,
-            pathAndQuery: o.pathAndQuery,
-            tenant: o.tenant,
-            ownerExchange: o.snapshot,
-            memberExchange: m.snapshot,
-            memberAliveExchange: null,
-            memberCustody: this.identities.custodyFor(m.credKey),
-            attestedAuthHeaders: Object.freeze([...new Set([...o.attested, ...m.attested])].sort()),
-            aliveSameGeneration: false,
-            ...o.route,
-            softCorroboration: Object.freeze([
-              ...corr.flatMap(x => [x.a.snapshot, x.b.snapshot]),
-              ...peers.map(c => c.snapshot),
-            ]),
-          } satisfies LiveDynamicDenialWitness),
-        )
-      }
     }
     return Object.freeze(out)
   }
@@ -374,7 +261,6 @@ export class LiveRoleDenialLedger {
     for (const prior of slot) {
       if (c.side.kind === 'owner' && prior.side.kind === 'member') this.tryPair(c, prior)
       else if (c.side.kind === 'member' && prior.side.kind === 'owner') this.tryPair(prior, c)
-      this.noteSoftCandidate(prior, c)
     }
     // Fresh re-witness: an entry of the same identity (every refutation-relevant field: principal, class, parity,
     // carriage, template) is refreshed to the latest host `seq`; a differing observation is its own entry, so a
@@ -401,12 +287,9 @@ export class LiveRoleDenialLedger {
 
   dispose(): void {
     this.forks.dispose()
-    for (const m of [this.index, this.pairAt, this.softAt]) m.clear()
+    this.index.clear()
+    this.pairAt.clear()
     this.records.length = 0
-    this.softCandidates.length = 0
-    this.identities.dispose()
-    this.windows.dispose()
-    this.markup.dispose()
     this.transcript.dispose()
   }
 
@@ -420,7 +303,6 @@ export class LiveRoleDenialLedger {
     const method = ex.method.trim().toUpperCase(),
       origin = ex.origin.trim().toLowerCase().replace(/\/+$/, '')
     const attested = attestedAuthHeaderNames(ex.attestedAuthHeaders),
-      generation = ex.session.kind === 'attested' ? ex.session.generation.trim() || null : null,
       snapshot = toWitnessSnapshot(ex, origin, method, credKey, seq, attested),
       d = ex.dispatchedAfter,
       sentAfter = Number.isSafeInteger(d) && d >= 0 && d < seq ? d : 0
@@ -433,37 +315,10 @@ export class LiveRoleDenialLedger {
       headers: ex.requestHeaders,
       body: ex.requestBody ?? undefined,
     })
-    // C68: a batched GraphQL / RPC exchange is never one operation's witness (nor a self read).
+    // C68: a batched GraphQL / RPC exchange is never one operation's witness.
     if (operationIsBatch(dReq)) return null
-    this.identities.notePlane(credKey, ex.pathAndQuery, ex.requestHeaders, ex.requestBody)
-    const read =
-      method === 'GET' && ex.status >= 200 && ex.status < 300 && ex.session.kind !== 'expired'
-    const json = read ? parseJsonSafe(ex.responseBody ?? undefined) : null
-    const event: AliveEvent = { seq, sentAfter, exchangeId: ex.exchangeId, snapshot, generation }
-    if (json?.ok) {
-      const { pathAndQuery } = ex
-      const grown = this.identities.observe({
-        credKey,
-        tenant,
-        origin,
-        pathAndQuery,
-        responseJson: json.value,
-        payload: event,
-      })
-      // Back-fill: a peer's later read can attest an earlier post-denial (host dispatch order) self read.
-      for (const g of grown.filter(r => r.payload !== event)) {
-        if (this.anchored(g.credKey, g.responseJson, g.tenant))
-          this.admitAlive(g.credKey, g.origin, g.pathAndQuery, g.payload)
-      }
-      if (this.anchored(credKey, json.value, tenant))
-        this.admitAlive(credKey, origin, pathAndQuery, event)
-    } else if (read && typeof ex.responseBody === 'string') {
-      const { pathAndQuery, responseBody: body } = ex
-      for (const a of this.markup.observe({ credKey, tenant, origin, pathAndQuery, body, event }))
-        this.admitAlive(a.credKey, a.origin, a.pathAndQuery, a.event)
-    }
     if (!tenant) return null
-    const c = classifyExchange({
+    return classifyExchange({
       ex,
       dReq,
       seq,
@@ -473,12 +328,8 @@ export class LiveRoleDenialLedger {
       credKey,
       tenant,
       snapshot,
-      generation,
       attested,
     })
-    if (c?.side.kind === 'member' && OPENS_DENIAL_WINDOW[c.side.memberClass])
-      this.windows.noteDenial(credKey, generation, seq)
-    return c
   }
 
   private tryPair(o: Classified, m: Classified): boolean {
@@ -507,38 +358,30 @@ export class LiveRoleDenialLedger {
       return false
     }
     this.pairAt.set(pairKey, this.records.length)
-    this.records.push(this.buildRecord(pairKey, (prev?.round ?? 0) + 1, o, m, memberClass, kind))
+    this.records.push(this.buildRecord(pairKey, o, m, memberClass, kind))
     if (!prev) this.count(LIVE_DENIAL_LEDGER_PAIRS_RECORDED)
     return true
   }
 
   private buildRecord(
     pairKey: string,
-    round: number,
     o: Classified,
     m: Classified,
     memberClass: MemberClass,
     kind: LiveRoleDenialKind,
   ): LedgerRecord {
-    const aliveHit = this.windows.firstAfter(m.credKey, memberClass, m.generation, m.seq)
     const [mr, or] = [m.route, o.route]
     return {
       pairKey,
-      round,
       key: o.key,
       parity: o.parity,
       ownerCarriage: o.carriage,
       memberCarriage: m.carriage,
-      memberSeq: m.seq,
       windowStart: Math.min(o.seq, m.seq),
       memberClass,
-      memberGeneration: m.generation,
-      aliveSameGeneration:
-        aliveHit !== null && aliveAdmission(memberClass, m.generation, aliveHit.generation).same,
       attestedAuthHeaders: Object.freeze([...new Set([...o.attested, ...m.attested])].sort()),
       ownerSnapshot: o.snapshot,
       memberSnapshot: m.snapshot,
-      aliveSnapshot: aliveHit?.snapshot ?? null,
       route: routeFacts(
         mr.routeModuleId ?? or.routeModuleId,
         mr.routeExclusiveVerified ?? or.routeExclusiveVerified,
@@ -555,7 +398,6 @@ export class LiveRoleDenialLedger {
         ownerExchangeId: o.exchangeId,
         memberExchangeId: m.exchangeId,
         memberStatus: m.status,
-        memberAliveExchangeId: aliveHit?.exchangeId ?? null,
       }),
     }
   }
@@ -601,61 +443,5 @@ export class LiveRoleDenialLedger {
       }
     }
     return controlled || !lacksCarrier(r.ownerCarriage, r.memberCarriage)
-  }
-
-  /** P0-1: record a rank-free soft candidate (per request + principal pair; later same-shape windows append; `maxPairs`). */
-  private noteSoftCandidate(x: Classified, y: Classified): void {
-    if (
-      x.template === null ||
-      y.template === null ||
-      x.template === y.template ||
-      x.credKey === y.credKey ||
-      x.tenant !== y.tenant ||
-      x.parity !== y.parity ||
-      (x.side.kind === 'member' && y.side.kind === 'member')
-    )
-      return
-    const softKey = `${x.key}|${[x.credKey, y.credKey].sort().join('|')}`
-    const at = this.softAt.get(softKey)
-    const fresh = { a: x, b: y }
-    if (at !== undefined) {
-      // Fresh re-witness of the SAME shape (each principal's class + template) with a later window is appended; the
-      // earlier (possibly the only pre-probe) candidate is kept verbatim.
-      const prev = this.softCandidates[at]!
-      if (softShape(prev) !== softShape(fresh) || softWindow(prev) >= softWindow(fresh)) return
-    }
-    if (this.softCandidates.length >= this.maxPairs) return this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
-    this.softAt.set(softKey, this.softCandidates.length)
-    this.softCandidates.push(fresh)
-  }
-
-  /** C50: GET 2xx body anchored by `credKey`'s attested custody (shared wordlist-free owner; no peers needed here). */
-  private anchored(credKey: string, responseJson: unknown, tenant: string): boolean {
-    const custody = this.identities.custodyFor(credKey)
-    return custody.length > 0 && isCustodyAnchoredRead(responseJson, custody, tenant)
-  }
-
-  /** Anchored self read of `credKey`: alive-probe target, its generation window's `memberAlive`, pair back-fill. */
-  private admitAlive(credKey: string, origin: string, pathAndQuery: string, ev: AliveEvent): void {
-    if (!this.windows.admit(credKey, origin, pathAndQuery, ev)) return
-    for (const [i, r] of this.records.entries()) {
-      const admit = aliveAdmission(r.memberClass, r.memberGeneration, ev.generation)
-      if (
-        r.pair.memberCredKey !== credKey ||
-        r.pair.memberAliveExchangeId !== null ||
-        r.memberSeq > ev.sentAfter ||
-        !admit.ok ||
-        this.records.some(
-          x => x.pairKey === r.pairKey && x.round > r.round && x.memberSeq <= ev.sentAfter,
-        )
-      )
-        continue
-      this.records[i] = {
-        ...r,
-        aliveSnapshot: ev.snapshot,
-        aliveSameGeneration: admit.same,
-        pair: Object.freeze({ ...r.pair, memberAliveExchangeId: ev.exchangeId }),
-      }
-    }
   }
 }

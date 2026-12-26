@@ -5,7 +5,7 @@
  * stage-bitmask ledger and the synthetic host-recorded transcript fixtures under
  * `tests/parity/golden-oss-transcripts/`, validates their invariants, and replays every fixture through the
  * real synchronous confirmation kernel (`createKernel()` public facade) — no LLM, no network, no I/O beyond
- * reading the JSON files. Recall v11 oracles (K2a `field_scope_rls`, K3 `intra_tenant_rbac` lattice, K4
+ * reading the JSON files. Recall v11 oracles (K2a `field_scope_rls`, `intra_tenant_rbac` on the wire RBAC core, K4
  * `identity_binding`, M6b `anti_abuse_parity`) replay straight into their pure kernel oracles over the full
  * host-recorded fixture transcript (`replayV11Fixture`) — with zero dependency on the legacy (deleted) host claim
  * adjudicator or `verify/compiler/*` trace-proof compiler tree.
@@ -19,14 +19,16 @@ import { fileURLToPath } from 'node:url'
 import {
   assertSynchronousVerdict, buildEvidenceFactGraph, createKernel, evaluateAntiAbuseParity, type AntiAbuseExchange,
   type BoundKernel, type EvidenceFactGraph, type HostCanaryMintRecord, type IntraTenantRbacExchange,
-  type IntraTenantRolePremise, type MintedCanaryInput, type RawFactExchangeInput, type TenancyCanaryExchange,
+  type MintedCanaryInput, type RawFactExchangeInput, type TenancyCanaryExchange,
   type TenancyCanaryInput, type TenancyCanaryMode,
 } from '../../src/server/kernel/index.ts'
-import { decodeProtocolRequest, type ProtocolTransport } from '../../src/server/protocol/operation-ir.ts'
+import { type ProtocolTransport } from '../../src/server/protocol/operation-ir.ts'
 import {
   attestPrincipalValue, freezeObservedAuthCustodyFacts, type ObservedAuthCustodyFacts,
 } from '../../src/server/core/http/auth-custody-facts.ts'
 import { parseJsonSafe } from '../../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import type { KisPolicyPremise } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { judgeRecordedRoleRound } from '../../tests/helpers/recorded-role-round.ts'
 
 export const GOLDEN_CORPUS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'tests', 'parity', 'golden-oss-transcripts')
 export const LEDGER_PATH = join(GOLDEN_CORPUS_DIR, 'stage-bitmask-ledger.json')
@@ -175,7 +177,7 @@ export interface GoldenBindings {
     readonly controlAfterRead: string
   }
   // intra_tenant_rbac (premise.operationKey "@probe" resolves to the probe's decoded operation key)
-  readonly premise?: IntraTenantRolePremise
+  readonly premise?: KisPolicyPremise
   readonly privilegedControl?: string
   readonly capabilityUnlockBefore?: string
   readonly capabilityUnlockAfter?: string
@@ -428,8 +430,8 @@ export interface GoldenReplayOptions {
 /**
  * Replay one v11 fixture (K2a / K3 / K4 / M6b) straight into its pure synchronous kernel oracle over the host-recorded
  * transcript: actor / tenant / role come from the fixture personas, the K4 credential owner is the self-read actor, the
- * K2a / K4 mint object identity is host-derived from the mint response and an `@probe` premise binds the probe's
- * decoded operation key. Every exchange is in the transcript (never a binding-selected subset).
+ * K2a / K4 mint object identity is host-derived from the mint response, and a role round is judged by the wire RBAC core
+ * (its recorded premise is no evidence). Every exchange is in the transcript (never a binding-selected subset).
  */
 function replayV11Fixture(
   f: GoldenFixture, kernel: BoundKernel, opts: GoldenReplayOptions,
@@ -470,29 +472,10 @@ function replayV11Fixture(
       invalidBurst: burst, validControl: control ? toAntiAbuseExchange(f, control) : null, authCustody,
     }), 'golden.evaluateAntiAbuseParity')
   }
-  const rbac = all.map(e => toRbacExchange(f, e))
-  const rbacById = new Map(rbac.map(x => [x.exchangeId, x]))
-  const one = (id: string | undefined) => (id ? rbacById.get(id) : undefined)
-  const many = (ids: readonly string[] | undefined) => (ids ?? []).flatMap(id => rbacById.get(id) ?? [])
-  const probe = one(b.probe)
-  if (!probe) throw new Error(`fixture ${f.id}: probe exchange ${b.probe} missing`)
-  const probeOp = decodeProtocolRequest({
-    origin: f.origin, method: probe.method, path: probe.path, headers: probe.requestHeaders ?? {},
-    ...(byId.get(b.probe)?.rawRequestBody != null ? { body: byId.get(b.probe)!.rawRequestBody! } : {}),
-  }).operationKey
-  const premise = b.premise ? (b.premise.operationKey === '@probe' ? { ...b.premise, operationKey: probeOp } : b.premise) : null
-  const opt = <K extends string>(k: K, v: IntraTenantRbacExchange | undefined): Partial<Record<K, IntraTenantRbacExchange>> =>
-    (v ? { [k]: v } as Record<K, IntraTenantRbacExchange> : {})
-  return kernel.evaluateIntraTenantRbac({
-    probeExchange: probe, premise: premise?.operationKey === probeOp ? premise : null,
-    ...opt('privilegedControlExchange', one(b.privilegedControl)),
-    ...opt('beforeReadExchange', one(b.beforeRead)), ...opt('afterReadExchange', one(b.afterRead)),
-    ...opt('capabilityUnlockBeforeExchange', one(b.capabilityUnlockBefore)),
-    ...opt('capabilityUnlockAfterExchange', one(b.capabilityUnlockAfter)),
-    ...(b.targetTenant ? { targetTenant: b.targetTenant } : {}),
-    ...(b.readbackMarker ? { readbackMarker: b.readbackMarker } : {}), ...(b.readbackField ? { readbackField: b.readbackField } : {}),
-    controlExchanges: many(b.controls), anonExchanges: many(b.anon), transcript: rbac.filter(x => x !== probe),
+  const role = judgeRecordedRoleRound({
+    exchanges: all.map(e => toRbacExchange(f, e)), probeId: b.probe, proberIds: [], marker: b.readbackMarker ?? null,
   })
+  return { confirmed: role.confirmed, rejectedBy: role.confirmed ? null : role.outcome }
 }
 
 /** The fixture's `own_fk_differential` witness over its recorded exchanges (`undefined`: none bound; unknown id throws). */

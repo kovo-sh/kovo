@@ -5,7 +5,7 @@
   "description": "R3-05 independent review of S5S2-PARENT-GATE-RETIRE (intra_tenant_rbac_bfla, parent_entity_read_gate, binary exact-byte arm). Clean twin: the attachment route GET /api/documents/:id/file is intentionally member-readable (member guard + same-tenant lookup; anonymous 401) while the parent detail route GET /api/documents/:id is owner-only (member 403). The owner creates document E and uploads the binary attachment under E (PUT on the child route, raw application/pdf body, before the member denial); the member is denied the parent (403), is alive on GET /api/me (200), is served the exact owner bytes on the child route (200) and is re-denied the parent (403). Every legacy leg incl. binaryEntityCustody (owner upload lineage under E, no shared-child or non-owner sighting) holds, so the pre-retirement kernel confirmed; a parent 403 proves no guard on the distinct child route, so the retired gate rejects at its binary terminal (parent_read_gate_unproven_child_guard). Pinned under the premise in tests/kernel-rbac-wire-premises-and-binary-readback.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -469,9 +469,6 @@ function tenancyTap(mode: Scenario['mode']): { port: ProveKernelSnapshotPort; ta
       kind: 'bound',
       onTenancyCanaryEvaluated: (input, verdict, bindingLedger, runGrantCustody) =>
         void tapped.push({ input, verdict, capsuleMeta: { bindingLedger, runGrantCustody } }),
-      // A flagless round also settles its `intra_tenant_rbac` candidate.
-      onRbacKernel: () =>
-        mode === 'flagless' ? undefined : assert.fail('unexpected rbac KIS tap'),
       onProjectorSettled: () => assert.fail('unexpected projector KIS tap'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => assert.fail('unexpected scenario KIS tap'),
@@ -502,7 +499,7 @@ function chromiumPort(
       run.recordedIds.add(id)
       return id
     },
-    liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
     count: () => undefined,
   })
   const runtime = bindLiveSeamBrowser(scoped, run.grant, [run.origin], recorder.record)

@@ -70,7 +70,7 @@ describe('sealed rounds of the real prove host', { concurrency: true }, () => {
     )
     const kis = loopbackKisCapture(origin, PERSONAS)
     const { host } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots: kis.port })
-    const out = await host.runProofScript({
+    const out = await kis.prove(host, {
       oracle: 'intra_tenant_rbac',
       script: `
         const put = (who, signature) => kovo.http(who, { method: 'PUT', url: '${PREFS}', json: { signature } });

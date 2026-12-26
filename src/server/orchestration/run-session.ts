@@ -47,10 +47,7 @@ import {
   seedV9BreakerFromTransportDeadOrigins,
   v9TransportDeadOrigins,
 } from '../engine/live-seam-helpers.ts'
-import {
-  LiveRoleDenialLedger,
-  personaCustodyIdentifiers,
-} from '../engine/live-role-denial-ledger.ts'
+import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
@@ -428,8 +425,6 @@ export function openRunSession(
   emitVaultTiers(graph, run.id, assignment.id, 'sealed')
   const liveRoleDenialLedger = new LiveRoleDenialLedger({
     count: name => trace.count(name),
-    // C50: the run's vault personas are the one custody source for every ledger recording path.
-    custodyOf: credKey => personaCustodyIdentifiers(personas.get(credKey)),
   })
   // C105 W0: Phase-0 principal captures reach the fresh ledger, bound to each hop's attested fingerprint + generation.
   backfillRoleDenialLedgerFromPhase0({

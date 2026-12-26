@@ -19,9 +19,10 @@ import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import { unadjudicated } from './prove-round-probe.ts'
 import {
   sealedOracleOf,
-  type HostGapRound,
+  type RejectedRoundGap,
   type NonCodecClaim,
 } from '../replay/kis-host-gap-capsule.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
@@ -42,18 +43,18 @@ import { rejectedSettlement } from './prove-terminal-evidence.ts'
 /** One closed round: its verdict and the wire facts of a rejection the host settled (`null`: none noted). */
 export interface ClosedRound {
   readonly result: RoundExecutionResult
-  readonly hostGap: HostGapRound | null
+  readonly hostGap: RejectedRoundGap | null
 }
 /** One proof's verdict, its decisive probe, and the wire facts of a rejection the host settled (`null`: none noted). */
 export interface DecisiveProof {
   readonly outcome: ProofScriptOutcome
   readonly probeExchangeId: string | null
-  readonly hostGap: HostGapRound | null
+  readonly hostGap: RejectedRoundGap | null
 }
 /** The driver's running {@link DecisiveProof} facts: the last standing rejection wins. */
 export interface DecisiveSlot {
   probe: string | null
-  hostGap: HostGapRound | null
+  hostGap: RejectedRoundGap | null
 }
 
 /**
@@ -152,12 +153,23 @@ function roundClaimOf(state: RoundState, input: ProofScriptInput, called: string
   return sub === null ? { kind: 'protocol_state_unresolved' } : { kind: 'protocol_state', sub }
 }
 
+/**
+ * The candidate whose policy the wire left open (`null`: none): the rejecting one, or one the universal set's rejection
+ * is not attributed to. The round showed that candidate's effect and no kernel judged its policy, so its claim is sealed
+ * for the source review whatever another candidate settled.
+ */
+function openCandidateOf(called: string, result: RoundExecutionResult): string | null {
+  if (result.reasonCode === EFFECT_POLICY_OPEN) return called
+  if (result.witness?.kind !== 'unconfirmed') return null
+  return result.witness.rejects.find(r => r.reasonCode === EFFECT_POLICY_OPEN)?.oracle ?? null
+}
+
 function hostGapOf(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
   result: RoundExecutionResult,
-): HostGapRound | null {
+): RejectedRoundGap | null {
   // A diagnostic reading is no settlement: neither its envelope nor its kernel view bumps a settlement counter.
   const round = sealRoundEnvelope({ ...core, onCounter: undefined }, state)
   const wire =
@@ -167,12 +179,15 @@ function hostGapOf(
   if (wire === null) return null
   const { probe, hops } = wire
   const called = rejectingOracleOf(input.oracle, result)
+  const claimOf = (oracle: string) => sealedOracleOf(roundClaimOf(state, input, oracle))
+  const open = openCandidateOf(called, result)
   // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
   const others = hops.filter(h => h.exchangeId !== probe)
   const slot = (roleTag: string): string | null =>
     hops.find(h => h.roleTag === roleTag)?.exchangeId ?? null
   return {
-    oracle: sealedOracleOf(roundClaimOf(state, input, called)),
+    oracle: claimOf(called),
+    openClaim: open === null ? null : claimOf(open),
     reasonCode: result.reasonCode,
     reason: result.hint ?? result.reasonCode,
     missingFact: null,

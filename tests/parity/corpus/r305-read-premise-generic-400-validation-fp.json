@@ -5,7 +5,7 @@
   "description": "C10V11-P1 rejecting FP (intra_tenant_rbac_bfla, same_handler_read_framing). The read premises now admit a structured REST 400 / 422 authz denial (a 400 / 422 the typed fold re-labels forbidden from a structured denial code) on the denial and post-probe re-denial legs. Here the member's denial of GET /api/reports/42 and its replay after the probe are ordinary 400 validation errors (an invalid_field body naming a field, no denial code), so they say nothing about the member's entitlement. Every other leg is present (same handler and object, added representation header, owner read of the denied request, same-framing member 2xx on another report, owner-first object id in the residue, anonymous denial, privileged control), so only the denial-leg check rejects it: sibling_witness_not_authz_denied. Coded-400 twin (body carries a structured forbidden code) confirms: tests/kernel-read-premise-structured-forbidden.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/typed-outcome.ts"
     ],
     "classes": [

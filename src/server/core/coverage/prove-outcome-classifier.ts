@@ -17,6 +17,7 @@ import {
   type ProofScriptErrorClass,
 } from '../ports/kovo-scan-runtime.ts'
 import {
+  EFFECT_POLICY_OPEN,
   isRejectReasonCode,
   type HostRolePremiseGapKind,
   type RejectReasonCode,
@@ -459,7 +460,8 @@ export function proveGapKindOf(evidence: ProveOutcomeEvidence): ProveGapKind {
 
 /**
  * Whether a reject is the kernel's verdict on the round's own claim (attribution only, never a settlement input): the
- * kernel judged it (`kernel_open`), the oracle applied (not `not_applicable`) and its role premise was not the gap. Of a
+ * kernel judged it (`kernel_open`), the oracle applied (not `not_applicable`), its role premise was not the gap and the
+ * wire did not leave its policy open (`effect_policy_open`: the source decides, no kernel did). Of a
  * universal set's rejected candidates, the first verdict-bearing one is the one the rejection is attributed to (a
  * cross-tenant round's `tenancy_canary` reject, not an inapplicable `intra_tenant_rbac` twin's premise gap).
  */
@@ -468,6 +470,7 @@ export function isVerdictBearingReject(evidence: ProveOutcomeEvidence): boolean 
     evidence.confirmed === false &&
     proveGapKindOf(evidence) === 'kernel_open' &&
     rolePremiseGapOf(evidence) === null &&
+    evidence.reasonCode !== EFFECT_POLICY_OPEN &&
     classifyProveOutcome(evidence) !== 'not_applicable'
   )
 }

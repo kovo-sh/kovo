@@ -14,11 +14,9 @@ import {
   resolvePostLoginHeaders,
 } from '../src/server/boundary/custody/vault-login-headers.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault-bundle.ts'
-import { framingHeadersOf } from '../src/server/core/http/framing-headers.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import type { RoundlessHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { memberAliveProbeOf } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import {
   type AuthHandshakePort,
   kovoSecretPlaceholder,
@@ -32,10 +30,6 @@ import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-d
 import { hostPersonaSessionSend } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
-import {
-  brokeredReadRequest,
-  sendWithinBudget,
-} from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import { normalizeProveHttpCall } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -209,24 +203,6 @@ test('a dispatched prove hop sends prototype-named headers and defaults only the
       ['application/json'],
     )
   }
-})
-
-test('an RBAC witness replay re-sends prototype-named framing headers', async t => {
-  const { core, state, origin, assertCarried } = await loopbackRound(t)
-  const port = memberAliveProbeOf(core, state)
-  if (port.kind !== 'bound') return assert.fail(port.kind)
-  const read = await sendWithinBudget(
-    port.send,
-    brokeredReadRequest({
-      origin,
-      pathAndQuery: '/witness',
-      framingHeaders: framingHeadersOf(protoHeaders(), () => false),
-      credKey: 'member',
-      timeoutMs: 5_000,
-    }),
-  )
-  assert.equal(read.kind, 'sent')
-  assertCarried('/witness')
 })
 
 test('a host persona ride carries script and captured prototype-named headers', async t => {

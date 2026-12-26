@@ -5,8 +5,7 @@
   "description": "R3-05 independent review FP bypass pins for C10V4-REST-400-STRUCTURED-AUTHZ-DENIAL: HTTP 400 sibling/page-gate witnesses whose body embeds a denial-like string inside echoed nested data/json/extensions fields, pairs a denial token with a conflicting non-denial code, mixes forbidden with an unauthenticated code, carries substantive data or ok:true, presents a non-envelope domain record with a type field, or returns an unauthenticated 400 on a server_page_gate must all fail closed. c32Pins includes a coded-400 confirming clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/support/typed-outcome.ts",
       "src/server/protocol/codecs/rest.ts"

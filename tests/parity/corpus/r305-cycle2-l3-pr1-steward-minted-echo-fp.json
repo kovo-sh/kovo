@@ -5,10 +5,8 @@
   "description": "Cycle2 L3 PR-1 rejecting clean twin (R3-05): the steward itself creates `prj_a` and its served read echoes the id, the curator is denied that read and the curator DELETE is authorized by design. Cited as `same_singleton_write`, the singleton arm never checks the minter (`o.minter === superior`): a path whose value a prior response showed as an exact slot is a wire object, never a singleton, so the premise rejects `wire_dominance_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/wire-role-dominance-premise.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/support/first-sight.ts"
     ],
     "classes": [
       "bfla",

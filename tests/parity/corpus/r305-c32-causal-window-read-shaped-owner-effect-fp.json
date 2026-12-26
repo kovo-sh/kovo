@@ -5,8 +5,7 @@
   "description": "C32-W1-K2 R3-05 round-2 rejecting FP (intra_tenant_rbac_bfla): Tier 3A minted_capability_escalation where the owner follows a GET-shaped elevation link for the member inside the causal window (uB, uA) while pf is a benign member profile write. The causal window must count reads, not only recorded mutations: any non-gate exchange by another principal in (uB, uA) fails closed with intervening_role_mutation. c32Pins include the 303 POST variant and the confirming clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/json-leaves.ts",
       "src/server/kernel/support/request-credentials.ts"

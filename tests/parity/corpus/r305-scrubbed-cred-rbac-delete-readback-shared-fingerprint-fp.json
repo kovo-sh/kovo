@@ -6,9 +6,7 @@
   "description": "Scrubbed live credential headers (authorization [redacted] on every persona exchange): the admin_a org_delete privileged control is a provably distinct principal, but the owner_a before/after delete-effect readback session carries the SAME host-recorded broker credential fingerprint as the member_a prober, i.e. the reader shares the prober's credential. A scrubbed plane keys to no credential, so a raw credKey / credParity !== same custody check passed it as a distinct session; principal parity (host fingerprint or sealed custody atoms) proves the reader is the prober and intra-tenant-rbac must reject the delete-effect readback (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/request-credentials.ts"
     ],
     "classes": [

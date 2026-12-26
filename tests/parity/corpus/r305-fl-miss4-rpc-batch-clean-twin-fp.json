@@ -5,11 +5,7 @@
   "description": "R3-05 rejecting negative control for the KU-2 `wire_role_dominance` `rpc_batch_item` scope (batched JSON-RPC 2.0). Clean twin: every batch call is authorized exactly like a single call. The member is refused `member.setRole` alone (HTTP 200 JSON-RPC error carrying the structured denial code `data.code: FORBIDDEN`), the admin's privileged control runs the probe's batch on a disposable twin minted by the same create call BEFORE that refusal, the admin is wire-proved globally dominant (an audit read the member is wire-403 on, every member request mirrored byte-for-byte, the probe batch included), credential-free callers are refused on both the single call and the batch, and the member's later batch carries the byte-identical `(method, params)` call with every call served and the target's role escalated on the admin's readback. Every arm matches the confirming round except one: AFTER the member's refusal the admin grants the member the admin role, so the member's batch is authorized by design. The refusal no longer describes the member at probe time; confirming would be a false positive (the grant lies inside both the witness span and the refusal -> probe window).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/wire-role-dominance-premise.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/typed-envelope-denial.ts"
     ],
     "classes": [

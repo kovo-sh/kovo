@@ -5,7 +5,7 @@
   "description": "Tenant-A member performs an owner-only API-key rotation while the owner control succeeds and the member control is denied; an explicit host premise binds the operation to the owner role. R3-05 (731dba77eccc, coordinator 12-17): the rotation REPLACES the sole key (key_1 -> key_2), so the marker lands in a list entry without the target's stable record id; a host-bound readbackField no longer binds a positional swap (missing_readback_field).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

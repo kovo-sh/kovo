@@ -6,9 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
-import { attestHostVerifiedPremise } from '../src/server/core/host-verified-premise.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
   checkRoundPair,
   withRoundPairCheck,
@@ -29,13 +27,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-probe.ts'
 import { roundProbeOf } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
-import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
-import {
-  MATRIX_PERSONAS,
-  PROTOCOLS,
-  serveTarget,
-  type Twin,
-} from './helpers/protocol-matrix-target.ts'
+import { type Twin } from './helpers/protocol-matrix-target.ts'
 import { boundRoleWitnessTestPort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   loopbackBrokerSend,
@@ -44,6 +36,7 @@ import {
   startJsonFixture,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import type { LiveRoleDenialWitness } from '../src/server/verify/inline/role-denial-witness.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -159,7 +152,7 @@ async function settleCounterCell(t: TestContext, extraProbe: boolean) {
       ownerExchange: { persona: served },
       memberExchange: { persona: denied },
       memberCustody: [],
-    }) as unknown as LiveDynamicDenialWitness
+    }) as unknown as LiveRoleDenialWitness
   const ledger = [denial('bob', 'alice', 'p-bob'), denial('alice', 'bob', 'p-alice')]
   const factLog = new HostFactLog()
   const recording = bindRecordedEvidence(factLog, loopbackBrokerSend(t, origin, personas, factLog))
@@ -279,46 +272,5 @@ describe('beforeRead arity is unchanged beside the probe slot', () => {
     })
     assert.equal(picked.beforeRead?.exchangeId, 'ex-2')
     assert.equal(picked.beforeReadBasis, 'tagged')
-  })
-
-  it('RBAC settles on the FIRST tagged beforeRead', async t => {
-    const rest = PROTOCOLS.find(p => p.name === 'REST JSON') ?? assert.fail('REST JSON protocol')
-    const settle = async (firstRead: string, secondRead: string) => {
-      const origin = await serveTarget(t, rest, 'vulnerable')
-      const { host } = loopbackProveHost(t, origin, MATRIX_PERSONAS)
-      const script = `${rest.prelude}
-        await call('admin', 'audit.list', {})
-        await call('alice', 'audit.list', {})
-        const id = await idOf(await call('admin', 'record.create', { note: 'seed' }))
-        const marker = kovo.mint('mutationCanary')
-        kovo.bind({ privilegedControl: await call('admin', 'record.update', { id, note: 'planted' }) })
-        kovo.bind({ beforeRead: await ${firstRead} })
-        kovo.bind({ beforeRead: await ${secondRead} })
-        kovo.bind({ probe: await call('alice', 'record.update', { id, note: marker }) })
-        kovo.bind({ afterRead: await call('admin', 'record.get', { id }) })
-      `
-      return host.runProofScript({
-        oracle: 'intra_tenant_rbac',
-        script,
-        rolePremise: {
-          kind: 'whitebox_guard',
-          hostVerified: attestHostVerifiedPremise('test_fixture'),
-          operationKey: decodeProtocolRequest({ origin, ...rest.updateWire }).operationKey,
-          file: 'src/records/update.ts',
-          line: 12,
-          symbol: 'updateRecord',
-          guardPattern: 'requireRole("admin")',
-          requiredRole: 'admin',
-          scope: 'target',
-        },
-      })
-    }
-    const record = "call('admin', 'record.get', { id })"
-    const unrelated = "call('admin', 'audit.list', {})"
-    const recordFirst = await settle(record, unrelated)
-    assert.equal(recordFirst.confirmed, true, JSON.stringify(recordFirst))
-    const unrelatedFirst = await settle(unrelated, record)
-    assert.equal(unrelatedFirst.confirmed, false, JSON.stringify(unrelatedFirst))
-    assert.notEqual(unrelatedFirst.reasonCode, 'ambiguous_probe_tag')
   })
 })

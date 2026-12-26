@@ -5,10 +5,7 @@
   "description": "BH78 R3-05 rejecting FP (intra_tenant_rbac_bfla): server_page_gate probe is the owner page's own form POST (application/x-www-form-urlencoded) naming the actor's own id or custody email in a form field, or an opaque text/plain body. requestTokens read only path, query and JSON leaves, so the self id was invisible and the self-service form action confirmed as BFLA (main confirmed it). Must fail closed: decoded args are request tokens and an undecodable body is unknown.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

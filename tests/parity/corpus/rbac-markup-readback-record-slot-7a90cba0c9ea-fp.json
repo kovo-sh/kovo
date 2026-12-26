@@ -6,8 +6,7 @@
   "description": "R3-05 post-merge P0 kernel-r305-wave2b-control-b-3a2e4be22858-p0-6717d2728a. intra_tenant_rbac (declared_policy write) over a Post/Redirect/Get form: the member probe 303s, the admin privileged control commits on its own wire (host-ok 2xx), and admin-session readbacks show the probe marker at the cited DOM leaf of the after page and nowhere on the before page. A positional DOM leaf alone carries no key relation to the probed record, so a refused write whose marker renders in any new page region (last-attempt notice, attempt log) would confirm. Superseded by R3-05 kernel-r305-fix-p0-kernel-r3-4c043473bbdf-p0-9468a8d24d: a control-witnessed slot is no record binding either (last-attempt notice, activity log), so a text/html readback never confirms. rbacSnapshotPins: marker in a new page region, marker in an attempt log that also lists the control value, a control that submitted a different parameter, and the former sibling-append and in-place-overwrite TPs; all reject readback_marker_not_observed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-markup-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

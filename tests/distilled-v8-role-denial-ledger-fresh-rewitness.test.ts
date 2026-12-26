@@ -8,24 +8,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
   LIVE_DENIAL_LEDGER_PAIRS_RECORDED,
   LiveRoleDenialLedger,
 } from '../src/server/engine/live-role-denial-ledger.ts'
-import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { interveningExchangeNote } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  resolveLiveDynamicRolePremise,
-  type LiveDynamicDenialWitness,
-} from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import {
   type SequentialDenialExchange,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
-import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const TENANT = 'org-a'
@@ -55,7 +45,6 @@ const hop = (
 })
 const ledgerOf = (counts?: Map<string, number>) =>
   new LiveRoleDenialLedger({
-    custodyOf: () => [],
     count: c => counts?.set(c, (counts.get(c) ?? 0) + 1),
   })
 
@@ -131,135 +120,4 @@ test('refutation stays fail-closed: a member 2xx on the request is never erased 
     recordSequential(ledger, h)
   assert.equal(ledger.pairsRecorded, 0, 'fresh re-witness never resurrects a refuted pair')
   assert.deepEqual(ledger.witnesses(), [])
-})
-
-const rec = (id: string, persona: string, ts: number, over: Partial<RecordedRequestExchange>) =>
-  ({
-    exchangeId: id,
-    origin: ORIGIN,
-    method: 'GET',
-    pathAndQuery: '/',
-    persona,
-    status: 200,
-    responseHeaders: JSON_HDR,
-    responseJson: { ok: true },
-    timestampMs: ts,
-    ...over,
-  }) satisfies RecordedRequestExchange
-const SIB = '/api/projects/prj_8f3a2c91'
-const witness = (tag: string, ownerTs: number, memberTs: number): LiveDynamicDenialWitness => ({
-  kind: 'operation_denial',
-  origin: ORIGIN,
-  method: 'GET',
-  pathAndQuery: SIB,
-  tenant: TENANT,
-  ownerExchange: rec(`${tag}-owner`, 'owner', ownerTs, {
-    pathAndQuery: SIB,
-    responseJson: { name: 'p' },
-  }),
-  memberExchange: rec(`${tag}-member`, 'member', memberTs, {
-    pathAndQuery: SIB,
-    status: 403,
-    responseJson: { error: 'forbidden' },
-  }),
-  memberAliveExchange: rec(`${tag}-alive`, 'member', memberTs + 1, {
-    pathAndQuery: '/api/me',
-    responseJson: { userId: 'u_member_7' },
-  }),
-  memberCustody: ['u_member_7'],
-  attestedAuthHeaders: [],
-  aliveSameGeneration: true,
-})
-
-test('premise resolution leads with the freshest valid pre-probe witness window', () => {
-  const probe: IntraTenantRbacExchange = {
-    exchangeId: 'probe',
-    origin: ORIGIN,
-    method: 'POST',
-    path: `${SIB}/archive`,
-    requestHeaders: JSON_HDR,
-    requestBody: '{}',
-    status: 200,
-    responseJson: { ok: true },
-    actorPersona: 'member',
-    actorTenant: TENANT,
-    actorRole: 'member',
-  }
-  const resolve = (witnesses: readonly LiveDynamicDenialWitness[]) =>
-    resolveLiveDynamicRolePremise({
-      probe,
-      probeReq: decodeProtocolRequest({
-        origin: ORIGIN,
-        method: probe.method,
-        path: probe.path,
-        headers: JSON_HDR,
-        body: probe.requestBody,
-      }),
-      allExchanges: [probe],
-      witnesses,
-      roleOf: p =>
-        p === 'owner'
-          ? { role: 'owner', roleRank: 3, tenant: TENANT }
-          : p === 'member'
-            ? { role: 'member', roleRank: 1, tenant: TENANT }
-            : undefined,
-      probeRank: 1,
-      sameOriginExchanges: noSameOriginHops,
-      tenant: TENANT,
-    })
-  for (const ws of [
-    [witness('stale', 10, 12), witness('fresh', 30, 32)],
-    [witness('fresh', 30, 32), witness('stale', 10, 12)],
-  ]) {
-    const out = resolve(ws)
-    assert.equal(out.premise?.kind, 'dynamic_sibling_denial')
-    assert.equal(
-      out.premise?.kind === 'dynamic_sibling_denial' && out.premise.ownerSibId,
-      'fresh-owner',
-    )
-  }
-})
-
-test('prove hint: the id-free `window mutation` reason relays the bare window marker', () => {
-  const path = '/api/flags/flg_1'
-  const probe: RecordedProveExchange = {
-    exchangeId: 'p1',
-    seq: 1,
-    origin: ORIGIN,
-    method: 'PATCH',
-    path,
-    pathAndQuery: path,
-    query: {},
-    rawRequestUrl: `${ORIGIN}${path}`,
-    rawRequestHeaders: JSON_HDR,
-    rawRequestBody: undefined,
-    requestHeaders: JSON_HDR,
-    requestBody: undefined,
-    requestJson: undefined,
-    status: 200,
-    responseHeaders: JSON_HDR,
-    responseBody: '{}',
-    responseJson: {},
-    actorPersona: 'member',
-    actorTenant: TENANT,
-    actorRole: null,
-    credentialFingerprint: null,
-    usedHandles: [],
-  }
-  const note = interveningExchangeNote('intervening_role_mutation', { windowMutation: true }, [
-    probe,
-  ])
-  assert.equal(note, ' window_mutation=true')
-  assert.equal(
-    interveningExchangeNote('public_operation_veto', { windowMutation: true }, [probe]),
-    '',
-  )
-  assert.equal(
-    interveningExchangeNote(
-      'intervening_role_mutation',
-      { citations: { exchangeIds: ['zz9'], role: 'intervening' } },
-      [probe],
-    ),
-    ' intervening_exchange=zz9',
-  )
 })

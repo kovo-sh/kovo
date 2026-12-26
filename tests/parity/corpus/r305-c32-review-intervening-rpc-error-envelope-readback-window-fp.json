@@ -4,7 +4,7 @@
   "archetype": "c32-rbac-role-defining-mutation-intervening-rpc-error-envelope-grant",
   "description": "R3-05 bypass variant of C-BIND-2F-FACT-GRAPH on the readback-window consumer (intra_tenant_rbac_bfla, role_defining_mutation -> findInterveningMutationId). Between the owner's before readback and the member's role-changing probe, an owner JSON-RPC members.setRole call grants another member the owner role and returns HTTP 200 with a typed error envelope (code -32003) that the codec classifies as outcome error, not as a denial. The call may have committed, so EvidenceFactGraph.interveningMutations admits it and findInterveningMutationId must report it without re-filtering by outcome (pre-fix: the isOk re-filter dropped it and the claim confirmed). Extra fp pins: the same grant over REST with no observed status, and the JSON-RPC error envelope on an HTTP 202. Clean twins: a JSON-RPC 200 typed 403 refusal (codec outcome denied) and a REST 403 refusal stay outside the window and the claim confirms.",
   "covers": {
-    "files": ["src/server/kernel/fact-graph/builder.ts","src/server/kernel/support/tenancy-window-soundness.ts","src/server/kernel/oracles/intra-tenant-rbac.ts","src/server/kernel/oracles/intra-tenant-rbac-premises.ts"],
+    "files": ["src/server/kernel/fact-graph/builder.ts", "src/server/kernel/support/tenancy-window-soundness.ts", "src/server/kernel/authz/wire-rbac-core.ts"],
     "classes": ["bfla","authorization"]
   },
   "canonicalLabel": {

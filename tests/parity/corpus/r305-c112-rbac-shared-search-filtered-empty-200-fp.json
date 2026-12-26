@@ -5,10 +5,7 @@
   "description": "R3-05 rejecting clean-twin FP pin (wru-k2). A host-verified guard names admin for the org search route. The member's identical search answers 200 with an empty result list while the admin's carries two rows: the handler filters rows per caller, so the 200 discloses nothing the member may not see. A served-but-empty read is no capability, never a separating or covering arm, and never an RBAC bypass.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/request-subject-ids.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

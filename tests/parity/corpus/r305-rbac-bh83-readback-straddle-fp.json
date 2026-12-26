@@ -5,7 +5,7 @@
   "description": "BH83 R3-05 rejecting FP (intra_tenant_rbac_bfla): kernel seq is completion-ordered, so an owner write that commits inside the before..after readback window but responds after the after-read (seq > afterRead.seq) escaped findInterveningMutationId and the capability-lattice intervening_mutation veto. Both windows now overlap-check the host event-order stamps (kernel/support/host-window.ts). Readback chains (before < probe < after, lattice b < m < r) also require non-overlapping host order stamps. bh83Pins: marker-readback straddles of the after-read and the before-read, an unstamped write in a timed window (fail closed), an after-read overlapping the probe, a denied lattice after-read overlapping the demotion, the superior-target capability-unlock straddle, and confirming clean twins (no concurrent write; a write wholly after the after-read).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/host-window.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",

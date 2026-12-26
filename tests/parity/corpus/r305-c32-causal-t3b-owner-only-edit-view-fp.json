@@ -5,8 +5,7 @@
   "description": "C32-W1-K2 R3-05 round-2 rejecting FP (intra_tenant_rbac_bfla): Tier 3B owner_exclusive_canary_read where the owner-seeded note is team-readable, S_read(E) is the owner-only edit sub-view (200 owner, 403 member) and the member team list exposes the canary. A strict member denial on an edit / query sub-view does not prove E is owner-exclusive to READ: S_read must be the canonical item read of the seed (collection URL + E, no query or body), else causal_read_entitlement_unbound. c32Pins include the query-view variant and the confirming canonical-read clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/json-leaves.ts",
       "src/server/kernel/support/request-credentials.ts"

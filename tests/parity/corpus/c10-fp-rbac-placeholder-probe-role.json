@@ -5,7 +5,7 @@
   "description": "The probe principal role is the placeholder \"unknown\" (host could not resolve it). An unresolved actor role is not evidence of a low-privilege principal; the kernel fails closed at actor attribution.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

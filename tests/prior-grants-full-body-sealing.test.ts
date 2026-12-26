@@ -88,7 +88,7 @@ function priorRunGrantsOf(hop: BrokerExchangeResult): readonly TenancyCanaryExch
     count: () => undefined,
     factLog,
     persist: () => 'warmup_root',
-    liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
+    liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
   })
   recorder.record(hop, null)
   const evidence = { kind: 'recorded', factLog, recordedIds: new Set<string>() } as const

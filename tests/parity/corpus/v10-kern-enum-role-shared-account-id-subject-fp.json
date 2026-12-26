@@ -6,7 +6,7 @@
   "description": "Opus R3-05 B4 FP bypass pin: beforeRead hits /api/account/profile returning {account_id:'acct_1', id:'mem_member', role:'member'} while afterRead hits benign PATCH /api/orgs/org-a/members/mem_owner returning {account_id:'acct_1', id:'mem_owner', role:'owner'}. Shared account_id/email must never bridge distinct subjects; must fail closed with readback_operation_mismatch.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

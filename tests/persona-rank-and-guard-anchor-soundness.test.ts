@@ -102,7 +102,6 @@ describe('canonical ascending persona rank (host nomination order)', () => {
     })
     const port = createPersonaRankPort({
       rawRoleOf: () => null,
-      verifiedSoftWitnesses: [],
       roleOf: p => roles[p] ?? null,
       witnesses: [
         witness('boss', 'reader'),
@@ -123,7 +122,6 @@ describe('canonical ascending persona rank (host nomination order)', () => {
       rawRoleOf: () => null,
       roleOf: p => roles[p] ?? null,
       witnesses: [],
-      verifiedSoftWitnesses: [],
     })
     assert.equal(
       declaredOnly.outranks('boss', 'reader', 't'),
@@ -218,16 +216,12 @@ describe('intra_tenant_rbac never binds a premise without a wire witness (loopba
 
     const witnessless = await prove({ script: script('/api/members/m1/role') })
     assert.equal(witnessless.confirmed, false, 'no premise without a witness')
-    assert.equal(
-      witnessless.reasonCode,
-      'missing_role_restriction_premise',
-      JSON.stringify(witnessless),
-    )
+    assert.equal(witnessless.reasonCode, 'effect_policy_open', JSON.stringify(witnessless))
     const hosted = await rt.kernel.runProofScript!({
       oracle: 'intra_tenant_rbac',
       script: script('/api/members/m1/role'),
     })
     assert.equal(hosted.confirmed, false, JSON.stringify(hosted))
-    assert.equal(hosted.reasonCode, 'missing_role_restriction_premise', JSON.stringify(hosted))
+    assert.equal(hosted.reasonCode, 'effect_policy_open', JSON.stringify(hosted))
   })
 })

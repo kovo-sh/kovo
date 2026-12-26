@@ -5,9 +5,7 @@
   "description": "R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity): an outranking owner 2xx read of entity E proves E pre-existed only when it precedes EVERY non-4xx write of the probe principal. Here the lower-role member creates E (named 201, opaque 201, or 303 redirect) BEFORE the owner reads it, then PATCHes it: a member editing its own record is no escalation and must fail closed with sibling_entity_not_bound_by_probe. The tp clean twin (owner read with no prior member write, owner control response not naming E) must confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

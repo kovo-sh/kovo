@@ -5,10 +5,7 @@
   "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla, read-BFLA exact-byte binary readback; WRU-K4A move of the read-BFLA wire parity into kernel/support/rbac-wire-readback.ts). Strongest bypass variant tried: owner and member receive byte-identical application/pdf bytes on the object-addressed file route and the route itself is anonymous-denied (401), but an anonymous caller was served the same bytes embedded inside a larger public bundle under a different media type on an unrelated public route, earlier than the privileged control (window placement + media-type swap + containment). The bytes are public, so byte equality is no role-boundary exposure and the readback must fail closed (anon-served containment veto in assessExactByteReadback). Direct-oracle probes at base and head agree on this variant and on the alias-credential, query-variant public copy, range-request and preceding-window variants.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-wire-principal.ts",
-      "src/server/kernel/support/rbac-wire-readback.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

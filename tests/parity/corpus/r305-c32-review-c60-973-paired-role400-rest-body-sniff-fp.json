@@ -5,8 +5,7 @@
   "description": "C60-973FC9351E independent R3-05 review (rejecting FP pin, intra_tenant_rbac_bfla, dynamic_sibling_denial paired role-400 leg). The member is refused a plain REST sibling write on entity E with a structured 400 strictly before the owner's identical write is served, then deletes E's cache. After the pair the member credential is served a 2xx on the same method and URL whose JSON body sniffs as a JSON-RPC envelope or a GraphQL document (or repeats a key, so its operation never decodes). A REST server routes by method and address, so that 2xx is the sibling operation the 400 claimed role-denied: the 400 is state-dependent, not a role denial. The decoded opId of the sniffed body contradicts the REST operation key, so before this review a contradiction lifted the \"member is never served the sibling\" veto; an unbound operation lifted it before the diff. Both must keep the veto (sibling_witness_not_authz_denied). TP twin: a member 2xx on a distinct REST operation still pairs the role 400.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

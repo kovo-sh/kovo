@@ -5,8 +5,7 @@
   "description": "C62-W1-K3 R3-05 rejecting FP (intra_tenant_rbac_bfla, dynamic_sibling_denial same_owner_entity, write-ancestor tier). Open-read / bit-gated-write project app: the member is denied the sibling write PUT /api/project/:id (the owner is served the identical write), stays alive, and is then served DELETE /api/project/:id/me. That is a self-leave of the member's own membership (the member's own 2xx read of the exact probe address shows its own record), not a privileged child mutation under the shared project ancestor, so the write-ancestor tier must reject it with sibling_entity_not_bound_by_probe even though the owner-side readback of the same alias address 404s. Clean twin (DELETE /api/project/:id/cache with an owner-only, viewer-independent cache readback) confirms: tests/kernel-c62-w1-k3-premises-and-veto.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

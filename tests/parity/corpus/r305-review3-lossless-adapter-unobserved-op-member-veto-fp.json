@@ -6,8 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
       "src/server/kernel/support/resource-identity.ts"
     ],

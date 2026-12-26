@@ -21,10 +21,10 @@ import {
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { isWireAuthzDenial } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { isWireTypedEnvelopeDenial } from '../src/server/verify/inline/live-wire-typed-denial.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { isWireAuthzDenial } from '../src/server/verify/inline/role-denial-witness.ts'
 
 const brokerStore = primedEventStore('live-host-clock-typed-denial-anon-canary', after)
 

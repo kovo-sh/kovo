@@ -5,8 +5,7 @@
   "description": "C88-W0-K1 R3-05 review rejecting FP (intra_tenant_rbac_bfla, parent_entity_read_gate, binary exact-byte arm). The owner uploads a PDF under document E (raw body naming E in the path) and the member is denied GET /api/documents/E (403, replayed after the probe), alive in between, then served GET /api/documents/E/file with bytes identical to the owner read; the child route is anonymous-denied. Before the probe the member was already served the same bytes on an unrelated shared-library route, JSON-escaped inside a JSON string leaf (never as the literal byte run). The bytes therefore reached the member outside E: a re-spelled sighting is still a sighting, so the exact-byte parity never licenses the parent gate (parent_read_gate_member_saw_entity). The same class covers a base64 re-spelling and an unrecorded (absent, not zero-framed) member response body.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

@@ -20,10 +20,6 @@ import {
   type CausalProofFacadeResult,
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
-import type {
-  IntraTenantRbacExchange,
-  IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { deleteHeld, transcriptDeleteHeld } from '../src/server/kernel/support/delete-held.ts'
 import type {
   TenancyCanaryExchange,
@@ -34,11 +30,8 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
-import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/delete-held-one-predicate.mts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const JSON_HDR = { 'content-type': 'application/json' }
 const NOT_FOUND = '{"error":"not_found"}'
@@ -400,98 +393,6 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
     const after = ownerRead('after', 10, 200, canaryFree)
     const v = verdict([ownerRead('again', 12, 200, doc)], after)
     assert.ok(v.startsWith('victim_canary_not_deleted'), v)
-  })
-})
-
-// ---- c60-457e81e305: intra-tenant RBAC delete effect ----
-
-describe('c60-457e81e305: the RBAC delete effect credits only a holding after-read', () => {
-  const ORIGIN = 'http://127.0.0.1'
-  const PATH = '/api/projects/proj_7'
-  const ownerA = {
-    actorPersona: 'org-a:owner',
-    actorTenant: 'org-a',
-    actorRole: 'owner',
-    requestHeaders: { authorization: 'Bearer org-a-owner-session' },
-  } as const
-  const memberA = {
-    actorPersona: 'org-a:member',
-    actorTenant: 'org-a',
-    actorRole: 'member',
-    requestHeaders: { authorization: 'Bearer org-a-member-session' },
-  } as const
-  const ex = (
-    o: Partial<IntraTenantRbacExchange> &
-      Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
-  ): IntraTenantRbacExchange => ({
-    origin: ORIGIN,
-    status: 200,
-    actorPersona: null,
-    actorTenant: null,
-    actorRole: null,
-    ...o,
-  })
-  const project = { id: 'proj_7', name: 'Roadmap', role: 'member' }
-  const del = (exchangeId: string, seq: number, who: object, status = 200) =>
-    ex({
-      exchangeId,
-      seq,
-      method: 'DELETE',
-      path: PATH,
-      ...who,
-      status,
-      responseJson: { removed: true },
-    })
-  const read = (seq: number, status: number, body: unknown) =>
-    ex({
-      exchangeId: `rb_${seq}`,
-      seq,
-      method: 'GET',
-      path: PATH,
-      ...ownerA,
-      ...wire(status, body),
-    })
-  const priv = del('priv', 1, ownerA)
-  const run = (later: readonly IntraTenantRbacExchange[]) => {
-    const input: IntraTenantRbacInput = {
-      probeExchange: del('probe', 4, memberA),
-      privilegedControlExchange: priv,
-      beforeReadExchange: read(2, 200, project),
-      afterReadExchange: read(5, 404, NOT_FOUND),
-      anonExchanges: [
-        ex({
-          exchangeId: 'anon',
-          seq: 3,
-          method: 'DELETE',
-          path: PATH,
-          status: 401,
-          responseJson: {},
-        }),
-      ],
-      transcript: [priv, ...later],
-      targetTenant: 'org-a',
-      premise: {
-        kind: 'role_defining_mutation',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: decodeProtocolRequest({ origin: ORIGIN, method: 'DELETE', path: PATH })
-          .operationKey,
-        effectKind: 'owner_invite_or_remove',
-        requiredRole: 'owner',
-        changedField: 'membership',
-      },
-    }
-    return evaluateIntraTenantRbac(input)
-  }
-
-  test('TP: the owner 404 alone, or a sustained 404, confirms', () => {
-    for (const later of [[], [read(6, 404, NOT_FOUND)]]) {
-      const r = run(later)
-      assert.equal(r.confirmed, true, r.reason)
-    }
-  })
-  test('clean twin: the cited after-read is 404, a later owner re-read serves the project', () => {
-    const r = run([read(6, 200, project)])
-    assert.equal(r.confirmed, false, 'a later owner re-read contradicts the delete effect')
   })
 })
 

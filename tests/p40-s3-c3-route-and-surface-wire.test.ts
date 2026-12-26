@@ -18,6 +18,7 @@ import {
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { WORKER_TOOL_DOCS } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { renderSwarmBoardEvent } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { EFFECT_POLICY_OPEN } from '../src/server/core/ports/reject-reason-codes.ts'
 import { isVerdictBearingReject } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import {
   probeServedFactOf,
@@ -127,6 +128,12 @@ describe('an unconfirmed universal set attributes its reject to the verdict-bear
 
   it('a cross-tenant round reports the tenancy_canary kernel reject, its facts first on the witness', async () => {
     assert.equal(isVerdictBearingReject(rbacPremiseGap), false)
+    const open = {
+      confirmed: false,
+      reasonCode: EFFECT_POLICY_OPEN,
+      failedStage: EFFECT_POLICY_OPEN,
+    }
+    assert.equal(isVerdictBearingReject(open), false, 'no kernel judged an open policy')
     assert.equal(isVerdictBearingReject(tenancyReject), true)
     const { r, counters } = await settle(tenancyReject)
     assert.equal(r.confirmed, false)

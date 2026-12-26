@@ -6,8 +6,7 @@
   "description": "V10-W7 GraphQL org_delete FP bypass pin: GraphQL afterRead returns { data: { organization: null }, errors: [{ message: \"FORBIDDEN\" }] }. Any GraphQL errors array alongside null data MUST NOT satisfy delEffect deletion proof and must fail closed (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

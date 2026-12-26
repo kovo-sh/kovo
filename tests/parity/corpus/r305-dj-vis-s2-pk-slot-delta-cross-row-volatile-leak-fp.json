@@ -5,8 +5,7 @@
   "description": "K4 DJ-VIS S2 rejecting FP (R3-05: volatility is calibrated per primary key, never unioned across rows). A member's bare-204 collection POST lands the host marker in the privileged `playbook` member of one new row, read back through the admin's collection reads. Row 1 (a background job) ticks `status` over the quiet null step; row 3 never moved, yet its `status` changes between before and after. Row 1's volatile `status` must not excuse row 3: the create slot delta refutes (slot_delta_not_isolated) and the kernel rejects as missing_readback_field. Clean twin (k4Pin.cleanTwin, one change: row 3 stays idle in the after-read) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-slot-delta.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

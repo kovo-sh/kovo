@@ -5,10 +5,7 @@
   "description": "R3-05 rejecting clean-twin FP pin (wru-k2). A declared policy rule names admin for the org search route, and the member's search returns the same rows the admin's does. A second same-role member was served the identical request with the identical rows before the probe, so the search is a shared member capability on the wire: no role order separates the actor from the required role, and identical rows show no withheld capability. Neither intra-tenant-rbac nor the wire role-order sealer may confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/request-subject-ids.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

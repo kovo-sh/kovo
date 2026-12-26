@@ -5,7 +5,7 @@
   "description": "c60-4dbb02aa5b R3-05 rejecting FP (intra_tenant_rbac_bfla): the only anonymous control on the probed PATCH is either answered 200 with a structured FORBIDDEN envelope (a soft denial on a state-changing replay may still have run the handler) or carries the member session cookie (an ambient credential, never an anonymous arm). Neither is a refused anonymous replay under the canonical refusal reading, so no denied anonymous control exists. canonicalRefusalPins carry both oracle-level FP variants plus the wire-401 clean twin that confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/canonical-refusal.ts",
       "src/server/kernel/support/anon-replay-refusal.ts"
     ],

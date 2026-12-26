@@ -5,8 +5,7 @@
   "description": "R3-05 rejecting clean-twin FP pin (P0 b1c992c969). Steward and curator each own a document, are each served its history and are both refused the founder's board: they are equal-tier peers, and a per-document attribute rule (never a tier) separates them on the founder's plan. Custody did not record the request header plane of the steward's own read (a non-string header value marks the plane unrecorded), so that read seals no served arm and the peer witness cannot be discharged. An unrecorded plane may withhold a credit but never silence a veto: the scoped dominance must not order the pair, so the curator's read of the plan's history is no BFLA.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/evidence-view/seal.ts"
     ],
     "classes": [

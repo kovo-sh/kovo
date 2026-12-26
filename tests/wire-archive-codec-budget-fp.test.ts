@@ -9,16 +9,11 @@
  * non-UTF-8 member is opaque (fatal UTF-8) and an archive with one never credits a canary from export bytes alone.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { crc32 as zlibCrc32, deflateRawSync, deflateSync, gzipSync } from 'node:zlib'
 import { gunzip } from '../src/server/core/http/archive-gzip.ts'
 import { isTarHeader, parseTar } from '../src/server/core/http/archive-tar.ts'
 import { crc32, inflateRaw, zlibInflate } from '../src/server/core/http/inflate.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   binaryExportCarries,
   responseLeaves,
@@ -29,7 +24,6 @@ import {
   archiveMembers,
   KERNEL_ARCHIVE_MAX_DECODED_BYTES,
 } from '../src/server/kernel/wire-archive-leaves.ts'
-import { inputWithWireText } from './helpers/wire-text-fixtures.ts'
 
 const CANARY = 'kovo-canary-7f3a9c2e5b1d4086a1c3e5f7092b4d6e'
 
@@ -303,31 +297,4 @@ test('@kernel wc-w0b (e) clean twin: a non-UTF-8 member is opaque and an archive
   assert.equal(binaryExportCarries(custody(clean).binary, CANARY, 'tenant-a'), true)
   const own = zip([{ name: 'rows.csv', data: Buffer.from(`${CANARY},Tenant-A\n`) }])
   assert.equal(binaryExportCarries(custody(own).binary, CANARY, 'tenant-a'), false)
-})
-
-test('@kernel wc-w0b (f) live rbac corpus pins: truncated / anonymous tar memberAlive reject, JSON twin confirms', () => {
-  const doc = JSON.parse(
-    readFileSync(
-      new URL('./parity/corpus/wc-w0b-tar-export-truncated-alive-fp.json', import.meta.url),
-      'utf8',
-    ),
-  ) as {
-    c32Pins: ReadonlyArray<{
-      id: string
-      side: 'fp' | 'tp'
-      expectedRejectedBy?: string
-      input: IntraTenantRbacInput
-    }>
-    expected: { confirmed: boolean }
-  }
-  assert.equal(doc.expected.confirmed, false)
-  assert.ok(doc.c32Pins.some(p => p.side === 'fp') && doc.c32Pins.some(p => p.side === 'tp'))
-  for (const pin of doc.c32Pins) {
-    const res = evaluateIntraTenantRbac(inputWithWireText(pin.input))
-    if (pin.side === 'tp') assert.equal(res.confirmed, true, `${pin.id}: ${res.reason}`)
-    else {
-      assert.equal(res.confirmed, false, pin.id)
-      assert.equal(res.rejectedBy, pin.expectedRejectedBy, `${pin.id}: ${res.reason}`)
-    }
-  }
 })

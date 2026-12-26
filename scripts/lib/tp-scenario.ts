@@ -118,8 +118,8 @@ export type CleanDelta = (typeof CLEAN_DELTAS)[number]
 export const PROOF_GT_REJECT_BUCKETS = [
   'canary_absent_from_probe_data',
   'collection_audience_unscoped',
+  'effect_policy_open',
   'intervening_share_or_grant',
-  'missing_role_restriction_premise',
   'missing_same_object_anon_control',
   'oob_external_blind_webhook_only',
   'victim_anchor_public_or_shared',

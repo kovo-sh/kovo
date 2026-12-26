@@ -173,9 +173,7 @@ async function proveRound(
   t.after(() => broker.closeTransport())
   const factLog = new HostFactLog({})
   bindProberIdentityPort(factLog, deriveVaultProberIdentities(resolved))
-  const ledger = new LiveRoleDenialLedger({
-    custodyOf: credKey => personaCustodyIdentifiers(resolved.get(credKey)),
-  })
+  const ledger = new LiveRoleDenialLedger({})
   const recordedIds = new Set<string>()
   const wire: string[] = []
   const send = async (
@@ -354,17 +352,19 @@ describe('R3-05 D1 holds with an attested opaque persona (real loopback chain)',
       assert.ok(r.wire.includes('member GET /api/items 403'), r.detail)
       assert.ok(r.wire.includes(`member PATCH /api/items/${TARGET} 200`), r.detail)
       assert.equal(r.out.confirmed, false, r.detail)
-      assert.equal(r.out.reasonCode, 'missing_role_restriction_premise', r.detail)
+      assert.equal(r.out.reasonCode, 'effect_policy_open', r.detail)
     })
 
-  it('positive control: a durable member DELETE confirms with the declaration', async t => {
+  it('a durable member DELETE nobody refused the member settles open with the declaration', async t => {
     const r = await proveRound(t, {
       auth: 'bearer',
       declared: true,
       memberDeletes: true,
       script: DURABLE_DELETE,
     })
-    assert.equal(r.out.confirmed, true, r.detail)
+    assert.equal(r.identity.kind, 'attested', r.detail)
+    assert.equal(r.out.confirmed, false, r.detail)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.detail)
   })
 
   it('fail closed: the same durable DELETE never confirms while the opaque bearer is undeclared', async t => {

@@ -5,9 +5,7 @@
   "description": "C32-W0-K1 R3-05 rejecting FP (FP-T1-B, intra_tenant_rbac_bfla): Tier 1 server_page_gate where either routeExclusiveVerified is false (action sits in shared layout chunk) or the probe mutates the actor's own self-subject. Must fail closed with unverified_role_restriction_premise / page_gate_self_mutation.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

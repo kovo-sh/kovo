@@ -68,15 +68,6 @@ function hasCamelHump(value: string): boolean {
   for (let i = 1; i < value.length; i += 1) if (isAsciiLower(value[i - 1]) && isAsciiUpper(value[i])) return true
   return false
 }
-/** `decodeURIComponent` of one path segment; the raw segment when it is not valid percent-encoding. */
-export function decodePathSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment)
-  } catch {
-    return segment
-  }
-}
-
 /**
  * True when a string looks like an opaque object identifier (never a credential). Supports
  * 1-digit numeric ids, UUIDs, 24-hex Mongo ObjectIDs, ULIDs, NanoIDs, hashids and prefixed ids.

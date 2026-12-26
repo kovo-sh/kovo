@@ -48,7 +48,6 @@ import { classifyTerminalEffect } from './oracles/effect-typing.ts'
 import { evaluateFieldScopeRls } from './oracles/field-scope-rls.ts'
 import { evaluateFlowCanary as rawEvaluateFlowCanary } from './oracles/flow-canary.ts'
 import { evaluateIdentityBindingOracle as rawEvaluateIdentityBindingOracle } from './oracles/identity-binding.ts'
-import { evaluateIntraTenantRbac } from './oracles/intra-tenant-rbac.ts'
 import { evaluateResourceScopedRbac } from './oracles/resource-scoped-rbac.ts'
 import { evaluateSameTenantRefusedThenDone } from './oracles/same-tenant-refused-then-done.ts'
 import { evaluateSelfRoleGrant } from './oracles/self-role-grant.ts'
@@ -70,7 +69,6 @@ import {
   type AuthzVerdictCore,
   witnessAuthzVerdict,
   type AuthzFacadeVerdict,
-  type CounterfactualPremiseTelemetry,
 } from './spi.ts'
 
 import {
@@ -87,7 +85,6 @@ export * from './oracles/effect-typing.ts'
 export * from './oracles/field-scope-rls.ts'
 export * from './oracles/flow-canary.ts'
 export * from './oracles/identity-binding.ts'
-export * from './oracles/intra-tenant-rbac.ts'
 // Production settles step-up through the witnessed `evaluateProtocolStateOracle` below; this stays the raw oracle.
 export {
   evaluateStepUpFactorBypass,
@@ -130,6 +127,7 @@ export {
 } from './oracles/same-tenant-refused-then-done.ts'
 export * from './oracles/signed-url-upload-policy.ts'
 export * from './oracles/tenancy-canary.ts'
+export type { IntraTenantRbacExchange } from './support/tenancy-types.ts'
 export * from './oracles/universal-impact.ts'
 export {
   type BrowserCrossOriginReadWitness,
@@ -332,23 +330,18 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   readonly classifyTerminalEffect: typeof classifyTerminalEffect
   readonly evaluateSignedUrlUploadPolicy: typeof evaluateSignedUrlUploadPolicy
   readonly evaluateXffRateLimitBypass: typeof evaluateXffRateLimitBypass
-  // C111 W1-E: the 6 authz / RLS facades return a confirmation only as its minted Tier 1 witness.
+  // C111 W1-E: the 5 authz / RLS facades return a confirmation only as its minted Tier 1 witness.
   readonly evaluateTenancyCanary: AuthzFacade<typeof evaluateTenancyCanary>
-  readonly evaluateIntraTenantRbac: AuthzFacade<typeof evaluateIntraTenantRbac>
   readonly evaluateSelfRoleGrant: AuthzFacade<typeof evaluateSelfRoleGrant>
   readonly evaluateResourceScopedRbac: AuthzFacade<typeof evaluateResourceScopedRbac>
   readonly evaluateSameTenantRefusedThenDone: AuthzFacade<typeof evaluateSameTenantRefusedThenDone>
   readonly evaluateAppStatedLimits: typeof evaluateAppStatedLimits
   readonly evaluateFieldScopeRls: AuthzFacade<typeof evaluateFieldScopeRls>
-  /** Non-minting counterfactual replay of an RBAC input under a substituted premise (telemetry, never a verdict). */
-  readonly replayCounterfactualPremise: (
-    input: Parameters<typeof evaluateIntraTenantRbac>[0],
-  ) => CounterfactualPremiseTelemetry
   readonly evaluateFlowCanary: typeof evaluateFlowCanary
   readonly evaluateIdentityBindingOracle: typeof evaluateIdentityBindingOracle
   readonly evaluateUniversalImpact: typeof evaluateUniversalImpact
   readonly evaluateCausalProof: CausalProofFacade
-  // The primary AuthZ judges of an attested round; the legacy tenancy / RBAC bindings above judge every other round.
+  // The primary AuthZ judges of an attested round; the legacy tenancy bindings above judge every other round.
   readonly settleAuthzEffect: typeof settleAuthzEffect
   readonly settleWireRbac: typeof settleWireRbac
 }
@@ -520,8 +513,6 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
     evaluateXffRateLimitBypass,
     evaluateTenancyCanary: (...args: Parameters<typeof evaluateTenancyCanary>) =>
       witnessAuthzVerdict(evaluateTenancyCanary(...args), 'kernel.evaluateTenancyCanary'),
-    evaluateIntraTenantRbac: (...args: Parameters<typeof evaluateIntraTenantRbac>) =>
-      witnessAuthzVerdict(evaluateIntraTenantRbac(...args), 'kernel.evaluateIntraTenantRbac'),
     evaluateSelfRoleGrant: (...args: Parameters<typeof evaluateSelfRoleGrant>) =>
       witnessAuthzVerdict(evaluateSelfRoleGrant(...args), 'kernel.evaluateSelfRoleGrant'),
     evaluateResourceScopedRbac: (...args: Parameters<typeof evaluateResourceScopedRbac>) =>
@@ -536,20 +527,6 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
     evaluateAppStatedLimits,
     evaluateFieldScopeRls: (...args: Parameters<typeof evaluateFieldScopeRls>) =>
       witnessAuthzVerdict(evaluateFieldScopeRls(...args), 'kernel.evaluateFieldScopeRls'),
-    // C111 W1-E: the same pure RBAC evaluation, reported as unbranded telemetry (never minted, never confirmed).
-    replayCounterfactualPremise: (
-      input: Parameters<typeof evaluateIntraTenantRbac>[0],
-    ): CounterfactualPremiseTelemetry => {
-      const v = assertSynchronousVerdict(
-        evaluateIntraTenantRbac(input),
-        'kernel.replayCounterfactualPremise',
-      )
-      return Object.freeze({
-        kind: 'counterfactual_premise_replay' as const,
-        wouldConfirm: v.confirmed === true,
-        rejectedBy: v.confirmed ? null : v.rejectedBy,
-      })
-    },
     evaluateFlowCanary,
     evaluateIdentityBindingOracle,
     evaluateUniversalImpact,

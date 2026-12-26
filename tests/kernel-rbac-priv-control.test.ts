@@ -18,12 +18,6 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { buildHarnessModule } from '../scripts/add-parity-pin.mts'
 import {
-  type IntraTenantRbacExchange,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import {
   evaluateSameTenantRefusedThenDone,
   type RefusedThenDoneInput,
 } from '../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
@@ -180,7 +174,7 @@ function prgVariants(): { c: CorpusCase; fault: string }[] {
   ]
 }
 
-describe('K3 privileged control: R3-05 bypass pins reject, their one-change clean twins confirm', () => {
+describe('K3 privileged control: the R3-05 bypass rounds never confirm in Tier 1', () => {
   const twins = RBAC.map(c => mutate(c, `${c.id}~clean-twin`, true, c.k3BypassPin!.cleanTwin))
   const prg = prgVariants()
   const got = verdicts([...RBAC, ...twins, ...prg.map(v => v.c)])
@@ -189,26 +183,12 @@ describe('K3 privileged control: R3-05 bypass pins reject, their one-change clea
     assert.equal(RBAC.length, 6, RBAC.map(c => c.id).join(', '))
     assert.ok(PINS.some(c => c.refusedThenDonePins !== undefined))
   })
-  for (const c of RBAC) {
-    const want = c.k3BypassPin!
-    it(`${c.id}: rejects as ${want.rejectedBy}`, () => {
+  for (const c of [...RBAC, ...twins, ...prg.map(v => v.c)])
+    it(`${c.id}: an open policy, whatever its privileged control`, () => {
       const v = got.get(c.id)!
       assert.equal(v.confirmed, false, v.reason)
-      assert.equal(v.signature, `intra_tenant_rbac_bfla/${want.rejectedBy}`)
-      assert.equal(v.reason, want.reason)
+      assert.equal(v.signature, 'wire_rbac/effect_policy_open')
     })
-    it(`${c.id}: clean twin confirms (${want.cleanTwin.description})`, () => {
-      const v = got.get(`${c.id}~clean-twin`)!
-      assert.equal(v.confirmed, true, v.reason)
-    })
-  }
-  for (const { c, fault } of prg) {
-    it(`${c.id}: PRG control rejects as ${fault}`, () => {
-      const v = got.get(c.id)!
-      assert.equal(v.confirmed, false, v.reason)
-      assert.equal(v.reason, `invalid_privileged_control: ${fault}`)
-    })
-  }
 })
 
 describe('same_tenant_refused_then_done: a 5xx / header-less 429 is never a strict refusal', () => {
@@ -231,133 +211,3 @@ describe('same_tenant_refused_then_done: a 5xx / header-less 429 is never a stri
 })
 
 // ---- Baseline-reset exemption of the in-window grant veto (synthetic GraphQL workspace-default-role shape) ----
-
-const ADMIN = { actorPersona: 'org-a:admin', actorTenant: 'org-a', actorRole: 'admin' } as const
-const MEMBER = { actorPersona: 'org-a:member', actorTenant: 'org-a', actorRole: 'member' } as const
-type Over = Partial<IntraTenantRbacExchange> & Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq'>
-const gx = (over: Over): IntraTenantRbacExchange => ({
-  origin: 'http://127.0.0.1',
-  method: 'POST',
-  path: '/metadata',
-  status: 200,
-  actorPersona: null,
-  actorTenant: null,
-  actorRole: null,
-  ...over,
-})
-const as = (p: typeof ADMIN | typeof MEMBER) => ({
-  ...p,
-  requestHeaders: { authorization: `Bearer tok-${p.actorRole}` },
-})
-const setRole = (role: string, id = 'ws_1', extra: Record<string, unknown> = {}) => ({
-  query:
-    'mutation UpdateWorkspace($data: UpdateWorkspaceInput!) { updateWorkspace(data: $data) { id defaultRole } }',
-  variables: { data: { id, defaultRole: role, ...extra } },
-})
-const READ = { query: 'query CurrentWorkspace { currentWorkspace { id defaultRole } }' }
-const ws = (role: string, field = 'currentWorkspace') => ({
-  data: { [field]: { id: 'ws_1', defaultRole: role } },
-})
-/** Admin control sets `admin`; `reset` (seq 2) restores `member`; the baseline reads it; the member probe sets `admin`. */
-function resetChain(reset: Over, extra: IntraTenantRbacExchange[] = [], beforeSeq = 3) {
-  const input: IntraTenantRbacInput = {
-    premise: {
-      kind: 'whitebox_guard',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: 'POST /metadata#gql:mutation:updateWorkspace',
-      requiredRole: 'admin',
-      scope: 'target',
-      file: 'src/workspace.resolver.ts',
-      line: 12,
-      symbol: 'updateWorkspace',
-      guardPattern: 'sibling workspace mutations require admin; updateWorkspace omits it',
-    },
-    privilegedControlExchange: gx({
-      exchangeId: 'admin_control',
-      seq: 1,
-      ...as(ADMIN),
-      requestBody: setRole('admin'),
-      responseJson: ws('admin', 'updateWorkspace'),
-    }),
-    transcript: [
-      gx({
-        ...as(ADMIN),
-        requestBody: setRole('member'),
-        responseJson: ws('member', 'updateWorkspace'),
-        ...reset,
-      }),
-      ...extra,
-    ],
-    beforeReadExchange: gx({
-      exchangeId: 'before',
-      seq: beforeSeq,
-      ...as(ADMIN),
-      requestBody: READ,
-      responseJson: ws('member'),
-    }),
-    probeExchange: gx({
-      exchangeId: 'member_probe',
-      seq: 4,
-      ...as(MEMBER),
-      requestBody: setRole('admin'),
-      responseJson: ws('admin', 'updateWorkspace'),
-    }),
-    afterReadExchange: gx({
-      exchangeId: 'after',
-      seq: 5,
-      ...as(ADMIN),
-      requestBody: READ,
-      responseJson: ws('admin'),
-    }),
-    anonExchanges: [
-      gx({
-        exchangeId: 'anon',
-        seq: 6,
-        status: 401,
-        requestBody: setRole('admin'),
-        responseJson: { errors: [{ message: 'Unauthenticated' }] },
-      }),
-    ],
-    targetTenant: 'org-a',
-    readbackField: 'defaultRole',
-  }
-  return evaluateIntraTenantRbac(input)
-}
-
-describe('K3 in-window grant veto: only a readback-field baseline reset on the probe target is exempt', () => {
-  const R = { exchangeId: 'admin_reset', seq: 2 } as const
-  it('TP: the probe request rewriting only `defaultRole`, before the baseline, still confirms', () => {
-    const v = resetChain(R)
-    assert.equal(v.confirmed, true, v.reason)
-  })
-  const vetoed: [string, Over, IntraTenantRbacExchange[]?][] = [
-    ['another object (id ws_2)', { ...R, requestBody: setRole('member', 'ws_2') }],
-    ['an extra written leaf', { ...R, requestBody: setRole('member', 'ws_1', { ownerId: 'u_9' }) }],
-    ['another URL', { ...R, path: '/metadata?x=1' }],
-    [
-      'a target naming the attested prober',
-      R,
-      [
-        gx({
-          exchangeId: 'me',
-          seq: 0,
-          ...as(MEMBER),
-          method: 'GET',
-          path: '/me',
-          responseJson: { id: 'ws_1', login: 'm1' },
-        }),
-      ],
-    ],
-  ]
-  for (const [name, reset, extra] of vetoed)
-    it(`FP: a reset on ${name} is an intervening grant`, () => {
-      const v = resetChain(reset, extra)
-      assert.equal(v.confirmed, false, v.reason)
-      // WRU-K4c: the fact id carries host seq; the two wire role-order witness arms sit first (seq 2 -> 4).
-      assert.equal(v.reason, 'intervening_share_or_grant: share/grant admin_reset#4')
-    })
-  it('FP: a reset after the baseline read rejects (the baseline never observed it)', () => {
-    const v = resetChain({ ...R, seq: 3 }, [], 2)
-    assert.equal(v.confirmed, false, v.reason)
-  })
-})

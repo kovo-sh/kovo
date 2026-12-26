@@ -5,9 +5,7 @@
   "description": "H3-P11 (rejecting FP, R3-05, intra_tenant_rbac_bfla). Disposable-twin self-leave: the admin mints a membership naming the prober ({userId: <prober>}) and a twin naming another member, deletes the twin, and the member prober removes its own membership; the admin 200 -> 404 readback is legitimate self-service, not a role bypass. The prober identity is wire-attested by the prober's own GET /api/me (peer-differential against the admin's /me, so the shared orgId drops out). Pre-fix twinMint checked only the minting actor and confirmed; a fixture whose mint request or response names a prober identity value is now disposable_twin_unattested. selfLeavePins pin the oracle-level self-leave FP plus the identical transcript minting a third member's membership (still confirms); run by tests/rbac-disposable-twin-self-leave-fp.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

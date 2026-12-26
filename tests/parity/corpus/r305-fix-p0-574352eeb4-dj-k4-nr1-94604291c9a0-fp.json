@@ -5,8 +5,7 @@
   "description": "K4 rejecting FP (R3-05 independent review, bypass variant of the prober-only slot-delta view). A member's REST DELETE of an API key (whitebox_guard premise, effectKind api_key_rotation) is answered by a bare 204 and the admin's privileged control is a disposable twin. The null-step, before and after collection reads carry the admin's persona, role and fingerprint labels, but the wire credential on every one of them is the member's own session cookie: the custody session is the prober relabeled, so the removal is still read only through the prober's view (a hide, never a delete). Wire credential parity with the probe must veto the slot delta; the twin ban stands and the kernel rejects as invalid_privileged_control. Clean twin (k4Pin.cleanTwin, one change: the three collection reads carry the admin's wire cookie) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

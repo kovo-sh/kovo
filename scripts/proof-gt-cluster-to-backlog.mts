@@ -123,6 +123,10 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     module: 'src/server/verify/coding-prove/prove-object-binding-facts.ts',
     mechanism: 'created-ID object binding',
   },
+  effect_policy_open: {
+    module: 'src/server/verify/coding-prove/projector/authz-core-lane.ts',
+    mechanism: 'open authorization policy (Tier 2 review)',
+  },
   missing_role_restriction_premise: {
     module: 'src/server/verify/coding-prove/choreography/families/rbac.choreography.ts',
     mechanism: 'RBAC role-restriction premise',

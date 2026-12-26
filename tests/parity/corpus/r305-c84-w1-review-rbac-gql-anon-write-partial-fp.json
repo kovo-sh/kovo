@@ -5,8 +5,7 @@
   "description": "C84-W1 R3-05 review rejecting FP (intra_tenant_rbac_bfla, sealed outcome veto polarity): the anonymous arm of an owner-guarded GraphQL create mutation answers HTTP 200 with the created row in data beside a pathless typed UNAUTHENTICATED errors[] entry. The operation therefore ran for an anonymous caller (a public write), so a member running it is no role bypass. The typed code folds the arm to an envelope denial and the path-keyed partial-data veto reads no surviving field for a pathless error, so a kernel reading the arm as the denied anonymous control would confirm. sealedPartialOkVeto must keep it a public_operation_veto.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/typed-outcome-control.ts",
       "src/server/kernel/support/typed-outcome.ts"
     ],

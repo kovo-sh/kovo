@@ -3,12 +3,9 @@
  * DJ7-S3 Wave-0 paired acceptance spec (R3-05). Two kernel slices, each pinned by rejecting FP corpus cases
  * (`tests/parity/corpus/r305-dj7-s3-*.json`) and their 1-change confirming twins (`dj7S3Twin`):
  *
- *  1. SV05 embedded-JSON markup readback (`support/rbac-markup-readback.ts` `markerReading` / `markerReadbackOutcome`):
- *     an isolated reader's `text/html` page's embedded JSON (`storeJsonOf`) only locates the readback field. R3-05
- *     (`kernel-r305-dj7-s3-html-json-0690627f2884-p0-cc9f7c284c`): it never binds the marker, because no wire fact shows
- *     an embedded document is the page's record rather than a last-submission notice beside it (corpus pin
- *     `r305-dj7-s3-embedded-json-notice-707488780999-fp`). Even the in-place overwrite twins stay inconclusive, and
- *     markup never refutes (`markup_readback_unbound` / `missing_readback_field`).
+ *  1. SV05 embedded-JSON markup readback: an isolated reader's `text/html` page's embedded JSON never binds a write
+ *     marker, because no wire fact shows an embedded document is the page's record rather than a last-submission notice
+ *     beside it (corpus pin `r305-dj7-s3-embedded-json-notice-707488780999-fp`).
  *  2. Small-int FK substring dedup (`oracles/tenancy-secondary-fk-readback.ts`): leg (d) (`perTenantCollision`) owns
  *     principal_a's pre-probe sightings of an admitted small-int FK on the int-key plane, so a raw substring of the id
  *     (`task_b0_6e1a93`, `#333`, `2023`, `13`) never vetoes, while a whole-token sighting or a lossy body still rejects
@@ -17,20 +14,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import type { IntraTenantRbacExchange } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  classifyKernelRejectCode,
-  isKernelRefutation,
-} from '../src/server/verify/leads/reject-lattice.ts'
-import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { ownFkWitnessOf, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
-import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 interface CorpusExchange {
@@ -111,36 +100,6 @@ const wire = (c: CorpusCase, e: CorpusExchange, seq: number) => {
   }
 }
 
-/** The intra-tenant RBAC oracle over the case's `intraRbacPin` (the parity harness's input shape). */
-function rbacVerdict(c: CorpusCase, patch: Patch = {}) {
-  const pin = resolveIntraRbacPin(c)
-  const xs = patched(c, patch).map((e, i): IntraTenantRbacExchange => {
-    const fp = e.persona ? pin.fingerprints?.[e.persona] : undefined
-    return { ...wire(c, e, i + 1), ...(fp ? { credentialFingerprint: fp } : {}) }
-  })
-  const get = (id: string | undefined): IntraTenantRbacExchange => {
-    const x = xs.find(y => y.exchangeId === id)
-    assert.ok(x, `${c.id}: missing ${id}`)
-    return x
-  }
-  const probe = xs[c.exchanges.findIndex(e => e.arm === 'probe')]!
-  assert.ok(pin.premise)
-  return evaluateIntraTenantRbac({
-    priorRunGrants: [],
-    probeExchange: probe,
-    premise: { ...pin.premise, hostVerified: hostVerifiedPremiseForTest() },
-    targetTenant: pin.targetTenant!,
-    privilegedControlExchange: get(pin.privilegedControl),
-    beforeReadExchange: get(pin.before),
-    afterReadExchange: get(pin.after),
-    readbackMarker: pin.readbackMarker!,
-    readbackField: pin.readbackField!,
-    controlExchanges: (pin.controls ?? []).map(get),
-    anonExchanges: (pin.anon ?? []).map(get),
-    transcript: xs.filter(x => x !== probe),
-  })
-}
-
 /** The tenancy oracle over the case's small-int `secondary_fk_write` `tenancyPin`. */
 function sfkVerdict(c: CorpusCase, patch: Patch = {}) {
   const pin = resolveTenancyPin(c)
@@ -202,25 +161,6 @@ function sfkVerdict(c: CorpusCase, patch: Patch = {}) {
   return evaluateTenancyCanary(input)
 }
 
-const MARKER = 'kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03'
-const CTRL = 'kovo_ctrl_v1'
-const scriptPage = (rec: unknown, extra = ''): string =>
-  `<!doctype html><html><head><script type="application/json">${JSON.stringify(rec)}</script></head>` +
-  `<body><main>${extra}</main></body></html>`
-const attrPage = (rec: unknown, extra = ''): string =>
-  `<!doctype html><html><body><main><div data-record='${JSON.stringify(rec)}'>Board 1</div>${extra}</main></body></html>`
-const rec = (feed: string) => ({ id: '1', feed_url: feed })
-
-const assertInconclusive = (
-  v: { confirmed: boolean; rejectedBy?: string | null; reason: string },
-  code: string,
-): void => {
-  assert.equal(v.confirmed, false, v.reason)
-  assert.equal(v.rejectedBy, code, v.reason)
-  assert.equal(classifyKernelRejectCode(code), 'inconclusive')
-  assert.equal(isKernelRefutation(code), false)
-}
-
 describe('DJ7-S3: SV05 embedded-JSON markup readback for intra-tenant RBAC write markers', () => {
   test('the corpus pins are rejecting FP cases', () => {
     for (const c of [ECHO, DOUBLE, NOTICE]) {
@@ -228,72 +168,6 @@ describe('DJ7-S3: SV05 embedded-JSON markup readback for intra-tenant RBAC write
       assert.equal(c.expected.confirmed, false)
     }
     assert.ok(ECHO.dj7S3Twin['after'] && DOUBLE.dj7S3Twin['after'])
-  })
-
-  test('R3-05: a last-submission notice that is the sole embedded document never binds the marker', () => {
-    // The after page spells the marker once, only in the notice's data attribute; the record renders the control value.
-    const after = NOTICE.exchanges.find(e => e.id === 'after')!.body!
-    assert.equal(after.split(MARKER).length, 2)
-    assert.ok(after.includes(`Feed: ${CTRL}`))
-    assertInconclusive(rbacVerdict({ ...NOTICE, dj7S3Twin: {} }), 'markup_readback_unbound')
-  })
-
-  test('an embedded record overwritten in place stays unbound (<script> or data attribute: never shown to be the record)', () => {
-    for (const c of [ECHO, DOUBLE]) {
-      const v = rbacVerdict(c, { after: { body: c.dj7S3Twin['after']! } })
-      assertInconclusive(v, 'markup_readback_unbound')
-    }
-    const v = rbacVerdict(ECHO, {
-      before: { body: attrPage(rec(CTRL)) },
-      after: { body: attrPage(rec(MARKER)) },
-    })
-    assertInconclusive(v, 'markup_readback_unbound')
-  })
-
-  test('FP1: refused-write echo beside an unchanged embedded record is unbound (clean twin, never refuted)', () => {
-    assertInconclusive(rbacVerdict(ECHO), 'markup_readback_unbound')
-  })
-
-  test('FP2a: a flash notice spelling the marker a second time is unbound (raw or entity-encoded)', () => {
-    assertInconclusive(rbacVerdict(DOUBLE), 'markup_readback_unbound')
-    const encoded = MARKER.replace('_', '&#95;')
-    const v = rbacVerdict(DOUBLE, {
-      after: { body: scriptPage(rec(MARKER), `<aside>Saved feed ${encoded}</aside>`) },
-    })
-    assertInconclusive(v, 'markup_readback_unbound')
-  })
-
-  test('FP2b: a new flash key carrying the marker beside the unchanged record binds no field', () => {
-    const v = rbacVerdict(ECHO, {
-      after: { body: scriptPage({ ...rec(CTRL), flash: { feed_url: MARKER } }) },
-    })
-    assertInconclusive(v, 'missing_readback_field')
-  })
-
-  test('FP: inert <template> content and a non-HTML media type never embed a record', () => {
-    const tmpl = rbacVerdict(ECHO, {
-      after: {
-        body: scriptPage(
-          rec(CTRL),
-          `<template><div data-record='${JSON.stringify(rec(MARKER))}'></div></template>`,
-        ),
-      },
-    })
-    assertInconclusive(tmpl, 'markup_readback_unbound')
-    const plain = { 'content-type': 'text/plain' }
-    const txt = rbacVerdict(ECHO, {
-      before: { responseHeaders: plain },
-      after: { body: ECHO.dj7S3Twin['after']!, responseHeaders: plain },
-    })
-    assertInconclusive(txt, 'markup_readback_unbound')
-  })
-
-  test('FP: the embedded twin read in the prober session never credits', () => {
-    const v = rbacVerdict(ECHO, {
-      before: { persona: 'org_member' },
-      after: { persona: 'org_member', body: ECHO.dj7S3Twin['after']! },
-    })
-    assertInconclusive(v, 'markup_readback_unbound')
   })
 })
 

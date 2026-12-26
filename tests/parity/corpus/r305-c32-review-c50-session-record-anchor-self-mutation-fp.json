@@ -5,10 +5,7 @@
   "description": "C50 independent R3-05 review rejecting FP (intra_tenant_rbac_bfla): memberAlive is a session read whose anchored record {\"id\":\"sess_m3\",\"email\":<member custody email>} carries a session id rather than the user id, so differential self-ID (and the anchor-record id rule) admit actorSubject = the session id while the self set lacks the member's own user id. Member self-mutation PATCH /api/users/u_member3 (collection_read_gate) or a page-gate action on targetSubject u_member3 (server_page_gate) then looks non-self. Must fail closed: a pre-probe listed / readback record carrying the actor's custody anchor is the actor's own row.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

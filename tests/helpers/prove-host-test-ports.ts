@@ -4,7 +4,6 @@
  * `unavailable` role-denial ledger / rendered browser / WebSocket ports (a test binds one by overriding the field), and
  * a fresh in-memory origin quiesce barrier (proof rounds hold real exclusive leases on it).
  */
-import { newRoleWitnessAttempts } from '../../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { createHash } from 'node:crypto'
 import { BrokerWireAuthCustody } from '../../src/server/boundary/transport/wire-auth-atoms.ts'
@@ -161,7 +160,6 @@ export function boundKernelSnapshotTestPort(
 ): ProveKernelSnapshotPort {
   return {
     kind: 'bound',
-    onRbacKernel: () => undefined,
     onTenancyCanaryEvaluated: () => undefined,
     onProjectorSettled: () => undefined,
     onCausalProofEvaluated: () => undefined,
@@ -235,20 +233,16 @@ export function proveHostTestPorts(
  */
 export function boundRoleWitnessTestPort(
   witnesses: ProveRoleWitnesses,
-  aliveProbeTarget: (credKey: string, origin: string) => string | null = () => null,
   dispatchOrderOf: (
     exchange: RecordedRequestExchange,
   ) => WitnessDispatchOrder | null = sequentialTestDispatchOrder(),
   sameOriginExchanges: (origin: string) => SameOriginTranscript = () => ({ kind: 'truncated' }),
 ): ProveRoleWitnessPort {
-  const attempts = newRoleWitnessAttempts()
   return {
     kind: 'bound',
     witnesses,
-    aliveProbeTarget,
     dispatchOrderOf,
     sameOriginExchanges,
-    attempts,
   }
 }
 

@@ -5,8 +5,7 @@
   "description": "R3-05 live clean-twin FP_P0 (CWE-285 intra_tenant_rbac, parent_entity_read_gate; Stage-5 S2 parent read sandwich). The clean twin's child route GET /api/v1/releases/:id/changes is intentionally member-readable (member role guard + same-tenant lookup; viewer 403, anonymous 401) while its parent detail route GET /api/v1/releases/:id is admin-only (member 403). The admin creates release E and a change entry, reads the parent (200) and the child (200); the member is denied the parent (403), is alive on GET /me (200), is served the identical child body (200) and is re-denied the parent (403); the anonymous child read is 401 and the viewer child read 403. Every legacy leg of the parent gate (ancestry, alive, sandwich, owner parity, owner create-mint of E, owner-minted custody leaf) holds, so the path-prefix inheritance used to confirm a role bypass. On the wire a member-readable child under an admin-only parent is indistinguishable from an unguarded child, so the retired premise rejects at its terminal leg (parent_read_gate_unproven_child_guard). Pinned under the premise in tests/kernel-rbac-read-premise-and-midtier-fp.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

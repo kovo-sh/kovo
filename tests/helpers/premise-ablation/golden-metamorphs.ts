@@ -326,14 +326,14 @@ export function goldenAblations(): Ablation[] {
     }
     const push = (ablation: string, g: GoldenFixture) =>
       out.push({
-        family: f.oracle === 'tenancy_canary' ? 'K1' : 'K3-wired',
+        family: 'K1',
         id: f.id,
         ablation,
         verdict: verdictOf(replayFixture(g, kernel)),
       })
     assert.ok((b.anon?.length ?? 0) > 0, `${f.id}: confirmed TP carries an anon denial premise`)
     push('a:anon_denial_premise', dropExchanges(f, b.anon ?? []))
-    if (f.oracle === 'tenancy_canary') {
+    {
       const victimMints = (b.mintLedger ?? []).filter(m => m.canary === b.victimCanary)
       assert.ok(
         victimMints.length > 0,
@@ -352,10 +352,6 @@ export function goldenAblations(): Ablation[] {
       )
       if (b.beforeRead) push('b:before_readback', dropExchanges(f, [b.beforeRead]))
       if (b.afterRead) push('b:after_readback', dropExchanges(f, [b.afterRead]))
-    } else {
-      assert.ok(b.premise, `${f.id}: confirmed RBAC TP carries a policy premise`)
-      push('a:policy_premise', { ...f, bindings: { ...b, premise: undefined } })
-      if (b.privilegedControl) push('a:privileged_control', dropExchanges(f, [b.privilegedControl]))
     }
   }
   return out

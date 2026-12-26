@@ -5,9 +5,7 @@
   "description": "Independent R3-05 review of C68-W2-K2 (h2) rejecting FP (intra_tenant_rbac_bfla, parent_entity_read_gate). The member is denied the parent read of owner-minted E (GET parent -> 403, owner 200 returning a server-minted org-member share token, post-probe re-denial 403) and reads a child resource using that server-minted capability token in an added query parameter (anonymous 401). Every other leg passes (owner create-mint of E, owner create-mint of child item, post-denial alive, owner read of the probe request in window). An added query or header carrying a server-minted token or foreign credential is an entitled capability, not a role bypass: rejects as read_framing_minted_extension.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/collection-membership.ts"
     ],
     "classes": [

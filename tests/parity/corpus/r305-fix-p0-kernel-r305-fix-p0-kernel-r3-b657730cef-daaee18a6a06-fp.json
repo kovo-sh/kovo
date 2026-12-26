@@ -6,8 +6,7 @@
   "description": "R3-05 d645e9d6a6f9 clean twin: with no host-bound field the probe sole body marker binds only inside a record that states the probe target's own identity. Here the readback identifies each client by a tenant-joined composite key (no whole-token mention of the probe path id), so the real target is not a naming slot, and a singleton lastAttempt summary that references the target id by a bare scalar is the sole naming slot. The member PUT is rejected and only recorded in that summary; the client record keeps the owner's control write. The nested singleton summary never states the target's identity, so it binds nothing and fails closed (confirmed: false).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/rbac-probe-marker.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

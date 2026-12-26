@@ -29,7 +29,7 @@ import type {
 } from '../../kernel/oracles/resource-scoped-rbac.ts'
 import type { PriorGrantEpochFact } from '../../kernel/support/prior-grant-epoch.ts'
 import type { CustodyIdClaim } from '../../kernel/support/scoped-capability-lattice.ts'
-import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
+import type { LiveRoleDenialWitness } from '../inline/role-denial-witness.ts'
 import {
   extractResourceScopedWitnesses,
   scopedPersonaRankFromFactLog,
@@ -76,7 +76,7 @@ export interface ResourceRbacSettlementInput {
   /** The `mutationCanary` the probe itself carried (a control's own canary is never the probe's marker). */
   readonly mutationMarker: ProbeMarkerRead
   /** The run's same-origin, same-tenant denial ledger (`[]` when no live ledger backs the host: no asymmetry seen). */
-  readonly tenantGlobalWitnesses: readonly LiveDynamicDenialWitness[]
+  readonly tenantGlobalWitnesses: readonly LiveRoleDenialWitness[]
   /** Host-custody identity tokens of a persona (never the response it is anchored against). */
   readonly selfTokensOf: (persona: string) => readonly string[]
   /** Origin quiescence over the whole round transcript (the kernel's quiesce window covers every fact). */
@@ -194,7 +194,7 @@ function asymmetricScopes(
 
 /** Tenant_global ledger witnesses between the pair off `r2` order them in exactly one direction. */
 function tenantGlobalAsymmetric(
-  ledger: readonly LiveDynamicDenialWitness[],
+  ledger: readonly LiveRoleDenialWitness[],
   a: string,
   b: string,
   r2: string,
@@ -212,7 +212,7 @@ function tenantGlobalAsymmetric(
  * to tenant-global dominance), so no tenant-wide order ranks the pair and only a resource-scoped order can.
  */
 export function globalDominanceCounterCell(
-  ledger: readonly LiveDynamicDenialWitness[],
+  ledger: readonly LiveRoleDenialWitness[],
   a: string,
   b: string,
 ): boolean {

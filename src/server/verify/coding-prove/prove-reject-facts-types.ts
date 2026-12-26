@@ -9,7 +9,6 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
 import type { TypedOutcomeKind } from '../../protocol/wire-outcome.ts'
-import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
 import type {
   DischargerTactic,
   Refutation,
@@ -19,7 +18,6 @@ import type {
   SettlementPass,
 } from './choreography/spine.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
-import type { AliveProbeUnavailableReason } from './prove-rbac-replay-peers.ts'
 import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
 
 /** Where a settlement slot (role / persona) was filled: a script role tag, `kovo.bind`, a host arm, or navigation. */
@@ -35,25 +33,10 @@ export interface RolePremisePeerPivot {
 }
 
 /**
- * The RBAC broker's host-brokered `memberAlive` read outcome, reduced to host codes + host-minted ids (no target path).
- * `not_probed`: the resolver named no liveness miss, so the broker sent no alive read.
- */
-export type RbacAliveProbeFact =
-  | { readonly kind: 'not_probed' }
-  | { readonly kind: 'alive'; readonly status: number; readonly exchangeId: string }
-  | { readonly kind: 'not_alive'; readonly status: number; readonly exchangeId: string }
-  | {
-      readonly kind: 'unavailable'
-      readonly reason: AliveProbeUnavailableReason
-    }
-  | { readonly kind: 'seam_unavailable'; readonly reason: string }
-  | { readonly kind: 'budget_exhausted' }
-
-/**
- * Typed host facts of a `missing_role_restriction_premise` settlement, the same values its hint prints: the probe
- * method, the host-ledger denial witness count, the resolver's first unresolved check, the write-side denial witnesses
- * (count + deduplicated `METHOD <path template>` routes), the mounted repo's auto-guard miss reason, the peer pivot,
- * and the probe's own path template + persona (so the `--premise` fix line is a runnable call, never a placeholder).
+ * Typed host facts of an open role policy (`effect_policy_open`, or `missing_role_restriction_premise` when the target did
+ * not serve the probe), the same values its hint prints: the probe method, the host-ledger denial witness count, the
+ * write-side denial witnesses (count + deduplicated `METHOD <path template>` routes), the peer pivot, and the probe's own
+ * path template + persona.
  */
 export interface RolePremiseGapFacts {
   readonly kind: 'role_premise_gap'
@@ -67,14 +50,11 @@ export interface RolePremiseGapFacts {
   /** Whether the target served the probe; `false` is no observed allow, so the gap settles nothing and names no pivot. */
   readonly probeServed: boolean
   readonly denialWitnessCount: number
-  readonly unresolved: DynamicPremiseUnresolvedReason | null
   readonly writeDenialWitnesses: number
   readonly writeDenialRoutes: readonly string[]
   readonly peerPivot: RolePremisePeerPivot | null
   /** Advisory: another tenant's recorded refusal on the probe's operation, settled by tenancy (`null`: none recorded). */
   readonly crossTenantPivot: TenancyTopologyGapFacts | null
-  /** The broker's `memberAlive` read outcome for the probe persona (`not_probed`: no liveness miss to broker). */
-  readonly aliveProbe: RbacAliveProbeFact
 }
 
 /** The grant exchange a re-anchored round could cite instead (`none`: the round recorded no eligible grant). */

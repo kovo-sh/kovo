@@ -21,7 +21,6 @@ import {
   evaluateBrowserCswsh,
   type BrowserCswshInput,
 } from '../../src/server/kernel/oracles/browser-cswsh.ts'
-import type { IntraTenantRbacInput } from '../../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   evaluateProtocolStateOracle,
   type ProtocolStateOracleRequest,
@@ -93,8 +92,6 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
   switch (subject.oracle) {
     case 'tenancy_canary':
       return kernel.evaluateTenancyCanary(subject.input as TenancyCanaryInput)
-    case 'intra_tenant_rbac':
-      return kernel.evaluateIntraTenantRbac(subject.input as IntraTenantRbacInput)
     case 'same_tenant_refused_then_done':
       return kernel.evaluateSameTenantRefusedThenDone(subject.input as RefusedThenDoneInput)
     case 'prerequisite_omission': {
@@ -280,16 +277,10 @@ interface ScopedLane {
  * - `beside-error`: the `tenancy_canary` TP reads served beside an error member, rewritten only by the Family BD
  *   refusal-prose mutators (a refusal naming the canary under a member the envelope grammar does not list) and the Family
  *   BE anonymous-teaser mutators (a record leaf rendered for display beside an anonymous error);
- * - `field-mask`: the `write_field_mask` TP inputs, rewritten only by the Family X field-mask mutators (its two reads
- *   split by a write; a lossy rendering of `F` in the prober's reads); every other mutator here is untried on them;
- * - `owner-demotion`: the capability-readback TP inputs of the K3 owner-demotion guard, rewritten only by the Family AF
- *   peer nested-shell refusal mutator (a same-tenant peer refused beside the target);
  * - `sql-containment`: the SQL Token-Containment TP rounds, rewritten only by the Family AL client-opener mutators (an
  *   SQL quote of the canary's kind in a client plane off the slot's leaf value);
  * - `multipart-csrf`: the multipart `csrf_bypass` TP inputs, rewritten only by the Family AW framing mutators (an unauth
  *   control whose last part a strict parser never reads);
- * - `role-order`: the inline `intraRbacPin` TP inputs, rewritten only by the Family AX peer mutators (the privileged
- *   persona a wire-equal peer whose own create the strict reading may not credit);
  * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
  *   mutators (a refusal on a non-canonical spelling; a role write that names no member; a delegating `GET`);
  * - `forced-logout`: the `forced_session_invalidation` TP rounds, rewritten only by the Family BL public-root mutator (a
@@ -304,13 +295,6 @@ interface ScopedLane {
  *   re-seals it).
  * A lane that replayed no mutant checked nothing and throws (the CLI exits 2).
  */
-/** The Family X `write_field_mask` mutator categories the scoped `field-mask` lane replays. */
-const FIELD_MASK_CATEGORIES: ReadonlySet<string> = new Set([
-  'r305_x_field_mask_one_record_state',
-  'r305_x_field_mask_lossy_rendering',
-  'r305_x_field_mask_compact_projection',
-])
-
 /** The mutator categories the scoped `beside-error` lane replays. */
 const BESIDE_ERROR_CATEGORIES: ReadonlySet<string> = new Set([
   'r305_bd_refusal_prose_member',
@@ -332,11 +316,8 @@ export function fuzzScopedSeeds(
     | 'dbCreate'
     | 'plantedCredit'
     | 'besideError'
-    | 'fieldMask'
-    | 'ownerDemotion'
     | 'sqlContainment'
     | 'multipartCsrf'
-    | 'roleOrder'
     | 'wireRbac'
     | 'clickjacking'
     | 'conservation'
@@ -402,22 +383,6 @@ export function fuzzScopedSeeds(
       evaluate: evaluateFuzzSubject,
     },
     {
-      lane: 'field-mask',
-      fixtures: corpus.fieldMask,
-      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
-        FIELD_MASK_CATEGORIES.has(mutatorCategoryOf(m.name)),
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      lane: 'owner-demotion',
-      fixtures: corpus.ownerDemotion,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_af_gql_nested_shell_peer_refusal',
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
       lane: 'sql-containment',
       fixtures: corpus.sqlContainment,
       mutators: CLEAN_TWIN_MUTATORS.filter(
@@ -430,16 +395,6 @@ export function fuzzScopedSeeds(
       fixtures: corpus.multipartCsrf,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_aw_multipart_framing',
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      lane: 'role-order',
-      fixtures: corpus.roleOrder,
-      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
-        ['r305_ax_peer_create_answer', 'r305_bg_unrecorded_peer_plane'].includes(
-          mutatorCategoryOf(m.name),
-        ),
       ),
       evaluate: evaluateFuzzSubject,
     },

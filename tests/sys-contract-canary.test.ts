@@ -17,6 +17,7 @@
  *        symlink refusal.
  *   5. R4-H-3 / R3-08 security-primitive production reachability, pinned to the live coding-prove path.
  */
+import { EFFECT_POLICY_OPEN } from '../src/server/core/ports/reject-reason-codes.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -1946,12 +1947,12 @@ test("Check 23: kovo.http csrf:'omit' is one contract across the sandbox parser,
     assert.ok(dts.includes(phrase), `kovo.d.ts documents: ${phrase}`)
 })
 
-test('Check 24: the intra_tenant_rbac help states the sibling-GET ancestor-prefix contract the premise resolver checks', () => {
+test('Check 24: the intra_tenant_rbac help states the refusals the role kernels confirm on, and the open policy beside them', () => {
   const route = ORACLE_SPEC_REGISTRY.find(s => s.canonicalName === 'intra_tenant_rbac')
   assert.ok(route?.kind === 'route', 'intra_tenant_rbac is a registry route')
-  assert.ok(route.note?.includes('sibling GET at an ancestor prefix of the probe path'), String(route.note))
-  assert.ok(!route.note?.includes('under the probe path'), 'no "under" wording (the check is a path-prefix match)')
-  assert.ok(route.note?.includes('post-denial'), 'the liveness read must follow the denial')
+  assert.ok(route.note?.includes('canonical spelling before and after the probe'), String(route.note))
+  assert.ok(route.note?.includes(EFFECT_POLICY_OPEN), 'a served action nobody was refused is no confirmation')
+  assert.ok(!route.note?.includes('sibling GET'), 'a denial of another operation is no premise')
 })
 
 // ------------------------------------------------------------------------------------------------ unified agent CLI

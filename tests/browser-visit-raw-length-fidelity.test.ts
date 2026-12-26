@@ -106,7 +106,7 @@ async function visitHarness(
   const factLog = new HostFactLog()
   const persisted: BrokerExchangeResult[] = []
   const ledger: LiveRoleDenialExchange[] = []
-  const denials = new LiveRoleDenialLedger({ custodyOf: () => [] })
+  const denials = new LiveRoleDenialLedger({})
   denials.recordExchange = ex => void ledger.push(ex)
   const records: WireTapRecord[] = []
   const recorder = createBrowserVisitRecorder({
@@ -206,7 +206,7 @@ describe('rendered-visit host facts keep the wire body length', () => {
       count: () => undefined,
       factLog,
       persist: () => 'ex_again',
-      liveRoleDenial: { ledger: new LiveRoleDenialLedger({ custodyOf: () => [] }) },
+      liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
     })
     again.record(persisted[0]!, null)
     assert.ok(!factLog.getExchange('ex_again')?.rawResponseBody?.includes(TOKEN))

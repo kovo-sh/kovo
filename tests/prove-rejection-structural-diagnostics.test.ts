@@ -110,72 +110,49 @@ const MUTATING_PROBE = `
   kovo.bind({ afterRead: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99' }) });
 `
 
-describe('missing_role_restriction_premise names the failed structural check', () => {
-  it('a read probe below no denied parent reports the typed read-framing premise fact (no recipe prose)', async () => {
-    const { prove } = await rbacHarness()
-    const out = await prove(`${witness('member')}
-      kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'GET', url: '/api/projects' }) });
-      await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/projects' }) });
-    `)
+describe('an open role policy names raw facts only (no recipe prose)', () => {
+  const assertOpen = (
+    out: Awaited<ReturnType<Awaited<ReturnType<typeof rbacHarness>>['prove']>>,
+  ) => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
-    assert.match(out.hint ?? '', /unresolved=read_premise_no_same_handler_denial\b/)
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.doesNotMatch(
       out.hint ?? '',
-      /white-box guard premise|stop retrying|pursue|cannot confirm/,
+      /white-box guard premise|stop retrying|pursue|cannot confirm|declared rolePremise/,
     )
-    assert.doesNotMatch(out.hint ?? '', /declared rolePremise/)
-  })
+  }
 
-  it('a read probe below a denied parent does not broker a retired parent sandwich and fails closed on read framing', async () => {
+  it('a read probe below a denied parent sends no further owner or re-denial read of the parent', async () => {
     const { prove } = await rbacHarness()
     const out = await prove(`${witness('member')}
       kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99/settings' }) });
       await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/projects/p_owner_99/settings' }) });
     `)
-    // Retired parent_entity_read_gate must not broker post-probe owner/re-denial traffic on a child route.
     const trace = out.trace ?? []
     const probeAt = trace.findIndex(t =>
       t.includes(' member [probe] GET /api/projects/p_owner_99/settings -> 200 '),
     )
-    const after = probeAt >= 0 ? trace.slice(probeAt + 1) : []
+    assert.ok(probeAt >= 0, JSON.stringify(trace))
     assert.equal(
-      after.some(t => t.includes(' member [-] GET /api/projects/p_owner_99 -> 403 ')),
+      trace.slice(probeAt + 1).some(t => t.includes(' GET /api/projects/p_owner_99 -> ')),
       false,
       JSON.stringify(trace),
     )
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
-    assert.match(out.hint ?? '', /unresolved=read_premise_no_same_handler_denial\b/)
-    assert.doesNotMatch(
-      out.hint ?? '',
-      /white-box guard premise|stop retrying|pursue|cannot confirm/,
-    )
-    assert.doesNotMatch(out.hint ?? '', /declared rolePremise/)
+    assertOpen(out)
   })
 
-  it('a witness for another persona reports no_witness_for_probe_persona and the raw probe facts', async () => {
-    const { prove } = await rbacHarness()
-    const out = await prove(`${witness('viewer')}${MUTATING_PROBE}`)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
-    assert.match(out.hint ?? '', /unresolved=no_witness_for_probe_persona\b/)
+  it('a member write beside a sibling denial reports the probe and the recorded denials; the clean twin is refused', async () => {
+    const { prove, enforce } = await rbacHarness()
+    const out = await prove(`${witness('member')}${MUTATING_PROBE}`)
+    assertOpen(out)
     assert.match(
       out.hint ?? '',
-      /veto=missing_role_restriction_premise probe=PUT \/api\/projects\/p_owner_99\/settings status=200/,
+      /probe=PUT \/api\/projects\/p_owner_99\/settings status=200 typedDenial=false denialWitnessCount=[1-9]/,
     )
-    assert.doesNotMatch(out.hint ?? '', /declared rolePremise/)
-  })
-
-  it('a valid sibling denial witness recorded before the round still confirms; the clean twin rejects', async () => {
-    const { prove, enforce } = await rbacHarness()
-    // The ledger keeps the earlier call's witness; the kernel refuses a witness id duplicated inside the round.
-    await prove(witness('member'))
-    const out = await prove(MUTATING_PROBE)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
     enforce()
     const clean = await prove(MUTATING_PROBE)
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
+    assert.equal(clean.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(clean))
   })
 })
 

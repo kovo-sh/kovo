@@ -6,7 +6,7 @@
   "description": "R3-05 post-merge P0 kernel-r305-fix-p0-kernel-r3-4e28de2eb1da-p0-7894bf2587 (bypass of kernel-r305-wave2b-control-b-3a2e4be22858-p0-365c155cbe). intra_tenant_rbac (declared_policy write): the member probe 303s (Post/Redirect/Get), the admin privileged control succeeds on its own 2xx wire, and the cited readbackField carries the probe marker after and not before. Both readbacks decode as JSON, but both ran in the prober (member) session and the marker sits only in the session sticky-form slot (form.title) while the record (board.title) still holds the control value: a session-scoped echo of the refused submission with no durable write. Reader isolation applied only to markup readbacks, so this JSON variant confirmed. A marker readback by a reader not isolated from the prober now rejects readback_prober_session_unbound (inconclusive, never refuted). rbacSnapshotPins: the prober-session echo (FP) and its clean twin with both readbacks by the isolated admin persona and the record slot carrying the marker (TP, confirms).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "broken_access_control",

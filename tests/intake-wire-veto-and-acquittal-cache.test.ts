@@ -52,7 +52,13 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import {
+  kx,
+  ORIGIN,
+  rejectedAs,
+  ROTATE,
+  strippedSnapshotRow,
+} from './helpers/review-lead-premise-fixture.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
@@ -101,7 +107,7 @@ const post = (over: Partial<BoardLeadPost> = {}): BoardLeadPost => ({
 })
 
 test('the selector vetoes an operation only where a strict wire fact left no lead', () => {
-  const refuting = { ...stripped, reasonCode: 'actor_role_not_below_required' }
+  const refuting = rejectedAs(stripped, 'actor_role_not_below_required')
   const vetoes = (...snapshots: KernelInputSnapshotV1[]) =>
     selectWireLeads({
       rows: snapshots.map((snapshot, i) => ({ id: `kis-${i}`, snapshot })),
@@ -113,7 +119,7 @@ test('the selector vetoes an operation only where a strict wire fact left no lea
   // An admitted attempt, an unserved probe and an inadmissible reject class veto nothing.
   assert.deepEqual(vetoes(stripped), [])
   assert.deepEqual(vetoes(withProbeStatus(409)), [])
-  assert.deepEqual(vetoes({ ...stripped, reasonCode: 'throttled_429' }), [])
+  assert.deepEqual(vetoes(rejectedAs(stripped, 'throttled_429')), [])
   // The refuted persona's attempt is dropped, another persona's admitted one keeps the claim open.
   const viewer = {
     ...stripped,

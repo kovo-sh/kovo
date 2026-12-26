@@ -17,10 +17,6 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import {
   evaluateResourceScopedRbac,
   type ResourceRestrictionPremise,
   type ResourceScopedRbacInput,
@@ -30,115 +26,10 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { inputWithWireText } from './helpers/wire-text-fixtures.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
-const PIN = 'r305-oracle-shape-b1-session-teardown-401-fp'
-const BARE = 'Bearer realm="api"'
-
-interface C32Pin {
-  readonly id: string
-  readonly side: 'fp' | 'tp'
-  readonly expectedRejectedBy?: string
-  readonly input: IntraTenantRbacInput
-}
-interface PinDoc {
-  readonly id: string
-  readonly side: string
-  readonly expected: { readonly confirmed: boolean }
-  readonly covers: { readonly files: readonly string[] }
-  readonly c32Pins: readonly C32Pin[]
-}
-const pinDoc = (): PinDoc =>
-  JSON.parse(readFileSync(join(CORPUS_DIR, `${PIN}.json`), 'utf8')) as PinDoc
-
-/** The corpus clean twin with the member sibling 401's response headers replaced. */
-function guarded401(headers: Record<string, string>): IntraTenantRbacInput {
-  const tp = pinDoc().c32Pins.find(p => p.side === 'tp')!
-  const input = structuredClone(tp.input)
-  const transcript = (input.transcript ?? []).map(x =>
-    x.exchangeId === 'member_sib'
-      ? { ...x, responseHeaders: { 'content-type': 'application/json', ...headers } }
-      : x,
-  )
-  return inputWithWireText({ ...input, transcript })
-}
-const verdict401 = (headers: Record<string, string>) => evaluateIntraTenantRbac(guarded401(headers))
-
-describe('guarded-401: RFC 9110 WWW-Authenticate is not a session teardown', () => {
-  test('corpus pin: FP twins reject at the 401 guard, the bare-challenge clean twin confirms', () => {
-    const doc = pinDoc()
-    assert.equal(doc.side, 'fp')
-    assert.equal(doc.expected.confirmed, false)
-    assert.ok(doc.covers.files.includes('src/server/kernel/oracles/intra-tenant-rbac-principal.ts'))
-    assert.ok(doc.c32Pins.some(p => p.side === 'fp') && doc.c32Pins.some(p => p.side === 'tp'))
-    for (const pin of doc.c32Pins) {
-      const r = evaluateIntraTenantRbac(inputWithWireText(pin.input))
-      if (pin.side === 'tp')
-        assert.equal(r.confirmed, true, `${pin.id}: ${r.rejectedBy} ${r.reason}`)
-      else {
-        assert.equal(r.confirmed, false, `${pin.id} must reject`)
-        assert.equal(r.rejectedBy, pin.expectedRejectedBy, `${pin.id}: ${r.reason}`)
-      }
-    }
-  })
-
-  test('401 with a bare protection-space challenge passes the guarded-401 denial', () => {
-    for (const challenge of [
-      BARE,
-      'Bearer',
-      'Bearer realm=api',
-      'Bearer realm = "api"',
-      'Basic realm="WallyWorld", charset="UTF-8"',
-      'Bearer realm="api", Basic realm="legacy, v1"',
-      'Bearer realm="a \\"quoted\\" realm"',
-    ]) {
-      const r = verdict401({ 'www-authenticate': challenge })
-      assert.equal(r.confirmed, true, `${challenge}: ${r.rejectedBy} ${r.reason}`)
-    }
-  })
-
-  test('session teardown beside a bare challenge still rejects fail-closed (0% FP)', () => {
-    const teardowns: ReadonlyArray<Record<string, string>> = [
-      { 'set-cookie': 'session=; Max-Age=0' },
-      { 'set-cookie': 'sid=x; Expires=Thu, 01 Jan 1970 00:00:00 GMT' },
-      { 'set-cookie': 'sid=rotated-value; Path=/' },
-      { 'clear-site-data': '"cookies"' },
-      { 'proxy-authenticate': 'Basic realm="proxy"' },
-    ]
-    for (const extra of teardowns) {
-      const r = verdict401({ 'www-authenticate': BARE, ...extra })
-      assert.equal(r.confirmed, false, `${JSON.stringify(extra)} must reject`)
-      assert.equal(r.rejectedBy, 'sibling_401_denial_unguarded', r.reason)
-    }
-  })
-
-  test('a non-bare or unparseable challenge still rejects fail-closed', () => {
-    for (const challenge of [
-      'Bearer error="invalid_token"',
-      `${BARE}, error="invalid_token"`,
-      'Bearer realm="api", error=invalid_token, error_description="expired"',
-      'Bearer error="insufficient_user_authentication", acr_values="mfa"',
-      `${BARE}, scope="admin"`,
-      'Digest realm="api", nonce="abc", stale=true',
-      'Negotiate YIIBhgYGKwYBBQUC',
-      'realm="api"',
-      'Bearer realm="api" error="invalid_token"',
-      'Bearer realm="api',
-      'Bearer realm=',
-      '"Bearer" realm="api"',
-      ',',
-      ' , , ',
-    ]) {
-      const r = verdict401({ 'www-authenticate': challenge })
-      assert.equal(r.confirmed, false, `${challenge} must reject`)
-      assert.equal(r.rejectedBy, 'sibling_401_denial_unguarded', `${challenge}: ${r.reason}`)
-    }
-  })
-})
-
 // ---- resource-scoped RBAC: canonical no-read-state premise over a typed read denial ----
 
 const ORIGIN = 'http://127.0.0.1:4411'

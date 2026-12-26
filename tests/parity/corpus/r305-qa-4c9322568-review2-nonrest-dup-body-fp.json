@@ -6,8 +6,7 @@
   "description": "R3-05 independent review pin for QA-4C9322568-FLUSH1-DUP-QUERY-KEYS: in tenancy-secondary-fk.ts, the non-REST anonymous control check previously gated only on operationKey (decoded via last-wins JSON.parse) and sameQueryReading, skipping body-level duplicate-key / case-collision validation whenever transport !== 'rest'. On a clean-twin first-wins GraphQL or JSON-RPC server where the probed mutation is publicly accessible while an unrelated privileged mutation requires auth, an anonymous control carrying a repeated JSON key in its request body was refused on the first-wins operation while folding last-wins to the probe operationKey and falsely crediting missing_same_operation_anon_control. Companion hardening in the same review also closes asymmetric REST body checks and unsafe 64-bit numeral / empty-vs-null body folds in intra-tenant-rbac.ts, intra-tenant-rbac-premises.ts, and tenancy-handle-squat.ts. Replayed by tests/kernel-dup-query-key-class-flush.test.ts: the repeated-key anon control rejects missing_same_operation_anon_control while its single-key clean twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-handle-squat.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts"
     ],

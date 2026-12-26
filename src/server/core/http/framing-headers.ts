@@ -35,6 +35,3 @@ export function framingHeadersOf(
     string,
   ])[] as FramingHeaderSet
 }
-
-/** A request the host composes itself, with no recorded framing to carry. */
-export const NO_FRAMING_HEADERS: FramingHeaderSet = framingHeadersOf({}, () => false)

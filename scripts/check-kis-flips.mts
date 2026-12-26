@@ -64,27 +64,10 @@ const hasTable = (db: DatabaseSync, table: string): boolean =>
   db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table) !==
   undefined
 
-/** Legacy fingerprint-less RBAC capsules: the run's own broker attestation restores the principal on replay. */
-function brokerCredentials(
-  db: DatabaseSync,
-): ((runId: string, id: string) => string | null) | null {
-  if (!hasTable(db, 'broker_exchanges')) return null
-  const cols = db.prepare("SELECT 1 FROM pragma_table_info('broker_exchanges') WHERE name = ?")
-  if (cols.get('credential_fingerprint') === undefined) return null
-  const lookup = db.prepare(
-    'SELECT credential_fingerprint AS fp FROM broker_exchanges WHERE id = ? AND run_id = ?',
-  )
-  return (runId, id) => {
-    const fp = lookup.get(id, runId)?.fp
-    return typeof fp === 'string' ? fp : null
-  }
-}
-
 function replayDatabase(path: string, t: Tally, changes: KisFlipChange[]): void {
   using db = new DatabaseSync(path, { readOnly: true })
   ++t.databases
   if (!hasTable(db, 'kernel_input_snapshots')) return
-  const credentialOf = brokerCredentials(db)
   const exchangesOf = sqliteKisExchangeResolvers(db)
   const rows = db.prepare(
     'SELECT run_id, oracle, outcome, snapshot_json FROM kernel_input_snapshots ORDER BY run_id, attempt_index, id',
@@ -108,10 +91,7 @@ function replayDatabase(path: string, t: Tally, changes: KisFlipChange[]): void 
       continue
     }
     if (read?.ok && read.storage !== 'v3_content_addressed') ++t.legacyUpcastSnapshots
-    const after = evaluateSnapshot(
-      s,
-      credentialOf ? f => credentialOf(runId, f.exchangeId) : undefined,
-    )
+    const after = evaluateSnapshot(s)
     if (after === null) {
       if (s.custody === 'host_gap') ++t.hostGapSnapshots
       else if (s.custody === 'kernel_direct') ++t.kernelDirectSnapshots

@@ -5,7 +5,7 @@
   "description": "C60 EvidenceView migration of intra-tenant-rbac, independent R3-05 review pin (rejecting FP, intra_tenant_rbac_bfla). The intervening-mutation veto over the before/after readback window stands unless sealed host order places the mutation surely before (after) the window and every cited arm. A same-tenant mutation whose completion seq lies before the before-read but whose host stamps straddle the before-read send, or that is unstamped in a stamped transcript, must stay intervening_role_mutation; the clean twin (mutation surely completed before the before-read was sent) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",

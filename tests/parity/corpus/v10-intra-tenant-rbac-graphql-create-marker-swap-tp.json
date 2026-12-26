@@ -5,7 +5,7 @@
   "description": "Tenant-A member runs an owner-guarded GraphQL create mutation with a host-minted marker; the owner's privileged control is the SAME operation, target, and argument tree, differing only in the marker leaf (a benign owner value, never the marker). The anon twin is denied and the marker is read back after the probe (R3-05 marker-swap control). R3-05 (731dba77eccc, coordinator 12-17): the created skill is PREPENDED to the list, so the marker lands in a new entry with no record id held in both reads; a host-bound readbackField no longer binds a prepended entry (missing_readback_field).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
     ],

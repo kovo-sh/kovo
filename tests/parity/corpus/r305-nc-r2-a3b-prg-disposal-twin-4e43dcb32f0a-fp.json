@@ -5,8 +5,7 @@
   "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla): the admin's PRG (303) form-POST control on a freshly minted sibling twin is 'read back' only through the prober's own session: the before-read mirrored onto the twin (only the id slot swapped) answers 404 strictly between control and probe, but to the member persona, a no-visibility principal whose not-found attests nothing about the twin's disposal. The disposal readback must come from the before-read's one named custody session, provably distinct from the prober. Must reject (disposable_twin_unattested).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/support/rbac-priv-control.ts"
     ],
     "classes": [

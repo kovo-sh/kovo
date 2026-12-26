@@ -116,15 +116,6 @@ function spacedDispatchOrder(o: WitnessDispatchOrder | null, slots: 2 | 4): Host
 }
 
 /**
- * Pre-round ledger witness stamps (host-recorded before this round; foreign hops during it are the origin quiesce
- * gate's), each its own span on one axis below every {@link afterPreRound}-shifted round stamp: `sent = 2*sentAfter+1`,
- * `done = 2*seq`, so `a.done < b.sent` iff `a.seq <= b.sentAfter` (b was dispatched after a completed: the ledger's own
- * post-denial rule, never completion order). An unknown or out-of-range order stays unstamped (fail closed).
- */
-export const preRoundHostOrder = (o: WitnessDispatchOrder | null): HostOrderFields =>
-  spacedDispatchOrder(o, 2)
-
-/**
  * DB-BINDING S2: the tenancy view's run-wide exchange stamps (`prove-prior-run-grants.ts`), the same dispatch rule as
  * {@link preRoundHostOrder} spaced 4 integers per fact-log completion: `4s` the completion of fact `s`, `4s+1` / `4s+2`
  * a host DB read begun / ended with `s` the high-water ({@link runAxisDbReadSpan}), `4s+3` the dispatch of an exchange
@@ -152,13 +143,6 @@ export function runAxisDbReadSpan(
     startOrder: 4 * startHighWater + 1,
     endOrder: 4 * endHighWater + 2,
   })
-}
-
-/** The round-stamp shift past every pre-round witness stamp (`1` when none: round ticks start at 1). */
-export function preRoundShift(preRound: readonly { readonly doneOrder?: number | null }[]): number {
-  let top = 0
-  for (const o of preRound) top = Math.max(top, o.doneOrder ?? 0)
-  return top + 1
 }
 
 /** A round stamp shifted past the pre-round witness stamps ({@link preRoundShift}; unstamped stays unstamped). */

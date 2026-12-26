@@ -19,7 +19,7 @@ import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budg
 import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import type { SameOriginTranscript } from '../verify/coding-prove/prove-host-ports.ts'
-import { attestedAuthHeaderNames } from '../verify/inline/live-dynamic-role-premises.ts'
+import { attestedAuthHeaderNames } from '../verify/inline/role-denial-witness.ts'
 import { toWitnessSnapshot } from './live-role-denial-classify.ts'
 import type { LedgerHostOrder, VetoTranscriptExchange } from './live-role-denial-ledger.ts'
 

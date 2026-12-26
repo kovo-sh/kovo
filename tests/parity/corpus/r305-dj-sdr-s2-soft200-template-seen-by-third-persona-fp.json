@@ -5,10 +5,7 @@
   "description": "DJ-SDR S2 CE-12 clean twin: the founder (a third persona) receives the curator's refusal skeleton on its own request, so the page is a shared template, never a curator-specific refusal (`soft_denial_template_seen_by_owner` under the persona-only veto predicate): the wire order stays silent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/causal/role-order-witness.ts",
-      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
-      "src/server/kernel/support/rbac-wire-soft-denial.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts"
     ],
     "classes": [
       "bfla",
