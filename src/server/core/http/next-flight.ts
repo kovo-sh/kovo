@@ -14,7 +14,7 @@ import {
   type RowDenialKind,
   rowDenialKind,
 } from './flight-row-classify.ts'
-import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
+import { type FlightCeilingReason, resolveFlightRefs, readFlightStream } from './flight-framing.ts'
 import {
   type HeaderBag,
   hasMediaType,
@@ -375,6 +375,8 @@ function classifyFlightObjectRow(
 interface FlightScanResult {
   /** Stream cut mid length-prefixed chunk, over the byte ceiling, or cyclic / over-deep / amplified refs. */
   failClosed: boolean
+  /** Why no value was read, when the stream itself (never a row of the target) is the reason. */
+  unread: FlightCeilingReason | null
   flightRowCount: number
   sawAuthRedirect: boolean
   sawRscAuthDenial: boolean
@@ -465,13 +467,14 @@ function classifyFlightJsonRow(
   }
 }
 
-function scanFlightBody(
+export function scanFlightBody(
   rawBody: string | null | undefined,
   requestOrigin: FlightRequestOrigin,
   strict = false,
 ): FlightScanResult {
   const res: FlightScanResult = {
     failClosed: false,
+    unread: null,
     flightRowCount: 0,
     sawAuthRedirect: false,
     sawRscAuthDenial: false,
@@ -484,8 +487,9 @@ function scanFlightBody(
     firstDataValue: undefined,
   }
   if (typeof rawBody !== 'string' || rawBody.trim().length === 0) return res
-  const { rows, truncated } = readFlightRows(rawBody) // over-cap -> truncated: a clipped prefix is never the whole stream
-  res.failClosed = truncated
+  const read = readFlightStream(rawBody)
+  if (read.kind !== 'whole') Object.assign(res, { failClosed: true, unread: read.kind })
+  const rows = read.kind === 'host_ceiling' ? [] : read.rows
   const values = new Map<string, unknown>()
   let dup = false
 
@@ -544,12 +548,14 @@ function scanFlightBody(
     ref = isFlightRootEnvelope('0', env)
       ? String(Array.isArray(env) ? env[0] : (env as { a: string }).a)
       : ''
-  if (dup) res.firstDataValue = undefined
+  if (dup)
+    Object.assign(res, { firstDataValue: undefined, unread: res.unread ?? 'ambiguous_row_id' })
   else if (ref) res.firstDataValue = values.get(ref.slice(2).toLowerCase())
   if (res.firstDataValue !== undefined) {
     const st = resolveFlightRefs(res.firstDataValue, values, strict)
-    if (st.bad) Object.assign(res, { failClosed: true, firstDataValue: undefined })
-    else res.firstDataValue = st.dangling ? undefined : st.value
+    if (st.bad || st.dangling) res.unread ??= st.bad ? 'ref_overflow_or_cycle' : 'dangling_ref'
+    if (st.bad) res.failClosed = true
+    res.firstDataValue = st.bad || st.dangling ? undefined : st.value
   }
   return res
 }
@@ -708,10 +714,11 @@ export function hasNextActionRequestDifferential(
  * `auth_redirect` and any dead-session (401) Flight signal are `unauthenticated`, a 403 row that only says
  * "Unauthorized" is `refused_or_dead`, every other denial is `forbidden`.
  */
-export function readNextActionResponse(input: NextActionResponseInput): {
-  readonly cls: NextActionResponseClass
-  readonly denialKind: RowDenialKind | null
-} {
+export function readNextActionResponse(
+  input: NextActionResponseInput,
+):
+  | { readonly cls: 'auth_redirect' | 'rsc_auth_denial'; readonly denialKind: RowDenialKind }
+  | { readonly cls: 'rsc_error' | 'success' | 'not_next_action'; readonly denialKind: null } {
   const flightCt = isFlightMediaType(input.headers)
   const scan = flightCt ? scanFlightBody(input.body, input.requestOrigin) : null
   const cls = classifyScannedResponse(input, scan)

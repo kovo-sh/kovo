@@ -8,7 +8,9 @@
  *  - `silent-json-walk` (kernel roots only): a self-recursive walk whose depth / count ceiling ends in a bare `return`, or
  *    returns the partial accumulator, with nothing recording the stop. Walk through `walkJsonBounded`
  *    (`src/server/kernel/support/bounded-json-walk.ts`), which reports `budget_exhausted`;
- *  - `ceiling-as-target-error`: a `json_oversized` reading answered with `outcome: 'error'` (use `host_ceiling`).
+ *  - `ceiling-as-target-error`: a `json_oversized` reading, or a `<text>.length > <ceiling>` test, answered with
+ *    `outcome: 'error'` (use `host_ceiling`); the length test may not answer a bare `truncated: true` (no `kind` tag)
+ *    either, which reads like a stream the target cut.
  *
  * Three shapes hold everywhere. `silent-json-walk` does not yet: {@link WALK_DEBT} names the kernel walks that predate the
  * rule, so a new one fails and a migrated one must leave the list.
@@ -236,6 +238,22 @@ const statesError = (n: ts.Node): boolean =>
       x.name.getText() === 'outcome' &&
       some(x.initializer, v => ts.isStringLiteral(v) && v.text === 'error'),
   )
+/** `<text>.length > <ceiling>` anywhere in a test. */
+const overLength = (test: ts.Node): boolean =>
+  some(test, x => {
+    const left = overCeiling(x)
+    return left !== null && ts.isPropertyAccessExpression(left) && left.name.text === 'length'
+  })
+/** An object literal with `truncated: true` and no `kind` tag naming the cut. */
+const statesTruncated = (n: ts.Node): boolean =>
+  some(n, x => {
+    if (!ts.isObjectLiteralExpression(x)) return false
+    const props = x.properties.filter(ts.isPropertyAssignment)
+    return (
+      !props.some(p => p.name.getText() === 'kind') &&
+      props.some(p => p.name.getText() === 'truncated' && p.initializer.kind === K.TrueKeyword)
+    )
+  })
 function ceilingErrors(sf: ts.SourceFile, out: Hit[]): void {
   const visit = (n: ts.Node): void => {
     const test = ts.isIfStatement(n)
@@ -258,6 +276,11 @@ function ceilingErrors(sf: ts.SourceFile, out: Hit[]): void {
       const arm = negated ? no : yes
       if (arm && statesError(arm)) out.push({ node: n, shape: 'ceiling-as-target-error' })
     }
+    if (test !== null && overLength(test)) {
+      const arm = ts.isIfStatement(n) ? n.thenStatement : (n as ts.ConditionalExpression).whenTrue
+      if (statesError(arm) || statesTruncated(arm))
+        out.push({ node: n, shape: 'ceiling-as-target-error' })
+    }
     if (ts.isCaseBlock(n)) {
       const at = n.clauses.findIndex(c => ts.isCaseClause(c) && isOversized(c.expression))
       // An empty clause falls through to the next one with statements.
@@ -276,7 +299,7 @@ const FIX: Readonly<Record<Shape, string>> = {
   'clipped-header': `cuts a header value at a ceiling outside ${HEADER_VALUE_OWNER}; read it whole or fail closed`,
   'silent-json-walk': 'stops at a ceiling and records nothing; walk through `walkJsonBounded`',
   'ceiling-as-target-error':
-    "reports the host's JSON size ceiling as a target `error`; decode it as `host_ceiling`",
+    "reports the host's size ceiling as a target `error` or a cut stream; name it `host_ceiling`",
 }
 
 function check(ctx: RepoInvariantContext): string[] {
@@ -390,6 +413,20 @@ const CLEAN_CEILING = [
   "  body.kind === 'json_oversized' ? { outcome: 'host_ceiling', ceiling: body.kind } : { outcome: 'error' }",
   '',
 ].join('\n')
+const CLEAN_LENGTH = [
+  'export function rows(body) {',
+  "  if (body.length > MAX_CHARS) return { kind: 'host_ceiling' }",
+  "  return body.endsWith(',') ? { rows: [], truncated: true } : { rows: [body], truncated: false }",
+  '}',
+  '',
+].join('\n')
+const LENGTH_AS_ERROR = [
+  'export function rows(body) {',
+  '  if (body.length > MAX_CHARS) return { rows: [], truncated: true }',
+  "  return body.length > 65536 ? { outcome: 'error' } : { rows: [body], truncated: false }",
+  '}',
+  '',
+].join('\n')
 const CEILING_AS_ERROR = [
   'export function decode(body) {',
   "  if (body.kind === 'json_oversized') return { outcome: 'error', hasSubstantiveData: false }",
@@ -412,12 +449,14 @@ export const invariant: RepoInvariant = {
       'src/server/core/json/loop.ts': CLEAN_LOOP,
       'src/server/core/http/header.ts': CLEAN_HEADER,
       'src/server/protocol/ceiling.ts': CLEAN_CEILING,
+      'src/server/core/http/rows.ts': CLEAN_LENGTH,
     },
     violating: {
       'src/server/kernel/support/walk.ts': SILENT_WALK,
       'src/server/core/json/loop.ts': CLIPPED_LOOP,
       'src/server/core/http/header.ts': CLIPPED_HEADER,
       'src/server/protocol/ceiling.ts': CEILING_AS_ERROR,
+      'src/server/core/http/rows.ts': LENGTH_AS_ERROR,
     },
   },
 }
