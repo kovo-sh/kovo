@@ -132,7 +132,10 @@ export class WorkerDispatchQueue {
   }
 
   /** Record the spawn, then start the session; a failed launch records `stopped`, which reopens a claim it took. */
-  private launch(at: Pick<RootWorkerSpec, 'workerId' | 'area'>, specOf: () => RootWorkerSpec): void {
+  private launch(
+    at: Pick<RootWorkerSpec, 'workerId' | 'area'>,
+    specOf: () => RootWorkerSpec,
+  ): void {
     const { board, host } = this.o
     const { workerId, area } = at
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })

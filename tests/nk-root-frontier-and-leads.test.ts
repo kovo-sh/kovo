@@ -60,8 +60,7 @@ function rootHarness() {
   /** The engine's wake: the host starts a prover on every queued lead. */
   const prove = (): void => root.dispatchQueued()
   /** The footer's `open_leads` count (the segment is elided at 0). */
-  const open = (): number =>
-    Number(/ open_leads=(\d+)/.exec(root.hostFacts())?.[1] ?? '0')
+  const open = (): number => Number(/ open_leads=(\d+)/.exec(root.hostFacts())?.[1] ?? '0')
   const confirm = (receiptId: string, oracle: string, op: string): void => {
     const proof = { kind: 'worker_script', scriptSource: 'return 1' } as const
     const base = { kind: 'agentic', workerId: 'w1', receiptId, proof } as const
@@ -86,7 +85,7 @@ describe('a lead is hidden by its holder or its own confirmation only', () => {
     h.stop('w1')
     assert.equal(h.open(), 1)
     h.prove()
-    assert.equal(h.open(), 1, 'one prover per lead: what it left open is the Root\'s')
+    assert.equal(h.open(), 1, "one prover per lead: what it left open is the Root's")
   })
 
   test('only a confirmation of the exact route and oracle keeps it hidden after the stop', () => {

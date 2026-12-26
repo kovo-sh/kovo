@@ -86,7 +86,9 @@ it('every posted lead gets its own Verifier, which gives it back unsettled', asy
 
   const explorerText = textOf('w1')
   for (const id of ['w2', 'w3']) {
-    const held = /\n\[board\] You hold the claim on lead #(\d+)\. It is your one lead/.exec(textOf(id))
+    const held = /\n\[board\] You hold the claim on lead #(\d+)\. It is your one lead/.exec(
+      textOf(id),
+    )
     assert.ok(held, textOf(id))
     assert.ok(textOf(id).includes(`[claimed by ${id}] #${held[1]} lead`), textOf(id))
   }

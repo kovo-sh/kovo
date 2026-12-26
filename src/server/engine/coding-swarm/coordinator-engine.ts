@@ -7,8 +7,9 @@
  *   - ONE continuous Universal Root Agent from Turn 0 (`worker-loop.ts` role `root`, `root-session.ts`) owns the full
  *     read / explore / prove loop (`bash` / `kovo-run` / `kovo-board`), spawning only on its own judgment
  *     (`root-orchestration.ts`: `spawn_worker` finders up to the live burn-bound `max_children`, `wait_for_workers`,
- *     `message_worker`, `finish_scan`); the host starts one prover per open board lead (`worker-dispatch-queue.ts`). A tool-less Root turn is never terminal; checkpoint resets (`coordinator.r<n>`);
- *     an accepted `finish_scan` ends the Root session.
+ *     `message_worker`, `finish_scan`); the host starts one prover per open board lead
+ *     (`worker-dispatch-queue.ts`). A tool-less Root turn is never terminal; checkpoint resets (`coordinator.r<n>`); an
+ *     accepted `finish_scan` ends the Root session.
  *   - H2: `PassiveRunFactsLedger` emits the host fairness summary at stop (only the operator's `cfg.maxTurns` caps).
  *   - ONE `SwarmBoard`; the Root's brief points at the run-shared plane files; every unconfirmed kernel prove appends one
  *     `outcome: 'rejected'` fact line to `/kovo-shared/confirmed-findings.jsonl` (`recordReject`) for every peer.

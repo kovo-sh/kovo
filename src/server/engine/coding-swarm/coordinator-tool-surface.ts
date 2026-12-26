@@ -117,7 +117,8 @@ export const MESSAGE_WORKER_PI_TOOL: Tool = {
     properties: {
       workerId: {
         type: 'string',
-        description: 'Id of the running worker (from spawn_worker, wait_for_workers or kovo-board leads).',
+        description:
+          'Id of the running worker (from spawn_worker, wait_for_workers or kovo-board leads).',
       },
       message: { type: 'string', description: 'The note to deliver.' },
     },

@@ -1,8 +1,8 @@
 /**
  * Sub-workers of the Universal Root Agent (C43 W1 pool; C47-MWPI W1-S4 fused cutover, `coding-swarm-coordinator`): a
  * host-owned pool of the shared production coding sessions (`runMinimalCodingWorker`, role `subworker`), all launched
- * through `RootOrchestrator`: the Root's finders (`spawn_worker`) and the host's provers (`worker-dispatch-queue.ts`). The orchestrator owns admission: the run's resolved `max_children`
- * ceiling and a pass@k attempt's group slot are checked (and the slot
+ * through `RootOrchestrator`: the Root's finders (`spawn_worker`) and the host's provers (`worker-dispatch-queue.ts`).
+ * The orchestrator owns admission: the run's resolved `max_children` ceiling and a pass@k attempt's group slot are checked (and the slot
  * claimed + `spawned` recorded on the board) BEFORE `launch()`, so the pool never queues, ramps or re-admits; it only
  * calls `wakeDispatch` whenever a slot, a lead or the realized burn may have changed.
  *

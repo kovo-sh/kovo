@@ -207,7 +207,10 @@ describe('C3-M5: finder and prover sub-workers through the real engine', () => {
     assert.equal(counters.get('coding_swarm.root.spawn'), 2)
     assert.match(rootText, /spawned w1 area='src\/api'; mode=finder active_children=1 /)
     assert.match(rootText, /\[host progress\][^\n]* active_children=1 active_finders=1 /)
-    assert.match(rootText, /active_workers=2 active_finders=1 active_provers=1 queued_provers=0 idle_slots=/)
+    assert.match(
+      rootText,
+      /active_workers=2 active_finders=1 active_provers=1 queued_provers=0 idle_slots=/,
+    )
     assert.match(rootText, /"active_finders": 1,\s*"active_provers": 1,/)
     assert.match(rootText, /"mode": "prover"/)
   })
@@ -225,7 +228,10 @@ describe('C3-M5: mode resolution and framing', () => {
     for (const args of [{}, { mode: null }, { lead: null }, { lead: 0 }, { lead }])
       assert.equal(modeOf(args), 'finder', JSON.stringify(args))
     for (const mode of ['prover', 'verify'])
-      assert.match(modeOf({ mode, lead }), /every spawned worker is a finder, the host itself starts/)
+      assert.match(
+        modeOf({ mode, lead }),
+        /every spawned worker is a finder, the host itself starts/,
+      )
   })
 
   it('offers no mode and frames each one by its deliverable', () => {

@@ -165,6 +165,7 @@ const LEADS = Array.from({ length: 25 }, (_, i) => lead(`flaw ${i}`, `GET /api/r
 describe('gate 1: a lead backlog never starves the Root finders', () => {
   it('queues finders behind busy slots, ahead of all 23 queued provers, then drains every lead once', async () => {
     const release = Promise.withResolvers<void>()
+    const bothSweep = Promise.withResolvers<void>()
     const s = await scan({
       agents: 3,
       root: (turn, at) => {
@@ -182,8 +183,12 @@ describe('gate 1: a lead backlog never starves the Root finders', () => {
         }
         return reply(FINISH)
       },
-      child: async who => {
+      child: async (who, _turn, at) => {
         if (who.mode === 'prover') await release.promise
+        else {
+          if (at.opened.filter(o => o.mode === 'finder').length === 2) bothSweep.resolve()
+          await bothSweep.promise // neither frees a slot for a third prover before both started
+        }
         return reply()
       },
     })
@@ -241,7 +246,8 @@ describe('gate 2: no host dedup on (origin, route, oracle)', () => {
       root: turn => reply(...(turn === 0 ? [lead('copy param'), lead('prefill param')] : [FINISH])),
       child: () => reply(),
     })
-    assert.deepEqual(leads(s), [1, 2])
+    assert.deepEqual(new Set(leads(s)), new Set([1, 2]))
+    assert.equal(provers(s).length, 2)
   })
 
   it('a prover that stopped without settling leaves its lead open and is never respawned', async () => {

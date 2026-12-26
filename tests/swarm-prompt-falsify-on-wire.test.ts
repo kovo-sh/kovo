@@ -85,7 +85,9 @@ test('a prover opens on the Verifier brief: source triage, then a live proof', (
   board.postLead('w9', 'src/items', 'owner check skipped')
   const { lead } = board.leads.proverQueue()[0]!
   const focus = { mode: 'prover', attempt: null, lead, packet: null } as const
-  assert.ok(focusedWorkerBrief(focus, null, 'B').startsWith(`${VERIFIER}\n[lead] #${lead.seq} lead`))
+  assert.ok(
+    focusedWorkerBrief(focus, null, 'B').startsWith(`${VERIFIER}\n[lead] #${lead.seq} lead`),
+  )
   const [stepA, stepB] = [VERIFIER.indexOf('Step A,'), VERIFIER.indexOf('Step B,')]
   assert.ok(stepA > 0 && stepB > stepA, 'Step A precedes Step B')
   const triage = VERIFIER.slice(stepA, stepB)
@@ -171,6 +173,9 @@ test('every static head keeps kernel-only scoring; the host starts one prover pe
     assert.equal(head.includes('The host enforces the hard wall deadline'), kind === 'root', kind)
   }
   for (const kind of ['root', 'child_verify'] as const)
-    assert.match(staticHead(prompt(kind)), /the host starts one prover on every open kovo-board lead/)
+    assert.match(
+      staticHead(prompt(kind)),
+      /the host starts one prover on every open kovo-board lead/,
+    )
   assert.match(rootBrief, /the host starts one prover on each open lead/)
 })

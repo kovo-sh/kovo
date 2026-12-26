@@ -45,7 +45,10 @@ describe('deleted spawn cages', () => {
       parseSpawnFocus(args, board, () => null)
     const focus = parse({ lens: 'nope', lead: lead.seq })
     assert.deepEqual(focus, { mode: 'finder', attempt: null, lead, packet: null })
-    assert.match(String(parse({ mode: 'prover', lead: lead.seq })), /the host itself starts one prover/)
+    assert.match(
+      String(parse({ mode: 'prover', lead: lead.seq })),
+      /the host itself starts one prover/,
+    )
   })
 })
 
