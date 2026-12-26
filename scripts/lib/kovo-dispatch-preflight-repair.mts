@@ -32,7 +32,7 @@ import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import { DEFER_UNWIRED_FLAG } from './dispatch-preflight.mts'
 import { changedPathsArgv, changedPathsOf } from './git-branch-cas.mts'
 import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract.mts'
-import { ratchetRegenVerdictOverBaseTree } from './ratchet-regen-fence.mts'
+import { ratchetRegenVerdict } from './ratchet-regen-fence.mts'
 import { KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneFilesTouched } from './kernel-lane.mts'
 
 /** Operator-set bound on failing test files one preflight repair round may own (brief: THROUGHPUT-WAVE3 A). */
@@ -321,8 +321,7 @@ function raisedLedger(repoRoot: string, file: string, from: string, to: string):
   const [pre, out] = [at(from), at(to)]
   if (pre === null || out === null) return `${file} (added, deleted or unreadable)`
   try {
-    const unmeasured = () => ({ kind: 'unmeasured' as const, reason: 'repair round' })
-    const v = ratchetRegenVerdictOverBaseTree(out, pre, pre, unmeasured)
+    const v = ratchetRegenVerdict(out, pre, pre)
     return v.kind === 'growth' ? `${file} (${v.growth[0]})` : null
   } catch (err) {
     return `${file} (${(err as Error).message})`

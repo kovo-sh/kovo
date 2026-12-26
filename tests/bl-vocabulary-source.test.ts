@@ -12,11 +12,13 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import ts from 'typescript-v6'
 import { main as blRatchetMain } from '../scripts/check-bl-heuristic-ratchet.mts'
+import { commitAsMain } from './helpers/bl-ratchet-fixture.ts'
 import { countVocabulary, scanVocabularySources } from '../scripts/lib/bl-vocabulary-source.mts'
 import { scanSemanticSource } from '../scripts/lib/semantic-regex-scan.ts'
 
-// Hermetic fixtures: no base-ref comparison.
+// Hermetic fixtures: the base is their own origin/main, no shared findings store.
 delete process.env.KOVO_GATE_BASE_REF
+process.env.KOVO_STATIC_CHECK_CACHE = 'off'
 
 const scan = (text: string) =>
   scanVocabularySources(
@@ -187,6 +189,7 @@ function fixture(t: TestContext, files: Record<string, string>): string {
     mkdirSync(dirname(join(dir, rel)), { recursive: true })
     writeFileSync(join(dir, rel), text)
   }
+  commitAsMain(dir)
   return dir
 }
 /** Run the ratchet's exported `main` in-process from `cwd`, collecting what it writes to stdout / stderr. */
@@ -219,9 +222,6 @@ test('gate main: the BL ratchet --json reports vocabulary counts and closed_enum
       '',
     ].join('\n'),
   })
-  const init = runBl(dir, '--write-baseline')
-  assert.equal(init.status, 0, init.stderr)
-  assert.match(init.stdout, /wordlistSets 1\b/)
   const r = runBl(dir, '--json')
   assert.equal(r.status, 0, r.stderr)
   const out = JSON.parse(r.stdout)

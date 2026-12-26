@@ -318,8 +318,8 @@ static_checks_declare() {
   fixture_ships scripts/check-prose-coaching-ratchet.mts &&
     static_check "prose coaching identity ratchet" node scripts/check-prose-coaching-ratchet.mts
   # Tenet #2 (bitter lesson): per-layer regex / wordlist heuristic counts under src/server never grow past
-  # scripts/bl-heuristic-baseline.json (shrink-only; tighten with --write-baseline).
-  if fixture_ships scripts/check-bl-heuristic-ratchet.mts scripts/bl-heuristic-baseline.json; then
+  # the base tree's (scanned on the spot: the merge base with KOVO_GATE_BASE_REF, else origin/main).
+  if fixture_ships scripts/check-bl-heuristic-ratchet.mts src/server; then
     static_check "bl-heuristic regex/wordlist ratchet (Tenet #2)" node scripts/check-bl-heuristic-ratchet.mts
   fi
   # Zero-arbitrary-caps AST guard (Council 7, <2s, parser-only over src/server minus kernel/tests): literal

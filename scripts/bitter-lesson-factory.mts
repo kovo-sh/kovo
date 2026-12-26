@@ -8,20 +8,21 @@
  *       `--json` adds `provenance` (scan-root HEAD `commit` or null off-git, `scannedAt`, Gate-2 `summaryCount`,
  *       `parseErrors`, `aggregationMethod`) so a ranking is reproducible against the exact tree and summaries.
  *   --render-live <path> [--ledger <path>]
- *       Atomically (tmp + rename) writes the live board (baseline vs current, net deleted, waves, top 10).
+ *       Atomically (tmp + rename) writes the live board (gate base vs current, net deleted, waves, top 10).
  *   --record-wave --id <id> --cluster <cluster> --sha <sha> --replay-json <path> [--ledger <path>]
  *       Requires a `replay-gate2-transcripts.mts --json` report with 0 regressions, 0 clean-twin FPs, a complete
  *       replay, >= 1 replayed snapshot and >= 1 evaluated clean-twin snapshot (non-vacuity); records the
- *       cluster/total regex+wordlist delta vs the baseline plus the baseline identity (sha256 digest, last commit
- *       touching it, prior wave id) so overlapping waves against one baseline are never double-counted.
+ *       cluster/total regex+wordlist delta vs the gate base (`scripts/lib/bl-base-scan.mts`: the merge base with
+ *       `KOVO_GATE_BASE_REF`, else `origin/main`; HEAD~1 on main) plus the base identity (sha256 digest of its counts,
+ *       commit, prior wave id) so overlapping waves against one base are never double-counted.
  *
  * Veto hits are literal-associated pressure: a Gate-2 reject code counts toward every cluster that declares the
  * code's quoted literal (plus direct `src/server/...` path references), not a proven causal attribution.
  *
- * Shared: [--root src/server] [--baseline scripts/bl-heuristic-baseline.json] [--now <iso>] [--max-age-days <n>].
+ * Shared: [--root src/server] [--now <iso>] [--max-age-days <n>].
  * Defaults: `--runs-dir $HOME/runs` (absent -> 0 live vetoes),
  * `--ledger $KOVO_STATE_DIR/bl-factory-ledger.json` (state root defaults to `~/.config/kovo`).
- * Exit: 0 ok, 1 rejected wave, 2 usage / IO / corrupt input.
+ * Exit: 0 ok, 1 rejected wave, 2 usage / IO / corrupt input / no base tree to compare with.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -41,23 +42,23 @@ import { parseArgs } from 'node:util'
 import { atomicWriteJsonSync } from './lib/atomic-json.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import {
-  BL_HEURISTIC_BASELINE_REL,
   BL_ROOT_CLUSTER,
   BL_VETO_AGGREGATION_METHOD,
   blClusterCounts,
-  buildBlHeuristicBaseline,
+  buildBlHeuristicTotals,
   collectGate2Vetoes,
   defaultBlRunsDir,
-  parseBlHeuristicBaseline,
   rankBlClusters,
-  scanBlHeuristicFiles,
+  readBlSources,
+  scanBlSources,
 } from './lib/bl-audit-debt.mts'
 import type {
   BlGate2Vetoes,
-  BlHeuristicBaseline,
   BlHeuristicCounts,
+  BlHeuristicTotals,
   BlRankedCluster,
 } from './lib/bl-audit-debt.mts'
+import { loadBlBase } from './lib/bl-base-scan.mts'
 
 const USAGE =
   'Usage: node scripts/bitter-lesson-factory.mts (--rank [--runs-dir d] [--limit n] [--json] | ' +
@@ -65,11 +66,11 @@ const USAGE =
 const BL_FACTORY_LEDGER_SCHEMA = 'kovo.bl-factory-ledger/v1'
 const BOARD_TOP = 10
 
-/** The baseline a wave's delta was measured against: overlapping waves on one digest share a single drop. */
+/** The base totals a wave's delta was measured against: overlapping waves on one digest share a single drop. */
 interface BlWaveBaseline {
-  /** `sha256:<hex>` of the baseline file bytes at record time. */
+  /** `sha256:<hex>` of the base totals (waves recorded before they were scanned: of the old totals file). */
   digest: string
-  /** Last commit touching the baseline file in the scan checkout; `null` off-git / uncommitted. */
+  /** The base commit (older waves: the last commit touching the totals file, `null` when uncommitted). */
   commit: string | null
   /** Id of the wave recorded immediately before this one (`null` for the first wave). */
   priorWaveId: string | null
@@ -160,28 +161,38 @@ function atomicWriteTextSync(path: string, text: string): void {
 interface Ctx {
   root: string
   rootLabel: string
-  baselinePath: string
   nowIso: string
   runsDir: string | null
   maxAgeDays: number | undefined
 }
 
-function loadBaseline(ctx: Ctx): BlHeuristicBaseline {
-  if (!existsSync(ctx.baselinePath))
-    throw fail(
-      `baseline ${ctx.baselinePath} missing (node scripts/check-bl-heuristic-ratchet.mts --write-baseline)`,
-      2,
-    )
-  return parseBlHeuristicBaseline(readFileSync(ctx.baselinePath, 'utf8'), ctx.baselinePath)
-}
-function baselineIdentity(ctx: Ctx, priorWaveId: string | null): BlWaveBaseline {
-  const digest = `sha256:${createHash('sha256').update(readFileSync(ctx.baselinePath)).digest('hex')}`
-  const r = spawnSync('git', ['log', '-1', '--format=%H', '--', ctx.baselinePath], {
-    ...{ cwd: dirname(ctx.baselinePath), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+/** The gate base's totals and the current tree's, from one scanner; no base tree is a usage / IO failure (exit 2). */
+function baseAndCurrent(ctx: Ctx): {
+  readonly base: BlHeuristicTotals
+  readonly baseCommit: string
+  readonly current: BlHeuristicTotals
+} {
+  const { rootLabel } = ctx
+  const sources = readBlSources(ctx.root)
+  const scanned = scanBlSources(sources)
+  const loaded = loadBlBase({
+    ...{ cwd: process.cwd(), rootLabel, sources, scanned },
+    env: process.env,
   })
-  const commit =
-    r.status === 0 && /^[0-9a-f]{40,64}$/.test(r.stdout.trim()) ? r.stdout.trim() : null
-  return { digest, commit, priorWaveId }
+  if (loaded.kind === 'no_base') throw fail(loaded.reason, 2)
+  return {
+    base: buildBlHeuristicTotals(rootLabel, loaded.base.files),
+    baseCommit: loaded.base.commit,
+    current: buildBlHeuristicTotals(rootLabel, scanned),
+  }
+}
+
+/** Key-order-independent digest of the counts waves are measured against. */
+function totalsDigest(t: BlHeuristicTotals): string {
+  const rows = (['regexHits', 'wordlistSets'] as const).flatMap(m =>
+    Object.entries(t.files[m]).map(([file, n]) => `${m} ${file} ${n}`),
+  )
+  return `sha256:${createHash('sha256').update(rows.sort().join('\n')).digest('hex')}`
 }
 
 /**
@@ -209,9 +220,6 @@ function netDeletedByWaves(
   }
   return { regexHits, wordlistSets }
 }
-const currentCounts = (ctx: Ctx) =>
-  buildBlHeuristicBaseline(ctx.rootLabel, scanBlHeuristicFiles(ctx.root))
-
 function rank(ctx: Ctx) {
   const vetoes = collectGate2Vetoes(ctx.runsDir, {
     nowMs: Date.parse(ctx.nowIso),
@@ -267,12 +275,11 @@ const fmt = (n: number) => (n > 0 ? `+${n}` : `${n}`)
 const cell = (s: string) => s.replace(/\|/g, '\\|')
 
 function renderBoard(ctx: Ctx, ledgerPath: string): string {
-  const baseline = loadBaseline(ctx)
-  const current = currentCounts(ctx)
+  const { base, current } = baseAndCurrent(ctx)
   const ledger = loadLedger(ledgerPath)
   const { vetoes, clusters } = rank(ctx)
   const deleted = netDeletedByWaves(ledger.waves)
-  const b = baseline.total
+  const b = base.total
   const c = current.total
   const out = [
     '# Bitter-Lesson factory: live board',
@@ -282,7 +289,7 @@ function renderBoard(ctx: Ctx, ledgerPath: string): string {
     '',
     '## Heuristic debt',
     '',
-    '| Metric | Baseline | Current | Δ vs baseline | Net deleted by recorded waves |',
+    '| Metric | Base | Current | Δ vs base | Net deleted by recorded waves |',
     '| --- | ---: | ---: | ---: | ---: |',
     `| regexHits | ${b.regexHits} | ${c.regexHits} | ${fmt(c.regexHits - b.regexHits)} | ${deleted.regexHits} |`,
     `| wordlistSets | ${b.wordlistSets} | ${c.wordlistSets} | ${fmt(c.wordlistSets - b.wordlistSets)} | ${deleted.wordlistSets} |`,
@@ -388,9 +395,8 @@ function recordWave(
   const ledger = loadLedger(o.ledger)
   if (ledger.waves.some(w => w.id === o.id))
     throw fail(`wave '${o.id}' is already recorded in ${o.ledger}`, 1)
-  const baseline = loadBaseline(ctx)
-  const current = currentCounts(ctx)
-  const was = blClusterCounts(baseline.files, cluster)
+  const { base, baseCommit, current } = baseAndCurrent(ctx)
+  const was = blClusterCounts(base.files, cluster)
   const now = blClusterCounts(current.files, cluster)
   const delta = {
     cluster: {
@@ -398,22 +404,25 @@ function recordWave(
       wordlistSets: now.wordlistSets - was.wordlistSets,
     },
     total: {
-      regexHits: current.total.regexHits - baseline.total.regexHits,
-      wordlistSets: current.total.wordlistSets - baseline.total.wordlistSets,
+      regexHits: current.total.regexHits - base.total.regexHits,
+      wordlistSets: current.total.wordlistSets - base.total.wordlistSets,
     },
   }
   const grew = (d: BlHeuristicCounts) => d.regexHits > 0 || d.wordlistSets > 0
   if (grew(delta.cluster) || grew(delta.total))
-    throw fail(`wave rejected: heuristics grew vs baseline (${JSON.stringify(delta)})`, 1)
+    throw fail(`wave rejected: heuristics grew vs base (${JSON.stringify(delta)})`, 1)
   if (delta.cluster.regexHits + delta.cluster.wordlistSets === 0)
     throw fail(
-      `wave rejected: no heuristic deleted in cluster '${cluster}' vs baseline (record before tightening)`,
+      `wave rejected: no heuristic deleted in cluster '${cluster}' vs base ${baseCommit.slice(0, 12)}`,
       1,
     )
-  const baselineId = baselineIdentity(ctx, ledger.waves.at(-1)?.id ?? null)
   const wave: BlWave = {
     ...{ id: o.id, cluster, sha: o.sha, recordedAt: ctx.nowIso, replay, delta },
-    baseline: baselineId,
+    baseline: {
+      digest: totalsDigest(base),
+      commit: baseCommit,
+      priorWaveId: ledger.waves.at(-1)?.id ?? null,
+    },
   }
   ledger.waves.push(wave)
   mkdirSync(dirname(o.ledger), { recursive: true })
@@ -437,7 +446,6 @@ function runCli(argv: readonly string[]): number {
       sha: { type: 'string' },
       'replay-json': { type: 'string' },
       root: { type: 'string', default: 'src/server' },
-      baseline: { type: 'string', default: BL_HEURISTIC_BASELINE_REL },
       now: { type: 'string' },
       'max-age-days': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
@@ -463,7 +471,6 @@ function runCli(argv: readonly string[]): number {
   const ctx: Ctx = {
     root,
     rootLabel: relative(process.cwd(), root).split(sep).join('/') || '.',
-    baselinePath: resolve(values.baseline),
     nowIso,
     runsDir:
       values['runs-dir'] !== undefined ? resolve(values['runs-dir']) : defaultBlRunsDir(homedir()),

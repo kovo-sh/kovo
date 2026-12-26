@@ -13,15 +13,19 @@
  * The `timings-union` row (the fast-test timing seed) is train-owned for conflicts only: buildTip resolves it by the
  * per-key merge that never conflicts (merge-train-conflict-stages.mts `resolveTimingsSeed`), though the train never
  * re-syncs it per batch (`baseReset: 'none'`).
+ *
+ * `RETIRED_GENERATED_PATHS` are train-owned for conflicts too: the train takes the deletion
+ * (merge-train-retired-paths.mts), and so does a target sync that takes main's side.
  */
-import { GENERATED_JSON_REGISTRY } from './merge-train-regen-registry.mts'
+import { GENERATED_JSON_REGISTRY, RETIRED_GENERATED_PATHS } from './merge-train-regen-registry.mts'
 
-export const TRAIN_OWNED_PATHS: ReadonlySet<string> = new Set(
-  GENERATED_JSON_REGISTRY.filter(r => {
+export const TRAIN_OWNED_PATHS: ReadonlySet<string> = new Set([
+  ...RETIRED_GENERATED_PATHS,
+  ...GENERATED_JSON_REGISTRY.filter(r => {
     const res = r.resolution
     return res.kind === 'timings-union' || (res.baseReset !== 'none' && res.kind !== 'union-regen')
   }).map(r => r.path),
-)
+])
 
 /** Split conflicted paths into the train-owned ones (waivable) and the rest (real conflicts). */
 export function splitTrainOwned(files: readonly string[]): { owned: string[]; others: string[] } {

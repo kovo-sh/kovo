@@ -49,15 +49,6 @@
   ],
   "baselinedExports": [
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
-    "src/server/core/contracts/scope.ts::bindContractSnapshot",
-    "src/server/core/contracts/scope.ts::createContractScope",
-    "src/server/core/contracts/scope.ts::invariant",
-    "src/server/core/contracts/scope.ts::post",
-    "src/server/core/contracts/scope.ts::pre",
-    "src/server/core/contracts/scope.ts::recordRelayedViolation",
-    "src/server/core/contracts/scope.ts::unreachable",
-    "src/server/core/contracts/scope.ts::withContractScope",
-    "src/server/core/contracts/scope.ts::withoutContractScope",
     "src/server/core/contracts/trip-line.ts::parseRunTag",
     "src/server/core/contracts/trip-line.ts::parseTripNonce",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
@@ -95,60 +86,6 @@
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
       "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/core/contracts/scope.ts::bindContractSnapshot",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/scope.ts::createContractScope",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/scope.ts::invariant",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/scope.ts::post",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/scope.ts::pre",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/scope.ts::recordRelayedViolation",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/scope.ts::unreachable",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/scope.ts::withContractScope",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/scope.ts::withoutContractScope",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
     },
     {
       "key": "src/server/core/contracts/trip-line.ts::parseRunTag",

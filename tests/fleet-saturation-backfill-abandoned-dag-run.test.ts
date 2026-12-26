@@ -4,8 +4,8 @@
  * every backfill pass exit 1. Through the shared `readDagRuns` reader an abandoned folder is skipped, while a folder
  * whose recorded owner is still alive keeps failing the pass closed (it may hide a busy lease).
  *
- * Real process: the actual script end to end (`--dry-run`), with a stub `--repo-dir` (pool status on stdout, an empty
- * wordlist baseline, a kernel manifest) and a temp `--state-dir`.
+ * Real process: the actual script end to end (`--dry-run`), with a stub `--repo-dir` (pool status on stdout, a
+ * `src/server` with one two-wordlist file, a kernel manifest) and a temp `--state-dir`.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -32,13 +32,10 @@ function fixture(t: TestContext): { repo: string; state: string; runs: string } 
     join(repo, 'scripts', 'pool-scheduler.mjs'),
     "process.stdout.write(JSON.stringify({ nodes: [{ name: 'n1', online: true, headroom: { effectiveFreeRatio: 0.9 } }] }))\n",
   )
+  mkdirSync(join(repo, 'src', 'server', 'core'), { recursive: true })
   writeFileSync(
-    join(repo, 'scripts', 'bl-heuristic-baseline.json'),
-    JSON.stringify({
-      schema: 'kovo.bl-heuristic-baseline/v1',
-      root: 'src',
-      files: { wordlistSets: {} },
-    }),
+    join(repo, 'src', 'server', 'core', 'words.ts'),
+    "export const A = new Set(['a', 'b'])\nexport const B = new Set(['c', 'd'])\n",
   )
   writeFileSync(
     join(repo, 'scripts', 'kernel-manifest.json'),
@@ -62,7 +59,13 @@ test('an abandoned DAG-run folder (no meta.json, owner dead) is skipped: the pas
   mkdirSync(join(f.runs, runId(deadPid())))
   const r = backfill(f)
   assert.equal(r.status, 0, r.stderr)
-  assert.equal(JSON.parse(r.stdout).dryRun, true)
+  const out = JSON.parse(r.stdout) as { dryRun: boolean; seeded: { file: string; count: number }[] }
+  assert.equal(out.dryRun, true)
+  // The candidates come from the live scan of `--repo-dir`.
+  assert.deepEqual(
+    out.seeded.map(s => [s.file, s.count]),
+    [['src/server/core/words.ts', 2]],
+  )
 })
 
 test('a garbled DAG-run folder whose recorded owner is alive still fails the pass closed', t => {

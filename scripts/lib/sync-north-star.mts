@@ -1,4 +1,5 @@
-import { closeSync, constants, fstatSync, openSync, opendirSync, readSync, statSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, opendirSync, readSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import { renderFrictionMetric } from '../agent-friction-census.mts'
 import { ownerAlive } from './boot-safe-lock.mts'
@@ -529,20 +530,15 @@ function huntTrack(runsDir: string, ledger: ReturnType<typeof ledgerStats>) {
 
 function debtTrack(repoDir: string) {
   return liveTrack('bitter-lesson', 'Bitter-Lesson Factory & Heuristic Debt', () => {
-    const baseline = readJson(join(repoDir, 'scripts', 'bl-heuristic-baseline.json'))
-    if (baseline === undefined)
-      return { progress: 'No `scripts/bl-heuristic-baseline.json`', status: 'Idle' }
-    const total = isObject(baseline) ? baseline.total : undefined
-    if (
-      !isObject(baseline) ||
-      baseline.schema !== 'kovo.bl-heuristic-baseline/v1' ||
-      !isObject(total) ||
-      !isCount(total.regexHits) ||
-      !isCount(total.wordlistSets)
-    )
-      throw new Error('bl-heuristic-baseline.json has an unexpected schema')
+    const root = join(repoDir, 'src', 'server')
+    if (!existsSync(root)) return { progress: 'No `src/server` to scan', status: 'Idle' }
+    // Loaded on use: the scanner pulls in the TypeScript compiler, and dispatch scripts import this module.
+    const { buildBlHeuristicTotals, scanBlHeuristicFiles } = createRequire(import.meta.url)(
+      './bl-audit-debt.mts',
+    ) as typeof import('./bl-audit-debt.mts')
+    const { total } = buildBlHeuristicTotals('src/server', scanBlHeuristicFiles(root))
     return {
-      progress: `${total.regexHits} regexHits · ${total.wordlistSets} wordlistSets (ratchet baseline at HEAD)`,
+      progress: `${total.regexHits} regexHits · ${total.wordlistSets} wordlistSets (live scan)`,
       status: 'Ratcheting',
     }
   })

@@ -2,7 +2,7 @@
  * The reviewed generated-JSON registry (operator decisions MERGE-TRAIN-AUTO-REGEN-JSON and ENCODE-SPRINT-PRACTICES c):
  * every row names how merge-train-manifest-conflict.mts resolves a conflict in its file, the check that re-proves the
  * merged tree, and (regen rows) the generator the train runs on the composed tip. The train regenerates
- * the derived ratchet baselines (kernel manifest, bl-heuristic baseline, unwired baseline): workers never lease or
+ * the derived ratchet baselines (kernel manifest, unwired baseline): workers never lease or
  * hand-edit them (dispatch-lease-rules.mts `AUTOFIX_OWNED_LEASE_PATHS`). Data only: no git, no spawn.
  */
 import { TIMINGS_SEED_REL } from './fast-test-timings-refresh.mts'
@@ -11,8 +11,6 @@ import { ZERO_CONTENTION_KINDS, type ZeroContentionKind } from './zero-contentio
 export const KERNEL_MANIFEST_PATH = 'scripts/kernel-manifest.json'
 /** check-kernel-obligation-ir.ts PENDING_FILE (not imported: that module loads the TypeScript compiler). */
 const OBLIGATION_IR_PENDING_PATH = 'scripts/obligation-ir-pending.json'
-/** bl-audit-debt.mts BL_HEURISTIC_BASELINE_REL (not imported: that module loads the TypeScript compiler). */
-const BL_HEURISTIC_BASELINE_PATH = 'scripts/bl-heuristic-baseline.json'
 const UNWIRED_BASELINE_PATH = 'scripts/unwired-baseline.json'
 
 export type ToolSpec = { readonly envKey: string; readonly argv: readonly string[] }
@@ -162,30 +160,6 @@ export const GENERATED_JSON_REGISTRY: readonly RegistryRow[] = Object.freeze([
     },
   },
   {
-    // Shrink-only count ratchet: --write-baseline writes the raw scan and refuses any subdir growth, so ours + regen
-    // only lowers what both sides migrated. Its inputs are the ratchet's scan root (its default `--root`, recorded as
-    // the baseline's `root`; pinned by tests/train-regen-ratchet-baselines.test.ts).
-    path: BL_HEURISTIC_BASELINE_PATH,
-    resolution: {
-      kind: 'regen',
-      baseReset: 'shrink-only-ratchet',
-      regen: {
-        envKey: 'KOVO_MANIFEST_BL_REGEN_CMD',
-        argv: [...NODE, 'scripts/check-bl-heuristic-ratchet.mts', '--write-baseline'],
-        host: rowHost('bl-heuristic-baseline', [BL_HEURISTIC_BASELINE_PATH]),
-      },
-      inputs: ['src/server'],
-      trainScope: { kind: 'inputs' },
-      fence: 'shrink-only',
-      cleanMerge: 'skip',
-    },
-    check: {
-      envKey: 'KOVO_MANIFEST_BL_CHECK_CMD',
-      argv: [...NODE, 'scripts/check-bl-heuristic-ratchet.mts'],
-      host: rowHost('bl-heuristic-baseline'),
-    },
-  },
-  {
     // Shrink-only list: --write-pending only prunes entries, so ours + prune drops what theirs migrated.
     path: 'scripts/evidence-view-pending.json',
     resolution: {
@@ -309,4 +283,14 @@ export const GENERATED_JSON_REGISTRY: readonly RegistryRow[] = Object.freeze([
     },
   },
   ...ZERO_CONTENTION_KINDS.flatMap(zeroContentionKindRows),
+])
+
+/**
+ * Generated files deleted from the tree that branches forked before the deletion may still edit. Nothing reads one any
+ * more, so a modify/delete conflict on it takes the deletion (merge-train-retired-paths.mts); drop an entry once no
+ * open branch predates its deletion.
+ *   - `scripts/bl-heuristic-baseline.json`: check-bl-heuristic-ratchet.mts scans its base tree instead.
+ */
+export const RETIRED_GENERATED_PATHS: ReadonlySet<string> = new Set([
+  'scripts/bl-heuristic-baseline.json',
 ])

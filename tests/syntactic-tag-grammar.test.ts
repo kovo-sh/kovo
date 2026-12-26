@@ -5,8 +5,7 @@
  * Both gate CLIs run through their exported `main` in-process against hermetic fixture trees.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -15,12 +14,10 @@ import ts from 'typescript-v6'
 import { main as blRatchetMain } from '../scripts/check-bl-heuristic-ratchet.mts'
 import { main as semanticRegexMain } from '../scripts/check-no-semantic-regex.ts'
 import { scanSemanticSource } from '../scripts/lib/semantic-regex-scan.ts'
-import { blDebtRaised, UNTRACKED_BL_DEBT } from '../scripts/lib/bl-debt-totals.mts'
-import type { BlDebtAllowance } from '../scripts/lib/bl-debt-totals.mts'
-import { decodeBlHeuristicBaseline } from '../scripts/lib/bl-baseline-format.mts'
 import { collectSyntacticTags, parseSyntacticTag } from '../scripts/lib/syntactic-tag.mts'
+import { commitAsMain } from './helpers/bl-ratchet-fixture.ts'
 
-// Hermetic fixtures: no base-ref comparison, no shared findings store.
+// Hermetic fixtures: the BL ratchet's base is their own origin/main, no shared findings store.
 delete process.env.KOVO_GATE_BASE_REF
 process.env.KOVO_STATIC_CHECK_CACHE = 'off'
 
@@ -235,8 +232,7 @@ test('gate main: the BL ratchet reads tags from real comments only and reports t
       '',
     ].join('\n'),
   })
-  const init = runBl(dir, '--write-baseline')
-  assert.equal(init.status, 0, init.stderr)
+  commitAsMain(dir)
   const r = runBl(dir, '--json')
   assert.equal(r.status, 0, r.stderr)
   const out = JSON.parse(r.stdout)
@@ -257,7 +253,6 @@ test('gate main: the BL ratchet reads tags from real comments only and reports t
   assert.equal(out.exemptions[1].rejection, 'unknown_kind')
 })
 
-const RATCHET = join(import.meta.dirname, '..', 'scripts', 'check-bl-heuristic-ratchet.mts')
 const TAGGED_SOURCE = [
   '// @syntactic-regex: closed internal set',
   'export const LEGACY = /^[0-9]+$/',
@@ -268,80 +263,41 @@ const TAGGED_SOURCE = [
 
 test('real process: a new rejected tag grows the debt cap even though it still exempts its regex', t => {
   const dir = fixture(t, { 'src/server/core/a.ts': TAGGED_SOURCE })
-  const env = { ...process.env }
-  delete env.KOVO_GATE_BASE_REF
-  const run = (...args: string[]) =>
-    spawnSync(process.execPath, [RATCHET, ...args], { cwd: dir, encoding: 'utf8', env })
-  const init = run('--write-baseline')
-  assert.equal(init.status, 0, init.stderr)
-  const written = JSON.parse(readFileSync(join(dir, 'scripts/bl-heuristic-baseline.json'), 'utf8'))
-  assert.equal(written.debt.rejectedSyntacticTags, 1)
+  const repo = commitAsMain(dir)
+  const before = repo.ratchet(['--json'])
+  assert.equal(JSON.parse(before.stdout).debt.base.rejectedSyntacticTags, 1, before.stderr)
   // Retag TCHAR with a free-text tag: regexHits stay flat (a rejected tag is still honoured), the debt cap fails.
   const grown = TAGGED_SOURCE.replace('rfc RFC 9110 §5.6.2', 'the HTTP token set')
-  writeFileSync(join(dir, 'src/server/core/a.ts'), grown)
-  const fail = run()
+  repo.commit({ 'src/server/core/a.ts': grown })
+  const fail = repo.ratchet()
   assert.equal(fail.status, 1, fail.stdout)
   assert.match(fail.stderr, /src\/server debt rejectedSyntacticTags: 1 -> 2 \(\+1\)/)
+  assert.match(fail.stderr, /src\/server\/core\/a\.ts: rejectedSyntacticTags \+1/)
   assert.match(fail.stderr, /src\/server\/core\/a\.ts:3 unknown_kind: the HTTP token set/)
   assert.match(fail.stderr, /<rfc\|wire-grammar\|canary\|redaction\|lexer> <citation> \[— reason\]/)
   assert.doesNotMatch(fail.stderr, /regexHits \d+ -> /)
-  const raise = run('--write-baseline')
-  assert.equal(raise.status, 1, 'write-baseline never raises a debt cap')
   // Clean twin: a valid standards citation keeps the cap where it was.
-  writeFileSync(join(dir, 'src/server/core/a.ts'), TAGGED_SOURCE)
-  const pass = run()
+  repo.commit({ 'src/server/core/a.ts': TAGGED_SOURCE })
+  const pass = repo.ratchet()
   assert.equal(pass.status, 0, pass.stderr)
   assert.match(pass.stdout, /PASS .*debt rejectedSyntacticTags 1, V2_map_entries 0/)
 })
 
-test('gate main: a baseline without the debt section bootstraps once; V2..V5 / lookup_record growth then fails', t => {
+test('gate main: every debt count is capped by the base tree, naming the file that grew', t => {
+  const grow: Record<string, string> = {
+    V2_map_entries: "export const f = (k: string) => new Map([['a', 1]]).get(k)\n",
+    V3_split_literal: "const D = 'red green blue'.split(' ')\nexport const f = () => D\n",
+    V4_probed_binding: "const G = ['l', 'r']\nexport const f = (s: string) => G.includes(s)\n",
+    V5_inline_probed_array: "export const f = (s: string) => ['x1', 'x2'].includes(s)\n",
+    lookup_record: "const L = { a: 'x', b: 'y' }\nexport const f = (s: string) => L[s as 'a']\n",
+  }
   const dir = fixture(t, { 'src/server/core/a.ts': TAGGED_SOURCE })
-  const baselinePath = join(dir, 'scripts/bl-heuristic-baseline.json')
-  assert.equal(runBl(dir, '--write-baseline').status, 0)
-  const { debt: _debt, ...legacy } = JSON.parse(readFileSync(baselinePath, 'utf8'))
-  writeFileSync(baselinePath, JSON.stringify(legacy))
-  const untracked = runBl(dir)
-  assert.equal(untracked.status, 0, untracked.stderr)
-  assert.match(untracked.stdout, /has no debt section yet: run --write-baseline/)
-  const boot = runBl(dir, '--write-baseline')
-  assert.equal(boot.status, 0, boot.stderr)
-  assert.match(boot.stdout, /\(debt caps bootstrapped\)/)
-  writeFileSync(
-    join(dir, 'src/server/core/b.ts'),
-    "export const lookup = (k: string) => new Map([['a', 1]]).get(k)\n",
-  )
-  const grown = runBl(dir)
-  assert.equal(grown.status, 1, grown.stdout)
-  assert.match(grown.stderr, /debt V2_map_entries: 0 -> 1 \(\+1\)/)
-  // A malformed debt section is corrupt input, never read as untracked.
-  writeFileSync(baselinePath, JSON.stringify({ ...legacy, debt: { rejectedSyntacticTags: -1 } }))
-  assert.equal(runBl(dir).status, 2)
-})
-
-test('the committed repo baseline tracks the debt totals, so the shrink-only debt caps actually fire', () => {
-  const path = join(
-    dirname(new URL(import.meta.url).pathname),
-    '../scripts/bl-heuristic-baseline.json',
-  )
-  const decoded = decodeBlHeuristicBaseline(readFileSync(path, 'utf8'), path)
-  assert.equal(decoded.kind, 'ok', JSON.stringify(decoded))
-  assert.equal(decoded.kind === 'ok' && decoded.baseline.debt.kind, 'tracked')
-})
-
-test('base-ref debt compare: an untracked base bootstraps, a dropped or raised tracked total is a raise', () => {
-  const tracked = (rejectedSyntacticTags: number): BlDebtAllowance => ({
-    kind: 'tracked',
-    totals: {
-      rejectedSyntacticTags,
-      V2_map_entries: 1,
-      V3_split_literal: 1,
-      V4_probed_binding: 1,
-      V5_inline_probed_array: 1,
-      lookup_record: 1,
-    },
-  })
-  assert.deepEqual(blDebtRaised(UNTRACKED_BL_DEBT, tracked(9)), [])
-  assert.deepEqual(blDebtRaised(tracked(2), tracked(1)), [])
-  assert.deepEqual(blDebtRaised(tracked(2), tracked(3)), ['debt rejectedSyntacticTags 2 -> 3'])
-  assert.match(blDebtRaised(tracked(2), UNTRACKED_BL_DEBT).join(), /debt section dropped/)
+  commitAsMain(dir)
+  for (const [metric, text] of Object.entries(grow)) {
+    writeFileSync(join(dir, 'src/server/core/b.ts'), text)
+    const grown = runBl(dir)
+    assert.equal(grown.status, 1, `${metric}: ${grown.stdout}`)
+    assert.ok(grown.stderr.includes(`src/server debt ${metric}: 0 -> 1 (+1)`), grown.stderr)
+    assert.ok(grown.stderr.includes(`  src/server/core/b.ts: ${metric} +1`), grown.stderr)
+  }
 })

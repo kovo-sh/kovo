@@ -5,8 +5,8 @@
  * and compares against `bl-audit-ledger.json` (`{ subdirs: { <subdir>: { lastAuditedSha, auditedAt } } }`).
  *
  * The same per-file scan (`scanBlHeuristicFiles`) feeds the pain-weighted cluster ranker (`rankBlClusters`,
- * cross-joined read-only with live Gate-2 veto codes) and the shrink-only ratchet
- * (`scripts/check-bl-heuristic-ratchet.mts`) used by `scripts/bitter-lesson-factory.mts`.
+ * cross-joined read-only with live Gate-2 veto codes) of `scripts/bitter-lesson-factory.mts` and the shrink-only
+ * ratchet (`scripts/check-bl-heuristic-ratchet.mts`), which scans its gate base with it too (`bl-base-scan.mts`).
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -18,17 +18,19 @@ import type { SyntacticTagKind, SyntacticTagRejection } from './syntactic-tag.mt
 import { countVocabulary, scanVocabularySources } from './bl-vocabulary-source.mts'
 import type { VocabularyCounts, VocabularyVariant } from './bl-vocabulary-source.mts'
 import { atomicWriteJsonSync } from './atomic-json.mts'
+import { type PerFileFindingsCache, perFileFindingsCache } from './static-check-file-cache.mts'
 import { blDebtOfScan, compareBlDebt } from './bl-debt-totals.mts'
-import type { BlDebtAllowance } from './bl-debt-totals.mts'
+import type { BlDebt } from './bl-debt-totals.mts'
 import { isWhitespaceOnlyRegexLiteral } from './bl-whitespace-regex.mts'
-import {
-  BL_HEURISTIC_BASELINE_SCHEMA,
-  BL_ROOT_CLUSTER,
-  blSubdirOf,
-  decodeBlHeuristicBaseline,
-} from './bl-baseline-format.mts'
 
-export { BL_HEURISTIC_BASELINE_SCHEMA, BL_ROOT_CLUSTER, blSubdirOf }
+/** Cluster key for files directly under the scan root. */
+export const BL_ROOT_CLUSTER = '<root>'
+
+/** Ratchet subdir: the first path segment, or `<root>` for top-level files. */
+export function blSubdirOf(file: string): string {
+  const slash = file.indexOf('/')
+  return slash < 0 ? BL_ROOT_CLUSTER : file.slice(0, slash)
+}
 
 export const BL_AUDIT_LEDGER_SCHEMA = 'kovo.bl-audit-ledger/v1'
 export const BL_AUDIT_THRESHOLDS = Object.freeze({
@@ -49,6 +51,9 @@ const BL_AUDIT_ROUTABLE_SUBDIRS: ReadonlySet<string> = new Set([
 ])
 /** Test files never count toward a cluster's debt (same exclusions as `commitsSinceAudit`). */
 const isTestPath = (name: string) => name.endsWith('.test.ts') || name === '__tests__'
+/** Is this scan-root-relative posix path a file the scan reads (`walkTs`'s rule, for a tree listed by git)? */
+export const isBlScannedPath = (file: string) =>
+  file.endsWith('.ts') && !file.split('/').some(isTestPath)
 
 export interface BlAuditEntry {
   lastAuditedSha: string
@@ -263,23 +268,49 @@ interface BlFileScanWithLiterals extends BlFileScan {
   literals: ReadonlySet<string>
 }
 
-function scanFiles(root: string, withLiterals: boolean): BlFileScanWithLiterals[] {
+/** One source the scan reads: scan-root-relative posix path and text (a worktree file or a base-tree blob). */
+export interface BlSource {
+  readonly file: string
+  readonly text: string
+}
+
+/** Every non-test `.ts` under `root` (top-level files included); a missing root yields none. */
+export function readBlSources(root: string): BlSource[] {
   if (!existsSync(root)) return []
-  return walkTs(root, [])
-    .map(abs => {
-      const file = relative(root, abs).split(sep).join('/')
-      const text = readFileSync(abs, 'utf8')
+  return walkTs(root, []).map(abs => ({
+    file: relative(root, abs).split(sep).join('/'),
+    text: readFileSync(abs, 'utf8'),
+  }))
+}
+
+let findingsCache: PerFileFindingsCache | null = null
+/** `countHeuristics` through the shared content-addressed findings store (keyed by path, bytes and scanner code). */
+function cachedCounts(file: string, text: string): BlHeuristicScan {
+  findingsCache ??= perFileFindingsCache(import.meta.url)
+  return findingsCache.findings('bl-heuristics', file, text, countHeuristics)
+}
+
+function scanSources(
+  sources: readonly BlSource[],
+  withLiterals: boolean,
+): BlFileScanWithLiterals[] {
+  return sources
+    .map(({ file, text }) => {
       const literals = new Set<string>()
       if (withLiterals) for (const m of text.matchAll(QUOTED_LITERAL)) literals.add(m[2]!)
-      return { file, ...countHeuristics(file, text), literals }
+      return { file, ...cachedCounts(file, text), literals }
     })
     .sort((a, b) => byKey(a.file, b.file))
 }
 
-/** Per-file heuristic scan of every non-test `.ts` under `root` (top-level files included); sorted by path. */
-export function scanBlHeuristicFiles(root: string): BlFileScan[] {
-  return scanFiles(root, false).map(({ literals: _l, ...f }) => f)
+/** Per-file heuristic scan of `sources`, sorted by path: the one scanner of the current tree and of a base tree. */
+export function scanBlSources(sources: readonly BlSource[]): BlFileScan[] {
+  return scanSources(sources, false).map(({ literals: _l, ...f }) => f)
 }
+
+/** Per-file heuristic scan of every non-test `.ts` under `root`; sorted by path. */
+export const scanBlHeuristicFiles = (root: string): BlFileScan[] =>
+  scanBlSources(readBlSources(root))
 
 /** Per-`<root>/<subdir>` debt scan; a missing root yields no clusters. */
 export function scanBlDebt(root: string): BlClusterScan[] {
@@ -441,7 +472,6 @@ export const BL_VETO_SCAN = Object.freeze({ maxDepth: 6, maxAgeDays: 30 })
 /** Keys whose string value is a Gate-2 reject / veto code (a sibling numeric `count` weights it, else 1). */
 const VETO_CODE_KEYS: ReadonlySet<string> = new Set(['reasonCode', 'rejectCode', 'rejectedBy'])
 const SERVER_PATH_REF = /src\/server\/([A-Za-z0-9_.\/-]+\.ts)\b/g
-/** Cluster key for files directly under the scan root. */
 
 export interface BlGate2Vetoes {
   runsDir: string | null
@@ -559,7 +589,7 @@ export function rankBlClusters(o: { root: string; vetoes: BlGate2Vetoes }): BlRa
   const codes = Object.entries(o.vetoes.codes)
   type Group = { files: BlRankedFile[]; loc: number; codes: Map<string, number> } & BlRegexInventory
   const groups = new Map<string, Group>()
-  for (const f of scanFiles(o.root, codes.length > 0)) {
+  for (const f of scanSources(readBlSources(o.root), codes.length > 0)) {
     let fileHits = o.vetoes.paths[f.file] ?? 0
     const key = blClusterOf(f.file)
     const g = groups.get(key) ?? {
@@ -619,13 +649,11 @@ export function rankBlClusters(o: { root: string; vetoes: BlGate2Vetoes }): BlRa
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Shrink-only heuristic baseline (`scripts/bl-heuristic-baseline.json`).
+// Shrink-only heuristic totals of one tree (current or gate base) and their comparison.
 // ---------------------------------------------------------------------------------------------------------------
 
-export const BL_HEURISTIC_BASELINE_REL = 'scripts/bl-heuristic-baseline.json'
 export type BlFileCountTable = Record<keyof BlHeuristicCounts, Record<string, number>>
-export interface BlHeuristicBaseline {
-  schema: string
+export interface BlHeuristicTotals {
   /** Repo-relative scan root the keys below are relative to. */
   root: string
   total: BlHeuristicCounts
@@ -633,7 +661,7 @@ export interface BlHeuristicBaseline {
   /** `metric -> file -> count`, non-zero entries only (used for exact file:delta lines on growth). */
   files: BlFileCountTable
   /** Shrink-only whole-root totals: rejected tags + V2..V5 / lookup_record (`bl-debt-totals.mts`). */
-  debt: BlDebtAllowance
+  debt: BlDebt
 }
 
 const addCounts = (a: BlHeuristicCounts, b: BlHeuristicCounts): BlHeuristicCounts => ({
@@ -642,10 +670,10 @@ const addCounts = (a: BlHeuristicCounts, b: BlHeuristicCounts): BlHeuristicCount
 })
 const ZERO: BlHeuristicCounts = Object.freeze({ regexHits: 0, wordlistSets: 0 })
 
-export function buildBlHeuristicBaseline(
+export function buildBlHeuristicTotals(
   rootLabel: string,
-  files: BlFileScan[],
-): BlHeuristicBaseline {
+  files: readonly BlFileScan[],
+): BlHeuristicTotals {
   const subdirs: Record<string, BlHeuristicCounts> = {}
   const perFile: BlFileCountTable = { regexHits: {}, wordlistSets: {} }
   let total = ZERO
@@ -658,7 +686,6 @@ export function buildBlHeuristicBaseline(
   }
   const sorted = Object.fromEntries(Object.entries(subdirs).sort(([a], [b]) => byKey(a, b)))
   return {
-    schema: BL_HEURISTIC_BASELINE_SCHEMA,
     root: rootLabel,
     total,
     subdirs: sorted,
@@ -667,29 +694,10 @@ export function buildBlHeuristicBaseline(
   }
 }
 
-/** Strict decode + integrity recomputation (`bl-baseline-format.mts`); any invalid input throws (exitCode 2). */
-export function parseBlHeuristicBaseline(text: string, label: string): BlHeuristicBaseline {
-  const decoded = decodeBlHeuristicBaseline(text, label)
-  if (decoded.kind === 'invalid_input') throw failWith(decoded.reason, 2)
-  return decoded.baseline
-}
-
-/** `metric -> subdir -> count` view for the shared base-ref ratchet comparator. */
-export function blBaselineCountTable(
-  b: BlHeuristicBaseline,
-): Record<string, Record<string, number>> {
-  const t: Record<string, Record<string, number>> = { regexHits: {}, wordlistSets: {} }
-  for (const [k, v] of Object.entries(b.subdirs)) {
-    t.regexHits![k] = v.regexHits
-    t.wordlistSets![k] = v.wordlistSets
-  }
-  return t
-}
-
 /**
  * Ratchet outcome. `growth` carries one line per grown subdir followed by its exact `file: delta` lines (never empty);
- * `shrunk` lists subdirs below their allowance (tighten with `--write-baseline`); `invalid_input` is an unreadable or
- * integrity-failing baseline. Exit codes: `blRatchetExitCode`.
+ * `shrunk` lists subdirs below their allowance; `no_base` is a base tree that could not be resolved or read
+ * (`bl-base-scan.mts`), never a pass. Exit codes: `blRatchetExitCode`.
  */
 export type BlRatchetVerdict =
   | { readonly kind: 'pass'; readonly shrunk: readonly string[] }
@@ -698,7 +706,7 @@ export type BlRatchetVerdict =
       readonly growth: readonly [string, ...string[]]
       readonly shrunk: readonly string[]
     }
-  | { readonly kind: 'invalid_input'; readonly reason: string }
+  | { readonly kind: 'no_base'; readonly reason: string }
 
 function assertNever(x: never): never {
   throw new Error(`unhandled BlRatchetVerdict ${JSON.stringify(x)}`)
@@ -709,7 +717,7 @@ export function blRatchetExitCode(v: BlRatchetVerdict): 0 | 1 | 2 {
       return 0
     case 'growth':
       return 1
-    case 'invalid_input':
+    case 'no_base':
       return 2
     default:
       return assertNever(v)
@@ -719,18 +727,18 @@ export function blRatchetExitCode(v: BlRatchetVerdict): 0 | 1 | 2 {
 const fmtDelta = (n: number) => (n > 0 ? `+${n}` : `${n}`)
 
 /**
- * Shrink-only check: fails iff any subdir's regexHits or wordlistSets exceeds its baseline (absent = 0), or any
- * tracked debt total (`compareBlDebt`) exceeds its allowance.
+ * Shrink-only check: fails iff any subdir's regexHits or wordlistSets exceeds its allowance (absent = 0), or any
+ * debt total (`compareBlDebt`) exceeds its allowance.
  */
-export function compareBlHeuristicBaseline(
-  baseline: BlHeuristicBaseline,
-  current: BlHeuristicBaseline,
-): Exclude<BlRatchetVerdict, { kind: 'invalid_input' }> {
+export function compareBlHeuristicTotals(
+  allowance: BlHeuristicTotals,
+  current: BlHeuristicTotals,
+): Exclude<BlRatchetVerdict, { kind: 'no_base' }> {
   const growth: string[] = []
   const shrunk: string[] = []
-  const names = new Set([...Object.keys(baseline.subdirs), ...Object.keys(current.subdirs)])
+  const names = new Set([...Object.keys(allowance.subdirs), ...Object.keys(current.subdirs)])
   for (const sub of [...names].sort(byKey)) {
-    const was = baseline.subdirs[sub] ?? ZERO
+    const was = allowance.subdirs[sub] ?? ZERO
     const now = current.subdirs[sub] ?? ZERO
     const dr = now.regexHits - was.regexHits
     const dw = now.wordlistSets - was.wordlistSets
@@ -740,14 +748,14 @@ export function compareBlHeuristicBaseline(
           `(${fmtDelta(dr)}), wordlistSets ${was.wordlistSets} -> ${now.wordlistSets} (${fmtDelta(dw)})`,
       )
       const fileNames = new Set(
-        [baseline.files, current.files].flatMap(t => [
+        [allowance.files, current.files].flatMap(t => [
           ...Object.keys(t.regexHits),
           ...Object.keys(t.wordlistSets),
         ]),
       )
       for (const f of [...fileNames].sort(byKey)) {
         if (blSubdirOf(f) !== sub) continue
-        const [br, bw] = [baseline.files.regexHits[f] ?? 0, baseline.files.wordlistSets[f] ?? 0]
+        const [br, bw] = [allowance.files.regexHits[f] ?? 0, allowance.files.wordlistSets[f] ?? 0]
         const [cr, cw] = [current.files.regexHits[f] ?? 0, current.files.wordlistSets[f] ?? 0]
         if (cr > br || cw > bw)
           growth.push(
@@ -758,7 +766,7 @@ export function compareBlHeuristicBaseline(
       shrunk.push(`${sub}: regexHits ${fmtDelta(dr)}, wordlistSets ${fmtDelta(dw)}`)
     }
   }
-  const debt = compareBlDebt(baseline.debt, current.debt, current.root)
+  const debt = compareBlDebt(allowance.debt, current.debt, current.root)
   const [first, ...rest] = [...growth, ...debt.growth]
   return first === undefined
     ? { kind: 'pass', shrunk: [...shrunk, ...debt.shrunk] }
