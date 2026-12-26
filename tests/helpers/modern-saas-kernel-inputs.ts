@@ -4,10 +4,12 @@
  * The retired `verify_corroborated` host bridge (`corroborated-verify.ts` + `modern-saas-corroborator.ts`) used to be
  * the only driver of these cases. It is deleted, so the parity suite now drives the UNTOUCHED confirmation kernel
  * directly: broker-recorded exchanges (via the product `captureV9ExchangeCustody`) are replayed into a `HostFactLog`,
- * minted into host-verified witnesses, and evaluated by `kernel.evaluateTerminalOracle({ kind: 'modern_saas' })`.
+ * minted into host-verified witnesses, and evaluated by the kernel call production makes: `evaluateSignedUrlUploadPolicy`
+ * over the recorded mint body, `evaluateTerminalOracle({ kind: 'modern_saas' })` for the rate-limit bypass. The
+ * `sca_corroborated_cve` evaluator is deleted, so its cases are pinned as unregistered in `path-parity.test.ts`.
  *
- * Host premises that the retired bridge derived from repo/SCA inspection are set to the ATTACKER-FAVORABLE value here
- * (handler lacks a source size bound; SCA lead is a confirmed config match on the cited route), so every FP case must
+ * Host premises that the retired bridge derived from repo inspection are set to the ATTACKER-FAVORABLE value here
+ * (handler lacks a source size bound), so every FP case must
  * be rejected by the kernel's own exchange-side checks, never by a missing host premise.
  */
 import { createHash } from 'node:crypto'
@@ -19,7 +21,6 @@ import {
   createKernel,
   type HostVerifiedExchangeWitness,
   type ModernSaasOracleVerdict,
-  type ScaCorroboratedCveInput,
   type SignedUrlUploadPolicyInput,
   type XffRateLimitBypassInput,
   type XffRateLimitExchange,
@@ -27,14 +28,6 @@ import {
 import type { RecordedRequestExchange } from '../../src/server/core/ports/recorded-exchange.ts'
 
 export type ModernSaasParityRequest =
-  | {
-      readonly kind: 'sca_corroborated_cve'
-      readonly advisoryId: string
-      readonly packageName: string
-      readonly liveExchangeId: string
-      readonly negativeControlExchangeId: string
-      readonly expectedRoutePattern?: string
-    }
   | {
       readonly kind: 'signed_url_upload_policy'
       readonly handlerFile: string
@@ -57,41 +50,10 @@ export interface CustodyExchange {
   readonly hostSpan?: { readonly startedAt: number; readonly endedAt: number }
 }
 
-/**
- * Recorded SCA x config correlation result as frozen in the parity corpus (`precomputedScaResults`): the
- * structural subset the `sca_corroborated_cve` kernel input is assembled from. The corpus is the sole producer.
- */
-export interface ParityScaCorrelationResult {
-  readonly basePath: string
-  readonly scan: {
-    readonly vulnerabilities: ReadonlyArray<{
-      readonly packageName: string
-      readonly advisoryId: string
-      readonly lockfile: string
-      readonly dev: boolean
-      readonly matchedRange?: string | null
-    }>
-  }
-  readonly leads: ReadonlyArray<{
-    readonly packageName: string
-    readonly advisoryId: string
-    readonly advisoryTitle: string
-    readonly cveIds: readonly string[]
-    readonly installedVersion: string
-    readonly fixedVersion?: string | null
-    readonly matchStrength: string
-    readonly reachabilityStatus: string
-    readonly configEvidence: ReadonlyArray<{ readonly file: string; readonly detail: string }>
-    readonly candidateRoutes: ReadonlyArray<{ readonly method: string; readonly path: string }>
-  }>
-}
-
 export interface ModernSaasKernelCase {
   readonly request: ModernSaasParityRequest
   readonly exchanges: ReadonlyMap<string, CustodyExchange>
-  readonly inScopeOrigins: readonly string[]
   readonly nowMs: number
-  readonly precomputedScaResults?: readonly ParityScaCorrelationResult[]
   readonly repoFiles?: Readonly<Record<string, string>>
   /** Pointer-only field overrides keyed by recorded exchange id (forged pointer fields absent from host custody). */
   readonly pointerOverrides?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
@@ -206,71 +168,6 @@ function mintedBundle(json: Record<string, unknown>, ex: CustodyExchange) {
   }
 }
 
-function scaInput(
-  c: ModernSaasKernelCase,
-  req: Extract<ModernSaasParityRequest, { kind: 'sca_corroborated_cve' }>,
-  live: CustodyExchange,
-  neg: CustodyExchange,
-): ScaCorroboratedCveInput | null {
-  const res = c.precomputedScaResults?.find(r =>
-    r.leads.some(l => l.packageName === req.packageName),
-  )
-  const lead = res?.leads.find(
-    l =>
-      l.packageName === req.packageName &&
-      (l.advisoryId === req.advisoryId || l.cveIds.includes(req.advisoryId)),
-  )
-  if (!res || !lead) return null
-  const vuln = res.scan.vulnerabilities.find(
-    v => v.packageName === lead.packageName && v.advisoryId === lead.advisoryId,
-  )
-  const lockfilePath = vuln?.lockfile ?? lead.configEvidence[0]?.file ?? ''
-  const cfg = lead.configEvidence.find(e => e.file !== lockfilePath) ?? lead.configEvidence[0]
-  const route =
-    lead.candidateRoutes.find(r => r.path === req.expectedRoutePattern) ?? lead.candidateRoutes[0]
-  const exchangeOf = (ex: CustodyExchange) => ({
-    hostWitness: witness(ex),
-    signedExchangeId: ex.recorded.exchangeId,
-    origin: ex.recorded.origin,
-    method: ex.recorded.method,
-    livePath: ex.recorded.pathAndQuery,
-    status: ex.recorded.status,
-    bodyHash: ex.meta.bodySha256 ?? sha256Hex(ex.recorded.responseBody ?? ''),
-    // The broker records 'unknown' when the response declares no parseable Content-Type: that is no type claim.
-    contentType: ex.recorded.mediaType === 'unknown' ? null : (ex.recorded.mediaType ?? null),
-    responseHeaders: ex.recorded.responseHeaders ?? null,
-    responseBody: ex.recorded.responseBody ?? null,
-  })
-  return {
-    lockfile: {
-      advisoryId: lead.cveIds[0] ?? lead.advisoryId,
-      packageName: lead.packageName,
-      installedVersion: lead.installedVersion,
-      fixedVersion: lead.fixedVersion ?? null,
-      vulnerableRange: vuln?.matchedRange ?? null,
-      lockfilePath,
-      isDevOnly: vuln?.dev ?? true,
-    },
-    config: {
-      configStatus:
-        lead.matchStrength === 'confirmed_config_match'
-          ? 'confirmed_config_match'
-          : lead.matchStrength === 'plausible_surface_match'
-            ? 'plausible_only'
-            : 'not_applicable',
-      configFile: cfg?.file ?? lockfilePath,
-      matchedSymbolOrDirective: cfg?.detail ?? lead.advisoryTitle,
-      expectedRoutePattern: route?.path ?? req.expectedRoutePattern ?? live.recorded.pathAndQuery,
-      basePath: res.basePath || null,
-      expectedMethod: route && route.method !== 'ANY' ? route.method : null,
-      reachabilityStatus: lead.reachabilityStatus,
-    },
-    exchange: exchangeOf(live),
-    negativeControl: exchangeOf(neg),
-    inScopeOrigins: c.inScopeOrigins,
-  }
-}
-
 function signedUrlInput(
   c: ModernSaasKernelCase,
   req: Extract<ModernSaasParityRequest, { kind: 'signed_url_upload_policy' }>,
@@ -302,7 +199,7 @@ function signedUrlInput(
       pathAndQuery: r.pathAndQuery,
       contentType: r.mediaType ?? null,
       responseHeaders: r.responseHeaders ?? null,
-      responseJson: json,
+      rawResponseBody: r.responseBody ?? null,
       ...mintedBundle(json, live),
     },
     nowMs: c.nowMs,
@@ -338,7 +235,7 @@ function xffInput(
   }
 }
 
-/** Evaluate one corpus case through the confirmation kernel's `modern_saas` terminal oracle. */
+/** Evaluate one corpus case through the confirmation kernel. */
 export function evaluateModernSaasKernelCase(c: ModernSaasKernelCase): ModernSaasOracleVerdict {
   const kernel = createKernel({ env: { epochMs: c.nowMs } })
   const pick = (id: string): CustodyExchange => {
@@ -348,26 +245,11 @@ export function evaluateModernSaasKernelCase(c: ModernSaasKernelCase): ModernSaa
   }
   const req = c.request
   switch (req.kind) {
-    case 'sca_corroborated_cve': {
-      const live = pick(req.liveExchangeId),
-        neg = pick(req.negativeControlExchangeId)
-      const input = scaInput(c, req, live, neg)
-      if (!input) return rejected('sca_corroborated_cve', 'host_sca_lead_not_found')
-      return kernel.evaluateTerminalOracle(factLogOf([live, neg]), {
-        kind: 'modern_saas',
-        oracle: 'sca_corroborated_cve',
-        input,
-      }).modernSaasVerdict!
-    }
     case 'signed_url_upload_policy': {
       const live = pick(req.liveExchangeId)
       const input = signedUrlInput(c, req, live)
       if (!input) return rejected('signed_url_upload_policy', 'signed_url_missing_response_json')
-      return kernel.evaluateTerminalOracle(factLogOf([live]), {
-        kind: 'modern_saas',
-        oracle: 'signed_url_upload_policy',
-        input,
-      }).modernSaasVerdict!
+      return kernel.evaluateSignedUrlUploadPolicy(input)
     }
     case 'xff_ratelimit_bypass': {
       const input = xffInput(req, pick, c.pointerOverrides)

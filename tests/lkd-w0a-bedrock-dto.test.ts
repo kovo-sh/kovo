@@ -23,7 +23,6 @@ import * as compositeReceipt from '../src/server/composite-receipt.ts'
 import * as legacyV8Evidence from '../src/server/kernel/support/v8-family-evidence.ts'
 import { HostMintedOracle } from '../src/server/kernel/support/host-mint-oracle.ts'
 import { PUBLIC_ROUTE_RE } from '../src/server/kernel/support/missing-authentication-lifecycle.ts'
-import * as modernSaas from '../src/server/kernel/support/modern-saas-custody-bind.ts'
 import {
   assessRecordedWirePublicness,
   isAnonymousActor,
@@ -36,7 +35,6 @@ import {
 import { validateReplayAgentScriptEnvelope } from '../src/server/kernel/support/replay-envelope-guard.ts'
 import { normalizeRequestCarrier } from '../src/server/kernel/support/wire-carrier-primitives.ts'
 import type { ActorIdentity, ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types.ts'
-import * as sca from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import * as oracleInvariants from '../src/server/oracle-invariants.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import { evaluateMustBeNonPublicStage } from '../src/server/proof-kernel/publicness.ts'
@@ -137,7 +135,6 @@ describe('legacy modules re-export the moved definitions', () => {
     assert.equal(reflection.normalizeRequestCarrier, normalizeRequestCarrier)
     assert.equal(legacyV8Evidence.stepRequestBody, stepRequestBody)
     assert.equal(legacyV8Evidence.originsAgree, originsAgree)
-    assert.equal(sca.rejectModernSaasVerdict, modernSaas.rejectModernSaasVerdict)
   })
 })
 

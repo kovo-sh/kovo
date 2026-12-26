@@ -4079,12 +4079,10 @@
     {
       "file": "src/server/kernel/oracles/sca-corroborated-cve.ts",
       "reasons": [
-        "call_graph_reachable"
+        "kernel_directory"
       ],
       "matchedExports": [],
-      "reachableFrom": [
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
-      ]
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/oracles/self-role-grant.ts",
@@ -4099,11 +4097,12 @@
     {
       "file": "src/server/kernel/oracles/signed-url-upload-policy.ts",
       "reasons": [
-        "call_graph_reachable"
+        "kernel_directory",
+        "re_export_target"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+        "src/server/kernel/index.ts::re-export"
       ]
     },
     {
@@ -7661,7 +7660,6 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },

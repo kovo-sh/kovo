@@ -2,6 +2,7 @@
  * Settles a recorded round exactly as `settleRound` dispatches a declared oracle: its resolved plan's one generated arm
  * settlement, after the host's real preparation step.
  */
+import { RECORDED_ROLES } from '../../src/server/verify/coding-prove/choreography/universal-set.ts'
 import type { ProofScriptInput } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { resolveAutoArmerPlan } from '../../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import { settlePreparedArm } from '../../src/server/verify/coding-prove/prepared-arm-settlement.ts'
@@ -18,5 +19,5 @@ export async function settlePrepared(
 ): Promise<RoundExecutionResult> {
   const plan = resolveAutoArmerPlan(input, () => undefined)
   if (plan.kind !== 'resolved') throw new Error(`${input.oracle} has no settlement arm`)
-  return settlePreparedArm({ core, state, input, usedPlaintexts: new Set(), plan })
+  return settlePreparedArm({ core, state, input, usedPlaintexts: new Set(), plan }, RECORDED_ROLES)
 }

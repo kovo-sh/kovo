@@ -2,11 +2,12 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createHostVerifiedExchangeWitness,
-  evaluateScaCorroboratedCve,
   type HostVerifiedExchangeWitness,
-  type ScaCorroboratedCveInput,
-} from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import { evaluateSignedUrlUploadPolicy, type SignedUrlUploadPolicyInput } from '../src/server/kernel/oracles/signed-url-upload-policy.ts'
+} from '../src/server/kernel/support/host-exchange-witness.ts'
+import {
+  evaluateSignedUrlUploadPolicy,
+  type SignedUrlUploadPolicyInput,
+} from '../src/server/kernel/oracles/signed-url-upload-policy.ts'
 import { evaluateXffRateLimitBypass, type XffRateLimitBypassInput, type XffRateLimitExchange } from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 
 const HIGH_ENTROPY_SIG = '8f3a9c2e7b41d0f6a82c5e91b37d4f20a6c8e1f4b9d2a5c7e0f3b6a9d1c4e7f2'
@@ -27,47 +28,17 @@ const memberProvenance = (personaHandle: string) => ({
   personaHandle, vaultHeaderNames: ['authorization'] as readonly string[],
 })
 
-function makeScaInput(overrides: Partial<{
-  lockfile: Partial<ScaCorroboratedCveInput['lockfile']>
-  config: Partial<ScaCorroboratedCveInput['config']>
-  exchange: Partial<ScaCorroboratedCveInput['exchange']>
-  negativeControl: Partial<ScaCorroboratedCveInput['negativeControl']>
-  inScopeOrigins: readonly string[]
-  expectApiResponse: boolean
-}> = {}): ScaCorroboratedCveInput {
-  return {
-    lockfile: {
-      advisoryId: 'CVE-2025-12345', packageName: 'example-cms', installedVersion: '3.14.1', fixedVersion: '3.15.2',
-      vulnerableRange: '>= 3.0.0, < 3.15.2', lockfilePath: 'apps/portal/pnpm-lock.yaml', isDevOnly: false,
-      ...overrides.lockfile,
-    },
-    config: {
-      configStatus: 'confirmed_config_match', configFile: 'apps/portal/src/collections/users.ts',
-      matchedSymbolOrDirective: 'auth: true', expectedRoutePattern: '/portal/api/users/forgot-password',
-      basePath: '/portal', expectedMethod: 'POST', reachabilityStatus: 'imported_and_called', ...overrides.config,
-    },
-    exchange: {
-      hostWitness: witness('ex-sca-live'), origin: 'https://app.example.test', method: 'POST',
-      livePath: '/portal/api/users/forgot-password', status: 400, bodyHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      contentType: 'application/json; charset=utf-8', responseBody: '{"error":"email required"}', ...overrides.exchange,
-    },
-    negativeControl: {
-      hostWitness: witness('ex-sca-neg'), origin: 'https://app.example.test', method: 'POST',
-      livePath: '/portal/api/users/nonexistent-canary-9f3a', status: 404, bodyHash: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-      contentType: 'application/json; charset=utf-8', responseBody: '{"error":"not found"}', ...overrides.negativeControl,
-    },
-    inScopeOrigins: overrides.inScopeOrigins ?? ['https://app.example.test'],
-    expectApiResponse: overrides.expectApiResponse,
-  }
-}
+/** A signed-URL exchange override; `responseJson` is the mint document recorded on the wire (serialized verbatim). */
+type SignedUrlExchangeOverride = Partial<SignedUrlUploadPolicyInput['exchange']> & { readonly responseJson?: unknown }
 
 function makeSignedUrlInput(overrides: Partial<{
   handler: Partial<SignedUrlUploadPolicyInput['handler']>
-  exchange: Partial<SignedUrlUploadPolicyInput['exchange']>
+  exchange: SignedUrlExchangeOverride
   nowMs: number
 }> = {}): SignedUrlUploadPolicyInput {
   const mintedUrl = overrides.exchange?.mintedUrl
     ?? `https://storage.googleapis.com/demo-uploads/user/file.bin?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Date=${VALID_ISO_DATE}&X-Goog-Expires=900&X-Goog-SignedHeaders=host%3Bcontent-type&X-Goog-Signature=${HIGH_ENTROPY_SIG}`
+  const { responseJson = { uploadUrl: mintedUrl }, ...exchange } = overrides.exchange ?? {}
   return {
     nowMs: overrides.nowMs ?? NOW_MS,
     handler: {
@@ -77,8 +48,8 @@ function makeSignedUrlInput(overrides: Partial<{
     exchange: {
       hostWitness: witness('ex-url-001'), status: 200, persona: 'anon', personaPrivilege: 'anon',
       wireCredentialProvenance: ANON_PROVENANCE, requestBody: '{"filename":"report.pdf"}', requestHeaders: { 'content-type': 'application/json' },
-      contentType: 'application/json', responseJson: { uploadUrl: mintedUrl }, mintedMethod: 'PUT', mintedUrl,
-      ...overrides.exchange,
+      contentType: 'application/json', rawResponseBody: JSON.stringify(responseJson), mintedMethod: 'PUT', mintedUrl,
+      ...exchange,
     },
   }
 }
@@ -120,118 +91,6 @@ function makeXffInput(overrides: Partial<XffRateLimitBypassInput> = {}): XffRate
   }
 }
 
-describe('Oracle 1: evaluateScaCorroboratedCve (@kernel)', () => {
-  it('TP: confirms 3-layer corroborated CVE with GHSA spaced range, OSV introduced "0", wildcard route, and distinct soft-404 control', () => {
-    const res = evaluateScaCorroboratedCve(makeScaInput())
-    assert.equal(res.confirmed, true)
-    assert.equal(res.rejectedBy, null)
-
-    const osv = evaluateScaCorroboratedCve(makeScaInput({
-      lockfile: { advisoryId: 'GHSA-abcd-1234-ef56', fixedVersion: null, installedVersion: '1.4.0', vulnerableRange: { introduced: '0', fixed: '1.5.0' } },
-      config: { expectedRoutePattern: '/portal/api/:collection/*', basePath: '/portal', expectedMethod: 'GET' },
-      exchange: { method: 'GET', livePath: '/portal/api/users/profile', status: 200, contentType: 'text/html; charset=utf-8', responseBody: '<html>ok</html>' },
-      negativeControl: { method: 'GET', livePath: '/portal/api/users/nonexistent-canary', status: 404, contentType: 'text/html; charset=utf-8', bodyHash: 'cccccccc' },
-      expectApiResponse: false,
-    }))
-    assert.equal(osv.confirmed, true)
-
-    // W1: witness with valid contentDigest succeeds; invalid contentDigest throws
-    assert.equal(createHostVerifiedExchangeWitness('ex-dig', 'proof_receipt', 'a'.repeat(64)).contentDigest, 'a'.repeat(64))
-    assert.throws(() => createHostVerifiedExchangeWitness('ex-dig', 'proof_receipt', 'not-hex!'))
-  })
-
-  it('FP #1 (C2): rejects longer livePath on non-wildcard pattern and rejects expectedRoutePattern === basePath with sca_live_path_mismatch', () => {
-    const longer = evaluateScaCorroboratedCve(makeScaInput({
-      config: { expectedRoutePattern: '/portal/api/users', basePath: '/portal' },
-      exchange: { livePath: '/portal/api/users/zzz', status: 400, contentType: 'application/json' },
-    }))
-    assert.equal(longer.confirmed, false)
-    assert.equal(longer.rejectedBy, 'sca_live_path_mismatch')
-
-    const eqBase = evaluateScaCorroboratedCve(makeScaInput({
-      config: { expectedRoutePattern: '/portal', basePath: '/portal' },
-      exchange: { livePath: '/portal/api/users' },
-    }))
-    assert.equal(eqBase.confirmed, false)
-    assert.equal(eqBase.rejectedBy, 'sca_live_path_mismatch')
-  })
-
-  it('FP #2 (SCA-H1): rejects 405 Method Not Allowed on expectedMethod POST', () => {
-    const res = evaluateScaCorroboratedCve(makeScaInput({
-      config: { expectedMethod: 'POST' },
-      exchange: { method: 'POST', status: 405, contentType: 'application/xml' },
-    }))
-    assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'sca_endpoint_not_reachable')
-  })
-
-  it('FP #3 (SCA-H3): rejects fixedVersion-only witness across major branches (backport 2.9.9 vs fixed 3.15.2)', () => {
-    const res = evaluateScaCorroboratedCve(makeScaInput({
-      lockfile: { installedVersion: '2.9.9', fixedVersion: '3.15.2', vulnerableRange: null },
-    }))
-    assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'sca_fixed_version_branch_mismatch')
-  })
-
-  it('FP #4 (Med): rejects semicolon matrix traversal /portal/api/users/..;/admin/forgot-password', () => {
-    const res = evaluateScaCorroboratedCve(makeScaInput({
-      exchange: { livePath: '/portal/api/users/..;/admin/forgot-password' },
-    }))
-    assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'sca_invalid_live_path')
-  })
-
-  it('FP #5 (SCA-H2 / M1): rejects soft-404 on true sibling and rejects off-prefix negativeControl path', () => {
-    const res = evaluateScaCorroboratedCve(makeScaInput({
-      exchange: { status: 400, bodyHash: 'deadbeef0000', contentType: 'application/json' },
-      negativeControl: { livePath: '/portal/api/users/random-7721', status: 400, bodyHash: 'deadbeef0000', contentType: 'application/json' },
-    }))
-    assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'sca_soft_404_match')
-
-    const offPrefix = evaluateScaCorroboratedCve(makeScaInput({
-      config: { expectedRoutePattern: '/portal/api/:collection/*', basePath: '/portal', expectedMethod: 'GET' },
-      exchange: { method: 'GET', livePath: '/portal/api/users/profile', status: 200, contentType: 'application/json' },
-      negativeControl: { method: 'GET', livePath: '/portal/other-404-canary', status: 404, bodyHash: 'cccccccc' },
-    }))
-    assert.equal(offPrefix.confirmed, false)
-    assert.equal(offPrefix.rejectedBy, 'sca_invalid_negative_control_path')
-  })
-
-  it('FP #6 (Med): rejects prerelease 3.15.2-rc.1 against >=3.0.0 <3.15.2 (npm-strict prerelease)', () => {
-    const res = evaluateScaCorroboratedCve(makeScaInput({
-      lockfile: { installedVersion: '3.15.2-rc.1', fixedVersion: null, vulnerableRange: '>=3.0.0 <3.15.2' },
-    }))
-    assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'sca_version_outside_vulnerable_range')
-  })
-
-  it('FP #7 (n24): absent, null, or non-reachable reachabilityStatus is unattested and rejects (no optional premise)', () => {
-    for (const reachabilityStatus of [undefined, null, '', 'declared_only', 'not_applicable']) {
-      const res = evaluateScaCorroboratedCve(makeScaInput({
-        config: { reachabilityStatus: reachabilityStatus as unknown as string },
-      }))
-      assert.equal(res.confirmed, false, String(reachabilityStatus))
-      assert.equal(res.rejectedBy, 'sca_subpath_not_reachable', String(reachabilityStatus))
-    }
-    const twin = evaluateScaCorroboratedCve(makeScaInput({ config: { reachabilityStatus: 'Imported_Only' } }))
-    assert.equal(twin.confirmed, true)
-    assert.equal(twin.evidence.reachabilityStatus, 'imported_only')
-  })
-
-  it('FP (Med/Low): rejects unbranded witness, HTML comment/fragment SPA, missing body+type, case mismatch, workspace mismatch, non-false isDevOnly, and malformed types without throwing', () => {
-    assert.equal(evaluateScaCorroboratedCve(makeScaInput({ exchange: { hostWitness: forgedWitness('ex-1') } })).rejectedBy, 'sca_unverified_exchange')
-    assert.equal(evaluateScaCorroboratedCve(makeScaInput({ exchange: { contentType: null, responseBody: '<!-- wrap --><!doctype html><html></html>' } })).rejectedBy, 'sca_spa_html_catchall')
-    assert.equal(evaluateScaCorroboratedCve(makeScaInput({ exchange: { contentType: null, responseBody: '<div id="root">SPA</div>' } })).rejectedBy, 'sca_spa_html_catchall')
-    assert.equal(evaluateScaCorroboratedCve(makeScaInput({ exchange: { contentType: null, responseBody: null } })).rejectedBy, 'sca_missing_content_type_and_body')
-    assert.equal(evaluateScaCorroboratedCve(makeScaInput({ exchange: { livePath: '/portal/api/Users/forgot-password' } })).rejectedBy, 'sca_live_path_mismatch')
-    assert.equal(evaluateScaCorroboratedCve(makeScaInput({ config: { configFile: 'apps/other/src/users.ts' } })).rejectedBy, 'sca_config_outside_lockfile_workspace')
-    assert.equal(evaluateScaCorroboratedCve(makeScaInput({ lockfile: { isDevOnly: undefined as unknown as boolean } })).rejectedBy, 'sca_dev_only_or_unclassified')
-    assert.equal(evaluateScaCorroboratedCve(makeScaInput({ inScopeOrigins: 'https://app.example.test' as unknown as readonly string[] })).rejectedBy, 'sca_missing_in_scope_origins')
-    assert.equal(evaluateScaCorroboratedCve(makeScaInput({ config: { expectedMethod: 123 as unknown as string } })).rejectedBy, 'sca_invalid_expected_method')
-  })
-})
-
 describe('Oracle 2: evaluateSignedUrlUploadPolicy (@kernel)', () => {
   it('TP: confirms unbounded GCS V4, AWS S3 V4, Azure SAS sp=cw, and S3 POST policy with non-expired timestamps & bucket allowlist', () => {
     assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput()).confirmed, true)
@@ -264,7 +123,7 @@ describe('Oracle 2: evaluateSignedUrlUploadPolicy (@kernel)', () => {
       },
     })).rejectedBy, 'signed_url_method_conflict_with_response')
     // BH101 review: wire facts count only when bound to the minted URL's own object (or the root for Location-only).
-    const unbound = (exchange: Partial<SignedUrlUploadPolicyInput['exchange']>) => evaluateSignedUrlUploadPolicy(
+    const unbound = (exchange: SignedUrlExchangeOverride) => evaluateSignedUrlUploadPolicy(
       makeSignedUrlInput({
         handler: { allowedBuckets: ['media-bucket'] }, exchange: { mintedMethod: null, mintedUrl: s3Url, ...exchange },
       }))
@@ -431,7 +290,7 @@ describe('Oracle 2: evaluateSignedUrlUploadPolicy (@kernel)', () => {
   it('BH110: a signed x-amz-content-sha256 is unbounded only on a wire UNSIGNED-PAYLOAD bound to the minted URL', () => {
     const shaUrl = `https://demo-uploads.s3.amazonaws.com/a.bin?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=${VALID_ISO_DATE}&X-Amz-Expires=900&X-Amz-SignedHeaders=host%3Bx-amz-content-sha256&X-Amz-Signature=${HIGH_ENTROPY_SIG}`
     const unsigned = { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' }
-    const run = (exchange: Partial<SignedUrlUploadPolicyInput['exchange']>) =>
+    const run = (exchange: SignedUrlExchangeOverride) =>
       evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ exchange: { mintedUrl: shaUrl, ...exchange } }))
     // Script-claimed mintedHeaders are reject-only: they never waive a signed content-sha256 bound.
     for (const responseJson of [

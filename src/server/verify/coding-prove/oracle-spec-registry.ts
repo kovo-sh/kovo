@@ -179,7 +179,9 @@ function compileRegistry(): readonly OracleSpec[] {
     for (const m of spec.modes) claim(dialectIds, m.dialectId, 'dialect id')
     return spec
   })
-  const v8 = REGISTERED_V8_FAMILIES.map((family): V8FamilyOracleSpec => {
+  // A family with its own route row (`economic_conservation`) is listed once, as that route.
+  const unrouted = REGISTERED_V8_FAMILIES.filter(f => !Object.hasOwn(GENERATED_ROUTE_SPECS, f))
+  const v8 = unrouted.map((family): V8FamilyOracleSpec => {
     claim(names, family, 'oracle name')
     const summary = v8FamilySummaryOf(family)
     const pairing = V8_PERSONAS[family] ?? 'any'
@@ -195,7 +197,7 @@ function compileRegistry(): readonly OracleSpec[] {
   return Object.freeze([...routes, ...v8])
 }
 
-/** Every routable oracle (routes, in routing-table order) followed by the registered kernel v8 families. */
+/** Every routable oracle (routes, in routing-table order) followed by the kernel v8 families no route row owns. */
 export const ORACLE_SPEC_REGISTRY: readonly OracleSpec[] = compileRegistry()
 
 /** The route specs of `ORACLE_SPEC_REGISTRY`, in routing-table order. */
@@ -203,7 +205,7 @@ export const ROUTE_ORACLE_SPECS: readonly RouteOracleSpec[] = Object.freeze(
   ORACLE_SPEC_REGISTRY.filter((s): s is RouteOracleSpec => s.kind === 'route'),
 )
 
-/** The `ORACLE_SPEC_REGISTRY` spec of a registered kernel v8 family named exactly (case-insensitive), else `null`. */
+/** The spec of a registered kernel v8 family with no route row, named exactly (case-insensitive), else `null`. */
 export function v8FamilySpecOf(oracle: string): V8FamilyOracleSpec | null {
   const name = oracle.trim().toLowerCase()
   return (

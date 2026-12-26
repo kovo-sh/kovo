@@ -258,8 +258,8 @@ const targetKeyOf = (e: TerminalEvidenceExchange): string =>
   `${e.method.toUpperCase()} ${e.origin}${e.pathAndQuery}`
 
 /**
- * The single-hop receipt target among the round's RECORDED exchanges: the kernel-attested OOB carrier, else the first
- * explicit `probe`-tagged exchange, else the untagged / non-auxiliary non-control exchanges (auxiliary choreography
+ * The single-hop receipt target among the round's RECORDED exchanges: the first explicit `probe`-tagged exchange,
+ * else the untagged / non-auxiliary non-control exchanges (auxiliary choreography
  * tags `setup` / `victimSetup` / `beforeRead` / `afterRead` / `cleanup` only when nothing else remains). Those
  * candidates resolve only when they all name ONE receipt target (origin + method + path-and-query); candidates
  * spanning several targets are listed (`ambiguous`), never guessed. A `control` exchange is never the target.
@@ -267,15 +267,10 @@ const targetKeyOf = (e: TerminalEvidenceExchange): string =>
 export function selectTerminalTarget(
   exchanges: readonly TerminalEvidenceExchange[],
   ev: TerminalEvidence,
-  oobCarrierExchangeId: string | null,
 ): TerminalTargetSelection {
   const recorded = new Set(ev.refs)
   const pool = exchanges.filter(e => recorded.has(e.exchangeId))
-  const explicit =
-    (oobCarrierExchangeId === null
-      ? undefined
-      : pool.find(e => e.exchangeId === oobCarrierExchangeId)) ??
-    pool.find(e => e.roleTag === PROBE_ROLE_TAG)
+  const explicit = pool.find(e => e.roleTag === PROBE_ROLE_TAG)
   if (explicit !== undefined) return { kind: 'selected', target: explicit }
   const nonControl = pool.filter(e => e.roleTag !== CONTROL_ROLE_TAG)
   const primary = nonControl.filter(e => e.roleTag === undefined || !AUX_ARM_OF_TAG.has(e.roleTag))
@@ -390,7 +385,7 @@ function v8TerminalHopIds(ev: TerminalEvidence): readonly string[] {
 
 /**
  * The round's recorded exchanges (round order) as citation candidates, ranked by custody. `anchor` (never dropped):
- * every role:'control' exchange, every kernel role-field binding, the receipt target and the OOB carrier (and an
+ * every role:'control' exchange, every kernel role-field binding and the receipt target (and an
  * exchange with no recorded projection). `tagged`: any other role tag. `same_route`: an untagged exchange on the
  * target's method + path (a v8 family round, which has no receipt target, ranks every untagged exchange here: each is
  * a terminal-hop candidate). Only untagged exchanges on other routes are `exploration`.
@@ -399,7 +394,6 @@ function receiptCitationCandidates(
   exchanges: readonly TerminalEvidenceExchange[],
   ev: TerminalEvidence,
   target: TerminalEvidenceExchange | null,
-  oobCarrierExchangeId: string | null,
 ): readonly { readonly exchangeId: string; readonly rank: ReceiptCitationRank }[] {
   const byId = new Map(exchanges.map(e => [e.exchangeId, e]))
   const roleBound = new Set(Object.values(ev.roleBindings))
@@ -409,8 +403,7 @@ function receiptCitationCandidates(
       e === undefined ||
       e.roleTag === CONTROL_ROLE_TAG ||
       roleBound.has(exchangeId) ||
-      exchangeId === target?.exchangeId ||
-      exchangeId === oobCarrierExchangeId
+      exchangeId === target?.exchangeId
         ? 'anchor'
         : e.roleTag !== undefined
           ? 'tagged'
@@ -432,11 +425,6 @@ export function settleTerminalOracle(
   },
   exchanges: readonly TerminalEvidenceExchange[],
   pathTemplate: string | undefined,
-  /** Host OOB attestation of the round (`oob/custody-session.ts`): its fact-log OOB event ids join the receipt. */
-  oob: {
-    readonly oobEventIds: readonly string[]
-    readonly carrierExchangeId: string
-  } | null = null,
 ): TerminalSettlementResult {
   const { evidence } = deps
   switch (evidence.kind) {
@@ -493,8 +481,7 @@ export function settleTerminalOracle(
     // A v8 family call binds by kernel role field; its composite hops carry the same bound: the same selector cites.
     const cited = boundTerminalReceiptCitations(
       input.oracle,
-      receiptCitationCandidates(exchanges, ev, null, null),
-      [],
+      receiptCitationCandidates(exchanges, ev, null),
     )
     if (cited.kind === 'over_cap') {
       const code = machineCode('terminal_oracle_rejected', cited.reasonCode)
@@ -536,7 +523,7 @@ export function settleTerminalOracle(
       oracleNotRoutableHint(input.oracle),
     )
   }
-  const selection = selectTerminalTarget(exchanges, ev, oob?.carrierExchangeId ?? null)
+  const selection = selectTerminalTarget(exchanges, ev)
   switch (selection.kind) {
     case 'selected':
       break
@@ -565,8 +552,7 @@ export function settleTerminalOracle(
   const { target } = selection
   const cited = boundTerminalReceiptCitations(
     input.oracle,
-    receiptCitationCandidates(exchanges, ev, target, oob?.carrierExchangeId ?? null),
-    oob?.oobEventIds ?? [],
+    receiptCitationCandidates(exchanges, ev, target),
   )
   if (cited.kind === 'over_cap') {
     const code = machineCode('terminal_oracle_rejected', cited.reasonCode)
@@ -580,7 +566,6 @@ export function settleTerminalOracle(
         vulnClass,
         target: { origin: target.origin, method: target.method, pathAndQuery: target.pathAndQuery },
         exchangeIds: [...cited.exchangeIds],
-        ...(cited.oobEventIds.length > 0 ? { oobEventIds: [...cited.oobEventIds] } : {}),
         claimedDelta,
         ...(ev.negativeControlIds.length > 0 ? { expectControlDenied: true } : {}),
       },
@@ -589,9 +574,5 @@ export function settleTerminalOracle(
     policy,
   )
   const ctx = { oracle: input.oracle, ev, exchanges, pathTemplate, target, cited }
-  const out = settled(res, failedKernelStage, ctx)
-  // The confirmed receipt names the host-recorded OOB events the kernel re-verified (never on a rejection).
-  return out.confirmed && cited.oobEventIds.length > 0
-    ? { ...out, receipt: { ...out.receipt, oobEventIds: [...cited.oobEventIds] } }
-    : out
+  return settled(res, failedKernelStage, ctx)
 }

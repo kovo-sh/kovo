@@ -18,9 +18,9 @@ import {
 import { renderRepro } from '../../../scripts/lib/shrink-core.mts'
 import * as KI from '../../../src/server/kernel/index.ts'
 import * as ASM from '../../../src/server/kernel/oracles/auth-state-machine.ts'
-import * as SCA from '../../../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import * as SU from '../../../src/server/kernel/oracles/signed-url-upload-policy.ts'
 import * as TD from '../../../src/server/kernel/oracles/timing-dose.ts'
+import * as HW from '../../../src/server/kernel/support/host-exchange-witness.ts'
 import * as WL from '../../../src/server/kernel/wire-leaves.ts'
 import * as PR from '../../../src/server/proof-receipt.ts'
 import * as RS from './ratchet-and-shrink.ts'
@@ -79,7 +79,7 @@ export const toLogin = (path: string) => ({ location: `/login?next=${encodeURICo
 export type WX = WL.WitnessedWireExchange
 type WxIn = Partial<WX> & Pick<WX, 'origin' | 'path'>
 export const wx = (id: string, seq: number, o: WxIn): WX => {
-  const hostWitness = SCA.createHostVerifiedExchangeWitness(id)
+  const hostWitness = HW.createHostVerifiedExchangeWitness(id)
   const anon = { principal: 'anonymous', credentialFingerprint: '', method: 'GET', status: 200 }
   return WL.sealWitnessedWireExchange({ hostWitness, seq, ...anon, ...o })
 }
@@ -415,15 +415,15 @@ export const signedUrlUpload = spec<SuP>('signed_url_upload_policy', {
   run: p => {
     const [mintedUrl, nested] = [suUrl(p), p.envelope === 'nested']
     const at = nested ? { data: { upload: { url: mintedUrl } } } : { uploadUrl: mintedUrl }
-    const responseJson = { ...(p.envelope ? at : { ok: true }), ...p.extra }
+    const rawResponseBody = JSON.stringify({ ...(p.envelope ? at : { ok: true }), ...p.extra })
     const rs = { ...p.rs, ...(p.envelope ? {} : { location: mintedUrl }) }
     const body = { filename: 'report.pdf', ...(p.reflect ? { url: mintedUrl } : {}) }
-    const [anon, hostWitness] = [p.persona === 'anon', SCA.createHostVerifiedExchangeWitness('s')]
+    const [anon, hostWitness] = [p.persona === 'anon', HW.createHostVerifiedExchangeWitness('s')]
     // Host-attested privilege is the sole authority; persona names carry no privilege semantics.
     const privilege = anon ? 'anon' : p.privileged ? 'privileged' : 'unprivileged'
     const who = { persona: p.persona, personaPrivilege: privilege } as const
     const io = { requestBody: JSON.stringify(body), requestHeaders: JH, contentType: p.ct }
-    const out = { responseJson, responseHeaders: rs, mintedHeaders: p.minted }
+    const out = { rawResponseBody, responseHeaders: rs, mintedHeaders: p.minted }
     const wireCredentialProvenance = anon ? { ...ANON_WIRE, ...NO_VAULT } : suVaultWire(p.persona)
     const wire = { wireCredentialProvenance }
     const exchange = { hostWitness, status: p.status, ...who, ...wire, ...io, ...out, mintedUrl }

@@ -17,8 +17,6 @@ import {
   isOk,
   routeMismatch,
   lbls,
-  type V8SurfaceKind,
-  type CausalBindingKind,
   type V8OracleFamily,
   isObj,
   hasOwnSafe,
@@ -404,56 +402,14 @@ export function evaluateParserCacheDifferential(input: ParserCacheDifferentialIn
   return deny(F_PARSER, 'unknown_parser_cache_mode')
 }
 
-/* cross_surface_pivot -> causal_dag */
-export type CrossSurfaceHopRole =
-  | 'trigger_write'
-  | 'browser_dom_trace'
-  | 'admin_bot_visit'
-  | 'worker_ssrf_callback'
-  | 'oob_callback'
-  | 'oidc_redirect'
-  | 'token_exchange'
-  | 'terminal_impact'
-export interface CrossSurfaceHop {
-  surface: V8SurfaceKind
-  role: CrossSurfaceHopRole
-  record: HRec
-  bindingKind?: CausalBindingKind
-  emittedArtifactDigest?: string | null
-  consumedArtifactDigest?: string | null
-  correlationToken?: string | null
-  derivedFromCapabilityId?: string | null
-  ablationControlDenied?: HRec
-}
-export interface CrossSurfacePivotInput extends WithVerifier {
-  attackerOriginPersona: {
-    actorId: string
-    role: RoleName | string
-    tenantId?: string | null
-    isPrivilegedPreSeeded?: boolean
-  }
-  preChainControlDenied: HRec
-  controlKind?: 'authz_denied' | 'unreachable_internal'
-  hops: readonly CrossSurfaceHop[]
-  terminalImpact: {
-    kind:
-      | 'privileged_read'
-      | 'privileged_mutation'
-      | 'credential_capture'
-      | 'internal_secret_exfil'
-      | 'privilege_escalation'
-    verified: boolean
-    impactDigest: string
-    postImpactReadback?: HRec
-  }
-}
 export interface V8OracleInputMap {
   dual_tenant_abac: DualTenantAbacInput
   temporal_revocation: TemporalRevocationInput
   economic_conservation: LegacyEquationConservationInput
   cryptographic_scope_replay: CryptographicScopeReplayInput
   parser_cache_differential: ParserCacheDifferentialInput
-  cross_surface_pivot: CrossSurfacePivotInput
+  /** Settled only as a composite receipt: the family denies whatever it is given. */
+  cross_surface_pivot: Readonly<Record<string, unknown>>
 }
 const FAM_EVAL: Readonly<{ [K in V8OracleFamily]: (i: V8OracleInputMap[K]) => FamDec }> =
   Object.freeze({
@@ -474,7 +430,7 @@ export function evaluateV8OracleFamily<F extends V8OracleFamily>(
   if (isObj(input) && hasOwnSafe(input, 'universalImpact')) {
     return {
       family,
-      ...evaluateUniversalImpactForFamily(family, (input as V8ImpactCarrier).universalImpact),
+      ...evaluateUniversalImpactForFamily(family, input.universalImpact as UniversalImpactInput),
     }
   }
   return hasOwnSafe(FAM_EVAL, family)

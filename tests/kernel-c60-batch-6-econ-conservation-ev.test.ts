@@ -19,7 +19,7 @@ import {
   evaluateEconomicConservation,
   type EconomicConservationInput,
 } from '../src/server/kernel/oracles/conservation.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   evaluateUniversalImpact,
   type UniversalImpactInput,

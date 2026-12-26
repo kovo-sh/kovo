@@ -127,7 +127,6 @@ function settle(
   hops: readonly Hop[],
   opts: {
     hypothesis?: string
-    oob?: { oobEventIds: string[]; carrierExchangeId: string }
     oracle?: string
   } = {},
 ) {
@@ -154,7 +153,6 @@ function settle(
     },
     hops.map(roundExchange),
     DOC_PATH,
-    opts.oob ?? null,
   )
   const ref = calls[0]
   const receipt = ref?.kind === 'single_hop' ? (ref.receipt as Record<string, unknown>) : null
@@ -271,17 +269,6 @@ describe('bounded terminal receipt citations', () => {
     assert.equal(ids.length, 32)
     assert.deepEqual(ids.slice(0, 2), ['x-ctl', 'x-prb'])
     assert.equal(ids.at(-1), 'x-r39')
-  })
-
-  it('17 attested OOB event ids reject receipt_citations_over_cap before the kernel', () => {
-    const oobEventIds = Array.from({ length: 17 }, (_, i) => `oob-${i}`)
-    const { res, calls } = settle(hopsOf(0), { oob: { oobEventIds, carrierExchangeId: 'x-prb' } })
-    assert.equal(res.reasonCode, 'receipt_citations_over_cap')
-    assert.match(
-      res.confirmed === false ? (res.hint ?? '') : '',
-      /17 OOB callback events.*at most 16/,
-    )
-    assert.equal(calls.length, 0)
   })
 
   it('an over-long hypothesis is clamped in-band to the schema length (never receipt_unbuildable)', () => {

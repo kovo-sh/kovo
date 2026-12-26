@@ -35,17 +35,19 @@ export interface V8ModeRow {
 /** How the kernel selects a v8 row's sub-rule (see the module doc). */
 export type V8KernelSubRule = 'mode_forwarded' | 'role_inferred'
 /**
- * A v8 row `spec` from role-name arrays (`oracle-spec-registry.ts` grammar, empty premise): `stages` in host order
+ * A v8 row `spec` from role-name arrays (`oracle-spec-registry.ts` grammar, empty premise by default): `stages` in host order
  * (`>`), then the `optional` tail (`?`).
  */
 const v8Spec = (
   head: string,
   stages: readonly (readonly string[])[],
   optional: readonly string[] = [],
+  premise: readonly string[] = [],
 ): string =>
   [
     head,
     '|',
+    ...premise,
     '|',
     stages.map(s => s.join(' ')).join(' > '),
     ...(optional.length > 0 ? ['?', ...optional] : []),
@@ -213,6 +215,8 @@ function economicConservationRows(): readonly V8ModeRow[] {
         'v8_econ_conservation state_delta_conservation',
         [[baseline], [final]],
         ECON_CONTROL_READBACK_ROLES,
+        // A route mode names its premise: the kernel reads host-recorded readbacks, never a script-stated balance.
+        ['+witness'],
       ),
       control: baseline,
       probe: final,
@@ -227,6 +231,9 @@ kovo.bind({ ${final}: await kovo.http(a.id, '/fixture-a/wallet') })`,
     },
   ]
 }
+
+/** The readback-window modes of the family's route row (`oracles/economic_conservation.route.ts`). */
+export const ECON_CONSERVATION_ROWS: readonly V8ModeRow[] = economicConservationRows()
 
 /** `parser_cache_differential`: a parser differential or primed shared cache served across principals. */
 const PARSER_CACHE_DIFFERENTIAL_ROWS: readonly V8ModeRow[] = [
@@ -265,7 +272,6 @@ kovo.bind({ attackerProbe: await kovo.http(a.id, '/fixture-b/account.css') })`,
 export const V8_MODE_ROWS: Readonly<Partial<Record<V8OracleFamilyId, readonly V8ModeRow[]>>> = {
   dual_tenant_abac: DUAL_TENANT_ABAC_ROWS,
   temporal_revocation: TEMPORAL_REVOCATION_ROWS,
-  economic_conservation: economicConservationRows(),
   cryptographic_scope_replay: CRYPTOGRAPHIC_SCOPE_REPLAY_ROWS,
   parser_cache_differential: PARSER_CACHE_DIFFERENTIAL_ROWS,
 }

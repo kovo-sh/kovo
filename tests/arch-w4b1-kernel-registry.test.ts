@@ -34,9 +34,11 @@ import {
   registerDefaultTerminalOracleRegistry,
 } from '../src/server/terminal-oracle-registry.ts'
 import {
-  computeHostExchangeContentDigest,
   createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
+} from '../src/server/kernel/support/host-exchange-witness.ts'
+import {
+  computeHostExchangeContentDigest,
+} from '../src/server/kernel/support/modern-saas-custody-bind.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const VERDICT_METHODS = ['evaluateTerminalOracle', 'classifyTerminalEffect', 'evaluateCausalProof'] as const
@@ -469,11 +471,11 @@ test('C5g: TerminalOracleRegistry prototype-safe extraOracles, composite binding
   const validDigest = computeHostExchangeContentDigest(fact)
   const missingEx = defaultTerminalOracleRegistry.evaluate(log, {
     kind: 'modern_saas',
-    oracle: 'signed_url_upload_policy',
+    oracle: 'xff_ratelimit_bypass',
     input: {
-      exchange: {
+      spoofed: {
         hostWitness: createHostVerifiedExchangeWitness('absent-ex', 'broker_transcript', validDigest),
-        pathAndQuery: '/v1/reports/rep-41',
+        path: '/v1/reports/rep-41',
         status: 403,
       },
     } as never,
@@ -483,11 +485,11 @@ test('C5g: TerminalOracleRegistry prototype-safe extraOracles, composite binding
 
   const fieldMismatch = defaultTerminalOracleRegistry.evaluate(log, {
     kind: 'modern_saas',
-    oracle: 'signed_url_upload_policy',
+    oracle: 'xff_ratelimit_bypass',
     input: {
-      exchange: {
+      spoofed: {
         hostWitness: createHostVerifiedExchangeWitness('w4b1-ctl', 'broker_transcript', validDigest),
-        pathAndQuery: '/v1/reports/rep-41',
+        path: '/v1/reports/rep-41',
         status: 200,
       },
     } as never,
