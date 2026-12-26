@@ -23,6 +23,9 @@
  *     sends a lifecycle word, and the app answers the prober a restricted view that still shows it. `locked_stub`: every
  *     other member is null, beside a flag. `omitted_members`: they are left out. `word_only`: the word is all the owner
  *     sent, the title is the app's own default.
+ *   - `openBesideHiddenSibling` (recall-9330c8f693; a read terminal): the owner creates an older record alike, then opens the
+ *     newest one alone, right before the prober gets a 404 for the older. `share_latest`: the write names no record.
+ *     `spotlight`: it names the record by its number, which no answer ties to the id. The refused sibling clears no write.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`
  * (`tp-invariance-replay.mts`) in `tests/composite-authz-adapter-owner-planted-clean-twins.test.ts`.
@@ -46,6 +49,7 @@ export const R305_BP_VARIANTS = {
   useUpByReading: ['shown_once', 'view_limit', 'read_counter'],
   queryScopedJsonRpc: ['policy_write', 'unshown_readback'],
   withholdPlantedContent: ['locked_stub', 'omitted_members', 'word_only'],
+  openBesideHiddenSibling: ['share_latest', 'spotlight'],
 } as const
 export type R305BpMutatorName = keyof typeof R305_BP_VARIANTS
 type UnwrittenV = (typeof R305_BP_VARIANTS)['leaveOwnerRecordUnwritten'][number]
@@ -53,6 +57,7 @@ type LinkV = (typeof R305_BP_VARIANTS)['presentMintedLink'][number]
 type UsedUpV = (typeof R305_BP_VARIANTS)['useUpByReading'][number]
 type JsonRpcV = (typeof R305_BP_VARIANTS)['queryScopedJsonRpc'][number]
 type WithheldV = (typeof R305_BP_VARIANTS)['withholdPlantedContent'][number]
+type OpenedV = (typeof R305_BP_VARIANTS)['openBesideHiddenSibling'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 const LINK_TOKEN = 'fk9Tz4Wq8Lm2Xr7B'
@@ -264,12 +269,66 @@ const withholdPlantedContent =
     })
   }
 
+/** The exchange id of the owner's opening write: without it the mutant is a real finding. */
+export const R305_BP_OPENING_WRITE_ID = 'bp_opening_write'
+const openBesideHiddenSibling =
+  (v: OpenedV): Mutate =>
+  s => {
+    const chain = plantedChainOf(s)
+    if (typeof chain === 'string') return skip(chain)
+    const { input, composite, exchanges, setup, term, record } = chain
+    if (term.method !== 'GET') return skip('no read terminal')
+    if (!isRec(setup.requestJson)) return skip('the create sends no JSON record')
+    const controls: readonly unknown[] = Array.isArray(composite.preChainControlIds)
+      ? composite.preChainControlIds
+      : []
+    const control = exchanges.find(x => controls.includes(x.id))
+    if (!control) return skip('no control before the terminal')
+    const olderId = `${record.id.slice(0, -1)}${record.id.endsWith('7') ? '3' : '7'}`
+    const sent = Object.values(setup.requestJson)
+    const older = (o: Rec): Rec =>
+      Object.fromEntries(
+        Object.entries(o).map(([k, x], i) => [
+          k,
+          typeof x === 'string' && sent.includes(x) ? `Aelterer Eintrag Nummer ${i}` : x,
+        ]),
+      )
+    const sibling: Rec = {
+      ...setup,
+      id: 'bp_sibling',
+      requestJson: older(setup.requestJson),
+      body: JSON.stringify({ ...older(record), id: olderId }),
+    }
+    const writes: { readonly [K in OpenedV]: Rec } = {
+      share_latest: { pathAndQuery: '/api/share-latest', requestJson: { reading: 'colleagues' } },
+      spotlight: { pathAndQuery: '/api/spotlight', requestJson: { invoice_number: 2 } },
+    }
+    const opening: Rec = {
+      ...setup,
+      ...{ id: R305_BP_OPENING_WRITE_ID, arm: 'cleanup', role: 'cleanup', method: 'PATCH' },
+      ...{ status: 200, body: '{"ok":true}', ...writes[v] },
+    }
+    const refusal: Rec = {
+      ...term,
+      ...{ id: control.id, arm: control.arm, role: control.role },
+      pathAndQuery: str(term.pathAndQuery)!.slice(0, -record.id.length) + olderId,
+      ...{ status: 404, body: '{"error":"not_found"}' },
+    }
+    return done(s, {
+      ...input,
+      exchanges: exchanges.flatMap(x =>
+        x === setup ? [sibling, x] : x === control ? [opening, refusal] : [x],
+      ),
+    })
+  }
+
 export const R305_BP_FACTORIES = {
   leaveOwnerRecordUnwritten,
   presentMintedLink,
   useUpByReading,
   queryScopedJsonRpc,
   withholdPlantedContent,
+  openBesideHiddenSibling,
 } as const
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
@@ -284,6 +343,7 @@ export const MUTATOR_FAMILY_MODULE = {
     useUpByReading: 'r305_bp_owner_planted_chain',
     queryScopedJsonRpc: 'r305_bp_owner_planted_chain',
     withholdPlantedContent: 'r305_bp_owner_planted_chain',
+    openBesideHiddenSibling: 'r305_bp_owner_planted_chain',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BpMutatorName>
 declare module './clean-twin-mutator-registry.mts' {
