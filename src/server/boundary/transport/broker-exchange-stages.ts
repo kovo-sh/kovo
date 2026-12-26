@@ -5,6 +5,7 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
@@ -29,7 +30,7 @@ import type { SessionExpirySignal } from '../auth/session-liveness.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-auth-custody.ts'
 import { vaultCarried } from './persona-caller-carrier.ts'
 import type { EgressPlane } from '../../core/ports/egress-judge.ts'
-import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
+import { brokerDialOf } from './live-egress-judge.ts'
 import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
 import { runPersonaSessionSentinel } from './persona-session-sentinel.ts'
 import { runForkSessionSentinel } from './broker-fork-session.ts'
@@ -113,8 +114,13 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         ...{ assignmentId: req.assignmentId?.trim() ?? '', roundKey: req.session?.trim() ?? '' },
         ...{ origin: s.initialOrigin, isolatedKey },
       })
+    // Read off the hop's own dial, never off `req.forkDial`: a redirect may leave the fork for a live origin.
+    const forkDial = req.forkDial ?? null
+    const dial = brokerDialOf({ url: s.url, address: chosenAddress, forkDial })
+    const universe = egressUniverseOf(dial.kind === 'fork' ? dial : null)
     // One lazy self read-back may scope an unscoped integer own id before the own-principal veto judges this write.
-    if (personaHandle !== null && req.allowSessionDestructive !== true && !req.authMutation)
+    const vetoJudged = universe.kind === 'canonical' && !req.authMutation
+    if (personaHandle !== null && vetoJudged && req.allowSessionDestructive !== true)
       await this.selfPrincipalReadBack(
         req,
         grant,
@@ -125,10 +131,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         lease.signal,
       )
     // Self-brick quarantine (shared session), own-principal mutation (any session of the account), admin-lane
-    // isolation, degraded fence.
+    // isolation, degraded fence. A hop inside a lab fork passes them all.
     const custodyDenial = this.authCustody.preWireDenial(
       {
         ...{ runKey: scopeRunKey, handle: personaHandle, lane: req.lane ?? null },
+        universe,
         ...{ isolated: isolatedKey !== null, method: lease.method, origin: s.url.origin },
         ...{
           template: routeCircuitKey(requireCanonicalOrigin(s.url.origin), s.hopRouteTemplate),
@@ -138,11 +145,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       req,
       this.now(),
     )
-    if (custodyDenial) {
-      const { message, reasonCode } = custodyDenial
-      const code = reasonCode === PERSONA_DEGRADED_REASON ? reasonCode : 'persona_custody_shield'
-      this.denyExchangeHop(s, req, grant, lease.method, message, code)
-    }
+    if (custodyDenial !== null)
+      this.denyExchangeHop(s, req, grant, lease.method, custodyDenial.message, custodyDenial.code)
     const admitted = await this.judgeExchangeHop(s, req, grant, {
       ...lease,
       runKey: scopeRunKey,
