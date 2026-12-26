@@ -8,6 +8,7 @@
  * recreated, restarted, added, removed or re-networked container is another topology. Unrelated containers are not in it.
  */
 import type { DbPlantExecutor } from './db-plant.ts'
+import { containerGone } from './lab-fork-pg-mounts.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { composeProjectsOf } from './target-log-reader.ts'
 
@@ -50,7 +51,10 @@ const endpointsOf = ({ networks }: RunningContainer): unknown[] =>
       return [name, NetworkID ?? null, sortedNames(Aliases), sortedNames(DNSNames)]
     })
 
-/** The topology `primaryId` (of compose project `project`) runs in now; an engine fault rejects. */
+/**
+ * The topology `primaryId` (of compose project `project`) runs in now. The listing is host-wide, so a container of any
+ * stack may be removed before its `inspect`: that reading is `unattested`. Any other engine fault rejects.
+ */
 export async function readAttachTopology(
   exec: Pick<DbPlantExecutor, 'run'>,
   input: {
@@ -66,7 +70,15 @@ export async function readAttachTopology(
   if (!ids.includes(primaryId)) return { kind: 'unattested' }
   const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', ...ids]
   assertSandboxRuleArgv(argv, 'lab')
-  const running = (await exec.run(argv, signal))
+  let inspected: string
+  try {
+    inspected = await exec.run(argv, signal)
+  } catch (err) {
+    signal.throwIfAborted()
+    if (!containerGone(err)) throw err
+    return { kind: 'unattested' }
+  }
+  const running = inspected
     .split('\n')
     .flatMap(line => (line.trim() === '' ? [] : [runningContainerOf(line)]))
   const own = running.filter(
