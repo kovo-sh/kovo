@@ -29,6 +29,7 @@ import {
   hostCpuProbe,
   hostTestSlotCount,
   hostTestSlots,
+  isNestedInPlainTest,
   TEST_SLOT_HEAVY_CORES,
 } from './lib/dynamic-test-slots.mts'
 import { ownerAlive } from './lib/boot-safe-lock.mts'
@@ -585,9 +586,11 @@ export function createTestSlotPool({
  * operator's fixed `KOVO_TEST_SLOTS`) under runner-local custody
  * (lib/test-slot-custody.mts: a released lease parks with the runner and serves its next unit without touching the slot
  * dir, so a run claims host slots O(lanes), not O(files)). Every held slot is released on process exit (a SIGKILLed
- * runner's slots are reclaimed by dead-pid liveness instead).
+ * runner's slots are reclaimed by dead-pid liveness instead). `null`: a runner nested in a plain `node --test` suite is
+ * not metered (`isNestedInPlainTest`).
  */
 export function createHostTestSlotPool(env = process.env) {
+  if (isNestedInPlainTest(env)) return null
   const { dir, slots, read, reservedSlots } = hostTestSlots(env)
   const pool = createTestSlotPool({ dir, slots, capacity: () => read().slots, reservedSlots })
   process.on('exit', () => pool.releaseAll())

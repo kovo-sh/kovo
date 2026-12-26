@@ -179,8 +179,8 @@ else
   export NODE_COMPILE_CACHE="$FAST_TEST_COMPILE_CACHE_DIR"
   # --check-only / --print-* spawn no test child, so they skip the prune (a du + find|sort walk over ~10^5 cache entries). The
   # walk runs at most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run. Victims go to
-  # batched `xargs rm`: one `rm` fork per file held the runner ~50s on a 10^5-file backlog, past a nested runner's wall cap.
-  (( CHECK_ONLY == 1 )) || (
+  # batched `xargs rm`. A runner nested in a `node --test` suite never prunes a cache dir it only inherited.
+  (( CHECK_ONLY == 1 )) || [[ -n "${NODE_TEST_CONTEXT:-}" && -z "${KOVO_FAST_TEST_COMPILE_CACHE:-}" ]] || (
     flock -n 9 || exit 0
     stamp="$NODE_COMPILE_CACHE/.kovo-prune.stamp"
     [[ -n "$(find "$stamp" -maxdepth 0 -mmin -30 2>/dev/null)" ]] && exit 0
