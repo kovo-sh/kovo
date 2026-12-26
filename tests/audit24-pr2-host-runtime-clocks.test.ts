@@ -291,6 +291,8 @@ test('sim-gate.sh runs tests/stateful-sim-* suites and fails when one fails', t 
     'synth-llm-property',
   ])
     put(`tests/sim/${name}.test.ts`, suite(''))
+  const lane = (name: string) => `/**\n * @recall-contracts-lane ${name}\n */\n${suite('')}`
+  put('tests/sim/cells-a.test.ts', lane('virtual'))
   const env = { ...process.env }
   delete env.NODE_TEST_CONTEXT // a nested runner would report to this one instead of exiting with its own status
   const gate = () => {
@@ -299,9 +301,13 @@ test('sim-gate.sh runs tests/stateful-sim-* suites and fails when one fails', t 
   }
 
   put('tests/stateful-sim-probe.test.ts', suite(''))
+  const uncovered = gate()
+  assert.equal(uncovered.status, 1)
+  assert.match(uncovered.output, /no suite covers the loopback lane of the recall contracts/)
+  put('tests/sim/cells-b.test.ts', lane('loopback'))
   const passing = gate()
   assert.equal(passing.status, 0, passing.output)
-  assert.match(passing.output, /running 5 zero-LLM suite/)
+  assert.match(passing.output, /running 7 zero-LLM suite/)
   put('tests/stateful-sim-probe.test.ts', suite("throw new Error('invariant broken')"))
   const failing = gate()
   assert.notEqual(failing.status, 0, failing.output)

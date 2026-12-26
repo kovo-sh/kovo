@@ -34,7 +34,7 @@ import {
   restoreVerifiedPatchDiffs,
 } from './app/export/report-export-appendix.ts'
 import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
-import { renderCompositeChainMarkdown } from './app/export/report-export-composite.ts'
+import { renderCompositeChainMarkdown, renderUndecodableCompositesMarkdown } from './app/export/report-export-composite.ts'
 import { loadReportExportContext, projectReportFindingsView } from './app/export/report-export-context.ts'
 import type { ReportExportContext, ReportFindingsView } from './app/export/report-export-context.ts'
 import { createReportEvidenceRegistry } from './app/export/report-export-evidence.ts'
@@ -211,7 +211,8 @@ export function exportReportMarkdown(
   // advisories never render a chain.
   const confirmedFindingIds = new Set(view.confirmedFindings.map(f => f.id))
   const retestArtifactsById = loadRetestCompositeArtifacts(storage, run.id, runRetests)
-  const storeCompositeInputs = extractStoreCompositeReceipts([...runSpecs.values()], runRetests, findingsMetaById, retestArtifactsById)
+  const storeComposites = extractStoreCompositeReceipts([...runSpecs.values()], runRetests, findingsMetaById, retestArtifactsById)
+  const storeCompositeInputs = storeComposites.receipts
     .filter(item => !!item.findingId && confirmedFindingIds.has(item.findingId))
   // chainId is model-supplied and non-unique across findings: key by (findingId, chainId) like the receipt bundle.
   const compositeByKey = new Map<string, PortableCompositeReceiptRecord>()
@@ -231,6 +232,10 @@ export function exportReportMarkdown(
     .sort((a, b) => a.chainId.localeCompare(b.chainId) || (a.findingId ?? '').localeCompare(b.findingId ?? ''))
   if (compositeChains.length > 0) {
     lines.push(formatCompositeChainMarkdown(compositeChains, { secrets, zdr }))
+  }
+  const undecodableComposites = storeComposites.undecodable.filter(item => confirmedFindingIds.has(item.findingId))
+  if (undecodableComposites.length > 0) {
+    lines.push(renderUndecodableCompositesMarkdown(undecodableComposites, policy))
   }
 
   const tailInputs = { patchProposals, openProofGaps, operationalGaps }

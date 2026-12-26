@@ -8,13 +8,13 @@
  * change a CI exit code. Exposed on the `Store` facade.
  */
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, sql, type SQL } from 'drizzle-orm'
 import { SOURCE_EVIDENCED_EXPORTED_TIER } from '../../../lead.ts'
 import type { SourceEvidencedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { storedOperatorNote } from '../operator-note.ts'
-import { sourceEvidencedFindings } from '../schema.ts'
+import { sourceEvidencedFindings, verificationLeads } from '../schema.ts'
 import {
   SOURCE_EVIDENCED_FINDINGS_TABLE,
   type SourceEvidenceDisposition,
@@ -98,14 +98,32 @@ interface StoredSourceEvidencedFindingCore {
   readonly updatedAt: number
 }
 
+/**
+ * What became of the kernel-rejected lead a row was reviewed from (`source_lead_ref` has no foreign key): still stored,
+ * settled by a Tier 1 finding, or deleted by a later close whose newer wire evidence refuted it.
+ */
+export type WireWitnessLeadStanding =
+  | { readonly kind: 'standing' }
+  | { readonly kind: 'superseded'; readonly findingId: string }
+  | { readonly kind: 'lead_retracted' }
+
 export type StoredSourceEvidencedFinding = StoredSourceEvidencedFindingCore &
   (
     | { readonly intakeSource: 'board_lead'; readonly wireWitness: null }
     | {
         readonly intakeSource: 'kernel_reject_unreviewed'
         readonly wireWitness: StoredSourceEvidenceWireWitness
+        readonly leadStanding: WireWitnessLeadStanding
       }
   )
+
+/** Whether a row still stands: a board lead has no backing `verification_leads` row to lose. */
+export const isStandingSourceEvidence = (f: StoredSourceEvidencedFinding): boolean =>
+  f.intakeSource === 'board_lead' || f.leadStanding.kind === 'standing'
+
+/** Whether a row still answers its reviewed question: it stands, or the operator settled it by dismissing it. */
+export const answersReview = (f: StoredSourceEvidencedFinding): boolean =>
+  isStandingSourceEvidence(f) || f.operatorDisposition === 'dismissed'
 
 interface SourceEvidencedFindingsSource {
   readonly db: StoreDb
@@ -113,6 +131,18 @@ interface SourceEvidencedFindingsSource {
 }
 
 type FindingRow = typeof sourceEvidencedFindings.$inferSelect
+
+/** The backing lead's joined columns (`null`: no such lead row, always so for a board lead). */
+type BackingLead = Pick<
+  typeof verificationLeads.$inferSelect,
+  'id' | 'supersededByFindingId'
+> | null
+
+function leadStandingOf(lead: BackingLead): WireWitnessLeadStanding {
+  if (lead === null) return { kind: 'lead_retracted' }
+  const { supersededByFindingId: findingId } = lead
+  return findingId === null ? { kind: 'standing' } : { kind: 'superseded', findingId }
+}
 
 const spanOf = (s: StoredSourceSpan): StoredSourceSpan => ({
   spanId: s.spanId,
@@ -147,7 +177,7 @@ function malformedIntake(row: FindingRow): never {
 }
 
 /** Fail closed on any row that is not a Tier 3 Source-Evidenced finding (the CHECK constraints make this unreachable). */
-function fromRow(row: FindingRow): StoredSourceEvidencedFinding {
+function fromRow(row: FindingRow, lead: BackingLead): StoredSourceEvidencedFinding {
   if (
     row.tier !== 'source_evidenced' ||
     row.ciExitPolicy !== 0 ||
@@ -199,10 +229,25 @@ function fromRow(row: FindingRow): StoredSourceEvidencedFinding {
           admitClass: row.admitClass,
           rejectCode: row.rejectCode,
         },
+        leadStanding: leadStandingOf(lead),
       }
     default:
       return assertNever(row.intakeSource, 'SourceEvidenceIntakeSource')
   }
+}
+
+/** The run's rows matching `filter`, oldest first, each joined to the lead it was reviewed from. */
+function findingsWhere(db: StoreDb, runId: string, filter?: SQL): StoredSourceEvidencedFinding[] {
+  const t = sourceEvidencedFindings
+  const l = verificationLeads
+  return db
+    .select({ row: t, lead: { id: l.id, supersededByFindingId: l.supersededByFindingId } })
+    .from(t)
+    .leftJoin(l, and(eq(l.id, t.sourceLeadRef), eq(l.runId, t.runId)))
+    .where(and(eq(t.runId, runId), filter))
+    .orderBy(asc(t.createdAt), asc(t.id))
+    .all()
+    .map(({ row, lead }) => fromRow(row, lead))
 }
 
 const blank = (value: string): boolean => value.trim().length === 0
@@ -212,7 +257,9 @@ const blank = (value: string): boolean => value.trim().length === 0
  * class asks what a stored row already answered, keeps the first reviewed row and returns it unchanged. `conflictsWith`
  * is the caller's pure relation between a stored row's class and this verdict's (the review vocabulary lives in
  * `verify/`, which storage never imports). It is read inside the `IMMEDIATE` transaction, so two concurrent writers
- * cannot both miss each other's row. The same class always conflicts, whatever the caller answers.
+ * cannot both miss each other's row. The same class always conflicts, whatever the caller answers. An open row whose
+ * backing lead no longer stands answers nothing: the new verdict replaces it, or it would be dropped behind a row no
+ * surface exports. An operator's dismissal is never erased.
  */
 export function recordSourceEvidencedFinding(
   source: SourceEvidencedFindingsSource,
@@ -241,23 +288,25 @@ export function recordSourceEvidencedFinding(
   const origin = normalizeOrigin(subject.origin)
   return source.transaction(
     () => {
-      const stored = source.db
-        .select()
-        .from(t)
-        .where(
-          and(eq(t.runId, runId), eq(t.origin, origin), eq(t.operationKey, subject.operationKey)),
-        )
-        .orderBy(asc(t.createdAt), asc(t.id))
-        .all()
-      const existing =
-        stored.find(r => r.vulnClass === verdict.vulnClass) ??
-        stored.find(r => conflictsWith(r.vulnClass))
-      if (existing !== undefined) return fromRow(existing)
+      const stored = findingsWhere(
+        source.db,
+        runId,
+        and(eq(t.origin, origin), eq(t.operationKey, subject.operationKey)),
+      )
+      const sameClass = stored.filter(r => r.vulnClass === verdict.vulnClass)
+      const conflicting = [
+        ...sameClass,
+        ...stored.filter(r => !sameClass.includes(r) && conflictsWith(r.vulnClass)),
+      ]
+      const existing = conflicting.find(answersReview)
+      if (existing !== undefined) return existing
+      for (const { id } of conflicting) source.db.delete(t).where(eq(t.id, id)).run()
       const now = Date.now()
-      const row = source.db
+      const id = randomUUID()
+      source.db
         .insert(t)
         .values({
-          id: randomUUID(),
+          id,
           runId,
           intakeSource: verdict.intakeSource,
           sourceLeadRef: subject.sourceLeadRef,
@@ -284,14 +333,14 @@ export function recordSourceEvidencedFinding(
           createdAt: now,
           updatedAt: now,
         })
-        .returning()
-        .get()
+        .run()
+      const [row] = findingsWhere(source.db, runId, eq(t.id, id))
       if (!row)
         throw invariant(
           'write',
           `Source-evidenced verdict on ${subject.operationKey} was not persisted.`,
         )
-      return fromRow(row)
+      return row
     },
     { behavior: 'immediate' },
   )
@@ -310,14 +359,7 @@ export class SourceEvidencedFindingsRepository {
    */
   listSourceEvidencedFindingsForRun(runId: string): StoredSourceEvidencedFinding[] {
     if (!this.tablePresent()) return []
-    const t = sourceEvidencedFindings
-    return this.source.db
-      .select()
-      .from(t)
-      .where(eq(t.runId, runId))
-      .orderBy(asc(t.createdAt), asc(t.id))
-      .all()
-      .map(fromRow)
+    return findingsWhere(this.source.db, runId)
   }
 
   /** Operator triage: dismiss one reviewed row (Tier 3 has no wire proof to re-verify, so dismissal is the only move). */
@@ -327,7 +369,7 @@ export class SourceEvidencedFindingsRepository {
     note: string | null,
   ): StoredSourceEvidencedFinding {
     const t = sourceEvidencedFindings
-    const row = this.source.db
+    this.source.db
       .update(t)
       .set({
         operatorDisposition: 'dismissed',
@@ -335,10 +377,10 @@ export class SourceEvidencedFindingsRepository {
         updatedAt: Date.now(),
       })
       .where(and(eq(t.runId, runId), eq(t.id, findingId)))
-      .returning()
-      .get()
+      .run()
+    const [row] = findingsWhere(this.source.db, runId, eq(t.id, findingId))
     if (!row) throw invariant('missing', `Source-evidenced finding ${findingId} not found.`)
-    return fromRow(row)
+    return row
   }
 
   private tablePresent(): boolean {

@@ -299,7 +299,11 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
         `http:POST ${OTHER}/rpc/items`,
       ],
     )
-    assert.deepEqual(rows[0]!.guardChain, ['bearer'])
+    assert.deepEqual(rows[0]!.security, {
+      kind: 'required',
+      alternatives: [[{ scheme: 'bearer', scopes: [] }]],
+      allowsAnonymous: false,
+    })
     assert.deepEqual(rows[1]!.paramSlots, [
       { name: 'orderId', location: 'path' },
       { name: 'note', location: 'body' },

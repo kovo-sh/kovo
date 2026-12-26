@@ -11,8 +11,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { after, describe, test } from 'node:test'
-import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
-import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
 import { newRun } from '../src/domain.ts'
 import { Store } from '../src/server/store.ts'
@@ -24,15 +22,16 @@ import {
   sanitizeKernelInputSnapshot,
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
-
-const ORIGIN = 'https://app-a.example.test'
-const VIEW = '/items/7'
-const FORM = 'application/x-www-form-urlencoded'
-const SECRET_A = 'q8Zr4LwT1nVb6KsY'
-const SECRET_B = 'm3Hc9XeP7dJu2RfG'
-const SESSION = { writer: 'sessWriter5Tq1Zk8', viewer: 'sessViewer2Wm7Bx4' } as const
-const SECRETS = [SECRET_A, SECRET_B, SESSION.writer, SESSION.viewer]
+import { SINK_NONCE } from './helpers/browser-sink-custody.ts'
+import {
+  PRG_ORIGIN,
+  PRG_VIEW,
+  prgRound,
+  type PrgWrite,
+  SECRET_A,
+  SECRET_B,
+  SECRETS,
+} from './helpers/prg-stored-write-round.ts'
 
 const kernel = createKernel()
 const dir = mkdtempSync(join(tmpdir(), 'kovo-prg-parity-'))
@@ -44,7 +43,7 @@ after(() => {
 const project = store.createProject({
   requestId: randomUUID(),
   name: 'prg-parity',
-  seeds: [ORIGIN],
+  seeds: [PRG_ORIGIN],
   environment: 'public',
 })
 const newRunId = (): string =>
@@ -56,83 +55,6 @@ const newRunId = (): string =>
       capabilityTier: 2,
     }),
   ).id
-
-type Who = keyof typeof SESSION
-type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'origin'>
-
-function custodyOf(who: Who): Raw['wireAuthCustody'] {
-  const valueHmac = `hmac-${who}` as WireBindingHmac
-  return {
-    kind: 'projected',
-    custody: {
-      wireCredentialAtoms: [{ carrier: 'cookie', name: 'sid', valueHmac }],
-      setCookieTransitions: [],
-      livenessAblatedAtomHmac: null,
-      hostPersonaBinding: { kind: 'persona', personaHandle: who, atomHmacs: [valueHmac] },
-    },
-  }
-}
-
-const load = (): Raw => ({
-  method: 'GET',
-  pathAndQuery: VIEW,
-  requestHeaders: { cookie: `sid=${SESSION.viewer}`, accept: 'text/html' },
-  wireAuthCustody: custodyOf('viewer'),
-  status: 200,
-  responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
-  responseBody: '<!doctype html><html><body><main>page</main></body></html>',
-})
-
-interface Write {
-  readonly target?: string
-  readonly location: string
-  readonly contentType?: string
-  readonly body?: string
-}
-const write = (w: Write): Raw => {
-  const requestBody = w.body ?? `note=${SINK_NONCE}`
-  return {
-    method: 'POST',
-    pathAndQuery: w.target ?? '/items',
-    requestHeaders: {
-      cookie: `sid=${SESSION.writer}`,
-      'content-type': w.contentType ?? FORM,
-      'content-length': String(Buffer.byteLength(requestBody)),
-    },
-    wireAuthCustody: custodyOf('writer'),
-    requestBody,
-    status: 302,
-    responseHeaders: { Location: w.location, 'content-type': 'text/html' },
-    responseBody: '',
-  }
-}
-
-/** The viewer's clean twin, the writer's PRG write, the viewer's executing load. */
-function round(w: Write): CausalProofRequest {
-  const rows: readonly (readonly [string, Raw])[] = [
-    ['twin-load', load()],
-    ['write-load', write(w)],
-    ['view-load', load()],
-  ]
-  return {
-    family: 'browser_exec',
-    delivery: 'authorized_stored_write',
-    ledger: rows.map(([exchangeId, raw], i) => ({
-      origin: ORIGIN,
-      ...raw,
-      exchangeId,
-      seq: i + 1,
-    })),
-    write: 'write-load',
-    probe: 'view-load',
-    controlTwin: 'twin-load',
-    sinkCustody: browserSinkCustody(ORIGIN, VIEW, {
-      frameLoad: 'view-load',
-      twinLoad: 'twin-load',
-    }),
-    premises: [],
-  }
-}
 
 /** Live verdict, and the verdict replayed from the row the real store persisted. */
 function liveAndReplay(request: CausalProofRequest) {
@@ -161,28 +83,28 @@ function liveAndReplay(request: CausalProofRequest) {
   return { live: causalKisVerdictOf(facade), replay: { confirmed, reasonCode, reason } }
 }
 
-const TPS: readonly (readonly [string, Write])[] = [
-  ['plain form -> 302 /items/7', { location: VIEW }],
+const TPS: readonly (readonly [string, PrgWrite])[] = [
+  ['plain form -> 302 /items/7', { location: PRG_VIEW }],
   [
     'form led by an anti-forgery token',
-    { location: VIEW, body: `csrf_token=${SECRET_A}&note=${SINK_NONCE}` },
+    { location: PRG_VIEW, body: `csrf_token=${SECRET_A}&note=${SINK_NONCE}` },
   ],
   [
     'form with a dotted credential field and a password after the note',
-    { location: VIEW, body: `note=${SINK_NONCE}&user.token=${SECRET_A}&password=${SECRET_B}` },
+    { location: PRG_VIEW, body: `note=${SINK_NONCE}&user.token=${SECRET_A}&password=${SECRET_B}` },
   ],
   [
     'form with a percent-encoded credential field name',
-    { location: VIEW, body: `csrf%5Ftoken=${SECRET_A}&note=${SINK_NONCE}` },
+    { location: PRG_VIEW, body: `csrf%5Ftoken=${SECRET_A}&note=${SINK_NONCE}` },
   ],
   [
     'form token embedding the sink nonce',
-    { location: VIEW, body: `token=${SECRET_A}${SINK_NONCE}&note=${SINK_NONCE}` },
+    { location: PRG_VIEW, body: `token=${SECRET_A}${SINK_NONCE}&note=${SINK_NONCE}` },
   ],
   [
     'JSON body with a credential member',
     {
-      location: VIEW,
+      location: PRG_VIEW,
       contentType: 'application/json',
       body: JSON.stringify({ csrf_token: SECRET_A, note: SINK_NONCE }),
     },
@@ -193,21 +115,21 @@ const TPS: readonly (readonly [string, Write])[] = [
   ],
   [
     'credential query on the request, plain Location',
-    { target: `/items?api_key=${SECRET_A}`, location: VIEW },
+    { target: `/items?api_key=${SECRET_A}`, location: PRG_VIEW },
   ],
 ]
 
 describe('a live-confirmed PRG stored write confirms on replay', () => {
   for (const [id, w] of TPS)
     test(id, () => {
-      const { live, replay } = liveAndReplay(round(w))
+      const { live, replay } = liveAndReplay(prgRound(w))
       assert.equal(live.confirmed, true, JSON.stringify(live))
       assert.deepEqual(replay, live)
     })
 })
 
 const CSRF_BODY = `csrf_token=${SECRET_A}&note=${SINK_NONCE}`
-const FPS: readonly (readonly [string, Write])[] = [
+const FPS: readonly (readonly [string, PrgWrite])[] = [
   ['canonical trailing slash', { location: '/items/', body: CSRF_BODY }],
   [
     'canonical locale prefix, same credential query',
@@ -220,14 +142,14 @@ const FPS: readonly (readonly [string, Write])[] = [
   ['login sink', { location: '/login?next=%2Fitems', body: CSRF_BODY }],
   [
     'a credential pair that never decoded live',
-    { location: VIEW, body: `csrf_token=%zz${SECRET_A}&note=${SINK_NONCE}` },
+    { location: PRG_VIEW, body: `csrf_token=%zz${SECRET_A}&note=${SINK_NONCE}` },
   ],
 ]
 
 describe('clean twins reject as stored_write_unserved live and on replay', () => {
   for (const [id, w] of FPS)
     test(id, () => {
-      const { live, replay } = liveAndReplay(round(w))
+      const { live, replay } = liveAndReplay(prgRound(w))
       assert.equal(live.confirmed, false)
       assert.match(live.reason, /browser_sink:stored_write_unserved/)
       assert.deepEqual(replay, live)

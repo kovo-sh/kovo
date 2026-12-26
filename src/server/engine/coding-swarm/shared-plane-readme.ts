@@ -130,7 +130,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'plane preparation (repo + project OpenAPI / Swagger specs) and each spec the live target serves, black- and ' +
       'white-box. A declared route is a lead: ' +
       'its live mount prefix may differ',
-    schema: '{opKey, method, pathTemplate, sourceFile, line, guardChain, paramSlots}',
+    schema:
+      "{opKey, method, pathTemplate, sourceFile, line, security: {kind: 'undeclared'|'anonymous_only'} | " +
+      "{kind: 'required', alternatives: [[{scheme, scopes}]], allowsAnonymous}, paramSlots} (any one alternative " +
+      'suffices, all schemes inside it together)',
     oneLiner: `jq -r '[.method, .pathTemplate, "\\(.sourceFile):\\(.line)"] | @tsv' ${S(OPENAPI_ROUTES_DOC)}`,
   },
   {

@@ -236,9 +236,12 @@ test('the live run threads the class from the sink and the store into the review
   const review = startPostLoopReview(
     session,
     {
-      leads: storage
-        .listVerificationLeadsForRun(runId)
-        .filter(l => l.operatorDisposition !== 'dismissed'),
+      leadSet: {
+        kind: 'reconciled',
+        leads: storage
+          .listVerificationLeadsForRun(runId)
+          .filter(l => l.operatorDisposition !== 'dismissed'),
+      },
       evidence: readRunEvidence(session.graph, runId, session.confirmedOperations),
     },
     (s, plan, intake, wall) =>

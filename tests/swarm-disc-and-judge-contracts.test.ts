@@ -15,6 +15,7 @@ import {
   type ContractScope,
 } from '../src/server/core/contracts/index.ts'
 import { openParsePool, runWorker } from '../src/server/discovery/code-graph/builder.ts'
+import { routeTemplateOf } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
 import { buildStage1StructuralIndex } from '../src/server/discovery/stage1-structural-index.ts'
 import { stageCodeGraph } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
@@ -98,7 +99,9 @@ describe('board leads', () => {
   it('a host step naming a lead the board does not hold trips', () => {
     const { board } = factBoundBoard()
     assertTrips('engine.board.lead_on_board', () => board.leads.bindWireFact(7, 'principal_split'))
-    const { seq } = board.postLead('w1', 'src', 'owner check skipped').event
+    const { seq } = board.postLead('w1', 'src', 'owner check skipped', {
+      kind: 'model_authored',
+    }).event
     assertTrips('engine.board.lead_on_board', () =>
       board.leads.attachRoute(seq, 'w1', () => ({ seq: 99 })),
     )
@@ -106,7 +109,9 @@ describe('board leads', () => {
 
   it('a stopped worker that still holds a claim trips; its board stop event releases it', () => {
     const { board } = factBoundBoard()
-    const { seq } = board.postLead('w1', 'src', 'owner check skipped').event
+    const { seq } = board.postLead('w1', 'src', 'owner check skipped', {
+      kind: 'model_authored',
+    }).event
     board.leads.claim(seq, 'w2', boardLeadHost())
     const check = () => stoppedWorkerHoldsNoClaim(board.leads.rows(), 'w2')
     const scope = assertTrips('engine.board.lead_claim_conservation', check)
@@ -169,11 +174,11 @@ describe('Root orchestration', () => {
     const { board, root, state } = rootHarness(2)
     const scope = enforce()
     withContractScope(scope, () => {
-      board.postLead('w9', 'src', 'first')
+      board.postLead('w9', 'src', 'first', { kind: 'model_authored' })
       root.dispatchQueued()
       scope.assertClean()
       Object.assign(state, { finders: 2, provers: 0 })
-      board.postLead('w9', 'src', 'second')
+      board.postLead('w9', 'src', 'second', { kind: 'model_authored' })
       root.dispatchQueued()
       root.dispatchQueued()
       assert.deepEqual(tripsOf(scope), [['engine.swarm.prover_starved_with_open_leads', 1]])
@@ -181,7 +186,7 @@ describe('Root orchestration', () => {
       root.dispatchQueued()
       assert.equal(state.provers, 1, 'the freed slot still starts the waiting prover')
       Object.assign(state, { finders: 2, provers: 0 })
-      board.postLead('w9', 'src', 'third')
+      board.postLead('w9', 'src', 'third', { kind: 'model_authored' })
       root.dispatchQueued()
     })
     const [trip] = scope.trips()
@@ -211,7 +216,7 @@ describe('Root orchestration', () => {
     const { board, root, state, finish } = rootHarness(2)
     const scope = enforce()
     const out = await withContractScope(scope, () => {
-      board.postLead('w9', 'src', 'late lead')
+      board.postLead('w9', 'src', 'late lead', { kind: 'model_authored' })
       queueMicrotask(() => root.dispatchQueued())
       return finish()
     })
@@ -314,13 +319,14 @@ describe('discovery', () => {
     protocol: 'http',
     framework: 'openapi',
     method: 'GET',
-    pathTemplate: path,
+    pathTemplate: routeTemplateOf(path),
+    multiplex: { kind: 'none' },
     rawPath: path,
     mounts: [{ origin: null, basePrefix: '' }],
     sourceFile: 'spec.json',
     line,
     mountChain: [],
-    guardChain: [],
+    security: { kind: 'undeclared' },
     paramSlots: [],
     handler: undefined,
     provenance: 'proven',

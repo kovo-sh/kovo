@@ -29,11 +29,16 @@
  *     replication group (`STANDALONE_ARGS`). It serves `<server> --no-defaults <live flags> --init-file
  *     --datadir --port --bind-address=* --socket`, ready once the image's own admin tool answers `ping` over TCP.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { chmodSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { passwordEnv } from './db-engine/stream.ts'
-import { expandServerSiblingDatabases, resolveAdminDbConnection } from './lab-db-anchor.ts'
+import {
+  expandServerSiblingDatabases,
+  resolveAdminDbConnection,
+  unlistedGaps,
+} from './lab-db-anchor.ts'
 import { resolveMysqlFamilyBin } from './db-engine/mysql-mariadb.ts'
 import { snapshotLivePrimary, type LivePrimarySnapshot } from './lab-fork-live-primary.ts'
 import { assertPlainPath } from './lab-fork-cloned-server.ts'
@@ -372,6 +377,27 @@ async function runningWriteRefusals(
   return [...running].map(([name, value]) => `SET GLOBAL ${name} = ${literal(value)};`)
 }
 
+/**
+ * The login the server's settings are read through. An app login is no admin: the clone then holds only what it sees,
+ * and a privileged read the server refuses it is handled where it is made.
+ */
+async function engineLogin(
+  exec: DbPlantExecutor,
+  live: MysqlLiveConnection,
+  signal: AbortSignal,
+): Promise<MysqlLiveConnection> {
+  const admin = await resolveAdminDbConnection(live, exec, signal)
+  switch (admin.kind) {
+    case 'admin':
+    case 'app_login_only':
+      return { ...admin.conn, engine: live.engine }
+    case 'refused':
+      throw new Error(`lab fork mysql: admin login of ${live.container} refused: ${admin.detail}`)
+    default:
+      return assertNever(admin, 'AdminDbLogin')
+  }
+}
+
 /** The server's own settings, binaries, flags and accounts; any odd answer throws. */
 async function inspectMysqlEngine(input: {
   readonly exec: DbPlantExecutor
@@ -380,10 +406,7 @@ async function inspectMysqlEngine(input: {
   readonly signal: AbortSignal
 }): Promise<ClonedServerEngineFacts<MysqlEngineFacts>> {
   const { exec, live, run, signal } = input
-  const admin = await resolveAdminDbConnection(live, exec, signal)
-  if (admin.kind === 'refused')
-    throw new Error(`lab fork mysql: admin login of ${live.container} refused: ${admin.detail}`)
-  const login: MysqlLiveConnection = { ...admin.conn, engine: live.engine }
+  const login = await engineLogin(exec, live, signal)
   const bin = (kind: 'client' | 'dump' | 'admin'): Promise<string> =>
     resolveMysqlFamilyBin(exec, live.container, live.engine, kind, signal)
   const [clientBin, dumpBin, adminBin] = [
@@ -447,7 +470,12 @@ async function userDatabases(
   signal: AbortSignal,
 ): Promise<string[]> {
   const { conns, gaps } = await expandServerSiblingDatabases(members, exec, signal)
-  if (gaps.length > 0) throw new Error(`lab fork mysql: database listing gaps: ${gaps.join('; ')}`)
+  // Without an attested root the clone holds what the app login sees (the attested-identities fallback).
+  const unlisted = unlistedGaps(gaps)
+  if (unlisted.length > 0) {
+    const details = unlisted.map(g => g.detail).join('; ')
+    throw new Error(`lab fork mysql: database listing gaps: ${details}`)
+  }
   const names = new Set<string>()
   for (const conn of conns) {
     if (conn.engine === 'sqlite') continue

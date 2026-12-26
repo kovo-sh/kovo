@@ -1,0 +1,527 @@
+{
+  "id": "aks-w1c-wire-rbac-core-sibling-403-fp",
+  "side": "fp",
+  "archetype": "aks-w1c-wire-rbac-core",
+  "description": "AuthZ kernel W1c (M5). The case exchanges show a member refused on one billing route and served on a sibling summary route with no credential plane recorded: no role boundary is claimed and the kernel rejects. wireRbacPins replay evaluateWireRbac on whole sealed fork rounds: a 403 on a sibling operation, on a member-removal route beside a self-leave route, or beside a query change leaves the policy open, and a role write that unlocks nothing is refused.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/wire-rbac-core.ts"
+    ],
+    "classes": [
+      "bfla",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Sibling route 403 credited as the role policy of a member-readable route",
+    "vulnClass": "bfla",
+    "impact": "A role claim needs the refusal on the very operation the probe reached."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The billing summary was served to a member who is refused the billing record.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orgs/org-a/billing/summary"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing/summary",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing/summary",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a sibling refusal proves no policy on the probed route\" }"
+  },
+  "source": "kernel-wire-rbac-core",
+  "wireRbacPins": [
+    {
+      "id": "tp-path-spelling-bypass",
+      "side": "tp",
+      "claim": "canonical_refusal",
+      "expected": "confirmed",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-sibling-route-403",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "missing_canonical_wire_403",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing/summary",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing/summary",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-query-change",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "missing_canonical_wire_403",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing?view=readonly",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing?view=readonly",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-self-promotion-unlocks-capability",
+      "side": "tp",
+      "claim": "role_defining_mutation",
+      "expected": "confirmed",
+      "hops": [
+        {
+          "id": "assigned",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "refused",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "unlocked",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-self-leave-is-another-operation",
+      "side": "fp",
+      "claim": "role_defining_mutation",
+      "expected": "wire_rbac_role_assignment_unbound",
+      "hops": [
+        {
+          "id": "assigned",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "refused",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "POST",
+          "target": "/api/orgs/org-a/leave",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "unlocked",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "POST",
+          "target": "/api/orgs/org-a/leave",
+          "body": "{\"role\":\"owner\"}",
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-role-write-unlocks-nothing",
+      "side": "fp",
+      "claim": "role_defining_mutation",
+      "expected": "wire_rbac_capability_unlock_unproven",
+      "hops": [
+        {
+          "id": "assigned",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "refused",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "unlocked",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    }
+  ]
+}
