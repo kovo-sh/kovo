@@ -38,7 +38,7 @@ import {
   assertPinnedRecall,
   isFrontierCoVacuousClean,
   isSoft200WriteFrontier,
-  SOFT_200_WRITE_FRONTIER_VERDICT,
+  soft200WriteFrontierVerdict,
 } from './recall-soft-200-write-frontier.ts'
 import { recipeOf, type ScenarioEntry } from './record-cell.ts'
 
@@ -92,6 +92,33 @@ const CSRF_CARRIER_STACKS = [
 ]
 
 const SCENARIOS: readonly RecallScenario[] = [
+  // A write's anonymous `400` proves nothing by status: the host's `V` keeps `M`'s mint layout, so the state witness reads it.
+  {
+    name: 'http 400 body denials keep the anonymous control',
+    expect: { kind: 'pinned' },
+    pins: [
+      {
+        seeds: ['009ac57cb69e9e71'],
+        stacks: [
+          'http_400_body_denial',
+          'empty_200_selector_denial+http_400_body_denial',
+          'http_400_body_denial+masked_sibling_field_disclosure',
+          'http_400_body_denial+multi_hop_nested_parent_path',
+          'http_400_body_denial+snake_camel_field_key_drift',
+          'live_session_401_denial+http_400_body_denial',
+          'prg_302_redirect_write+http_400_body_denial',
+          'short_int_and_query_pk+http_400_body_denial',
+          'xml_envelope_body+http_400_body_denial',
+          'http200_error_envelope_with_trace_id+prg_302_redirect_write',
+        ],
+      },
+      { seeds: ['00ddd93c87e49a32'], stacks: ['public_sibling_field+http_400_body_denial'] },
+      {
+        seeds: ['08144ba0d6c0d439'],
+        stacks: ['graphql_200_errors_envelope+top_level_json_array_read'],
+      },
+    ],
+  },
   // An empty `201` naming its object only in `Location` still carries the created id (`owner-canary-binding.ts`).
   {
     name: 'empty-body 201 create acks',
@@ -564,14 +591,17 @@ function assertLeftFamily(
   assert.deepEqual(report.baselineMisses, [])
   assert.deepEqual(report.invalid, [])
   assert.deepEqual(report.cleanTwinFps, [])
-  assert.ok(report.unscored.every(isFrontierCoVacuousClean), JSON.stringify(report.unscored))
+  assert.ok(
+    report.unscored.every(c => isFrontierCoVacuousClean(c, entry)),
+    JSON.stringify(report.unscored),
+  )
   for (const c of report.cells) {
     const at = `${c.seed} ${c.mutation} ${c.mode}: ${JSON.stringify(c.verdict)}`
     const frontier = isSoft200WriteFrontier(parseMutation(c.mutation), entry)
     if (c.mode === 'clean') {
-      assert.ok(c.verdict.kind === 'rejected' || (frontier && isFrontierCoVacuousClean(c)), at)
+      assert.ok(c.verdict.kind === 'rejected' || (frontier && isFrontierCoVacuousClean(c, entry)), at)
       assert.equal(c.confirmedKis, 0, at)
-    } else if (frontier) assert.deepEqual(c.verdict, SOFT_200_WRITE_FRONTIER_VERDICT, at)
+    } else if (frontier) assert.deepEqual(c.verdict, soft200WriteFrontierVerdict(entry), at)
     else assert.ok(!(c.verdict.kind === 'rejected' && c.verdict.rejectCode === rejectCode), at)
   }
 }
