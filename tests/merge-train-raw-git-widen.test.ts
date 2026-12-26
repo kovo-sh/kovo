@@ -344,3 +344,27 @@ test('sibling rebase: a generated file that cannot be regenerated fails a checke
   assert.deepEqual(regenerable.failed, [])
   assert.match(regenerable.lines[0]!, /outcome=kept .*branch checked out at /)
 })
+
+test('sibling rebase: the new head starts with no infra faults of the old one', t => {
+  const { repo, git, commit } = setup(t)
+  const branch = 'agents/sib'
+  git('checkout', '-q', '-b', branch)
+  const sha = commit('sib.txt', 'sibling\n', 'sibling')
+  git('checkout', '-q', 'main')
+  const mainSha = commit('m.txt', 'main\n', 'main moves elsewhere')
+  const file = join(repo, '..', 'queue.json')
+  q.enqueueBranch({ branch, sha }, { file })
+  const claims = q.dequeueReadyBatch({ file })
+  const queue = q as unknown as SiblingRebaseQueue
+  queue.withQueue(file, doc => Object.assign(doc.entries[0]!, { infraFaults: RETRY_BUDGET }))
+  rebaseConflictSiblings(
+    claims,
+    [{ branch, status: MERGE_STATUS.CONFLICT_DEFERRED }],
+    rows => q.applyBatchResults(claims, rows, { file, mainSha }),
+    { queue, repo, file, mainSha, log: () => {} },
+  )
+  const [e] = q.readQueue(file).entries as readonly (MergeTrainTicket & { infraFaults?: number })[]
+  assert.equal(e?.state, 'queued')
+  assert.notEqual(e?.sha, sha)
+  assert.equal(e?.infraFaults, 0)
+})

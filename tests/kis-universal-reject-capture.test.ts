@@ -30,6 +30,7 @@ import {
 import { captureQueryDifferentialSnapshot } from '../src/server/verify/replay/kis-query-differential-capsule.ts'
 import {
   captureHostGapSnapshot,
+  captureKernelCapsuleLostSnapshot,
   captureKernelDirectSnapshot,
 } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 import {
@@ -424,7 +425,11 @@ test('check-kis-flips counts non-codec rounds apart with zero veto shifts', asyn
     db.exec(`CREATE TABLE kernel_input_snapshots (id TEXT PRIMARY KEY, run_id TEXT, attempt_index INTEGER,
       oracle TEXT, outcome TEXT, snapshot_json TEXT)`)
     const insert = db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?)')
-    for (const [i, s] of [hostGap(), hostGap(captureKernelDirectSnapshot)].entries())
+    for (const [i, s] of [
+      hostGap(),
+      hostGap(captureKernelDirectSnapshot),
+      hostGap(captureKernelCapsuleLostSnapshot),
+    ].entries())
       insert.run(`kis-${i}`, 'run-1', i, s.oracle, s.outcome, JSON.stringify(s))
   }
   const cli = join(REPO_ROOT, 'scripts', 'check-kis-flips.mts')
@@ -437,7 +442,8 @@ test('check-kis-flips counts non-codec rounds apart with zero veto shifts', asyn
   assert.equal(json.status, 0, json.stderr)
   const { totals } = JSON.parse(json.stdout) as { totals: Record<string, number> }
   const { snapshots, hostGapSnapshots, kernelDirectSnapshots, vetoShifts, regressions } = totals
-  assert.deepEqual([snapshots, hostGapSnapshots, kernelDirectSnapshots], [2, 1, 1])
+  assert.deepEqual([snapshots, hostGapSnapshots, kernelDirectSnapshots], [3, 1, 1])
+  assert.equal(totals.kernelCapsuleLostSnapshots, 1)
   assert.deepEqual([vetoShifts, regressions], [0, 0])
   assert.deepEqual([totals.invalidSnapshots, totals.unsupportedSnapshots], [0, 0])
   assert.ok(

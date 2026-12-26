@@ -2,7 +2,7 @@
  * Rung-1 (<5s, `$0`): which rejected attempts reach a Tier 2 / Tier 3 review, and which refute a board post by
  * themselves. Every widened admission is paired with the clean twin that must stay out:
  *   - CE-1: a lone safe-target refutation vetoes; an incomplete attempt (its sender, its verb, its controls) never does;
- *   - CE-2: broken, unjudged or unserved (`403`) evidence never vetoes alone;
+ *   - CE-2: broken or unjudged evidence never vetoes alone; a judged refutation does, blocked (`403`) or served;
  *   - CE-3: an operation a finding already proved is never vetoed by a sibling oracle's refutation;
  *   - CE-4: a causal sink claim is read by its registered leaf reason, an access-control one by its stage code;
  *   - CE-5: a sink claim's integrity failure refutes no other claim; an access-control one still does;
@@ -167,7 +167,7 @@ test('CE-1: a field-scope round without its mask controls keeps the leak in sour
   }
 })
 
-test('CE-2: integrity, inconclusive, host-rejected and 403 evidence never vetoes alone', () => {
+test('CE-2: integrity, inconclusive, and host-rejected evidence never vetoes alone; a judged 403 does', () => {
   const oracle = 'tenancy_canary'
   const never: readonly (readonly [string, LeadRejectClass])[] = [
     ['mutation_canary_provenance_tainted', 'integrity'],
@@ -179,7 +179,7 @@ test('CE-2: integrity, inconclusive, host-rejected and 403 evidence never vetoes
     assert.deepEqual(vetoedAs({ oracle, code }), [], code)
   }
   const code = 'canary_absent_from_probe_data'
-  assert.deepEqual(vetoedAs({ oracle, code, status: 403 }), [])
+  assert.deepEqual(vetoedAs({ oracle, code, status: 403 }), [oracle])
   const refuted = attempt({ oracle, code })
   const gap = { ...refuted, custody: 'host_gap' } as KernelInputSnapshotV1
   assert.deepEqual(select([gap]).wireVetoes, [], 'no oracle judged it')

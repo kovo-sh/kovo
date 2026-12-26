@@ -119,6 +119,7 @@ async function brokeredParent(t: TestContext, item: string, served: (persona: st
   const out = await brokerPreProbeParentWitness({
     probe: { origin, pathAndQuery: item, actorPersona: 'member' },
     ownerCredKeyOf: () => 'owner',
+    observedIdsOf: () => new Set(),
     roundPairs: new Set(),
     attempts: newRoleWitnessAttempts(),
     onCounter: () => {},

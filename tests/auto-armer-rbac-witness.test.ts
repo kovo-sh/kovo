@@ -259,6 +259,7 @@ async function armOnce(
     unresolved: 'read_premise_no_same_handler_denial',
     witnesses: [],
     ownerCredKey: 'admin',
+    observedIdsOf: () => new Set(),
     attempts: newRoleWitnessAttempts(),
     port: boundPort(),
     onCounter: c => counters.push(c),

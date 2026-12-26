@@ -107,6 +107,8 @@ test('no-silent-truncation-or-clip flags each of its four shapes', () => {
     assert.deepEqual(shapes.toSorted(), [
       'ceiling-as-target-error:',
       'ceiling-as-target-error:',
+      'ceiling-as-target-error:',
+      'ceiling-as-target-error:',
       'clipped-header:',
       'clipped-header:',
       'clipped-loop:',

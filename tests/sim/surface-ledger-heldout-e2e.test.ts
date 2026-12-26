@@ -9,6 +9,7 @@
  * `app` lets any tenant read a record; `side` refuses a foreign one. So one path on two origins has two truths, and a
  * confirmation on one that settled the other would be a wrong verdict.
  */
+import { confirmedOracleRefs } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -505,7 +506,8 @@ describe('a confirmation settles leads on its own origin only', () => {
     assert.equal(rows.length, 1)
     const { identity, oracle, receiptId } = rows[0]!
     const { origin, operation } = identity
-    return { workerId: 'w1', oracle, receiptId, origin, operationKey: operation.key }
+    const settles = confirmedOracleRefs(oracle, [])
+    return { workerId: 'w1', oracle, settles, receiptId, origin, operationKey: operation.key }
   }
   const leadOn = (origin: string | null, oracle = 'cross_tenant_read'): LeadAnchor => ({
     origin: origin === null ? null : toCanonicalOrigin(origin),

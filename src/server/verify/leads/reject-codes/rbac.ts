@@ -6,7 +6,7 @@ import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from '.
 
 const REFUTED = {
   // C68-W1-K1: only positive evidence (same role, a dominated required-role holder, calibrated ranks) refutes.
-  actor_role_not_below_required: 'target_safe',
+  actor_role_not_below_required: 'actor_entitled',
   after_read_patch_not_benign: 'attempt_defect',
   before_read_patch_not_benign: 'attempt_defect',
   capability_unlock_after_not_ok: 'attempt_defect',

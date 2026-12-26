@@ -5,6 +5,7 @@
  *   2. `boardLeadRows` lists every `kovo-board lead` note verbatim: the host folds no coverage / settlement claim
  *      over spawns, stops or confirmations (the Root judges that), so the footer's `board_leads` only grows.
  */
+import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -33,6 +34,7 @@ const agentic = (workerId: string, receiptId: string, op: string): SwarmConfirma
   kind: 'agentic',
   workerId,
   oracle: 'bola',
+  settles: confirmedOracleRefs('bola', []),
   receiptId,
   operationKey: op,
   origin: null,

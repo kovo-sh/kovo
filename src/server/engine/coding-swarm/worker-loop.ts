@@ -31,6 +31,8 @@ import {
   type TurnProgress,
 } from '../../core/budgets/turn-gate.ts'
 import { agenticConfirmationOf } from './shared-plane-receipts.ts'
+import { settledOracleRefsOf } from './seam-receipt-identity.ts'
+import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { recordBoardConfirmation } from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
 import { renderSwarmBoardEvent } from './swarm-board.ts'
@@ -745,8 +747,9 @@ class MinimalCodingWorker {
       const settled = settledOracleOf(oracle, outcome)
       const subject = confirmedSubjectOf(outcome, args.op ?? undefined)
       const origin = attestedOriginOf(outcome)
+      const settles = settledOracleRefsOf(settled, args.mode ?? null, outcome)
       const { receiptId } = outcome
-      this.boardConfirmation({ oracle: settled, subject, origin, receiptId }, script)
+      this.boardConfirmation({ oracle: settled, subject, origin, receiptId }, settles, script)
     }
     if (r.confirmed && outcome.escalation)
       rt.telemetry.recordCounter('coding_prove.confirm_escalation_rendered')
@@ -766,9 +769,13 @@ class MinimalCodingWorker {
   }
 
   /** Board one kernel receipt: deduplicated by receipt id AND oracle + subject (one evidence set never scores twice). */
-  private boardConfirmation(c: MinimalConfirmation, script: string): void {
+  private boardConfirmation(
+    c: MinimalConfirmation,
+    settles: readonly OracleRef[],
+    script: string,
+  ): void {
     const { board, ledger, workerId } = this.o
-    const input = agenticConfirmationOf(board, workerId, c, script)
+    const input = agenticConfirmationOf(board, workerId, { ...c, settles }, script)
     if (recordBoardConfirmation(board, ledger, input, this.swarmCounter).kind === 'boarded') {
       this.confirmed.push(c)
       this.counter('confirmed')

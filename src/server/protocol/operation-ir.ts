@@ -213,6 +213,7 @@ function matchTransport(view: ProtocolRequestView): CodecRequestMatch {
   if (view.body.kind === 'json_oversized')
     return {
       transport: 'rest',
+      bodyRead: { kind: 'unread', reason: 'oversized' },
       fidelity: { kind: 'opaque', reason: 'oversized_body' },
       opId: OVERSIZED_OP_ID,
       isReadOperation: false,

@@ -113,7 +113,12 @@ import { decodedRequestOf, isHttp2xx } from '../../prove-request-targets.ts'
 import { tryParseJson } from '../../prove-sandbox-api.ts'
 import { sessionSecretValuesOf } from '../../support/prove-exchange-custody-leaves.ts'
 import type { WitnessChoreography } from '../contract.ts'
-import { idScopedParentCollectionOf } from '../path-parent.ts'
+import {
+  idScopedParentCollectionOf,
+  observedPrimaryIdsOf,
+  type ObservedPrimaryId,
+  type ParentCollectionResolution,
+} from '../path-parent.ts'
 import type { OwnerReplayRecord, RoleWitnessAttempts } from '../role-witness-attempts.ts'
 
 export const choreography: WitnessChoreography = {
@@ -145,7 +150,7 @@ async function witnessWriteProbe(
   round: readonly RecordedProveExchange[],
 ): Promise<void> {
   if (probe.destructive || lacksRoleDenial(deps, probe))
-    await brokerPreProbeRoleRestriction(deps, probe, probe.roundPairs)
+    await brokerPreProbeRoleRestriction(deps, probe, probe.roundPairs, round)
   if (!probe.destructive) await brokerPreProbeFieldMaskReads(deps, probe, round)
 }
 
@@ -448,6 +453,8 @@ export async function completeRbacCausalArms(
     witnesses,
     ownerCredKey: replayOwnerOf(deps, probe.actorPersona, tenant, outranks),
     attempts: ledger.attempts,
+    observedIdsOf: () =>
+      observedPrimaryIdsOf(probe.origin, ledger.sameOriginExchanges(probe.origin), exchanges),
     port: deps.memberAlive,
     onCounter: (name: string) => deps.onCounter(name),
   }
@@ -524,6 +531,7 @@ export async function brokerPreProbeRoleRestriction(
   deps: PreProbeWitnessDeps,
   probe: Pick<RecordedProveExchange, 'origin' | 'pathAndQuery' | 'actorPersona'>,
   roundPairs: Set<string>,
+  round: readonly RecordedProveExchange[],
 ): Promise<void> {
   const { tenant } = deps.personaInfoOf(probe.actorPersona)
   if (tenant === null || deps.roleWitnesses.kind !== 'bound') return
@@ -534,6 +542,8 @@ export async function brokerPreProbeRoleRestriction(
       ownerCredKeyOf: () =>
         replayOwnerOf(deps, probe.actorPersona, tenant, settlementPersonaOrder(deps).outranks),
       attempts: roleWitnesses.attempts,
+      observedIdsOf: () =>
+        observedPrimaryIdsOf(probe.origin, roleWitnesses.sameOriginExchanges(probe.origin), round),
       port: memberAlive,
       roundPairs,
       onCounter: name => deps.onCounter(name),
@@ -756,6 +766,8 @@ interface WitnessPairInput {
   readonly probe: Pick<RecordedProveExchange, 'origin' | 'pathAndQuery' | 'actorPersona'>
   /** An outranking same-tenant persona of the probe principal, else `null`. */
   readonly ownerCredKey: string | null
+  /** The primary ids the probe's origin served this run: they name an item whose id has no id shape. */
+  readonly observedIdsOf: () => ReadonlySet<ObservedPrimaryId>
   /** What the run's witness reads already spent. */
   readonly attempts: RoleWitnessAttempts
   readonly port: RbacMemberAlivePort
@@ -909,6 +921,15 @@ export async function ensureParentCollectionWitness(
   return countPair(shape, await parentPair(input, shape), input.onCounter)
 }
 
+/** Counts a collection only a served primary id named (the id-shaped default stays uncounted). */
+function countParentVia(
+  input: Pick<WitnessPairInput, 'onCounter'>,
+  via: Extract<ParentCollectionResolution, { kind: 'collection' }>['via'],
+): void {
+  if (via === 'observed_primary_id')
+    input.onCounter('coding_prove.auto_armer.rbac_parent_collection.observed_primary_id')
+}
+
 async function parentPair(
   input: NextRoundPairInput,
   shape: WitnessPairShape,
@@ -917,10 +938,11 @@ async function parentPair(
   if (unresolved === null) return pairNotArmed('premise_resolved')
   if (!isParentCollectionGap(unresolved)) return pairNotArmed('not_parent_collection_gap')
   if (mutatesSession(probe)) return pairNotArmed('cookie_mutating_read')
-  const target = idScopedParentCollectionOf(probe.pathAndQuery)
-  if (target === null) return pairNotArmed('no_concrete_id_leaf')
-  if (pairWitnessed(input, target, () => true)) return pairNotArmed('already_witnessed')
-  return sendWitnessPair(input, shape, target, key => claim(input.attempts.pairs, key))
+  const parent = idScopedParentCollectionOf(probe.pathAndQuery, input.observedIdsOf)
+  if (parent.kind === 'none') return pairNotArmed('no_concrete_id_leaf')
+  if (pairWitnessed(input, parent.path, () => true)) return pairNotArmed('already_witnessed')
+  countParentVia(input, parent.via)
+  return sendWitnessPair(input, shape, parent.path, key => claim(input.attempts.pairs, key))
 }
 
 /**
@@ -937,10 +959,12 @@ export async function brokerPreProbeParentWitness(
   },
 ): Promise<WitnessPairOutcome> {
   const shape = 'parent_collection_read'
-  const target = idScopedParentCollectionOf(input.probe.pathAndQuery)
-  if (target === null) return countPair(shape, pairNotArmed('no_concrete_id_leaf'), input.onCounter)
+  const parent = idScopedParentCollectionOf(input.probe.pathAndQuery, input.observedIdsOf)
+  if (parent.kind === 'none')
+    return countPair(shape, pairNotArmed('no_concrete_id_leaf'), input.onCounter)
+  countParentVia(input, parent.via)
   const pair = { ...input, ownerCredKey: input.ownerCredKeyOf() }
-  const out = await sendWitnessPair(pair, shape, target, key => {
+  const out = await sendWitnessPair(pair, shape, parent.path, key => {
     if (!claim(input.roundPairs, key)) return false
     // A pre-probe pair also spends the run's one next-round arm: the same round's settlement never re-sends it.
     input.attempts.pairs.add(key)

@@ -3,11 +3,8 @@
  * `Next-Action` id is `next-action:<id>` scoped to its page path so actions on one page never share dedup state.
  */
 import { headerCI } from '../../core/http/header-read.ts'
-import {
-  decodeNextFlightPayload,
-  extractNextActionHeader,
-  readNextActionResponse,
-} from '../../core/http/next-flight.ts'
+import { readFlightPayload } from '../../core/http/flight-payload-read.ts'
+import { extractNextActionHeader } from '../../core/http/next-flight.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import type {
   ArgSlot,
@@ -16,11 +13,11 @@ import type {
   ProtocolRequestView,
   ProtocolResponseView,
 } from '../operation-types.ts'
-import { flightDenialDecode, isRecord, statusFailureDecode } from '../wire-error.ts'
+import { isRecord } from '../wire-error.ts'
 import { bodyJsonOf, PROTOCOL_DECODE_BUDGETS } from '../wire-payload.ts'
 import {
   assignArgs,
-  isSubstantive,
+  flightReadDecode,
   parseMultipartFields,
   setArg,
   slotsFromRecord,
@@ -133,27 +130,15 @@ export function decodeNextActionResponse(
 ): CodecResponseDecode {
   if (headerCI(res.headers, 'x-nextjs-action-not-found'))
     return { outcome: 'invalid', hasSubstantiveData: false }
-  const { cls, denialKind } = readNextActionResponse({
-    status: res.status,
-    headers: res.headers,
-    body: res.bodyText ?? null,
-    requestHeaders: { ...req.headers, 'next-action': req.actionId },
-    ...(req.origin ? { requestOrigin: req.origin } : {}),
-  })
-  if (denialKind !== null) return flightDenialDecode(cls, denialKind)
-  if (cls === 'success') {
-    const data = decodeNextFlightPayload(
-      res.bodyText ?? '',
-      headerCI(res.headers, 'content-type'),
-      req.origin ?? null,
-      true,
-    )
-    return {
-      outcome: 'ok',
-      hasSubstantiveData: isSubstantive(data),
-      ...(data !== undefined ? { dataPayload: data } : {}),
-    }
-  }
-  if (cls === 'rsc_error') return { outcome: 'error', hasSubstantiveData: false }
-  return statusFailureDecode(res.status)
+  const read = readFlightPayload(
+    {
+      status: res.status,
+      headers: res.headers,
+      body: res.bodyText ?? null,
+      requestHeaders: { ...req.headers, 'next-action': req.actionId },
+      ...(req.origin ? { requestOrigin: req.origin } : {}),
+    },
+    true,
+  )
+  return flightReadDecode(read, res.status)
 }

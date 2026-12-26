@@ -8,8 +8,10 @@
  * row in any other shape (a confirmation, a kernel body beside the tag, an uncited probe) is refused, never coerced.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isRec, isStr } from './kis-capsule-arms.ts'
 import type {
+  KernelInputSnapshotV1,
   KisCanary,
   KisCaptureMeta,
   KisClaims,
@@ -20,11 +22,37 @@ import type {
 /**
  * Why a rejected round has no replayable kernel input:
  *   - `host_gap`: the HOST rejected it before any kernel oracle ran (an unarmed write, a missing arm);
- *   - `kernel_direct`: a kernel oracle with no capsule codec judged it.
+ *   - `kernel_direct`: a kernel oracle with no capsule codec judged it;
+ *   - `kernel_capsule_lost`: a kernel oracle judged it, but the store kept no capsule of that evaluation (over the capsule
+ *     cap, clipped by the run's storage ceiling, or a failed write).
  */
-export type NonCodecCustody = 'host_gap' | 'kernel_direct'
+export type NonCodecCustody = 'host_gap' | 'kernel_direct' | 'kernel_capsule_lost'
 const isNonCodecCustody = (v: unknown): v is NonCodecCustody =>
-  v === 'host_gap' || v === 'kernel_direct'
+  v === 'host_gap' || v === 'kernel_direct' || v === 'kernel_capsule_lost'
+
+/** Whether a kernel oracle judged a sealed round, and what the capsule kept of that evaluation. */
+export type KernelJudgment =
+  | 'judged_replayable'
+  | 'judged_direct'
+  | 'judged_capsule_lost'
+  | 'unjudged_host_gap'
+
+/** The one reading of a capsule's custody tag: an absent tag is a replayable kernel input, never "no judgment". */
+export function kernelJudgmentOf(s: KernelInputSnapshotV1): KernelJudgment {
+  const { custody } = s
+  switch (custody) {
+    case undefined:
+      return 'judged_replayable'
+    case 'kernel_direct':
+      return 'judged_direct'
+    case 'kernel_capsule_lost':
+      return 'judged_capsule_lost'
+    case 'host_gap':
+      return 'unjudged_host_gap'
+    default:
+      return assertNever(custody, 'NonCodecCustody')
+  }
+}
 
 /** A rejected round with no replayable input: never confirmed, never replayed, never carrying a kernel input. */
 export interface KisHostGapSnapshotV1 extends KisSnapshotEnvelope {
@@ -40,7 +68,7 @@ export interface KisHostGapSnapshotV1 extends KisSnapshotEnvelope {
 export interface HostGapRound {
   /** The prove route's oracle. */
   readonly oracle: string
-  /** The reject code of the host (`causal_write_unarmed`, ...) or of the codec-less kernel. */
+  /** The reject code of the host (`causal_write_unarmed`, ...) or of the kernel that judged it. */
   readonly reasonCode: string
   readonly reason: string
   readonly missingFact: string | null
@@ -61,6 +89,12 @@ export const captureKernelDirectSnapshot = (
   round: HostGapRound,
   meta: KisCaptureMeta = {},
 ): KisHostGapSnapshotV1 => sealRound('kernel_direct', round, meta)
+
+/** A round a kernel oracle judged and rejected, whose own capsule the store did not keep. */
+export const captureKernelCapsuleLostSnapshot = (
+  round: HostGapRound,
+  meta: KisCaptureMeta = {},
+): KisHostGapSnapshotV1 => sealRound('kernel_capsule_lost', round, meta)
 
 function sealRound(
   custody: NonCodecCustody,

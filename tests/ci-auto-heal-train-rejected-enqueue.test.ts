@@ -15,6 +15,9 @@ import { dirname, join, resolve } from 'node:path'
 import { it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+const { extractFailingTests, MAX_FAILING_TESTS } = await import(
+  new URL('../scripts/ci-auto-heal.mjs', import.meta.url).href
+)
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CI_HEAL = join(REPO_ROOT, 'scripts', 'ci-auto-heal.mjs')
 const RUN_ID = 50377229001
@@ -297,6 +300,22 @@ it('a red whose failing tests have a fix in the train gets no second worker; a n
   sb.redTests(504, [[queued]])
   assert.equal(sb.heal(5).json.status, 'HEAL_ENQUEUED')
   assert.equal(sb.dispatches().length, 3)
+})
+
+it('a truncated list of failing tests always holds exactly the cap, so it never passes for complete', () => {
+  const cases = (n: number) =>
+    Array.from({ length: n }, (_, i) => `      - [unlisted] case ${i} (3ms)`)
+  const log = (n: number) => [
+    '  FAIL tests/ui/a-ux.test.ts (9 unlisted / 99 cases)',
+    ...cases(n),
+    '  FAIL tests/ui/b-browser.test.ts (1 unlisted / 2 cases)',
+  ]
+  assert.equal(extractFailingTests(log(MAX_FAILING_TESTS + 5)).length, MAX_FAILING_TESTS)
+  assert.equal(extractFailingTests(log(MAX_FAILING_TESTS - 1)).length, MAX_FAILING_TESTS)
+  assert.deepEqual(extractFailingTests(log(1)), [
+    'tests/ui/a-ux.test.ts :: case 0',
+    'tests/ui/b-browser.test.ts',
+  ])
 })
 
 for (const refGone of [false, true])

@@ -101,10 +101,30 @@ export function frameFlightLines(body: string): FlightFrameRead {
   return { frames, truncated: false }
 }
 
-/** Shared NF-01/NF-02 row read over {@link frameFlightLines}, bounded by the body ceiling (over-cap -> `truncated`). */
-export function readFlightRows(body: string): FlightRowRead {
+/**
+ * Why the host has no whole reading of a Flight stream: `host_ceiling` is our own body ceiling; every other reason is a
+ * defect of the recorded stream itself.
+ */
+export type FlightCeilingReason =
+  | 'host_ceiling'
+  | 'cut_mid_chunk'
+  | 'ref_overflow_or_cycle'
+  | 'dangling_ref'
+  | 'ambiguous_row_id'
+
+/** One bounded row read: a stream past the host ceiling yields no rows at all, never a clipped prefix. */
+export type FlightStreamRead =
+  | {
+      readonly kind: 'whole' | Extract<FlightCeilingReason, 'cut_mid_chunk'>
+      readonly rows: FlightRow[]
+      readonly unframed: number
+    }
+  | { readonly kind: Extract<FlightCeilingReason, 'host_ceiling'> }
+
+/** Shared NF-01/NF-02 row read over {@link frameFlightLines}, bounded by the body ceiling. */
+export function readFlightStream(body: string): FlightStreamRead {
+  if (body.length > MAX_FLIGHT_BODY_CHARS) return { kind: 'host_ceiling' }
   const rows: FlightRow[] = []
-  if (body.length > MAX_FLIGHT_BODY_CHARS) return { rows, truncated: true, unframed: 0 }
   const framed = frameFlightLines(body)
   let unframed = 0
   for (const f of framed.frames) {
@@ -113,7 +133,14 @@ export function readFlightRows(body: string): FlightRowRead {
     else if (f.kind === 'row') rows.push({ id: f.id, payload: f.payload })
     else if (f.kind === 'unframed') unframed += 1
   }
-  return { rows, truncated: framed.truncated, unframed }
+  return { kind: framed.truncated ? 'cut_mid_chunk' : 'whole', rows, unframed }
+}
+
+/** {@link readFlightStream} for readers that refuse every incomplete stream alike (`truncated`: cut or over the ceiling). */
+export function readFlightRows(body: string): FlightRowRead {
+  const read = readFlightStream(body)
+  if (read.kind === 'host_ceiling') return { rows: [], truncated: true, unframed: 0 }
+  return { rows: read.rows, truncated: read.kind === 'cut_mid_chunk', unframed: read.unframed }
 }
 
 interface FlightRefState {

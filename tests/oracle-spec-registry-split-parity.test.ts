@@ -76,6 +76,8 @@
  * The LKD W0b fold of the race / conservation labels onto one `economic_conservation.route.ts` row (race-twins mode +
  * the kernel readback mode) moved it from the v8 families to the routes; the sqli / timing label aliases re-pinned
  * query_differential and timing_dose.
+ * The NKTS W4-03 notes (the sole storage URL a mint returns is judged, `mintedUrl` names one of several; the optional
+ * mass-assign `vulnClass` and scalar-leaf write paths) re-pinned signed_url_upload_policy and protocol_state.
  * The `cross_site_boundary` effect plane re-pinned browser_csrf, browser_clickjacking, browser_sso and browser_cswsh, the
  * rest of each spec byte-identical.
  */
@@ -112,9 +114,9 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:missing_authentication', '66e7f0c2d794b82f'],
   ['route:exported_artifact_download', 'e418c13e5756a9fb'],
   ['route:anti_abuse_parity', '4a8a21d35df9f042'],
-  ['route:signed_url_upload_policy', '3c5d604767ae0569'],
+  ['route:signed_url_upload_policy', '1305a2cdd199b156'],
   ['route:egress_exfil', '98bd841abe525326'],
-  ['route:protocol_state', '4eb32a2fb136be8e'],
+  ['route:protocol_state', '56f85f88ca85a0ac'],
   ['route:forced_session_invalidation', '4a7ac83c437d29d7'],
   ['route:credential_redemption', '357ed4db3e82ef56'],
   ['route:timing_dose', 'ef84137da77b0e5e'],
@@ -134,7 +136,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '3e76d7af5b9d66c273b10a660f72a8b8e8e6586633343af052004826e98ef5d7'
+const PRE_SPLIT_REGISTRY_SHA256 = '784145a30d60bacda6acc835278b83123609289de611ab18d24fe768720dbda7'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

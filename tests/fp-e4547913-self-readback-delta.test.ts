@@ -4,7 +4,8 @@
  * caller's view changes just the same as on the vulnerable route, and only `ada`'s readback tells the two apart.
  *   CLEAN  the self-scoped route: reviewed from source at most, whoever reads back;
  *   TP     the route that honours the id: `ada`'s readback, or `bob`'s view of the row that carries `ada`'s host mint,
- *          is a live `state_delta`; a claim that is no access-control question keeps the prober's own readback.
+ *          is a live `state_delta`; a claim that is no access-control question still reads the prober's own readback,
+ *          and is reviewed from source (`fp-e4547913-not-access-control-state-delta.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -158,7 +159,9 @@ describe('whose state a readback shows', () => {
     assert.equal(settledOf(round(['bob'], MINT)), 'state_delta')
   })
 
-  test("TP twin: a claim that is no access-control question keeps the prober's own readback", () => {
-    assert.equal(settledOf({ ...round(['bob']), oracle: 'economic_conservation' }), 'state_delta')
+  test("a claim that is no access-control question reads the prober's own readback, for a source review", () => {
+    const defect = { ...round(['bob']), oracle: 'economic_conservation' }
+    assert.deepEqual(readbackDeltaOf(defect, probeIn(defect)), ['signature'])
+    assert.equal(settledOf(defect), 'source_only')
   })
 })

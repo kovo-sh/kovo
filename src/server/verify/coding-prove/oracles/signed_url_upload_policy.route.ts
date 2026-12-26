@@ -14,7 +14,8 @@ export const spec: RouteRow = {
   summary: "A minted upload URL omits its source handler's size bounds.",
   note:
     '`probe` = the 2xx JSON upload-URL mint; kovo.args.handler = its host AST-attested mint handler, ' +
-    'kovo.args.mintedUrl = the URL the kernel re-checks for size bounds.',
+    'the kernel re-checks the one cloud-storage URL the mint returns for size bounds; if it returns several, ' +
+    'kovo.args.mintedUrl names the upload one.',
   modes: [
     {
       spec: 'signed_url_upload_mint upload_url_mint | +witness | probe',

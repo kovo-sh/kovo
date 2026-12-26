@@ -125,7 +125,8 @@ test('KIS persistence is best-effort: a throwing store or callback never throws 
     insertKernelInputSnapshot() { throw new TypeError('database is locked') }, readKisExchange: () => null,
   }
   assert.doesNotThrow(() => tapRbac({ store: broken, runId: 'run_x', onResult: r => results.push(r) }))
-  assert.deepEqual(results, [{ saved: false, oracle: 'intra_tenant_rbac_bfla', reason: 'persist_failed', errorName: 'TypeError' }])
+  assert.deepEqual(results, [{ saved: false, oracle: 'intra_tenant_rbac_bfla', probe: 'ex_rbac_probe',
+    reason: 'persist_failed', errorName: 'TypeError' }])
 
   // A live sink whose event log is down, or a throwing callback, surfaces as a structured process warning, never a throw.
   const warnings: string[] = []

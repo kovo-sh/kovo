@@ -93,6 +93,7 @@ import { confirmationCovers, leadOrigin } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import {
   isAccessControlCapsule,
+  isKernelJudged,
   leadHoldOf,
   refutationOf,
   type RefutationReach,
@@ -295,7 +296,7 @@ interface WireLeadRowSummary {
   readonly oracle: string
   readonly reasonCode: string
   readonly missingFact: string | null
-  /** A kernel oracle evaluated the row; `false` for a host gap (`custody` set), which settles no attempt. */
+  /** A kernel oracle evaluated the row; `false` for a host gap, which settles no attempt. */
   readonly kernelJudged: boolean
   readonly bound: BoundRowSummary | null
 }
@@ -487,7 +488,7 @@ const summaryOf = (row: SealedKisRow): WireLeadRowSummary => ({
   oracle: kisOracleIdentityOf(row.snapshot),
   reasonCode: rowCode(row.snapshot),
   missingFact: row.snapshot.verdict.missingFact ?? null,
-  kernelJudged: row.snapshot.custody === undefined,
+  kernelJudged: isKernelJudged(row.snapshot),
   bound: boundSummaryOf(row.snapshot),
 })
 
@@ -529,6 +530,31 @@ const witnessObjectKey = (oracle: string, b: BoundRowSummary): string =>
 /** One probe exchange read for one contract, whatever actors the oracle reads it for. */
 const provedProbeKey = (oracle: string, b: BoundRowSummary): string =>
   JSON.stringify([b.op, b.probeExchangeId, reviewedContractOf(oracle)])
+
+/** Whether a rejected row vetoes its question on its object with no admissible attempt beside it. */
+type WireRowVetoEffect =
+  | { readonly kind: 'refutes_alone'; readonly target: ExactTarget }
+  | { readonly kind: 'none' }
+
+/**
+ * The veto of the row's own refutation, whether or not the row could carry a lead: a target that blocked the probe
+ * (`403`, `429`) and was judged safe is as refuted as one that served it. Two rows never veto: an anonymous probe of an
+ * access-control question, and one whose handler answered without a 2xx (`sink_reached_non_2xx`: a validation refusal or
+ * a server error), since another request on the object may still reach the sink.
+ */
+function wireRowVetoEffectOf(b: BoundRowSummary): WireRowVetoEffect {
+  if (!b.refutes.alone || (b.probeIsAnon && b.isAccessControl)) return { kind: 'none' }
+  switch (b.reached.kind) {
+    case 'served_2xx':
+    case 'committed_prg':
+    case 'unreached':
+      return { kind: 'refutes_alone', target: b.target }
+    case 'sink_reached_non_2xx':
+      return { kind: 'none' }
+    default:
+      return assertNever(b.reached, 'ProbeReachability')
+  }
+}
 
 /** The keys a row poisons at the given reach (`[]` at `none`). */
 function refutationKeysOf(
@@ -604,6 +630,13 @@ function selectFromSummaries(
   const drops = new Map<WireLeadDrop, number>()
   const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
   const unregisteredRejectCodes = new Map<string, number>()
+  const countInadmissible = (code: string): void => {
+    const reading = readRejectCode(code)
+    if (reading.kind === 'registered') return count('reject_class_not_admissible')
+    count('reject_code_unregistered')
+    const seen = unregisteredRejectCodes.get(reading.token) ?? 0
+    unregisteredRejectCodes.set(reading.token, seen + 1)
+  }
   const live = rows.flatMap(r => (r.bound ? [{ r, b: r.bound }] : []))
   const holding = live.filter(({ b }) => b.holdsLeads !== 'none')
   const held = new Set(holding.flatMap(({ r, b }) => refutationKeysOf(r, b, b.holdsLeads)))
@@ -655,31 +688,23 @@ function selectFromSummaries(
     const claim = JSON.stringify([b.op, r.oracle])
     const pick = byClaim.get(claim)
     const object = witnessObjectKey(r.oracle, b)
-    const recordVeto = (): void => {
-      // An attempt answered without a 2xx never vetoes: another request on the object may still reach the sink.
-      if (b.reached.kind === 'sink_reached_non_2xx') return
-      const { target } = b
-      vetoed.set(JSON.stringify([claim, target]), {
+    const recordVeto = (target: ExactTarget): void =>
+      void vetoed.set(JSON.stringify([claim, target]), {
         claim,
         veto: { origin: b.origin, operationKey: b.operationKey, vulnClass: r.oracle, target },
       })
-    }
     const veto = (reason: 'operation_kernel_refuted' | 'operation_anon_2xx'): void => {
       count(reason)
-      recordVeto()
+      // An attempt answered without a 2xx never vetoes: another request on the object may still reach the sink.
+      if (b.reached.kind !== 'sink_reached_non_2xx') recordVeto(b.target)
     }
+    // Recorded apart from the admission below: whether the probe was served only decides if the row can carry a lead.
+    const effect = wireRowVetoEffectOf(b)
+    if (effect.kind === 'refutes_alone' && !isProved(r, b)) recordVeto(effect.target)
     if (!reachesClaim(b.reached, b.isAccessControl)) count('probe_not_live_2xx')
     else if (b.probeIsAnon && b.isAccessControl) count('probe_anonymous_on_access_control')
-    else if (isHardDropRejectClass(cls)) {
-      const reading = readRejectCode(r.reasonCode)
-      if (reading.kind === 'registered') count('reject_class_not_admissible')
-      else {
-        count('reject_code_unregistered')
-        const seen = unregisteredRejectCodes.get(reading.token) ?? 0
-        unregisteredRejectCodes.set(reading.token, seen + 1)
-      }
-      if (b.refutes.alone && !isProved(r, b)) recordVeto()
-    } else if (isProved(r, b)) count('operation_already_confirmed')
+    else if (isHardDropRejectClass(cls)) countInadmissible(r.reasonCode)
+    else if (isProved(r, b)) count('operation_already_confirmed')
     else if (isRefuted(refuted, r.oracle, b)) veto('operation_kernel_refuted')
     else if (b.publicServeRefutes && servedAnonTo(b)) veto('operation_anon_2xx')
     // Held by a Stage E gap alone: no lead rests on it, but the wire refuted nothing, so it is no veto.

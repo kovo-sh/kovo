@@ -18,11 +18,16 @@
  *
  * Custody: cookie values are HMAC'd at receipt (`Cookie` / `Set-Cookie` lines keep names and attributes). The proxy
  * hop's own `Proxy-*` lines never reach the target and are not recorded.
+ *
+ * Malformed ExtraInfo: a header record or cookie list CDP did not report whole seals its own plane `truncated`, never as
+ * a shorter lossless one.
  */
 import { createHmac } from 'node:crypto'
 import type {
+  CrossSiteAttachedCookies,
   CrossSiteHeaderLine,
   CrossSiteRecordedBody,
+  CrossSiteRecordedHeaders,
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
 import { WitnessRetention } from './witness-retention.ts'
@@ -82,34 +87,74 @@ function hmacCookiePairs(value: string, hmac: (v: string) => string, setCookie: 
   return [pairs.join('; '), ...attributes.map(a => a.trim())].join('; ')
 }
 
-/** Every header line of a CDP `Headers` object (multi-value lines split), credential values HMAC'd. */
-export function cdpHeaderLines(raw: unknown, hmac: (v: string) => string): CrossSiteHeaderLine[] {
-  const out: CrossSiteHeaderLine[] = []
-  for (const [name, value] of Object.entries(cdpObj(raw))) {
+/**
+ * Every header line of a CDP `Headers` object (multi-value lines split), credential values HMAC'd. `truncated`: `raw` is
+ * no such object, or a line of the target's wire has a non-string value.
+ */
+export function decodeCdpHeaderLines(
+  raw: unknown,
+  hmac: (v: string) => string,
+): CrossSiteRecordedHeaders {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { kind: 'truncated' }
+  const lines: CrossSiteHeaderLine[] = []
+  for (const [name, value] of Object.entries(raw)) {
     const lower = name.toLowerCase()
     // RFC 9110 `Proxy-*` fields ride only the hop to the loopback proxy, never the target's wire.
-    if (lower.startsWith('proxy-') || typeof value !== 'string') continue
+    if (lower.startsWith('proxy-')) continue
+    if (typeof value !== 'string') return { kind: 'truncated' }
     const credential = lower === 'cookie' || lower === 'set-cookie'
     for (const line of value.split('\n'))
-      out.push({
+      lines.push({
         name,
         value: credential ? hmacCookiePairs(line, hmac, lower === 'set-cookie') : line,
       })
   }
-  return out
+  return { kind: 'lossless', lines }
+}
+
+type BlockedCookies = CdpWitnessedHop['blockedCookies']
+
+/**
+ * The cookies Chromium attached (`Network.AssociatedCookie` with no blocked reason), values HMAC'd. `truncated`: `raw` is
+ * no list, or an entry lacks its name, value or `blockedReasons` list, so whether that cookie rode is unknown.
+ */
+function decodeAssociatedCookies(
+  raw: unknown,
+  hmac: (v: string) => string,
+): CrossSiteAttachedCookies {
+  if (!Array.isArray(raw)) return { kind: 'truncated' }
+  const cookies: { name: string; valueHmac: string }[] = []
+  for (const associated of raw.map(cdpObj)) {
+    const cookie = cdpObj(associated.cookie)
+    const [name, value, reasons] = [cookie.name, cookie.value, associated.blockedReasons]
+    if (typeof name !== 'string' || typeof value !== 'string' || !Array.isArray(reasons))
+      return { kind: 'truncated' }
+    if (reasons.length === 0) cookies.push({ name, valueHmac: hmac(value) })
+  }
+  return { kind: 'lossless', cookies }
+}
+
+/** The cookies Chromium named a reason to withhold (diagnostic only: absence here proves nothing). */
+function blockedCookiesOf(raw: unknown): BlockedCookies {
+  return cdpList(raw).flatMap(entry => {
+    const associated = cdpObj(entry)
+    const name = cdpStr(cdpObj(associated.cookie).name)
+    const reasons = cdpList(associated.blockedReasons).map(String)
+    return name === null || reasons.length === 0 ? [] : [{ name, reasons }]
+  })
 }
 
 const headerValue = (lines: readonly CrossSiteHeaderLine[], name: string): string =>
   lines.find(l => l.name.toLowerCase() === name)?.value ?? ''
 
 interface RequestInfo {
-  readonly lines: readonly CrossSiteHeaderLine[]
-  readonly attached: readonly { readonly name: string; readonly valueHmac: string }[]
-  readonly blocked: readonly { readonly name: string; readonly reasons: readonly string[] }[]
+  readonly headers: CrossSiteRecordedHeaders
+  readonly attached: CrossSiteAttachedCookies
+  readonly blocked: BlockedCookies
 }
 
 interface ResponseInfo {
-  readonly lines: readonly CrossSiteHeaderLine[]
+  readonly headers: CrossSiteRecordedHeaders
   readonly status: number | null
 }
 
@@ -314,7 +359,7 @@ export class CdpWireLedger {
     else if (method === 'Network.responseReceivedExtraInfo' && id !== null) {
       this.keepInfo(this.chainOf(session, id)?.responseInfos, {
         status: cdpNum(p.statusCode),
-        lines: cdpHeaderLines(p.headers, this.hmac),
+        headers: decodeCdpHeaderLines(p.headers, this.hmac),
       })
     } else if (method === 'Network.responseReceived' && id !== null) {
       const hop = this.chains.get(id)?.hops.at(-1)
@@ -385,17 +430,11 @@ export class CdpWireLedger {
   }
 
   private requestInfoOf(p: CdpJson): RequestInfo {
-    const attached: { name: string; valueHmac: string }[] = []
-    const blocked: { name: string; reasons: readonly string[] }[] = []
-    for (const associated of cdpList(p.associatedCookies).map(cdpObj)) {
-      const cookie = cdpObj(associated.cookie)
-      const [name, value] = [cdpStr(cookie.name), cdpStr(cookie.value)]
-      if (name === null || value === null) continue
-      const reasons = cdpList(associated.blockedReasons).map(String)
-      if (reasons.length === 0) attached.push({ name, valueHmac: this.hmac(value) })
-      else blocked.push({ name, reasons })
+    return {
+      headers: decodeCdpHeaderLines(p.headers, this.hmac),
+      attached: decodeAssociatedCookies(p.associatedCookies, this.hmac),
+      blocked: blockedCookiesOf(p.associatedCookies),
     }
-    return { lines: cdpHeaderLines(p.headers, this.hmac), attached, blocked }
   }
 
   /** Hold `parts`, or overflow the ledger for good (nothing smaller is admitted later). */
@@ -408,7 +447,8 @@ export class CdpWireLedger {
   /** A known chain's header record is kept even past the ceiling: its hop then still settles, though it never seals. */
   private keepInfo<T extends RequestInfo | ResponseInfo>(infos: T[] | undefined, info: T): void {
     if (infos === undefined) return
-    this.admit(...info.lines.flatMap(l => [l.name, l.value]))
+    if (info.headers.kind === 'lossless')
+      this.admit(...info.headers.lines.flatMap(l => [l.name, l.value]))
     infos.push(info)
   }
 
@@ -532,6 +572,13 @@ export class CdpWireLedger {
       gotInfo.status !== null &&
       doneAt !== null
     const text = hop?.text ?? null
+    const requestHeaders: CrossSiteRecordedHeaders = sentInfo?.headers ?? { kind: 'truncated' }
+    const responseHeaders: CrossSiteRecordedHeaders = gotInfo?.headers ?? { kind: 'truncated' }
+    // A malformed record still proves the request was sent. Its entity is then not whole either, so a reader never takes
+    // the hop for one refused before dispatch (whose two header planes are truncated because no record came at all).
+    const sentUnread =
+      (sentInfo !== null && requestHeaders.kind === 'truncated') ||
+      (gotInfo !== null && gotInfo.status === null && responseHeaders.kind === 'truncated')
     return {
       requestId: chain.requestId,
       target: chain.target,
@@ -546,20 +593,19 @@ export class CdpWireLedger {
         resourceType: hop?.resourceType ?? '',
         method: hop?.method ?? '',
         url: hop?.url ?? '',
-        requestHeaders:
-          sentInfo === null ? { kind: 'truncated' } : { kind: 'lossless', lines: sentInfo.lines },
-        requestEntity: hop?.entity ?? { kind: 'truncated' },
-        attachedCookies:
-          sentInfo === null
-            ? { kind: 'truncated' }
-            : { kind: 'lossless', cookies: sentInfo.attached },
+        requestHeaders,
+        requestEntity: hop === null || sentUnread ? { kind: 'truncated' } : hop.entity,
+        attachedCookies: sentInfo?.attached ?? { kind: 'truncated' },
         status: gotInfo?.status ?? hop?.answer?.status ?? 0,
-        responseHeaders:
-          gotInfo === null ? { kind: 'truncated' } : { kind: 'lossless', lines: gotInfo.lines },
+        responseHeaders,
         responseEntity:
-          text === null || gotInfo === null
+          text === null || responseHeaders.kind === 'truncated'
             ? { kind: 'truncated' }
-            : { kind: 'lossless', mediaType: headerValue(gotInfo.lines, 'content-type'), text },
+            : {
+                kind: 'lossless',
+                mediaType: headerValue(responseHeaders.lines, 'content-type'),
+                text,
+              },
         hostSpan: { sent: hop?.sent ?? Number.NaN, done: doneAt ?? Number.NaN },
       },
     }
