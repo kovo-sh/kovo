@@ -585,20 +585,20 @@ function workerBucketFor(state: RunTokenTelemetryState, workerId: unknown): Work
 }
 
 function summarizeWorkerBuckets(state: RunTokenTelemetryState): Record<string, WorkerTokenTelemetryStats> {
-  const out: Record<string, WorkerTokenTelemetryStats> = {}
+  const out = new Map<string, WorkerTokenTelemetryStats>()
   for (const [workerId, acc] of state.workerBuckets) {
-    out[workerId] = { ...acc, cacheHitRate: cacheHitRateOf(acc.cachedInputTokens, acc.inputTokens - acc.cachedInputTokens) }
+    out.set(workerId, { ...acc, cacheHitRate: cacheHitRateOf(acc.cachedInputTokens, acc.inputTokens - acc.cachedInputTokens) })
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 function summarizeTurnContext(state: RunTokenTelemetryState): TurnContextTelemetrySummary {
-  const buckets = {} as Record<TurnContextBucket, TurnContextBucketStats>
+  const buckets = new Map<TurnContextBucket, TurnContextBucketStats>()
   let turns = 0
   TURN_CONTEXT_BUCKETS.forEach((label, index) => {
     const acc = state.turnBuckets[index]!
     turns += acc.turns
-    buckets[label] = {
+    buckets.set(label, {
       turns: acc.turns,
       inputTokens: acc.inputTokens,
       cachedInputTokens: acc.cachedInputTokens,
@@ -608,9 +608,13 @@ function summarizeTurnContext(state: RunTokenTelemetryState): TurnContextTelemet
       maxTtftMs: acc.maxTtftMs,
       avgElapsedMs: acc.elapsedSamples > 0 ? acc.elapsedTotalMs / acc.elapsedSamples : 0,
       maxElapsedMs: acc.maxElapsedMs,
-    }
+    })
   })
-  return { turns, maxInputTokens: state.maxTurnInputTokens, buckets }
+  return {
+    turns,
+    maxInputTokens: state.maxTurnInputTokens,
+    buckets: Object.fromEntries(buckets) as Record<TurnContextBucket, TurnContextBucketStats>,
+  }
 }
 
 /**
@@ -622,9 +626,9 @@ export function lookupRunTokenTelemetry(runId: string): RunTelemetryLookup {
   if (!normalized) return { kind: 'unavailable', runId: normalized, reason: 'invalid_run_id' }
   const state = runTelemetryStore.get(normalized)
   if (!state) return { kind: 'unavailable', runId: normalized, reason: 'not_tracked' }
-  const providerBreakdown: Record<string, ProviderTelemetryBreakdownEntry> = {}
+  const providerBreakdown = new Map<string, ProviderTelemetryBreakdownEntry>()
   for (const [providerKey, stats] of state.providerBreakdown.entries()) {
-    providerBreakdown[providerKey] = {
+    providerBreakdown.set(providerKey, {
       calls: stats.calls,
       retries: stats.retries,
       stalls: stats.stalls,
@@ -633,7 +637,7 @@ export function lookupRunTokenTelemetry(runId: string): RunTelemetryLookup {
       outputTokens: stats.outputTokens,
       costUsd: stats.costUsd,
       cacheHitRate: cacheHitRateOf(stats.cachedInputTokens, stats.uncachedInputTokens),
-    }
+    })
   }
   const summary: RunTokenTelemetrySummary = {
     runId: normalized,
@@ -658,7 +662,7 @@ export function lookupRunTokenTelemetry(runId: string): RunTelemetryLookup {
     contentFilterFinishes: state.contentFilterFinishes,
     emptyResponses: state.emptyResponses,
     lengthFinishes: state.lengthFinishes,
-    providerBreakdown,
+    providerBreakdown: Object.fromEntries(providerBreakdown),
     turnContext: summarizeTurnContext(state),
     workerBuckets: summarizeWorkerBuckets(state),
   }

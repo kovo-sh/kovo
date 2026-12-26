@@ -83,18 +83,18 @@ function normalizeBeforeRequest(raw: unknown): ProviderBeforeRequestResult {
   const record = raw as Record<string, unknown>
   const structured = 'headers' in record || 'sessionId' in record
   const headerSource = structured ? record.headers : record
-  const headers: Record<string, string> = {}
+  const headers = new Map<string, string>()
   if (headerSource && typeof headerSource === 'object') {
     for (const [name, value] of Object.entries(headerSource as Record<string, unknown>)) {
       const key = name.trim().toLowerCase()
       if (!key || Object.hasOwn(RESERVED_HEADERS, key) || typeof value !== 'string' || !value.trim()) continue
-      headers[key] = value
+      headers.set(key, value)
     }
   }
   const sessionId = structured && typeof record.sessionId === 'string' && record.sessionId.trim()
     ? record.sessionId.trim()
     : undefined
-  return { headers, ...(sessionId ? { sessionId } : {}) }
+  return { headers: Object.fromEntries(headers), ...(sessionId ? { sessionId } : {}) }
 }
 
 /**
@@ -103,7 +103,7 @@ function normalizeBeforeRequest(raw: unknown): ProviderBeforeRequestResult {
  * (later hooks see it in `ctx.sessionId`). Earlier hooks win header-name conflicts.
  */
 export function runProviderBeforeRequestHooks(ctx: ProviderBeforeRequestContext): { headers: Record<string, string>; sessionId?: string } {
-  const headers: Record<string, string> = {}
+  const merged = new Map<string, string>()
   let sessionId = ctx.sessionId?.trim() || undefined
   for (const hook of hooks.values()) {
     if (!hook.beforeRequest) continue
@@ -115,10 +115,11 @@ export function runProviderBeforeRequestHooks(ctx: ProviderBeforeRequestContext)
       continue
     }
     for (const [name, value] of Object.entries(result.headers ?? {})) {
-      if (!(name in headers)) headers[name] = value
+      if (!merged.has(name)) merged.set(name, value)
     }
     sessionId ??= result.sessionId
   }
+  const headers = Object.fromEntries(merged)
   return sessionId ? { headers, sessionId } : { headers }
 }
 

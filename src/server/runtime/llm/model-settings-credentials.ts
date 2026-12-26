@@ -131,10 +131,10 @@ function loadOrCreatePinHmacKey(directory: string, createIfMissing: boolean): Bu
   return secret
 }
 
-function computePinLedgerHmac(key: Buffer, pins: Record<string, string>): string {
-  const sortedEntries = Object.keys(pins)
+function computePinLedgerHmac(key: Buffer, pins: ReadonlyMap<string, string>): string {
+  const sortedEntries = [...pins.keys()]
     .sort()
-    .map(k => [k, pins[k]!.toLowerCase()])
+    .map(k => [k, pins.get(k)!.toLowerCase()])
   return createHmac('sha256', key)
     .update(`kovo.model-pin-ledger.v1\0${JSON.stringify(sortedEntries)}`, 'utf8')
     .digest('hex')
@@ -177,18 +177,18 @@ export function readPinLedgerFromDir(credDir: string): Map<string, string> {
   ) {
     throw new Error('The workspace credential pin ledger is malformed.')
   }
-  const pinsObj: Record<string, string> = {}
+  const pins = new Map<string, string>()
   for (const [k, v] of Object.entries(rec.pins as Record<string, unknown>)) {
     if (!SAFE_CREDENTIAL_ID_RE.test(k) || typeof v !== 'string' || !/^[0-9a-f]{64}$/i.test(v)) {
       throw new Error('The workspace credential pin ledger contains invalid entries.')
     }
-    pinsObj[k] = v.toLowerCase()
+    pins.set(k, v.toLowerCase())
   }
-  const expectedHmac = computePinLedgerHmac(key, pinsObj)
+  const expectedHmac = computePinLedgerHmac(key, pins)
   if (!pinsEqual(rec.hmac, expectedHmac)) {
     throw new Error('The workspace credential pin ledger integrity check failed.')
   }
-  return new Map(Object.entries(pinsObj))
+  return pins
 }
 
 export function updatePinLedger(
@@ -201,14 +201,11 @@ export function updatePinLedger(
   const existing = readPinLedgerFromDir(dir)
   mutate(existing)
   const key = loadOrCreatePinHmacKey(directory, true)!
-  const pinsObj: Record<string, string> = {}
-  for (const [k, v] of existing.entries()) {
-    pinsObj[k] = v.toLowerCase()
-  }
+  const pins = new Map([...existing].map(([k, v]) => [k, v.toLowerCase()] as const))
   const payload = JSON.stringify({
     version: 1,
-    pins: pinsObj,
-    hmac: computePinLedgerHmac(key, pinsObj),
+    pins: Object.fromEntries(pins),
+    hmac: computePinLedgerHmac(key, pins),
   })
   const tmpPath = `${ledgerPath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   try {
