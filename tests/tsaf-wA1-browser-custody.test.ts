@@ -20,12 +20,13 @@ import { reportCustodyFailure } from '../src/server/boundary/browser/browser-cus
 import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
 import { createHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightStorageState } from '../src/server/boundary/custody/vault-types.ts'
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import type { RuntimeBrowserBindingAttachment } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { PAYLOAD, composites, runPivot } from './helpers/chain-browser-pivot-harness.ts'
 import { liveRound } from './helpers/live-witness-round.ts'
 import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
 
-const APP = 'https://app-a.example'
+const APP = requireCanonicalOrigin('https://app-a.example')
 const DEAF: RuntimeBrowserBindingAttachment = {
   kind: 'failed',
   reason: 'install_rejected',

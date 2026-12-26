@@ -1,4 +1,5 @@
 import type { AuthBrowserContext, AuthBrowserPage } from './auth-browser-driver.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { appSessionStorage, sessionStorageInitScript } from '../custody/session-snapshot-codec.ts'
 import type { PlaywrightStorageState } from '../custody/vault-types.ts'
 import { custodyErrorDetail } from '../browser/browser-custody-failure.ts'
@@ -80,7 +81,7 @@ export async function readContextStorageState(
 export function carryUnreadPlanes(
   read: ContextStorageRead,
   prior: PlaywrightStorageState,
-  origin: string,
+  origin: CanonicalOrigin,
 ): PlaywrightStorageState {
   const held = prior.origins.find(entry => entry.origin === origin)
   if (held === undefined || read.unread.length === 0) return read.state

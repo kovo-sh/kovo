@@ -5,7 +5,7 @@
  * the run's modified paths admitted its verify path. It loads the persisted `storageState` into a fresh headless context
  * (`auth-browser-session.ts`) and lets the app's own JS SDK rotate its short-lived session material.
  */
-import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { requireCanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   commitCapturedSession,
   captureSecrets,
@@ -327,7 +327,7 @@ export async function refreshBrowserSession(
       )
     }
     const freshJar = normalizePlaywrightStorageState(
-      carryUnreadPlanes(freshRead, inputStorageState, new URL(settledUrl).origin),
+      carryUnreadPlanes(freshRead, inputStorageState, requireCanonicalOrigin(settledUrl)),
     )
     const { exchanges } = await observer.settleCustody()
     throwIfRefreshAborted(signal, 'while settling the wire record')
