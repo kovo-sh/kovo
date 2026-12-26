@@ -5,8 +5,8 @@ const KERNEL = {
   // BH71 header_contract open_redirect: the round transcript is not host evidence holding both arms (never a lead);
   // a control on another object address, or a round holding any exchange besides the two arms, is re-sendable in a
   // fresh round (never evidence the target is safe).
-  redirect_transcript_missing_arms: 'integrity',
-  redirect_transcript_unwitnessed: 'integrity',
+  redirect_transcript_missing_arms: 'script_defect',
+  redirect_transcript_unwitnessed: 'script_defect',
   redirect_control_object_mismatch: 'flash_suppliable',
   redirect_round_exchange_outside_arms: 'flash_suppliable',
   redirect_canary_scan_budget_exceeded: 'flash_suppliable',

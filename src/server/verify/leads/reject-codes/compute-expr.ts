@@ -26,19 +26,19 @@ export const COMPUTE_EXPR_REJECT_CODES: OracleRejectCodes = {
   refuted: {
     // `algebraic_eval` effect refutations (`kernel/causal/effects/algebraic-eval-effect.ts`, raw-echo veto in
     // `algebraic-eval-adapter.ts`): the kernel judged the claim and the wire explains the answer without evaluation.
-    answer_in_baseline: true,
-    answer_in_request: true,
-    challenge_not_distinct: true,
-    challenge_trivial: true,
+    answer_in_baseline: 'attempt_defect',
+    answer_in_request: 'attempt_defect',
+    challenge_not_distinct: 'attempt_defect',
+    challenge_trivial: 'attempt_defect',
     challenge_unsolved: 'target_safe',
-    control_lacks_literal: true,
-    eval_request_carries_expr: true,
-    operand_outside_expr: true,
+    control_lacks_literal: 'attempt_defect',
+    eval_request_carries_expr: 'attempt_defect',
+    operand_outside_expr: 'attempt_defect',
     // ADMIN-TEMPLATE-PREVIEW-STAGE2: a privileged actor's arithmetic on a surface a declared low/anon replay is denied.
     // Refuted as an injection claim; its reason names the Stage-2 next move (`file_boundary` / `oob_custody`).
-    privileged_actor_arithmetic_only: true,
-    raw_expression_echoed: true,
-    single_challenge_only: true,
-    stale_answer_cross_talk: true,
+    privileged_actor_arithmetic_only: 'target_safe',
+    raw_expression_echoed: 'attempt_defect',
+    single_challenge_only: 'attempt_defect',
+    stale_answer_cross_talk: 'attempt_defect',
   },
 }

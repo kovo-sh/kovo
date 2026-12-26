@@ -99,7 +99,7 @@ const post = (over: Partial<BoardLeadPost> = {}): BoardLeadPost => ({
 })
 
 test('the selector vetoes an operation only where a strict wire fact left no lead', () => {
-  const refuting = { ...stripped, reasonCode: 'same_principal' }
+  const refuting = { ...stripped, reasonCode: 'actor_role_not_below_required' }
   const vetoes = (...snapshots: KernelInputSnapshotV1[]) =>
     selectWireLeads({
       rows: snapshots.map((snapshot, i) => ({ id: `kis-${i}`, snapshot })),

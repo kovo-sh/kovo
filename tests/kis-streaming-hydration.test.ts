@@ -113,18 +113,18 @@ test('1. the streaming accumulator selects bit-exactly like selectWireLeads whil
     { rows: () => [admissible('a'), admissible('b')], drops: { duplicate_operation: 1 } },
     // Refutation scope: the same persona on the same concrete path suppresses; another object never does.
     {
-      rows: () => [admissible('r', ROTATE, 'member_a', 'same_principal'), admissible('a')],
+      rows: () => [admissible('r', ROTATE, 'member_a', 'public_operation_veto'), admissible('a')],
       drops: { reject_class_not_admissible: 1, operation_kernel_refuted: 1 },
     },
     {
       rows: () => [
-        admissible('s', ROTATE.replace('42', '43'), 'member_a', 'same_principal'),
+        admissible('s', ROTATE.replace('42', '43'), 'member_a', 'public_operation_veto'),
         admissible('a'),
       ],
       drops: { reject_class_not_admissible: 1 },
     },
     {
-      rows: () => [admissible('v', ROTATE, 'viewer_a', 'same_principal'), admissible('a')],
+      rows: () => [admissible('v', ROTATE, 'viewer_a', 'public_operation_veto'), admissible('a')],
       drops: { reject_class_not_admissible: 1 },
     },
     // Anonymous control arm serving 2xx anywhere on the operation: a public route never admits.

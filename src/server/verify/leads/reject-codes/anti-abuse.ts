@@ -4,37 +4,37 @@ import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from '.
 const REFUTED = {
   // C-BIND-1 (anti_abuse_parity, runtime `anti_abuse_` prefix): burst and control DECODED to different operations, a
   // contradicting observation like `target_mismatch`. An opaque decode is `anti_abuse_operation_unobserved` (lattice F).
-  anti_abuse_operation_unbound: true,
-  control_cadence_mismatch: true,
+  anti_abuse_operation_unbound: 'attempt_defect',
+  control_cadence_mismatch: 'attempt_defect',
   // DJ-AFL: the post-burst valid credential no longer answers like its pre-burst twin (step-up, lockout page).
-  control_twin_mismatch: true,
-  anti_abuse_control_twin_mismatch: true,
-  control_fixed_field_mismatch: true,
-  control_matches_invalid_guess: true,
-  control_not_after_burst: true,
-  control_shape_mismatch: true,
-  duplicate_guess_payload: true,
-  guess_not_varied: true,
-  inconsistent_burst_error_code: true,
-  inconsistent_burst_status: true,
-  insufficient_invalid_burst: true,
-  invalid_target: true,
+  control_twin_mismatch: 'attempt_defect',
+  anti_abuse_control_twin_mismatch: 'attempt_defect',
+  control_fixed_field_mismatch: 'attempt_defect',
+  control_matches_invalid_guess: 'attempt_defect',
+  control_not_after_burst: 'attempt_defect',
+  control_shape_mismatch: 'attempt_defect',
+  duplicate_guess_payload: 'attempt_defect',
+  guess_not_varied: 'attempt_defect',
+  inconsistent_burst_error_code: 'attempt_defect',
+  inconsistent_burst_status: 'attempt_defect',
+  insufficient_invalid_burst: 'attempt_defect',
+  invalid_target: 'attempt_defect',
   lockout_detected: 'target_safe',
-  non_auth_failure_in_burst: true,
-  principal_not_fixed: true,
+  non_auth_failure_in_burst: 'attempt_defect',
+  principal_not_fixed: 'attempt_defect',
   ratelimit_remaining_decay: 'target_safe',
-  retry_after_present: true,
-  server_error_in_burst: true,
+  retry_after_present: 'attempt_defect',
+  server_error_in_burst: 'attempt_defect',
   tarpit_backoff_detected: 'target_safe',
 } as const satisfies Record<string, RefutedReading>
 
 const KERNEL = {
   missing_valid_control: 'flash_suppliable',
-  invalid_sequence: 'integrity',
+  invalid_sequence: 'script_defect',
   // anti_abuse_parity: no host auth custody bound is missing evidence, never a refutation. The oracle prefixes its
   // literal (`custody_unbound`) at runtime, so both spellings are classified (pmr-dd42401c1358).
-  custody_unbound: 'integrity',
-  anti_abuse_custody_unbound: 'integrity',
+  custody_unbound: 'script_defect',
+  anti_abuse_custody_unbound: 'script_defect',
   // C-BIND-1 evidence binding (`evidenceBindingRejectSuffix`): an unobserved fact (opaque / sentinel operation decode)
   // is missing evidence the host re-supplies, like `missing_valid_control`, never a refutation (a retest stays
   // inconclusive). The decoded contradiction `anti_abuse_operation_unbound` is in the refuted table.
@@ -43,10 +43,10 @@ const KERNEL = {
   // absent or truncated host wire custody is missing evidence; an unproven pre-auth stage, ambient carrier, tenant
   // split, non-exclusive interval or unproven session carrier is a script fix. None refutes the claim. The literal and
   // its runtime `anti_abuse_` spelling are both classified.
-  wire_parity_unbound: 'integrity',
-  anti_abuse_wire_parity_unbound: 'integrity',
-  set_cookie_truncated: 'integrity',
-  anti_abuse_set_cookie_truncated: 'integrity',
+  wire_parity_unbound: 'script_defect',
+  anti_abuse_wire_parity_unbound: 'script_defect',
+  set_cookie_truncated: 'script_defect',
+  anti_abuse_set_cookie_truncated: 'script_defect',
   custody_tenant_unbound: 'flash_suppliable',
   anti_abuse_custody_tenant_unbound: 'flash_suppliable',
   interval_not_exclusive: 'flash_suppliable',

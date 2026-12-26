@@ -8,15 +8,15 @@ import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
  * other reject names evidence a fresh quiesced bracket, a denied control or a calibration can re-witness. None refutes.
  */
 const KERNEL = {
-  db_row_diff_snapshot_truncated: 'integrity',
-  db_row_diff_snapshot_unsigned: 'integrity',
-  db_row_diff_snapshot_digest_mismatch: 'integrity',
-  db_row_diff_snapshot_ambiguous: 'integrity',
-  db_row_diff_scope_mismatch: 'integrity',
-  db_row_diff_arm_reused: 'integrity',
-  db_row_diff_order_violation: 'integrity',
-  db_row_diff_probe_is_read: 'integrity',
-  db_row_diff_target_unobserved: 'integrity',
+  db_row_diff_snapshot_truncated: 'script_defect',
+  db_row_diff_snapshot_unsigned: 'script_defect',
+  db_row_diff_snapshot_digest_mismatch: 'script_defect',
+  db_row_diff_snapshot_ambiguous: 'script_defect',
+  db_row_diff_scope_mismatch: 'script_defect',
+  db_row_diff_arm_reused: 'script_defect',
+  db_row_diff_order_violation: 'script_defect',
+  db_row_diff_probe_is_read: 'script_defect',
+  db_row_diff_target_unobserved: 'script_defect',
   // Several rows answer to the probe's key: a create binding's same-key row of another table, fresh or standing
   // (`db-row-create-binding.ts`), or a fresh frontier row naming that key. A fresh create whose key no other table
   // shares or names re-witnesses it.
@@ -41,7 +41,7 @@ const KERNEL = {
   db_row_diff_actor_principal_value: 'flash_suppliable',
   // DJ-DB-OWNERSHIP-PLANE S1 (`db-row-ownership.ts`, `db-row-read-stage.ts`): a phase-unbound read is an integrity
   // fault of the host's bracket; every other reject names evidence a fresh bracket (a fresh canary) re-witnesses.
-  db_row_diff_snapshot_phase_mismatch: 'integrity',
+  db_row_diff_snapshot_phase_mismatch: 'script_defect',
   db_row_diff_canary_unlocated: 'flash_suppliable',
   db_row_diff_ownership_digest_mismatch: 'flash_suppliable',
   db_row_diff_party_identity_unresolved: 'flash_suppliable',

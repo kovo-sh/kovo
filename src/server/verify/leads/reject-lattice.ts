@@ -12,7 +12,8 @@
  * Classes:
  *   - `refuted`               kernel saw contradicting evidence / safe behaviour (data table `refuted-reject-codes.ts`)
  *   - `inconclusive`          unregistered / unknown code, or a registered host evidence gap: the claim was never judged
- *   - `integrity`             evidence integrity / provenance / malformed input failed (never a lead)
+ *   - `integrity`             evidence integrity / provenance / malformed input failed (never a lead); the tables spell
+ *                             it as its `IntegrityReading` (`script_defect` / `provenance_taint`)
  *   - `glue`                  host glue / preflight stage, not a kernel verdict (never a lead)
  *   - `flash_suppliable`      the host can rebind or supply the missing control itself (retry, not a lead)
  *   - `premise_gap`           only the verified role premise was missing (counterfactual + witness may admit)
@@ -27,7 +28,11 @@
 import { isLeadAdmitClass, type LeadAdmitClass, type LeadRejectClass } from '../../../lead.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { mergeRejectCodeTable } from './reject-codes/registry.ts'
-import type { NonRefutedRejectClass } from './reject-codes/types.ts'
+import type {
+  IntegrityReading,
+  NonRefutedRejectClass,
+  RefutedReading,
+} from './reject-codes/types.ts'
 import { REFUTED_KERNEL_REJECT_CODES } from './refuted-reject-codes.ts'
 
 const I: LeadRejectClass = 'integrity'
@@ -235,6 +240,10 @@ export function isClassifiedRejectCode(code: string): boolean {
   )
 }
 
+/** The lead class of a table entry: both integrity readings are the one `integrity` class. */
+const classOfReading = (reading: NonRefutedRejectClass): LeadRejectClass =>
+  reading === 'script_defect' || reading === 'provenance_taint' ? I : reading
+
 /** The fail-safe class of every unregistered / unknown / empty code: never a lead, never a refutation. */
 const UNKNOWN_CODE_CLASS: LeadRejectClass = 'inconclusive'
 
@@ -256,15 +265,15 @@ export function classifyKernelRejectCode(
   }
   const ceiling = readbacklessCeilingClass(c, witness)
   if (ceiling !== null) return ceiling
-  if (own(KERNEL_CODE_CLASS, c)) return KERNEL_CODE_CLASS[c]!
-  if (own(HOST_CODE_CLASS, c)) return HOST_CODE_CLASS[c]!
+  if (own(KERNEL_CODE_CLASS, c)) return classOfReading(KERNEL_CODE_CLASS[c]!)
+  if (own(HOST_CODE_CLASS, c)) return classOfReading(HOST_CODE_CLASS[c]!)
   if (isProveSandboxMisuseCode(c)) return MISUSE_KIND_CLASS[PROVE_SANDBOX_MISUSE_KIND[c]]
   if (c.startsWith('preflight_')) return 'glue'
   if (c.startsWith(GUARD_ANCHOR_STAGE_PREFIX)) return 'premise_gap'
   if (own(REFUTED_KERNEL_REJECT_CODES, c)) return 'refuted'
   const lit = prefixedKernelLiteral(c)
   if (lit === null) return UNKNOWN_CODE_CLASS
-  return own(KERNEL_CODE_CLASS, lit) ? KERNEL_CODE_CLASS[lit]! : 'refuted'
+  return own(KERNEL_CODE_CLASS, lit) ? classOfReading(KERNEL_CODE_CLASS[lit]!) : 'refuted'
 }
 
 /**
@@ -276,10 +285,19 @@ export function isKernelRefutation(code: string): boolean {
   return isClassifiedRejectCode(code) && classifyKernelRejectCode(code) === 'refuted'
 }
 
-/** True only for a refuted literal registered as the target's own safe answer (`RefutedReading`). */
-export function isTargetSafeCode(code: string): boolean {
+/** What a `refuted` code says beyond its own attempt. A code no `refuted` table holds only ever speaks for itself. */
+export function refutedReadingOf(code: string): RefutedReading {
   const c = bareKernelRejectCode(code.trim().toLowerCase())
-  return own(REFUTED_KERNEL_REJECT_CODES, c) && REFUTED_KERNEL_REJECT_CODES[c] === 'target_safe'
+  return own(REFUTED_KERNEL_REJECT_CODES, c) ? REFUTED_KERNEL_REJECT_CODES[c]! : 'attempt_defect'
+}
+
+/** What an `integrity` code says beyond its own attempt. A misuse code is the script's own defect. */
+export function integrityReadingOf(code: string): IntegrityReading {
+  const c = bareKernelRejectCode(code.trim().toLowerCase())
+  const isTaint = [KERNEL_CODE_CLASS, HOST_CODE_CLASS].some(
+    table => own(table, c) && table[c] === 'provenance_taint',
+  )
+  return isTaint ? 'provenance_taint' : 'script_defect'
 }
 
 /**

@@ -58,7 +58,7 @@ test('negative control: a runtime disposition table is not emit-equivalent', () 
 
 test('an omitted or misspelled reject code does not compile', () => {
   const all = {
-    egress_exfil_malformed_input: 'integrity',
+    egress_exfil_malformed_input: 'script_defect',
     egress_exfil_control_unbound: 'glue',
     egress_exfil_control_echo: 'glue',
     egress_exfil_self_secret: 'glue',

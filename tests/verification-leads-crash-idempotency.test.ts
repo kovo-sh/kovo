@@ -110,7 +110,7 @@ test('a refutation on the operation (same oracle) suppresses its lead', async t 
   const { storage, run } = await approvedRun(t)
   const s = stripped()
   assert.ok(saveKernelInputSnapshot(storage, s, { runId: run.id }).saved)
-  const refuted = { ...s, reasonCode: 'same_principal' }
+  const refuted = { ...s, reasonCode: 'actor_role_not_below_required' }
   assert.ok(saveKernelInputSnapshot(storage, refuted, { runId: run.id }).saved)
   const res = settle({ storage, trace: createSeamTrace() }, run.id)
   assert.deepEqual([res.evaluated, res.admitted], [2, 0])

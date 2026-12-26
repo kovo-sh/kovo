@@ -2,13 +2,13 @@ import type { BrowserCsrfRejectCode } from '../../../kernel/oracles/browser-csrf
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
-  browser_csrf_unauth_twin_changed_state: true,
+  browser_csrf_unauth_twin_changed_state: 'target_safe',
 } as const satisfies Partial<Record<BrowserCsrfRejectCode, RefutedReading>>
 
 const KERNEL = {
-  browser_csrf_malformed_input: 'integrity',
-  browser_csrf_custody_unsealed: 'integrity',
-  browser_csrf_exchange_unsealed: 'integrity',
+  browser_csrf_malformed_input: 'script_defect',
+  browser_csrf_custody_unsealed: 'script_defect',
+  browser_csrf_exchange_unsealed: 'script_defect',
   browser_csrf_canary_not_cross_site: 'flash_suppliable',
   browser_csrf_unsupported_method: 'flash_suppliable',
   browser_csrf_not_cross_site_request: 'flash_suppliable',

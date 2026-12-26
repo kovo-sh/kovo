@@ -2,18 +2,18 @@ import type { UniversalImpactRejectCode } from '../../../kernel/oracles/effect-t
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
-  allowlisted_grant_metadata: true,
-  attacker_already_entitled: true,
-  cited_capability_mint_readback: true,
-  economic_conservation: true,
-  empty_or_ack_only_body: true,
-  header_contract: true,
-  minted_capability_without_protected_payload: true,
-  non_2xx_response: true,
-  structure_rejected_fail_closed: true,
-  temporal_revocation: true,
-  unstructured_body_not_provably_benign: true,
-  verified_session_grant_with_denied_control: true,
+  allowlisted_grant_metadata: 'attempt_defect',
+  attacker_already_entitled: 'target_safe',
+  cited_capability_mint_readback: 'attempt_defect',
+  economic_conservation: 'attempt_defect',
+  empty_or_ack_only_body: 'attempt_defect',
+  header_contract: 'attempt_defect',
+  minted_capability_without_protected_payload: 'attempt_defect',
+  non_2xx_response: 'attempt_defect',
+  structure_rejected_fail_closed: 'attempt_defect',
+  temporal_revocation: 'attempt_defect',
+  unstructured_body_not_provably_benign: 'attempt_defect',
+  verified_session_grant_with_denied_control: 'attempt_defect',
 } as const satisfies Partial<Record<UniversalImpactRejectCode, RefutedReading>>
 
 const KERNEL = {} as const satisfies Record<

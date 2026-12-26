@@ -8,7 +8,7 @@ import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
  * re-witness action. A malformed spec (foreign arm, unknown effect, effect without the probe) is an integrity fault.
  */
 const KERNEL = {
-  causal_spec_malformed: 'integrity',
+  causal_spec_malformed: 'script_defect',
   causal_boundary_uncontrolled: 'flash_suppliable',
   causal_effect_unwitnessed: 'flash_suppliable',
   causal_premise_unmet: 'flash_suppliable',
@@ -19,8 +19,8 @@ const KERNEL = {
  * persona's wire, or an answer that already served the secret (no cache crossed anything: never a refutation by itself).
  */
 const PARSER_CACHE = {
-  cache_arm_other_persona: 'integrity',
-  framing_arm_other_persona: 'integrity',
+  cache_arm_other_persona: 'script_defect',
+  framing_arm_other_persona: 'script_defect',
   cache_withheld_unanswered: 'flash_suppliable',
   cache_withheld_before_plant: 'flash_suppliable',
   cache_withheld_unbound: 'flash_suppliable',

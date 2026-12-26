@@ -4,11 +4,11 @@ import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from '.
 
 const REFUTED = {
   // C-BIND-2D auth_state_machine: N / R decode to another operation than T / B.
-  auth_state_machine_control_operation_unbound: true,
-  auth_state_machine_readback_operation_unbound: true,
-  baseline_already_authorized: true,
-  readback_not_ok: true,
-  transition_not_successful: true,
+  auth_state_machine_control_operation_unbound: 'attempt_defect',
+  auth_state_machine_readback_operation_unbound: 'attempt_defect',
+  baseline_already_authorized: 'attempt_defect',
+  readback_not_ok: 'attempt_defect',
+  transition_not_successful: 'attempt_defect',
 } as const satisfies Partial<Record<AuthStateMachineRejectCode, RefutedReading>>
 
 const KERNEL = {
@@ -16,19 +16,19 @@ const KERNEL = {
   auth_state_machine_readback_operation_unobserved: 'flash_suppliable',
   // C27-W1-K3 auth state machine: a malformed / unattested custody claim is integrity; a mis-ordered, unpaired or
   // window-tainted choreography is host-resuppliable (the host re-runs B < N < T < R under one caller arm).
-  principal_missing: 'integrity',
-  flawed_parameter_missing: 'integrity',
+  principal_missing: 'script_defect',
+  flawed_parameter_missing: 'script_defect',
   // The value could be the caller's own password / one-time code: neither a flaw nor a refutation.
   flawed_parameter_may_be_factor: 'inconclusive',
-  custody_step_missing: 'integrity',
-  custody_step_aliased: 'integrity',
-  readback_not_read: 'integrity',
-  transition_missing_flawed_parameter: 'integrity',
-  credential_swap_unattested: 'integrity',
-  credential_cross_actor: 'integrity',
+  custody_step_missing: 'script_defect',
+  custody_step_aliased: 'script_defect',
+  readback_not_read: 'script_defect',
+  transition_missing_flawed_parameter: 'script_defect',
+  credential_swap_unattested: 'script_defect',
+  credential_cross_actor: 'script_defect',
   // A readback request that differs from the baseline request is a deterministic SCRIPT shape defect: the kernel refuses
   // the same script identically on every re-run, so it is a malformed-input hard drop, never a host-resuppliable retry.
-  readback_shape_mismatch: 'integrity',
+  readback_shape_mismatch: 'script_defect',
   custody_out_of_order: 'flash_suppliable',
   control_after_readback: 'flash_suppliable',
   control_not_before_transition: 'flash_suppliable',

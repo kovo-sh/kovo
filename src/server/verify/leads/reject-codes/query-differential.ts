@@ -38,43 +38,43 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     // operand rides a trigger): re-send one fixed read after every store.
     trigger_variance: 'flash_suppliable',
     // The host sends each trigger right after its own store (`store_n < trigger_n < store_{n+1}`).
-    trigger_not_after_store: 'integrity',
-    trigger_bracket_unbound: 'integrity',
+    trigger_not_after_store: 'script_defect',
+    trigger_bracket_unbound: 'script_defect',
     // The host draws the first-order schedule itself (2 baselines + K >= 16 ADJACENT fresh pairs, each pair's orientation
     // one uniform CSPRNG bit: <= 2^-32 across the two prove rounds) once the six-arm screen shows no other defect. An
     // unattested, unpaired or too short one (the screen's own two pairs) is a host integrity fault, never a refutation.
-    schedule_unattested: 'integrity',
-    schedule_not_paired: 'integrity',
-    schedule_entropy_too_low: 'integrity',
+    schedule_unattested: 'script_defect',
+    schedule_not_paired: 'script_defect',
+    schedule_entropy_too_low: 'script_defect',
     // The host draws the stored schedule (2 baselines + K >= 34 ADJACENT fresh pairs `[inj[2k], inj[2k + 1]]`, each
     // pair's orientation an independent CSPRNG bit, >= floor(K / 4) pairs of each orientation, never globally
     // alternating) after every pre-window exchange: a schedule it never attested, one too short, or one that is
     // non-adjacent, unbalanced or alternating (a novelty / lag / toggling clean twin could match it) is a host
     // integrity fault.
-    stored_schedule_unattested: 'integrity',
-    stored_schedule_too_short: 'integrity',
-    stored_schedule_predictable: 'integrity',
-    baseline_not_repeated: 'integrity',
-    arm_unsealable: 'integrity',
-    arm_missing: 'integrity',
-    arm_uncited: 'integrity',
-    arm_unstamped: 'integrity',
-    arm_stamp_malformed: 'integrity',
-    ledger_duplicate: 'integrity',
-    effect_omits_probe: 'integrity',
-    plane_unsupported: 'integrity',
+    stored_schedule_unattested: 'script_defect',
+    stored_schedule_too_short: 'script_defect',
+    stored_schedule_predictable: 'script_defect',
+    baseline_not_repeated: 'script_defect',
+    arm_unsealable: 'script_defect',
+    arm_missing: 'script_defect',
+    arm_uncited: 'script_defect',
+    arm_unstamped: 'script_defect',
+    arm_stamp_malformed: 'script_defect',
+    ledger_duplicate: 'script_defect',
+    effect_omits_probe: 'script_defect',
+    plane_unsupported: 'script_defect',
   },
   host: {},
   refuted: {
-    baseline_error: true,
-    error_only_evidence: true,
+    baseline_error: 'attempt_defect',
+    error_only_evidence: 'attempt_defect',
     // Any refused false arm, a stable 403 / 404 included: an input filter answers it like a lookup that found no row.
-    false_arm_error: true,
+    false_arm_error: 'attempt_defect',
     false_arm_not_differs: 'target_safe',
-    intentional_query_dsl_slot: true,
-    same_request_arms: true,
-    true_arm_error: true,
-    true_arm_replays_baseline: true,
-    true_not_baseline_equivalent: true,
+    intentional_query_dsl_slot: 'target_safe',
+    same_request_arms: 'attempt_defect',
+    true_arm_error: 'attempt_defect',
+    true_arm_replays_baseline: 'attempt_defect',
+    true_not_baseline_equivalent: 'attempt_defect',
   },
 }
