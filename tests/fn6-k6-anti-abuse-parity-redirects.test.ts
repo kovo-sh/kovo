@@ -18,6 +18,7 @@ import {
   type AntiAbuseExchange,
   type AntiAbuseParityInput,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import type { AntiAbuseWireParityFacts } from '../src/server/kernel/support/anti-abuse-wire-parity.ts'
 import {
   AFL_LOGIN,
   AFL_ORIGIN,
@@ -197,6 +198,42 @@ describe('N-B2-1: query / fragment post-login redirects need ablation-proven con
       controlsLand(aflInput('vulnerable'), '/dashboard?tab=overview', '/dashboard?error=locked'),
       'anti_abuse_control_twin_mismatch',
     )
+  })
+
+  test('TP twin: fragment landings confirm beside a second cookie both controls mint', () => {
+    for (const base of [aflInput('vulnerable'), redirectApp()]) {
+      const mints = (ex: AntiAbuseExchange, value: string): AntiAbuseExchange => ({
+        ...ex,
+        responseHeaders: {
+          ...ex.responseHeaders,
+          'set-cookie': `${ex.responseHeaders!['set-cookie']}, theme=${value}; Path=/`,
+        },
+      })
+      const { arms, intervalExclusive } = base.wireParity!
+      const themed = (id: string) => {
+        const arm = arms[id]!
+        const [sid] = arm.setCookieTransitions
+        assert.ok(sid?.kind === 'minted')
+        return { ...arm, setCookieTransitions: [sid, { ...sid, name: 'theme' }] }
+      }
+      const wireParity: AntiAbuseWireParityFacts = {
+        intervalExclusive,
+        arms: {
+          ...arms,
+          'pre-control': themed('pre-control'),
+          'post-control': themed('post-control'),
+        },
+      }
+      const landed = controlsLand(base, '/app?tab=home#/home', `${AFL_ORIGIN}/app?tab=home#/home`)
+      const v = run({
+        ...landed,
+        preControl: mints(landed.preControl!, 'dark'),
+        validControl: mints(landed.validControl!, 'light'),
+        wireParity,
+      })
+      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.evidence.wireProvenSessionCarrier, 'sid')
+    }
   })
 
   test('FP guard: a step-up named only in the post-control fragment rejects', () => {
