@@ -277,7 +277,7 @@ export interface ProveHostCore {
   readonly planeCaptures: ProvePlaneCapturePort
   readonly forkUniverse: ProveForkUniversePort
   readonly statementJournal: ProveStatementJournalPort
-  /** Each swarm worker's idle explore fork (bounded by live workers, emptied at run close). */
+  /** The run's idle explore forks, shared by its workers (at most one left per live worker, emptied at run close). */
   readonly warmExploreForks: WarmExploreForks
   /**
    * Council 2 M6: seals the run's host-signed probe row deltas (one per bracketed probe) under a run-scoped host key.
