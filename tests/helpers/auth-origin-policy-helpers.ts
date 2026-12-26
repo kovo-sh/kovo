@@ -3,6 +3,7 @@
  * `interactive_capture` policy from the call shapes the refresh and capture tests already use, evaluate a verdict,
  * and open the shared auth loopback proxy on the default egress boundary.
  */
+import { globalKillSwitch } from '../../src/server/kill-switch.ts'
 import { createAuthLoopbackProxy } from '../../src/server/boundary/auth/auth-loopback-proxy.ts'
 import { resolveAuthOriginPolicy } from '../../src/server/boundary/auth/auth-origin-policy.ts'
 import type {
@@ -98,6 +99,7 @@ export async function authProxy(
     { current: policy },
     {
       egress,
+      ...{ killSwitch: globalKillSwitch, tenantId: null },
       timeoutMs: 20_000,
       resolveHost,
       labVendorUpstreams: new Map(),

@@ -6,6 +6,7 @@ import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { CANONICAL_TARGET_DIAL } from '../../core/ports/universe-dial.ts'
+import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { UNRECORDED_WS_TAP, type BrowserWsRelay } from '../browser/scoped-browser-ws-tap.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
@@ -21,6 +22,12 @@ import { keepLabSecureCookies } from './lab-secure-cookie.ts'
 /** A policy slot the proxy and context guards read per request; `interactive_capture` swaps in operator grants. */
 export interface AuthPolicyCell {
   current: AuthOriginPolicy
+}
+
+/** Whose kill switch halts an auth browser's traffic; `tenantId: null` = only a process-wide trip does. */
+export interface AuthContainment {
+  readonly killSwitch: GlobalKillSwitch
+  readonly tenantId: string | null
 }
 
 /**
@@ -116,7 +123,7 @@ async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): 
  */
 export async function createAuthLoopbackProxy(
   cell: AuthPolicyCell,
-  opts: {
+  opts: AuthContainment & {
     readonly egress: EgressBoundary
     readonly timeoutMs: number
     readonly resolveHost: ((hostname: string) => Promise<string[]>) | undefined
@@ -130,6 +137,8 @@ export async function createAuthLoopbackProxy(
   const shared = {
     // A login inside a lab fork re-dials it there (`forkLoginEgress`).
     targetDial: CANONICAL_TARGET_DIAL,
+    killSwitch: opts.killSwitch,
+    tenantId: opts.tenantId,
     allowConnectPort: (port: number, hostname: string) =>
       cell.current.connectAllowed(hostname, port),
     allowOrigin: (origin: string, method: string, url: URL) =>

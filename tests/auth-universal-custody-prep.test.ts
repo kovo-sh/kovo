@@ -41,7 +41,7 @@ import { runSignInPair } from '../src/server/boundary/auth/sign-in-pair.ts'
 import type { PersonaAuthStrategyDeps } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
-import type { GlobalKillSwitch } from '../src/server/kill-switch.ts'
+import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import {
   refreshIntervalSecOf,
@@ -882,7 +882,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
     async close() {},
   })
   const deps = {
-    killSwitch: { assertAllowed() {} } as unknown as GlobalKillSwitch,
+    killSwitch: new GlobalKillSwitch(),
     timeoutMs: 2_000,
     signInTimers: liveHostRuntime,
     resolveHost: async () => ['127.0.0.1'],

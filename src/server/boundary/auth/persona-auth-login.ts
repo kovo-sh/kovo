@@ -217,12 +217,14 @@ export async function browserLoginStrategy(
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
   const fill = async (field: AuthBrowserLocator, value: string): Promise<void> => {
+    assertNotContained()
     writes.beforeTyping()
     typed.push(value)
     await field.fill(value, { timeout: 5_000 })
   }
   // Key by key, as a person types it: a code split over one-character boxes moves the focus on after each digit.
   const typeCode = async (field: AuthBrowserLocator, code: string): Promise<void> => {
+    assertNotContained()
     writes.beforeTyping()
     typed.push(code)
     await field.fill('', { timeout: 5_000 })
@@ -307,11 +309,17 @@ export async function browserLoginStrategy(
     ...{ loginUrl: validatedLoginUrl, timeoutMs: deps.timeoutMs, blocks },
     signIn: signInThrough(labSignIn, provider),
     assertLive: () => {
-      deps.killSwitch.assertAllowed(tenantId)
+      assertNotContained()
       signal?.throwIfAborted()
     },
   }
 
+  // A trip closes the browser at once and stays decisive for this sign-in, even when the switch is reset meanwhile.
+  const containment = deps.killSwitch.bindSignal(new AbortController().signal, tenantId)
+  const assertNotContained = (): void => {
+    containment.signal.throwIfAborted()
+    deps.killSwitch.assertAllowed(tenantId)
+  }
   try {
     vendorRelay = await openLabVendorRelay(labSignIn.vendorRoutes, {
       custody: vendorCustody,
@@ -327,11 +335,11 @@ export async function browserLoginStrategy(
         ...allowedHostnames([...persona.originAllowlist, ...labSignIn.assetOrigins]),
       ],
       contextOptions: {},
-      // `signal` ends the sign-in at its next check (`assertLive`, `settleSessionHeaders`).
-      signal: undefined,
+      // Only a kill-switch trip closes it: `signal` ends the sign-in at its next check (`assertLive`, `settleSessionHeaders`).
+      signal: containment.signal,
       openProxy: pinnedHosts =>
         deps.createFormLoopbackProxy({
-          ...{ policy, pinnedHosts, labVendorUpstreams, onDenied: blocks.onDenied },
+          ...{ tenantId, policy, pinnedHosts, labVendorUpstreams, onDenied: blocks.onDenied },
         }),
       launch: deps.launchBrowser,
       guard: async (context, pinnedHosts) => {
@@ -694,14 +702,17 @@ export async function browserLoginStrategy(
     if (settled.needsSecondSignIn)
       return { kind: 'needs_second_sign_in', first, standing: { session, result } }
     assertPersonalCredentials(validatedLoginUrl, session, request.peerCredentials())
+    assertNotContained()
     deps.finishSession(persona.sessionPath, session, persist)
     if (afterSignIn.kind === 'use_page') {
-      deps.killSwitch.assertAllowed(tenantId)
+      assertNotContained()
       writes.beginOperatorStep()
       await afterSignIn.run(page)
     }
     return { kind: 'signed_in', result }
   } catch (error) {
+    // What a closed browser or a severed proxy reports after a trip is no sign-in failure.
+    assertNotContained()
     // Every sign-in failure on an open page (Kovo's own refusal or a browser error such as a Playwright timeout)
     // carries what the browser saw: step, page, status, rendered inputs and the app's or IdP's error answers.
     // A kill-switch trip is no sign-in failure and propagates as is.
@@ -712,6 +723,7 @@ export async function browserLoginStrategy(
       ...{ pass, vendorSecrets, providerSearch, emailField, passwordField, validatedLoginUrl },
     })
   } finally {
+    containment.release()
     await browserSession?.close()
     await vendorRelay?.close()
   }
