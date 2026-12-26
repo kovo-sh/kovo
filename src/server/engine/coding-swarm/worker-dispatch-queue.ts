@@ -6,7 +6,8 @@
  *     the next free slot. Only finders count against the finder ceiling, so no backlog of leads ever refuses one.
  *   - Provers: the queue is the board's own (`BoardLeadLifecycle.proverQueue`: one slot per lead seq, board order). Two
  *     leads on one `(origin, route, oracle)` are two provers: what counts as a duplicate is the model's call. A host
- *     wire-fact lead is a raw observation and never starts one: `launchProver` takes only a `ProvableLeadRow`.
+ *     wire-fact lead is a raw observation and never starts one: `launchProver` takes only a `ProvableLeadRow`,
+ *     and its claim (`claimForSpawn`) aborts the run on a wire fact.
  *   - A lead that closes cancels its prover (`cancelProver`): a queued one has already left the board's queue, a running
  *     one is stopped through the pool, unless it closed the lead itself (it still owes its report).
  *

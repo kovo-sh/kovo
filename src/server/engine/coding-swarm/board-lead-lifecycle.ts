@@ -27,7 +27,8 @@
  * `spent`, so a lead whose Prover stopped without settling it reopens but never queues a second one. `proverQueue()`
  * lists the waiting leads, `claimForSpawn` takes one, and `onProverCancelled` reports each lead that closed with its slot
  * queued or held. A wire-fact lead is a raw host observation, no hypothesis: its slot is `none`, so the host never starts
- * a Prover on it. A session that reads a flaw in one posts its own lead (or claims the fact itself).
+ * a Prover on it (`claimForSpawn` on one trips `engine.swarm.wire_lead_in_prover_queue`). A session that reads a flaw in
+ * one posts its own lead (or claims the fact itself).
  *
  * A prover holds its one lead through the same claim from its start on (`worker-dispatch-queue.ts`); an Explorer
  * (`finder`) settles no lead, so it never holds one. Any session may still `claim` a queued lead: that takes it off the
@@ -45,7 +46,7 @@ import { loadJailedSourceLines } from '../source-tools.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
-import { leadMissingFromBoard } from './swarm-contracts.ts'
+import { leadMissingFromBoard, proverLeadIsNoWireFact } from './swarm-contracts.ts'
 import type { WireAnomalyKind } from './seam-surface-anomaly.ts'
 import { confirmationSettlesLead } from './worker-prefix-fork.ts'
 
@@ -359,14 +360,14 @@ export class BoardLeadLifecycle {
     return { openLeadCount: rows.length, opened }
   }
 
-  /** Claim a queued lead for the Prover the host is starting on it; a wire-fact lead is refused. */
+  /** Claim a queued lead for the Prover the host is starting on it; a wire-fact lead here is a host bug and throws. */
   claimForSpawn(
     workerId: string,
     seq: number,
     host: Pick<BoardLeadHost, 'readWire'>,
   ): LeadClaimResult {
-    if (this.leads.get(seq)?.origin.kind === 'wire_fact')
-      return refused(`#${seq} is a host wire fact: the host starts no prover on it`)
+    const row = this.leads.get(seq)
+    if (row !== undefined) proverLeadIsNoWireFact(row)
     const claim = this.claim(seq, workerId, host)
     if (claim.kind === 'refused' || claim.row.state.kind !== 'claimed') return claim
     return { ...claim, row: this.move(claim.row, { ...claim.row.state, prover: 'held' }) }
