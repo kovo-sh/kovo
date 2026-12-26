@@ -9,6 +9,7 @@
  * The retired `--compare-tenancy-causal` flag (its causal effect was deleted unwired) is refused as a usage error.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -125,6 +126,73 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     assert.equal(r.status, 1, r.stderr)
     assert.match(r.stdout, /FP_DECOY alpha-fp-decoy oracle=intra_tenant_rbac_bfla/)
     assert.match(r.stdout, /fpP0=1/)
+  })
+
+  test('--fail-on-stale gates on the structural verdict only; age alone warns; a gate failure outranks it', async t => {
+    const dir = scratch(t)
+    const write = (name: string, rows: readonly object[]): string => {
+      const path = join(dir, name)
+      writeFileSync(path, jsonl(rows))
+      return path
+    }
+    const stamp = { recordedAt: '2020-01-01T00:00:00.000Z', cohort: 'pulse-a' }
+    const old = write('old.jsonl', [
+      { ...TP, ...stamp },
+      { ...DECOY, ...stamp },
+    ])
+    const mixed = write('mixed.jsonl', [
+      { ...TP, ...stamp },
+      { ...DECOY, recordedAt: stamp.recordedAt },
+    ])
+    const undated = write('undated.jsonl', [TP, DECOY])
+    const failing = write('failing.jsonl', [TP, DECOY, FP_DECOY])
+    const sha = createHash('sha256').update(readFileSync(old)).digest('hex')
+    const stale = (path: string, ...args: string[]) =>
+      run(t, ['--cassettes', path, '--summary', '--fail-on-fp', '--fail-on-stale', ...args])
+    const [aged, matching, wrongPulse, partial, wrongSha, noDate, lenient, fp, badSha] =
+      await Promise.all([
+        stale(old),
+        stale(old, '--expect-pulse', 'pulse-a', '--expect-sha', sha.slice(0, 16)),
+        stale(old, '--expect-pulse', 'pulse-b'),
+        stale(mixed, '--expect-pulse', 'pulse-a'),
+        stale(old, '--expect-sha', '0'.repeat(64)),
+        stale(undated),
+        run(t, ['--cassettes', undated, '--fail-on-fp']),
+        stale(failing),
+        stale(old, '--expect-sha', 'zz'),
+      ])
+    assert.equal(aged.status, 0, aged.stderr)
+    assert.match(aged.stdout, new RegExp(`freshness bundleSha256=${sha.slice(0, 16)} `))
+    assert.match(aged.stdout, / ageWarning=1 .* stale=0 verdict=fresh$/m)
+    assert.equal(matching.status, 0, matching.stderr)
+    for (const [r, reason] of [
+      [wrongPulse, 'pulse_mismatch'],
+      [partial, 'pulse_mismatch'],
+      [wrongSha, 'sha_mismatch'],
+      [noDate, 'undatable'],
+    ] as const) {
+      assert.equal(r.status, 75, r.stdout)
+      assert.ok(r.stderr.includes(`STALE BUNDLE (${reason})`), r.stderr)
+    }
+    assert.equal(lenient.status, 0, 'without the flag a stale bundle is telemetry only')
+    assert.match(lenient.stdout, / stale=1 verdict=stale:undatable$/m)
+    assert.equal(fp.status, 1, 'a clean-twin FP is a verdict on the tree, stale bundle or not')
+    assert.equal(badSha.status, 64)
+  })
+
+  test('the live doc never spells a bundle-supplied cohort, stamp, or case id', async t => {
+    const dir = scratch(t)
+    const path = join(dir, 'cassettes.jsonl')
+    const named = { cohort: 'quuxly-rep1', foundrySha: 'quuxly-build' }
+    const rows = [TP, DECOY, { ...FP_DECOY, caseId: 'quuxly-decoy-1' }]
+    writeFileSync(path, jsonl(rows.map(r => ({ ...r, ...named }))))
+    const md = join(dir, 'live.md')
+    const r = await run(t, ['--cassettes', path, '--write-live-md', md])
+    assert.equal(r.status, 0, r.stderr)
+    const text = readFileSync(md, 'utf8')
+    assert.doesNotMatch(text, /quuxly/)
+    assert.match(text, /Cohort cohort-[0-9a-f]{12};/)
+    assert.match(text, /FP decoy `case-[0-9a-f]{12}`/)
   })
 
   test('a confirmed TP with no clean twin is never provable at 0 FP (twin_absent)', async t => {

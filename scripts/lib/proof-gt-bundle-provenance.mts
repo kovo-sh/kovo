@@ -3,10 +3,18 @@
  * (`guardianSha` / `foundrySha` / `cohort` / `recordedAt`, else the snapshot's HTTP `Date` headers) into one bundle
  * provenance, and measures its age against the wall clock plus (best effort, bounded) the current `HEAD`. An archive
  * whose age cannot be established is treated as stale (fail closed: no "fresh" banner without evidence).
+ *
+ * Two separate readings: {@link staleness} is the wall-clock age (a warning only, never a gate) and
+ * {@link bundleFreshness} the structural verdict `--fail-on-stale` gates on (undatable, or not the expected pulse / bytes).
+ * Bundle stamps are free text a producer chose, so the public markdown renders them hashed unless they are commit ids.
  */
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { createReadStream, statSync } from 'node:fs'
+import { basename } from 'node:path'
 import { childVerdict, closeExit, foldInfraVerdict } from './merge-infra-verdict.mts'
 import type { ChildExit } from './merge-infra-verdict.mts'
+import { cassetteFiles } from './proof-gt-cassette-stream.mts'
 import type { ProofGtRecordedStamp, ProofGtRowProvenance } from './proof-gt-cassette.mts'
 
 /** Bundle-wide recording window: every row stamped, >= 1 row dated only by HTTP `Date`, or >= 1 row undatable. */
@@ -20,6 +28,8 @@ export interface BundleProvenance {
   readonly guardianShas: readonly string[]
   readonly foundryShas: readonly string[]
   readonly cohorts: readonly string[]
+  /** Rows that carry no `cohort` stamp (their pulse is unknown). */
+  readonly unstampedCohorts: number
   readonly recorded: BundleRecordedWindow
 }
 
@@ -64,6 +74,7 @@ export function bundleProvenance(rows: readonly ProofGtRowProvenance[]): BundleP
     guardianShas: distinct(rows.map(r => r.guardianSha)),
     foundryShas: distinct(rows.map(r => r.foundrySha)),
     cohorts: distinct(rows.map(r => r.cohort)),
+    unstampedCohorts: rows.filter(r => r.cohort === null).length,
     recorded,
   }
 }
@@ -116,6 +127,58 @@ export function headInfo(cwd: string, guardianShas: readonly string[]): HeadInfo
   return { kind: 'head', sha, committedAt, commitsSinceGuardianSha }
 }
 
+declare const bundleSha256Brand: unique symbol
+/** The lowercase-hex SHA-256 of a cassette bundle's bytes. */
+export type BundleSha256 = string & { readonly [bundleSha256Brand]: true }
+
+async function fileSha256(path: string): Promise<string> {
+  const h = createHash('sha256')
+  for await (const chunk of createReadStream(path)) h.update(chunk as Buffer)
+  return h.digest('hex')
+}
+
+/** The content digest of a bundle: its file bytes (`sha256sum`), or a digest over a directory's named file digests. */
+export async function bundleSha256(path: string): Promise<BundleSha256> {
+  const files = cassetteFiles(path)
+  if (!statSync(path).isDirectory()) return (await fileSha256(path)) as BundleSha256
+  const h = createHash('sha256')
+  for (const f of files) h.update(`${await fileSha256(f)}  ${basename(f)}\n`)
+  return h.digest('hex') as BundleSha256
+}
+
+/** What the caller requires the bundle to be (`null`: not required). */
+export interface BundleExpectation {
+  /** The pulse token every cassette's `cohort` stamp must equal. */
+  readonly pulse: string | null
+  /** The bundle digest, whole or as the leading hex digits of its `bundles/<sha256-16>.jsonl.gz` name. */
+  readonly sha256: string | null
+}
+
+export type BundleFreshnessVerdict =
+  | { readonly kind: 'fresh' }
+  | { readonly kind: 'stale'; readonly reason: 'undatable' | 'pulse_mismatch' | 'sha_mismatch' }
+
+/** The structural freshness verdict: no wall clock, so an overdue refresh alone never fails a caller. */
+export function bundleFreshness(
+  p: BundleProvenance,
+  sha256: BundleSha256,
+  expected: BundleExpectation,
+): BundleFreshnessVerdict {
+  if (p.recorded.kind === 'unknown') return { kind: 'stale', reason: 'undatable' }
+  if (expected.sha256 !== null && !sha256.startsWith(expected.sha256))
+    return { kind: 'stale', reason: 'sha_mismatch' }
+  const pulseMatches =
+    p.unstampedCohorts === 0 && p.cohorts.length === 1 && p.cohorts[0] === expected.pulse
+  if (expected.pulse !== null && !pulseMatches) return { kind: 'stale', reason: 'pulse_mismatch' }
+  return { kind: 'fresh' }
+}
+
+/** Hours since the bundle's OLDEST recording (`null`: undatable). */
+export const bundleAgeHours = (recorded: BundleRecordedWindow, nowMs: number): number | null =>
+  recorded.kind === 'unknown'
+    ? null
+    : Math.round(((nowMs - Date.parse(recorded.oldest)) / 3_600_000) * 10) / 10
+
 export interface Staleness {
   readonly stale: boolean
   /** Hours since the OLDEST recording, or null when the bundle is undatable. */
@@ -124,12 +187,18 @@ export interface Staleness {
 }
 
 export function staleness(p: BundleProvenance, nowMs: number, maxAgeHours: number): Staleness {
-  if (p.recorded.kind === 'unknown') return { stale: true, ageHours: null, maxAgeHours }
-  const ageHours = Math.round(((nowMs - Date.parse(p.recorded.oldest)) / 3_600_000) * 10) / 10
-  return { stale: ageHours > maxAgeHours, ageHours, maxAgeHours }
+  const ageHours = bundleAgeHours(p.recorded, nowMs)
+  return { stale: ageHours === null || ageHours > maxAgeHours, ageHours, maxAgeHours }
 }
 
+/** A stable public handle of a private identifier (case id, cohort): equal ids render equal, no name is spelled. */
+export const publicHandle = (prefix: string, id: string): string =>
+  `${prefix}-${createHash('sha256').update(id).digest('hex').slice(0, 12)}`
+
 const listOr = (xs: readonly string[]): string => (xs.length === 0 ? 'unstamped' : xs.join(', '))
+/** Commit ids verbatim, any other stamp by handle. */
+const shaList = (xs: readonly string[]): string =>
+  listOr(xs.map(x => (/^[0-9a-f]{7,64}$/.test(x) ? x : publicHandle('stamp', x))))
 
 function recordedText(r: BundleRecordedWindow): string {
   switch (r.kind) {
@@ -156,8 +225,8 @@ export function renderProvenanceLine(p: BundleProvenance, head: HeadInfo): strin
           : ` (${head.commitsSinceGuardianSha} commits after Guardian SHA)`)
       : `HEAD unavailable (${head.reason})`
   return (
-    `- Bundle provenance: Cohort ${listOr(p.cohorts)}; Recorded ${recordedText(p.recorded)}; ` +
-    `Guardian SHA ${listOr(p.guardianShas)}; Foundry SHA ${listOr(p.foundryShas)}; ${headText}`
+    `- Bundle provenance: Cohort ${listOr(p.cohorts.map(c => publicHandle('cohort', c)))}; Recorded ${recordedText(p.recorded)}; ` +
+    `Guardian SHA ${shaList(p.guardianShas)}; Foundry SHA ${shaList(p.foundryShas)}; ${headText}`
   )
 }
 
