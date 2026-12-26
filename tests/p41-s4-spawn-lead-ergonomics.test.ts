@@ -82,7 +82,7 @@ function harness() {
 describe('spawn_worker lead focus', () => {
   it('lead 0 / null / undefined is a plain area spawn', async () => {
     const { board, launched, counters, spawn } = harness()
-    board.postLead('w9', 'src/items', 'owner check skipped')
+    board.postLead('w9', 'src/items', 'owner check skipped', { kind: 'model_authored' })
     for (const [i, focus] of [{ lead: 0 }, { lead: null }, { lead: undefined }].entries()) {
       const text = await spawn(focus)
       assert.ok(text.startsWith(`spawned w${i + 1} area='src/items'; `), text)
@@ -101,9 +101,9 @@ describe('spawn_worker lead focus', () => {
     assert.match(none, /board #1 is not a kovo-board lead/)
     assert.match(none, /omit lead for a plain area spawn; existing board leads: none$/)
 
-    board.postLead('w9', 'src/items', 'owner check skipped')
+    board.postLead('w9', 'src/items', 'owner check skipped', { kind: 'model_authored' })
     board.postNote('w9', 'another note')
-    board.postLead('w9', 'src/web', 'role read from the body')
+    board.postLead('w9', 'src/web', 'role read from the body', { kind: 'model_authored' })
     for (const lead of [1, 99])
       assert.match(
         await spawn({ lead }),

@@ -151,6 +151,7 @@ function postBoardLead(
     workerId,
     targetArea,
     text,
+    { kind: 'model_authored' },
     { origin, route, oracle },
     routePath,
   )
@@ -216,7 +217,9 @@ function attachLeadRoute(
   const out = board.leads.attachRoute(seq, workerId, lead => {
     const anchor = { origin, route, oracle: oracle ?? lead.oracle }
     const text = board.uncutTextOf(lead)
-    return board.postLead(workerId, lead.targetArea, text, anchor, routePath, lead.seq).event
+    // The text keeps its author: routing a lead never turns a host note into a worker's claim.
+    const { targetArea, authorship } = lead
+    return board.postLead(workerId, targetArea, text, authorship, anchor, routePath, lead.seq).event
   })
   if (out.kind === 'refused') return refuse(out.reason)
   const { lead, state } = out.routed
