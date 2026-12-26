@@ -141,7 +141,7 @@ async function scan(o: Script): Promise<Scan> {
     target: TARGET,
     budgetUsd: o.budgetUsd ?? 50,
     concurrencyTopology: { explicitOverride: o.agents },
-    ...(o.deadlineMs === undefined ? {} : { deadlineMs: o.deadlineMs }),
+    deadlineMs: o.deadlineMs,
     signal: AbortSignal.timeout(15_000),
   })
   assert.equal(kvPrefixDriftCount, 0, 'messages[0..1] shared and every history append-only')
