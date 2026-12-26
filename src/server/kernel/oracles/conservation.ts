@@ -27,7 +27,8 @@
  *     multiple `k·d` with `k ≠ min(burstSuccesses, serialSuccesses)` and `0 <= k <= burstSuccesses`:
  *     `k < min` is a lost update, `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
  *     Over-admission reads `serialSuccesses` as the state limit, so no serial refusal of any status may precede an
- *     identical settled write (a lock conflict or throttle that passed is no limit: `async_mutation_unsettled`).
+ *     identical settled write (a lock conflict or throttle that passed is no limit: `async_mutation_unsettled`), and a
+ *     refusal carrying `Retry-After` (RFC 9110 §10.2.3) states a passing throttle in its own words: never a limit.
  * The per-unit delta (and so the count comparison) is only sound for a STRICTLY HOMOGENEOUS workload: byte-identical
  * mutations, or one identical host-witnessed committed amount per accepted operation. Equal success counts never imply
  * equal committed value for heterogeneous amounts (a legal reordering admits a different subset), so heterogeneous
@@ -166,7 +167,7 @@ const isSettledOutcome = (o: TypedOutcome | null): boolean =>
  * C-01: one mutation's leaf effect. `refused` / `control`: a wire 403/409/well-formed 422/429. `well_formed_400_sibling`:
  * a `400` whose byte-identical sibling settled in the same twin and none settled after it, so the request is valid and the
  * state it reached refused it (an identical write that settles after the `400` shows a passing fault, not a state limit).
- * `unsettled`: an unknown effect, never zero.
+ * `unsettled`: an unknown effect, never zero, or a refusal whose `Retry-After` asks for a retry (whatever its status).
  */
 type MutationSettlement =
   | { readonly kind: 'settled' }
@@ -344,7 +345,8 @@ function conservationCustody(arms: readonly WitnessedWireExchange[]): Conservati
   ): MutationSettlement => {
     if (settled(m)) return { kind: 'settled' }
     const o = outcome(m)
-    if (o === null || hasUnauthenticatedEnvelope(m)) return { kind: 'unsettled' }
+    const asksForRetry = wireHeaderValues(m.responseHeaders).values.has('retry-after')
+    if (o === null || asksForRetry || hasUnauthenticatedEnvelope(m)) return { kind: 'unsettled' }
     // The wire status and the envelope fold independently: a `400` may carry a typed `forbidden` envelope.
     const folds = [foldStatus(m.status), o]
     if (folds.every(outcomeIsRefusalControl)) return { kind: 'refused', basis: 'control' }
