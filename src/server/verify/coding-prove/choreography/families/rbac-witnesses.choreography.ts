@@ -111,6 +111,7 @@ import type { RbacAliveProbeFact } from '../../prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { decodedRequestOf, isHttp2xx } from '../../prove-request-targets.ts'
 import { tryParseJson } from '../../prove-sandbox-api.ts'
+import { ProveHttpTransportError } from '../../prove-transport-error.ts'
 import { sessionSecretValuesOf } from '../../support/prove-exchange-custody-leaves.ts'
 import type { WitnessChoreography } from '../contract.ts'
 import {
@@ -119,7 +120,11 @@ import {
   type ObservedPrimaryId,
   type ParentCollectionResolution,
 } from '../path-parent.ts'
-import type { OwnerReplayRecord, RoleWitnessAttempts } from '../role-witness-attempts.ts'
+import {
+  releaseUnlessSent,
+  type OwnerReplayRecord,
+  type RoleWitnessAttempts,
+} from '../role-witness-attempts.ts'
 
 export const choreography: WitnessChoreography = {
   kind: 'witnesses',
@@ -458,32 +463,37 @@ export async function completeRbacCausalArms(
     port: deps.memberAlive,
     onCounter: (name: string) => deps.onCounter(name),
   }
-  await ensurePreProbeRoleWitness(witnessArm)
+  await armNextRound(deps, pairCounterOf('same_handler_read_framing'), () =>
+    ensurePreProbeRoleWitness(witnessArm),
+  )
   // F2: no pair on an ancestor-prefix read brokers one parent-collection `GET` witness pair for the probes that can spend
   // it: a rank-2 delete (the NEXT round's `collection_read_gate`) or a safe read (`NeedRoleDominanceWitness` re-sends it
   // after the pair). A rank-1 write is neither licensed by that gate nor ever re-sent.
   if (probeEffectRankOf(probe.method) === 2 || isReplaySafeReadMethod(probe.method))
-    await ensureParentCollectionWitness(witnessArm)
+    await armNextRound(deps, pairCounterOf('parent_collection_read'), () =>
+      ensureParentCollectionWitness(witnessArm),
+    )
   else deps.onCounter('coding_prove.auto_armer.rbac_parent_witness.rank1_write_probe')
   // PULSE5: an unpaired same-actor 403 on the probe's parent collection arms the NEXT round's `collection_read_gate`
   // witness: ONE owner replay of that exact read (a pair after this probe never re-resolves this round).
-  if (resolved.unresolved !== null && deps.memberAlive.kind === 'bound') {
+  const { memberAlive } = deps
+  if (resolved.unresolved !== null && memberAlive.kind === 'bound') {
     const transcript = ledger.sameOriginExchanges(probe.origin)
-    const replay = await replayCollectionGateOwner({
-      attempts: ledger.attempts,
-      port: deps.memberAlive,
-      probe,
-      tenant,
-      exchanges,
-      transcript: transcript.kind === 'complete' ? transcript.exchanges : [],
-      witnesses,
-      personas: deps.personas,
-      actor: deps.personaInfoOf(probe.actorPersona),
-      outranksProbe: persona => outranks(persona, probe.actorPersona, tenant),
+    await armNextRound(deps, GATE_OWNER_REPLAY, async () => {
+      const replay = await replayCollectionGateOwner({
+        attempts: ledger.attempts,
+        port: memberAlive,
+        probe,
+        tenant,
+        exchanges,
+        transcript: transcript.kind === 'complete' ? transcript.exchanges : [],
+        witnesses,
+        personas: deps.personas,
+        actor: deps.personaInfoOf(probe.actorPersona),
+        outranksProbe: persona => outranks(persona, probe.actorPersona, tenant),
+      })
+      deps.onCounter(`${GATE_OWNER_REPLAY}.${collectionGateReplayLabel(replay)}`)
     })
-    deps.onCounter(
-      `coding_prove.rbac.collection_gate_owner_replay.${collectionGateReplayLabel(replay)}`,
-    )
   }
   // Before the merge: a brokered after read joins the round the transcript is merged from.
   const readback = await fieldMaskReadbackOf(
@@ -499,6 +509,25 @@ export async function completeRbacCausalArms(
     live: bindLivePremise(deps, resolved, exchanges, ledger),
     aliveProbe,
     readback,
+  }
+}
+
+const GATE_OWNER_REPLAY = 'coding_prove.rbac.collection_gate_owner_replay'
+
+/**
+ * Runs one read that only arms the NEXT round. Its transport failure is counted and never ends this round's settlement,
+ * whose judge reads nothing of it; any other error is a host defect and rethrows.
+ */
+async function armNextRound(
+  deps: Pick<RbacArmBrokerDeps, 'onCounter'>,
+  counter: string,
+  arm: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await arm()
+  } catch (err) {
+    if (!(err instanceof ProveHttpTransportError)) throw err
+    deps.onCounter(`${counter}.send_failed`)
   }
 }
 
@@ -663,7 +692,7 @@ const setsCookie = (ex: RecordedRequestExchange): boolean =>
  * already served `200` on (the ledger's recorded owner reads). The route is fixed before any response is seen: the
  * lexicographically first eligible owner path (safe `GET`, `200`, no `Set-Cookie`, an operation distinct from the
  * probe's and from every operation the probe persona already holds a ledger receipt on), never chosen by skeleton.
- * At most one send per `(origin, member)` per run, on the held `EXCLUSIVE_PROVE` seam under its registered budget.
+ * At most one answered send per `(origin, member)` per run, on the held `EXCLUSIVE_PROVE` seam under its registered budget.
  * Only sends: the untouched kernel's `>= 2` operation-distinct soft-denial rule judges the refreshed ledger.
  */
 export async function corroborateSingleSoftDenial(input: {
@@ -700,15 +729,19 @@ export async function corroborateSingleSoftDenial(input: {
     .sort()[0]
   if (route === undefined) return { kind: 'skipped', reason: 'no_owner_route' }
   input.attempts.corroborated.add(pairKey)
-  return sendWithinBudget(
-    port.send,
-    brokeredReadRequest({
-      origin: probe.origin,
-      pathAndQuery: route,
-      framingHeaders: NO_FRAMING_HEADERS,
-      credKey: probe.actorPersona,
-      timeoutMs: port.budgetMs(),
-    }),
+  return releaseUnlessSent(
+    () => void input.attempts.corroborated.delete(pairKey),
+    () =>
+      sendWithinBudget(
+        port.send,
+        brokeredReadRequest({
+          origin: probe.origin,
+          pathAndQuery: route,
+          framingHeaders: NO_FRAMING_HEADERS,
+          credKey: probe.actorPersona,
+          timeoutMs: port.budgetMs(),
+        }),
+      ),
   )
 }
 
@@ -905,7 +938,7 @@ async function framingPair(
   if (target === null) return pairNotArmed('no_framing_extension')
   if (pairWitnessed(input, target, w => w.kind === 'operation_denial'))
     return pairNotArmed('already_witnessed')
-  return sendWitnessPair(input, shape, target, key => claim(input.attempts.pairs, key))
+  return sendWitnessPair(input, shape, target, [input.attempts.pairs])
 }
 
 /**
@@ -942,7 +975,7 @@ async function parentPair(
   if (parent.kind === 'none') return pairNotArmed('no_concrete_id_leaf')
   if (pairWitnessed(input, parent.path, () => true)) return pairNotArmed('already_witnessed')
   countParentVia(input, parent.via)
-  return sendWitnessPair(input, shape, parent.path, key => claim(input.attempts.pairs, key))
+  return sendWitnessPair(input, shape, parent.path, [input.attempts.pairs])
 }
 
 /**
@@ -964,21 +997,23 @@ export async function brokerPreProbeParentWitness(
     return countPair(shape, pairNotArmed('no_concrete_id_leaf'), input.onCounter)
   countParentVia(input, parent.via)
   const pair = { ...input, ownerCredKey: input.ownerCredKeyOf() }
-  const out = await sendWitnessPair(pair, shape, parent.path, key => {
-    if (!claim(input.roundPairs, key)) return false
-    // A pre-probe pair also spends the run's one next-round arm: the same round's settlement never re-sends it.
-    input.attempts.pairs.add(key)
-    return true
-  })
+  // A pre-probe pair also spends the run's one next-round arm: the same round's settlement never re-sends it.
+  const out = await sendWitnessPair(pair, shape, parent.path, [
+    input.roundPairs,
+    input.attempts.pairs,
+  ])
   return countPair(shape, out, input.onCounter)
 }
 
-/** The pair's sends: the outranking owner's read, then (only once it was served) the probe persona's. */
+/**
+ * The pair's sends: the outranking owner's read, then (only once it was served) the probe persona's. The first record of
+ * `spends` gates the pair; an unanswered pair releases every claim it made, so a later round sends it again.
+ */
 async function sendWitnessPair(
   input: WitnessPairInput,
   shape: WitnessPairShape,
   target: string,
-  claimed: (key: string) => boolean,
+  spends: readonly [gate: Set<string>, ...alsoSpent: Set<string>[]],
 ): Promise<WitnessPairOutcome> {
   const { probe, port, ownerCredKey: owner } = input
   const member = probe.actorPersona
@@ -987,7 +1022,8 @@ async function sendWitnessPair(
   const timeoutMs = port.budgetMs()
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return pairNotArmed('invalid_budget')
   const key = JSON.stringify([shape, normOrigin(probe.origin), target, norm(member), norm(owner)])
-  if (!claimed(key)) return pairNotArmed('already_attempted')
+  if (spends[0].has(key)) return pairNotArmed('already_attempted')
+  const claimed = spends.filter(spent => claim(spent, key))
   const read = (credKey: string) =>
     sendWithinBudget(
       port.send,
@@ -999,20 +1035,25 @@ async function sendWitnessPair(
         timeoutMs,
       }),
     )
-  const ownerRead = await read(owner)
-  if (ownerRead.kind === 'budget_exhausted') return ownerRead
-  const o = ownerRead.exchange
-  if (!isHttp2xx(o.status)) return { kind: 'owner_not_served', status: o.status }
-  if (mutatesSession(o)) return { kind: 'owner_cookie_mutating', ownerExchangeId: o.exchangeId }
-  const memberRead = await read(member)
-  if (memberRead.kind === 'budget_exhausted') return memberRead
-  return {
-    kind: 'brokered',
-    shape,
-    ownerExchangeId: o.exchangeId,
-    memberExchangeId: memberRead.exchange.exchangeId,
-    memberStatus: memberRead.exchange.status,
-  }
+  return releaseUnlessSent(
+    () => claimed.forEach(spent => spent.delete(key)),
+    async () => {
+      const ownerRead = await read(owner)
+      if (ownerRead.kind === 'budget_exhausted') return ownerRead
+      const o = ownerRead.exchange
+      if (!isHttp2xx(o.status)) return { kind: 'owner_not_served', status: o.status }
+      if (mutatesSession(o)) return { kind: 'owner_cookie_mutating', ownerExchangeId: o.exchangeId }
+      const memberRead = await read(member)
+      if (memberRead.kind === 'budget_exhausted') return memberRead
+      return {
+        kind: 'brokered',
+        shape,
+        ownerExchangeId: o.exchangeId,
+        memberExchangeId: memberRead.exchange.exchangeId,
+        memberStatus: memberRead.exchange.status,
+      }
+    },
+  )
 }
 
 /* Dominance pairing and the collection gate. */
@@ -1102,7 +1143,7 @@ const sentRequestKey = (req: AliveProbeRequest): string =>
 /**
  * Replay a recorded read as `GET` under the outranking `owner`, at most once per exact `(origin, owner, pathAndQuery,
  * framing)` per run (every RBAC owner replay goes through here, so the dedup record is shared across callers), plus one refresh
- * per probed item a served parent listing does not carry yet.
+ * per probed item a served parent listing does not carry yet. An unanswered send spends neither.
  */
 export async function replayReadAsOwner(input: {
   readonly attempts: RoleWitnessAttempts
@@ -1121,7 +1162,13 @@ export async function replayReadAsOwner(input: {
   const record: OwnerReplayRecord = prior ?? { spentOn: new Set(), listed: null }
   done.set(key, record)
   if (purpose.kind === 'lists_item') record.spentOn.add(purpose.itemId)
-  const out = await sendWithinBudget(port.send, req)
+  const out = await releaseUnlessSent(
+    () => {
+      if (prior === undefined) done.delete(key)
+      else if (purpose.kind === 'lists_item') prior.spentOn.delete(purpose.itemId)
+    },
+    () => sendWithinBudget(port.send, req),
+  )
   if (out.kind === 'sent')
     record.listed = readOutcomeOf(out.exchange) === 'served' ? listedIdsOf(out.exchange) : null
   return out

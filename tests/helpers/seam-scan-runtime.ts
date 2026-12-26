@@ -17,6 +17,7 @@ import { maxRpsPerOriginCeiling } from '../../src/domain/primitives.ts'
 import {
   createInProcessExecutionSeam,
   type InProcessExecutionSeam,
+  type InProcessExecutionSeamOptions,
   type InProcessPersonaConfig,
 } from '../../src/server/app/in-process-execution-seam.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
@@ -70,6 +71,8 @@ export interface SeamScanRuntimeOptions {
   /** White-box: the repo is CoW-mounted under the run's `/repos` root; absent => black-box. */
   readonly repoDir?: string | null
   readonly fsSentinel?: SeamFsSentinelBinding
+  /** `host_process`: the target is a plain process of this host (no lab forks it); absent => the cell's `unattested`. */
+  readonly targetHosting?: InProcessExecutionSeamOptions['targetHosting']
   /**
    * P5C: a test-owned lab fork universe (`kovo.fork` / `kovo.prove({ twins })`) layered onto the bridged seam, standing in for
    * the live session's `LabRunner.forkPortFor`; absent => the in-process cell's own `unavailable` binding.
@@ -258,6 +261,7 @@ async function bindSeamScanRuntime(
       maxDurationMs: opts.maxDurationMs ?? 60_000,
       signal: new AbortController().signal,
       ...(opts.fsSentinel ? { fsSentinel: opts.fsSentinel } : {}),
+      ...(opts.targetHosting ? { targetHosting: opts.targetHosting } : {}),
       ...(opts.seedTemplates ? { seedTemplates: opts.seedTemplates } : {}),
     })
   } catch (err) {

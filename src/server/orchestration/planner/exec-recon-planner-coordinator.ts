@@ -1,6 +1,6 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { workerHistory } from '../../../domain.ts'
-import { agentTurn, coordinatorPrompt } from '../../runtime/agent/agent-session.ts'
+import { coordinatorPrompt } from '../../runtime/agent/agent-prompts.ts'
 import { llmRunHooks } from '../exec-exchange.ts'
 import {
   resolveProfilePoolForRole,
@@ -98,6 +98,8 @@ export function startReconCoordinatorChat(
 
   const runTurn = async (signal: AbortSignal) => {
     try {
+      // Loaded with the first operator question: a scan nobody chats with never needs the durable-session stack.
+      const { agentTurn } = await import('../../runtime/agent/agent-session.ts')
       const answer = await agentTurn({
         directory: host.storage.directory,
         sessionId: run.coordinatorId,

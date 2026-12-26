@@ -164,6 +164,61 @@ describe('code-routes multi-origin attribution', () => {
   })
 })
 
+describe('code-routes operation declared by two documents', () => {
+  const patchUser = (path: string, keys: readonly string[]): string =>
+    JSON.stringify({
+      openapi: '3.0.0',
+      paths: {
+        [path]: {
+          patch: {
+            requestBody: {
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: Object.fromEntries(keys.map(k => [k, { type: 'string' }])),
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+  const slots = (delta: SurfaceDelta) =>
+    delta.params.map(p => `${p.method} ${p.routeTemplate} ${p.location}:${p.name}`).sort()
+
+  test('one endpoint row carries the union of both documents body slots', () => {
+    const root = fixture({
+      'docs/a-public.yaml': patchUser('/users/{id}', ['name']),
+      'docs/b-internal.yaml': patchUser('/users/{id}', ['name', 'role', 'tenantId']),
+    })
+    const delta = codeRoutes(root, [ORIGIN])
+    assert.deepEqual(
+      delta.endpoints.map(e => [e.method, e.routeTemplate, e.code?.file]),
+      [['PATCH', '/users/:id', 'docs/a-public.yaml']],
+    )
+    assert.deepEqual(slots(delta), [
+      'PATCH /users/:id json:name',
+      'PATCH /users/:id json:role',
+      'PATCH /users/:id json:tenantId',
+      'PATCH /users/:id path:id',
+    ])
+    assert.deepEqual(delta.truncations, [])
+  })
+
+  test('a repeated document adds nothing, and a renamed path parameter is no second slot', () => {
+    const root = fixture({
+      'docs/a.yaml': patchUser('/users/{id}', ['name']),
+      'docs/b.yaml': patchUser('/users/{id}', ['name']),
+      'docs/c.yaml': patchUser('/users/{userId}', ['name']),
+    })
+    const delta = codeRoutes(root, [ORIGIN])
+    assert.equal(delta.endpoints.length, 1)
+    assert.deepEqual(slots(delta), ['PATCH /users/:id json:name', 'PATCH /users/:id path:id'])
+  })
+})
+
 describe('code-routes declared path fidelity', () => {
   test('a dotted RPC path segment stays a declared route', () => {
     const root = fixture({ 'openapi.json': oas({ '/rpc/org.acme.getSummary': ['get'] }) })

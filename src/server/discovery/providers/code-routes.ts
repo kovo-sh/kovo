@@ -104,10 +104,13 @@ function routeIRDelta(
       const { method, routeTemplate } = projected.endpoint
       const key = `${origin} ${method} ${routeTemplate}${multiplexSuffixOf(r.multiplex)}`
       const slots = held.get(key) ?? new Set<string>()
-      if (!held.has(key)) endpoints.push(projected.endpoint)
+      const first = !held.has(key)
+      if (first) endpoints.push(projected.endpoint)
       held.set(key, slots)
-      // A second declaration of the route (another document or server) adds the parameters the first did not name.
+      // A second declaration of the route (another document or server) adds the parameters the first did not name; a renamed
+      // path parameter (`{id}` / `{userId}`) is the position the first already named.
       for (const param of projected.params) {
+        if (!first && param.location === 'path') continue
         const slot = `${param.location} ${param.name}`
         if (!slots.has(slot)) params.push(param)
         slots.add(slot)

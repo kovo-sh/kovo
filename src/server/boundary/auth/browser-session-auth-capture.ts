@@ -377,6 +377,8 @@ async function runInteractiveLoginCapture(
   const browserSession = await openAuthBrowserSession({
     ...browserSessionPorts({
       cell,
+      // The operator's own browser runs for no tenant: like its header proof, only a process-wide trip halts it.
+      containment: { killSwitch: globalKillSwitch, tenantId: null },
       launchBrowser: options.launchBrowser,
       resolveHost: options.resolveHost,
       timeoutMs: undefined,

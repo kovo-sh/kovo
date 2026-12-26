@@ -51,6 +51,7 @@ import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import type { HopDial } from '../prove-fork-universe.ts'
 import { mintHandle } from '../prove-host-mints-nonauthz.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
+import { canaryHexDrawOf } from '../prove-mint-formats.ts'
 import { type RoundState, blankSecretsExcept } from '../prove-round-state.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import {
@@ -66,7 +67,10 @@ import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
 import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
-import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
+import {
+  proveOperationKeyOf,
+  type ProveCanaryMint,
+} from '../support/prove-exchange-custody-leaves.ts'
 import { attestedRedirectTarget } from '../prove-request-targets.ts'
 import { activeDialOf } from '../prove-fork-round-ledger.ts'
 
@@ -80,14 +84,14 @@ export function writeCanaryToSwap(
   probe: RecordedRoundExchange,
   read: boolean,
 ):
-  | { readonly kind: 'swap'; readonly canary: string }
+  | { readonly kind: 'swap'; readonly mint: ProveCanaryMint }
   | { readonly kind: 'none' | 'body_addressed' } {
   if (read) return { kind: 'none' }
   const kept = new Set(plan.keepSecrets)
   const mint = state.canaries.find(c => c.kind === 'mutationCanary' && kept.has(c.plaintext))
   if (mint === undefined) return { kind: 'none' }
   return bodyCarriesOnly(probe, mint.plaintext)
-    ? { kind: 'swap', canary: mint.plaintext }
+    ? { kind: 'swap', mint }
     : { kind: 'body_addressed' }
 }
 
@@ -110,13 +114,21 @@ function bodyCarriesOnly(probe: RecordedRoundExchange, m: string): boolean {
   return true
 }
 
-/** `V`: a distinct same-shape value of `M`, registered as a round mint (blanked / scrubbed like every host mint). */
+/**
+ * `V`: `M` with only its host hex draw ({@link canaryHexDrawOf}) redrawn at every position. The host-constant scaffold
+ * (`kovo_tc_` seed prefix, reserved email / URL domain) stays verbatim, so `V` is itself a mint of `M`'s own layout: the
+ * kernel's state witness of an anonymous write that never landed reads `M` and `V` alike as minted, and a strict-field
+ * validator takes both. Registered as a round mint (blanked / scrubbed like every host mint); `null`: no whole draw.
+ */
 export function mintWriteCanarySwap(
   state: RoundState,
-  from: string,
+  mint: ProveCanaryMint,
 ): { readonly from: string; readonly to: string } | null {
-  const to = synthesizeChainDecoy(from)
-  if (to === null || to === from) return null
+  const from = mint.plaintext
+  const draw = canaryHexDrawOf(mint)?.value
+  const redrawn = draw === undefined ? null : synthesizeChainDecoy(draw)
+  if (draw === undefined || redrawn === null) return null
+  const to = from.replace(draw, redrawn)
   const handle = mintHandle(to)
   state.mints.set(handle, { handle, kind: 'mutationCanary', plaintext: to })
   return { from, to }
@@ -315,7 +327,7 @@ async function sendIsolatedControl(
   const toSwap = writeCanaryToSwap(state, plan, probe, read)
   if (toSwap.kind === 'body_addressed')
     count('coding_prove.anon_control.write_canary_swap_skipped.body_addressed')
-  const writeCanary = toSwap.kind === 'swap' ? toSwap.canary : null
+  const writeCanary = toSwap.kind === 'swap' ? toSwap.mint : null
   // An unsafe probe's origin the round never warmed pre-window (a `read` round's probe bound outside `kovo.diff`) warms
   // now, before the parity body and the replay plane strip the probe's foreign anti-forgery carriers.
   if (!read) await acquireSurfaceCsrfForControl(core, state, controlWarmHopOf(probe))

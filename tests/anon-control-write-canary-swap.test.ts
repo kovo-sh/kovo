@@ -19,6 +19,12 @@ import {
   type AnonControlSend,
 } from '../src/server/verify/coding-prove/choreography/anon-control.ts'
 import type { AnonControlPlan } from '../src/server/verify/coding-prove/choreography/control-arm-builders.ts'
+import { isHighEntropyTenancyCanary } from '../src/server/kernel/support/value-provenance.ts'
+import {
+  formattedCanaryFormatOf,
+  isPrefixedSeedCanary,
+} from '../src/server/kernel/support/formatted-canary-custody.ts'
+import { shapeCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -27,7 +33,7 @@ import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4190'
 const VICTIM = 'inv_7c41e9a2'
-const M = 'kovo_tc_9f3a1b2c4d5e6f70a1b2'
+const M = 'kovo_tc_9f3a1b2c4d5e6f70a1b29f3a1b2c4d5e6f'
 const M_HANDLE = '__KOVO_MINT_aa11bb22cc33dd44ee55ff6677__'
 const ITEM = `/api/invoices/${VICTIM}`
 
@@ -67,13 +73,17 @@ const writeProbe = (body: string, contentType = 'application/json') =>
     requestBody: body,
   })
 
-function round(probe: RecordedProveExchange, extra: readonly RecordedProveExchange[] = []) {
+function round(
+  probe: RecordedProveExchange,
+  extra: readonly RecordedProveExchange[] = [],
+  plaintext = M,
+) {
   const counters: string[] = []
   const core = testProveHostCore({
     targetOrigin: ORIGIN,
     onCounter: name => void counters.push(name),
   })
-  const mint = { handle: M_HANDLE, kind: 'mutationCanary', plaintext: M } as const
+  const mint = { handle: M_HANDLE, kind: 'mutationCanary', plaintext } as const
   const state = {
     exchanges: [ownerRead, probe, ...extra],
     choreography: newRoundChoreographyState(),
@@ -115,6 +125,42 @@ describe('isolated anonymous write control: V !== M single-leaf swap', () => {
     const v = [...r.state.mints.values()].find(m => m.plaintext === sent.note)
     assert.equal(v?.kind, 'mutationCanary', 'V is a registered round mint')
     assert.ok(r.counters.includes('coding_prove.anon_control.write_canary_swapped'))
+  })
+
+  test('V keeps the seed prefix of M, so the kernel state witness reads it as minted', async () => {
+    const probe = writeProbe(JSON.stringify({ note: M }))
+    const r = round(probe)
+    await runIsolatedAnonControl(r.core, r.state, probe, PLAN, r.send)
+    const { note } = JSON.parse(String(r.wire[0]!.req.body)) as { note: string }
+    assert.ok(isPrefixedSeedCanary(note) && isHighEntropyTenancyCanary(note), note)
+    assert.ok(
+      [...note.slice('kovo_tc_'.length)].every((c, i) => c !== M['kovo_tc_'.length + i]),
+      'every drawn position differs',
+    )
+  })
+
+  for (const format of ['slug', 'email', 'httpsUrl'] as const)
+    test(`V of a ${format} M is laid out in the same host format (reserved domain kept)`, async () => {
+      const m = shapeCanaryFormat(format, M.slice('kovo_tc_'.length))
+      const probe = writeProbe(JSON.stringify({ note: m }))
+      const r = round(probe, [], m)
+      const plan: AnonControlPlan = { placement: 'after_probe', keepSecrets: [VICTIM, m] }
+      await runIsolatedAnonControl(r.core, r.state, probe, plan, r.send)
+      const { note } = JSON.parse(String(r.wire[0]!.req.body)) as { note: string }
+      assert.notEqual(note, m)
+      assert.equal(formattedCanaryFormatOf(note), format)
+    })
+
+  test('fail closed: an M with no whole host draw sends no control', async () => {
+    const m = 'kovo_tc_short'
+    const probe = writeProbe(JSON.stringify({ note: m }))
+    const r = round(probe, [], m)
+    const plan: AnonControlPlan = { placement: 'after_probe', keepSecrets: [VICTIM, m] }
+    await runIsolatedAnonControl(r.core, r.state, probe, plan, r.send)
+    assert.deepEqual(r.wire, [])
+    assert.ok(
+      r.counters.includes('coding_prove.anon_control.write_canary_swap_refused.decoy_unmintable'),
+    )
   })
 
   test('a form-urlencoded single M field is swapped the same way', async () => {

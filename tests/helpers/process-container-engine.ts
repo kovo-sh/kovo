@@ -2,7 +2,8 @@
  * A container engine whose containers are host processes, behind a real `docker` executable first on `PATH` (test
  * helper: no Docker, no network). It is the external container boundary of a real `scripts/cli.ts` child process:
  *
- *   - `docker <argv>` (the shim) speaks to this engine over the unix socket `DOCKER_HOST` names, as the real CLI does;
+ *   - `docker <argv>` (the shim) hands its argv to this engine over loopback (`dockerShim`); an attached session reports
+ *     over the unix socket `DOCKER_HOST` names;
  *   - a worker container is the worker image's own entry (`worker/bridge.ts --session`), attached over the shim's
  *     stdio; a target container is its image's command; `exec` and `run --rm` helpers run their argv;
  *   - a mount is the host directory behind it: the container path is rewritten to that directory in every argument, env
@@ -15,6 +16,7 @@
 import { randomBytes } from 'node:crypto'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
+import type { Socket } from 'node:net'
 import { hostname, release } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -22,13 +24,14 @@ import { fileURLToPath } from 'node:url'
 import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import {
   listenDisposable,
+  listenDisposableStream,
   spawnDisposable,
   type DisposableChild,
   type SpawnDisposableOptions,
 } from '../../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './disposable.ts'
 import { loopbackApp, serveForkSocket, type ForkSocketServer } from './fork-ingress-engine.ts'
-import { ATTACH_SCRIPT, DOCKER_SHIM, shimArgv, shimReply } from './process-container-shim.ts'
+import { ATTACH_SCRIPT, shimReply } from './process-container-shim.ts'
 import { tetheredArgs } from './spawn-async.ts'
 
 const WORKER_BRIDGE = fileURLToPath(new URL('../../worker/bridge.ts', import.meta.url))
@@ -100,8 +103,12 @@ interface AttachReply {
 }
 
 export interface ContainerEngine {
-  /** `PATH` + `DOCKER_HOST` for a child process that must reach this engine. */
-  readonly env: Readonly<Record<'PATH' | 'DOCKER_HOST', string>>
+  /**
+   * `PATH` + `DOCKER_HOST` for a child process that must reach this engine, and `GLIBC_TUNABLES`: a scan forks about 160
+   * `docker` calls off a 500 MB process, and huge pages for its malloc heap make each fork copy far fewer page tables
+   * (a third of the scan's system time). Memory advice only; a host without `madvise` huge pages ignores it.
+   */
+  readonly env: Readonly<Record<'PATH' | 'DOCKER_HOST' | 'GLIBC_TUNABLES', string>>
   /** Register `image`'s rootfs: the host directory behind its workdir. */
   addImage(image: string, workdir: string, hostDir: string): void
   /** `docker run --detach` of a target the operator started; resolves with its published loopback origin. */
@@ -737,6 +744,59 @@ class ProcessContainerEngine implements ContainerEngine {
   }
 }
 
+/**
+ * The `docker` executable: bash alone, since one scan makes about 160 calls and a `curl` per call cost more CPU than all
+ * the engine's answers. The request is `token`, the argument count and the arguments, each ending in NUL; the reply is
+ * its byte length, a space and the shell text to run. `token` keeps every other local process off the loopback port.
+ */
+const dockerShim = (port: number, token: string): string => `#!/usr/bin/env bash
+fail() { echo 'docker: no answer from the test container engine' >&2; exit 125; }
+{ exec 9<>/dev/tcp/127.0.0.1/${port}; } 2>/dev/null || fail
+printf '%s\\0' ${token} "$#" "$@" >&9 || fail
+read -r -d ' ' size <&9 || fail
+LC_ALL=C IFS= read -r -N "$size" reply <&9 || fail
+exec 9>&-
+eval "$reply"
+`
+
+/** The argv of one whole shim request (`null`: more bytes to come); another process's request is refused. */
+function shimRequest(bytes: Buffer, token: string): string[] | null {
+  if (bytes.at(-1) !== 0) return null
+  const [sent, count, ...argv] = bytes.toString('utf8').split('\0').slice(0, -1)
+  if (sent !== token) throw new EngineRefusal('a docker call without the shim token')
+  return count !== undefined && argv.length === Number(count) ? argv : null
+}
+
+/** Answer the shim's calls on a loopback port; resolves with the shim that dials it. */
+async function serveShim(
+  host: TeardownHost,
+  engine: ProcessContainerEngine,
+  attachScript: string,
+): Promise<string> {
+  const token = hexId()
+  const onCall = (socket: Socket): void => {
+    const chunks: Buffer[] = []
+    // A killed `docker` drops its connection: its call still runs, and nobody reads the answer.
+    socket.on('error', () => undefined)
+    socket.on('data', (chunk: Buffer) => {
+      chunks.push(chunk)
+      try {
+        const argv = shimRequest(Buffer.concat(chunks), token)
+        if (argv === null) return
+        void engine
+          .answer(argv, attachScript)
+          .then(text => socket.end(`${Buffer.byteLength(text)} ${text}`))
+      } catch (error) {
+        engine.refusals.push(String(error))
+        socket.destroy()
+      }
+    })
+  }
+  const listener = await listenDisposableStream(host, onCall, { port: 0 })
+  if (listener.kind !== 'tcp') throw new Error('container engine: the shim needs a loopback port')
+  return dockerShim(listener.port, token)
+}
+
 async function bodyOf(req: IncomingMessage): Promise<string> {
   let text = ''
   for await (const chunk of req.setEncoding('utf8')) text += chunk
@@ -750,9 +810,6 @@ export async function startProcessContainerEngine(
 ): Promise<ContainerEngine> {
   const bin = join(dir, 'bin')
   mkdirSync(bin, { recursive: true })
-  const shim = join(bin, 'docker')
-  writeFileSync(shim, DOCKER_SHIM)
-  chmodSync(shim, 0o755)
   const attachScript = join(dir, 'docker-attach.cjs')
   writeFileSync(attachScript, ATTACH_SCRIPT)
   const socketPath = join(dir, 'engine.sock')
@@ -760,16 +817,16 @@ export async function startProcessContainerEngine(
   const engine = new ProcessContainerEngine(host, dir, {
     PATH: [bin, process.env.PATH ?? ''].join(delimiter),
     DOCKER_HOST: `unix://${socketPath}`,
+    GLIBC_TUNABLES: 'glibc.malloc.hugetlb=1',
   })
+  const shim = join(bin, 'docker')
+  writeFileSync(shim, await serveShim(host, engine, attachScript))
+  chmodSync(shim, 0o700)
   await listenDisposable(
     host,
     (req, res) => {
       void bodyOf(req)
-        .then(body =>
-          req.url === '/argv'
-            ? engine.answer(shimArgv(body), attachScript)
-            : JSON.stringify(engine.serve(req.url ?? '', JSON.parse(body))),
-        )
+        .then(body => JSON.stringify(engine.serve(req.url ?? '', JSON.parse(body))))
         .then(
           out => res.end(out),
           (error: unknown) => {

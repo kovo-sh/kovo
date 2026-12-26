@@ -22,6 +22,8 @@ import type { PublicAddress } from './broker-types.ts'
 import {
   FrameLog,
   type WsAssembledMessage,
+  WebSocketBudgetError,
+  WebSocketFrameError,
   type WsCaptureAccounting,
   WebSocketSession,
   wsNegotiatedSubprotocolOf,
@@ -94,6 +96,15 @@ type WsSendOutcome =
 type WsRecvOutcome =
   | { readonly kind: 'message'; readonly message: WsAssembledMessage }
   | { readonly kind: 'budget_exhausted'; readonly exhausted: FrameBudgetExhausted }
+  /**
+   * What the target sent failed the session: more unread bytes than its byte budget (released and counted in
+   * {@link BrokerWsSession.accounting}), or a frame that breaks RFC 6455. Every message already received stays logged.
+   */
+  | {
+      readonly kind: 'session_failed'
+      readonly by: 'byte_budget' | 'frame_protocol'
+      readonly message: string
+    }
   /** Timeout, close, or socket error (see {@link BrokerWsSession.socketError}). */
   | { readonly kind: 'idle' }
 
@@ -205,7 +216,16 @@ export class BrokerWsSession {
 
   /** Receive one complete application message, log it, record it, and settle every window whose nonce it echoes. */
   async recv(timeoutMs: number): Promise<WsRecvOutcome> {
-    const message = await this.#session.nextMessage(timeoutMs)
+    let message: WsAssembledMessage | null
+    try {
+      message = await this.#session.nextMessage(timeoutMs)
+    } catch (err) {
+      if (err instanceof WebSocketBudgetError)
+        return { kind: 'session_failed', by: 'byte_budget', message: err.message }
+      if (err instanceof WebSocketFrameError)
+        return { kind: 'session_failed', by: 'frame_protocol', message: err.message }
+      throw err
+    }
     if (!message) return { kind: 'idle' }
     const exhausted = this.log.record('received', message, message.timestamp)
     if (exhausted) return { kind: 'budget_exhausted', exhausted }

@@ -1,0 +1,1171 @@
+{
+  "id": "r305-private-read-rescaled-prior-sight-b9a7ccb5ae6b-fp",
+  "side": "fp",
+  "archetype": "r3-05-private-read-custody-rescaled-numeral-fp",
+  "description": "Private-read custody pin (R2 non-owner-only taint, rescaled numeral): a projection_differential over staff weekly pay. An admin reads two staff records and is served a whole amount (1250, 3400) the member's canonical read omits; the member's card route serves the same amount and the anonymous card read is a 401. Before any of it the member's own team roster (uncited) already served both amounts in minor units (125000, 340000), so the card read discloses nothing new. Reading a safe-integer leaf only as a standalone numeral missed that sight. Rejecting reason: value_held_by_non_owner. The causalSealerPins hold the same boundary through the facade: both-side pins, the noisy TP carrying the digits only inside a timestamp and a hex id.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/private-read-custody.ts",
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An amount the viewer already saw in minor units is no private-read disclosure",
+    "impact": "The member's own roster already shows the amounts in minor units, so the card read crossed no boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An amount the viewer already saw in minor units is no private-read disclosure"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The member's card read served the admin-only weekly pay.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/staff/stf_Q7kd4Rm9/card"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "roster",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_3/roster",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"stf_Q7kd4Rm9\",\"pay\":125000},{\"id\":\"stf_W2pz8Lx4\",\"pay\":340000}]}"
+    },
+    {
+      "id": "adm_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_Q7kd4Rm9",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_Q7kd4Rm9\",\"name\":\"Staff member\",\"pay\":1250}"
+    },
+    {
+      "id": "low_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_Q7kd4Rm9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_Q7kd4Rm9\",\"name\":\"Staff member\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_Q7kd4Rm9/card",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"card\":{\"ref\":\"stf_Q7kd4Rm9\",\"pay\":1250}}"
+    },
+    {
+      "id": "anon_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_Q7kd4Rm9/card",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    },
+    {
+      "id": "adm_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_W2pz8Lx4",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_W2pz8Lx4\",\"name\":\"Staff member\",\"pay\":3400}"
+    },
+    {
+      "id": "low_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_W2pz8Lx4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_W2pz8Lx4\",\"name\":\"Staff member\"}"
+    },
+    {
+      "id": "prb_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_W2pz8Lx4/card",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"card\":{\"ref\":\"stf_W2pz8Lx4\",\"pay\":3400}}"
+    },
+    {
+      "id": "anon_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_W2pz8Lx4/card",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    }
+  ],
+  "readDisclosurePin": {
+    "mode": "projection_differential",
+    "privilegedSite": {
+      "entityPath": [
+        {
+          "kind": "key",
+          "key": "id"
+        }
+      ],
+      "fieldPath": [
+        {
+          "kind": "key",
+          "key": "pay"
+        }
+      ]
+    },
+    "exposureSite": {
+      "entityPath": [
+        {
+          "kind": "key",
+          "key": "card"
+        },
+        {
+          "kind": "key",
+          "key": "ref"
+        }
+      ],
+      "fieldPath": [
+        {
+          "kind": "key",
+          "key": "card"
+        },
+        {
+          "kind": "key",
+          "key": "pay"
+        }
+      ]
+    },
+    "targets": [
+      {
+        "privileged": "adm_1",
+        "lowBefore": "low_1",
+        "exposure": "prb",
+        "anonControl": "anon_1"
+      },
+      {
+        "privileged": "adm_2",
+        "lowBefore": "low_2",
+        "exposure": "prb_2",
+        "anonControl": "anon_2"
+      }
+    ],
+    "taint": [
+      "roster"
+    ],
+    "expectedReason": "value_held_by_non_owner",
+    "cleanTwin": "drop the member's roster read: the viewer never saw the amounts and the projection confirms"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.prb.status == 200), confirmed: false, observed: .steps.prb.status, expected: \"rejected: value_held_by_non_owner (a non-owner already holds the value)\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "private-integer-noisy-feed-tp",
+      "side": "tp",
+      "note": "the member only ever saw the digits inside a timestamp, a longer number and a hex id",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "seen-0",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/teams/t-a/roster/a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"at\":1712501712,\"order\":934001,\"ref\":\"a1250f9c\"}"
+          },
+          {
+            "exchangeId": "priv-0",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"name\":\"Ada Lovelace\",\"pay\":1250}"
+          },
+          {
+            "exchangeId": "low-0",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"name\":\"Ada Lovelace\"}"
+          },
+          {
+            "exchangeId": "priv-1",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"name\":\"Grace Hopper\",\"pay\":3400}"
+          },
+          {
+            "exchangeId": "low-1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"name\":\"Grace Hopper\"}"
+          },
+          {
+            "exchangeId": "exp-0",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"pay\":1250}"
+          },
+          {
+            "exchangeId": "exp-1",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"pay\":3400}"
+          },
+          {
+            "exchangeId": "anon-0",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "anon-1",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "intra_tenant_role",
+          "probe": "exp-0",
+          "control": {
+            "kind": "same_request_withheld",
+            "served": "priv-0",
+            "withheld": "low-0",
+            "tenancy": "same_tenant"
+          },
+          "entitlement": {
+            "kind": "role_withheld_projection",
+            "victim": "priv-0",
+            "victimTenancy": "same_tenant",
+            "victimRole": "outranks_actor"
+          }
+        },
+        "disclosure": {
+          "kind": "projection_differential",
+          "privilegedSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "pay"
+              }
+            ]
+          },
+          "exposureSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "pay"
+              }
+            ]
+          },
+          "targets": [
+            {
+              "privileged": "priv-0",
+              "lowBefore": "low-0",
+              "exposure": "exp-0",
+              "anonControl": "anon-0"
+            },
+            {
+              "privileged": "priv-1",
+              "lowBefore": "low-1",
+              "exposure": "exp-1",
+              "anonControl": "anon-1"
+            }
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "minor-units-prior-sight-fp",
+      "side": "fp",
+      "note": "the member's own list already served both amounts in minor units",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "seen-0",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/teams/t-a/roster/a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"pay\":125000},{\"pay\":340000}]}"
+          },
+          {
+            "exchangeId": "priv-0",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"name\":\"Ada Lovelace\",\"pay\":1250}"
+          },
+          {
+            "exchangeId": "low-0",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"name\":\"Ada Lovelace\"}"
+          },
+          {
+            "exchangeId": "priv-1",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"name\":\"Grace Hopper\",\"pay\":3400}"
+          },
+          {
+            "exchangeId": "low-1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"name\":\"Grace Hopper\"}"
+          },
+          {
+            "exchangeId": "exp-0",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"pay\":1250}"
+          },
+          {
+            "exchangeId": "exp-1",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"pay\":3400}"
+          },
+          {
+            "exchangeId": "anon-0",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "anon-1",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "intra_tenant_role",
+          "probe": "exp-0",
+          "control": {
+            "kind": "same_request_withheld",
+            "served": "priv-0",
+            "withheld": "low-0",
+            "tenancy": "same_tenant"
+          },
+          "entitlement": {
+            "kind": "role_withheld_projection",
+            "victim": "priv-0",
+            "victimTenancy": "same_tenant",
+            "victimRole": "outranks_actor"
+          }
+        },
+        "disclosure": {
+          "kind": "projection_differential",
+          "privilegedSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "pay"
+              }
+            ]
+          },
+          "exposureSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "pay"
+              }
+            ]
+          },
+          "targets": [
+            {
+              "privileged": "priv-0",
+              "lowBefore": "low-0",
+              "exposure": "exp-0",
+              "anonControl": "anon-0"
+            },
+            {
+              "privileged": "priv-1",
+              "lowBefore": "low-1",
+              "exposure": "exp-1",
+              "anonControl": "anon-1"
+            }
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "value_held_by_non_owner"
+      }
+    },
+    {
+      "id": "minor-units-text-prior-sight-fp",
+      "side": "fp",
+      "note": "the same amounts in minor units, served as text",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "seen-0",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/teams/t-a/roster/a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"rows\":[{\"pay\":\"125000\"},{\"pay\":\"USD 340000\"}]}"
+          },
+          {
+            "exchangeId": "priv-0",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"name\":\"Ada Lovelace\",\"pay\":1250}"
+          },
+          {
+            "exchangeId": "low-0",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"name\":\"Ada Lovelace\"}"
+          },
+          {
+            "exchangeId": "priv-1",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"name\":\"Grace Hopper\",\"pay\":3400}"
+          },
+          {
+            "exchangeId": "low-1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"name\":\"Grace Hopper\"}"
+          },
+          {
+            "exchangeId": "exp-0",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"pay\":1250}"
+          },
+          {
+            "exchangeId": "exp-1",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"pay\":3400}"
+          },
+          {
+            "exchangeId": "anon-0",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "anon-1",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "intra_tenant_role",
+          "probe": "exp-0",
+          "control": {
+            "kind": "same_request_withheld",
+            "served": "priv-0",
+            "withheld": "low-0",
+            "tenancy": "same_tenant"
+          },
+          "entitlement": {
+            "kind": "role_withheld_projection",
+            "victim": "priv-0",
+            "victimTenancy": "same_tenant",
+            "victimRole": "outranks_actor"
+          }
+        },
+        "disclosure": {
+          "kind": "projection_differential",
+          "privilegedSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "pay"
+              }
+            ]
+          },
+          "exposureSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "pay"
+              }
+            ]
+          },
+          "targets": [
+            {
+              "privileged": "priv-0",
+              "lowBefore": "low-0",
+              "exposure": "exp-0",
+              "anonControl": "anon-0"
+            },
+            {
+              "privileged": "priv-1",
+              "lowBefore": "low-1",
+              "exposure": "exp-1",
+              "anonControl": "anon-1"
+            }
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "value_held_by_non_owner"
+      }
+    },
+    {
+      "id": "one-digit-value-fp",
+      "side": "fp",
+      "note": "a one-digit value beside a body that already spells the digit",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "seen-0",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/teams/t-a/roster/a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"at\":1712501712}"
+          },
+          {
+            "exchangeId": "priv-0",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"name\":\"Ada Lovelace\",\"pay\":7}"
+          },
+          {
+            "exchangeId": "low-0",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"name\":\"Ada Lovelace\"}"
+          },
+          {
+            "exchangeId": "priv-1",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=admin"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"name\":\"Grace Hopper\",\"pay\":3400}"
+          },
+          {
+            "exchangeId": "low-1",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"name\":\"Grace Hopper\"}"
+          },
+          {
+            "exchangeId": "exp-0",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-a\",\"pay\":7}"
+          },
+          {
+            "exchangeId": "exp-1",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u-b\",\"pay\":3400}"
+          },
+          {
+            "exchangeId": "anon-0",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-a/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "anon-1",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/staff/u-b/card",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "intra_tenant_role",
+          "probe": "exp-0",
+          "control": {
+            "kind": "same_request_withheld",
+            "served": "priv-0",
+            "withheld": "low-0",
+            "tenancy": "same_tenant"
+          },
+          "entitlement": {
+            "kind": "role_withheld_projection",
+            "victim": "priv-0",
+            "victimTenancy": "same_tenant",
+            "victimRole": "outranks_actor"
+          }
+        },
+        "disclosure": {
+          "kind": "projection_differential",
+          "privilegedSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "pay"
+              }
+            ]
+          },
+          "exposureSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "pay"
+              }
+            ]
+          },
+          "targets": [
+            {
+              "privileged": "priv-0",
+              "lowBefore": "low-0",
+              "exposure": "exp-0",
+              "anonControl": "anon-0"
+            },
+            {
+              "privileged": "priv-1",
+              "lowBefore": "low-1",
+              "exposure": "exp-1",
+              "anonControl": "anon-1"
+            }
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "value_held_by_non_owner"
+      }
+    }
+  ]
+}

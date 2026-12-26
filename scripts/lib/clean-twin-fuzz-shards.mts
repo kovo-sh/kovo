@@ -259,6 +259,8 @@ interface ScopedLane {
  *   write or an actor-naming role leaves the bug real);
  * - `jwt-forgery`: the `jwt_oauth_bypass` TP capsules, rewritten only by the Family BH re-spelling mutators (the target's
  *   own issued token under another base64url spelling);
+ * - `projection`: the canary-less `projection_differential` TP capsules, rewritten only by the Family BM prior-sight
+ *   mutators (the viewer already served the same amounts in a smaller unit);
  * - `db-create`: a `tenancy_canary` input whose credential custody no wire mutator rewrites (a cookie swap leaves the
  *   sealed prober fingerprint, a mutant no host records), so only the Family M DB-create arms apply;
  * - `planted-credit`: the `tenancy_canary` TP reads bound by a sealed `planted_row_custody`, rewritten only by the Family
@@ -303,6 +305,7 @@ export function fuzzScopedSeeds(
     CorpusSeeds,
     | 'lifecycle'
     | 'jwtForgery'
+    | 'projection'
     | 'dbCreate'
     | 'plantedCredit'
     | 'besideError'
@@ -329,6 +332,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.jwtForgery,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_bh_respelled_served_jws',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'projection',
+      fixtures: corpus.projection,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bm_rescaled_prior_sight',
       ),
       evaluate: evaluateFuzzSubject,
     },

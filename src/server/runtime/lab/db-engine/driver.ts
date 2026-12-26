@@ -29,6 +29,8 @@ declare const sqlOperandSym: unique symbol
  */
 export interface SqlOperand {
   readonly sql: string
+  /** The cell form `sql` was lowered from: what a digest needs to render the cell losslessly. */
+  readonly form: DbCellForm
   readonly [sqlOperandSym]: true
 }
 

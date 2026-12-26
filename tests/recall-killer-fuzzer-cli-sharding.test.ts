@@ -194,7 +194,7 @@ describe('c103-recall-killer-fuzzer CLI', { concurrency: true }, () => {
 
   test('--file-backlog upserts one deduplicated P0 recall row per (mutation, rejectCode, hop)', async t => {
     // Any open discovery drives the filing path; repoint this when the kernel closes the class.
-    const mutator = 'http_400_body_denial'
+    const mutator = 'http200_error_envelope_with_trace_id'
     const state = mkdtempSync(join(scratch, 'state-'))
     const env = { KOVO_STATE_DIR: state }
     const args = ['--json', '--file-backlog', '--mutator', mutator, '--scenario', jsonWrite]

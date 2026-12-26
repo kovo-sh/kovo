@@ -168,10 +168,11 @@ export type DbValueClass =
   | 'other'
 
 /**
- * How SQL reads a column's cells: as `text`, a raw-byte type (`BINARY` / `BLOB` / `bytea`) as lowercase hex
- * (`bytes_hex`), or each cell by its own storage class (`by_storage_class`: SQLite, whose declared types bind no cell).
+ * How SQL reads a column's cells: as `text`, a raw-byte type (`BINARY` / `BLOB` / `BIT` / MySQL spatial / `bytea`) as
+ * lowercase hex (`bytes_hex`), a MySQL `FLOAT` as its text, which rounds and so never enters a digest (`single_float`),
+ * or each cell by its own storage class (`by_storage_class`: SQLite, whose declared types bind no cell).
  */
-export type DbCellForm = 'text' | 'bytes_hex' | 'by_storage_class'
+export type DbCellForm = 'text' | 'bytes_hex' | 'single_float' | 'by_storage_class'
 
 export interface DbColumnSchema {
   readonly declaredType: string

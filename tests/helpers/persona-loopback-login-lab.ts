@@ -97,10 +97,11 @@ export function loopbackLoginProject(t: TestContext, origin: string) {
 
 export type ProxyConfig = { server: string; username: string; password: string }
 
-/** One absolute-form HTTP request through the form-login egress proxy (what Chromium sends for `http:` URLs). */
+/** One absolute-form HTTP request (a `POST` when it has a `form`) through the form-login egress proxy, as Chromium sends it. */
 export async function viaProxy(
   proxy: ProxyConfig,
   target: string,
+  form?: URLSearchParams,
 ): Promise<{ status: number; headers: Record<string, string>; body: string }> {
   const proxyUrl = new URL(proxy.server)
   const auth = Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64')
@@ -109,9 +110,13 @@ export async function viaProxy(
       {
         host: proxyUrl.hostname,
         port: Number(proxyUrl.port),
-        method: 'GET',
+        method: form ? 'POST' : 'GET',
         path: target,
-        headers: { host: new URL(target).host, 'proxy-authorization': `Basic ${auth}` },
+        headers: {
+          host: new URL(target).host,
+          'proxy-authorization': `Basic ${auth}`,
+          ...(form ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
+        },
       },
       res => {
         let body = ''
@@ -126,6 +131,6 @@ export async function viaProxy(
       },
     )
     req.on('error', reject)
-    req.end()
+    req.end(form?.toString())
   })
 }
