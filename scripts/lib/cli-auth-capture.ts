@@ -299,7 +299,16 @@ export async function runAuthCaptureCli(argv: readonly string[]): Promise<AgentE
       return AGENT_EXIT_CODES.error
     }
     const bundle = await session.completeCapture()
-    const summary = summarizeCapture(bundle, session.captureMetadata())
+    const summary = summarizeCapture(
+      bundle,
+      session.captureMetadata(),
+      session.needsSecondSignIn(),
+    )
+    if (summary.needsSecondSignIn)
+      console.error(
+        '[kovo] auth-capture: the app sends request headers that one sign-in cannot tell from a fixed selector; they were ' +
+          'not saved. If the persona is signed out in a scan, capture it in the dashboard, which compares two sign-ins.',
+      )
     writeOwnerOnlyFileAtomic(
       args.out,
       browserSessionPersonaFile(args, bundle, summary.verifyPath),
@@ -324,6 +333,7 @@ export async function runAuthCaptureCli(argv: readonly string[]): Promise<AgentE
         originCount: summary.originCount,
         headerNames: summary.headerNames,
         capturedIdpOrigins: summary.capturedIdpOrigins,
+        needsSecondSignIn: summary.needsSecondSignIn,
         custodyRefreshTuples: manifest?.refreshTuples.length ?? 0,
         custodyTruncated: manifest?.truncated ?? false,
       }),

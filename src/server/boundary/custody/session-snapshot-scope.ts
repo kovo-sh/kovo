@@ -19,6 +19,7 @@ import {
   type PersonaCredentialBundle,
   type PersonaOriginAttachment,
 } from './vault-bundle.ts'
+import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import { bundleSecrets, createSecretNeedleBuilder } from './vault-secret-needles.ts'
 
 /** Sensitive tokens, cookies, headers and storage values of a capture, for redaction. */
@@ -50,6 +51,21 @@ const BEARER_CREDENTIAL = /^Bearer\s+(\S+)$/i
 
 const headerNamed = (headers: Readonly<Record<string, string>>, name: string): string | undefined =>
   Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1]
+
+/** The header custody of the allowed origins alone; what the others sent stays a redaction needle. */
+function scopedHeaderCustody(
+  { minted, companions, retired }: SignInHeaderCustody,
+  isAllowed: (origin: string) => boolean,
+): SignInHeaderCustody {
+  const dropped = Object.entries(companions).filter(([origin]) => !isAllowed(origin))
+  return {
+    minted: Object.fromEntries(Object.entries(minted).filter(([origin]) => isAllowed(origin))),
+    companions: Object.fromEntries(
+      Object.entries(companions).filter(([origin]) => isAllowed(origin)),
+    ),
+    retired: [...new Set([...retired, ...dropped.flatMap(([, sent]) => Object.values(sent))])],
+  }
+}
 
 /**
  * Narrow a capture to what `originAllowlist` may use: cookies reaching an allowlisted host, each origin's own headers
@@ -136,5 +152,12 @@ export function scopeToPersona(
       ]),
     ],
     ...(bundle ? { bundle } : {}),
+    ...(capture.headerCustody
+      ? {
+          headerCustody: scopedHeaderCustody(capture.headerCustody, origin =>
+            allowed.some(entry => entry === origin),
+          ),
+        }
+      : {}),
   }
 }

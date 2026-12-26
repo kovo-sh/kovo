@@ -34,6 +34,7 @@ import type { CapturedExchange } from '../src/server/boundary/auth/credential-pr
 import { LOGIN_AFFORDANCES } from '../src/server/boundary/auth/login-affordances.ts'
 import {
   captureCustodyManifest,
+  admittedRefreshTuples,
   isRefreshRequestAllowed,
 } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
@@ -291,11 +292,11 @@ test('browser_session: French login page logs in structurally; cookie provenance
   const manifest = captureCustodyManifest({ exchanges })
   const before = manager.custodyTelemetry()
   assert.equal(
-    isRefreshRequestAllowed(manifest, { method: 'POST', url: new URL(`${origin}/connexion`) }),
+    isRefreshRequestAllowed(admittedRefreshTuples(manifest, undefined), { method: 'POST', url: new URL(`${origin}/connexion`) }),
     true,
   )
   assert.equal(
-    isRefreshRequestAllowed(manifest, {
+    isRefreshRequestAllowed(admittedRefreshTuples(manifest, undefined), {
       method: 'POST',
       url: new URL(`${origin}/compte/supprimer`),
     }),

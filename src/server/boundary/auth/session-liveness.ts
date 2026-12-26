@@ -134,19 +134,30 @@ export type SessionExpirySignal =
       readonly redirectTarget?: string
       readonly inconclusive?: undefined
     }
-  | (SessionNotExpired & { readonly inconclusive?: InconclusiveReason })
-type SessionNotExpired = { readonly expired: false; readonly reason: null; readonly redirectTarget?: undefined }
+  | (SessionNotExpired & { readonly inconclusive?: InconclusiveReason; readonly redirectTarget?: undefined })
+  /** Not an expiry by itself: the broker settles it against the anonymous first hop of a known-good `GET`. */
+  | (SessionNotExpired & { readonly inconclusive: 'unattributed_redirect'; readonly redirectTarget: string })
+type SessionNotExpired = { readonly expired: false; readonly reason: null }
 
 type AuthStateObservation = LivenessProbeResult & AuthLivenessCalibration & {
   loginShellFingerprint?: string | null
   verificationPath?: string
 }
 
-type AuthState = Exclude<SessionLivenessState, { status: 'dead' }> | {
+type AuthState = Exclude<SessionLivenessState, { status: 'dead' }> | UnattributedRedirect | {
   status: 'dead'
   reason: SessionExpiryReason
   redirectTarget?: string
   graphql?: true
+}
+
+/**
+ * A `3xx` away from the requested route whose target is no known login page: an ordinary app redirect or the bounce of a
+ * dead session, which only the same request sent signed out can tell apart (`PersonaLivenessGate.probe`).
+ */
+interface UnattributedRedirect {
+  status: 'unattributed_redirect'
+  redirectTarget: string
 }
 
 const evidenceBody = (text: string | undefined): string | undefined =>
@@ -354,6 +365,9 @@ export function classifyAuthState(input: AuthStateObservation): AuthState {
     }
   }
 
+  if (status !== undefined && REDIRECT_STATUSES.has(status) && location && moved && landed) {
+    return { status: 'unattributed_redirect', redirectTarget: landed.href }
+  }
   if (status !== undefined && status >= 500) return { status: 'inconclusive', reason: 'server_error' }
   if (status === undefined || status < 200 || status >= 300) return { status: 'inconclusive', reason: 'unexpected_status' }
   if ((input.verificationPath !== undefined && !onRequestedRoute) ||
@@ -373,6 +387,8 @@ export function detectSessionExpiry(input: SessionExpiryResponseInput): SessionE
   switch (verdict.status) {
     case 'alive': return { expired: false, reason: null }
     case 'inconclusive': return { expired: false, reason: null, inconclusive: verdict.reason }
+    case 'unattributed_redirect':
+      return { expired: false, reason: null, inconclusive: verdict.status, redirectTarget: verdict.redirectTarget }
     case 'dead': {
       const { reason, redirectTarget } = verdict
       return { expired: true, reason, ...(redirectTarget !== undefined ? { redirectTarget } : {}) }
@@ -388,6 +404,8 @@ export function classifyLivenessProbe(probe: LivenessProbeResult, signature: Aut
     ...signature,
     verificationPath: signature.verifyPath,
   })
+  // A browser refresh has no anonymous control of this load, so a redirect nobody can attribute decides nothing.
+  if (verdict.status === 'unattributed_redirect') return { status: 'inconclusive', reason: 'unexpected_status' }
   if (verdict.status !== 'dead') return verdict
   switch (verdict.reason) {
     case 'login_redirect':

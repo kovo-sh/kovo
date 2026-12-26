@@ -8,7 +8,9 @@ import type { SignInTimers } from './sign-in-page-activity.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import type { PlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
 import type { CustodyHeaderMap } from '../custody/vault-bundle.ts'
+import type { SignInHeaderCustody } from '../custody/custody-manifest-schema.ts'
 import type { ObservedCustodyManifest } from '../custody/vault-types.ts'
+import type { SignInGeneration } from './issued-session-header-proof.ts'
 import type {
   CaptureSnapshot,
   MintedPersonaSession,
@@ -79,6 +81,8 @@ export interface InteractiveLoginCaptureSession {
   dispatchKey(input: CaptureKeyInput): Promise<void>
   navigate(url: string): Promise<{ url: string }>
   completeCapture(): Promise<CaptureSnapshot>
+  /** After completion: this sign-in's header values when only a second sign-in of the same account can judge them. */
+  needsSecondSignIn(): SignInGeneration | null
   cancelCapture(): Promise<void>
   dispose(): Promise<void>
 }
@@ -95,6 +99,10 @@ export interface RefreshBrowserSessionOptions {
   idpOrigins?: readonly string[]
   /** Login-capture custody manifest: exact `(origin, method, path)` minters the refresher may replay. */
   custodyManifest?: ObservedCustodyManifest | undefined
+  /** Operator-declared renewal endpoint: the one write the refresher may send that no capture observed. */
+  refreshUrl?: string | undefined
+  /** The headers the capture proved to be the session: the refresh follows their rotation. */
+  headerCustody?: SignInHeaderCustody | undefined
   /**
    * Opt-in to preserve third-party cookies outside allowed persona + IdP origins when seeding
    * the refresher context (default `false`: third-party cookies are stripped fail-closed).
@@ -149,6 +157,8 @@ export interface CaptureSummary {
   capturedAppOrigins: string[]
   /** Auth/IdP origins visited or used during interactive sign-in (operator-approved). */
   capturedIdpOrigins: string[]
+  /** The app also sends headers one sign-in cannot tell from a selector: they are not saved until a second capture. */
+  needsSecondSignIn: boolean
 }
 
 export interface EscrowedCapture {

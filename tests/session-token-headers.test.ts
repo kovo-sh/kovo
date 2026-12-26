@@ -411,7 +411,8 @@ const captured = (exchanges: CapturedExchange[], inScope = true) =>
   Object.fromEntries(
     [
       ...issuedSessionHeaders({
-        ...{ exchanges, typed: [EMAIL, PASSWORD] },
+        exchanges,
+        signIn: { kind: 'typed_credentials', typed: [EMAIL, PASSWORD] },
         issuesSessions: origin => origin === APP,
         receivesCredentials: () => inScope,
       }),

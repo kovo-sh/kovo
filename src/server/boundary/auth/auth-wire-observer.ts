@@ -63,11 +63,17 @@ export interface AuthWireObserver {
   settleCustody(): Promise<{ readonly exchanges: CapturedExchange[]; readonly truncated: boolean }>
 }
 
-/** The single credential-header filter: session-capture vocabulary, trimmed, non-empty, no CR/LF/NUL. */
-function sanitizeCaptureHeaders(raw: Record<string, string> | undefined): HeaderMap {
+/**
+ * The single credential-header filter: session-capture vocabulary and the names this session's own sign-in proved
+ * (lowercase), trimmed, non-empty, no CR/LF/NUL.
+ */
+function sanitizeCaptureHeaders(
+  raw: Record<string, string> | undefined,
+  provenHeaderNames: ReadonlySet<string>,
+): HeaderMap {
   const out = new Map<string, string>()
   for (const [name, value] of Object.entries(raw ?? {})) {
-    if (!isSessionCaptureHeader(name)) continue
+    if (!isSessionCaptureHeader(name) && !provenHeaderNames.has(name.toLowerCase())) continue
     const trimmed = typeof value === 'string' ? value.trim() : ''
     if (!trimmed || /[\r\n\0]/.test(trimmed)) continue
     out.set(name.toLowerCase() === 'authorization' ? 'Authorization' : name, trimmed)
@@ -92,6 +98,8 @@ export function createAuthWireObserver(p: {
   readonly onNavigationOrigin: ((origin: string) => void) | undefined
   /** Lines every signed-out visitor sends (`domain/lab-gateway.ts`): never kept as this account's session. */
   readonly publicHeaders: readonly LabPublicHeader[]
+  /** Lowercase names of the headers the persona's sign-in proved to be its session (`SignInHeaderCustody.minted`). */
+  readonly provenHeaderNames: ReadonlySet<string>
 }): AuthWireObserver {
   const { policy, onNavigationOrigin } = p
   const inCaptureScope = p.exactOriginHeadersOnly
@@ -111,6 +119,7 @@ export function createAuthWireObserver(p: {
     const sentTo = URL.parse(rawUrl)
     const sent = sanitizeCaptureHeaders(
       typeof req.headers === 'function' ? req.headers() : undefined,
+      p.provenHeaderNames,
     )
     const headers = Object.fromEntries(
       Object.entries(sent).filter(

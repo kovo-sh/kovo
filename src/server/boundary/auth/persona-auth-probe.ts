@@ -7,7 +7,7 @@
  * verdict is recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { isLocalLabEnvEnabled, loginPageUrlOf } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
 import type { RequestBroker } from '../transport/broker.ts'
 import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
@@ -70,7 +70,7 @@ function recordedLoginUrl(
   if (own) return own
   const recorded = new Set<string>()
   for (const sibling of storage.session.listProjectPersonas(projectId)) {
-    const url = sibling.loginConfig?.loginUrl
+    const url = loginPageUrlOf(sibling.loginConfig)
     if (url && URL.canParse(url) && new URL(url).origin === origin) recorded.add(url)
   }
   return recorded.size === 1 ? [...recorded][0] : undefined
@@ -559,7 +559,7 @@ async function checkSession(
   const onRawResponse = (capture: BrokerRawCapture) => {
     raw.check = { headers: capture.headers, body: readCompleteBrokerBody(capture) }
   }
-  const loginUrl = recordedLoginUrl(storage, project.id, persona.loginConfig?.loginUrl, origin)
+  const loginUrl = recordedLoginUrl(storage, project.id, loginPageUrlOf(persona.loginConfig), origin)
   const firstAuthRes = await broker.executeHttp(
     {
       origin,
@@ -659,7 +659,7 @@ async function checkSession(
   if (res.status >= 300 && res.status < 400 && location) {
     hints.push(`redirect -> ${redact(location, secrets).slice(0, 80)}`)
   }
-  if (finalExpiry.redirectTarget) {
+  if (finalExpiry.expired && finalExpiry.redirectTarget) {
     hints.push('Session expired (redirected to login)')
   } else if (finalExpiry.reason === 'http_403_session_expired') {
     hints.push('Session expired (HTTP 403)')

@@ -55,6 +55,8 @@ export type CustodyEvent =
       readonly method: string
       readonly path: string
       readonly allowed: boolean
+      /** Why the tuple is admitted; null for a refused request. */
+      readonly source: RefreshTupleSource['kind'] | null
     }
   | {
       readonly type: 'auth.exp_refresh.scheduled'
@@ -64,6 +66,15 @@ export type CustodyEvent =
     }
 
 export type CustodyEventSink = (event: CustodyEvent) => void
+
+/** Who vouches for an endpoint the unattended refresher may write to. */
+export type RefreshTupleSource =
+  | { readonly kind: 'observed_minter' }
+  | { readonly kind: 'operator_declared' }
+
+export interface AdmittedRefreshTuple extends Readonly<CustodyTuple> {
+  readonly source: RefreshTupleSource
+}
 
 /** Process-lifetime decision counters behind the default sink (fixed-size scalars, never per-run state). */
 export interface CustodyTelemetryCounts {
@@ -409,23 +420,38 @@ export function deriveObservedAuthCustodyFacts(params: {
 }
 
 /**
- * Exact-tuple allowlist for unattended refresh mutations: only an `(origin, method, path)` the operator's login
- * capture proved to mint a consumed credential. No manifest admits nothing.
+ * The writes an unattended refresh may send: every `(origin, method, path)` the operator's login capture proved to mint
+ * a consumed credential, and a `POST` to exactly the `refreshUrl` the operator declared. Neither admits nothing.
  */
-export function isRefreshRequestAllowed(
+export function admittedRefreshTuples(
   manifest: ObservedCustodyManifest | undefined,
+  declaredRefreshUrl: string | undefined,
+): AdmittedRefreshTuple[] {
+  const observed = (manifest?.refreshTuples ?? []).map(
+    (tuple): AdmittedRefreshTuple => ({ ...tuple, source: { kind: 'observed_minter' } }),
+  )
+  const url = declaredRefreshUrl === undefined ? null : URL.parse(declaredRefreshUrl)
+  const origin = url === null ? null : normalizeScopeOrigin(url.origin)
+  if (url === null || origin === null) return observed
+  const source = { kind: 'operator_declared' } as const
+  return [...observed, { origin, method: 'POST', path: url.pathname, source }]
+}
+
+/** Exact-tuple check of one unattended refresh mutation against {@link admittedRefreshTuples}. */
+export function isRefreshRequestAllowed(
+  tuples: readonly AdmittedRefreshTuple[],
   request: { readonly method: string; readonly url: URL },
   onEvent: CustodyEventSink = logCustodyEvent,
 ): boolean {
   const origin = normalizeScopeOrigin(request.url.origin) ?? request.url.origin
   const method = (request.method || 'GET').toUpperCase()
   const path = request.url.pathname
-  const allowed = Boolean(
-    manifest?.refreshTuples.some(
-      tuple => tuple.origin === origin && tuple.method === method && tuple.path === path,
-    ),
+  const admitted = tuples.find(
+    tuple => tuple.origin === origin && tuple.method === method && tuple.path === path,
   )
-  onEvent({ type: 'auth.custody_manifest.enforced', origin, method, path, allowed })
+  const allowed = admitted !== undefined
+  const source = admitted?.source.kind ?? null
+  onEvent({ type: 'auth.custody_manifest.enforced', origin, method, path, allowed, source })
   return allowed
 }
 

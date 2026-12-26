@@ -51,7 +51,7 @@ export function canonicalPersonaLoginAdapter(raw: unknown): PersonaLoginAdapter 
     : null
 }
 
-const personaLoginUrl = z
+export const personaLoginUrl = z
   .string()
   .trim()
   .max(500)
@@ -127,6 +127,16 @@ const personaSignInNames = ['email', 'username'] as const
  */
 const personaRefreshGrantKinds = ['rfc6749_form', 'json_body', 'cookie_only'] as const
 
+/**
+ * How a JSON login's token is sent: under an `Authorization` scheme (RFC 9110 §11.4), or bare in a header of its own.
+ * Absent: `Bearer`, or the scheme the app's own `401` challenge names. A header name is only ever declared, never guessed.
+ */
+const jsonTokenCarrierSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('authorization'), scheme: httpHeaderNameSchema }),
+  z.object({ kind: z.literal('header'), name: httpHeaderNameSchema }),
+])
+export type JsonTokenCarrier = Readonly<z.output<typeof jsonTokenCarrierSchema>>
+
 const personaLoginConfigFields = z.object({
   adapter: z.preprocess(
     raw => canonicalPersonaLoginAdapter(raw) ?? raw,
@@ -151,6 +161,7 @@ const personaLoginConfigFields = z.object({
   emailField: z.string().trim().min(1).max(64).optional(),
   passwordField: z.string().trim().min(1).max(64).optional(),
   tokenJsonPath: z.string().trim().min(1).max(160).optional(),
+  tokenCarrier: jsonTokenCarrierSchema.optional(),
   refreshIntervalSec: z
     .number()
     .int()
@@ -219,6 +230,15 @@ export const personaLoginConfigSchema = personaLoginConfigFields.superRefine((va
 })
 export type PersonaLoginConfig = z.output<typeof personaLoginConfigSchema>
 
+/** The page a dead session is sent to. A JSON login's `loginUrl` is the API its credentials are posted to, never a page. */
+export function loginPageUrlOf(
+  config: Pick<PersonaLoginConfig, 'adapter' | 'loginUrl'> | null | undefined,
+): string | undefined {
+  return config && canonicalPersonaLoginAdapter(config.adapter) !== 'json'
+    ? config.loginUrl
+    : undefined
+}
+
 /** Whether an account signs in with what the app mails it, and so has no password. */
 export function isMailSignIn(via: PersonaLoginConfig['signInVia']): via is MailSignIn {
   return mailSignIns.some(kind => kind === via)
@@ -248,6 +268,7 @@ const personaLoginConfigPatchSchema = personaLoginConfigFields.extend({
     .nullable()
     .optional(),
   loginUrl: personaLoginUrl.nullable().optional(),
+  refreshUrl: personaLoginUrl.nullable().optional(),
   verifyPath: personaLoginConfigFields.shape.verifyPath.unwrap().nullable().optional(),
 })
 export type PersonaLoginConfigPatch = z.output<typeof personaLoginConfigPatchSchema>

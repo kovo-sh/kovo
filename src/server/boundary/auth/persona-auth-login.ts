@@ -155,6 +155,7 @@ export async function browserLoginStrategy(
     assetOrigins: labSignIn.assetOrigins,
     scopePolicy: undefined,
     custodyManifest: undefined,
+    declaredRefreshUrl: undefined,
   })
   const writes = policy.signInWrites
   if (writes === null)
@@ -177,6 +178,7 @@ export async function browserLoginStrategy(
     recordCustody: true,
     onNavigationOrigin: undefined,
     publicHeaders: labSignIn.publicHeaders,
+    provenHeaderNames: new Set(),
   })
   const blocks = createSignInBlockRecorder()
 
@@ -283,7 +285,7 @@ export async function browserLoginStrategy(
   const candidatesIn = (exchanges: readonly CapturedExchange[]) =>
     issuedSessionHeaders({
       exchanges,
-      typed,
+      signIn: { kind: 'typed_credentials', typed },
       issuesSessions: origin => responderOf(origin) !== null,
       receivesCredentials,
     })

@@ -2,6 +2,7 @@
  * C17 Live Broker Egress — HTTP, synchronized race burst, WebSocket transport adapters,
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
+import { loginPageUrlOf } from '../../domain.ts'
 import { toCanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { Phase1AbortSignal, Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
@@ -622,7 +623,7 @@ function recordV9Exchange(
       sent,
       actorPersona,
       actorTenant: pRec?.tenantRef ?? null,
-      loginUrl: pRec?.loginConfig?.loginUrl ?? null,
+      loginUrl: loginPageUrlOf(pRec?.loginConfig) ?? null,
       dispatchedAfter: sent0.ledgerOrder,
       requestBody: sentBody ?? null,
       responseHeaders: traceHeaders,

@@ -12,7 +12,6 @@
  * deny-set (`NON_CREDENTIAL_SHAPING_HEADERS`) still reads it as request shaping.
  */
 import {
-  bearerToken68,
   credentialBareForms,
   credentialRemainder,
 } from '../../core/http/auth-credentials.ts'
@@ -24,9 +23,29 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
-import { decodeCanonicalText } from './auth-credential-codec.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { bearerOf, decodeCanonicalText } from './auth-credential-codec.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
+
+/** What tells the signed-in requests of a capture from the ones before them. */
+export type SignInBoundary =
+  /** The values Kovo entered into the sign-in form: the first request that carries one starts the sign-in. */
+  | { readonly kind: 'typed_credentials'; readonly typed: readonly string[] }
+  /** A person signed in by hand and Kovo typed nothing: any answer may have issued the session. */
+  | { readonly kind: 'interactive_capture' }
+
+/** The values Kovo typed; none in a capture by hand. */
+function typedValues(signIn: SignInBoundary): readonly string[] {
+  switch (signIn.kind) {
+    case 'typed_credentials':
+      return signIn.typed
+    case 'interactive_capture':
+      return []
+    default:
+      return assertNever(signIn)
+  }
+}
 
 /** One origin's unproven candidates and where to prove them. */
 export interface SessionHeaderCandidates {
@@ -99,7 +118,7 @@ function isCandidate(name: string, value: string): boolean {
   if (!isHttpToken(name) || value === '' || hasFieldValueCtl(value)) return false
   // `Proxy-*` is between the browser and Kovo's own egress proxy; the app never sees it.
   if (name === 'cookie' || name.startsWith('proxy-')) return false
-  if (name === 'authorization') return bearerToken68(value) === null
+  if (name === 'authorization') return bearerOf(value) === null
   return !isRfcShapingHeader(name)
 }
 
@@ -125,26 +144,26 @@ function sessionHeadersOf(
 }
 
 /**
- * Per request origin, the candidate session headers the signed-in page sent there. `typed` are the
- * values Kovo entered into the sign-in form: the first request that carries one starts the sign-in, and every request
- * before it is signed out. Empty when no captured request carries one (nothing is guessed). A request is read before its
- * own answer is recorded, so an app that echoes a header issues nothing by it.
+ * Per request origin, the candidate session headers the signed-in page sent there. With typed credentials every request
+ * before the sign-in is signed out, and no candidate exists when no captured request carries one (nothing is guessed). A
+ * capture by hand has no such moment: each value counts from the answer that issued it. Either way a request is read
+ * before its own answer is recorded, so an app that echoes a header issues nothing by it.
  */
 export function issuedSessionHeaders(input: {
   readonly exchanges: readonly CapturedExchange[]
-  readonly typed: readonly string[]
+  readonly signIn: SignInBoundary
   /** The app's own origins and its registered identity providers: only they issue a session. */
   readonly issuesSessions: (origin: string) => boolean
   /** Origins the persona's credentials may go to. */
   readonly receivesCredentials: (origin: string) => boolean
 }): Map<string, SessionHeaderCandidates> {
-  const typed = new Set(input.typed.filter(value => value.length > 0))
+  const typed = new Set(typedValues(input.signIn).filter(value => value.length > 0))
   const issued = new Set<string>()
   const signInIssued = new Set<string>()
   /** Header lines the page sent signed out, or before any answer gave their value: its own, whoever repeats them. */
   const pageOwn = new Set<string>()
   const byOrigin = new Map<string, SessionHeaderCandidates>()
-  let signInSent = false
+  let signInSent = input.signIn.kind === 'interactive_capture'
   for (const exchange of input.exchanges) {
     if (!URL.canParse(exchange.url)) continue
     const { origin } = new URL(exchange.url)

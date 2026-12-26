@@ -418,6 +418,8 @@ export async function browserSessionLoginStrategy(
               : {}),
             loginUrl: config.loginUrl,
             custodyManifest: capture.custodyManifest ?? undefined,
+            refreshUrl: config.refreshUrl,
+            headerCustody: capture.headerCustody,
             priorObservedHeaders: capture.observedHeaders,
             priorObservedHeadersByOrigin: capture.observedHeadersByOrigin,
             ...(persist ? { persistCredentialPath: persona.secretPath! } : {}),

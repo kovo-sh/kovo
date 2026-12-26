@@ -17,6 +17,7 @@ export interface CaptureSummary {
   verifyPath?: string
   capturedAppOrigins?: string[]
   capturedIdpOrigins?: string[]
+  needsSecondSignIn?: boolean
 }
 
 export interface ActiveCaptureSession {

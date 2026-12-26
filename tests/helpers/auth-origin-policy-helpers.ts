@@ -33,6 +33,7 @@ export function refreshPolicy(p: RefreshPolicyInput): AuthOriginPolicy {
     assetOrigins: undefined,
     scopePolicy: p.scopePolicy,
     custodyManifest: p.custodyManifest,
+    declaredRefreshUrl: undefined,
   })
 }
 
@@ -47,6 +48,7 @@ export function formPolicy(p: { origin: string; allowLocalLab: boolean }): AuthO
     assetOrigins: undefined,
     scopePolicy: undefined,
     custodyManifest: undefined,
+    declaredRefreshUrl: undefined,
   })
 }
 
@@ -67,6 +69,7 @@ export function interactivePolicy(p: {
     assetOrigins: undefined,
     scopePolicy: p.scopePolicy,
     custodyManifest: undefined,
+    declaredRefreshUrl: undefined,
   })
 }
 

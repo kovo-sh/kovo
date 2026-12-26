@@ -133,6 +133,8 @@ export function registerBrowserSessionPersonaFromAction(
     observedHeaders?: HeaderBag
     verifyOrigin?: string
     verifyPath?: string
+    /** Renewal endpoint of the session, on an allowlisted or approved identity-provider origin. */
+    refreshUrl?: string | undefined
     idpOrigins?: string[]
     refreshIntervalSec?: number
     canaryMarkers?: string[]
@@ -153,6 +155,7 @@ export function registerBrowserSessionPersonaFromAction(
     throw new Error('Provide either a captured session token or a storageState.json payload.')
   }
   const effectiveVerifyPath = data.verifyPath ?? redeemed?.metadata.verifyPath
+  const effectiveIdpOrigins = data.idpOrigins ?? redeemed?.metadata.capturedIdpOrigins
   const created = createBrowserSessionPersona(db, {
     requestId: data.requestId,
     projectId: data.projectId,
@@ -166,6 +169,8 @@ export function registerBrowserSessionPersonaFromAction(
     storageState: resolvedStorageState,
     observedHeaders: data.observedHeaders,
     verifyPath: effectiveVerifyPath,
+    refreshUrl: data.refreshUrl,
+    idpOrigins: validateBrowserPersonaOrigins(project.environment, effectiveIdpOrigins ?? []),
     refreshIntervalSec: data.refreshIntervalSec,
     canaryMarkers: data.canaryMarkers,
   })
@@ -174,7 +179,6 @@ export function registerBrowserSessionPersonaFromAction(
     (redeemed?.metadata.verifyOrigin && originAllowlist.includes(redeemed.metadata.verifyOrigin)
       ? redeemed.metadata.verifyOrigin
       : undefined)
-  const effectiveIdpOrigins = data.idpOrigins ?? redeemed?.metadata.capturedIdpOrigins
   if (effectiveVerifyOrigin || (effectiveIdpOrigins && effectiveIdpOrigins.length > 0)) {
     persistBrowserSessionLoginMeta(db, data.projectId, created.id, {
       ...(effectiveVerifyOrigin ? { verifyOrigin: effectiveVerifyOrigin } : {}),
@@ -205,6 +209,8 @@ export function updateBrowserSessionPersonaFromAction(
     verifyOrigin?: string | null
     /** `null` clears the stored verify path (unless a redeemed capture supplies one); omitted keeps it. */
     verifyPath?: string | null
+    /** `null` clears the stored refresh URL; omitted keeps it. */
+    refreshUrl?: string | null | undefined
     idpOrigins?: string[] | null
     refreshIntervalSec?: number
     canaryMarkers?: string[]
@@ -223,6 +229,12 @@ export function updateBrowserSessionPersonaFromAction(
     : null
   const resolvedStorageState = redeemed ? captureDocumentOf(redeemed.bundle) : data.storageState
   const effectiveVerifyPath = data.verifyPath ?? redeemed?.metadata.verifyPath ?? data.verifyPath
+  const effectiveIdpOrigins =
+    data.idpOrigins !== undefined
+      ? data.idpOrigins
+      : redeemed
+        ? redeemed.metadata.capturedIdpOrigins
+        : priorMeta.idpOrigins
   const updated = updateBrowserSessionPersona(db, {
     requestId: data.requestId,
     projectId: data.projectId,
@@ -236,6 +248,15 @@ export function updateBrowserSessionPersonaFromAction(
     ...(resolvedStorageState !== undefined ? { storageState: resolvedStorageState } : {}),
     observedHeaders: data.observedHeaders,
     verifyPath: effectiveVerifyPath,
+    refreshUrl: data.refreshUrl,
+    ...(effectiveIdpOrigins !== undefined
+      ? {
+          idpOrigins: validateBrowserPersonaOrigins(
+            project.environment,
+            effectiveIdpOrigins ?? [],
+          ),
+        }
+      : {}),
     refreshIntervalSec: data.refreshIntervalSec,
     canaryMarkers: data.canaryMarkers,
   })
@@ -245,12 +266,6 @@ export function updateBrowserSessionPersonaFromAction(
       : redeemed?.metadata.verifyOrigin && originAllowlist.includes(redeemed.metadata.verifyOrigin)
         ? redeemed.metadata.verifyOrigin
         : priorMeta.verifyOrigin
-  const effectiveIdpOrigins =
-    data.idpOrigins !== undefined
-      ? data.idpOrigins
-      : redeemed
-        ? redeemed.metadata.capturedIdpOrigins
-        : priorMeta.idpOrigins
   if (effectiveVerifyOrigin !== undefined || effectiveIdpOrigins !== undefined) {
     persistBrowserSessionLoginMeta(db, data.projectId, updated.id, {
       ...(effectiveVerifyOrigin !== undefined ? { verifyOrigin: effectiveVerifyOrigin } : {}),

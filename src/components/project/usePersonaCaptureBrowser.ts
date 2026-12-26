@@ -5,6 +5,8 @@ import type { ActiveCaptureSession, CaptureSummary } from './persona-form-model.
 import type { ProjectLoaderData } from './types.ts'
 
 const STREAM_INTERRUPTED_ERROR = 'Live browser stream interrupted — reconnecting…'
+const SECOND_SIGN_IN_NOTICE =
+  'This app also signs requests with headers that one sign-in cannot confirm. Sign in once more with the same account to save them.'
 const STREAM_CLOSED_ERROR =
   'Live browser stream closed. Start sign-in again if the session expired.'
 
@@ -66,6 +68,8 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
   const pendingHistoryIndexRef = useRef<number | null>(null)
   /** Non-hover inputs (keys, clicks, navigation) are delivered strictly in order, one POST at a time. */
   const inputChainRef = useRef<Promise<void>>(Promise.resolve())
+  /** The last capture's token while it waits for a second sign-in of the same account. */
+  const secondSignInOfRef = useRef('')
   /** Bumped on every cancel/unmount so a `/start` that resolves afterwards cancels its orphaned session. */
   const captureGenerationRef = useRef(0)
 
@@ -182,6 +186,7 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
           projectId: project.id,
           targetOrigin,
           allowedOrigins: mergedAllowlist,
+          ...(secondSignInOfRef.current ? { secondSignInOf: secondSignInOfRef.current } : {}),
         }),
       })
       const payload = (await res.json().catch(() => ({}))) as {
@@ -252,6 +257,8 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
       }
       resetLiveState()
       setCapturedToken(payload.captureToken)
+      secondSignInOfRef.current = payload.summary?.needsSecondSignIn ? payload.captureToken : ''
+      if (payload.summary?.needsSecondSignIn) setCaptureError(SECOND_SIGN_IN_NOTICE)
       setImportedStorageStateJson('')
       setImportJsonText('')
 
