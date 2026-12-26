@@ -295,11 +295,13 @@ test('the time limit reads "time ran out", and every other result has its own wo
     [
       unusable,
       { kind: 'failed_model', error } as const,
+      { kind: 'failed_request_size', error } as const,
       { kind: 'failed_host', error } as const,
     ].map(result => [leadStatus(result).label, leadResult(result, String)]),
     [
       ['failed', 'unusable reply'],
       ['failed', 'model error'],
+      ['failed', 'request over size limit'],
       ['failed', 'host error'],
     ],
   )

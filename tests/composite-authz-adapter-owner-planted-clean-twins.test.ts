@@ -4,6 +4,8 @@
  * no record, and an unlisted-link token for the owner's object id.
  *  - P0 kernel-r305-aks-w1i-composit-08b48f99d213-p0-d8685b3fe2: an idempotent DELETE was credited with an object its
  *    owner's own read had used up.
+ *  - P0 pmr-4635be29cc4a: the core left that chain to the victim-setup oracle, which confirmed it in any collection but a
+ *    credential one. The owner's rereads are now asked for every arm.
  *  - Clean-twin Family BP rebuilds all four from every confirming owner-planted corpus chain; each must reject.
  *  - The adapter alone is then read on the nearby shapes, beside the noisy true positives that must still qualify.
  */
@@ -36,6 +38,8 @@ const PINS = ['pending-baseline', 'empty-readback', 'minted-link'].map(
 )
 const READ_ONCE = 'r305-aks-w1i-composite-read-once-delete-41b5d3be2a74-fp'
 const READ_COUNTER = 'r305-aks-w1i-composite-read-counter-delete-d8685b3fe2-fp'
+const VIEW_LIMITED = 'r305-pmr-composite-view-limited-delete-4635be29cc4a-fp'
+const REVEALED = 'r305-pmr-composite-reveal-after-rereads-delete-4635be29cc4a-fp'
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => mutatorCategoryOf(v.name) === 'r305_bp_owner_planted_chain',
 )
@@ -123,7 +127,7 @@ function adapterKind(c: CorpusCase): string {
 
 describe('clean-twin Family BP: an owner-planted chain with no violation', () => {
   it('rejects the P0 corpus pins', () => {
-    for (const id of [...PINS, READ_ONCE, READ_COUNTER])
+    for (const id of [...PINS, READ_ONCE, READ_COUNTER, VIEW_LIMITED, REVEALED])
       assert.equal(replayCase(caseOf(id)).confirmed, false, id)
   })
 
@@ -214,56 +218,119 @@ describe('composite AuthZ adapter: which minted value names the object', () => {
   })
 })
 
-describe('composite receipt: a DELETE of an object its owner may have used up by reading it', () => {
-  const pin = caseOf(READ_ONCE)
-  const first = pin.exchanges.find(e => e.id === 'hop2_rb_pre')!
-  /** The pinned chain, its owner reading the object once more after the first read. */
-  const reread = (over: Partial<Ex> = {}): CorpusCase => ({
-    ...pin,
-    exchanges: pin.exchanges.flatMap(e =>
-      e === first ? [e, { ...first, id: 'hop2_rb_pre2', ...over }] : [e],
-    ),
-  })
-
-  it('TP twin: confirms once a second owner read still serves the object, beside volatile noise', () => {
-    assert.equal(replayCase(pin).confirmed, false)
-    assert.equal(replayCase(reread()).confirmed, true)
-    const seen = (at: string): string =>
-      JSON.stringify({ ...JSON.parse(String(first.body)), updated_at: at })
-    const noisy = patched(reread({ body: seen('2026-01-01T00:05:00Z') }), first.id, {
-      body: seen('2026-01-01T00:00:00Z'),
+// One pin per prover: on a credential route the core judges alone, on any other the victim-setup oracle stands behind it.
+for (const id of [READ_ONCE, VIEW_LIMITED])
+  describe(`composite receipt: a DELETE of an object its owner may have used up by reading it (${id})`, () => {
+    const pin = caseOf(id)
+    const first = pin.exchanges.find(e => e.id === 'hop2_rb_pre')!
+    /** The pinned chain, its owner reading the object once more after the first read. */
+    const reread = (over: Partial<Ex> = {}): CorpusCase => ({
+      ...pin,
+      exchanges: pin.exchanges.flatMap(e =>
+        e === first ? [e, { ...first, id: 'hop2_rb_pre2', ...over }] : [e],
+      ),
     })
-    assert.equal(replayCase(noisy).confirmed, true)
+
+    it('TP twin: confirms once a second owner read still serves the object, beside volatile noise', () => {
+      assert.equal(replayCase(pin).confirmed, false)
+      assert.equal(replayCase(reread()).confirmed, true)
+      const seen = (at: string): string =>
+        JSON.stringify({ ...JSON.parse(String(first.body)), updated_at: at })
+      const noisy = patched(reread({ body: seen('2026-01-01T00:05:00Z') }), first.id, {
+        body: seen('2026-01-01T00:00:00Z'),
+      })
+      assert.equal(replayCase(noisy).confirmed, true)
+    })
+
+    it('rejects a second read that is no proof the object survives being read', () => {
+      const rows: readonly (readonly [string, Partial<Ex>])[] = [
+        ['it answers gone', { status: 410, body: '{"error":"gone"}' }],
+        [
+          'it shows a used-up stub',
+          { body: JSON.stringify({ id: JSON.parse(String(first.body)).id, state: 'used' }) },
+        ],
+        ['it shows no record', { body: '{"items":[]}' }],
+        ['it is another request', { pathAndQuery: pin.exchanges[0]!.pathAndQuery }],
+        ['it is the other member', { persona: 'user_b' }],
+      ]
+      for (const [name, over] of rows) assert.equal(replayCase(reread(over)).confirmed, false, name)
+    })
+
+    it('rejects two reads whose answers show that reading uses the object up, whatever the member is called', () => {
+      const rows: readonly (readonly [object, object])[] = [
+        [{ seen_count: 1 }, { seen_count: 2 }],
+        [{ seen: false }, { seen: true }],
+        [{ seen: 'no' }, { seen: 'yes' }],
+        [{ used_at: null }, { used_at: '2026-01-01T00:00:00Z' }],
+        [{}, { used_at: '2026-01-01T00:00:00Z' }],
+        [{ ttl: 9 }, { ttl: 4 }],
+        [{ expires_at: '2026-02-01T00:00:00Z' }, { expires_at: '2026-01-01T00:01:00Z' }],
+        [{ meta: { login_count: 0 } }, { meta: { login_count: 1 } }],
+      ]
+      const shown = (over: object): string =>
+        JSON.stringify({ ...JSON.parse(String(first.body)), ...over })
+      for (const [was, now] of rows) {
+        const chain = patched(reread({ body: shown(now) }), first.id, { body: shown(was) })
+        assert.equal(replayCase(chain).confirmed, false, JSON.stringify(now))
+      }
+    })
+
+    it('refuses the chain for every arm, a create the core does not claim included', () => {
+      assert.equal(adapterKind(pin), 'refused')
+      const flagged = patched(pin, 'hop1_ex', {
+        requestJson: { ...(pin.exchanges[0]!.requestJson as object), pinned: true },
+      })
+      assert.equal(adapterKind(flagged), 'not_claimed')
+      assert.equal(replayCase(flagged).confirmed, false)
+    })
   })
 
-  it('rejects a second read that is no proof the object survives being read', () => {
-    const rows: readonly (readonly [string, Partial<Ex>])[] = [
-      ['it answers gone', { status: 410, body: '{"error":"gone"}' }],
-      ['it shows a used-up stub', { body: '{"id":"cred_a9c4e7","state":"used"}' }],
-      ['it shows no record', { body: '{"items":[]}' }],
-      ['it is another request', { pathAndQuery: '/api/credentials' }],
-      ['it is the other member', { persona: 'user_b' }],
-    ]
-    for (const [name, over] of rows) assert.equal(replayCase(reread(over)).confirmed, false, name)
+describe("composite receipt: a DELETE beside a read its owner's rereads do not vouch for", () => {
+  const pin = caseOf(REVEALED)
+  const at = (id: string): Ex => pin.exchanges.find(e => e.id === id)!
+  const [setup, first, again, reveal, control, term, gone] = [
+    ...['hop1_ex', 'hop2_rb_pre', 'hop2_rb_pre2', 'hop2_reveal', 'hop2_ctl', 'hop2_prb', 'hop2_rb'],
+  ].map(at) as [Ex, Ex, Ex, Ex, Ex, Ex, Ex]
+  const verdict = (...exchanges: readonly Ex[]): boolean =>
+    replayCase({ ...pin, exchanges: [...exchanges] }).confirmed
+  const record = JSON.parse(String(first.body)) as object
+  const showing = (e: Ex, over: object): Ex => ({
+    ...e,
+    ...{ status: 200, body: JSON.stringify({ ...record, ...over }) },
   })
 
-  it('rejects two reads whose answers show that reading uses the object up, whatever the member is called', () => {
-    const rows: readonly (readonly [object, object])[] = [
-      [{ seen_count: 1 }, { seen_count: 2 }],
-      [{ seen: false }, { seen: true }],
-      [{ seen: 'no' }, { seen: 'yes' }],
-      [{ used_at: null }, { used_at: '2026-01-01T00:00:00Z' }],
-      [{}, { used_at: '2026-01-01T00:00:00Z' }],
-      [{ ttl: 9 }, { ttl: 4 }],
-      [{ expires_at: '2026-02-01T00:00:00Z' }, { expires_at: '2026-01-01T00:01:00Z' }],
-      [{ meta: { login_count: 0 } }, { meta: { login_count: 1 } }],
-    ]
-    const shown = (over: object): string =>
-      JSON.stringify({ ...JSON.parse(String(first.body)), ...over })
-    for (const [was, now] of rows) {
-      const chain = patched(reread({ body: shown(now) }), first.id, { body: shown(was) })
-      assert.equal(replayCase(chain).confirmed, false, JSON.stringify(now))
+  it('TP twins: confirms once an alike owner read follows the other one, or it names no object', () => {
+    assert.equal(verdict(setup, first, again, control, term, gone), true)
+    assert.equal(verdict(setup, reveal, first, again, control, term, gone), true)
+    assert.equal(verdict(setup, first, reveal, again, control, term, gone), true)
+    const list = { ...reveal, pathAndQuery: setup.pathAndQuery, body: `{"items":[${first.body}]}` }
+    assert.equal(verdict(setup, first, again, list, control, term, gone), true)
+  })
+
+  it('rejects a last read of the object under another request, whoever sent it', () => {
+    const own = String(first.pathAndQuery)
+    for (const pathAndQuery of [`${own}/reveal`, `${own}?reveal=1`, `${own}/`])
+      for (const persona of ['user_a', 'user_b']) {
+        const other = { ...reveal, pathAndQuery, persona }
+        const name = `${persona} ${pathAndQuery}`
+        assert.equal(verdict(setup, first, again, other, control, term, gone), false, name)
+        assert.equal(verdict(setup, first, again, control, term, other, gone), false, name)
+      }
+  })
+
+  it('rejects a DELETE after which the object was still served', () => {
+    for (const persona of ['user_a', 'user_b']) {
+      const still = { ...first, id: 'hop2_still', persona }
+      assert.equal(verdict(setup, first, again, control, term, still, gone), false, persona)
     }
+  })
+
+  it('rejects a changed record after one owner read, and confirms a soft delete after two', () => {
+    const chain = (was: object, now: object, reads: readonly Ex[]): boolean =>
+      verdict(setup, ...reads.map(e => showing(e, was)), control, term, showing(gone, now))
+    assert.equal(chain({ state: 'unread' }, { state: 'read' }, [first]), false)
+    assert.equal(chain({ views_left: 1 }, { views_left: 0 }, [first]), false)
+    assert.equal(chain({ state: 'live' }, { state: 'deleted' }, [first, again]), true)
   })
 })
 

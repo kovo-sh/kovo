@@ -41,7 +41,8 @@ export function renderWorkerModeLine(mode: WorkerMode): string {
         'handler to the data access, and make the strongest case that it is safe. A direct guard you read on that path ' +
         'that plainly covers this route and oracle settles nothing yet: note its file:line. ' +
         "Step B, live proof: first write one minimal two-persona control-vs-variant differential on the handler's real " +
-        'HTTP verb, run it with `kovo-run` and mark its probe with `kovo.prove({ setup, control, probe })`: ' +
+        'HTTP verb, run it with `kovo-run` (`kovo-run --oracle <id>` when the lead names an oracle) and mark its probe with ' +
+        '`kovo.prove({ setup, control, probe })`: ' +
         'in setup, principal_b creates or reads an object; in control, principal_a requests its own baseline object; ' +
         "in probe, principal_a sends the same request with principal_b's object as the only variant_input. " +
         'The host sends the anonymous control itself. When the lead is not about reaching an object, keep the shape: ' +

@@ -82,6 +82,8 @@
  * rest of each spec byte-identical.
  * The host's anonymous replay of the bystander read (optional host role `anonControl` and its note) re-pinned
  * forced_session_invalidation.
+ * The step_up_bypass `effect` summary listing the 7 session_elevation arms and the kovo.jar() custody rules re-pinned
+ * protocol_state.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -118,7 +120,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:anti_abuse_parity', '4a8a21d35df9f042'],
   ['route:signed_url_upload_policy', '1305a2cdd199b156'],
   ['route:egress_exfil', '98bd841abe525326'],
-  ['route:protocol_state', '56f85f88ca85a0ac'],
+  ['route:protocol_state', '925bdf0ef402fdc0'],
   ['route:forced_session_invalidation', '30f2cd246d4e33c4'],
   ['route:credential_redemption', '357ed4db3e82ef56'],
   ['route:timing_dose', 'ef84137da77b0e5e'],
@@ -138,7 +140,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '01aa9ab1d40aa0a51969a6f2782628946246422f228061c4e1d952546ca0e197'
+const PRE_SPLIT_REGISTRY_SHA256 = 'c13caa2922a6da359686ba3d68e6b9dc5e098dc76bcb522466c09a00f1da5fd4'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

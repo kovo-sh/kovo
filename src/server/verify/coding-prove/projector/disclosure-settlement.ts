@@ -15,10 +15,13 @@ import type { PreparedSettlementContext } from '../oracle-module-contract.ts'
 import {
   buildSensitiveDisclosureCausalRequest,
   disclosureArmIds,
+  sameRequest,
   type SensitiveDisclosureBindResult,
   type SensitiveDisclosureCausalSpec,
   type SensitiveDisclosureUnarmedReason,
 } from '../prove-causal-disclosure-producer.ts'
+import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
+import { isWireOk } from '../support/wire-reading.ts'
 import { causalMissRejection } from '../causal/producer-kit.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import { withRejectFacts, type RoundRejectFacts } from '../prove-reject-facts-types.ts'
@@ -49,16 +52,18 @@ export function settlePreparedDisclosure(
   if (prepared.kind === 'settled') return prepared.result
   const probePath = normalizePathTemplate(prepared.exposurePath)
   const settled = judgeDisclosure(core, sealDisclosure(envelope, prepared.bound))
-  if (settled.kind === 'unarmed')
+  if (settled.kind === 'unarmed') {
+    const code = unarmedRejectCodeOf(settled.reason, envelope)
     return withRejectFacts(
       rejectedSettlement(
         probePath,
-        'causal_disclosure_unarmed',
+        code,
         `Host custody could not arm the disclosure: ${settled.reason.kind}.`,
-        `causal_disclosure_unarmed.${settled.reason.kind}`,
+        `${code}.${settled.reason.kind}`,
       ),
       unarmedControlGapOf(settled.reason),
     )
+  }
   const { result, request } = settled
   if (!result.ok) return causalMissRejection(probePath, result)
   return confirmedSettlement(result.verdict, probePath, result.verdict.reason, {
@@ -102,6 +107,52 @@ function unarmedReasonLabel(r: SensitiveDisclosureUnarmedReason): string {
       const unreachable: never = r
       throw new TypeError(`unknown disclosure unarmed reason ${JSON.stringify(unreachable)}`)
     }
+  }
+}
+
+/**
+ * Whether the round recorded an anonymous send of every exposure's own request and none was served. The producer names a
+ * mint gap before it looks for that control, and the Tier 2 anonymous veto skips this family, so it is read here.
+ */
+function anonymousRefusedEveryExposure({
+  exchanges,
+}: Pick<ProofRoundEnvelope, 'exchanges'>): boolean {
+  const exposures = exchanges.filter(e => e.roleTag === 'exposure')
+  return (
+    exposures.length > 0 &&
+    exposures.every(exposure => {
+      const anon = exchanges.filter(
+        e => e.actorPersona === ANONYMOUS_PERSONA && sameRequest(e, exposure),
+      )
+      return anon.length > 0 && !anon.some(isWireOk)
+    })
+  )
+}
+
+/**
+ * The host code of an unarmed disclosure. A gap in Tier 1 custody alone is a `structural_block` Tier 2 may review, but
+ * only beside a refused anonymous control; a missing arm, an anonymous viewer or a missing anonymous control never is.
+ */
+export function unarmedRejectCodeOf(
+  reason: SensitiveDisclosureUnarmedReason,
+  round: Pick<ProofRoundEnvelope, 'exchanges'>,
+): 'causal_disclosure_custody_blocked' | 'causal_disclosure_unarmed' {
+  switch (reason.kind) {
+    case 'secret_mint_unbound':
+    case 'secret_mint_ambiguous':
+    case 'third_tenant_control_missing':
+    case 'outranked_peer_denial_missing':
+    case 'withheld_pair_untagged':
+    case 'victim_tenancy_unattested':
+      return anonymousRefusedEveryExposure(round)
+        ? 'causal_disclosure_custody_blocked'
+        : 'causal_disclosure_unarmed'
+    case 'anon_control_missing':
+    case 'viewer_anonymous':
+    case 'arm_unrecorded':
+      return 'causal_disclosure_unarmed'
+    default:
+      return assertNever(reason, 'SensitiveDisclosureUnarmedReason')
   }
 }
 

@@ -71,7 +71,10 @@ const resetOf = (file: string): WarmPodResetPort => ({
     {
       kind: 'cloned_db',
       engine: 'mariadb',
-      resetToTemplate: async () => execSql(file, 'UPDATE sessions SET touched = 0'),
+      restore: {
+        kind: 'frozen_s0',
+        resetToTemplate: async () => execSql(file, 'UPDATE sessions SET touched = 0'),
+      },
       journal: {
         kind: 'journal_attested',
         journal: { engine: 'mariadb', container: 'fork-db', client: ['mariadb'] },

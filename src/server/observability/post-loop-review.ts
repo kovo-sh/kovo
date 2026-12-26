@@ -74,6 +74,8 @@ const resultSchema = z.discriminatedUnion('kind', [
   ...settledSchema.options,
   errored('failed_budget'),
   errored('failed_model'),
+  /** The review's own request was over Kovo's size limit, so it was never sent. */
+  errored('failed_request_size'),
   errored('failed_host'),
   /** The review's time limit ended it. */
   bare('failed_timeout'),
@@ -85,6 +87,7 @@ export type ReviewResult = z.infer<typeof resultSchema>
 export type ReviewFailureKind =
   | 'failed_budget'
   | 'failed_model'
+  | 'failed_request_size'
   | 'failed_host'
   | 'failed_timeout'
   | 'interrupted'

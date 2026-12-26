@@ -107,14 +107,18 @@ describe('fork-vs-live text matches the host fork custody', () => {
 })
 
 describe('one kovo-run form, newPage and the 2x-run rule', () => {
-  it('delegation text names plain kovo-run, never --prove or a stop order', () => {
+  it('delegation text names kovo-run and the lead oracle flag, never --prove or a stop order', () => {
     const brief = renderRootBrief({
       target: 'https://app-a.test/',
       targetMode: { kind: 'blackbox', liveBaseUrl: 'https://app-a.test' },
       maxChildren: 2,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
-    assert.match(brief, /kovo\.prove script \(plain `kovo-run`, no flag\)/)
+    assert.match(
+      brief,
+      /kovo\.prove script run with `kovo-run`, or `kovo-run --oracle <id>` when the lead names an oracle/,
+    )
+    assert.doesNotMatch(brief, /no flag/)
     for (const text of [brief, SPAWN_WORKER_PI_TOOL.description]) {
       assert.match(text, /host (itself )?starts one prover on (every|each) open/)
       assert.doesNotMatch(text, /--prove|then return|and returns/)

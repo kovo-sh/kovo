@@ -554,6 +554,7 @@ describe('write-side guard basis', () => {
       leadId: 'lead',
       system: '',
       caseFile: '',
+      priorBodies: [],
       verdictTool: { name: 'submit_verdict', description: '', parameters: {} },
       ...WRITE,
     }

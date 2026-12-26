@@ -28,9 +28,9 @@
  *     an `AggregateError` of socket resets, ...: `worker.failed_isolated.unexpected`). Either way its report `summary`
  *     names every unwrapped cause (`describeFailure`: `AggregateError.errors[]` + `cause` chains) and the Root is woken;
  *     siblings keep going. A child whose own shell stays dead through replacement containers while the run's other shells
- *     are healthy also retires alone (`worker.failed_isolated.sandbox_dead`). A `context_overflow` is that child's own
- *     conversation, never the shared provider: it retires the child alone. Only another non-isolatable typed provider
- *     failure (a request-level status, a hard auth / quota dead pool: the same provider every session shares), a dead
+ *     are healthy also retires alone (`worker.failed_isolated.sandbox_dead`). A `context_overflow` or
+ *     `request_size_limit` is that child's own conversation, never the shared provider: it retires the child alone.
+ *     Only another non-isolatable typed provider failure (a request-level status, a hard auth / quota dead pool: the same provider every session shares), a dead
  *     worker sandbox (`sandbox_unavailable`, or shells dead run-wide: `shell-health.ts`) or a runtime contract breach
  *     (a host defect, even after a stop) fails the run closed through `failRun`.
  *   - The run's peak live-agent count (the Root + running children) is recorded as `PEAK_CONCURRENCY_COUNTER`.

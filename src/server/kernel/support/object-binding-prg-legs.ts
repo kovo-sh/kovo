@@ -25,6 +25,7 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
+import { isAsciiDigit, isAsciiLetter } from './ascii-class.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
 import { observedBodyText, requestBodyObservation } from './body-presence.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
@@ -84,8 +85,6 @@ import {
   aliasAction,
   aliasRoute,
   foreignSighted,
-  isAsciiDigit,
-  isAsciiLetter,
   isRead,
   isRouteWord,
   isStaticWord,
@@ -106,7 +105,7 @@ import type {
   PrgRefusal,
   PrgSealedCase,
 } from './object-binding-prg-arms.ts'
-import { boundedContains } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 
 /** `node`'s ONE path slot in the URI reference `ref` resolved against `base`'s request (same origin only), or `null`. */
 function uriNodeSlot(

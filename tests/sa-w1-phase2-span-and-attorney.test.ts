@@ -283,6 +283,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
         leadId: 'lead-1',
         system: 'Review the source.',
         caseFile: 'One case.',
+        priorBodies: [],
         verdictTool: {
           name: 'submit_verdict',
           description: 'Submit.',

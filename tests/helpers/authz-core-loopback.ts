@@ -128,6 +128,8 @@ export interface AppCopy {
 export interface AuthzLoopbackRound {
   readonly oracle: string
   readonly script: string
+  /** A settled proof of the same run, before this one: its exchanges are outside the round. */
+  readonly earlier?: string
   readonly guard: Guard
   readonly tenants: Readonly<Record<Who, string>>
   readonly mode?: string
@@ -175,6 +177,8 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
     },
   )
   try {
+    if (round.earlier !== undefined)
+      await rt.kernel.runProofScript({ oracle, script: round.earlier })
     const out = await rt.kernel.runProofScript({ oracle, script, ...(mode ? { mode } : {}) })
     const counters = rt.counters()
     const authz = Object.entries(counters).filter(([k]) =>

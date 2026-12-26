@@ -1214,6 +1214,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       leadId: 'lead',
       system: sourceReviewerSystemPromptOf(WRITE_PREMISE.scope, 'source_claim'),
       caseFile: '',
+      priorBodies: [],
       verdictTool: submitVerdictTool({ labels: LABELS, ...WRITE_PREMISE }),
       labels: LABELS,
       ...WRITE_PREMISE,

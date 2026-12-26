@@ -8,7 +8,8 @@
     "files": [
       "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/receipts/composite-receipt-4.ts",
-      "src/server/kernel/receipts/composite-receipt-6.ts"
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/support/response-json.ts"
     ],
     "classes": [
       "idor",

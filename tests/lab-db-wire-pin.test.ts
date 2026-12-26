@@ -361,9 +361,12 @@ describe('read sessions are gone before their database is reset or removed', () 
         {
           kind: 'cloned_db',
           engine: 'mariadb',
-          resetToTemplate: async () => {
-            drainsAtReset.push(drained.length)
-            write(file, 'DELETE FROM t WHERE id = 9')
+          restore: {
+            kind: 'frozen_s0',
+            resetToTemplate: async () => {
+              drainsAtReset.push(drained.length)
+              write(file, 'DELETE FROM t WHERE id = 9')
+            },
           },
           journal: {
             kind: 'journal_attested',

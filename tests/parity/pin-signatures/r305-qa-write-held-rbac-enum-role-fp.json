@@ -1,0 +1,4 @@
+{
+  "id": "r305-qa-write-held-rbac-enum-role-fp",
+  "signature": "intra_tenant_rbac_bfla/readback_no_state_delta"
+}

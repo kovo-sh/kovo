@@ -13,7 +13,8 @@
  *     settled tail re-read, read through the kernel's own wire-leaf extraction; none or several fail closed as
  *     `ambiguous_conservation_leaf` (the host never picks among candidates, and a stale `after` never hides the leaf);
  *   - `zeroInterveningMutations`: each twin dialed its own host-checked-out fork of `S_0`, so no other client's write
- *     reached either window (live fresh-state twins share the target with every other client: never attested).
+ *     reached either window (live fresh-state twins share the target with every other client: never attested, and the
+ *     rejection names the recorded reason the twins had no forks, {@link forkLossOf}).
  * Every field is host custody; only the kernel decides the verdict.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -35,7 +36,12 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { roundTwinsOf, type ProveTwinRun } from './prove-sealed-round-facts.ts'
+import {
+  roundTwinsOf,
+  serialFirstLiveRace,
+  type ProveCallTwins,
+  type ProveTwinRun,
+} from './prove-sealed-round-facts.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { sealRoundExchange } from './support/seal-round-exchange.ts'
 
@@ -55,8 +61,12 @@ export type ConservationShape =
       readonly cited: readonly RecordedProveExchange[]
       /** The burst twin's first arm (the settlement's path template). */
       readonly probe: RecordedProveExchange
+      readonly forkLoss: ForkLoss
     }
   | ConservationGap
+
+/** Why the twins could not attest `zeroInterveningMutations` (`none`: no twin ran on the live target). */
+type ForkLoss = { readonly kind: 'none' } | { readonly kind: 'live_twins'; readonly detail: string }
 
 type SettledTwin = ConservationTwin & { readonly afterConfirm: WitnessedWireExchange }
 
@@ -104,13 +114,38 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
     transcript: state.exchanges.map(e => sealRoundExchange(core, state, e)),
   }
   const ids = [burst, serial].flatMap(r => [r.fresh, r.before, ...r.arms, r.after, r.afterConfirm!])
-  return { kind: 'shaped', input, cited: ids.map(exOf), probe: exOf(burst.arms[0]!) }
+  return {
+    kind: 'shaped',
+    input,
+    cited: ids.map(exOf),
+    probe: exOf(burst.arms[0]!),
+    forkLoss: forkLossOf(twins),
+  }
 }
 
 /** Whether two twins each dialed their own fork (a live fresh-state twin attests no isolation from other clients). */
 function ownForks(a: ProveTwinRun, b: ProveTwinRun): boolean {
   const [x, y] = [a.universe, b.universe]
   return x.kind === 'fork' && y.kind === 'fork' && x.forkId !== y.forkId
+}
+
+/**
+ * The host-recorded reason the twins ran on the live target instead of their own forks, and what would change it. A race
+ * the host met mid-round ran in place, serial twin first ({@link serialFirstLiveRace}): the script can win its forks
+ * back. Any other live twins ran on a target attested as never forkable: no script change can.
+ */
+function forkLossOf(twins: Extract<ProveCallTwins, { kind: 'twins' }>): ForkLoss {
+  const live = twins.runs.flatMap(r => (r.universe.kind === 'live_fresh_state' ? [r.universe] : []))
+  if (live.length === 0) return { kind: 'none' }
+  const reasons = [...new Set(live.map(u => u.forkUnavailable))].join(', ')
+  const next = serialFirstLiveRace(twins)
+    ? "issue zero HTTP requests before the race and pass twins: 'race' explicitly, so each twin gets its own fork: " +
+      TWINS_FIX
+    : 'this target cannot be forked, so no script change gives the twins their own forks'
+  return {
+    kind: 'live_twins',
+    detail: `the twins ran on the live target, not on their own forks (${reasons}); ${next}`,
+  }
 }
 
 /** Canonical paths of the body leaves numeric on both readbacks whose value moved (kernel wire-leaf extraction). */
@@ -163,7 +198,9 @@ export function settleEconomicConservation(
     return rejectedSettlement(
       resolvedPath,
       machineCode('economic_conservation_rejected', verdict.rejectedBy),
-      verdict.reason,
+      shaped.forkLoss.kind === 'none'
+        ? verdict.reason
+        : `${verdict.reason}: ${shaped.forkLoss.detail}`,
       'economic_conservation',
     )
   return confirmedSettlement(verdict, resolvedPath, 'confirmed', {

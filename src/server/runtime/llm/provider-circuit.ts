@@ -61,6 +61,7 @@ export type ProviderCircuitFailureKind =
   | 'stream_drop'
   | 'context_overflow'
   | 'request_rejected'
+  | 'request_size_limit'
   | 'other'
 
 export interface ProviderCircuitFailureInput {
@@ -306,7 +307,12 @@ function classifyFailure(
   stallTimeoutMs: number,
 ): FailureSeverity {
   // The request's own fault, never the profile's health.
-  if (failure.kind === 'context_overflow' || failure.kind === 'request_rejected') return 'neutral'
+  if (
+    failure.kind === 'context_overflow' ||
+    failure.kind === 'request_rejected' ||
+    failure.kind === 'request_size_limit'
+  )
+    return 'neutral'
   if (failure.kind === 'stall_timeout' || failure.isStallTimeout === true) return 'stall'
   if (
     failure.kind === 'stall' &&
@@ -414,6 +420,7 @@ function failbackFaultKind(kind: ProviderCircuitFailureKind): ProviderFailbackFa
     case 'auth':
     case 'context_overflow':
     case 'request_rejected':
+    case 'request_size_limit':
     case 'other':
       return null
     default: {

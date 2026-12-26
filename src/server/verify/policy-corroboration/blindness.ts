@@ -19,6 +19,7 @@ import {
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
 import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
@@ -83,6 +84,8 @@ export interface ReviewerFact {
   /** Named credential fields sealed (equal values stay equal); every other secret is the renderer's to redact, once. */
   readonly request: CaseBody
   readonly response: CaseBody
+  readonly requestContentType: string | null
+  readonly responseContentType: string | null
   readonly actorPersona: string | null
   readonly actorTenant: string | null
   /** Decided once for every reader (`isAnonymousKisFact`), the capsule's sealed anonymous controls included. */
@@ -189,6 +192,8 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
         status: f.status,
         request: requestBodyOf(f, seal),
         response: responseBodyOf(f, seal),
+        requestContentType: headerCI(f.requestHeaders, 'content-type') || null,
+        responseContentType: headerCI(f.responseHeaders, 'content-type') || null,
         actorPersona: f.actorPersona,
         actorTenant: f.actorTenant,
         isAnonymous: isAnonymousKisFact(snapshot, f),

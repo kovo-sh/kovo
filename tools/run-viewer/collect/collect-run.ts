@@ -33,7 +33,13 @@ import { verifyStoreSchema } from '../../../src/server/storage/store-facade-sche
 import { openReadOnlySqlite } from '../../../src/server/storage/sqlite-read-only.ts'
 import { Store } from '../../../src/server/store.ts'
 import { isTerminalRunStatus } from '../../../src/shared/run-status.ts'
-import { isCurrentFormat } from '../server/run-index.ts'
+import {
+  isCurrentFormat,
+  type RecordedFacts,
+  readRecordedFacts,
+  recordedFacts,
+  withFacts,
+} from '../server/run-index.ts'
 import {
   CollectionBusyError,
   type ManifestEntry,
@@ -41,6 +47,7 @@ import {
   ownerOnlyDir,
   readManifest,
   recordRun,
+  updateRuns,
   type RunLabels,
   withCollectionLock,
 } from './manifest.ts'
@@ -63,7 +70,7 @@ export interface CollectRequest {
   readonly from: string
   /** Null: the folder must hold exactly one run. */
   readonly runId: string | null
-  /** Null: not recorded. The start time always comes from the run, and the cost does unless given. */
+  /** Null: not given. The start time always comes from the run; cost, result and version do unless given. */
   readonly labels: Omit<RunLabels, 'startedAt'>
   /** Folder for the private work copy; on disk, on the source machine. */
   readonly workRoot: string
@@ -196,6 +203,7 @@ interface RunFacts {
   readonly status: string
   readonly startedAt: number | null
   readonly spentUsd: number | null
+  readonly recorded: RecordedFacts
   /** The database holds other runs too. */
   readonly shared: boolean
   readonly sessionIds: ReadonlySet<string>
@@ -203,7 +211,8 @@ interface RunFacts {
   readonly otherSessionIds: ReadonlySet<string>
 }
 
-function readRunFacts(dbPath: string, wanted: string | null): RunFacts {
+/** `source`: the folder with the run's result files. */
+function readRunFacts(dbPath: string, wanted: string | null, source: string): RunFacts {
   const db = openReadOnlySqlite(dbPath)
   try {
     if (!isCurrentFormat(db)) throw olderFormat()
@@ -224,6 +233,7 @@ function readRunFacts(dbPath: string, wanted: string | null): RunFacts {
       status: String(row.status),
       startedAt: number(row.created_at),
       spentUsd: number(row.spent_usd),
+      recorded: recordedFacts(db, runId, source),
       shared: rows.length > 1,
       sessionIds: sessionsOf(true),
       otherRunIds: rows.map(({ id }) => String(id)).filter(id => id !== runId),
@@ -398,14 +408,15 @@ function stageRun(
 
 function labelsOf(request: CollectRequest, run: RunFacts | null, clean: (text: string) => string) {
   const text = (value: string | null) => (value === null ? null : clean(value))
-  const { benchmark, app, kovoVersion, result, costUsd } = request.labels
+  const { benchmark, app, kovoVersion, result, costUsd, plantedFlawFound } = request.labels
   return {
     benchmark: text(benchmark),
     app: text(app),
-    kovoVersion: text(kovoVersion),
-    result: text(result),
+    kovoVersion: text(kovoVersion ?? run?.recorded.kovoVersion ?? null),
+    result: text(result ?? run?.recorded.result ?? null),
     costUsd: costUsd ?? run?.spentUsd ?? null,
     startedAt: run?.startedAt ?? null,
+    ...(plantedFlawFound == null ? {} : { plantedFlawFound }),
   }
 }
 
@@ -503,7 +514,7 @@ function collectInto(dest: string, source: string, request: CollectRequest, work
   try {
     const run = attemptOr('run database could not be read', () => {
       snapshotSqlite(join(dataDir, RUN_DB), workDb)
-      return readRunFacts(workDb, request.runId)
+      return readRunFacts(workDb, request.runId, source)
     })
     if (!hasEnded(source, run.status))
       return refusal(run.runId, `the run is not finished (${run.status})`)
@@ -559,4 +570,32 @@ export function collectRun(request: CollectRequest): CollectResult {
     // Removes the link to the logins folder, never what it points at.
     rmSync(work, { recursive: true, force: true })
   }
+}
+
+export interface ReindexReport {
+  readonly updated: number
+  readonly unchanged: number
+  /** Run IDs of the copies whose database could not be read. */
+  readonly unreadable: readonly string[]
+}
+
+/** Fill in the results and versions the list lacks from the copies themselves. The copies stay as they are. */
+export function reindexRuns(dest: string, workRoot: string): ReindexReport {
+  return withCollectionLock(dest, () => {
+    const unreadable: string[] = []
+    let unchanged = 0
+    const updated = updateRuns(dest, entry => {
+      if (entry.status !== 'collected') return entry
+      let next = entry
+      try {
+        next = withFacts(entry, readRecordedFacts(join(dest, 'runs', entry.runId), entry.runId, workRoot))
+      } catch {
+        unreadable.push(entry.runId)
+        return entry
+      }
+      if (next === entry) unchanged += 1
+      return next
+    })
+    return { updated, unchanged, unreadable }
+  })
 }

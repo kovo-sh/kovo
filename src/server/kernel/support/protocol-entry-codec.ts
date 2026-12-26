@@ -30,11 +30,7 @@ import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import * as FG from '../fact-graph/builder.ts'
 import { isHttp2xx as is2xx, typedOutcomeIsRefusal } from '../fact-graph/predicates.ts'
-import {
-  jsonText,
-  parsedOrUndefined,
-  readResponseJson,
-} from '../invariants/victim-setup-idor-response.ts'
+import { jsonText, parsedOrUndefined, readResponseJson } from './response-json.ts'
 import type { ReceiptTranscriptEntry } from '../ir/proof-receipt-types.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import { decodeUrlencodedPlane } from './decoded-request-plane.ts'

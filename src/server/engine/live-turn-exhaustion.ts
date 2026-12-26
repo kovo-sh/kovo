@@ -8,6 +8,8 @@
  *     untyped 400) and a later partial `context_overflow`: the turn surfaces what the caller can wait out.
  *   - A typed `context_overflow` is surfaced only when EVERY attempt overflowed (a smaller-window backup overflowing
  *     after a primary stall never resets the worker's verbatim history).
+ *   - A `request_size_limit` (Kovo never sent the turn) keeps its kind and names no recovery: the driver ends the turn on
+ *     it, so no later attempt hides it.
  *   - The throw carries the pool's earliest recovery (`PoolRecovery`) read off the run-shared circuit, so the Root
  *     waits for the soonest profile that can serve again instead of a fixed escalating schedule.
  */
@@ -153,9 +155,12 @@ export function exhaustedTurnError(
 ): Error {
   if (surfaced === null) return new Error(message)
   const { kind, status, retryAfterMs, retryable, hard } = surfaced
+  // No profile was asked, and none would take it: an untried sibling is no recovery.
+  const waits: PoolRecovery =
+    kind === 'request_size_limit' ? { kind: 'no_cooling_profile' } : recovery
   return new PoolExhaustedProviderError(
     message,
     { kind, status, retryAfterMs, retryable, hard, cause: surfaced },
-    recovery,
+    waits,
   )
 }

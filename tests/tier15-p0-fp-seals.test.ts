@@ -750,6 +750,7 @@ test('F10: a conviction that admitted the access is open can never be flipped in
     leadId: 'lead-1',
     system: '',
     caseFile: '',
+    priorBodies: [],
     verdictTool: submitVerdictTool(offerOf(labels)),
     ...offerOf(labels),
   }

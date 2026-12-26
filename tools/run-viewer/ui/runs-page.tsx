@@ -11,6 +11,7 @@ import {
   plural,
 } from '../../../src/components/run/format.ts'
 import { cn, runBtn } from '../../../src/components/run/tw.ts'
+import { Badge } from '../../../src/components/ui/badge.tsx'
 import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
 import {
   type DiskReserve,
@@ -20,6 +21,7 @@ import {
   type RunFilters,
   type RunRow,
   type RunsList,
+  splitCaseVariant,
 } from '../shared.ts'
 import { useJson } from './use-json.ts'
 
@@ -245,16 +247,44 @@ function Row({ run }: { run: RunRow }) {
         )}
       </td>
       <td className={CELL}>{run.benchmark ?? <Missing />}</td>
-      <td className={CELL}>{run.app ?? <Missing />}</td>
+      <td className={CELL}>
+        <AppName app={run.app} />
+      </td>
       <td className={cn(CELL, 'font-mono text-[12px]')}>{run.kovoVersion ?? <Missing />}</td>
       <td className={CELL}>
         <Result run={run} />
+        <PlantedFlaw found={run.plantedFlawFound ?? null} />
       </td>
       <td className={cn(CELL, 'text-right tabular-nums')}>
         {run.costUsd === null ? <Missing /> : fmtUsd(run.costUsd)}
       </td>
       <td className={CELL}>{run.from ?? <Missing />}</td>
     </tr>
+  )
+}
+
+export function AppName({ app }: { app: string | null }) {
+  const { name, variant } = splitCaseVariant(app)
+  if (name === null) return <Missing />
+  if (variant === null) return name
+  return (
+    <span title={app ?? undefined}>
+      {name}{' '}
+      <Badge variant={variant === 'vulnerable' ? 'accent' : 'neutral'}>{variant}</Badge>
+    </span>
+  )
+}
+
+/** The verdict of the benchmark's own report; nothing when it is not recorded. */
+export function PlantedFlaw({ found }: { found: boolean | null }) {
+  if (found === null) return null
+  return (
+    <>
+      {' '}
+      <Badge variant={found ? 'ok' : 'warn'}>
+        {found ? 'planted flaw found' : 'planted flaw missed'}
+      </Badge>
+    </>
   )
 }
 

@@ -111,7 +111,8 @@ export function renderRootBrief(f: RootBriefFacts): string {
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
     'Split (same tools): your finders read disjoint areas and post kovo-board leads; the host starts one prover on ' +
-      'each open lead, which triages it in source and settles it with a kovo.prove script (plain `kovo-run`, no flag). ' +
+      'each open lead, which triages it in source and settles it with a kovo.prove script run with `kovo-run`, ' +
+      'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
       'To have a hypothesis of your own proved, post it as a lead; to add facts for a running prover, message_worker it.',
     'Worker briefs: a finder gets an area and concrete starting points.',
     ...focusReportLines(f.focusReport),

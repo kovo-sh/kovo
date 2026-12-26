@@ -85,6 +85,7 @@ export const KOVO_PROVIDER_FAILURE_MESSAGES = Object.freeze({
   streamDropped: 'The model stream dropped before completion.',
   notStreaming: 'The provider did not return a streaming response.',
   streamFailed: 'The model stream failed before completion.',
+  requestSizeLimit: 'The model request exceeded Kovo’s size limit.',
 })
 
 export function extractConciseProviderErrorDetail(
@@ -487,6 +488,7 @@ const KOVO_MESSAGE_KIND: ReadonlyMap<string, ProviderFailureKind> = new Map([
   [KOVO_PROVIDER_FAILURE_MESSAGES.streamDropped, 'stream_drop'],
   [KOVO_PROVIDER_FAILURE_MESSAGES.notStreaming, 'stream_drop'],
   [KOVO_PROVIDER_FAILURE_MESSAGES.streamFailed, 'stream_drop'],
+  [KOVO_PROVIDER_FAILURE_MESSAGES.requestSizeLimit, 'request_size_limit'],
 ])
 
 /** Kovo-minted HTTP failure message -> status: every fixed `FAILURE_POLICY` rule message (first listed status). */

@@ -36,7 +36,7 @@ import type {
   PoolLaunchOutcome,
   StartedUniverse,
 } from '../src/server/runtime/lab/lab-fork-pool-types.ts'
-import { resetWarmPod } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import { resetWarmPod, takeDbBaselines } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import type { WarmPodResetPort } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { openForkWarmReset } from '../src/server/runtime/lab/lab-fork-warm-reset.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -113,7 +113,7 @@ const resetPort = (reset: (signal: AbortSignal) => Promise<void>): WarmPodResetP
     {
       kind: 'cloned_db',
       engine: 'mariadb',
-      resetToTemplate: reset,
+      restore: { kind: 'frozen_s0', resetToTemplate: reset },
       journal: {
         kind: 'journal_attested',
         journal: { engine: 'mariadb', container: 'fork-db', client: ['mariadb'] },
@@ -499,52 +499,82 @@ describe('openForkWarmReset: the production port of a cloned server', () => {
   }
   const isolation = { clones: [{ live: own, container: 'clone-1' }] }
 
-  function clone(replay: (signal: AbortSignal) => Promise<string>) {
+  /** The clone's engine; `script` answers what runs over its baseline file: the capture first, then each replay. */
+  function clone(script: (signal: AbortSignal, at: 'capture' | 'replay') => Promise<string>) {
     const calls: string[][] = []
     const run = async (argv: readonly string[], signal: AbortSignal): Promise<string> => {
       calls.push([...argv])
-      return argv.join(' ').includes('general_log') ? JOURNAL : replay(signal)
+      if (argv[0] === 'inspect') return '["/clone-1",[],"/",[],{},{},""]'
+      if (argv.join(' ').includes('general_log')) return JOURNAL
+      if (!argv.includes(BASELINE)) return '' // no sibling database
+      return script(signal, argv.includes('mariadb-dump') ? 'capture' : 'replay')
     }
     return { calls, exec: { run, readSession: HERMETIC_READS } }
   }
-
-  it('dumps nothing: a reset replays the S_0 file staged in the clone, never the live server', async () => {
-    const c = clone(async () => '')
-    const port = openForkWarmReset(c.exec, {
+  const BASELINE = '/var/lib/mysql/kovo-post-boot-reset.sql'
+  const portOver = (exec: ReturnType<typeof clone>['exec']) => {
+    const port = openForkWarmReset(exec, {
       ...{ kind: 'cloned_servers', servers: [MARIADB_S0], isolation },
     })
-    assert.ok(port.kind === 'bound')
-    assert.equal(c.calls.length, 0, 'a fork that is never reset runs nothing')
-    assert.deepEqual(await resetWarmPod(port, AbortSignal.timeout(4_000)), { kind: 'reset' })
-    const [replay = []] = c.calls
-    assert.ok(replay.includes('/var/lib/mysql/kovo-s0-reset.sql'))
-    assert.ok(
-      replay.includes('--init-command=SET SESSION sql_log_off=1, SESSION lock_wait_timeout=1'),
+    return port.kind === 'bound' ? port : assert.fail(port.reason)
+  }
+  const soon = (): AbortSignal => AbortSignal.timeout(4_000)
+
+  it('takes one dump of the clone, never of the live server, and every reset replays it', async () => {
+    const c = clone(async () => '')
+    const port = portOver(c.exec)
+    assert.equal(c.calls.length, 0, 'a fork no later round can get runs nothing')
+    await takeDbBaselines(port, soon())
+    await assert.rejects(takeDbBaselines(port, soon()), /already taken/)
+    const over = () => c.calls.filter(argv => argv.includes(BASELINE))
+    for (let round = 0; round < 2; round++)
+      assert.deepEqual(await resetWarmPod(port, soon()), { kind: 'reset' })
+    assert.deepEqual(
+      over().map(argv => argv.includes('mariadb-dump')),
+      [true, false, false],
     )
-    assert.ok(!c.calls.some(argv => argv.includes('mariadb-dump')))
+    assert.ok(
+      over()[1]?.includes('--init-command=SET SESSION sql_log_off=1, SESSION lock_wait_timeout=1'),
+    )
     assert.ok(c.calls.every(argv => argv.includes('clone-1') && !argv.includes('live-db')))
   })
 
-  it('a failed or aborted replay refuses the reset with its cause', async () => {
-    const reset = (replay: (signal: AbortSignal) => Promise<string>, signal: AbortSignal) => {
-      const port = openForkWarmReset(clone(replay).exec, {
-        ...{ kind: 'cloned_servers', servers: [MARIADB_S0], isolation },
-      })
-      return port.kind === 'bound' ? resetWarmPod(port, signal) : assert.fail(port.reason)
+  it('no baseline, or one that failed, refuses every reset and is never taken again', async () => {
+    const c = clone(() => Promise.reject(new Error('disk full')))
+    const port = portOver(c.exec)
+    const refused = async () => {
+      const out = await resetWarmPod(port, soon())
+      return out.kind === 'cold_fork' ? out.reason : out.kind
     }
-    assert.deepEqual(
-      await reset(() => Promise.reject(new Error('disk full')), AbortSignal.timeout(4_000)),
-      { kind: 'cold_fork', reason: 'reset_failed: disk full' },
-    )
+    assert.match(await refused(), /no post-boot baseline was taken/)
+    assert.deepEqual(c.calls, [])
+    await assert.rejects(takeDbBaselines(port, soon()), /disk full/)
+    const tried = c.calls.length
+    assert.match(await refused(), /no post-boot baseline was taken/)
+    await assert.rejects(takeDbBaselines(port, soon()), /already taken/)
+    assert.equal(c.calls.length, tried, 'neither reaches the clone')
+  })
+
+  it('a failed or aborted replay refuses the reset with its cause', async () => {
+    const reset = async (replay: (signal: AbortSignal) => Promise<string>, signal: AbortSignal) => {
+      const c = clone(async (s, at) => (at === 'capture' ? '' : replay(s)))
+      const port = portOver(c.exec)
+      await takeDbBaselines(port, soon())
+      return resetWarmPod(port, signal)
+    }
+    assert.deepEqual(await reset(() => Promise.reject(new Error('disk full')), soon()), {
+      kind: 'cold_fork',
+      reason: 'reset_failed: disk full',
+    })
     const caller = new AbortController()
     const hung = reset(
       signal =>
-        new Promise((_, reject) =>
-          signal.addEventListener('abort', () => reject(signal.reason as Error)),
-        ),
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason as Error))
+          caller.abort(new Error('round over'))
+        }),
       caller.signal,
     )
-    caller.abort(new Error('round over'))
     assert.deepEqual(await hung, { kind: 'cold_fork', reason: 'reset_failed: round over' })
   })
 

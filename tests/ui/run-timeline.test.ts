@@ -725,7 +725,12 @@ test('run timeline page', async t => {
   const vite = join(REPO_ROOT, 'node_modules/vite/bin/vite.js')
   const build = ['build', 'tools/run-viewer', '--outDir', pagesDir, '--emptyOutDir']
   execFileSync(process.execPath, [vite, ...build], { cwd: REPO_ROOT, stdio: 'pipe' })
-  const viewer = new RunViewer({ roots: [dataDir], token: TOKEN, pagesDir, workRoot })
+  const viewer = new RunViewer({
+    roots: [dataDir],
+    auth: { kind: 'token', token: TOKEN },
+    pagesDir,
+    workRoot,
+  })
   const server = await viewer.listen(0, '127.0.0.1')
   t.after(() => {
     server.closeAllConnections()

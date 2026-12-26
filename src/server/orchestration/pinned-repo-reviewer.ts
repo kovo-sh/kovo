@@ -39,6 +39,7 @@ import {
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { resolveProfilePoolForRole } from '../runtime/llm/model-settings.ts'
 import { exportPinnedTree, type PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
+import type { PriorExchangeBody } from '../verify/policy-corroboration/prior-exchange-bodies.ts'
 import { packetOf } from '../verify/policy-corroboration/review-packet.ts'
 import type { SpanClaimCheckInput } from '../verify/policy-corroboration/span-claim-check.ts'
 import { assertNever } from '../../shared/run-status.ts'
@@ -144,11 +145,13 @@ export interface PinnedRepoReviewerInput extends ReviewPassWindow {
   readonly sandboxCloseFailedEvent: string
 }
 
-/** The reviewer's ENTIRE input: the system prompt, the case file and this call's verdict tool. */
+/** The reviewer's ENTIRE input: the system prompt, the case file with the files it names, and this call's verdict tool. */
 export interface PinnedReviewBrief {
   readonly leadId: string
   readonly system: string
   readonly caseFile: string
+  /** The recorded bodies the case file names under `/kovo-shared/prior-exchanges/`. */
+  readonly priorBodies: readonly PriorExchangeBody[]
   readonly verdictTool: {
     readonly name: string
     readonly description: string
@@ -169,6 +172,13 @@ export interface ReviewSubmissions<End> {
   readonly unfinished: () => End
 }
 
+/** The reviewer's container pool: sessions opened so far, dedicated leases and parked waiters now. */
+export interface ReviewerPoolStats {
+  readonly created: number
+  readonly dedicated: number
+  readonly waiting: number
+}
+
 export interface BoundPinnedRepoReviewer {
   readonly kind: 'bound'
   /** The lead model of the reviewer's pool. */
@@ -183,6 +193,8 @@ export interface BoundPinnedRepoReviewer {
     messagesOf: (input: SpanClaimCheckInput) => SpanClaimMessages,
   ) => ReturnType<typeof liveSpanClaimCheckOf<SpanClaimCheckInput>>
   readonly spendUsd: () => number
+  /** Read before `close`, which wakes every waiter and releases every dedicated lease. */
+  readonly poolStats: () => ReviewerPoolStats
   readonly close: () => Promise<void>
 }
 
@@ -393,7 +405,7 @@ export function bindPinnedRepoReviewer(
     assertRunLimit(limits, run.id, metrics, deadline)
     const verdictTool = brief.verdictTool
     const llm = llmOf([bashPiTool, verdictTool], callSignal)
-    const bash = await shell.open()
+    const bash = await shell.open(brief.priorBodies)
     const conversation = conversations.open(packetOf(brief))
     const tell = (content: string): void => {
       messages.push({ role: 'user', content })
@@ -477,6 +489,10 @@ export function bindPinnedRepoReviewer(
     review,
     spanClaimsOf: messagesOf => liveSpanClaimCheckOf((tool, s) => llmOf([tool], s), messagesOf),
     spendUsd: () => metrics.costUsd,
+    poolStats: () => {
+      const { created, dedicated, waiting } = shells.stats()
+      return { created, dedicated, waiting }
+    },
     close: async () => {
       const conversationsSaved = conversations.close() // beside the teardown, which takes longer
       try {

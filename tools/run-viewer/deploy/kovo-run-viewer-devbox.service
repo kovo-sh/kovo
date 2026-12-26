@@ -1,7 +1,8 @@
 # Written by tools/run-viewer/deploy/install-devbox.sh, which fills in the names between @ signs.
 #
 # A SYSTEM unit, for a machine that also holds logins the viewer must never read: the address filter below needs the
-# system manager. It serves this machine only; `tailscale serve` puts it on the private network.
+# system manager. It listens on a Unix socket only; `tailscale serve` puts it on the private network. There is no sign-in:
+# whoever that network lets reach it may read, under the host names given here only.
 [Unit]
 Description=Kovo run viewer (sandboxed)
 
@@ -9,31 +10,32 @@ Description=Kovo run viewer (sandboxed)
 User=@USER@
 Group=@GROUP@
 WorkingDirectory=@REPO@
-# Holds KOVO_RUN_VIEWER_TOKEN, readable by its owner only. Without it the service does not start.
-EnvironmentFile=@TOKEN_FILE@
+# Made on start and removed on stop. The folder and the socket are this user's alone, so nobody else on the machine can
+# connect; tailscaled runs as root, so it still can.
+RuntimeDirectory=kovo-run-viewer
+RuntimeDirectoryMode=0700
 # Private work copies; the usual folder for them is in the home folder, which is hidden here.
 CacheDirectory=kovo-run-viewer
 CacheDirectoryMode=0700
 Environment=KOVO_TMPDIR=%C/kovo-run-viewer
-ExecStart="@NODE@" tools/run-viewer/server.mts --roots "@DEST@" --host 127.0.0.1 --port 4180
+ExecStart="@NODE@" tools/run-viewer/server.mts --roots "@DEST@" --socket "%t/kovo-run-viewer/viewer.sock" --auth none --allowed-hosts "@ALLOWED_HOSTS@"
 UMask=0077
 
-# Every home folder is empty but for these: the viewer's code, Node, the token and the collected runs.
+# Every home folder is empty but for these: the viewer's code, Node and the collected runs.
 ProtectSystem=strict
 ProtectHome=tmpfs
 BindReadOnlyPaths=@REPO@
 BindReadOnlyPaths=@NODE@
-BindReadOnlyPaths=@TOKEN_FILE@
 BindReadOnlyPaths=@DEST@
 ReadOnlyPaths=@DEST@
 PrivateTmp=yes
 NoNewPrivileges=yes
 
-# Nothing but this machine can be reached. The filter does not see local sockets such as Docker's, which would lead
-# around all of the above, so those are ruled out as well.
+# No network at all: only Unix sockets can be made. Others on this machine, such as Docker's, would lead around all of the
+# above, so /run is empty but for the viewer's own folder.
 IPAddressDeny=any
-IPAddressAllow=localhost
-RestrictAddressFamilies=AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX
+TemporaryFileSystem=/run:ro
 
 Restart=on-failure
 RestartSec=5

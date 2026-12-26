@@ -19,13 +19,13 @@ import {
 } from '../../support/typed-outcome.ts'
 import { credentialHeaderEntries } from '../../support/request-credentials.ts'
 import {
-  boundedContains,
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
   isHostFreshTenantAttestation,
   type FreshTenantAttestation,
   type ProvenanceExchange,
 } from '../../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../../support/bounded-contains.ts'
 import { principalPlanesOf, requestPlaneTexts } from '../../support/principal-planes.ts'
 import type { HostDeltaMint } from '../delta-witness.ts'
 import type { CodecPath } from '../entity-binding.ts'

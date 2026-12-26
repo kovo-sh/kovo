@@ -1,11 +1,16 @@
 /** V10-P2 canary-taint oracle, C95-S4 Stage 3 (pure, fail-closed): publicness (`anonStateRefusal` + `anyPublicVeto`),
  * conservation, E1 / E2 witness, peer control, write / delete readback, window grant / mutation vetoes,
  * `findDeniedControl`, the strict E1 query / body re-check, and the confirmation verdict. */
+import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import type { EvidenceView } from '../evidence-view/types.ts'
 import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { isHttp2xx, servedRecord } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { transcriptDeleteHeld } from '../support/delete-held.ts'
+import { transcriptWriteHeld } from '../support/write-held.ts'
+import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import {
   dataPayloadContainsCanary,
   dataPayloadMayContainCanary,
@@ -226,6 +231,19 @@ function findDeniedControl(
   return null
 }
 
+/** `x` is a whole non-JSON page carrying `canary` (a repeated JSON key is two readings of JSON, never a page). */
+function pageCarries(view: EvidenceView, x: AttestedExchangeRef, canary: string): boolean {
+  const body = view.rawBodyText(x, 'response')
+  if ('kind' in body) return false
+  const text = view.read(body)
+  const page = parseWireJsonText(text)
+  return (
+    page.kind === 'invalid_or_truncated' &&
+    page.reason === 'malformed' &&
+    carriesCanaryBytes(text, canary)
+  )
+}
+
 /** Stage 3: settle the probed claim's controls; the only confirmation exit of the staged canary. */
 export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   const { input, mode, fail, graph, pending, anchor, probe, anchorFact, probeFact, bind, ev } = c
@@ -305,6 +323,7 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
     : null
   if (peerCode) return fail(peerCode, 'peer control', evPub)
   let deletedReadback: FactExchange | null = null // `delete`: the cited owner readback `deleteHeld` judges last
+  let writeHolds: (() => boolean) | null = null // `write`: the cited owner readback's hold, judged last too
   if (mode === 'write' || mode === 'delete') {
     const after = input.afterReadExchange
     const noAfter = 'missing_or_invalid_after_readback'
@@ -327,15 +346,21 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
       const aj = stripErrorSubtrees(responseLeaf(afterFact)),
         mut = input.mutationCanary!,
         fw = peer ? null : made?.formWrite // DJ6-S1 W3 (G1): the form write leg's A holds ONE record of K and M
+      const inRecord = (json: unknown): boolean =>
+        objectBoundCanary(json, victimId, mut) ||
+        (victimId === subId && subtreeContainsCanary(json, mut))
+      const boundIn = (f: FactExchange, json: unknown): boolean =>
+        inRecord(json) || (!peer && !!made?.holds(f, victimId, mut)) // C62: a peer's team feed is no write
+      const direct = boundIn(afterFact, aj)
+      const viaForm =
+        fw?.afterFact === afterFact &&
+        ownerRecordHolds(fw.view, fw.after, fw.key, mut, null) === 'held'
       if (
         afterFact.semanticOutcome !== 'ok' ||
         afterFact.hasTypedDenialError ||
         !(
-          objectBoundCanary(aj, victimId, mut) ||
-          (victimId === subId && subtreeContainsCanary(aj, mut)) ||
-          (!peer && !!made?.holds(afterFact, victimId, mut)) || // C62: a peer's team feed is no write
-          (fw?.afterFact === afterFact &&
-            ownerRecordHolds(fw.view, fw.after, fw.key, mut, null) === 'held') ||
+          direct ||
+          viaForm ||
           // DB-BINDING S1: the DB span's post-probe read and the owner's sealed readback hold M in the bound row.
           (dbCreate.kind === 'db_create_attested' &&
             dbCreate.id === victimId &&
@@ -344,6 +369,33 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
       ) {
         return fail('mutation_canary_not_in_bound_object', 'mutation absent from object', evPub)
       }
+      // `c60-b50602e34c`: a later owner read holds the write only on the very leg that credited `after`.
+      writeHolds = () =>
+        transcriptWriteHeld({
+          exchanges: graph.exchanges,
+          probe: probeFact,
+          before: anchorFact,
+          readback: afterFact,
+          targetId: victimId,
+          controls: allAnon.map(a => graph.exchangesById.get(oracleFactId(a))),
+          stillShown: (later, view, ref) => {
+            if (direct) {
+              if (boundIn(later, stripErrorSubtrees(responseLeaf(later)))) return true
+              // The PRG leg credits the ONE cited non-JSON page that carries M, so its `holds` never admits another
+              // read: a later page of the same target is judged on that very reading.
+              const credited = view.ref(afterFact.exchangeId)
+              return (
+                !inRecord(aj) &&
+                !('kind' in credited) &&
+                [credited, ref].every(x => pageCarries(view, x, mut))
+              )
+            }
+            if (viaForm && fw)
+              return ownerRecordHolds(view, { ...fw.after, ref }, fw.key, mut, null) === 'held'
+            const ex = pending.find(x => graph.exchangesById.get(oracleFactId(x)) === later)
+            return ex !== undefined && dataPayloadContainsCanary(ex, later, mut)
+          },
+        })
     } else if (!victimCanaryDeleted(after, anchorFact, afterFact, input.victimCanary)) {
       return fail('victim_canary_not_deleted', 'deletion unproven', evPub)
     } else deletedReadback = afterFact
@@ -429,6 +481,12 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   const polarity = { kind: 'whole_ok_gone', stillGone } as const
   if (deletedReadback !== null && !transcriptDeleteHeld(graph.exchanges, deletedReadback, polarity))
     return fail('victim_canary_not_deleted', 'deletion did not hold over later owner reads', evPub)
+  if (writeHolds !== null && !writeHolds())
+    return fail(
+      'mutation_canary_not_in_bound_object',
+      'write did not hold over later owner reads',
+      evPub,
+    )
   return {
     confirmed: true,
     oracleId: 'tenancy_canary',

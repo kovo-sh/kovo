@@ -8,7 +8,7 @@
  *     sensor cannot attest an app's in-memory caches (an RBAC / LRU cache keeps serving a grant the DB no longer holds),
  *     so a DB-only reset is never enough for a proof.
  *   - Explore rounds (never confirming) reuse a warm app container: zero attested writes -> `reuse`; otherwise a DB
- *     reset back to `S_0` -> `reset`. The fork's clones of its primary's mounts are read against their own snapshot after
+ *     reset back to its reset point ({@link WarmPodDbReset}) -> `reset`. The fork's clones of its primary's mounts are read against their own snapshot after
  *     EVERY round (a `GET` writes a file too) and put back where they differ. Either way the app's heap has
  *     served traffic (`db_reset_dirty_heap`), and so has its own rootfs, tmpfs and image volumes: nothing such a round
  *     observes can promote a lead on its own.
@@ -58,20 +58,36 @@ export type WarmPodJournalPolicy =
   | { readonly kind: 'explore_digest_only' }
   | { readonly kind: 'journal_attested'; readonly journal: ForkStatementSource }
 
+/** The state a database store goes back to. Whichever it is, the caller re-reads the DB's digest after every reset. */
+export type WarmPodDbReset =
+  | {
+      /** The frozen `S_0`: an app that wrote its DB while booting never reads back equal, so its fork goes cold. */
+      readonly kind: 'frozen_s0'
+      /** Restores the store from its `S_0` template (rejects on any failure). */
+      readonly resetToTemplate: (signal: AbortSignal) => Promise<void>
+    }
+  | {
+      /** The DB as the healthy app left it before its first round, its own boot-time writes included. */
+      readonly kind: 'post_boot'
+      /** Copies the DB as it stands, once, before the fork's first round (rejects on any failure). */
+      readonly takeBaseline: (signal: AbortSignal) => Promise<void>
+      /** Puts that copy back in place (rejects on any failure, and when no baseline was taken whole). */
+      readonly resetToBaseline: (signal: AbortSignal) => Promise<void>
+    }
+
 /** One database store of a pod, as its reset sees it. */
 export type WarmPodSidecar =
   | {
       readonly kind: 'cloned_db'
       readonly engine: 'postgres' | 'mysql' | 'mariadb'
-      /** Restores the cloned server's databases from its `S_0` template (rejects on any failure). */
-      readonly resetToTemplate: (signal: AbortSignal) => Promise<void>
+      readonly restore: WarmPodDbReset
       readonly journal: WarmPodJournalPolicy
     }
   | {
       readonly kind: 'embedded_sqlite'
       readonly engine: 'sqlite'
-      /** Restores the fork's database file from its `S_0` copy, in place (rejects on any failure, a busy file included). */
-      readonly resetToTemplate: (signal: AbortSignal) => Promise<void>
+      /** In place, under the app's open handles (a busy file rejects). */
+      readonly restore: WarmPodDbReset
     }
   | {
       /** The fork's own writable clones of its primary's mounts, at `targets`. */
@@ -84,7 +100,7 @@ export type WarmPodSidecar =
     }
   | { readonly kind: 'unresettable'; readonly name: string; readonly reason: string }
 
-/** How a pod comes back to `S_0` without a new app container: bound by the lab, or why it cannot. */
+/** How a pod comes back to its reset point without a new app container: bound by the lab, or why it cannot. */
 export type WarmPodResetPort =
   | { readonly kind: 'bound'; readonly run: Run; readonly sidecars: readonly WarmPodSidecar[] }
   | { readonly kind: 'unbound'; readonly reason: string }
@@ -120,6 +136,39 @@ const WRITABLE_MOUNTS = defineContract('runtime.lab_fork.warm_pod_writable_mount
 export const clonedMountResets = (reset: WarmPodResetPort) =>
   reset.kind === 'bound' ? reset.sidecars.filter(s => s.kind === 'cloned_mounts') : []
 
+/**
+ * Take the post-boot baseline of every database that resets to one: once, on a healthy fork no round has dialed yet, and
+ * before the digest its resets are compared with is read (a write between the two makes every reset read back unequal).
+ * Rejects on the first failure; that store then refuses every reset, so a dirty round's pod goes cold.
+ */
+export async function takeDbBaselines(reset: WarmPodResetPort, signal: AbortSignal): Promise<void> {
+  if (reset.kind === 'unbound') return
+  for (const sidecar of reset.sidecars) {
+    switch (sidecar.kind) {
+      case 'cloned_db':
+      case 'embedded_sqlite':
+        if (sidecar.restore.kind === 'post_boot') await sidecar.restore.takeBaseline(signal)
+        break
+      case 'cloned_mounts': // snapshotted on their own, after the databases
+      case 'unresettable':
+        break
+      default:
+        return assertNever(sidecar, 'WarmPodSidecar')
+    }
+  }
+}
+
+function restoreDb(restore: WarmPodDbReset, signal: AbortSignal): Promise<void> {
+  switch (restore.kind) {
+    case 'frozen_s0':
+      return restore.resetToTemplate(signal)
+    case 'post_boot':
+      return restore.resetToBaseline(signal)
+    default:
+      return assertNever(restore, 'WarmPodDbReset')
+  }
+}
+
 type PodMounts = Pick<WarmPodView, 'reset' | 'writeSurface'>
 
 /** The mounts that can carry what the app wrote into a later round unseen. */
@@ -133,7 +182,7 @@ function unattestedMounts({ reset, writeSurface }: PodMounts): readonly string[]
 export const mountsAttestable = (pod: PodMounts): boolean => unattestedMounts(pod).length === 0
 
 /**
- * A drained explore round's pod: kept warm (`reuse`: zero writes), reset to `S_0` under its warm heap (`reset`: every
+ * A drained explore round's pod: kept warm (`reuse`: zero writes), reset under its warm heap (`reset`: every
  * sidecar resettable; after a round that left the DB alone, the cloned mounts only, as no DB read speaks for them), or
  * torn down (`cold_fork`).
  */
@@ -171,7 +220,7 @@ export type WarmPodResetOutcome =
 const errText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /**
- * Run a `reset` settle: every store back to `S_0`; a statement journal the store attests must still read `complete` after
+ * Run a `reset` settle: every store back to its reset point; a statement journal the store attests must still read `complete` after
  * its reset (a pod whose journal broke goes cold).
  */
 export async function resetWarmPod(
@@ -182,7 +231,7 @@ export async function resetWarmPod(
     for (const sidecar of port.sidecars) {
       switch (sidecar.kind) {
         case 'cloned_db': {
-          await sidecar.resetToTemplate(signal)
+          await restoreDb(sidecar.restore, signal)
           const { journal: policy } = sidecar
           if (policy.kind === 'explore_digest_only') break
           const read = await readForkStatements(port.run, policy.journal, 0, signal)
@@ -190,7 +239,7 @@ export async function resetWarmPod(
           break
         }
         case 'embedded_sqlite':
-          await sidecar.resetToTemplate(signal)
+          await restoreDb(sidecar.restore, signal)
           break
         case 'cloned_mounts':
           await sidecar.resetToSnapshot(signal)

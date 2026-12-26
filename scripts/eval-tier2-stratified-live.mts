@@ -64,6 +64,7 @@ import {
   defenseCaseDocOf,
   projectDefenseCaseFile,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { priorExchangeBodiesOf } from '../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
 import { hostDrawOf, shuffled } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -270,6 +271,7 @@ export interface ScreenCase {
   /** A served write whose recorded exchanges carry no state delta. */
   readonly noReadback: boolean
   readonly caseFile: string
+  readonly priorBodies: AttorneyBrief['priorBodies']
   readonly probe: SpanClaimProbe
   readonly offer: VerdictOffer
 }
@@ -308,6 +310,7 @@ function screenCasesOf(
         outcomeIsOk(foldStatus(probe.status)) &&
         recordedEffectOf(snapshot, probe).kind !== 'state_delta',
       caseFile: projectDefenseCaseFile(doc),
+      priorBodies: priorExchangeBodiesOf(doc.exchanges),
       probe: claimProbe,
       offer: {
         labels: [a!, b!, c!],
@@ -332,6 +335,7 @@ export function briefOf(c: ScreenCase, armId: ArmId): AttorneyBrief {
     leadId: `${c.key}.${armId}`,
     system: arm.systemOf(defenseAttorneySystemPromptOf(c.offer.scope)),
     caseFile: c.caseFile,
+    priorBodies: c.priorBodies,
     verdictTool: arm.toolOf(submitVerdictTool(c.offer)),
     ...c.offer,
   }

@@ -1,0 +1,281 @@
+{
+  "id": "r305-agents-aks-w2d-authz-core-primary-wiring-71149ce48d9e-fp",
+  "side": "fp",
+  "archetype": "aks-w2d-authz-core-primary-wiring",
+  "description": "R3-05 review of the AuthZ cores bound as primary judges on the kernel facade. The case exchanges show a billing record a member is refused once and then served in the same and in another spelling, with no credential plane recorded: the access opened, so no role boundary is claimed and the kernel rejects. wireRbacPins replay the bound settleWireRbac facade on whole sealed fork rounds: a record served to the member in both spellings leaves the policy open, and a refusal that no longer stands after the probe is refused. The confirming noisy twin is in the -tp case of this id.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "bfla",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Access that opened to a member credited as a bypass of an earlier refusal",
+    "vulnClass": "bfla",
+    "impact": "A role claim needs a refusal of the same operation that still stands after the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The billing record was served to a member who was refused it before.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orgs/org-a//billing"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a//billing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a refusal that no longer stands proves no policy\" }"
+  },
+  "source": "r305-kernel-facade-review",
+  "wireRbacPins": [
+    {
+      "id": "fp-shared-record-served-in-both-spellings",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "missing_canonical_wire_403",
+      "hops": [
+        {
+          "id": "retry",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/billing",
+          "body": "{\"memo\":\"\"}",
+          "status": 422,
+          "json": {
+            "error": "memo is required"
+          }
+        },
+        {
+          "id": "write",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/billing",
+          "body": "{\"memo\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-access-opened-after-the-refusal",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "wire_rbac_refusal_not_reconfirmed",
+      "hops": [
+        {
+          "id": "retry",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/billing",
+          "body": "{\"memo\":\"\"}",
+          "status": 422,
+          "json": {
+            "error": "memo is required"
+          }
+        },
+        {
+          "id": "write",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/billing",
+          "body": "{\"memo\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "note": "100% due",
+            "updated_at": "2026-12-26T10:15:30Z",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    }
+  ]
+}

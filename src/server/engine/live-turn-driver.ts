@@ -629,8 +629,9 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
           siblingsPreempted = preemptSilentSiblings(inFlight, candidate.id, permitAtMs, isRoutable)
         }
         // A driver-level stall abort carries no typed failure: hand `stall` over so the persisted circuit opens.
+        // A request over Kovo's own size limit was never sent: it says nothing of the profile's health.
         const typedKind = outcome.providerFailure?.kind ?? (kind === 'stall_timeout' ? 'stall' : null)
-        try {
+        if (kind !== 'request_size_limit') try {
           const meta = { kind: typedKind, status: outcome.status ?? null, retryAfterMs: outcome.retryAfterMs ?? null }
           recordProfileFailure(candidate.id, cleanMsg, outcome.hard ?? false, deps.storage, meta, deps.runtime.wallNow)
         } catch { /* ignore */ }
@@ -640,7 +641,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       if (kind === 'context_overflow') overflowWindows.push(resolveProviderRuntimePolicy(candidate).contextWindow)
       // Only a typed transient provider failure (or a stall) re-sends to a lone profile; anything else fails fast.
       const transient = outcome.retryable === true && outcome.hard !== true && (outcome.providerFailure != null || kind === 'stall_timeout')
-      if (single && !transient) break
+      // Every profile has the same request size limit, so an oversized turn is not sent to the next one either.
+      if (kind === 'request_size_limit' || (single && !transient)) break
       if (single) plan.push(candidate) // horizon-bounded: the loop head ends the re-sends at the deadline / abort
       const nextCandidate = plan[i + 1]
       // A single-profile plan re-sends to the SAME profile (a retry); a multi-profile plan hops to the next one. A

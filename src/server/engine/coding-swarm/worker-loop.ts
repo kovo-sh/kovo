@@ -83,7 +83,7 @@ import { LENGTH_CONTINUATION_NOTICE, WorkerTurnShape } from './worker-turn-shape
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
 import { ContractBreachLatch } from './swarm-contracts.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
-import { isContextLengthRejection } from './swarm-llm-types.ts'
+import { isPromptTooLarge } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
@@ -314,9 +314,9 @@ class MinimalCodingWorker {
       } catch (err) {
         if (signal.aborted) stopReason = 'aborted'
         else if (isRunRefusal(err)) stopReason = 'budget'
-        else if (isContextLengthRejection(err) && session.sessionTurns > 0) {
-          // Reactive twin of the proactive guard (Coordinator parity): the provider rejected the physical window
-          // (e.g. parallel tool outputs landed between estimates) -> the same checkpoint + fresh session, never a
+        else if (isPromptTooLarge(err) && session.sessionTurns > 0) {
+          // Reactive twin of the proactive guard (Coordinator parity): the provider rejected the physical window, or
+          // Kovo its own request size limit (e.g. parallel tool outputs landed between estimates) -> the same checkpoint + fresh session, never a
           // rewrite of the rejected history. A fresh session (0 turns) that still overflows has nothing to shed.
           this.counter('checkpoint_reset.reactive_context_overflow')
           await session.checkpointAndReset('context_overflow')

@@ -18,7 +18,8 @@ export function reviewFailureOf(error: unknown): ReviewFailureKind {
   if (error instanceof ReviewWallExhaustedError) return 'failed_timeout'
   if (error instanceof RunLimitError)
     return error.code === 'run_duration_limit' ? 'failed_timeout' : 'interrupted'
-  if (error instanceof ProviderFailureError) return 'failed_model'
+  if (error instanceof ProviderFailureError)
+    return error.kind === 'request_size_limit' ? 'failed_request_size' : 'failed_model'
   if (isRunRefusal(error) && error instanceof Error && error.cause !== undefined)
     return reviewFailureOf(error.cause)
   return 'failed_host'

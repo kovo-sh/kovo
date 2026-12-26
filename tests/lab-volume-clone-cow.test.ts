@@ -4,7 +4,7 @@
  *     under the real `sh` and `cp`, `--reflink=auto` only where `cp` lists it (BusyBox refuses the option).
  *  2. App mounts, each alone at `/tmp` of its own helper, and cloned servers fill side by side; a failure surfaces only
  *     after every sibling ended, and teardown goes by phase whatever order the ledger holds.
- *  3. A MySQL-family reset replays the dump `S_0` staged offline: nothing is dumped from a running fork.
+ *  3. A MySQL-family reset replays the one dump taken of the running clone, and refuses an empty, cut short or second one.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -351,41 +351,69 @@ test('one failed server clone leaves no sibling still booting, and everything is
   assert.deepEqual(h.engine.removedNetworks, h.engine.networks)
 })
 
-test('a MySQL-family reset replays the staged S_0 dump, and refuses an empty one', async t => {
+/** The dump a warm reset replays, in the clone's data directory. */
+const BASELINE = 'kovo-post-boot-reset.sql'
+
+test('a MySQL-family reset replays the dump of its own clone, and refuses an empty, cut or second one', async t => {
   const { warmReset } = MARIADB_ADAPTER
-  const dataDirectory = scratch(t)
-  type Spec = Parameters<typeof warmReset.replay>[0]['spec']
-  const spec = {
-    ...{ dataDirectory, clientBin: 'mariadb', flavor: 'mariadb' },
-    login: {
-      engine: 'mariadb',
-      container: 'live-db',
-      user: 'root',
-      auth: { kind: 'container_local' },
-    },
-  } as unknown as Spec satisfies ClonedServerSpec
-  const calls: string[][] = []
-  const bin = join(dataDirectory, 'bin')
-  mkdirSync(bin)
-  writeFileSync(join(bin, 'mariadb'), `#!/bin/sh\ncat > ${dataDirectory}/replayed\n`)
-  chmodSync(join(bin, 'mariadb'), 0o755)
-  const run = async (argv: readonly string[]): Promise<string> => {
-    calls.push([...argv])
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` }
-    return sh(argv.slice(argv.indexOf('sh') + 1), env)
-  }
-  const replay = () =>
-    warmReset.replay({
-      exec: { run, readSession: HERMETIC_READS },
-      spec,
-      container: 'clone-1',
-      signal: signal(),
+  type Spec = Parameters<typeof warmReset.replayBaseline>[0]['spec']
+  const cloneWith = (dump: string) => {
+    const dataDirectory = scratch(t)
+    const spec = {
+      ...{ dataDirectory, clientBin: 'mariadb', dumpBin: 'mariadb-dump', flavor: 'mariadb' },
+      login: {
+        ...{ engine: 'mariadb', container: 'live-db', user: 'root', database: 'app' },
+        auth: { kind: 'container_local' },
+      },
+    } as unknown as Spec satisfies ClonedServerSpec
+    const calls: string[][] = []
+    const bin = join(dataDirectory, 'bin')
+    mkdirSync(bin)
+    const ship = (name: string, body: string): void => {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`)
+      chmodSync(join(bin, name), 0o755)
+    }
+    ship('mariadb', `cat > ${dataDirectory}/replayed`)
+    ship('mariadb-dump', dump)
+    const run = async (argv: readonly string[]): Promise<string> => {
+      calls.push([...argv])
+      if (argv[0] === 'inspect') return '["/clone-1",[],"/",[],{},{},""]'
+      const at = argv.indexOf('sh')
+      // The catalog's listing of the clone's other databases (one the app created while booting).
+      if (at < 0 || !argv.includes(`${dataDirectory}/${BASELINE}`)) return '["booted"]\n'
+      return sh(argv.slice(at + 1), { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` })
+    }
+    const input = () => ({
+      ...{ exec: { run, readSession: HERMETIC_READS }, spec },
+      ...{ container: 'clone-1', signal: signal() },
     })
-  const staged = join(dataDirectory, 'kovo-s0-reset.sql')
-  writeFileSync(staged, 'CREATE TABLE note (n INT);\n')
-  await replay()
-  assert.equal(readFileSync(join(dataDirectory, 'replayed'), 'utf8'), readFileSync(staged, 'utf8'))
-  assert.ok(calls.every(argv => argv.includes('clone-1') && !argv.includes('live-db')))
-  writeFileSync(staged, '')
-  await assert.rejects(replay(), /staged no database to replay/)
+    return {
+      ...{ calls, baseline: join(dataDirectory, BASELINE) },
+      replayed: () => readFileSync(join(dataDirectory, 'replayed'), 'utf8'),
+      capture: () => warmReset.captureBaseline(input()),
+      replay: () => warmReset.replayBaseline(input()),
+    }
+  }
+  const whole = cloneWith('echo "dump of $*"')
+  await assert.rejects(whole.replay(), /no post-boot baseline to replay/)
+  await whole.capture()
+  await whole.replay()
+  assert.match(
+    whole.replayed(),
+    /^dump of --user=root --single-transaction .*--databases app booted\n$/,
+  )
+  await assert.rejects(whole.capture(), /baseline is already there/)
+  assert.ok(whole.calls.every(argv => argv.includes('clone-1') && !argv.includes('live-db')))
+  writeFileSync(whole.baseline, '')
+  await assert.rejects(whole.replay(), /no post-boot baseline to replay/)
+
+  for (const [dump, why] of [
+    ['exit 0', /post-boot dump is empty/],
+    ['echo half; echo "lost connection" >&2; exit 2', /lost connection/],
+  ] as const) {
+    const cut = cloneWith(dump)
+    await assert.rejects(cut.capture(), why)
+    assert.equal(existsSync(cut.baseline), false, 'nothing a replay could take for a baseline')
+    await assert.rejects(cut.replay(), /no post-boot baseline to replay/)
+  }
 })

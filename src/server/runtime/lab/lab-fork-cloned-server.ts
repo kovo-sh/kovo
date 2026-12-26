@@ -174,7 +174,7 @@ export interface ClonedServerAdapter<
   }
   /** The `docker exec` readiness probe argv of a started clone. */
   readinessProbe(container: string, spec: ClonedServerSpec<L, X>): string[]
-  /** How a running clone goes back to its `S_0` (`lab-fork-warm-reset.ts`). */
+  /** How a running clone goes back to its post-boot state (`lab-fork-warm-reset.ts`). */
   readonly warmReset: ClonedServerWarmReset<L, X>
 }
 

@@ -606,7 +606,7 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     // G2: the small-int key on ONE terminal request-target slot plus the probe's fresh mutationCanary opens the write
     // bracket; carol's slot-scoped own-row run (`/api/notes/3`) discharges on the kernel's small-int credit (the
     // changed title carries the canary). G3a: round 2's probe carries a fresh mint, and round 1's served write and peer
-    // run are the same claim with that one draw rotated (`sameProbeReplay`), so both rounds confirm.
+    // run are the same claim with that one draw rotated, which the host sets aside, so both rounds confirm.
     for (const c of ['opened', 'armed', 'peer_own_sent'])
       assert.equal(r.counters.get(`coding_prove.db_row_bracket.${c}`), 2, `${c}: ${dump(r)}`)
     assert.ok(

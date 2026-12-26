@@ -4,17 +4,14 @@
  * only: no kernel file-SCC member is imported (value or type), so this module stays a leaf of that SCC.
  */
 import { leafVisitor, walkJsonBounded, type BoundedJsonWalk } from '../support/bounded-json-walk.ts'
-import { readBodyJson, type StepJsonReading } from '../support/json-leaves.ts'
-
-/** The recorded response plane a helper reads (a `HostTranscriptEntry` is assignable). */
-export interface ResponsePlane {
-  readonly step: {
-    readonly json?: unknown
-    readonly body?: string
-    readonly responseHeaders?: Readonly<Record<string, string>> | null
-  }
-  readonly entityId?: string
-}
+import type { StepJsonReading } from '../support/json-leaves.ts'
+import {
+  jsonText,
+  parsedOrUndefined,
+  readResponseJson,
+  walkJson,
+  type ResponsePlane,
+} from '../support/response-json.ts'
 
 /**
  * The invariant's key / value vocabulary (credential keys, tenancy-scope / meta keys, non-substantive read keys, denial
@@ -37,45 +34,6 @@ const NULL_WRAPPER_KEYS: ReadonlySet<string> = new Set(
 )
 export const NON_SECRET_TRANSPORT_HDR_RE =
   /^(?:content-type|content-length|accept|accept-encoding|accept-language|user-agent|host|origin|referer|connection|keep-alive|cache-control|pragma|date|server|etag|vary|transfer-encoding|upgrade-insecure-requests|dnt|sec-fetch-|sec-ch-ua|next-action|next-router-|rsc|location)$/i
-
-/**
- * c60-2ad13e4832: a JSON object / array text through the sealed wire codec (`readBodyJson`); `undefined` when it is no
- * container or the codec refuses it (a repeated key, malformed or cut): never a last-wins `JSON.parse` fold.
- */
-export const jsonText = (text: string): unknown => {
-  const t = text.trim()
-  if (!t.startsWith('{') && !t.startsWith('[')) return undefined
-  const reading = readBodyJson({ body: text })
-  return reading.kind === 'parsed' ? reading.value : undefined
-}
-
-/** Budgeted leaf walk (`walkJsonBounded`): a `budget_exhausted` walk never proves a value unseen. */
-export function walkJson(
-  node: unknown,
-  onLeaf: (val: string | number | boolean, key: string) => void,
-  opts: {
-    skipObj?: (obj: Record<string, unknown>) => boolean
-    skipKey?: (key: string) => boolean
-  } = {},
-): BoundedJsonWalk['kind'] {
-  const { skipObj, skipKey } = opts
-  return walkJsonBounded(
-    node,
-    leafVisitor(onLeaf, {
-      ...(skipObj ? { skipObject: skipObj } : {}),
-      ...(skipKey ? { onEntry: (k: string) => (skipKey(k) ? 'skip' : 'descend') } : {}),
-    }),
-  ).kind
-}
-
-/**
- * c60-2ad13e4832: the host decoder's three-state reading of the response (`readBodyJson`, headers included so the broker
- * cut mark reads `unread`); each caller picks its own fail-closed polarity for `unread`.
- */
-export const readResponseJson = (e: ResponsePlane): StepJsonReading => readBodyJson(e.step)
-/** The `parsed` value of a reading; `undefined` for `absent` and `unread` (callers gate `unread` first). */
-export const parsedOrUndefined = (r: StepJsonReading): unknown =>
-  r.kind === 'parsed' ? r.value : undefined
 
 /** {@link walkJson} over a reading: an `unread` response is an unseen remainder (`budget_exhausted`, fail closed). */
 export function walkReading(

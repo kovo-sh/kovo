@@ -488,7 +488,8 @@ describe('@kernel C101 M2 host producer: 2-role disclosure custody', () => {
     const { served: _s, withheld: _w, ...untagged } = roles
     const bare = await settle(secretSteps(), untagged)
     assert.ok(
-      !bare.confirmed && bare.failedStage === 'causal_disclosure_unarmed.withheld_pair_untagged',
+      !bare.confirmed &&
+        bare.failedStage === 'causal_disclosure_custody_blocked.withheld_pair_untagged',
     )
     const half = await settle(secretSteps(), { ...untagged, served: 'served' })
     assert.ok(!half.confirmed && half.reasonCode === 'missing_witness_role')

@@ -8,7 +8,7 @@ import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sand
 import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
 import { errorSummary } from './run-artifacts.ts'
 import { sandboxDeadShellOf } from './shell-health.ts'
-import { isContextLengthRejection } from './swarm-llm-types.ts'
+import { isPromptTooLarge } from './swarm-llm-types.ts'
 
 /** One unwrapped cause of a failure: typed fields, then its verbatim message. */
 export interface FailureCause {
@@ -87,8 +87,9 @@ export type ChildFailureDisposition =
 
 /**
  * Typed fields only: a dead run sandbox (never started, or shells dead run-wide: `shell-health.ts`) and any non-isolatable
- * typed provider leaf fail the run; every other child throw is isolated. A context overflow says nothing about the shared
- * provider (only this child's prompt was too long), so it is no provider leaf: a 401 bundled with it still fails the run.
+ * typed provider leaf fail the run; every other child throw is isolated. A context overflow or a request over Kovo's size
+ * limit says nothing about the shared provider (only this child's prompt was too large), so it is no provider leaf: a 401
+ * bundled with it still fails the run.
  */
 export function childFailureDisposition(err: unknown): ChildFailureDisposition {
   if (err instanceof ContractViolationError) return { kind: 'fatal_contract' }
@@ -96,9 +97,7 @@ export function childFailureDisposition(err: unknown): ChildFailureDisposition {
   const dead = sandboxDeadShellOf(err)
   if (dead !== null) return { kind: dead.scope === 'run' ? 'fatal_sandbox' : 'isolated_sandbox' }
   const leaves = aggregateLeaves(err)
-  const provider = leaves.filter(
-    l => l instanceof ProviderFailureError && !isContextLengthRejection(l),
-  )
+  const provider = leaves.filter(l => l instanceof ProviderFailureError && !isPromptTooLarge(l))
   const statuses = provider.map(isolatableOutageStatus)
   if (statuses.some(s => s === null)) return { kind: 'fatal_provider' }
   const status = statuses[0]

@@ -155,26 +155,27 @@ describe('[host progress] line', () => {
 })
 
 describe('checkpoint continuity', () => {
-  test('a fresh wN.rK session appends the latest round; exit posts no host leads', async () => {
-    const overflow = new ProviderFailureError('context too long', { kind: 'context_overflow' })
-    const h = await runWorker(n => {
-      if (n === 1) return reply('', [bash('c1', "kovo-run -e 'console.log(1)'")])
-      if (n === 2) throw overflow
-      return reply('Done.')
+  for (const kind of ['context_overflow', 'request_size_limit'] as const)
+    test(`${kind}: a fresh wN.rK session appends the latest round; exit posts no host leads`, async () => {
+      const overflow = new ProviderFailureError('prompt too large', { kind })
+      const h = await runWorker(n => {
+        if (n === 1) return reply('', [bash('c1', "kovo-run -e 'console.log(1)'")])
+        if (n === 2) throw overflow
+        return reply('Done.')
+      })
+      assert.equal(h.result.checkpointResets, 1)
+      const resume = h.requests[2]!.at(-1)!
+      assert.equal(resume.role, 'user')
+      assert.equal(resume.content, '[host progress] checkpoint 1 · latest_round r1')
+      assert.deepEqual(
+        h.board.readDeltaSince(0).events.filter(e => e.workerId === 'host'),
+        [],
+      )
+      assert.deepEqual(
+        h.sourceLeads.filter(l => l.workerId === 'host'),
+        [],
+      )
     })
-    assert.equal(h.result.checkpointResets, 1)
-    const resume = h.requests[2]!.at(-1)!
-    assert.equal(resume.role, 'user')
-    assert.equal(resume.content, '[host progress] checkpoint 1 · latest_round r1')
-    assert.deepEqual(
-      h.board.readDeltaSince(0).events.filter(e => e.workerId === 'host'),
-      [],
-    )
-    assert.deepEqual(
-      h.sourceLeads.filter(l => l.workerId === 'host'),
-      [],
-    )
-  })
 })
 
 describe('shared admitTurn is the only turn gate', () => {

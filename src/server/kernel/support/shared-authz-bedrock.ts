@@ -16,7 +16,7 @@ import type { KernelHandleUniverse } from '../primitives/obligation-types.ts'
 import { isDecimalIntKey } from './carries-token.ts'
 import { sealedRequestOf, type SealedRequest } from './principal-planes.ts'
 import { selfIdNorm } from './response-leaves.ts'
-import { boundedContains } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import { reqValue, sameConcreteTarget } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from './tenant-identity.ts'
 

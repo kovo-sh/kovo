@@ -345,6 +345,7 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
         ? rootOwnId(beforeRead.json)
         : null
       : null
+  const probeObjectId = pairRec ? (pairRec.fresh ? null : pairRec.id) : boundReadOwnId
   // Truncated before/after views (including raw collection rows before `recordById` flattens them) fail closed to "no delta".
   const viewsWhole =
     flattensWhole(
@@ -422,14 +423,36 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
     }
   }
   const [beforeFields, afterFields] = [flattenJson(beforeView), flattenJson(afterView)] // BH80 r5/r6: probe row; text = values
-  const afterTexts =
-    afterView === afterRead?.json ? [String(afterRead?.body ?? '')] : [...afterFields.values()]
+  // c60-de50716b93: a long token credits the probe only when the DELTA gained it. FP: `ref` already serves the token and
+  // stays put while a concurrent job moves `status`; the token is in the after-read, but the probe did not put it there.
+  // Counting the changed fields that carry it before and after also nets out a kept token whose text drifts around it, or
+  // that an array insert shifts to another index. TP: the token is new in (equal to or embedded in) a changed field.
+  const carriers = (fields: ReadonlyMap<string, string>, token: string): number =>
+    labels.changedFields.filter(path => fields.get(path)?.includes(token)).length
+  // A whole read may also gain the token as a new object key (`{"flags":{"<token>":true}}`), absent from the raw before-read
+  // (raw, so a key that served `null` or `{}` is not new).
+  const beforeText = JSON.stringify(beforeRead?.json ?? null)
+  const gainedAsKey = (token: string): boolean =>
+    afterView === afterRead?.json &&
+    !beforeText.includes(token) &&
+    labels.changedFields.some(path => afterFields.has(path) && path.includes(token))
+  // An action (`POST /orders/<id>/refund {"orderId":"<id>"}`) that sends only the probe object's own id has no value to
+  // land: naming the object is its whole request. Any other sent value, or a write to the record itself, must land.
+  const idOnlyAction =
+    probeObjectId !== null &&
+    sentLongTokens.has(probeObjectId) &&
+    [...requestFields.values()].every(value => value === probeObjectId) &&
+    !!afterRead &&
+    !sameReadTarget(mutatingProbe, afterRead)
   const attributable =
     labels.changedFields.some(path => {
       const afterVal = afterFields.get(path)
       return afterVal !== undefined && sent.has(afterVal)
     }) ||
-    [...sentLongTokens].some(token => afterTexts.some(text => text.includes(token))) || // none w/o afterRead
+    [...sentLongTokens].some(
+      token => carriers(afterFields, token) > carriers(beforeFields, token) || gainedAsKey(token),
+    ) ||
+    idOnlyAction ||
     resourceBound
 
   const probeTenants = actorTenants(mutatingProbe.actor)
@@ -473,7 +496,7 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   const boundaryControlDenied =
     probeObjectOwnedByOtherPrincipal(
       mutatingProbe,
-      pairRec ? (pairRec.fresh ? null : pairRec.id) : boundReadOwnId,
+      probeObjectId,
       tx?.length ? tx : steps,
       hostOrder,
     ) &&

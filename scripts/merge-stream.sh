@@ -1282,18 +1282,18 @@ DOCKER_FIDELITY_PATHS_RE='^(Dockerfile[^/]*|docker-compose[^/]*\.yml|worker/.+|s
 DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/discovery/repo-topology\.ts'
 DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
-WARM_FORK_DOCKER_TEST="tests/ffr-warm-resets-pg-docker.test.ts"
-# Every image that suite starts (it never pulls): a pool node without one gives no verdict instead of a failure.
-WARM_FORK_DOCKER_IMAGES="postgres:16-alpine postgres:12-alpine node:24-bookworm-slim"
-WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/(lab-fork-warm-pod|lab-fork-write-surface'
-WARM_FORK_DOCKER_PATHS_RE+='|lab-fork-shared-mounts|lab-fork-launch-pipeline)\.ts$'
+# The real-database warm-reset suites are the ones whose header carries this tag with every image they start. A suite
+# never pulls: a pool node without one of its images gives no verdict instead of a failure.
+WARM_FORK_SUITE_TAG=' * @landing-docker-images '
+WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/lab-fork-(warm-pod|warm-reset|write-surface|shared-mounts'
+WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|pg-warm-reset|mysql-server)\.ts$'
 
 # run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff / no Docker on this host, 75 (declared
 # infra fault, no verdict) on a host fault (git diff, node pin helper, cd), else the suite's exit code (a boundary
 # diff with Docker present but no suite in the merged tree fails closed).
-# A warm-fork lab runtime diff (WARM_FORK_DOCKER_PATHS_RE) first runs the real PostgreSQL reset suite, whatever the
-# state of the kovo-worker image, on a pool node when this host has no Docker daemon (lib/merge-docker-suite.mts; no
-# node is 75, never a skip), and its failure returns at once.
+# A warm-fork lab runtime diff (WARM_FORK_DOCKER_PATHS_RE) first runs the tagged real-database suites,
+# whatever the state of the kovo-worker image, on pool nodes when this host has no Docker daemon
+# (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary suite.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
   local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched wf_touched
@@ -1326,27 +1326,62 @@ run_docker_fidelity() {
     set -e
     return "$rc"
   }
-  wf_touched="$(printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE" | head -n 4 | paste -sd, - || true)"
-  if [[ -n "$wf_touched" ]]; then
-    if [[ ! -f "${dir}/${WARM_FORK_DOCKER_TEST}" ]]; then
-      echo "merge-stream: ${WARM_FORK_DOCKER_TEST} missing from the merged tree; failing closed" >&2
+  # run_warm_fork_suite <suite> <images>: its exit code, here or on a pool node when this host has no Docker daemon.
+  run_warm_fork_suite() {
+    if [[ ! -f "${dir}/$1" ]]; then
+      echo "merge-stream: $1 missing from the merged tree; failing closed" >&2
       return 1
     fi
-    echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
     if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-      run_pinned_docker_suite "$WARM_FORK_DOCKER_TEST" || rc=$?
+      run_pinned_docker_suite "$1"
     elif [[ -f "${SCRIPT_DIR:-}/lib/merge-docker-suite.mts" ]]; then
-      node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$WARM_FORK_DOCKER_IMAGES" \
-        --test "$WARM_FORK_DOCKER_TEST" >&2 || rc=$?
+      node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$2" --test "$1" >&2
     else
       echo "merge-stream: no Docker daemon here and no merge-docker-suite.mts beside this script; no verdict" \
         "(infra fault)" >&2
-      rc=75
+      return 75
     fi
-    if (( rc != 0 )); then
-      echo "merge-stream: warm-fork docker resets (${WARM_FORK_DOCKER_TEST}) exited ${rc}" >&2
-      return "$rc"
+  }
+  wf_touched="$(printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE" | paste -sd, - || true)"
+  if [[ -n "$wf_touched" ]]; then
+    echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
+    local rev hits hit suite images suite_rc i pids=() suites=()
+    local -A suite_images=()
+    # The base's suites too: a diff that deletes or untags one still answers for it.
+    for rev in "$base_sha" "$tip_sha"; do
+      i=0
+      hits="$(git -C "$dir" grep -G -e "^${WARM_FORK_SUITE_TAG/\*/[*]}" "$rev" -- 'tests/*.test.ts')" || i=$?
+      if (( i > 1 )); then
+        echo "merge-stream: cannot list the warm-fork docker suites at ${rev:0:8}; no verdict (infra fault)" >&2
+        return 75
+      fi
+      while IFS= read -r hit; do
+        [[ -n "$hit" ]] || continue
+        hit="${hit#"$rev":}"
+        suite="${hit%%:*}"
+        images="${hit#*"$WARM_FORK_SUITE_TAG"}"
+        [[ -n "${suite_images[$suite]:-}" ]] || suites+=("$suite")
+        suite_images["$suite"]="$images"
+      done <<<"$hits"
+    done
+    if (( ${#suites[@]} == 0 )); then
+      echo "merge-stream: no test carries '${WARM_FORK_SUITE_TAG# \* }'; failing closed" >&2
+      return 1
     fi
+    # Side by side: the landing waits for the slowest suite, not for their sum.
+    for suite in "${suites[@]}"; do
+      run_warm_fork_suite "$suite" "${suite_images[$suite]}" &
+      pids+=("$!")
+    done
+    for i in "${!pids[@]}"; do
+      suite_rc=0
+      wait "${pids[$i]}" || suite_rc=$?
+      (( suite_rc != 0 )) || continue
+      echo "merge-stream: warm-fork docker resets (${suites[$i]}) exited ${suite_rc}" >&2
+      # A suite's own failure outranks another's missing verdict (75).
+      (( rc != 0 && rc != 75 )) || rc="$suite_rc"
+    done
+    (( rc == 0 )) || return "$rc"
   fi
   # `|| true`: no boundary match (grep exit 1) / early `head` close must not trip the caller's pipefail.
   touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
@@ -2289,7 +2324,7 @@ df_rc=0
 run_docker_fidelity "$WORKTREE_DIR" "$BASE_SHA" "$MERGED_SHA" || df_rc=$?
 if (( df_rc != 0 )); then
   fail_check "$df_rc" "$NODE_TEST_EXITS_REF" "GATE_FAILED" \
-    "docker boundary fidelity (${DOCKER_FIDELITY_TEST}, or ${WARM_FORK_DOCKER_TEST} on a warm-fork diff)"
+    "docker boundary fidelity (${DOCKER_FIDELITY_TEST}, or a warm-fork reset suite on a warm-fork diff)"
 fi
 
 # 4.5 Independent kernel review lane check (R3-05).

@@ -3,7 +3,8 @@
  *   (a) no review opens a container of its own or mounts a writable scratch;
  *   (b) `kovo-graph` is answered in the host process, plain or inside shell syntax, and no other builtin is served;
  *   (c) nothing one lead leaves behind reaches the next lead on the same warm container;
- *   (d) the reviews in flight follow the cases and the budget, never the run's worker width.
+ *   (d) the reviews in flight follow the cases and the budget, never the run's worker width;
+ *   (e) the end events of a live-bound pass carry its pool stats.
  * The pool, the plane, the graph build and the worker's shell runner are real; a container is a host `bash` with its own
  * `/tmp` and `/proc` (`helpers/host-bash-session.ts`).
  */
@@ -12,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { type HostRuntime, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { RELAY_DIRNAME } from '../src/server/engine/coding-swarm/builtin-sandbox-relay.ts'
 import {
   createWorkerShellPool,
   type WorkerShellPool,
@@ -22,12 +24,13 @@ import {
 } from '../src/server/orchestration/judged-attorney-shell.ts'
 import {
   attorneyLanesOf,
+  bindLiveAttorney,
   TIER2_JUDGED_EVENT,
 } from '../src/server/orchestration/run-session-judged.ts'
 import type { WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { ACQUITS, closeScan } from './helpers/close-scan.ts'
 import { hostBashSession, type HostBashSession } from './helpers/host-bash-session.ts'
-import { board, close, scripted } from './helpers/post-loop-close.ts'
+import { board, close, modelServer, type Scan, scripted, SHELL } from './helpers/post-loop-close.ts'
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
@@ -36,6 +39,7 @@ const SOURCES = {
   'service.ts':
     "import { loadRecord } from './repo.ts'\nexport function readRecord(id: string) {\n  return loadRecord(id)\n}\n",
   // Past the inline reply ceiling (16 KiB), and past one transfer chunk.
+  'hits.ts': Array.from({ length: 200 }, (_, i) => `export function hit${i}() {}\n`).join(''),
   'long.txt': Array.from({ length: 9_000 }, (_, i) => `line ${i + 1}\n`).join(''),
 }
 
@@ -90,7 +94,7 @@ const { signal } = new AbortController()
 
 test('(a) concurrent leads share pooled containers: none is dedicated, none mounts a scratch', async t => {
   const { shell, pool, opened, mounts } = await lab(t, 2)
-  const leads = await Promise.all(Array.from({ length: 5 }, () => shell.open()))
+  const leads = await Promise.all(Array.from({ length: 5 }, () => shell.open([])))
   assert.equal(pool.stats().created, 0, 'an open review holds no container')
   const outputs = await Promise.all(leads.map(bash => bash('cat /repos/repo.ts', signal)))
   for (const output of outputs) assert.equal(output, SOURCES['repo.ts'])
@@ -107,8 +111,8 @@ test('(a) concurrent leads share pooled containers: none is dedicated, none moun
 
 test('(b) a plain host builtin opens no container', async t => {
   const { shell, pool } = await lab(t, 1)
-  const bash = await shell.open()
-  assert.match(await bash('kovo-graph overview', signal), /2 files/)
+  const bash = await shell.open([])
+  assert.match(await bash('kovo-graph overview', signal), /3 files/)
   assert.match(await bash('kovo-graph symbols loadRecord', signal), /repo\.ts:1/)
   assert.match(await bash('cd /repos && kovo-graph callers loadRecord', signal), /readRecord/)
   assert.match(await bash('kovo-graph callees readRecord', signal), /loadRecord/)
@@ -118,9 +122,9 @@ test('(b) a plain host builtin opens no container', async t => {
   assert.equal(pool.stats().created, 0)
 })
 
-test('(b) inside shell syntax the same answers arrive, with no socket and no writable mount', async t => {
+test('(b) inside shell syntax the same answers arrive, with no writable mount', async t => {
   const { shell, opened, mounts } = await lab(t, 1)
-  const bash = await shell.open()
+  const bash = await shell.open([])
   const direct = await bash('kovo-graph callers loadRecord', signal)
   assert.equal(await bash('kovo-graph callers loadRecord | cat', signal), `${direct}\n`)
   assert.match(
@@ -141,21 +145,33 @@ test('(b) inside shell syntax the same answers arrive, with no socket and no wri
       new RegExp(`${name}: not served in this review[^]*exit=2`),
     )
   assert.ok(opened.flatMap(c => c.commands).every(c => !c.includes('/kovo-scratch')))
-  assert.deepEqual(readdirSync(join(mounts[0]!.sharedDir!, 'bin')).sort(), [
+  assert.deepEqual(readdirSync(join(mounts[0]!.sharedDir!, RELAY_DIRNAME, 'bin')).sort(), [
     ...['kovo-board', 'kovo-graph', 'kovo-run'],
   ])
 })
 
-test('(b) a command that asks something new on every run ends at the shell ceiling', async t => {
+test('(b) a command whose query differs on every run is answered in its one execution', async t => {
+  // Every clock read is 20 s later: a command that had to run again until its queries repeat would end timed out.
   let now = 0
   const runtime = { ...liveHostRuntime, wallNow: () => (now += 20_000) }
-  const bash = await (await lab(t, 1, runtime)).shell.open()
-  assert.match(await bash('kovo-graph symbols "s$RANDOM$RANDOM" | cat', signal), /timed out/)
+  const { shell, opened } = await lab(t, 1, runtime)
+  const bash = await shell.open([])
+  // Multi-threaded `rg` lists files in no stable order; `sort -R` plays that order for 200 hits.
+  const hits = "cd /repos && grep -rn 'function hit' . | sort -R | kovo-graph symbols -"
+  const answer = await bash(`${hits}; echo "exit=$?"`, signal)
+  assert.match(answer, /hits\.ts:\d+[^]*exit=0/)
+  assert.doesNotMatch(answer, /timed out/)
+  assert.match(
+    await bash('kovo-graph symbols "s$RANDOM$RANDOM" | cat', signal),
+    /no symbols matching s/,
+  )
+  const runs = (text: string) => opened[0]!.commands.filter(c => c.includes(text)).length
+  assert.deepEqual([runs('sort -R'), runs('$RANDOM')], [1, 1])
 })
 
 test('(c) what lead A leaves in a warm container is gone when lead B runs in it', async t => {
   const { shell, pool, opened } = await lab(t, 1)
-  const [a, b] = [await shell.open(), await shell.open()]
+  const [a, b] = [await shell.open([]), await shell.open([])]
   const marks =
     'echo A > /tmp/mark; mkdir -p /tmp/.d/e; echo A > /dev/shm/mark; echo A > /kovo-ipc/mark'
   assert.equal(await a(`${marks}; cat /tmp/mark`, signal), 'A\n')
@@ -167,7 +183,7 @@ test('(c) what lead A leaves in a warm container is gone when lead B runs in it'
 
 test('(c) a spilled output stays readable to its own lead alone', async t => {
   const { shell, pool, opened } = await lab(t, 1)
-  const [a, b] = [await shell.open(), await shell.open()]
+  const [a, b] = [await shell.open([]), await shell.open([])]
   const spilled = await a('cat /repos/long.txt', signal)
   assert.match(spilled, /^line 1\n/)
   assert.match(spilled, /full output: \/tmp\/output-1\.txt/)
@@ -204,7 +220,7 @@ for (const { name, spoil } of [
 ])
   test(`(c) ${name} breaks the lease: the next lead gets a fresh container`, async t => {
     const { shell, pool, opened, counts } = await lab(t, 1)
-    const [a, b] = [await shell.open(), await shell.open()]
+    const [a, b] = [await shell.open([]), await shell.open([])]
     assert.equal(await a('echo one', signal), 'one\n')
     spoil(opened[0]!)
     assert.equal(await a('echo two', signal), 'two\n', 'the finished command keeps its result')
@@ -217,7 +233,7 @@ for (const { name, spoil } of [
 
 test('(c) a container that dies under a command is replaced once', async t => {
   const { shell, opened, counts } = await lab(t, 1)
-  const bash = await shell.open()
+  const bash = await shell.open([])
   await bash('true', signal)
   opened[0]!.session.shellExec = () => Promise.reject(new Error('container died'))
   assert.equal(await bash('echo again', signal), 'again\n')
@@ -257,4 +273,78 @@ test('(d) every case is argued at once past the run worker width, and a spent bu
   )
   assert.equal(attorneyLanesOf({ caseCount: 5_000, remainingUsd: 0.01 }), 5_000, 'no fixed ceiling')
   assert.equal(attorneyLanesOf({ caseCount: 5_000, remainingUsd: 0 }), 1)
+})
+
+type Replies = Parameters<typeof modelServer>[1]
+
+/** Closes a one-case run behind the production binder; `afterTeardown` runs once its own `close` is done. */
+async function closeLive(
+  t: TestContext,
+  replies: Replies,
+  wallMs: number,
+  afterTeardown: () => void,
+) {
+  const s = await closeScan(t)
+  const { profile } = await modelServer(t, replies)
+  const opened: HostBashSession[] = []
+  const backend = stubWorkerBackend({
+    openSession: async (_id, _signal, options) => {
+      assert.ok(options)
+      const container = hostBashSession(t, options)
+      opened.push(container)
+      return container.session
+    },
+  })
+  board(s, 1, '/api/orgs/org-a/items', 'No role check.')
+  await close(
+    s,
+    input => {
+      const graph = Object.create(input.session.graph, {
+        backend: { value: backend },
+        profiles: { value: [profile] },
+      })
+      const session = Object.create(input.session, { graph: { value: graph } })
+      const binding = bindLiveAttorney({ ...input, session, config: { kind: 'run_pool' } })
+      assert.ok(binding.kind === 'bound', JSON.stringify(binding))
+      const teardown = binding.close
+      // The same object: the pass finds the stats by the binding `bindLiveAttorney` returned.
+      return Object.assign(binding, { close: () => teardown().then(afterTeardown) })
+    },
+    { wallMs },
+  )
+  const ends = s.storage
+    .eventsAfter(s.runId, 0)
+    .filter(e => e.kind === TIER2_JUDGED_EVENT.settled || e.kind === TIER2_JUDGED_EVENT.failed)
+    .map(({ kind, detail }) => {
+      const { errorName, poolStats } = detail as { errorName?: string; poolStats?: unknown }
+      return { kind, errorName, poolStats }
+    })
+  return { opened, ends }
+}
+
+test('(e) `settled` of a live-bound pass carries its pool stats', async t => {
+  assert.ok(ACQUITS.kind === 'submitted')
+  const submit = { name: 'submit_verdict', arguments: ACQUITS.args as Record<string, unknown> }
+  const replies = [
+    { text: '', calls: [SHELL] },
+    { text: '', calls: [submit] },
+  ]
+  const { opened, ends } = await closeLive(t, replies, 60_000, () => undefined)
+  assert.equal(opened.length, 1)
+  const poolStats = { created: 1, dedicated: 0, waiting: 0 }
+  assert.deepEqual(ends, [{ kind: TIER2_JUDGED_EVENT.settled, errorName: undefined, poolStats }])
+})
+
+test('(e) every `failed` of a bound pass carries them: the wall, then a teardown fault', async t => {
+  // The model reads on and never submits, so the pass ends at its wall.
+  const { opened, ends } = await closeLive(t, [{ text: '', calls: [SHELL] }], 1_500, () => {
+    throw new RangeError('teardown')
+  })
+  assert.ok(opened.length >= 1)
+  const { failed: kind } = TIER2_JUDGED_EVENT
+  const poolStats = { created: opened.length, dedicated: 0, waiting: 0 }
+  assert.deepEqual(ends, [
+    { kind, errorName: 'Tier2JudgedWallBudgetExhausted', poolStats },
+    { kind, errorName: 'RangeError', poolStats },
+  ])
 })

@@ -122,7 +122,7 @@ async function openViewer(t: TestContext, roots: readonly string[]) {
   const workRoot = tempDir(t)
   const pagesDir = tempDir(t)
   write(join(pagesDir, 'index.html'), '<!doctype html><title>pages</title>')
-  const viewer = new RunViewer({ roots, token: TOKEN, pagesDir, workRoot })
+  const viewer = new RunViewer({ roots, auth: { kind: 'token', token: TOKEN }, pagesDir, workRoot })
   const server = await viewer.listen(0, '127.0.0.1')
   t.after(() => {
     server.closeAllConnections()
