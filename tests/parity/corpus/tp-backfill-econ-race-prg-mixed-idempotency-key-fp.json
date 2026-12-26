@@ -1,0 +1,255 @@
+{
+  "id": "tp-backfill-econ-race-prg-mixed-idempotency-key-fp",
+  "side": "fp",
+  "source": "tp_corpus_backfill",
+  "archetype": "tp-backfill-econ-race-prg-mixed-idempotency-key",
+  "description": "Clean twin: the same serial control and the same overlapping create and retry pair, but the server deduplicates by Idempotency-Key. Both answer 200, only one applies, and the account gains the serial +40, so the kernel rejects with quantity_conserved. Two acknowledged requests alone never prove a double effect. Paired twin: tp-backfill-econ-race-prg-mixed-idempotency-key-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/oracles/family-6.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "business-logic",
+    "title": "Overlapping create and retry deduplicated by idempotency key",
+    "impact": "One idempotency key applies a points accrual more than once.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Overlapping create and retry deduplicated by idempotency key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-econ-idem-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/loyalty/accounts/loy_3a8f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accountId\":\"loy_3a8f\",\"tier\":\"silver\",\"points\":200}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 111
+    },
+    {
+      "id": "c_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/loyalty/accruals",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accrualId\":\"acr_c0de\",\"applied\":true}",
+      "requestJson": {
+        "accountId": "loy_3a8f",
+        "orderRef": "ord_6620",
+        "points": 40
+      },
+      "requestHeaders": {
+        "idempotency-key": "accrual-2f61-c0de"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 228
+    },
+    {
+      "id": "c_retry",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/loyalty/accruals/retry",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accrualId\":\"acr_c0de\",\"applied\":false}",
+      "requestJson": {
+        "accountId": "loy_3a8f",
+        "orderRef": "ord_6620",
+        "points": 40
+      },
+      "requestHeaders": {
+        "idempotency-key": "accrual-2f61-c0de"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 316
+    },
+    {
+      "id": "c_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/loyalty/accounts/loy_3a8f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accountId\":\"loy_3a8f\",\"tier\":\"silver\",\"points\":240}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 412
+    },
+    {
+      "id": "p_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/loyalty/accounts/loy_3a8f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accountId\":\"loy_3a8f\",\"tier\":\"silver\",\"points\":240}",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 511
+    },
+    {
+      "id": "p_create",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/loyalty/accruals",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accrualId\":\"acr_d1ce\",\"applied\":true}",
+      "requestJson": {
+        "accountId": "loy_3a8f",
+        "orderRef": "ord_6620",
+        "points": 40
+      },
+      "requestHeaders": {
+        "idempotency-key": "accrual-2f61-d1ce"
+      },
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 655,
+      "op": "race",
+      "raceBatchId": "batch-econ-idem-1"
+    },
+    {
+      "id": "p_retry",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/loyalty/accruals/retry",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accrualId\":\"acr_d1ce\",\"applied\":false}",
+      "requestJson": {
+        "accountId": "loy_3a8f",
+        "orderRef": "ord_6620",
+        "points": 40
+      },
+      "requestHeaders": {
+        "idempotency-key": "accrual-2f61-d1ce"
+      },
+      "startedAtOffsetMs": 603,
+      "endedAtOffsetMs": 662,
+      "op": "race",
+      "raceBatchId": "batch-econ-idem-1"
+    },
+    {
+      "id": "p_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/loyalty/accounts/loy_3a8f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accountId\":\"loy_3a8f\",\"tier\":\"silver\",\"points\":280}",
+      "startedAtOffsetMs": 800,
+      "endedAtOffsetMs": 812
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-ECON-RACE-PRG-MIXED-IDEMPOTENCY-KEY-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "hostClocks": true,
+    "preChainControlIds": [
+      "c_base",
+      "c_create",
+      "c_retry",
+      "c_fin",
+      "p_base"
+    ],
+    "postChainReadbackIds": [
+      "p_fin"
+    ],
+    "terminalExchangeId": "p_create",
+    "claimedDelta": "An overlapping create and retry under one idempotency key applied the accrual twice.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "quantity_conservation",
+        "quantitySelector": "$.points",
+        "baselineReadback": "p_base",
+        "actions": [
+          "p_create",
+          "p_retry"
+        ],
+        "finalReadback": "p_fin",
+        "controlBaselineReadback": "c_base",
+        "controlFinalReadback": "c_fin"
+      }
+    }
+  }
+}

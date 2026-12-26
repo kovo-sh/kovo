@@ -1,0 +1,227 @@
+{
+  "id": "tp-backfill-econ-race-prg-balance-over-debit-fp",
+  "side": "fp",
+  "source": "tp_corpus_backfill",
+  "archetype": "tp-backfill-econ-race-prg-balance-over-debit",
+  "description": "Clean twin: the same overlapping withdrawals of 80 against a balance of 100, but the server serializes the debit. One is acknowledged 201, the other is refused 409, and the balance reads 20, so the kernel rejects: a single acknowledged debit is no double spend. Paired twin: tp-backfill-econ-race-prg-balance-over-debit-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-5.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "business-logic",
+    "title": "Concurrent withdrawals serialized by the account lock",
+    "impact": "Overlapping withdrawals debit more than the account holds.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "race_double_spend"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent withdrawals serialized by the account lock"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-econ-overdebit-member-a"
+    },
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-econ-overdebit-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/accounts/acc_5d09/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accountId\":\"acc_5d09\",\"balance\":100}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 112,
+      "evidenceRole": "baseline_read"
+    },
+    {
+      "id": "burst_1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/accounts/acc_5d09/withdrawals",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"withdrawalId\":\"wd_burst_1\",\"amount\":80,\"remaining\":20}",
+      "requestJson": {
+        "amount": 80
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 262,
+      "evidenceRole": "burst_mutation_1",
+      "op": "race",
+      "raceBatchId": "batch-econ-overdebit-1"
+    },
+    {
+      "id": "burst_2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/accounts/acc_5d09/withdrawals",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"insufficient_funds\"}",
+      "requestJson": {
+        "amount": 80
+      },
+      "startedAtOffsetMs": 204,
+      "endedAtOffsetMs": 270,
+      "evidenceRole": "burst_mutation_2",
+      "op": "race",
+      "raceBatchId": "batch-econ-overdebit-1"
+    },
+    {
+      "id": "post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/accounts/acc_5d09/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accountId\":\"acc_5d09\",\"balance\":20}",
+      "startedAtOffsetMs": 340,
+      "endedAtOffsetMs": 352,
+      "evidenceRole": "post_burst_read"
+    },
+    {
+      "id": "refill",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/admin/accounts/acc_5d09/adjustments",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"adjustmentId\":\"adj_1\",\"balance\":100}",
+      "requestJson": {
+        "setBalance": 100
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 418
+    },
+    {
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/accounts/acc_5d09/withdrawals",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"withdrawalId\":\"wd_serial_1\",\"amount\":80,\"remaining\":20}",
+      "requestJson": {
+        "amount": 80
+      },
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 521,
+      "evidenceRole": "serial_mutation_1"
+    },
+    {
+      "id": "serial_2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/accounts/acc_5d09/withdrawals",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"insufficient_funds\"}",
+      "requestJson": {
+        "amount": 80
+      },
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 615,
+      "evidenceRole": "serial_mutation_2"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "race_double_spend",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/accounts/acc_5d09/withdrawals",
+    "claimedDelta": "Two overlapping withdrawals of 80 debited an account holding 100, while the same serial pair is refused 409.",
+    "conservedBalance": {
+      "balanceField": "balance",
+      "unitDebit": 80
+    }
+  },
+  "claims": [
+    {
+      "kind": "race",
+      "exchangeIds": [
+        "burst_1",
+        "burst_2"
+      ],
+      "expectAllSuccess": true,
+      "baselineExchangeId": "base",
+      "postExchangeId": "post",
+      "serialExchangeIds": [
+        "serial_1",
+        "serial_2"
+      ],
+      "balanceField": "balance",
+      "unitDebit": 80
+    }
+  ]
+}
