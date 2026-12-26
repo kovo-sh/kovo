@@ -72,7 +72,11 @@ import {
 } from './merge-train-regen-registry.mts'
 import { attestRowTool, rowToolBasePins } from './merge-train-row-tool-exit.mts'
 import { isPlansLedgerPath, resolvePlansAppend } from './merge-train-plans-append.mts'
-import { beyondRegistryReason, regenRejectedLine, resolveStepName } from './merge-conflict-message.mts'
+import {
+  beyondRegistryReason,
+  regenRejectedLine,
+  resolveStepName,
+} from './merge-conflict-message.mts'
 import { thrownMergeFail } from './merge-train-thrown-fail.mts'
 import { resolveTimingsSeed, stageText } from './merge-train-conflict-stages.mts'
 import {
@@ -716,9 +720,7 @@ export function regenStaleMergeDetached(opts: DetachedMerge): CleanMergeRegen {
   /** A failure before any worktree merge (rejectMerge prints the line for the rest). */
   const probeFailed = (reason: string): CleanMergeRegen => {
     const { name: branch } = opts.branch
-    process.stderr.write(
-      `${regenRejectedLine({ branch, reason, merge: 'clean', fault: null })}\n`,
-    )
+    process.stderr.write(`${regenRejectedLine({ branch, reason, merge: 'clean', fault: null })}\n`)
     return unrepaired(reason)
   }
   let rows: readonly RegistryRow[]

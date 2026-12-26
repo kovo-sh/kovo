@@ -370,7 +370,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
           resolve: resolveManifestConflictInChild })
         if (pm.kind === 'fault') { fault([b], 'preflight_merge', pm.fault, `preflight merge faulted: ${pm.detail}`); continue }
         if (pm.kind === 'conflict') {
-          set(b.name, 'CONFLICT_DEFERRED', b.sha, batchConflictMessage(pre === startBase ? `main ${short(startBase)}` : 'main or an earlier batch branch', pm.reason))
+          const onto = pre === startBase ? `main ${short(startBase)}` : 'main or an earlier batch branch'
+          set(b.name, 'CONFLICT_DEFERRED', b.sha, batchConflictMessage(onto, pm.reason))
           continue
         }
         const review = reviewOutcome(await timing.timeAsync(timing.shared, 'preflight_review',
