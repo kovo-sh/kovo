@@ -86,7 +86,9 @@ export function runWorker(shard: readonly ShardItem[], pool: ParsePool): Promise
           skipInFlight(msg.reason)
           return
         case 'worker_failed':
-          fatal ??= new Error(`code-graph parser worker failed: ${msg.reason}`, { cause: msg.stack })
+          fatal ??= new Error(`code-graph parser worker failed: ${msg.reason}`, {
+            cause: msg.stack,
+          })
           return
         default:
           assertNever(msg, 'code-graph shard message')

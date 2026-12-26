@@ -97,9 +97,7 @@ describe('KV prefix', () => {
 describe('board leads', () => {
   it('a host step naming a lead the board does not hold trips', () => {
     const { board } = factBoundBoard()
-    assertTrips('engine.board.lead_on_board', () =>
-      board.leads.bindWireFact(7, 'principal_split'),
-    )
+    assertTrips('engine.board.lead_on_board', () => board.leads.bindWireFact(7, 'principal_split'))
     const { seq } = board.postLead('w1', 'src', 'owner check skipped').event
     assertTrips('engine.board.lead_on_board', () =>
       board.leads.attachRoute(seq, 'w1', () => ({ seq: 99 })),
