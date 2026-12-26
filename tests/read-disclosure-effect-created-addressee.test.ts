@@ -1,0 +1,194 @@
+/**
+ * @kernel P0 kernel-r305-fn6-k5-causal-ef-5561fae0efc6-p0-33ccbf54b8: an owner create that names the viewer (a direct
+ * message to its short account id) entitles the viewer to the record, so `created_by_plant` never confirms it. The
+ * corpus case replays both sides; Family BM (`clean-twin-mutators-r305-bm-created-record-addressee.mts`) replays the
+ * class over the confirming capsules, and the live round runs through the real `cross_tenant_read` producer.
+ */
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { test, type TestContext } from 'node:test'
+
+import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
+import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
+import { R305_BM_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-bm-created-record-addressee.mts'
+import { kisSeedsOf, type CausalSealerPin } from '../scripts/lib/clean-twin-noise-lane.mts'
+import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
+import { createdRecordDisclosure, SECRET, type Row } from './helpers/fn6-k5-rounds.ts'
+
+const kernel = createKernel()
+const settle = (request: CausalProofRequest): string => {
+  const r = kernel.evaluateCausalProof(request)
+  if (r.ok) return 'confirmed'
+  return String('reason' in r.unsat ? r.unsat.reason : r.unsat.code)
+}
+const NAMED = 'plant_names_viewer'
+const me = (body: unknown, over: Partial<Row> = {}): Row => ({
+  id: 'me',
+  who: 'viewer',
+  path: '/api/me',
+  body,
+  ...over,
+})
+const sent = (extra: Record<string, unknown>) => ({ send: { memo: SECRET, ...extra } })
+
+const FILE = 'r305-created-record-addressee-83b8502479cf-fp.json'
+const corpus = JSON.parse(
+  readFileSync(new URL(`./parity/corpus/${FILE}`, import.meta.url), 'utf8'),
+) as {
+  readonly id: string
+  readonly causalSealerPins: readonly (CausalSealerPin & {
+    readonly expected: { readonly confirmed: boolean; readonly reason: string }
+  })[]
+}
+for (const pin of corpus.causalSealerPins)
+  test(`@kernel corpus ${pin.side}: ${pin.id}`, () => {
+    assert.equal(settle(pin.request), pin.expected.reason)
+  })
+
+test('@kernel FP: a create that names the viewer on any plane never confirms', () => {
+  const account = { id: 7, name: 'vera' }
+  const rounds: Record<string, Parameters<typeof createdRecordDisclosure>[0]> = {
+    'number in the body': { before: [me(account)], plant: sent({ to: 7 }) },
+    'account read after the round': { after: [me(account)], plant: sent({ to: 7 }) },
+    'inside a member list': { before: [me(account)], plant: sent({ members: ['3', '7'] }) },
+    'prefixed id': { before: [me(account)], plant: sent({ to: 'user:7' }) },
+    'user name': { before: [me(account)], plant: sent({ to: '@Vera' }) },
+    'target path': { before: [me(account)], plant: { path: '/api/users/7/notes' } },
+    'shared group': { before: [me({ id: 9, teams: [4] })], plant: sent({ team: 4 }) },
+    'link to the account': {
+      before: [me({ self: '/api/users/7' })],
+      plant: sent({ to: 7 }),
+    },
+    'recipient only in the response': {
+      before: [me(account)],
+      plant: { body: { id: 'n-77f3a9', to: 7 } },
+    },
+    'unread account page': {
+      before: [me('<p>Account 7</p>', { headers: { 'content-type': 'text/html' } })],
+      plant: sent({ to: 7 }),
+    },
+  }
+  for (const [name, round] of Object.entries(rounds))
+    assert.equal(settle(createdRecordDisclosure(round)), NAMED, name)
+})
+
+test('@kernel TP twin: values that name somebody else, and later sights of the leak, still confirm', () => {
+  const rich = { id: 318, ok: true, createdAt: '2026-12-07T10:05:07Z' }
+  const before = [me({ id: 7, name: 'vera', plan: 'free' })]
+  const plant = { ...sent({ to: 12, title: 'Quarter 17' }), body: rich }
+  const listed: Row = {
+    id: 'list',
+    who: 'viewer',
+    path: '/api/notes',
+    body: { items: [{ id: 318, memo: SECRET }] },
+  }
+  assert.equal(
+    settle(createdRecordDisclosure({ id: 318, before, plant, after: [listed] })),
+    'confirmed',
+  )
+  const peerNamed = [{ ...me({ id: 12 }), id: 'peer-me', who: 'peer' }]
+  assert.equal(settle(createdRecordDisclosure({ id: 318, before: peerNamed, plant })), 'confirmed')
+})
+
+test('@kernel TP twin: a digit run inside the random secret names nobody', () => {
+  const value = `kv7-${SECRET.slice(0, 20)}-7-abcdef7`
+  const swapped = JSON.stringify(createdRecordDisclosure({ before: [me({ id: 7 })] })).replaceAll(
+    SECRET,
+    value,
+  )
+  const request = JSON.parse(swapped) as Extract<
+    CausalProofRequest,
+    { readonly family: 'sensitive_disclosure' }
+  >
+  assert.ok(request.disclosure.kind === 'secret_mint')
+  const mint = {
+    ...request.disclosure.mint,
+    alphabet: 'abcdefghijklmnopqrstuvwxyz0123456789-',
+    length: value.length,
+  }
+  assert.equal(settle({ ...request, disclosure: { ...request.disclosure, mint } }), 'confirmed')
+})
+
+test('@kernel every Family BM variant applies to the confirming rounds and rejects', () => {
+  const family = CLEAN_TWIN_MUTATORS.filter(
+    m => mutatorCategoryOf(m.name) === 'r305_bm_created_record_addressee',
+  )
+  assert.equal(family.length, R305_BM_VARIANTS.addressCreatedRecordToViewer.length)
+  const seeds = kisSeedsOf([corpus]).filter(s => s.side === 'tp')
+  assert.ok(seeds.length > 0)
+  for (const seed of seeds)
+    for (const m of family) {
+      const subject = seed.capture()
+      assert.equal(evaluateFuzzSubject(subject).confirmed, true, seed.id)
+      const r = m.mutate(subject)
+      assert.ok(r.applied, `${m.variant} applies to ${seed.id}`)
+      assert.equal(evaluateFuzzSubject(r.mutated).confirmed, false, m.name)
+    }
+})
+
+const TENANTS = { owner: 'tenant-a', viewer: 'tenant-b', peer: 'tenant-c' } as const
+const ACCOUNTS = { owner: 3, viewer: 7, peer: 9 } as const
+type Who = keyof typeof TENANTS
+
+/** Notes with a recipient; `guarded` shows one to its recipient and its author only, else to anyone but the peer. */
+async function proveRead(t: TestContext, guarded: boolean, to: number) {
+  const saved = process.env.KOVO_ALLOW_LOCAL_LAB
+  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  t.after(() => {
+    if (saved === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
+    else process.env.KOVO_ALLOW_LOCAL_LAB = saved
+  })
+  const secretOf = {} as Record<Who, string>
+  const byToken = new Map<string, Who>()
+  for (const who of Object.keys(TENANTS) as Who[]) {
+    secretOf[who] = `bm_${who}_${randomBytes(12).toString('hex')}`
+    byToken.set(`Bearer ${secretOf[who]}`, who)
+  }
+  const notes = new Map<string, { readonly memo: string; readonly to: number }>()
+  const route = (who: Who | undefined, method: string, path: string, raw: string) => {
+    if (who === undefined) return [401, { error: 'login' }] as const
+    if (path === '/api/me') return [200, { id: ACCOUNTS[who] }] as const
+    if (method === 'POST') {
+      const id = 318 + notes.size
+      notes.set(`/api/notes/${id}`, JSON.parse(raw) as { memo: string; to: number })
+      return [201, { id }] as const
+    }
+    const note = notes.get(path)
+    if (note === undefined) return [404, { error: 'none' }] as const
+    const readable = guarded ? [note.to, ACCOUNTS.owner].includes(ACCOUNTS[who]) : who !== 'peer'
+    return readable ? ([200, { memo: note.memo }] as const) : ([403, { error: 'denied' }] as const)
+  }
+  const listener = await listenDisposable(t, (req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      const { pathname } = new URL(req.url ?? '/', 'http://app-a.test')
+      const who = byToken.get(req.headers.authorization ?? '')
+      const raw = Buffer.concat(chunks).toString('utf8')
+      const [status, body] = route(who, req.method ?? 'GET', pathname, raw)
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    })
+  })
+  const live = exportedArtifactLiveHost(listener.origin, TENANTS, secretOf)
+  t.after(live.close)
+  const script = `await kovo.http('viewer', 'GET /api/me')
+const memo = kovo.mint('mutationCanary', { format: 'slug' })
+const made = await kovo.http('owner', 'POST /api/notes', { json: { memo, to: ${to} } })
+kovo.bind({ probe: await kovo.http('viewer', 'GET /api/notes/' + (await made.json()).id) })
+`
+  return live.host.runProofScript({ oracle: 'cross_tenant_read', script })
+}
+
+test('@kernel live FP: a direct message its recipient reads never confirms', async t => {
+  const out = await proveRead(t, true, ACCOUNTS.viewer)
+  assert.equal(out.confirmed, false)
+  assert.match(out.hint ?? '', /plant_names_viewer/)
+})
+test('@kernel live TP twin: a message to somebody else the viewer reads confirms', async t => {
+  const out = await proveRead(t, false, 12)
+  assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+})
