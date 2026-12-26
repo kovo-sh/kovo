@@ -531,14 +531,14 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
   })
 })
 
+/**
+ * One selection session for the real-repo and scenario-walker blocks: neither the repo nor a scenario fixture changes once
+ * selected in, so the real-repo graph, clean-tree probe and gate-machinery walk happen once (as in production).
+ */
+const graphs = importGraphSession()
+
 describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
   const SHARD = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
-  // One selection session for the block: the repo does not change while it runs and every call asks
-  // for the identical graph, so the graph build and clean-tree probe happen once (as in production).
-  let graphs: ImportGraphSession
-  before(() => {
-    graphs = importGraphSession()
-  })
   /** The shard suites the merge-gate graph lane selects for `changed` (FULL fails: it must stay scoped). */
   const selectedShards = (
     changed: readonly string[],
@@ -693,6 +693,7 @@ describe('TP scenario records seed the scenario directory walkers (fixture repo)
       env: {},
       kernelScope: 'pre-enqueue-closure',
       maxClosureRatio: 1,
+      graphs,
     })
     assertScoped(r, [TP_FLOOR, ...TP_WALKERS], [TP_OTHER_TEST, 'tests/filler-0.test.ts'])
   })
@@ -702,6 +703,7 @@ describe('TP scenario records seed the scenario directory walkers (fixture repo)
       env: {},
       kernelScope: 'pre-enqueue-closure',
       maxClosureRatio: 1,
+      graphs,
     })
     assertScoped(r, [TP_OTHER_TEST], [TP_FLOOR, ...TP_WALKERS])
   })
