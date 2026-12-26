@@ -45,8 +45,9 @@ export interface FactCustodyView {
   readonly before: (a: FactExchange, b: FactExchange) => boolean
   /**
    * BH83: `x` may have taken effect inside the window `open`..`close` whose other cited arms are `cited`. A wholly
-   * unstamped window holds only a sealed unstamped `x` strictly inside it; a partially stamped window, or a stamped one
-   * with an unstamped or unsealed `x`, holds it; a wholly stamped window holds every `x` not before or after all arms.
+   * unstamped window holds only a sealed unstamped `x` strictly inside it; a partially stamped window, a stamped one
+   * with an unstamped or unsealed `x`, or any malformed stamp holds it; a wholly stamped window holds every `x` not
+   * before or after all arms.
    */
   readonly mayLieIn: (
     x: FactExchange,
@@ -61,7 +62,7 @@ export interface FactCustodyView {
    * 77b38ef76: a lossy record never reads as an empty body; a reader of its record switches on `responsePayload`).
    */
   readonly responseText: (f: FactExchange) => string | null
-  /** The sealed request as `bindEvidence` records it (`null` = body kept only pre-parsed, or unobservable). */
+  /** The sealed request as `bindEvidence` records it (`null` = body lossy or unobservable, or headers unrecorded). */
   readonly recordedRequest: (f: FactExchange) => RecordedRequest | null
 }
 
@@ -129,6 +130,8 @@ export function sealFactCustodyView(exchanges: readonly FactExchange[]): FactCus
   }
   const mayLieIn: FactCustodyView['mayLieIn'] = (x, open, close, cited) => {
     const arms = [open, close, ...cited]
+    // A malformed stamp orders nothing: `x` is never proven outside the window.
+    if ([x, ...arms].some(c => c.hostOrderStamp === 'malformed')) return true
     if (arms.every(c => c.hostOrder === null)) {
       const [rx, ro, rc] = [refOf(x), refOf(open), refOf(close)]
       if (x.hostOrder !== null || rx === null || ro === null || rc === null) return true
@@ -153,6 +156,7 @@ export function sealFactCustodyView(exchanges: readonly FactExchange[]): FactCus
   const recordedRequest = (f: FactExchange): RecordedRequest | null => {
     const body = requestPayload(f)
     if (body.kind === 'lossy' || body.kind === 'unobserved') return null
+    if (f.requestHeaderCustody === 'unrecorded') return null
     const { origin, method, pathAndQuery, requestHeaders } = f
     return body.kind === 'wire'
       ? { origin, method, pathAndQuery, requestHeaders, requestBody: body.text }

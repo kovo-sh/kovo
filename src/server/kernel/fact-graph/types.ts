@@ -47,6 +47,21 @@ export interface FactBinaryCustody {
   readonly truncated: boolean
 }
 
+declare const FOLDED_HEADERS_BRAND: unique symbol
+/**
+ * One header plane folded to a single value per trimmed lowercase name, repeated names joined in recorded order. The
+ * brand is optional like `FactId`'s: it names the fold, and a plain record still enters (this is no proof of custody).
+ */
+export type FoldedHeaders = Readonly<Record<string, string>> & {
+  readonly [FOLDED_HEADERS_BRAND]?: true
+}
+
+/**
+ * Whether the host recorded an exchange's request header plane. An `unrecorded` plane folds to an empty
+ * `FactExchange.requestHeaders`, which alone cannot be told from a request observed to carry no header.
+ */
+export type RequestHeaderCustody = 'recorded' | 'unrecorded'
+
 export interface RawFactExchangeInput {
   readonly exchangeId: FactExchangeId
   readonly seq: number
@@ -68,6 +83,7 @@ export interface RawFactExchangeInput {
   readonly cleanSession?: boolean | null
   readonly status?: number | null
   readonly entityId?: string | null
+  /** Request header plane as recorded (`null` / absent = unrecorded, never an observed-empty plane). */
   readonly requestHeaders?: Readonly<Record<string, string>> | null
   /** Broker / vault-attested custody auth header names for this exchange (names only; shaping names drop fail-closed). */
   readonly attestedAuthHeaders?: readonly string[] | null
@@ -168,7 +184,9 @@ export interface FactExchange {
   readonly isMasked: boolean
   readonly entityId: string | null
   readonly objectIds: readonly FactObjectId[]
-  readonly requestHeaders: Readonly<Record<string, string>>
+  readonly requestHeaders: FoldedHeaders
+  /** `unrecorded`: `requestHeaders` is empty because nothing was recorded; the seal attests no header of it. */
+  readonly requestHeaderCustody: RequestHeaderCustody
   /** Canonical attested auth header names (lowercase, sorted, shaping/volatile headers filtered out). */
   readonly attestedAuthHeaders: readonly string[]
   readonly requestBody: string | null
@@ -176,7 +194,7 @@ export interface FactExchange {
   readonly args: Readonly<Record<string, unknown>>
   readonly argSlots: readonly ArgSlot[]
   readonly decodeSucceeded: boolean
-  readonly responseHeaders: Readonly<Record<string, string>>
+  readonly responseHeaders: FoldedHeaders
   readonly responseBody: string | null
   readonly responseJson: unknown
   /**

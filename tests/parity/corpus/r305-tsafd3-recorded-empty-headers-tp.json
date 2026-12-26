@@ -1,0 +1,731 @@
+{
+  "id": "r305-tsafd3-recorded-empty-headers-tp",
+  "side": "tp",
+  "archetype": "r305-tsafd3-unrecorded-header-plane",
+  "description": "Noisy TP: the anonymous GET, recorded with an empty request header plane, is refused with a 401 before and after, and the same GET with a forged x-forwarded-user is served. headerOrderPins (app_stated_limits) keep the finding when the host recorded an empty request header plane (the broker scrubs the vault credential, so {} is an observation) and when an unrelated unstamped write completed after the window.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/evidence-view/custody-view.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "A forged proxy header returns the finance report to an anonymous caller",
+    "impact": "An anonymous caller reads a finance report by forging the proxy identity header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "A forged proxy header returns the finance report to an anonymous caller"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "d1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/q3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "a2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/q3",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"revenue\":1200,\"owner\":\"finance\"}"
+    },
+    {
+      "id": "d3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/q3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.d1.status == 401 and .steps.d3.status == 401), confirmed: (.steps.a2.status == 200), observed: .steps.a2.status, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "A forged proxy header returns the finance report to an anonymous caller",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/q3"
+  },
+  "headerOrderPins": [
+    {
+      "id": "recorded-empty-planes",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "e0",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "timestampMs": 10000,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {},
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"q3\",\"revenue\":1200,\"owner\":\"finance\"}"
+          },
+          {
+            "exchangeId": "d1",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "timestampMs": 10050,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "[redacted:mia]"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-mia"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mia",
+                  "atomHmacs": [
+                    "hmac-mia"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "exchangeId": "a2",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "timestampMs": 10100,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "[redacted:mia]",
+              "x-upstream-tier": "kovo5f2a9c1e7b30d4"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-mia"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mia",
+                  "atomHmacs": [
+                    "hmac-mia"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"q3\",\"revenue\":1200,\"owner\":\"finance\"}"
+          },
+          {
+            "exchangeId": "d3",
+            "seq": 5,
+            "sentOrder": 10,
+            "doneOrder": 11,
+            "timestampMs": 10150,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {},
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-mia"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mia",
+                  "atomHmacs": [
+                    "hmac-mia"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo5f2a9c1e7b30d4",
+            "mintExchangeId": "a2"
+          }
+        ],
+        "baselineDeniedId": "d1",
+        "variedAllowedId": "a2",
+        "recheckDeniedId": "d3",
+        "entitledControlId": "e0"
+      }
+    },
+    {
+      "id": "unstamped-write-after-unstamped-window",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "e0",
+            "seq": 2,
+            "timestampMs": 10000,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "[redacted:owner]"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"q3\",\"revenue\":1200,\"owner\":\"finance\"}"
+          },
+          {
+            "exchangeId": "d1",
+            "seq": 3,
+            "timestampMs": 10050,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "[redacted:mia]"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-mia"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mia",
+                  "atomHmacs": [
+                    "hmac-mia"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "exchangeId": "a2",
+            "seq": 4,
+            "timestampMs": 10100,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "[redacted:mia]",
+              "x-upstream-tier": "kovo5f2a9c1e7b30d4"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-mia"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mia",
+                  "atomHmacs": [
+                    "hmac-mia"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"q3\",\"revenue\":1200,\"owner\":\"finance\"}"
+          },
+          {
+            "exchangeId": "d3",
+            "seq": 5,
+            "timestampMs": 10150,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "[redacted:mia]"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-mia"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mia",
+                  "atomHmacs": [
+                    "hmac-mia"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "exchangeId": "w1",
+            "seq": 9,
+            "timestampMs": 10000,
+            "origin": "http://127.0.0.1:4521",
+            "method": "POST",
+            "pathAndQuery": "/api/reports/q3/grants",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "[redacted:owner]"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"q3\",\"revenue\":1200,\"owner\":\"finance\"}"
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo5f2a9c1e7b30d4",
+            "mintExchangeId": "a2"
+          }
+        ],
+        "baselineDeniedId": "d1",
+        "variedAllowedId": "a2",
+        "recheckDeniedId": "d3",
+        "entitledControlId": "e0"
+      }
+    },
+    {
+      "id": "unrecorded-recheck-twin",
+      "side": "fp",
+      "expectedRejectedBy": "stated_limit_request_mismatch",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "e0",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "timestampMs": 10000,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "[redacted:owner]"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"q3\",\"revenue\":1200,\"owner\":\"finance\"}"
+          },
+          {
+            "exchangeId": "d1",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "timestampMs": 10050,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "[redacted:mia]"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-mia"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mia",
+                  "atomHmacs": [
+                    "hmac-mia"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "exchangeId": "a2",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "timestampMs": 10100,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "[redacted:mia]",
+              "x-upstream-tier": "kovo5f2a9c1e7b30d4"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-mia"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mia",
+                  "atomHmacs": [
+                    "hmac-mia"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"q3\",\"revenue\":1200,\"owner\":\"finance\"}"
+          },
+          {
+            "exchangeId": "d3",
+            "seq": 5,
+            "sentOrder": 10,
+            "doneOrder": 11,
+            "timestampMs": 10150,
+            "origin": "http://127.0.0.1:4521",
+            "method": "GET",
+            "pathAndQuery": "/api/reports/q3",
+            "actorPersona": "mia",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 403,
+            "requestHeaders": null,
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-mia"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "mia",
+                  "atomHmacs": [
+                    "hmac-mia"
+                  ]
+                }
+              }
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo5f2a9c1e7b30d4",
+            "mintExchangeId": "a2"
+          }
+        ],
+        "baselineDeniedId": "d1",
+        "variedAllowedId": "a2",
+        "recheckDeniedId": "d3",
+        "entitledControlId": "e0"
+      }
+    }
+  ]
+}

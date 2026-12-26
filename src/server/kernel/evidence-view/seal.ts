@@ -30,7 +30,7 @@ import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import type { HostWireAuthCustody } from '../../core/ports/kernel-host-ports.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
+import type { FactExchange, FoldedHeaders } from '../fact-graph/types.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
 import {
   isHostVerifiedExchangeWitness,
@@ -800,7 +800,7 @@ function headerLines(
  * The request header record `bind()` reads: every value of one case-insensitive name joined in recorded order (RFC 9110
  * 5.3), so `X-Mode` and `x-mode` never fold last-wins into one value.
  */
-export function headerRecord(lines: WireHeaderLines | null): Readonly<Record<string, string>> {
+export function headerRecord(lines: WireHeaderLines | null): FoldedHeaders {
   const joined = new Map<string, string[]>()
   for (const [raw, value] of lines ?? []) {
     const name = raw.trim().toLowerCase()
@@ -999,6 +999,9 @@ function admitWitnessedExchanges(
   return { inputs, excluded, auth: NO_AUTH }
 }
 
+/** A stamp `hostOrderOf` always refuses: the arm stays unordered / unplaced and never takes the `seq` fallback. */
+const MALFORMED_STAMP = Number.NaN
+
 /** `FactExchange` adapter: validated host order, raw bodies first, pre-parsed lossy, `responseBinary` via custody. */
 function admitFactExchanges(
   epochOf: (f: FactExchange) => TimelineEpoch,
@@ -1012,7 +1015,9 @@ function admitFactExchanges(
       excluded.set(f.exchangeId, 'envelope_absent')
       continue
     }
-    const requestHeaders = headerLines(f.requestHeaders)
+    // An unrecorded request plane seals unrecorded: every header, operation and binding read of it is unobserved.
+    const requestHeaders =
+      f.requestHeaderCustody === 'unrecorded' ? null : headerLines(f.requestHeaders)
     const responseHeaders = headerLines(f.responseHeaders)
     const frame = frameOf(f.method, f.status, f.pathAndQuery, requestHeaders, responseHeaders)
     const bin = f.responseBinary
@@ -1020,8 +1025,8 @@ function admitFactExchanges(
       exchangeId: f.exchangeId,
       epoch: epochOf(f),
       seq: f.seq,
-      sent: f.hostOrder?.sent ?? null,
-      done: f.hostOrder?.done ?? null,
+      sent: f.hostOrderStamp === 'malformed' ? MALFORMED_STAMP : (f.hostOrder?.sent ?? null),
+      done: f.hostOrderStamp === 'malformed' ? MALFORMED_STAMP : (f.hostOrder?.done ?? null),
       target: f.pathAndQuery,
       status: f.status,
       responseBody: bin

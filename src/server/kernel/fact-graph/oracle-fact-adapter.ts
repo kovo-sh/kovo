@@ -157,8 +157,9 @@ function carriedAttestedAuthHeaders(
   headers: Readonly<Record<string, string>> | undefined,
 ): readonly string[] | null {
   if (!attested) return null
+  if (headers === undefined || headers === null) return [] // a replayed JSON record may hold `null`
   const nonEmpty = new Set<string>()
-  for (const [k, v] of Object.entries(headers ?? {})) {
+  for (const [k, v] of Object.entries(headers)) {
     if (typeof v === 'string' && v.trim().length > 0) nonEmpty.add(k.trim().toLowerCase())
   }
   return attested.filter(n => typeof n === 'string' && nonEmpty.has(n.trim().toLowerCase()))

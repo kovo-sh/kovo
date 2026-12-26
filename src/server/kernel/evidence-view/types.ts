@@ -19,7 +19,7 @@ import type {
   ExhaustiveWalkProof,
 } from '../../../shared/brands.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
+import type { FactExchange, FoldedHeaders } from '../fact-graph/types.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import type {
   EvidenceBindingDimension,
@@ -160,8 +160,8 @@ export interface SealInputRequest {
   /** Origin the request was sent to (an unparseable or non-http(s) origin binds nothing). */
   readonly origin: string
   readonly method: string
-  /** Request headers as sent, credential headers included. */
-  readonly headers: Readonly<Record<string, string>>
+  /** Request headers as sent, credential headers included (empty beside a `null` `wire.requestHeaders`: unrecorded). */
+  readonly headers: FoldedHeaders
   /** Header names the host attested as principal-credential carriers. */
   readonly attestedAuthHeaders: readonly string[]
   /** Raw request body text as sent (`null` = no body; `pre_parsed_lossy` = only a pre-parsed record: never decodes). */
@@ -207,7 +207,7 @@ export type SealInput = SealInputExchange | SealInputRequestedExchange | SealInp
  *   - `legacy_host_window`: unmigrated (pre-H0b) host transcripts. `kernel/support/host-window.ts`'s rule: wholly
  *     unstamped arms keep its completion-seq fallback, wholly (validly) stamped arms compare stamps, and a mixed
  *     comparison, including any malformed stamp, fails closed as `unordered` / `unplaced`. No stamp is ever fabricated.
- *     `FactExchange` carries only validated stamps (`hostOrder`), so a malformed fact-graph stamp reads as unstamped.
+ *     A `FactExchange` whose `hostOrderStamp` is `malformed` seals as a malformed stamp, never as an unstamped arm.
  */
 export type SealCustody = 'live_custody' | 'legacy_host_window'
 
