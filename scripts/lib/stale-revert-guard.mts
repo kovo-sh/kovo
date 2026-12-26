@@ -17,7 +17,7 @@
  *
  * A branch built on a branch that landed since, and with main merged in, has several merge bases. Against the one git
  * lists first, everything the merge of main brought in reads as the branch's own change. So with several bases a path
- * changed vs any of them counts only when merging the branch would change it on the target (`merge-tree`).
+ * changed vs any of them counts only when merging the branch would change it on the target or conflicts (`merge-tree`).
  *
  * Shrink-only ratchet baselines (SHRINK_ONLY_BASELINES) are exempt when the branch's JSON is a shrink of the
  * target's CURRENT JSON (`isJsonShrinkOf`): removing a temporary entry may restore an older blob byte-for-byte without
@@ -239,16 +239,26 @@ function renamedFrom(git: Git, base: string, tip: string): Verdict<ReadonlySet<s
   })
 }
 
-/** The paths merging `tip` into `target` changes on `target` (a conflicted path counts: its blob holds markers). */
+/**
+ * The paths merging `tip` into `target` changes on `target`, plus every conflicted path: a modify/delete conflict
+ * leaves the target's version in the merged tree, so the tree alone would hide the branch's deletion.
+ */
 function pathsMergeChanges(git: Git, target: string, tip: string): Verdict<ReadonlySet<string>> {
-  const tree = git(
-    ['merge-tree', '--write-tree', target, tip],
+  const merge = git(
+    ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', target, tip],
     [0, 1],
-    (_code, out) => /^[0-9a-f]{40,64}$/m.exec(out.split('\n', 1)[0]!)?.[0] ?? null,
+    (_code, out) => {
+      const [tree = '', ...conflicted] = out.split('\0').filter(Boolean)
+      return /^[0-9a-f]{40,64}$/.test(tree) ? { tree, conflicted } : null
+    },
   )
-  if (tree.kind === 'inconclusive') return tree
-  const args = ['diff', '--name-only', '-z', '--no-renames', target, tree.value]
-  return git(args, [0], (_code, out) => new Set(out.split('\0').filter(Boolean)))
+  if (merge.kind === 'inconclusive') return merge
+  const args = ['diff', '--name-only', '-z', '--no-renames', target, merge.value.tree]
+  return git(
+    args,
+    [0],
+    (_code, out) => new Set([...merge.value.conflicted, ...out.split('\0').filter(Boolean)]),
+  )
 }
 
 /** The branch's baseline blob is a JSON shrink of the target's current blob (absent/unparseable: not a shrink). */
