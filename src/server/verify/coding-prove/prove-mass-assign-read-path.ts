@@ -25,8 +25,8 @@ export interface BenignReadPathFacts {
   /** The caller's `benignReadPath` param (`null` = omitted). */
   readonly explicit: JsonPath | null
   readonly benignFieldPath: JsonPath
-  /** Benign value the benign control's request carried at `benignFieldPath` (`undefined` = absent). */
-  readonly benignValue: Scalar | undefined
+  /** Benign value the benign control's request carried at `benignFieldPath` . */
+  readonly benignValue: Scalar
   /** Host-recorded `role:'twinRead'` arm (`null` = not recorded). */
   readonly twinReadback: ProtocolReadArm | null
 }
@@ -46,7 +46,7 @@ export function resolveBenignReadPath(f: BenignReadPathFacts): BenignReadPathRes
       gap: `${lead}: the twinRead slot is not a decodable read (REST GET, GraphQL / tRPC query); ${FIX}`,
     }
   }
-  const at = f.benignValue === undefined ? [] : [...new Set(leafPathsEqual(payload, f.benignValue))]
+  const at = [...new Set(leafPathsEqual(payload, f.benignValue))]
   const where =
     at.length > 0
       ? `its payload carries the benign value at [${at.join(', ')}]`

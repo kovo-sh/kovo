@@ -5,6 +5,7 @@
  * and anonymity is the broker-observed wire provenance; an unattested handler or an unrecorded probe fails closed before
  * the kernel.
  */
+import { assertNever } from '../../../../../shared/run-status.ts'
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import {
   createHostVerifiedExchangeWitness,
@@ -42,34 +43,104 @@ const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
 /** Deepest response level the minted-URL scan reads. */
 const MINTED_URL_SCAN_DEPTH = 6
 
-/** The minted URL the settlement judges, or why the round names none. */
-type MintedUrlRead =
-  | { readonly kind: 'found'; readonly url: string }
-  | { readonly kind: 'absent' }
-  /** No URL up to the scan depth, and at least one deeper value was never read. */
-  | { readonly kind: 'depth_exceeded' }
-
-/** The first `https://` string leaf of a response document, in document order. */
-function firstHttpsUrlLeaf(node: unknown, depth = 0): MintedUrlRead {
-  if (node === null || node === undefined) return { kind: 'absent' }
-  if (depth > MINTED_URL_SCAN_DEPTH) return { kind: 'depth_exceeded' }
-  if (typeof node === 'string') {
-    const url = node.trim()
-    return url.startsWith('https://') ? { kind: 'found', url } : { kind: 'absent' }
-  }
-  if (typeof node !== 'object') return { kind: 'absent' }
-  let miss: MintedUrlRead = { kind: 'absent' }
-  for (const item of Object.values(node)) {
-    const hit = firstHttpsUrlLeaf(item, depth + 1)
-    if (hit.kind === 'found') return hit
-    if (hit.kind === 'depth_exceeded') miss = hit
-  }
-  return miss
+declare const storageUrl: unique symbol
+/** An https URL whose cloud-storage bucket `mintedStorageBucketOf` derived. Built only by {@link readStorageUrl}. */
+type StorageUrl = string & { readonly [storageUrl]: true }
+interface MintedUrlCandidate {
+  readonly url: StorageUrl
+  readonly bucket: string
 }
 
-/** The script-named minted URL, else the first one the recorded mint response carries. */
-const mintedUrlOf = (named: unknown, responseJson: unknown): MintedUrlRead =>
-  typeof named === 'string' ? { kind: 'found', url: named } : firstHttpsUrlLeaf(responseJson)
+/** The storage URLs a mint may have signed, or why the round names none. */
+type MintedUrlRead =
+  | {
+      readonly kind: 'candidates'
+      readonly all: readonly [MintedUrlCandidate, ...MintedUrlCandidate[]]
+    }
+  /** `kovo.args.mintedUrl` is set but is no cloud-storage URL (never replaced by a scanned one). */
+  | { readonly kind: 'explicit_invalid'; readonly reason: string }
+  | { readonly kind: 'absent'; readonly nonStorageHttps: number }
+  /** No storage URL up to the scan depth, and at least one deeper value was never read. */
+  | { readonly kind: 'depth_exceeded' }
+
+type StorageUrlRead =
+  | { readonly kind: 'storage'; readonly candidate: MintedUrlCandidate }
+  | { readonly kind: 'other'; readonly reason: string }
+
+function readStorageUrl(raw: string): StorageUrlRead {
+  const url = raw.trim()
+  const minted = mintedStorageBucketOf(url)
+  return minted.kind === 'derived'
+    ? { kind: 'storage', candidate: { url: url as StorageUrl, bucket: minted.bucket } }
+    : { kind: 'other', reason: minted.reason }
+}
+
+/** Every distinct cloud-storage URL leaf of a response document, in document order. */
+function scanStorageUrls(responseJson: unknown): MintedUrlRead {
+  const found = new Map<string, MintedUrlCandidate>()
+  let nonStorageHttps = 0
+  let unread = false
+  const visit = (node: unknown, depth: number): void => {
+    if (node === null || node === undefined) return
+    if (depth > MINTED_URL_SCAN_DEPTH) {
+      unread = true
+    } else if (typeof node === 'string') {
+      if (!node.trim().startsWith('https://')) return
+      const read = readStorageUrl(node)
+      if (read.kind === 'storage') found.set(read.candidate.url, read.candidate)
+      else nonStorageHttps += 1
+    } else if (typeof node === 'object') {
+      for (const item of Object.values(node)) visit(item, depth + 1)
+    }
+  }
+  visit(responseJson, 0)
+  const [first, ...rest] = found.values()
+  if (first) return { kind: 'candidates', all: [first, ...rest] }
+  return unread ? { kind: 'depth_exceeded' } : { kind: 'absent', nonStorageHttps }
+}
+
+/** The script-named minted URL, else the storage URLs the recorded mint response carries. */
+function mintedUrlOf(named: unknown, responseJson: unknown): MintedUrlRead {
+  if (named === undefined) return scanStorageUrls(responseJson)
+  if (typeof named !== 'string')
+    return { kind: 'explicit_invalid', reason: 'minted_url_not_a_string' }
+  const read = readStorageUrl(named)
+  return read.kind === 'storage'
+    ? { kind: 'candidates', all: [read.candidate] }
+    : { kind: 'explicit_invalid', reason: read.reason }
+}
+
+type MintedUrlChoice =
+  | { readonly kind: 'sole'; readonly candidate: MintedUrlCandidate }
+  | { readonly kind: 'none'; readonly reason: string }
+
+/** The one URL to judge. Several are the script's to tell apart: the host never picks by position or field name. */
+function soleMintedUrl(read: MintedUrlRead): MintedUrlChoice {
+  const none = (reason: string): MintedUrlChoice => ({ kind: 'none', reason })
+  switch (read.kind) {
+    case 'candidates': {
+      const [candidate, ...others] = read.all
+      if (others.length === 0) return { kind: 'sole', candidate }
+      const buckets = [...new Set(read.all.map(c => c.bucket))].join(', ')
+      return none(
+        `minted_url_ambiguous: the mint response carries ${read.all.length} cloud-storage URLs (bucket ${buckets}); ` +
+          'pass the upload one as kovo.args.mintedUrl or kovo.bind({ params: { mintedUrl } })',
+      )
+    }
+    case 'explicit_invalid':
+      return none(`${read.reason}: kovo.args.mintedUrl is not a cloud-storage URL`)
+    case 'absent':
+      return none(
+        read.nonStorageHttps > 0
+          ? `minted_url_absent: none of the response's ${read.nonStorageHttps} https URLs is a cloud-storage URL`
+          : 'minted_url_absent',
+      )
+    case 'depth_exceeded':
+      return none('minted_url_depth_exceeded')
+    default:
+      return assertNever(read, 'minted URL read')
+  }
+}
 
 /**
  * The script names only WHICH handler (`kovo.args.handler` = `{ handlerFile, handlerSymbol }`); the host derives the
@@ -80,12 +151,12 @@ function attestSignedUrlHandlerOf(core: ProveHostCore, raw: unknown, mintedUrl: 
   const gap = (reason: string) => ({ attested: false, gap: 'custody', reason }) as const
   if (core.sourceRepo.kind !== 'mounted') return gap(`no_source_repo:${core.sourceRepo.reason}`)
   if (!isPlainRecord(raw) || typeof raw.handlerFile !== 'string') return gap('handler_ref_missing')
-  if (mintedUrl.kind !== 'found') return gap(`minted_url_${mintedUrl.kind}`)
-  const minted = mintedStorageBucketOf(mintedUrl.url)
-  if (minted.kind === 'underivable') return gap(minted.reason)
+  const minted = soleMintedUrl(mintedUrl)
+  if (minted.kind === 'none') return gap(minted.reason)
+  const { url, bucket } = minted.candidate
   const ref = `${raw.handlerFile}#${typeof raw.handlerSymbol === 'string' ? raw.handlerSymbol : ''}`
-  const attestation = attestSignedUrlHandler(core.sourceRepo.repoRoot, ref, minted.bucket)
-  return attestation.attested ? { ...attestation, mintedUrl: mintedUrl.url } : attestation
+  const attestation = attestSignedUrlHandler(core.sourceRepo.repoRoot, ref, bucket)
+  return attestation.attested ? { ...attestation, mintedUrl: url } : attestation
 }
 
 /** The string-valued own fields of a plain record (accumulated in a Map: a wire key never hits a prototype setter). */

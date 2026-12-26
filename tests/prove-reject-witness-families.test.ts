@@ -271,8 +271,15 @@ describe('protocol_custody_gap: all 9 sub-gaps', () => {
     )
     assert.deepEqual(malformed.subGap, { gap: 'param_malformed', name: 'effect' })
     const arms = ['beforeRead', 'benignControl', 'twinRead', 'probe', 'afterRead'].map(t => ex(t))
-    const missing = protocol(roundState(arms), 'authority_twin_mass_assign')
-    assert.deepEqual(missing.subGap, { gap: 'param_missing', name: 'benignReadPath' })
+    const unset = protocol(roundState(arms), 'authority_twin_mass_assign')
+    assert.deepEqual(unset.subGap, { gap: 'param_missing', name: 'restrictedWritePath' })
+    // Both written fields read as scalars; only the readback path is left to name.
+    const written = ['beforeRead', 'benignControl', 'twinRead', 'probe', 'afterRead'].map(t =>
+      ex(t, { requestBody: '{"plan":"pro","bio":"b"}', requestJson: { plan: 'pro', bio: 'b' } }),
+    )
+    const cliArgs = { restrictedWritePath: 'plan', benignFieldPath: 'bio' }
+    const unread = protocol(roundState(written, { cliArgs }), 'authority_twin_mass_assign')
+    assert.deepEqual(unread.subGap, { gap: 'param_missing', name: 'benignReadPath' })
   })
 
   it('credential_unbound: a forged jwt arm sent under an authenticated persona', () => {
