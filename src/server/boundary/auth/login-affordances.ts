@@ -1,7 +1,8 @@
 /**
  * Structural, locale-agnostic login form affordances (`login-affordances.data.json`): identifier / password
  * inputs by `type` / `autocomplete` tokens and submit controls by HTML submit semantics (`type=submit`, a
- * `<form>` button with no `type`, which defaults to submit). No visible button text is ever matched, so a
+ * `<form>` button with no `type`, which defaults to submit). A field no form owns is submitted by a control no form owns
+ * either, so another form's button (a search box) is never pressed for it. No visible button text is ever matched, so a
  * `Connexion` / `Anmelden` / `ログイン` button is found exactly like a `Sign in` one.
  */
 import { z } from 'zod'
@@ -21,6 +22,7 @@ const CATALOG = z.strictObject({
   identifierInputs: z.array(SELECTOR).min(1),
   passwordInputs: z.array(SELECTOR).min(1),
   submitControls: z.array(SELECTOR).min(1),
+  formlessSubmitControls: z.array(SELECTOR).min(1),
 })
 
 export interface LoginAffordanceSelectors {
@@ -29,6 +31,8 @@ export interface LoginAffordanceSelectors {
   readonly password: string
   /** Ordered by submit explicitness: the first selector with one actionable match wins (`chooseSubmitControl`). */
   readonly submitControls: readonly string[]
+  /** The same for a field without a form owner: controls that belong to no form. */
+  readonly formlessSubmitControls: readonly string[]
 }
 
 /** Fail-closed parse of a login affordance catalog into Playwright/CSS selectors. */
@@ -38,6 +42,7 @@ function parseLoginAffordances(input: unknown): LoginAffordanceSelectors {
     identifier: catalog.identifierInputs.join(', '),
     password: catalog.passwordInputs.join(', '),
     submitControls: Object.freeze([...catalog.submitControls]),
+    formlessSubmitControls: Object.freeze([...catalog.formlessSubmitControls]),
   })
 }
 
@@ -81,3 +86,13 @@ export async function chooseSubmitControl<L extends SubmitControlLocator<L>>(
 }
 
 export const LOGIN_AFFORDANCES: LoginAffordanceSelectors = parseLoginAffordances(raw)
+
+/** The submit controls that go with the field just filled, by its form owner (`input.form`, a `form=` attribute included). */
+export async function submitControlsOf(filled: {
+  evaluateAll<T>(fn: (elements: Element[]) => T): Promise<T>
+}): Promise<readonly string[]> {
+  const formless = await filled.evaluateAll(fields =>
+    fields.some(field => (field as HTMLInputElement).form === null),
+  )
+  return formless ? LOGIN_AFFORDANCES.formlessSubmitControls : LOGIN_AFFORDANCES.submitControls
+}

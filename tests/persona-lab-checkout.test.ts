@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { inFormField } from './helpers/auth-browser-driver-fake.ts'
 import { issuedHeaderLab } from './helpers/issued-header-lab.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-lab-checkout-'))
@@ -106,6 +107,7 @@ function fakePage(opens: string, pays: string, opts: { card: boolean; emptyEmail
       if (state === 'visible' && !opts.card)
         throw new Error('locator.waitFor: Timeout exceeded.\nCall log: secret')
     },
+    ...inFormField,
     fill: async value => void actions.push(`fill ${selector.split('name=')[1]} ${value}`),
     click: async () => {
       actions.push('pay')

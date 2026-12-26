@@ -12,7 +12,7 @@
  * 4. A `browser_session` password login minting a JWT carries a refresh cadence; an expired warm session refreshes
  *    proactively at run start.
  */
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserPage,
@@ -590,6 +590,7 @@ function formLoginBrowser(appOrigin: string): AuthBrowserDriver {
       and: () => locator,
       filter: () => locator,
       isVisible: async () => present(),
+      ...inFormField,
       fill: async (v: string) => fill?.(v),
       click: async () => click?.(),
       press: async () => click?.(),

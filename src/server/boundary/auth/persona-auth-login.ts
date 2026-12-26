@@ -32,7 +32,7 @@ import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import type { LabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
-import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
+import { chooseSubmitControl, LOGIN_AFFORDANCES, submitControlsOf } from './login-affordances.ts'
 import type { SignInResponder } from './login-observation.ts'
 import {
   allowedHostnames,
@@ -218,9 +218,16 @@ export async function browserLoginStrategy(
     typed.push(value)
     await field.fill(value, { timeout: 5_000 })
   }
+  // Key by key, as a person types it: a code split over one-character boxes moves the focus on after each digit.
+  const typeCode = async (field: AuthBrowserLocator, code: string): Promise<void> => {
+    writes.beforeTyping()
+    typed.push(code)
+    await field.fill('', { timeout: 5_000 })
+    await field.pressSequentially(code, { timeout: 5_000 })
+  }
   // The one actionable submit control to click; with none (or several) Enter in the field just filled.
   const submitOf = async (p: AuthBrowserPage, filled: AuthBrowserLocator) => {
-    const choice = await chooseSubmitControl(p, LOGIN_AFFORDANCES.submitControls)
+    const choice = await chooseSubmitControl(p, await submitControlsOf(filled))
     return async (submitting: SignInStepHandle): Promise<void> => {
       console.info(
         JSON.stringify({
@@ -530,7 +537,7 @@ export async function browserLoginStrategy(
       const codePage = page
       // A code field may submit itself on its last digit, so typing the code is part of this submit.
       const enterCode = async (submitting: SignInStepHandle): Promise<void> => {
-        await fill(codeInput, code)
+        await typeCode(codeInput, code)
         // It may read, or wait a moment, before it posts the code: press nothing until it is silent.
         const left = new AbortController()
         const gone = codeInput.waitFor({ state: 'hidden', timeout: deps.timeoutMs })

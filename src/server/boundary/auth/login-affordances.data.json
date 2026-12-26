@@ -14,5 +14,11 @@
     "input[type=\"submit\"]",
     "input[type=\"image\"]",
     "form button:not([type])"
+  ],
+  "formlessSubmitControls": [
+    "button[type=\"submit\"]:not([form], form *)",
+    "input[type=\"submit\"]:not([form], form *)",
+    "input[type=\"image\"]:not([form], form *)",
+    "button:not([type]):not([form], form *)"
   ]
 }

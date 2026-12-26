@@ -16,6 +16,8 @@ export function fakeRoleButtons(): AuthBrowserLocator {
     filter: () => locator,
     waitFor: unread,
     fill: unread,
+    pressSequentially: unread,
+    evaluateAll: unread,
     click: unread,
     press: unread,
   }

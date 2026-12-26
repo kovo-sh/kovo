@@ -3,7 +3,7 @@
  * (custom CSRF header minted in a JSON body), JWT `exp` refresh scheduling, and the observed custody manifest's
  * exact-tuple allow/deny for a self-hosted IdP refresh endpoint. Pure loopback, no browser binary.
  */
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserPage,
@@ -799,6 +799,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
       async isVisible() {
         return present()
       },
+      ...inFormField,
       async fill(value: string) {
         onFill?.(value)
       },
