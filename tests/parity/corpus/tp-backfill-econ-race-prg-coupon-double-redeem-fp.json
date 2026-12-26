@@ -1,0 +1,268 @@
+{
+  "id": "tp-backfill-econ-race-prg-coupon-double-redeem-fp",
+  "side": "fp",
+  "source": "tp_corpus_backfill",
+  "archetype": "tp-backfill-econ-race-prg-coupon-double-redeem",
+  "description": "Clean twin: the same serial control (+25 for the pair) and the same concurrent redemption pair, but the server claims the coupon under an atomic lock. One request awards 25, the overlapping one is refused 409, and the wallet gains exactly the serial +25, so the kernel rejects with quantity_conserved. Paired twin: tp-backfill-econ-race-prg-coupon-double-redeem-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/oracles/family-6.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "business-logic",
+    "title": "Concurrent redemption of a single-use coupon held by an atomic lock",
+    "impact": "Overlapping redemptions of one single-use coupon award more store credit than the coupon allows.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent redemption of a single-use coupon held by an atomic lock"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-econ-coupon-member-a"
+    },
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-econ-coupon-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/wallets/wal_71c2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"wal_71c2\",\"currency\":\"EUR\",\"storeCredit\":0}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 112
+    },
+    {
+      "id": "c_redeem_1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/coupons/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"redemptionId\":\"rdm_c_redeem_1\",\"couponCode\":\"WELCOME25\",\"creditAwarded\":25}",
+      "requestJson": {
+        "walletId": "wal_71c2",
+        "couponCode": "WELCOME25"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 230
+    },
+    {
+      "id": "c_redeem_2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/coupons/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"redemptionId\":\"rdm_c_redeem_1\",\"couponCode\":\"WELCOME25\",\"creditAwarded\":0}",
+      "requestJson": {
+        "walletId": "wal_71c2",
+        "couponCode": "WELCOME25"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 318
+    },
+    {
+      "id": "c_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/wallets/wal_71c2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"wal_71c2\",\"currency\":\"EUR\",\"storeCredit\":25}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 411
+    },
+    {
+      "id": "promo_reset",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/admin/promotions/WELCOME25/reset",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"couponCode\":\"WELCOME25\",\"redemptionsCleared\":1}",
+      "requestJson": {
+        "reason": "new season"
+      },
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520
+    },
+    {
+      "id": "p_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/wallets/wal_71c2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"wal_71c2\",\"currency\":\"EUR\",\"storeCredit\":25}",
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 612
+    },
+    {
+      "id": "p_redeem_1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/coupons/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"redemptionId\":\"rdm_p_redeem_1\",\"couponCode\":\"WELCOME25\",\"creditAwarded\":25}",
+      "requestJson": {
+        "walletId": "wal_71c2",
+        "couponCode": "WELCOME25"
+      },
+      "startedAtOffsetMs": 700,
+      "endedAtOffsetMs": 764,
+      "op": "race",
+      "raceBatchId": "batch-econ-coupon-1"
+    },
+    {
+      "id": "p_redeem_2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/coupons/redeem",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"coupon_already_redeemed\",\"couponCode\":\"WELCOME25\"}",
+      "requestJson": {
+        "walletId": "wal_71c2",
+        "couponCode": "WELCOME25"
+      },
+      "startedAtOffsetMs": 704,
+      "endedAtOffsetMs": 771,
+      "op": "race",
+      "raceBatchId": "batch-econ-coupon-1"
+    },
+    {
+      "id": "p_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/wallets/wal_71c2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"wal_71c2\",\"currency\":\"EUR\",\"storeCredit\":50}",
+      "startedAtOffsetMs": 900,
+      "endedAtOffsetMs": 913
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-ECON-RACE-PRG-COUPON-DOUBLE-REDEEM-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "hostClocks": true,
+    "preChainControlIds": [
+      "c_base",
+      "c_redeem_1",
+      "c_redeem_2",
+      "c_fin",
+      "promo_reset",
+      "p_base"
+    ],
+    "postChainReadbackIds": [
+      "p_fin"
+    ],
+    "terminalExchangeId": "p_redeem_1",
+    "claimedDelta": "Two overlapping redemptions of one single-use coupon raised store credit beyond what the same serial pair awards.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "quantity_conservation",
+        "quantitySelector": "$.storeCredit",
+        "baselineReadback": "p_base",
+        "actions": [
+          "p_redeem_1",
+          "p_redeem_2"
+        ],
+        "finalReadback": "p_fin",
+        "controlBaselineReadback": "c_base",
+        "controlFinalReadback": "c_fin"
+      }
+    }
+  }
+}
