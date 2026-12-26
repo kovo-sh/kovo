@@ -173,7 +173,10 @@ describe('c74 F5 declared routingHeaders on anonymous replay', () => {
       headerName: 'Cookie',
       secret: 'sid=0123456789abcdef0123456789abcdef',
       canaryMarkers: [],
-      extraHeaders: custodyHeaderMap({ 'X-Forwarded-User': 'admin', 'X-Platform-Tenant': 'default' }),
+      extraHeaders: custodyHeaderMap({
+        'X-Forwarded-User': 'admin',
+        'X-Platform-Tenant': 'default',
+      }),
     }
     const routing = personaRoutingHeaders(persona)
     assert.deepEqual(routing, {

@@ -225,7 +225,10 @@ describe('cookie persona vault custody fails closed (clean twin)', () => {
     // An extra `Cookie` header is shadowed by the primary credential frame: only the primary jar is on the wire.
     assert.deepEqual(
       personaCustodyIdentifiers(
-        persona({ secret: PEER_COOKIE, extraHeaders: custodyHeaderMap({ Cookie: subCookie('u2') }) }),
+        persona({
+          secret: PEER_COOKIE,
+          extraHeaders: custodyHeaderMap({ Cookie: subCookie('u2') }),
+        }),
       ),
       [],
     )

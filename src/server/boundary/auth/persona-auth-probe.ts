@@ -11,7 +11,10 @@ import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
 import type { RequestBroker } from '../transport/broker.ts'
 import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
-import { type CapturedResponseBody, readCompleteBrokerBody } from '../transport/broker-response-custody.ts'
+import {
+  type CapturedResponseBody,
+  readCompleteBrokerBody,
+} from '../transport/broker-response-custody.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
 import {
   recordPersonaSignInCheck,
