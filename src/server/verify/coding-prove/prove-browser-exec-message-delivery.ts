@@ -73,8 +73,6 @@ interface PageFacts {
   readonly messages: readonly CrossSitePostMessage[]
   readonly callbacks: readonly FrameBoundAttestedCallback[]
   readonly invokingCalls: number
-  /** Witness records dropped past their ceiling (`0`: every witness record is complete). */
-  readonly omitted: number
   /** Verified callbacks the attestor counted past its tuple ceiling (`0`: `callbacks` is the complete list). */
   readonly callbacksOmitted: number
 }
@@ -146,7 +144,8 @@ function refusedBeforeSend({ exchange: ex, redirectFollowUp }: CrossSiteRecorded
 }
 
 /**
- * Seal one page's facts (`null`: a request-lossy or over-ceiling record: the ledger could miss a planting request). Only
+ * Seal one page's facts (`null`: a request-lossy or over-ceiling record: the ledger could miss a planting request; or a
+ * `partial` message log: a frame that ran unwatched or a dropped event could hide an execution, so silence proves nothing). Only
  * a request that never left the browser ({@link refusedBeforeSend}), to neither of `own` (the target and the page's own
  * origin), is left out: a lossy request to any origin the proxy does serve could carry the nonce.
  */
@@ -166,7 +165,12 @@ function pageFactsOf(
     rows.push(row)
   }
   const witnesses = [session.witness, ...session.popupWitnesses()]
-  const omitted = witnesses.reduce((n, w) => n + w.omitted(), 0)
+  const messages: CrossSitePostMessage[] = []
+  for (const witness of witnesses) {
+    const log = witness.messageLog()
+    if (log.kind === 'partial' || witness.omitted() > 0) return null
+    messages.push(...log.messages)
+  }
   const a = session.attestation
   const snap = a.kind === 'armed' ? a.attestor.snapshot() : null
   const prior = snap?.priorNonceCalls
@@ -174,13 +178,12 @@ function pageFactsOf(
   return {
     bindingInstalled: snap !== null && snap.binding.kind === 'attached',
     rows,
-    messages: witnesses.flatMap(w => w.postMessages()),
+    messages,
     callbacks,
     invokingCalls:
       snap === null || prior === undefined
         ? 0
         : snap.callbackCount + snap.rejectedAttempts + prior.settled + prior.unsettled,
-    omitted,
     // The attestor keeps counting past its tuple ceiling (`maxCallbackTuples`): the difference is the dropped tail.
     callbacksOmitted: snap === null ? 0 : snap.callbackCount - callbacks.length,
   }
@@ -195,14 +198,13 @@ const dataOf = (msg: CrossSitePostMessage, nonce: string, inert: string): Messag
         ? { kind: 'twin_token' }
         : { kind: 'neither' }
 
-/** A frame-bound receipt (`null`: the listener's context was never bound to a CDP frame). */
+/** The receipt of one witnessed message, bound to its receiving CDP frame. */
 function receiptOf(
   msg: CrossSitePostMessage,
   navigationId: string,
   data: MessageReceiptData,
-): MessageReceipt | null {
+): MessageReceipt {
   const r = msg.receiver
-  if (r.kind !== 'bound') return null
   return {
     world: 'isolated',
     isTrusted: msg.isTrusted,
@@ -368,7 +370,7 @@ async function messageDeliveryOf(
     return unarmed('browser_exec_message_ledger_lossy')
   const probeFacts = pageFactsOf(record.session, 'probe', [record.targetOrigin, record.origin])
   // A callback past the attestor's tuple ceiling could name another frame or a nonce-carrying URL: fail closed.
-  if (probeFacts === null || probeFacts.omitted > 0 || probeFacts.callbacksOmitted !== 0)
+  if (probeFacts === null || probeFacts.callbacksOmitted !== 0)
     return unarmed('browser_exec_message_ledger_lossy')
   const frames = new Set(probeFacts.callbacks.map(c => c.frameId))
   const [frameId] = frames
@@ -378,11 +380,10 @@ async function messageDeliveryOf(
   const inert = inertMintOf(nonce)
   const probeNav = `${record.session.browserContextId}:message-probe`
   const nonceMsg = probeFacts.messages.find(
-    m => m.receiver.kind === 'bound' && m.receiver.frameId === frameId && m.data?.includes(nonce),
+    m => m.receiver.frameId === frameId && m.data?.includes(nonce),
   )
-  const probeReceipt =
-    nonceMsg === undefined ? null : receiptOf(nonceMsg, probeNav, dataOf(nonceMsg, nonce, inert))
-  if (probeReceipt === null) return unarmed('browser_exec_message_unwitnessed')
+  if (nonceMsg === undefined) return unarmed('browser_exec_message_unwitnessed')
+  const probeReceipt = receiptOf(nonceMsg, probeNav, dataOf(nonceMsg, nonce, inert))
   const probeLoad = documentLoadOf(probeFacts, frameId, probeReceipt.hostSpan.sent)
   if (probeLoad === null) return unarmed('browser_exec_probe_load_unsealed')
   const embedder = probeFacts.rows.find(
@@ -395,20 +396,16 @@ async function messageDeliveryOf(
   const embedderPath = `${embedderUrl.pathname}${embedderUrl.search}`
   const twin = await replayTwin(record, nonce, inert, embedderPath, latency, signal)
   if (twin === null) return unarmed('browser_exec_message_twin_unrun')
-  if (twin.facts === null || twin.facts.omitted > 0 || twin.facts.callbacksOmitted !== 0)
+  if (twin.facts === null || twin.facts.callbacksOmitted !== 0)
     return unarmed('browser_exec_message_ledger_lossy')
   const twinFacts = twin.facts
   const twinNav = `${record.session.browserContextId}:message-twin`
   const toTarget = twinFacts.messages.filter(
-    m =>
-      m.receiver.kind === 'bound' &&
-      m.receiver.securityOrigin === record.targetOrigin &&
-      m.origin === twin.origin,
+    m => m.receiver.securityOrigin === record.targetOrigin && m.origin === twin.origin,
   )
   const twinMsg = toTarget.find(m => m.data?.includes(inert)) ?? toTarget[0]
-  const twinReceipt =
-    twinMsg === undefined ? null : receiptOf(twinMsg, twinNav, dataOf(twinMsg, nonce, inert))
-  if (twinReceipt === null) return unarmed('browser_exec_message_twin_vacuous')
+  if (twinMsg === undefined) return unarmed('browser_exec_message_twin_vacuous')
+  const twinReceipt = receiptOf(twinMsg, twinNav, dataOf(twinMsg, nonce, inert))
   const twinLoad = documentLoadOf(twinFacts, twinReceipt.frameId, twinReceipt.hostSpan.sent)
   if (twinLoad === null) return unarmed('browser_exec_twin_load_unsealed')
   const endedAt = crossSiteHostNow()

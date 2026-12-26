@@ -50,7 +50,7 @@ function roundWith(
       priorNonceCalls: { settled: 0, unsettled: 0 },
     }),
   }
-  const witness = { omitted: () => 0, postMessages: () => [] }
+  const witness = { omitted: () => 0, messageLog: () => ({ kind: 'complete', messages: [] }) }
   const session = {
     browserContextId: 'ctx-1',
     attestation: { kind: 'armed', attestor },

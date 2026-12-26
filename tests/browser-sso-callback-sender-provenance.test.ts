@@ -69,7 +69,7 @@ const postMessage = (
   data,
   receivedAt: at,
   target,
-  receiver: { kind: 'unbound' },
+  receiver: { frameId: 'F-0', securityOrigin: RECEIVER, selfOrigin: RECEIVER, windowName: '' },
 })
 
 const navigation = (url: string, at: number, redirectFollowUp: boolean, status = 200) => {
@@ -103,7 +103,7 @@ function page(
   entries: readonly CrossSiteRecordedWireExchange[] = [],
 ): SsoPageRef {
   const session = {
-    witness: { postMessages: () => messages },
+    witness: { messageLog: () => ({ kind: 'complete', messages }) },
     exchanges: () => entries,
   } as unknown as CrossSiteOriginPageSession
   return { origin: RECEIVER, targetOrigin: RP, session }

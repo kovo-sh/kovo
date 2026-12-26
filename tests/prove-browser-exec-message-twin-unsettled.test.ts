@@ -58,7 +58,7 @@ async function deliveryAfter(twinDrain: WitnessDrain) {
     drain: async () => twinDrain,
     close: async () => void (closed += 1),
     exchanges: () => [],
-    witness: { omitted: () => 0, postMessages: () => [] },
+    witness: { omitted: () => 0, messageLog: () => ({ kind: 'complete', messages: [] }) },
     popupWitnesses: () => [],
   } as unknown as CrossSiteOriginPageSession
   const callback = {
@@ -78,7 +78,6 @@ async function deliveryAfter(twinDrain: WitnessDrain) {
     receivedAt: T0 + 2,
     target: 'page',
     receiver: {
-      kind: 'bound',
       frameId: 'F-1',
       securityOrigin: TARGET,
       selfOrigin: TARGET,
@@ -94,7 +93,7 @@ async function deliveryAfter(twinDrain: WitnessDrain) {
       documentLoad(`${ORIGIN}/`, 'F-0', T0),
       documentLoad(`${TARGET}/embed`, 'F-1', T0 + 1),
     ],
-    witness: { omitted: () => 0, postMessages: () => [message] },
+    witness: { omitted: () => 0, messageLog: () => ({ kind: 'complete', messages: [message] }) },
   }
   const replayPort = {
     origin: 'http://kovo-xs-9f8e7d6c.invalid',
