@@ -4,14 +4,12 @@
  */
 import {
   allOf,
-  cleanTexts,
   lastOf,
   leadRows,
   readReviewBodies,
-  type Clean,
   type LeadReviewRow,
-  type ReviewBody,
-} from './post-loop-review.ts'
+} from './post-loop-passes.ts'
+import { cleanTexts, type BodyOf, type Clean, type ReviewBody } from './post-loop-review.ts'
 import type {
   CitedLines,
   FactCheck,
@@ -26,8 +24,6 @@ import {
   type RunTimelineEvent,
   type StepError,
 } from './step-record.ts'
-
-type BodyOf<K extends ReviewBody['kind']> = Extract<ReviewBody, { kind: K }>
 
 interface FactCheckExchange {
   readonly kind: 'recorded'
@@ -97,6 +93,7 @@ function restsOnVerdict({ result }: LeadReviewRow): boolean {
     case 'skipped':
     case 'merged':
     case 'not_reached':
+    case 'running':
     case 'did_not_finish':
     case 'interrupted':
     case 'failed_unusable_reply':
@@ -108,14 +105,20 @@ function restsOnVerdict({ result }: LeadReviewRow): boolean {
   }
 }
 
-/** The review `reviewId` names (`LeadReviewRow.reviewId`), or null when no close recorded it. */
+/**
+ * The review `reviewId` names (`LeadReviewRow.reviewId`), or null when no close recorded it. `liveAttempt` names the close
+ * that is still under way, if any.
+ */
 export function buildReviewPage(
   events: readonly RunTimelineEvent[],
   reviewId: string,
   clean: Clean,
+  liveAttempt: string | null,
 ): PostLoopReviewPage | null {
   for (const [attemptId, bodies] of readReviewBodies(events).attempts) {
-    const row = leadRows(attemptId, bodies).find(lead => lead.reviewId === reviewId)
+    const row = leadRows(attemptId, bodies, attemptId === liveAttempt).find(
+      lead => lead.reviewId === reviewId,
+    )
     if (!row) continue
     const own = bodies.filter(
       body => 'packetSha256' in body && body.packetSha256 === row.packetSha256,

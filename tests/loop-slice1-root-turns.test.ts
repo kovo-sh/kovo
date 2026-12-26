@@ -597,7 +597,7 @@ test('the chat loads in unbroken pieces, says what is missing, and follows a gro
         if (down) throw new Error('The server answered 500.')
         const all = Array.from({ length: count }, (_, index) => turnAt(index + 1))
         return {
-          ...{ opening: [], closing: [] },
+          ...{ opening: [], closing: [], review: null },
           turnCount: count,
           turns: all.slice(start, end ?? undefined),
         }

@@ -458,6 +458,43 @@ export class LoopReader {
     }
   }
 
+  /** Attempts whose records name the Root alone, each with the transcript that holds every agent of it. */
+  rootOnlyAttempts(): {
+    readonly attempt: number
+    readonly isOnly: boolean
+    readonly file: string
+  }[] {
+    const files = new Map<string, string>()
+    const withWorkers = new Set<string>()
+    for (const { stored } of this.steps.values()) {
+      const { attemptId, agentId, step } = stored.record
+      if (agentId !== ROOT_AGENT_ID) withWorkers.add(attemptId)
+      else if (step.kind === 'model_asked') files.set(attemptId, step.reply.file)
+    }
+    return this.attempts.flatMap((attemptId, index) => {
+      const file = files.get(attemptId)
+      if (file === undefined || withWorkers.has(attemptId)) return []
+      return [{ attempt: index + 1, isOnly: this.attempts.length === 1, file }]
+    })
+  }
+
+  /** Who sent each request of a probe or a proof, by exchange ID. */
+  senders(): ReadonlyMap<string, AgentRef> {
+    const senders = new Map<string, AgentRef>()
+    for (const { row, steps } of this.agents.values())
+      for (const { stored } of steps) {
+        const facts = factsOf(stored)
+        const requests =
+          facts?.kind === 'probe'
+            ? facts.requests
+            : facts?.kind === 'proof' && facts.requests.kind === 'recorded'
+              ? [...facts.requests.round1, ...facts.requests.round2]
+              : []
+        for (const { exchangeId } of requests) senders.set(exchangeId, refOf(row))
+      }
+    return senders
+  }
+
   /** One agent's turns, and its steps before and after them; null when the run recorded no such agent. */
   chat(agentId: string) {
     const agent = [...this.agents.values()].find(({ row }) => row.id === agentId)

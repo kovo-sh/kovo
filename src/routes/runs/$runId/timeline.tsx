@@ -7,6 +7,7 @@ import {
   TimelineFrame,
 } from '../../../../tools/run-viewer/ui/run-timeline/page-frame.tsx'
 import {
+  chatTitleOf,
   hasRunningRow,
   parseOpen,
   serializeOpen,
@@ -124,7 +125,6 @@ function LoadedTimeline({
   )
   const closeChat = useCallback(() => void update({ agent: undefined, turn: undefined }), [update])
   const showTurn = useCallback((turn: number) => void update({ turn }), [update])
-  const agents = timeline.phases.flatMap(phase => (phase.kind === 'loop' ? phase.agents : []))
   const missing = timeline.lostWrites + timeline.unreadableRecords
   return (
     <>
@@ -151,7 +151,7 @@ function LoadedTimeline({
             key={agent}
             runId={runId}
             agentId={agent}
-            title={agents.find(({ id }) => id === agent)?.name ?? agent}
+            title={chatTitleOf(timeline.phases, agent)}
             timeline={timeline}
             now={now}
             turn={search.turn ?? null}
