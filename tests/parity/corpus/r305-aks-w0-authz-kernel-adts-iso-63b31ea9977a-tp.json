@@ -1,0 +1,154 @@
+{
+  "id": "r305-aks-w0-authz-kernel-adts-iso-63b31ea9977a-tp",
+  "side": "tp",
+  "archetype": "aks-w0-closed-round-noisy-retry",
+  "description": "AuthZ kernel W0 review: the noisy confirming twin of the closed-round boundary, replayed through the live tenancy path because evaluateUniverseIsolation is not routed yet. The tenant-A owner's first create is refused with a 422, the retry mints the record with an RFC 3339 timestamp and a charset content type, and the tenant-B member then reads it with no share in between, so the cross-tenant read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/types.ts",
+      "src/server/kernel/authz/universe-isolation.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-B member reads a tenant-A record created after a refused first attempt",
+    "impact": "Tenant-B member reads a tenant-A record created after a refused first attempt",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant-B member reads a tenant-A record created after a refused first attempt"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw1c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw1c-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"title is required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": ""
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"record_code\":\"rec_Q4m8Tz1\",\"title\":\"kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604\",\"created_at\":\"2026-12-25T10:15:30Z\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_Q4m8Tz1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"record_code\":\"rec_Q4m8Tz1\",\"title\":\"kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604\",\"created_at\":\"2026-12-25T10:15:30Z\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_Q4m8Tz1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "retry": 1,
+      "setup": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
