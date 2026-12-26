@@ -20,7 +20,7 @@ import {
 } from '../tools/run-viewer/collect/manifest.ts'
 import { checkDiskReserve, sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
 import { RunIndex } from '../tools/run-viewer/server/run-index.ts'
-import { filterRuns, resultText, splitCaseVariant } from '../tools/run-viewer/shared.ts'
+import { filterRuns, resultText, type RunRow, splitCaseVariant } from '../tools/run-viewer/shared.ts'
 
 // Node strips types but does not compile JSX.
 registerHooks({
@@ -36,7 +36,7 @@ registerHooks({
     return { format: 'module', source: outputText, shortCircuit: true }
   },
 })
-const { AppName, PlantedFlaw } = await import('../tools/run-viewer/ui/runs-page.tsx')
+const { AppName, PlantedFlaw, RunsTable } = await import('../tools/run-viewer/ui/runs-page.tsx')
 
 const CLI = join(import.meta.dirname, '../tools/run-viewer/collect/cli.mts')
 const ORIGIN = 'https://app-a.example.test'
@@ -136,13 +136,20 @@ test('a copy listed without a result shows what its database and summary recorde
   made.forEach(({ runId }, i) => assert.equal(rowOf(runId).result, cases[i]![2]))
 
   const { runId, dir } = made[1]!
-  const tiers = (tier1Proved: number, tier2LiveVerified: number) => {
-    const tierCounts = { tier1Proved, tier2LiveVerified, tier3SourceEvidenced: 4 }
+  const tiers = (tier1Proved: number, tier2LiveVerified: number, tier3SourceEvidenced?: number) => {
+    const tierCounts = { tier1Proved, tier2LiveVerified, tier3SourceEvidenced }
     writeSummary(dir, { runId, tierCounts })
     return rowOf(runId).result
   }
   assert.equal(tiers(2, 0), 'complete · 2 confirmed')
-  assert.equal(tiers(2, 13), 'complete · 2 confirmed · 13 in Tier 2')
+  assert.equal(tiers(2, 0, 0), 'complete · 2 confirmed')
+  assert.equal(tiers(2, 1), 'complete · 2 confirmed · 1 flaw seen live (advisory)')
+  assert.equal(tiers(2, 2), 'complete · 2 confirmed · 2 flaws seen live (advisory)')
+  assert.equal(tiers(2, 0, 1), 'complete · 2 confirmed · 1 flaw, source only (advisory)')
+  assert.equal(
+    tiers(2, 13, 2),
+    'complete · 2 confirmed · 13 flaws seen live (advisory) · 2 flaws, source only (advisory)',
+  )
   assert.equal(tiers(1, 0), 'complete · 2 confirmed · 1 in Tier 1')
   // Another run's summary, and a damaged one, say nothing about this run.
   writeSummary(dir, { runId: randomUUID(), tierCounts: { tier1Proved: 7, tier2LiveVerified: 7 } })
@@ -201,6 +208,45 @@ test('a version is shown only when recorded, never read from a folder name', t =
   assert.equal(rowOf(runId).kovoVersion, null)
 })
 
+test('the version Kovo recorded for the run comes before other records and after a given label', t => {
+  const dest = tempDir(t)
+  const { runId, dir } = addCopy(dest)
+  const rowOf = openIndex(t, dest)
+  const record = (detail: string, ofRun = runId) =>
+    edit(dir, db => {
+      db.prepare("DELETE FROM events WHERE kind = 'run.effective_config'").run()
+      db.prepare(
+        `INSERT INTO events (run_id, workspace_id, kind, message, detail, created_at)
+         SELECT ?, workspace_id, 'run.effective_config', '', ?, 0 FROM runs`,
+      ).run(ofRun, detail)
+    })
+  record(JSON.stringify({ kovoVersion: '4eb7f75f01-dirty' }))
+  assert.equal(rowOf(runId).kovoVersion, '4eb7f75f01-dirty')
+  writeSummary(dir, { runId, kovoVersion: '0123abc' })
+  assert.equal(rowOf(runId).kovoVersion, '4eb7f75f01-dirty')
+  for (const detail of ['{"kovoVersion":null}', '{"kovoVersion":""}', '{}', '{"kovoVersion": ']) {
+    record(detail)
+    assert.equal(rowOf(runId).kovoVersion, '0123abc', detail)
+  }
+  rmSync(join(dir, 'summary.json'))
+  assert.equal(rowOf(runId).kovoVersion, null)
+  record(JSON.stringify({ kovoVersion: '4eb7f75f01' }), randomUUID())
+  assert.equal(rowOf(runId).kovoVersion, null, "another run's version is not this run's")
+
+  record(JSON.stringify({ kovoVersion: '4eb7f75f01' }))
+  const collected = (...label: string[]) => {
+    const copies = tempDir(t)
+    const args = ['--source', dir, '--from', 'worker-1', '--dest', copies, ...label]
+    const { status, stderr } = cli(t, args)
+    assert.equal(status, 0, stderr)
+    return readManifest(copies).runs[runId]?.kovoVersion
+  }
+  assert.equal(collected(), '4eb7f75f01')
+  assert.equal(collected('--kovo-version', 'f226b2e'), 'f226b2e')
+  assert.equal(cli(t, ['--reindex', '--dest', dest]).status, 0)
+  assert.equal(readManifest(dest).runs[runId]?.kovoVersion, '4eb7f75f01')
+})
+
 test('a sweep lists the result, and a version only when it was told one', t => {
   const before = process.env.KOVO_VERSION
   t.after(() => {
@@ -224,7 +270,7 @@ test('a sweep lists the result, and a version only when it was told one', t => {
     ]
     assert.deepEqual(outcomes, [{ status: 'collected', runId }])
     const entry = readManifest(dest).runs[runId]!
-    assert.equal(entry.result, 'budget_paused · 1 confirmed · 3 in Tier 2')
+    assert.equal(entry.result, 'budget_paused · 1 confirmed · 3 flaws seen live (advisory)')
     assert.equal('plantedFlawFound' in entry, false)
     return entry.kovoVersion
   }
@@ -313,8 +359,41 @@ test('a benchmark name is split into its case and variant', () => {
 
   const html = (app: string | null) => renderToStaticMarkup(createElement(AppName, { app }))
   assert.match(html('fg-export-clean_twin'), />fg-export .*data-slot="badge".*clean</)
-  assert.equal(html('loop-run'), 'loop-run')
+  assert.match(html('loop-run'), /title="loop-run".*truncate[^>]*>loop-run</)
+  assert.doesNotMatch(html('loop-run'), /badge/)
   assert.match(html(null), /not recorded/)
+})
+
+test('short columns stay on one line; long names are cut with the full name on hover', () => {
+  const benchmark = `nightly-${'long-'.repeat(20)}name`
+  const app = `case-${'long-'.repeat(20)}export-clean_twin`
+  const row: RunRow = {
+    ...{ key: 'k', runId: null, folder: 'f', startedAt: 1, benchmark, app, costUsd: 0.08 },
+    ...{ kovoVersion: '4eb7f75f01-dirty', result: null, from: 'kovo-worker-4' },
+    state: { kind: 'not_copied', reason: 'too big' },
+  }
+  const html = renderToStaticMarkup(createElement(RunsTable, { runs: [row] }))
+  const cells = (tag: 'th' | 'td') =>
+    [...html.matchAll(new RegExp(`<${tag}[ >].*?</${tag}>`, 'g'))].map(([cell]) => cell)
+  const [headers, values] = [cells('th'), cells('td')]
+  const names = ['Started', 'Benchmark', 'App', 'Version', 'Result', 'Cost', 'From']
+  assert.deepEqual([headers.length, values.length], [names.length, names.length])
+  names.forEach((name, i) => {
+    assert.ok(headers[i]!.includes(`>${name}<`))
+    if (!['Started', 'Version', 'Cost', 'From'].includes(name)) return
+    for (const cell of [headers[i]!, values[i]!]) {
+      assert.match(cell, /^<t[hd][^>]*class="[^"]*whitespace-nowrap shrink-0/, name)
+      assert.doesNotMatch(cell, /overflow-wrap/, name)
+    }
+  })
+  for (const [cell, name] of [
+    [values[1]!, benchmark],
+    [values[2]!, app],
+  ] as const) {
+    assert.ok(cell.includes(`title="${name}"`))
+    assert.match(cell, /max-w-\[/)
+    assert.match(cell, /class="[^"]*truncate/)
+  }
 })
 
 test('the result and app filters pick runs by the values the list shows', t => {
