@@ -397,6 +397,7 @@ test('LabExtResolverMap.fetch sends every request header, including one named af
     assert.deepEqual(valuesOf('host'), ['kovo-ext:8081'])
     assert.deepEqual(valuesOf('content-length'), ['3'])
   } finally {
+    server.closeAllConnections()
     await new Promise(done => server.close(done))
   }
 })
