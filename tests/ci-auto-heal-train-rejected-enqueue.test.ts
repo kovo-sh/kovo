@@ -185,6 +185,12 @@ function sandbox(t: TestContext) {
         entries: queue().map(e => (e.branch === branch ? { ...e, ...patch } : e)),
       }),
     )
+  const enqueue = (entry: Entry) =>
+    writeFileSync(queueFile, JSON.stringify({ schema: 1, entries: [...queue(), entry] }))
+  const write = (rel: string, text: string) => {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), text)
+  }
   const dispatches = () =>
     existsSync(dispatchLog) ? readFileSync(dispatchLog, 'utf8').trim().split('\n') : []
   const record = () =>
@@ -198,7 +204,10 @@ function sandbox(t: TestContext) {
     ).runs[String(RUN_ID)]!
   const prompt = (id: number, attempt: number) =>
     readFileSync(join(dir, 'prompts', `ci-heal-${id}-attempt${attempt}.prompt.md`), 'utf8')
-  return { git, head, healSha, ownedSha, heal, queue, settle, dispatches, record, redTests, prompt }
+  return {
+    ...{ git, head, healSha, ownedSha, heal, queue, settle, dispatches, record, redTests, prompt },
+    ...{ enqueue, write },
+  }
 }
 
 it('a heal the train rejects is never NOOP_HEAL_LANDED: the next tick re-heals with the next attempt', t => {
@@ -300,6 +309,42 @@ it('a red whose failing tests have a fix in the train gets no second worker; a n
   sb.redTests(504, [[queued]])
   assert.equal(sb.heal(5).json.status, 'HEAL_ENQUEUED')
   assert.equal(sb.dispatches().length, 3)
+})
+
+it("a person's fix, queued or just landed, holds the red until CI judges it; then a still-red run heals", t => {
+  const sb = sandbox(t)
+  const file = 'tests/ui/a-ux.test.ts'
+  sb.git('checkout', '-q', '-b', 'agents/by-hand', sb.head)
+  sb.write(file, '// fixed by hand\n')
+  sb.git('add', '-A')
+  sb.git('commit', '-q', '-m', 'fix the test by hand')
+  const sha = sb.git('rev-parse', 'HEAD')
+  sb.git('checkout', '-q', 'main')
+  sb.git('update-ref', 'refs/remotes/origin/main', sb.head)
+  sb.enqueue({ branch: 'agents/by-hand', sha, state: 'in_flight' })
+  sb.redTests(601, [[file]])
+  const queued = sb.heal(5)
+  assert.equal(queued.json.status, 'NOOP_FIX_QUEUED', JSON.stringify(queued.json))
+  assert.deepEqual(queued.json.files, [file])
+
+  sb.settle('agents/by-hand', { state: 'landed', status: 'MERGED' })
+  sb.git('merge', '-q', '--ff-only', sha)
+  sb.git('update-ref', 'refs/remotes/origin/main', sha)
+  sb.redTests(601, [[file]])
+  assert.match(sb.heal(5).json.status, /^NOOP_/)
+  assert.equal(sb.dispatches().length, 0)
+
+  sb.redTests(602, [[file]], sha)
+  assert.equal(sb.heal(5).json.status, 'HEAL_ENQUEUED')
+  assert.equal(sb.dispatches().length, 1)
+})
+
+it('a train ticket that changes no failing test does not hold the red', t => {
+  const sb = sandbox(t)
+  sb.git('update-ref', 'refs/remotes/origin/main', sb.head)
+  sb.enqueue({ branch: OWNED_BRANCH, sha: sb.ownedSha, state: 'queued' })
+  sb.redTests(603, [['tests/ui/a-ux.test.ts']])
+  assert.equal(sb.heal(5).json.status, 'HEAL_ENQUEUED')
 })
 
 it('a truncated list of failing tests always holds exactly the cap, so it never passes for complete', () => {
