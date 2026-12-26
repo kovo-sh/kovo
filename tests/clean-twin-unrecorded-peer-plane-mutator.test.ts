@@ -16,12 +16,17 @@ import {
 import { isRec, patchExchanges, type FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { sealWireDominanceTranscript } from '../src/server/kernel/causal/adapters/rbac-role-order-sealer.ts'
 import type { IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { buildOracleFactGraph, oracleFactId } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import {
+  buildOracleFactGraph,
+  oracleFactId,
+} from '../src/server/kernel/oracles/tenancy-visibility.ts'
 
 const corpus = loadAllCorpusSeeds()
 const VARIANTS = R305_BG_VARIANTS.unrecordPeerPlane
 const seedOf = (id: string): FuzzSubject => {
-  const seed = corpus.roleOrder.find(f => f.fixture === `tests/parity/corpus/${id}.json#intraRbacPin`)
+  const seed = corpus.roleOrder.find(
+    f => f.fixture === `tests/parity/corpus/${id}.json#intraRbacPin`,
+  )
   assert.ok(seed, `${id} seeds the role-order lane`)
   return seed.subject
 }
@@ -68,7 +73,14 @@ test('@kernel wire_role_dominance credits no order while a superior arm has no r
     assert.ok(served && denied)
     const { requestHeaders: _recorded, ...bare } = served
     // An unrelated superior read before every witness arm: only its header custody can matter.
-    const other = { ...bare, ...extra, exchangeId: 'steward_other', seq: 0, path: '/api/other', query: {} }
+    const other = {
+      ...bare,
+      ...extra,
+      exchangeId: 'steward_other',
+      seq: 0,
+      path: '/api/other',
+      query: {},
+    }
     const facts = buildOracleFactGraph([other, ...transcript, probeExchange]).exchanges
     const probe = facts.find(f => f.exchangeId === oracleFactId(probeExchange))
     assert.ok(probe)

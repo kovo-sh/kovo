@@ -43,8 +43,7 @@ const unrecordPeerPlane =
     const twin = R305_AX_FACTORIES.reanswerPeerCreates('recorded_redirect')(s)
     if (!twin.applied) return twin
     const { mutated } = twin
-    if (mutated.kind !== 'oracle_input' || !isRec(mutated.input))
-      return skip('not an oracle input')
+    if (mutated.kind !== 'oracle_input' || !isRec(mutated.input)) return skip('not an oracle input')
     const { probeExchange: probe, privilegedControlExchange: priv } = mutated.input
     if (!isRec(probe) || !isRec(priv)) return skip('no cited probe and privileged control')
     const { who, status } = ARMS[v]
