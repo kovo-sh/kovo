@@ -172,12 +172,11 @@ export class OperationLedger {
 
   snapshot(): OperationLedgerSnapshot {
     const rows = [...this.rowsById.values()]
-    const byOrigin: Record<string, OperationLedgerRow[]> = {}
-    for (const row of rows) (byOrigin[row.origin] ??= []).push(row)
+    const byOrigin = Map.groupBy(rows, row => row.origin)
     return Object.freeze({
       runId: this.runId,
       rows: Object.freeze(rows),
-      byOrigin: Object.freeze(byOrigin),
+      byOrigin: Object.freeze(Object.fromEntries(byOrigin)),
       repeatHits: Object.freeze(Object.fromEntries(this.hits)),
       truncation: this.truncation(),
     })

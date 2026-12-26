@@ -85,7 +85,8 @@ export interface PersonaCredentialBundle {
 
 /** Headers, scoped cookies, and storage that may be attached to one origin. */
 export interface PersonaCredentialFrame {
-  headers: Record<string, string>
+  /** Read-only once framed: a layer that adds headers builds a new frame. */
+  headers: NonNullable<HeaderBag>
   cookies: PersonaCookieRecord[]
   storage: PersonaStorageSnapshot | null
 }
@@ -276,7 +277,7 @@ export function custodyHeaderMap(headers: Readonly<Record<string, unknown>>): Cu
 
 export function sanitizeHeaders(input: unknown): CustodyHeaderMap {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return custodyHeaderMap({})
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [rawName, rawValue] of Object.entries(input as Record<string, unknown>)) {
     const name = rawName.trim()
     if (!isHttpToken(name)) {
@@ -286,10 +287,10 @@ export function sanitizeHeaders(input: unknown): CustodyHeaderMap {
     } else if (typeof rawValue !== 'string' || hasFieldValueCtl(rawValue)) {
       reportRejectedEntry('header', name, 'invalid_value')
     } else {
-      out[name] = rawValue
+      out.set(name, rawValue)
     }
   }
-  return custodyHeaderMap(out)
+  return custodyHeaderMap(Object.fromEntries(out))
 }
 
 function sanitizeStorageSnapshot(
@@ -299,11 +300,11 @@ function sanitizeStorageSnapshot(
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const pick = (raw: unknown): Record<string, string> | undefined => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-    const out: Record<string, string> = {}
+    const out = new Map<string, string>()
     for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-      if (key && typeof value === 'string') out[key] = value
+      if (key && typeof value === 'string') out.set(key, value)
     }
-    return Object.keys(out).length ? out : undefined
+    return out.size ? Object.fromEntries(out) : undefined
   }
   const localStorage = pick((input as PersonaStorageSnapshot).localStorage)
   const sessionStorage = pick((input as PersonaStorageSnapshot).sessionStorage)
@@ -367,40 +368,40 @@ function sanitizeAttachments(input: unknown): PersonaOriginAttachment[] {
 
 function sanitizeStorageByOrigin(input: unknown): Record<string, PersonaStorageSnapshot> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
-  const out: Record<string, PersonaStorageSnapshot> = {}
+  const out = new Map<CanonicalOrigin, PersonaStorageSnapshot>()
   for (const [rawOrigin, rawSnapshot] of Object.entries(input as Record<string, unknown>)) {
     const origin = canonicalOrigin(rawOrigin)
     if (!origin) continue
     const snapshot = sanitizeStorageSnapshot(rawSnapshot, origin)
     if (!snapshot) continue
-    out[origin] = snapshot
+    out.set(origin, snapshot)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 export function sanitizeHeadersByOrigin(input: unknown): Record<string, Record<string, string>> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
-  const out: Record<string, Record<string, string>> = {}
+  const out = new Map<string, CustodyHeaderMap>()
   for (const [rawOrigin, rawHeaders] of Object.entries(input as Record<string, unknown>)) {
     const origin = sanitizeOriginPattern(rawOrigin)
     if (!origin) continue
     const headers = sanitizeHeaders(rawHeaders)
     if (!Object.keys(headers).length) continue
-    out[origin] = headers
+    out.set(origin, headers)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
-function mergeHeadersCaseInsensitive(base: HeaderBag, override: HeaderBag): Record<string, string> {
-  const out: Record<string, string> = {}
+function mergeHeadersCaseInsensitive(base: HeaderBag, override: HeaderBag): Map<string, string> {
+  const out = new Map<string, string>()
   const apply = (src: HeaderBag) => {
     if (!src) return
     for (const [k, v] of Object.entries(src)) {
       const lower = k.toLowerCase()
-      for (const existing of Object.keys(out)) {
-        if (existing.toLowerCase() === lower) delete out[existing]
+      for (const existing of out.keys()) {
+        if (existing.toLowerCase() === lower) out.delete(existing)
       }
-      out[k] = v
+      out.set(k, v)
     }
   }
   apply(base)
@@ -558,10 +559,10 @@ export function frameForSessionOrigin(
 
   const headers = mergeHeadersCaseInsensitive(bundle.headers, attachment?.headers)
   if (cookies.length) {
-    for (const existing of Object.keys(headers)) {
-      if (existing.toLowerCase() === 'cookie') delete headers[existing]
+    for (const existing of headers.keys()) {
+      if (existing.toLowerCase() === 'cookie') headers.delete(existing)
     }
-    headers.Cookie = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
+    headers.set('Cookie', cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; '))
   }
 
   const held = bundle.storageByOrigin?.[parsedOrigin.origin]
@@ -576,6 +577,6 @@ export function frameForSessionOrigin(
   const storage = mode !== false && Object.keys(kept).length > 0 ? kept : null
 
   // A storage-only session still needs a frame (a page hydrates from it), but no HTTP attachment.
-  if (!Object.keys(headers).length && !cookies.length && !storage) return null
-  return { headers, cookies, storage }
+  if (!headers.size && !cookies.length && !storage) return null
+  return { headers: Object.fromEntries(headers), cookies, storage }
 }
