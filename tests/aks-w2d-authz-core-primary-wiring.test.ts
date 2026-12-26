@@ -94,8 +94,22 @@ describe('a foreign read on an attested fork', () => {
     for (const { snapshot } of r.rows) {
       assert.equal(snapshot.outcome, 'rejected', r.why)
       assert.equal(snapshot.reasonCode, 'effect_policy_open', r.why)
-      assert.equal(evaluateSnapshot(snapshot), null, 'an open policy never replays as a verdict')
     }
+    const cores = r.rows.filter(({ snapshot: s }) => 'authzCore' in s && s.authzCore !== undefined)
+    assert.ok(cores.length > 0, r.why)
+    for (const { snapshot } of cores)
+      assert.deepEqual(
+        evaluateSnapshot(snapshot),
+        {
+          confirmed: false,
+          reasonCode: 'effect_policy_open',
+          rejectedBy: 'effect_policy_open',
+          reason: 'never_refused',
+        },
+        'an open policy replays as open, never as a confirmation',
+      )
+    for (const row of r.rows)
+      if (!cores.includes(row)) assert.equal(evaluateSnapshot(row.snapshot), null, r.why)
     const leads = leadsOf(r)
     assert.equal(leads.length, 1, r.why)
     assert.equal(leads[0]!.admitClass, 'premise_gap')
