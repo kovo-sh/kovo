@@ -19,6 +19,7 @@ import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
+import type { LowerCaseHeaders } from './wire-header-value.ts'
 
 // ---------------------------------------------------------------------------
 // Defaults
@@ -36,8 +37,8 @@ export const DEFAULT_MAX_RESPONSE_BYTES = BROKER_RESPONSE_BODY_HARD_MAX_BYTES
 // Header / Body Helpers
 // ---------------------------------------------------------------------------
 
-export function headersToRecord(initHeaders?: HeadersInit): Record<string, string> {
-  const record: Record<string, string> = {}
+export function headersToRecord(initHeaders?: HeadersInit): LowerCaseHeaders {
+  const record = {} as LowerCaseHeaders // WHATWG `Headers` iterates lower-cased, combined names
   new Headers(initHeaders).forEach((value, key) => {
     record[key] = value
   })

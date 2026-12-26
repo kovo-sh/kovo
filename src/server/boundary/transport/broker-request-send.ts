@@ -155,7 +155,7 @@ export function factRequestHeadersWithDeclaredRouting(
   sentHeaders: HeaderBag,
   scrubbedWireHeaders: HeaderBag,
   routingHeaders: Readonly<Record<string, PersonaRoutingAttestation>>,
-): Record<string, string> {
+): RawCallerHeaders {
   const wire = new Map<string, string>()
   for (const [k, v] of Object.entries(scrubbedWireHeaders ?? {})) wire.set(k.toLowerCase(), v)
   const out = new Map(Object.entries(sentHeaders ?? {}))
@@ -164,7 +164,7 @@ export function factRequestHeadersWithDeclaredRouting(
     for (const k of [...out.keys()]) if (k.toLowerCase() === lower) out.delete(k)
     out.set(lower, value)
   }
-  return Object.fromEntries(out)
+  return asRawCallerHeaders(Object.fromEntries(out))
 }
 
 /**

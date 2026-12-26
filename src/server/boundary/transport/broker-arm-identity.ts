@@ -46,6 +46,7 @@ import {
 } from '../../core/ports/arm-identity-port.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { isRoundEphemeralJarSessionKey } from './broker-jar-csrf-preflight.ts'
+import type { LowerCaseHeaders } from '../egress/wire-header-value.ts'
 import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
@@ -233,7 +234,7 @@ function negotiationPlaneOf(
   runKey: string,
   hop: HopWireAuthInput,
 ): ArmNegotiationLine[] | null {
-  let section: Record<string, string>
+  let section: LowerCaseHeaders
   try {
     section = canonicalizeUniqueHeaders(hop.s.outboundHeaders, 'arm identity negotiation plane')
   } catch (err) {
