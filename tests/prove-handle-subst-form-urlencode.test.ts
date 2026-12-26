@@ -19,7 +19,8 @@ const h = '__KOVO_MINT_0123456789abcdef__'
 
 function decodeForm(body: string): { format: string; leaves: Map<string, unknown> } {
   const sink = newSink(MAX_WIRE_LEAVES)
-  const format = decodeWireBody(body, FORM, sink)
+  const read = decodeWireBody(body, FORM, sink)
+  const format = read.kind === 'decoded' ? read.format : read.kind
   return { format, leaves: new Map(sink.leaves.map(l => [l.path, l.value])) }
 }
 

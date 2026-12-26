@@ -9,6 +9,7 @@ import { frameFlightLines } from '../core/http/flight-framing.ts'
 import { isFlightMediaType } from '../core/http/next-flight.ts'
 import { isNdjsonMediaType } from '../core/http/stream-horizon.ts'
 import { xmlRefusedForStrictness, tokenizeXml } from '../core/http/xml-wire-codec.ts'
+import { parseWireJsonText } from '../core/json/wire-json.ts'
 import { parseSseStream, sseCreditEvents } from './wire-event-leaves.ts'
 
 export type WireLeafFormat =
@@ -23,16 +24,24 @@ export type WireLeafFormat =
   | 'cookie'
 export type WireBodyFormat = Exclude<WireLeafFormat, 'hdr' | 'cookie'>
 export type WireLeafKind = 'string' | 'number' | 'boolean'
-export interface WireLeaf {
+
+declare const WIRE_NUMERAL: unique symbol
+/** The decimal spelling of a decoded JSON number; only {@link wireNumeral} mints one. */
+export type WireNumeral = string & { readonly [WIRE_NUMERAL]: true }
+/** The one number -> leaf text conversion of the wire plane (the double's shortest round-trip spelling). */
+export const wireNumeral = (n: number): WireNumeral => String(n) as WireNumeral
+
+interface WireLeafBase {
   /** Canonical path (`<format>:<locator>`). */
   readonly path: string
   readonly format: WireLeafFormat
   /** Nearest object key / field / element / header name (`''` at a keyless root). */
   readonly key: string
-  readonly kind: WireLeafKind
-  /** `String(raw)`, untrimmed. */
-  readonly value: string
 }
+/** One scalar leaf; `value` is the untrimmed text of the scalar, a number's always a {@link WireNumeral}. */
+export type WireLeaf =
+  | (WireLeafBase & { readonly kind: 'number'; readonly value: WireNumeral })
+  | (WireLeafBase & { readonly kind: 'string' | 'boolean'; readonly value: string })
 
 // kovo-cap: physical:WIRE_DEPTH — recursion ceiling for every nested format (JSON / Flight / SSE data / XML).
 const MAX_WIRE_DEPTH = 32
@@ -70,6 +79,10 @@ export interface JsonLeafWalk {
   readonly leaves: readonly WireLeaf[]
 }
 
+export function assertNever(x: never): never {
+  throw new TypeError(`unhandled wire variant (${typeof x})`)
+}
+
 const clampInt = (v: number | undefined, dflt: number, max: number): number =>
   v === undefined || !Number.isFinite(v) ? dflt : Math.max(0, Math.min(Math.floor(v), max))
 
@@ -92,15 +105,14 @@ export function walkJsonLeaves(root: unknown, opts: JsonLeafWalkOptions = {}): J
     if (aborted) return
     if (depth > maxDepth || leaves.length >= maxLeaves) return overflow()
     if (node === null || node === undefined) return
-    const t = typeof node
-    if (t === 'string' || t === 'number' || t === 'boolean') {
-      const leaf: WireLeaf = {
-        path: prefix + path,
-        format,
-        key,
-        kind: t as WireLeafKind,
-        value: String(node),
-      }
+    if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') {
+      const at = { path: prefix + path, format, key }
+      const leaf: WireLeaf =
+        typeof node === 'number'
+          ? { ...at, kind: 'number', value: wireNumeral(node) }
+          : typeof node === 'string'
+            ? { ...at, kind: 'string', value: node }
+            : { ...at, kind: 'boolean', value: node ? 'true' : 'false' }
       if (!opts.admit || opts.admit(leaf)) leaves.push(leaf)
       return
     }
@@ -110,8 +122,8 @@ export function walkJsonLeaves(root: unknown, opts: JsonLeafWalkOptions = {}): J
       for (let i = 0; i < n && !aborted; i++) visit(node[i], depth + 1, `${path}[${i}]`, key)
       return
     }
-    if (t !== 'object') return fail ? overflow() : undefined
-    const keys = Object.keys(node as object)
+    if (typeof node !== 'object') return fail ? overflow() : undefined
+    const keys = Object.keys(node)
     if (opts.sortKeys) keys.sort()
     for (const k of keys) {
       if (aborted) return
@@ -163,11 +175,18 @@ export const looksJson = (t: string): boolean => {
     t === 'null'
   )
 }
+/** The canonical wire-JSON reading; a repeated key keeps its last copy here and every caller marks the set `truncated`. */
 function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
-  try {
-    return { ok: true, value: JSON.parse(text) as unknown }
-  } catch {
-    return { ok: false }
+  const read = parseWireJsonText(text)
+  switch (read.kind) {
+    case 'unique':
+      return { ok: true, value: read.value }
+    case 'duplicate_key':
+      return { ok: true, value: read.lastWins }
+    case 'invalid_or_truncated':
+      return { ok: false }
+    default:
+      return assertNever(read)
   }
 }
 export const stringLeaf = (
@@ -253,10 +272,6 @@ export function repeatsJsonKey(body: unknown): boolean {
   return false
 }
 
-function assertNeverFrame(f: never): never {
-  throw new Error(`unhandled Flight frame: ${JSON.stringify(f)}`)
-}
-
 /** Flight rows through the shared framer: every non-blank line must frame as an `<id>:` row; `T` chunks are text. A row
  * that repeats a JSON key is lossy (last-wins fold, as in {@link decodeNdjson}) and marks the set `truncated`. */
 const decodeFlight: Decoder = (body, sink) => {
@@ -282,7 +297,7 @@ const decodeFlight: Decoder = (body, sink) => {
       case 'unframed':
         return false
       default:
-        return assertNeverFrame(f)
+        return assertNever(f)
     }
   }
   if (framed.truncated) sink.truncated = true
@@ -441,6 +456,8 @@ function decodeBody(
       return decodeMultipart(body, sink, boundary)
     case 'form':
       return decodeForm(body, sink, null)
+    default:
+      return assertNever(fmt)
   }
 }
 /** Sniff order: strict grammars first; form (the loosest) last. NDJSON is declared-only (never sniffed). */
@@ -466,8 +483,10 @@ export function declaredBodyFormat(mediaType: string): WireBodyFormat | null {
   return null
 }
 
-/** Body format a {@link decodeWireBody} call settled on: a decoder's format, or `opaque` when none read the text. */
-export type WireBodyDecode = WireBodyFormat | 'opaque'
+/** What a {@link decodeWireBody} call settled on: the decoder that read the text, or `opaque` when none did. */
+export type WireBodyDecode =
+  | { readonly kind: 'decoded'; readonly format: WireBodyFormat }
+  | { readonly kind: 'opaque' }
 
 /**
  * Decodes `body` into `sink` with the first decoder that accepts it (declared media type first, then {@link SNIFF_ORDER}).
@@ -485,10 +504,10 @@ export function decodeWireBody(body: string, contentType: string, sink: Sink): W
     if (!decodeBody(fmt, body, trial, boundary)) continue
     for (const l of trial.leaves) push(sink, l)
     if (trial.truncated) sink.truncated = true
-    return fmt
+    return { kind: 'decoded', format: fmt }
   }
   const t = body.trim()
   const cutJson = t[0] === '{' || t[0] === '[' || (declared === 'json' && looksJson(t))
   if (declared === 'xml' || cutJson || xmlRefusedForStrictness(body)) sink.truncated = true
-  return 'opaque'
+  return { kind: 'opaque' }
 }

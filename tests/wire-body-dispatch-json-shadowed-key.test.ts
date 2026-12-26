@@ -35,7 +35,8 @@ import {
 
 function decode(body: string, contentType = 'application/json') {
   const sink = newSink(MAX_WIRE_LEAVES)
-  const format = decodeWireBody(body, contentType, sink)
+  const read = decodeWireBody(body, contentType, sink)
+  const format = read.kind === 'decoded' ? read.format : read.kind
   return { format, truncated: sink.truncated, values: sink.leaves.map(l => l.value) }
 }
 

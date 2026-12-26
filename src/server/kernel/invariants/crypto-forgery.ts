@@ -43,6 +43,8 @@ import {
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { assertNever, wireNumeral } from '../wire-body-dispatch.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { isProtocolSucceedingEntry, protocolOperationsAgree } from './victim-setup-idor.ts'
@@ -489,7 +491,11 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
 type ReadbackStateFp = (e: HydratableEntry) => string | null
 const wholeStateFp: ReadbackStateFp = e => readbackStateFingerprint(e.step)
 const idOf = (x: unknown): string | null =>
-  typeof x === 'string' || typeof x === 'number' ? String(x).trim().toLowerCase() : null
+  typeof x === 'string'
+    ? x.trim().toLowerCase()
+    : typeof x === 'number'
+      ? wireNumeral(x).toLowerCase()
+      : null
 /** Hits of `ids` among scalar values and object keys: whole tree, iterative, uncapped, cycle-safe. */
 function idHits(root: unknown, ids: ReadonlySet<string>): number {
   const stack: unknown[] = [root],
@@ -511,11 +517,18 @@ function idHits(root: unknown, ids: ReadonlySet<string>): number {
 }
 const rec = (x: unknown): Record<string, unknown> =>
   x !== null && typeof x === 'object' ? (x as Record<string, unknown>) : {}
-const parseBody = (b: string | undefined): unknown => {
-  try {
-    return b === undefined ? undefined : JSON.parse(b)
-  } catch {
-    return undefined
+/** Last-wins reading; both callers read a repeated key on their own polarity. */
+const parseBody = (b: string): unknown => {
+  const read = parseWireJsonText(b)
+  switch (read.kind) {
+    case 'unique':
+      return read.value
+    case 'duplicate_key':
+      return read.lastWins
+    case 'invalid_or_truncated':
+      return undefined
+    default:
+      return assertNever(read)
   }
 }
 const UNREADABLE_BODY = Symbol('unreadable_body')

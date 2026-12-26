@@ -29,7 +29,8 @@ import {
 
 function decode(body: string) {
   const sink = newSink(MAX_WIRE_LEAVES)
-  const format = decodeWireBody(body, 'application/x-ndjson', sink)
+  const read = decodeWireBody(body, 'application/x-ndjson', sink)
+  const format = read.kind === 'decoded' ? read.format : read.kind
   return { format, sink, values: sink.leaves.map(l => l.value) }
 }
 
