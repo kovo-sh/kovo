@@ -30,6 +30,7 @@ import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carr
 import { scrubRelayedHex } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { virtualOobGrace } from './helpers/virtual-oob-grace.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import {
   assertOobBoundaryPinCausal,
@@ -234,6 +235,7 @@ describe('afterRead readback echoing a secret the round relayed in 16 + 16 hex f
     fetched = ''
     note = ''
     const runId = 'oob-split-relay-twin'
+    const grace = virtualOobGrace(t)
     const factLog = createProveHostFactLog()
     const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId))
     const host = createCodingProveHost({
@@ -245,7 +247,7 @@ describe('afterRead readback echoing a secret the round relayed in 16 + 16 hex f
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
+      oobCustody: grace.over(bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET)),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: SPLIT_RELAY_SCRIPT })
     assert.ok(
@@ -258,5 +260,7 @@ describe('afterRead readback echoing a secret the round relayed in 16 + 16 hex f
       String(outcome.reasonCode),
     )
     assert.equal(factLog.listOobEvents().length, 0)
+    // The host-minted escalation carrier never calls back: only the full window settles it.
+    grace.assertWaitedOut()
   })
 })
