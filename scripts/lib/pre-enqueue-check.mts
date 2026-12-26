@@ -82,6 +82,7 @@ import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { preEnqueueMergedCommit, trainNormalizedCommit } from './pre-enqueue-merged-commit.mts'
 import { findStaleReverts, formatStaleRevert } from './stale-revert-guard.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
+import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
 import { failureFields } from './pre-enqueue-failure-fields.mts'
 
@@ -465,9 +466,9 @@ export function runPlacedPreEnqueueCheck(
       const mode = pinned ? ' --pinned' : ''
       const files = pinned ? ` --files ${shellQuote(JSON.stringify(pinned))}` : ''
       const sent = gateFailures ? gateFailureShellArgs(gateFailures) : ''
-      // GATE-CPU-PRIORITY: an advisory pre-enqueue check never competes with a landing gate on the node.
+      // GATE-CPU-PRIORITY: a pre-enqueue check never competes with a landing gate on the node.
       const tree = `node ${TREE_SCRIPT} tree --main ${prep.main} --tip ${prep.tip}${mode}${files}${sent}`
-      const gateCmd = `${prefix}${laneExecCmd('advisory', tree)}`
+      const gateCmd = `${prefix}${laneExecCmd(preEnqueueCpuLane(env), tree)}`
       const range = { head: prep.merged, base: prep.main, baseRef: 'main', gateCmd }
       const timeoutMs = PRE_ENQUEUE_REMOTE_TIMEOUT_MS
       const spec = postJobGateSpec(p, { ...range, timeoutMs }, post)

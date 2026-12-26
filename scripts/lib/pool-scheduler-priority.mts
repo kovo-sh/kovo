@@ -27,6 +27,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import type { GatePriorityLane } from './gate-priority-lane.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import {
   TICKET_PRIORITIES,
@@ -117,6 +118,14 @@ export function withPlacementLane<E extends Readonly<Record<string, string | und
 ): E {
   return lane ? { ...env, [JOB_PRIORITY_ENV]: lane } : env
 }
+
+/**
+ * The CPU lane a job's pre-enqueue check runs in on its node: `advisory` yields to every coding worker, which on a full
+ * node stretched the re-check of a repaired branch from 4 to 25 minutes. A `critical` job (`repairLanes`, an urgent fix)
+ * runs in the speculative gates' lane instead: ahead of workers, behind the landing gate.
+ */
+export const preEnqueueCpuLane = (env: NodeJS.ProcessEnv): GatePriorityLane =>
+  placementLane(undefined, env) === 'critical' ? 'speculative' : 'advisory'
 
 /** Whether a pick of `jobKind` at `lane` takes the P0 preemption path. */
 export function criticalPlacement(jobKind: unknown, lane: TicketPriority): boolean {
