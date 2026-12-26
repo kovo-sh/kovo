@@ -23,6 +23,7 @@ import { serialTwinRaceCustodyRequest } from '../src/server/verify/inline/non-au
 import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 import { timingDoseTrials } from '../src/server/verify/inline/timing-dose-carriers.ts'
 import { raceTranscriptRecorder, type RaceTranscriptRecorder } from './helpers/race-transcript.ts'
+import { wsResolver } from './helpers/ws-handle-resolver.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const RUN_ID = 'run-na-t1'
@@ -47,7 +48,7 @@ describe('kovo.ws untilFirstNext', () => {
       untilFirstNext: true,
     })
     assert.equal(call.untilFirstNext, true)
-    const plan = planProveWebsocket(call, scope, t => t.replace('H1', 'room-9'))
+    const plan = planProveWebsocket(call, scope, wsResolver(t => t.replace('H1', 'room-9')))
     assert.deepEqual(plan.graphqlSubscription, {
       dialect: 'graphql-ws',
       query: 'subscription { feed }',
@@ -65,7 +66,7 @@ describe('kovo.ws untilFirstNext', () => {
         untilFirstNext: true,
       },
       scope,
-      t => t,
+      wsResolver(),
     )
     assert.equal(legacy.graphqlSubscription?.dialect, 'subscriptions-transport-ws')
     assert.equal(legacy.graphqlSubscription?.untilFirstNext, true)
@@ -80,7 +81,7 @@ describe('kovo.ws untilFirstNext', () => {
         untilFirstNext: false,
       },
       scope,
-      t => t,
+      wsResolver(),
     )
     assert.equal(plan.graphqlSubscription, undefined)
     assert.deepEqual(plan.sendMessages, [JSON.stringify(subscribe('subscribe'))])
@@ -96,7 +97,7 @@ describe('kovo.ws untilFirstNext', () => {
           untilFirstNext: true,
         },
         scope,
-        t => t,
+        wsResolver(),
       )
       assert.equal(plan.graphqlSubscription?.dialect, 'graphql-ws', `protocol ${String(protocol)}`)
       assert.equal(plan.subprotocols, undefined)
@@ -107,7 +108,7 @@ describe('kovo.ws untilFirstNext', () => {
         planProveWebsocket(
           { url: '/graphql', subscribeMessage: subscribe('start'), untilFirstNext: true },
           scope,
-          t => t,
+          wsResolver(),
         ),
       (e: unknown) => e instanceof ProveWsRequestError && /graphql-transport-ws/.test(e.message),
     )
@@ -119,14 +120,14 @@ describe('kovo.ws untilFirstNext', () => {
         untilFirstNext: true,
       },
       scope,
-      t => t,
+      wsResolver(),
     )
     assert.equal(explicit.graphqlSubscription?.dialect, 'subscriptions-transport-ws')
     // Without untilFirstNext an omitted protocol stays an offer-free raw socket (no default injected).
     const raw = planProveWebsocket(
       { url: '/graphql', subscribeMessage: subscribe('subscribe') },
       scope,
-      t => t,
+      wsResolver(),
     )
     assert.equal(raw.subprotocols, undefined)
     assert.equal(raw.graphqlSubscription, undefined)
@@ -141,7 +142,7 @@ describe('kovo.ws untilFirstNext', () => {
     }
     const invalid = (req: Parameters<typeof planProveWebsocket>[0]) =>
       assert.throws(
-        () => planProveWebsocket(req, scope, t => t),
+        () => planProveWebsocket(req, scope, wsResolver()),
         (e: unknown) => e instanceof ProveWsRequestError && e.code === 'invalid_request',
       )
     const base = { url: '/graphql', untilFirstNext: true } as const
@@ -170,7 +171,7 @@ describe('kovo.ws untilFirstNext', () => {
         initMessage: { type: 'connection_init', payload: { token: 'x' } },
       },
       scope,
-      t => t,
+      wsResolver(),
     )
     assert.deepEqual(carried.graphqlSubscription?.initPayload, { token: 'x' })
   })

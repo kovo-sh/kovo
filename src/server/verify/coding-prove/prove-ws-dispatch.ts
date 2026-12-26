@@ -18,7 +18,7 @@ import {
 import { nextHostTick } from './prove-host-order.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
+import { commitRoundExchange, type WriteAcceptance } from './prove-round-exchange-ledger.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import {
   hopDialOf,
@@ -39,7 +39,10 @@ import {
 } from './prove-round-state.ts'
 import {
   extractHandles,
+  jsonStringSpelling,
+  type JsonText,
   ProveSandboxApiMisuseError,
+  replaceHandlesJson,
   replaceHandlesRaw,
 } from './prove-sandbox-api.ts'
 import { holdsSecretPlaceholder, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
@@ -53,6 +56,7 @@ import {
   type CodingProveWsInput,
   type CodingProveWsOutcome,
   type CodingProveWsSend,
+  type WsHandleResolver,
   wsPlanScope,
 } from './prove-ws-external.ts'
 import {
@@ -79,13 +83,22 @@ export async function runProveWebsocket(
   core.onCounter?.('coding_prove.ws.calls')
   const usedHandles = new Set<string>()
   // Every outbound piece (URL, headers, frames) resolves here: its handles are the conversation's custody set.
-  const resolve = (t: string): string => {
+  const takeCustody = (t: string): void => {
     if (roundSecretCustodyOf(state).some(c => holdsSecretPlaceholder(c, t)))
       throw wsMisuse(
         'user.secret() / stepUpFactor values never ride a WebSocket; send them over fetch',
       )
     for (const handle of extractHandles(t, state.mints)) usedHandles.add(handle)
-    return replaceHandlesRaw(t, state.mints)
+  }
+  const resolver: WsHandleResolver = {
+    text: t => {
+      takeCustody(t)
+      return replaceHandlesRaw(t, state.mints)
+    },
+    jsonText: t => {
+      takeCustody(t)
+      return replaceHandlesJson(t, state.mints)
+    },
   }
   // Host queue, outside the realm watchdog: only a script-free host snapshot of the arguments is ever normalized.
   const args = snapshotRealmInput(scriptArgs, 'args', NO_REALM_HANDLES, wsMisuse) as unknown[]
@@ -99,7 +112,7 @@ export async function runProveWebsocket(
     req = planProveWebsocket(
       { ...input, persona },
       wsPlanScope(core, state.mints.values()),
-      resolve,
+      resolver,
     )
   } catch (err) {
     if (err instanceof ProveWsRequestError) core.onCounter?.(`coding_prove.ws.${err.code}`)
@@ -137,8 +150,19 @@ export async function runProveWebsocket(
     usedHandles,
   )
   state.wsLedger.inputs.set(recorded.exchangeId, { input: { ...input, persona }, dial })
-  return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state), recorded.exchangeId)
+  const spelled = jsonSpelledRoundOf(state)
+  const scrub = (t: string): string =>
+    scrubMintedSecretsFromBody(scrubMintedSecretsFromBody(t, spelled), state)
+  return projectProveWebsocket(res, scrub, recorded.exchangeId)
 }
+
+/** `state` with every mint plaintext in its JSON string spelling: how a JSON frame carries it on the wire. */
+const jsonSpelledRoundOf = (state: RoundState): RoundState => ({
+  ...state,
+  mints: new Map(
+    [...state.mints].map(([h, m]) => [h, { ...m, plaintext: jsonStringSpelling(m.plaintext) }]),
+  ),
+})
 
 /** The conversation's persona on `plane`; an unknown or reserved one fails closed as a structured `ws_*` error. */
 function wsPersonaOf(
@@ -189,6 +213,21 @@ interface SettledWsConversation {
 }
 
 /**
+ * How the target settled a conversation: a refused upgrade, a `101` whose GraphQL-over-WS conversation did not complete
+ * (`ack_missing`, `error`, `timeout`, ...) or whose raw script broke, or an accepted conversation.
+ */
+function wsAcceptanceOf(
+  res: SettledWsConversation['res'],
+): Exclude<WriteAcceptance, { readonly kind: 'http' }> {
+  if (!res.connected) return { kind: 'ws_refused', status: res.upgradeStatus ?? 0 }
+  const outcome = res.graphqlWs?.outcome ?? 'completed'
+  if (outcome !== 'completed') return { kind: 'ws_unsettled', outcome }
+  return res.error === null
+    ? { kind: 'ws_conversation' }
+    : { kind: 'ws_unsettled', outcome: 'transport_error' }
+}
+
+/**
  * Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, the upgrade headers it sent,
  * frames, role tag) carrying the handles its outbound pieces substituted; a canary it carried is owner-attributed
  * exactly like a `kovo.http` write. Bodies are the joined frame texts; `requestJson` / `responseJson` carry the frame
@@ -217,8 +256,7 @@ function recordWebsocketExchange(
     exchangeId,
     persona,
     usedHandles,
-    // A 101 upgrade is the accepted conversation; a refused upgrade keeps its status (never owner-attributed).
-    refusedStatus: res.connected ? null : status,
+    acceptance: wsAcceptanceOf(res),
     roleTag: input.role ? input.role : null,
     sentOrder,
     doneOrder,
@@ -280,22 +318,35 @@ function refuseUnattestedConversation(
 }
 
 /**
+ * How one anonymous replay settled: `recorded` as a round exchange, `unplanned` (the round holds no plan of the probe, so
+ * no retry can succeed) or `failed` before it was recorded (a later settlement call may retry it).
+ */
+export type WsAnonReplayOutcome =
+  | { readonly kind: 'recorded'; readonly exchange: RecordedRoundExchange }
+  | { readonly kind: 'unplanned' }
+  | {
+      readonly kind: 'failed'
+      readonly cause: 'transport' | 'error'
+      readonly code: string | null
+    }
+
+/**
  * Replay a `kovo.ws` probe's own conversation anonymously (`kovo.http` control parity; the dedup decision is
  * `prove-stream-controls.ts`'): re-planned without persona, its URL and framing headers byte-identical (credential /
  * circumvention header names stripped), every host-minted secret blanked from its frames (except the plan's `keepSecrets`),
  * upgraded via `wsSend(null, ...)` (the egress blanks attested credential bytes from anonymous frames) and recorded as an
- * `anon` WS exchange. A failed upgrade is counted, never silent; settlement still judges the missing control.
+ * `anon` WS exchange. A failed send is returned typed, never silent; settlement still judges the missing control.
  */
 export async function sendWsAnonReplay(
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedRoundExchange,
   plan: AnonControlPlan,
-): Promise<void> {
+): Promise<WsAnonReplayOutcome> {
   const planned = state.wsLedger.inputs.get(probe.exchangeId)
   if (planned === undefined) {
     core.onCounter?.('coding_prove.anon_control_failed.ws_unplanned')
-    return
+    return { kind: 'unplanned' }
   }
   const { persona: actor, role: _role, headers, ...conversation } = planned.input
   const stripped = scriptAnonReplayHeaders(core, actor ?? ANONYMOUS_PERSONA, headers ?? {})
@@ -305,12 +356,21 @@ export async function sendWsAnonReplay(
     role: 'anon',
   }
   const scope = wsPlanScope(core, state.mints.values())
-  const resolve = (t: string): string => replaceHandlesRaw(t, state.mints)
-  const blank = (t: string): string => blankSecretsExcept(resolve(t), state, plan.keepSecrets) ?? ''
+  const resolver: WsHandleResolver = {
+    text: t => replaceHandlesRaw(t, state.mints),
+    jsonText: t => replaceHandlesJson(t, state.mints),
+  }
+  // A JSON frame carries a secret in its JSON spelling, so it is blanked in that spelling.
+  const spelled = jsonSpelledRoundOf(state)
+  const spelledKeep = plan.keepSecrets.map(jsonStringSpelling)
+  const blank: WsHandleResolver = {
+    text: t => blankSecretsExcept(resolver.text(t), state, plan.keepSecrets) ?? '',
+    jsonText: t => blankSecretsExcept(resolver.jsonText(t), spelled, spelledKeep) as JsonText,
+  }
   core.onCounter?.('coding_prove.anon_control.ws_upgrade')
   try {
     const wsSend = boundWebsocketSendOf(core.ws)
-    const { origin, pathAndQuery, headers: framing } = planProveWebsocket(input, scope, resolve)
+    const { origin, pathAndQuery, headers: framing } = planProveWebsocket(input, scope, resolver)
     const req: BrokerWsRequest = {
       ...planProveWebsocket(input, scope, blank),
       origin,
@@ -331,7 +391,7 @@ export async function sendWsAnonReplay(
       wsForkDialOf(dial),
       state.caller,
     )
-    recordWebsocketExchange(
+    const exchange = recordWebsocketExchange(
       core,
       state,
       ANONYMOUS_PERSONA,
@@ -339,9 +399,14 @@ export async function sendWsAnonReplay(
       { exchangeId, req, res, sentOrder, dial },
       new Set(),
     )
+    return { kind: 'recorded', exchange }
   } catch (err) {
     const transport = err instanceof ProveHttpTransportError || err instanceof ProveWsRequestError
-    core.onCounter?.(`coding_prove.anon_control_failed.${transport ? 'transport' : 'error'}`)
+    return {
+      kind: 'failed',
+      cause: transport ? 'transport' : 'error',
+      code: hostReasonCodeOf(err) ?? null,
+    }
   }
 }
 

@@ -5,6 +5,8 @@
  *   anonymous `ping` on `/graphql` never suppresses the anonymous replay of `connection_init` + `subscribe`;
  * - an anonymous conversation is blanked of attested credential bytes by byte match (never by key name);
  * - a same-persona readback of a URL the conversation handed off gets its own anonymous control;
+ * - a failed anonymous replay is retried, a conversation that never settled owns no canary, and a quote-carrying mint
+ *   stays JSON-escaped in every JSON carrier (and blanked from the anonymous replay);
  * - WebSocket event ids the transport recorded join the evidence `recordedIds`;
  * - `retestProveScript` binds a live `kovo.ws` port and settles `fixed` only on a `complete_eof` horizon or an
  *   unpatched positive control (otherwise `inconclusive`).
@@ -17,6 +19,7 @@ import type {
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
 } from '../src/server/boundary/transport/broker-ws.ts'
+import type { GraphqlWsConversationOutcome } from '../src/server/boundary/transport/ws-broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
@@ -34,7 +37,9 @@ import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { ProveHttpTransportError } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { runProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-dispatch.ts'
+import { ProveWsRequestError } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import {
   retestProveScript,
   type RetestPositiveControl,
@@ -99,7 +104,7 @@ interface WsCall {
 function harness(opts: {
   readonly received?: (call: WsCall) => readonly string[]
   readonly http?: CodingProveHostOptions['send']
-  readonly result?: Partial<BrokerWebsocketResult>
+  readonly result?: (call: WsCall) => Partial<BrokerWebsocketResult>
 }) {
   const wsCalls: WsCall[] = []
   const httpCalls: { persona: string; url: string }[] = []
@@ -116,7 +121,7 @@ function harness(opts: {
     send: recordingWsSend(factLog, async (persona, req) => {
       const call = { persona, req }
       wsCalls.push(call)
-      return { ...wsResult(req, opts.received?.(call) ?? ['{"type":"ack"}']), ...opts.result }
+      return { ...wsResult(req, opts.received?.(call) ?? ['{"type":"ack"}']), ...opts.result?.(call) }
     }),
   }
   const core = buildProveHostCore({
@@ -248,7 +253,7 @@ describe('a kovo.ws conversation owns the canary it planted', () => {
     ['a refused 403 upgrade is not', { connected: false, upgradeStatus: 403 }, undefined],
   ] as const)
     test(name, async () => {
-      const h = harness({ result: refusal })
+      const h = harness({ result: () => refusal })
       const canary = String(h.mint('victimCanary'))
       await runProveWebsocket(
         h.core,
@@ -264,6 +269,177 @@ describe('a kovo.ws conversation owns the canary it planted', () => {
       const order = roundHostOrder(h.state, ex!.exchangeId)
       assert.ok(order.sentOrder !== null && order.doneOrder! > order.sentOrder)
     })
+})
+
+describe('a failed anonymous replay is typed and retried', () => {
+  test('a transient send failure leaves the probe replayable; the recorded retry is final', async () => {
+    let anonSends = 0
+    const h = harness({
+      received: call => {
+        if (call.persona === null && ++anonSends === 1)
+          throw new ProveHttpTransportError('upgrade reset', 'ws_transport_reset')
+        return []
+      },
+    })
+    await runProveWebsocket(h.core, ['alice', { url: '/graphql', messages: [INIT] }], h.state)
+    const probe = h.state.exchanges[0]!
+    const control = () =>
+      ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [] })
+    await control()
+    assert.equal(h.state.exchanges.length, 1, 'the failed replay recorded nothing')
+    assert.equal(h.counters.get('coding_prove.anon_control_failed.transport'), 1)
+    assert.equal(h.counters.get('coding_prove.anon_control_failed.code.ws_transport_reset'), 1)
+    await control()
+    await control()
+    assert.equal(anonSends, 2, 'retried once, then the recorded control stands')
+    assert.equal(h.state.exchanges.at(-1)?.actorPersona, 'anonymous')
+  })
+
+  test('a probe the round never planned is not retried', async () => {
+    const h = harness({})
+    await runProveWebsocket(h.core, ['alice', { url: '/graphql', messages: [INIT] }], h.state)
+    const probe = h.state.exchanges[0]!
+    h.state.wsLedger.inputs.clear()
+    for (let i = 0; i < 2; i += 1)
+      await ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [] })
+    assert.equal(h.counters.get('coding_prove.anon_control_failed.ws_unplanned'), 1)
+    assert.equal(h.wsCalls.length, 1)
+  })
+})
+
+describe('a conversation that never settled owns no canary', () => {
+  const summary = (outcome: GraphqlWsConversationOutcome) => ({
+    dialect: 'graphql-ws' as const,
+    outcome,
+    acked: outcome !== 'ack_missing',
+    nextCount: 0,
+    truncatedFrames: 0,
+    truncatedBytes: 0,
+  })
+  for (const [name, failure] of [
+    ['ack_missing', { graphqlWs: summary('ack_missing') }],
+    ['error', { graphqlWs: summary('error') }],
+    ['a broken raw script', { error: 'socket reset' }],
+  ] as const)
+    test(`${name}: the retried conversation owns it instead`, async () => {
+      const results: Partial<BrokerWebsocketResult>[] = [
+        failure,
+        { graphqlWs: summary('completed') },
+      ]
+      const h = harness({ result: () => results.shift()! })
+      const canary = String(h.mint('victimCanary'))
+      const plant = () =>
+        runProveWebsocket(
+          h.core,
+          ['alice', { url: '/graphql', messages: [{ note: canary }] }],
+          h.state,
+        )
+      await plant()
+      assert.equal(h.state.canaries[0]?.mintedInExchangeId, undefined)
+      assert.equal(h.counters.get('coding_prove.ws.canary_unattributed.ws_unsettled'), 1)
+      const retried = await plant()
+      assert.equal(h.state.canaries[0]?.mintedInExchangeId, retried.exchangeId)
+      assert.equal(h.state.canaries[0]?.ownerPersona, 'alice')
+    })
+})
+
+describe('a quote-carrying mint stays JSON-escaped in every kovo.ws JSON carrier', () => {
+  const quoted = (h: ReturnType<typeof harness>) => {
+    const pair = h.mint('booleanPair', { baseValue: 'x', style: 'double_quote' }) as {
+      readonly trueArm: unknown
+    }
+    const handle = String(pair.trueArm)
+    const plaintext = h.state.mints.get(handle)!.plaintext
+    assert.ok(plaintext.includes('"'), 'the mint carries a quote')
+    return { handle, plaintext }
+  }
+
+  test('object and JSON-text frames parse to the plaintext; plain text takes it raw', async () => {
+    const h = harness({})
+    const { handle, plaintext } = quoted(h)
+    const messages = [{ q: handle }, JSON.stringify({ q: handle }), `find ${handle}`]
+    const out = await runProveWebsocket(h.core, ['alice', { url: '/ws', messages }], h.state)
+    const [object, text, plain] = h.wsCalls[0]!.req.sendMessages!.map(String)
+    assert.deepEqual(JSON.parse(object!), { q: plaintext })
+    assert.deepEqual(JSON.parse(text!), { q: plaintext })
+    assert.equal(plain, `find ${plaintext}`)
+    assert.deepEqual(h.state.exchanges[0]?.usedHandles, [handle])
+    assert.deepEqual(
+      out.frames.filter(f => f.direction === 'sent').map(f => f.data),
+      [JSON.stringify({ q: handle }), JSON.stringify({ q: handle }), `find ${handle}`],
+      'the script sees handles, never the plaintext',
+    )
+  })
+
+  test('untilFirstNext variables and init payload carry it; the anonymous replay blanks it', async () => {
+    const h = harness({})
+    const { handle, plaintext } = quoted(h)
+    const call = {
+      url: '/graphql',
+      untilFirstNext: true,
+      initMessage: { type: 'connection_init', payload: { tag: handle } },
+      subscribeMessage: {
+        ...SUBSCRIBE,
+        payload: { ...SUBSCRIBE.payload, variables: { q: `a ${handle}` } },
+      },
+    }
+    await runProveWebsocket(h.core, ['alice', call], h.state)
+    const sent = h.wsCalls[0]!.req.graphqlSubscription
+    assert.deepEqual(sent?.variables, { q: `a ${plaintext}` })
+    assert.deepEqual(sent?.initPayload, { tag: plaintext })
+    const probe = h.state.exchanges[0]!
+    await ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [] })
+    const anon = h.wsCalls[1]!.req.graphqlSubscription
+    assert.deepEqual(anon?.variables, { q: 'a ' })
+    assert.deepEqual(anon?.initPayload, { tag: '' })
+  })
+
+  test('the anonymous replay keeps exactly the plan-kept secret', async () => {
+    const h = harness({})
+    const { handle, plaintext } = quoted(h)
+    await runProveWebsocket(
+      h.core,
+      ['alice', { url: '/ws', messages: [{ q: handle }] }],
+      h.state,
+    )
+    const probe = h.state.exchanges[0]!
+    await ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [plaintext] })
+    assert.deepEqual(JSON.parse(String(h.wsCalls[1]!.req.sendMessages![0])), { q: plaintext })
+  })
+})
+
+describe('untilFirstNext never drops a subscribe payload field', () => {
+  const call = (extra: Record<string, unknown>, untilFirstNext: boolean) => ({
+    url: '/graphql',
+    untilFirstNext,
+    subscribeMessage: { ...SUBSCRIBE, payload: { ...SUBSCRIBE.payload, ...extra } },
+  })
+
+  test('an unknown key fails closed by name before anything is sent', async () => {
+    for (const key of ['extensions', 'vars']) {
+      const h = harness({})
+      await assert.rejects(
+        runProveWebsocket(h.core, ['alice', call({ [key]: {} }, true)], h.state),
+        (e: unknown) =>
+          e instanceof ProveWsRequestError &&
+          e.code === 'invalid_request' &&
+          e.message.includes(key) &&
+          e.message.includes('omit untilFirstNext'),
+      )
+      assert.equal(h.wsCalls.length, 0)
+    }
+  })
+
+  test('the known keys ride the plan, and a raw frame still carries any key', async () => {
+    const h = harness({})
+    const known = { variables: { a: 1 }, operationName: 'Feed' }
+    await runProveWebsocket(h.core, ['alice', call(known, true)], h.state)
+    await runProveWebsocket(h.core, ['alice', call({ extensions: { v: 1 } }, false)], h.state)
+    const { variables, operationName } = h.wsCalls[0]!.req.graphqlSubscription!
+    assert.deepEqual({ variables, operationName }, known)
+    const raw = JSON.parse(String(h.wsCalls[1]!.req.sendMessages![0]))
+    assert.deepEqual(raw.payload.extensions, { v: 1 })
+  })
 })
 
 describe('anonymous conversations are blanked of attested credential bytes by byte match', () => {

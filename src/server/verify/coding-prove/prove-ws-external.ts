@@ -28,6 +28,7 @@ import type {
   RuntimeForkDial,
   RuntimeRoundCaller,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { asJsonText, jsonTextOf, type JsonText } from './prove-handle-subst.ts'
 import { isStrictBase64 } from './prove-http-body.ts'
 import type { ProveHopQuiesce } from './prove-round-quiesce.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -258,12 +259,27 @@ function binaryFrameOf(value: unknown): { readonly binaryBase64: string } | null
   return { binaryBase64: b64 }
 }
 
-/** Text frames resolve mint handles; binary frame bytes are sent verbatim. */
-function outboundMessageOf(value: unknown, resolve: (text: string) => string): WsOutboundMessage {
+/** Mint-handle substitution by carrier: a plaintext spliced into serialized JSON is always JSON-escaped. */
+export interface WsHandleResolver {
+  readonly text: (plain: string) => string
+  readonly jsonText: (serialized: JsonText) => JsonText
+}
+
+/** Text frames resolve mint handles (escaped when the frame is JSON); binary frame bytes are sent verbatim. */
+function outboundMessageOf(value: unknown, resolver: WsHandleResolver): WsOutboundMessage {
   const binary = binaryFrameOf(value)
   if (binary !== null) return binary
-  return resolve(typeof value === 'string' ? value : JSON.stringify(value))
+  if (typeof value !== 'string') return resolver.jsonText(jsonTextOf(value))
+  const json = asJsonText(value)
+  return json === null ? resolver.text(value) : resolver.jsonText(json)
 }
+
+/** A plain JSON object with its mint handles resolved. */
+const resolvedRecordOf = (
+  value: Readonly<Record<string, unknown>>,
+  resolver: WsHandleResolver,
+): Record<string, unknown> =>
+  JSON.parse(resolver.jsonText(jsonTextOf(value))) as Record<string, unknown>
 
 const GRAPHQL_WS_DIALECTS: readonly GraphqlWsDialect[] = [
   'graphql-ws',
@@ -277,6 +293,46 @@ function wsInvalid(message: string): ProveWsRequestError {
 /** The dialect an `untilFirstNext` call without an explicit `protocol` speaks (`graphql-transport-ws` on the wire). */
 const UNTIL_FIRST_NEXT_DEFAULT_DIALECT: GraphqlWsDialect = 'graphql-ws'
 
+/** The subscribe payload fields the broker conversation (`GraphqlWsSubscriptionPlan`) carries. */
+interface SubscribePayload {
+  readonly query: string
+  readonly variables?: Readonly<Record<string, unknown>>
+  readonly operationName?: string
+}
+const SUBSCRIBE_PAYLOAD_KEYS = {
+  query: true,
+  variables: true,
+  operationName: true,
+} as const satisfies Readonly<Record<keyof SubscribePayload, true>>
+
+/** The script's subscribe payload; a field the broker conversation cannot carry fails closed, never dropped. */
+function subscribePayloadOf(payload: unknown): SubscribePayload {
+  if (!isPlainRecord(payload) || typeof payload['query'] !== 'string') {
+    throw wsInvalid(
+      'untilFirstNext needs subscribeMessage = a subscribe frame { type, id, payload: { query } }',
+    )
+  }
+  const { query, variables, operationName } = payload
+  const unknownKeys = Object.keys(payload).filter(k => !Object.hasOwn(SUBSCRIBE_PAYLOAD_KEYS, k))
+  if (unknownKeys.length > 0) {
+    throw wsInvalid(
+      `untilFirstNext cannot carry subscribeMessage.payload key(s): ${unknownKeys.join(', ')} (it sends only ` +
+        `${Object.keys(SUBSCRIBE_PAYLOAD_KEYS).join(', ')}); omit untilFirstNext to send the frame as written`,
+    )
+  }
+  if (variables !== undefined && !isPlainRecord(variables)) {
+    throw wsInvalid('subscribeMessage.payload.variables must be a plain object')
+  }
+  if (operationName !== undefined && typeof operationName !== 'string') {
+    throw wsInvalid('subscribeMessage.payload.operationName must be a string')
+  }
+  return {
+    query,
+    ...(variables !== undefined ? { variables } : {}),
+    ...(operationName !== undefined ? { operationName } : {}),
+  }
+}
+
 /**
  * `untilFirstNext: true` -> the broker GraphQL-over-WS conversation (`graphqlSubscription`), which alone can stop
  * after the first `next`. The dialect is the one whose wire subprotocol equals the script's `protocol`; an omitted /
@@ -286,7 +342,7 @@ const UNTIL_FIRST_NEXT_DEFAULT_DIALECT: GraphqlWsDialect = 'graphql-ws'
  */
 function untilFirstNextPlanOf(
   input: CodingProveWsInput,
-  resolve: (text: string) => string,
+  resolver: WsHandleResolver,
 ): GraphqlWsSubscriptionPlan {
   const explicit = typeof input.protocol === 'string' ? input.protocol.trim() : ''
   const protocol = explicit || graphqlWsSubprotocol(UNTIL_FIRST_NEXT_DEFAULT_DIALECT)
@@ -298,33 +354,19 @@ function untilFirstNextPlanOf(
   if ((input.messages?.length ?? 0) > 0) {
     throw wsInvalid('untilFirstNext runs the broker conversation; messages[] cannot ride it')
   }
-  const initPayload = initPayloadOf(input.initMessage, resolve)
+  const initPayload = initPayloadOf(input.initMessage, resolver)
   const frame = scriptFrameOf(input.subscribeMessage)
-  const payload = isPlainRecord(frame) ? frame['payload'] : undefined
-  if (!isPlainRecord(frame) || !isPlainRecord(payload) || typeof payload['query'] !== 'string') {
-    throw wsInvalid(
-      'untilFirstNext needs subscribeMessage = a subscribe frame { type, id, payload: { query } }',
-    )
-  }
-  const query = resolve(payload['query'])
+  const { type, payload } = isPlainRecord(frame) ? frame : {}
+  const { query: rawQuery, variables, operationName } = subscribePayloadOf(payload)
+  const query = resolver.text(rawQuery)
   const expected = JSON.parse(graphqlWsAdmissionFrames({ dialect, query })[1]!) as { type: string }
-  if (frame['type'] !== expected.type) {
+  if (type !== expected.type) {
     throw wsInvalid(`subscribeMessage.type must be "${expected.type}" for subprotocol ${protocol}`)
-  }
-  const variables = payload['variables']
-  if (variables !== undefined && !isPlainRecord(variables)) {
-    throw wsInvalid('subscribeMessage.payload.variables must be a plain object')
-  }
-  const operationName = payload['operationName']
-  if (operationName !== undefined && typeof operationName !== 'string') {
-    throw wsInvalid('subscribeMessage.payload.operationName must be a string')
   }
   return {
     dialect,
     query,
-    ...(variables !== undefined
-      ? { variables: JSON.parse(resolve(JSON.stringify(variables))) as Record<string, unknown> }
-      : {}),
+    ...(variables !== undefined ? { variables: resolvedRecordOf(variables, resolver) } : {}),
     ...(operationName !== undefined ? { operationName } : {}),
     ...(initPayload !== null ? { initPayload } : {}),
     untilFirstNext: true,
@@ -347,7 +389,7 @@ function scriptFrameOf(raw: unknown): unknown {
  */
 function initPayloadOf(
   raw: unknown,
-  resolve: (text: string) => string,
+  resolver: WsHandleResolver,
 ): Record<string, unknown> | null {
   if (raw === undefined) return null
   const frame = scriptFrameOf(raw)
@@ -359,19 +401,19 @@ function initPayloadOf(
   const payload = frame['payload']
   if (payload === undefined || payload === null) return null
   if (!isPlainRecord(payload)) throw wsInvalid('initMessage.payload must be a plain object')
-  return JSON.parse(resolve(JSON.stringify(payload))) as Record<string, unknown>
+  return resolvedRecordOf(payload, resolver)
 }
 
 /** Caller upgrade headers with mint handles resolved; the broker still enforces its forbidden-caller-header policy. */
 function headersOf(
   raw: CodingProveWsInput['headers'],
-  resolve: (text: string) => string,
+  resolver: WsHandleResolver,
 ): { readonly headers: Record<string, string> } | null {
   if (raw === undefined) return null
   if (!isPlainRecord(raw)) throw wsMisuse('"headers" must be a plain object')
   const entries = Object.entries(raw)
   if (entries.length === 0) return null
-  return { headers: Object.fromEntries(entries.map(([k, v]) => [k, resolve(String(v))])) }
+  return { headers: Object.fromEntries(entries.map(([k, v]) => [k, resolver.text(String(v))])) }
 }
 
 /**
@@ -427,20 +469,20 @@ export function wsPlanScope(
  * Plan one brokered WebSocket request: resolve against the target origin, map `ws(s):` onto the HTTP
  * scope origin, refuse anything outside `allowedOrigins`, and pin the attested `Origin` header (same-origin, or a
  * round-minted canary origin listed in `canaryOrigins`).
- * `resolve` substitutes host mint handles into outbound frames (identity for RPC callers). The request is first
+ * `resolver` substitutes host mint handles into the outbound pieces, by carrier ({@link WsHandleResolver}). The request is first
  * validated through `normalizeProveWsCall` (the one `kovo.ws` call-shape path).
  */
 export function planProveWebsocket(
   call: CodingProveWsInput,
   scope: WsPlanScope,
-  resolve: (text: string) => string,
+  resolver: WsHandleResolver,
 ): BrokerWebsocketRequest {
   // The host-owned `role` tag (the anon replay's) is recorded with the exchange, never part of the call shape.
   const { role: _hostTag, ...shape } = call
   const input = normalizeProveWsCall(shape)
-  const url = new URL(resolve(input.url), scope.targetOrigin)
+  const url = new URL(resolver.text(input.url), scope.targetOrigin)
   for (const [key, value] of Object.entries(input.query ?? {})) {
-    url.searchParams.append(key, resolve(value))
+    url.searchParams.append(key, resolver.text(value))
   }
   if (url.protocol === 'ws:') url.protocol = 'http:'
   else if (url.protocol === 'wss:') url.protocol = 'https:'
@@ -464,7 +506,7 @@ export function planProveWebsocket(
     pathAndQuery: `${url.pathname}${url.search}`,
     originHeader,
     originAttestation: attestation,
-    ...(headersOf(input.headers, resolve) ?? {}),
+    ...(headersOf(input.headers, resolver) ?? {}),
     ...(persona && persona !== 'anonymous' ? { persona } : {}),
     ...(typeof input.timeoutMs === 'number' &&
     Number.isFinite(input.timeoutMs) &&
@@ -473,11 +515,11 @@ export function planProveWebsocket(
       : {}),
   }
   if (input.untilFirstNext === true) {
-    return { ...base, graphqlSubscription: untilFirstNextPlanOf(input, resolve) }
+    return { ...base, graphqlSubscription: untilFirstNextPlanOf(input, resolver) }
   }
   const sendMessages = [input.initMessage, input.subscribeMessage, ...(input.messages ?? [])]
     .filter(m => m !== undefined)
-    .map(m => outboundMessageOf(m, resolve))
+    .map(m => outboundMessageOf(m, resolver))
   return {
     ...base,
     ...(typeof input.protocol === 'string' && input.protocol.trim().length > 0
