@@ -2,15 +2,18 @@
  * pmr-07881779c5a1: runLandingChecks (the real LANDING_SH over the real merge-stream.sh run_docker_fidelity) maps a
  * docker-fidelity host fault (exit 75, no verdict) to fault 'infra', never the 'lane' fault that ejects a clean
  * member; a real suite failure stays 'lane', and a tip with no boundary diff passes.
+ * Landing overhead: scripts/velocity-gate.mjs `merge_overhead_median_sec` counts a landing's time outside its gate runs
+ * (real LANDING_TIMING lines), so slow gates alone never trip the merge-speed tripwire and a slow preflight does.
  * Real processes: a real git repo and a `docker` shim on PATH (< 5s, no Docker daemon).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, test } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { runLandingChecks } from '../scripts/lib/merge-batch-landing.mts'
+import { createLandingTiming } from '../scripts/lib/merge-batch-landing-timing.mts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'mbl-df-host-fault-'))
 const savedPath = process.env.PATH
@@ -103,4 +106,81 @@ test('no boundary diff passes', async () => {
   const { got, stderr } = await check(base, plain)
   assert.deepEqual(got, { ok: true, reason: '' })
   assert.doesNotMatch(stderr, /docker boundary fidelity/)
+})
+
+const { computeVelocity } = (await import(
+  new URL('../scripts/velocity-gate.mjs', import.meta.url).href
+)) as {
+  computeVelocity: (o: object) => {
+    tripped: { id: string; value: number }[]
+    metrics: Record<string, { value: number; sampleCount: number }>
+  }
+}
+const OVERHEAD = 'merge_overhead_median_sec'
+const NOW = Date.parse('2026-12-26T12:00:00Z')
+
+function landingRig(t: TestContext) {
+  const state = mkdtempSync(join(tmpdir(), 'kovo-velocity-overhead-'))
+  t.after(() => rmSync(state, { recursive: true, force: true }))
+  const logDir = join(state, 'merge-logs')
+  mkdirSync(logDir)
+  let n = 0
+  /** One landing (seconds per phase) `ageHours` ago, on its own gate log. */
+  const land = (s: { preflight: number; gate: number; split?: number }, ageHours = 1) => {
+    n += 1
+    let clock = 0
+    const at = (sec: number) => () => void (clock += sec * 1000)
+    const logPath = join(logDir, `merge-batch-1-agents_x-${n}.log`)
+    const timing = createLandingTiming({
+      now: () => clock,
+      startedAt: 0,
+      claimedAt: {},
+      claimWindow: { kind: 'head' },
+      logDir,
+      say: () => {},
+    })
+    timing.time(timing.shared, 'preflight', at(s.preflight))
+    timing.time({}, 'gate', at(s.split ?? 0)) // another group's gate of the same run
+    const phases = {}
+    timing.time(phases, 'gate', at(s.gate))
+    const line = timing.landed({ group: 1, sha: `${n}`, branches: ['agents/x'], phases, logPath })
+    const when = new Date(NOW - ageHours * 3_600_000)
+    utimesSync(logPath, when, when)
+    return line
+  }
+  const run = () => {
+    const env = { KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state }
+    const none = join(state, 'none')
+    const paths = { mergeLogsDir: logDir, workerLogsDir: none, timingsFile: none, redLock: none }
+    const r = computeVelocity({ env, now: NOW, skipGh: true, ...paths })
+    return { metric: r.metrics[OVERHEAD]!, tripped: r.tripped.map(x => x.id) }
+  }
+  return { logDir, land, run }
+}
+
+test('slow gates alone stay green: only the time outside them counts', t => {
+  const r = landingRig(t)
+  for (let i = 0; i < 3; i++) r.land({ preflight: 12, gate: 300, split: 200 })
+  const { metric, tripped } = r.run()
+  assert.deepEqual([metric.value, metric.sampleCount], [12, 3])
+  assert.deepEqual(tripped, [])
+})
+
+test('a slow preflight trips it, from three landings on', t => {
+  const r = landingRig(t)
+  for (let i = 0; i < 2; i++) r.land({ preflight: 61, gate: 100 })
+  assert.deepEqual(r.run().tripped, [], 'two landings are too few')
+  r.land({ preflight: 61, gate: 100 })
+  const { metric, tripped } = r.run()
+  assert.equal(metric.value, 61)
+  assert.deepEqual(tripped, [OVERHEAD])
+})
+
+test('a landing counts once, inside the window only: the standing log echo and old logs are ignored', t => {
+  const r = landingRig(t)
+  r.land({ preflight: 500, gate: 1 }, 7)
+  const line = r.land({ preflight: 10, gate: 100 })
+  writeFileSync(join(r.logDir, 'merge-queue-daemon-standing.log'), `${line}\n${line}\n`)
+  const { metric } = r.run()
+  assert.deepEqual([metric.value, metric.sampleCount], [10, 1])
 })

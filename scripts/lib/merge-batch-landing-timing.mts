@@ -250,6 +250,30 @@ function parseKv(field: string, into: Record<string, number[]>) {
   }
 }
 
+/** The phases of `total` that are a gate run (the landing's own, its speculative one, or this run's others). */
+const GATE_RUN_PHASES = ['gate', 'spec_gate', 'split_gate', 'regate'] as const
+interface LandingOverhead {
+  /** The landed sha: one landing is one sample, however many logs echo its line. */
+  readonly sha: string
+  /** Claim -> landed seconds outside every gate run. */
+  readonly overheadSec: number
+}
+
+/** The non-gate seconds of every landing in a merge log's `text` (scripts/velocity-gate.mjs). */
+export function landingOverheads(text: string): LandingOverhead[] {
+  const out: LandingOverhead[] = []
+  for (const line of text.split('\n')) {
+    const m = LANDING_RE.exec(line)
+    if (!m) continue
+    const total = Number(m[2])
+    const phases: Record<string, number[]> = {}
+    parseKv(m[3], phases)
+    const gateSec = GATE_RUN_PHASES.reduce((s, p) => s + (phases[p]?.[0] ?? 0), 0)
+    if (Number.isFinite(total)) out.push({ sha: m[1], overheadSec: total - gateSec })
+  }
+  return out
+}
+
 function quantile(xs: readonly number[], q: number) {
   const s = [...xs].sort((a, b) => a - b)
   return Number(s[Math.min(s.length - 1, Math.floor(s.length * q))].toFixed(1))
