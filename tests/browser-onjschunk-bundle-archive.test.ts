@@ -260,8 +260,7 @@ describe('kovo.browser archives every in-scope loaded script chunk into /kovo-sh
         url: `${OTHER}/smuggled.js`,
         origin: OTHER,
         status: 200,
-        body: 'off-scope-canary-91aa',
-        truncated: false,
+        body: { kind: 'complete', text: 'off-scope-canary-91aa' },
         pageUrl: `${APP}/dash`,
       })
     const { api, counters } = browserApi(root, archive, seen, offScope)
