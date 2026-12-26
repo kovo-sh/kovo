@@ -341,9 +341,7 @@ async function exploreHopDialOf(
     if (ledger.explore.kind === 'fork_on_first_hop') {
       // Concurrent first hops share one checkout: the hop that turns the round names the (redacted) cause once.
       ledger.explore = CANONICAL_FORK_PLAN
-      console.warn(
-        `[coding-prove] explore fork unavailable: ${checkoutFailureText(out.failure)}`,
-      )
+      console.warn(`[coding-prove] explore fork unavailable: ${checkoutFailureText(out.failure)}`)
     }
     return roundHopDialOf(state, origin)
   }

@@ -627,11 +627,7 @@ function emitVaultTiers(
  * Open the session, drive it with `source`, and ALWAYS close + drain the graph's scope (both modes), all of it under the
  * run's own contract scope.
  */
-export function runRunSession<R>(
-  graph: LiveRunGraph,
-  run: Run,
-  source: TurnSource<R>,
-): Promise<R> {
+export function runRunSession<R>(graph: LiveRunGraph, run: Run, source: TurnSource<R>): Promise<R> {
   graph.trace.count('contract.scope.bound')
   return withContractScope(graph.contracts, () => driveRunSession(graph, run, source))
 }

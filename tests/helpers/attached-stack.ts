@@ -28,11 +28,18 @@ const serviceOf = (service: string): ShimContainer => ({
   ...(service === 'db' ? {} : { env: [] }),
 })
 export const [WEB, WORKER, DB] = [serviceOf('web'), serviceOf('worker'), serviceOf('db')]
-export const stackOf = (...containers: readonly ShimContainer[]): ShimTopology => ({ ...FULL, containers })
+export const stackOf = (...containers: readonly ShimContainer[]): ShimTopology => ({
+  ...FULL,
+  containers,
+})
 export const STATELESS = stackOf(WEB, WORKER)
 
 /** `listing`: what the app containers' file listing does (`fails` leaves a real discovery gap). */
-export function attached(t: TestContext, topology: ShimTopology, listing: 'empty' | 'fails' = 'empty') {
+export function attached(
+  t: TestContext,
+  topology: ShimTopology,
+  listing: 'empty' | 'fails' = 'empty',
+) {
   const shim = dockerShim(t, topology)
   const state = { listing, discoveries: 0 }
   const exec: DbPlantExecutor = {

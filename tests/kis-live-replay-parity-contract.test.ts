@@ -15,7 +15,6 @@ import {
   withContractScope,
 } from '../src/server/core/contracts/index.ts'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import {
   evaluateTenancyCanary,
   type TenancyCanaryExchange,
@@ -36,6 +35,7 @@ import {
   kisParityOf,
   type KisParity,
 } from '../src/server/verify/replay/kis-live-parity.ts'
+import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { captureKernelDirectSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 
 const PARITY = 'verify.kis.live_replay_parity'
@@ -68,7 +68,9 @@ function tenancyInput(probeId: string, leaks: boolean, pad = ''): TenancyCanaryI
     actorTenant,
     responseHeaders: { 'content-type': 'application/json' },
     responseBody: JSON.stringify(
-      status === 200 ? { id: 'demo', tenant_id: 'tenant-a', marker: CANARY, pad } : { denied: true },
+      status === 200
+        ? { id: 'demo', tenant_id: 'tenant-a', marker: CANARY, pad }
+        : { denied: true },
     ),
   })
   const setup = fact('setup', 1, 'owner-a', 'tenant-a', 200)
@@ -129,9 +131,16 @@ function seamOver(
       store.insertKernelInputSnapshot({ ...row, snapshotJson: stored(row.snapshotJson) }),
     readKisExchange: (id: string, sha256: string) =>
       dropBodies ? null : store.readKisExchange(id, sha256),
-    event: (_runId: string, kind: string) => void events.push(kind),
+    event: (_runId: string | null, kind: string) => void events.push(kind),
+    run: (id: string) => store.run(id),
   }
-  const seam = { storage, swarmRuntime: { personas: new Map() } } as unknown as V9Option7ExecutionSeam
+  const seam = createTestExecutionSeam({
+    storage,
+    swarmRuntime: {
+      personas: new Map(),
+      persistSwarmLead: () => assert.fail('the KIS tap never persists a swarm lead'),
+    },
+  })
   const counters = new Map<string, number>()
   const bump = (name: string) => void counters.set(name, (counters.get(name) ?? 0) + 1)
   const kis = seamKernelSnapshotPort(seam, runId, bump, 1024 * 1024)
@@ -142,8 +151,10 @@ function seamOver(
     events,
     count: (name: string) => counters.get(`kis.${name}`) ?? 0,
     rows: () => store.listKernelInputSnapshots(runId),
-    settle: (input: TenancyCanaryInput, verdict: TenancyCanaryVerdict = evaluateTenancyCanary(input)) =>
-      port.onTenancyCanaryEvaluated(input, verdict, NO_LEDGER, NO_CUSTODY),
+    settle: (
+      input: TenancyCanaryInput,
+      verdict: TenancyCanaryVerdict = evaluateTenancyCanary(input),
+    ) => port.onTenancyCanaryEvaluated(input, verdict, NO_LEDGER, NO_CUSTODY),
   }
 }
 
@@ -204,7 +215,8 @@ describe('live KIS replay parity', () => {
     withContractScope(scope, () =>
       assert.throws(
         () => s.settle(input, denied),
-        (err: unknown) => err instanceof ContractViolationError && String(err.violation.id) === NEVER_GAINS,
+        (err: unknown) =>
+          err instanceof ContractViolationError && String(err.violation.id) === NEVER_GAINS,
       ),
     )
     assert.throws(() => scope.assertClean(), new RegExp(NEVER_GAINS))
@@ -259,7 +271,10 @@ describe('kisParityOf', () => {
     const binary = (bodyBase64: string, s: KernelInputSnapshotV1) =>
       ({
         ...s,
-        facts: s.facts.map(f => ({ ...f, responseBinary: { bodyBase64, truncated: bodyBase64 === '' } })),
+        facts: s.facts.map(f => ({
+          ...f,
+          responseBinary: { bodyBase64, truncated: bodyBase64 === '' },
+        })),
       }) as KernelInputSnapshotV1
     const clipped = kisParityOf(binary('AAAA', live), read(binary('', lost(live))))
     assert.deepEqual(clipped, { kind: 'not_comparable', why: 'clipped' })

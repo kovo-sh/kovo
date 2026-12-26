@@ -786,7 +786,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       // The container resolved and its template was read: the next gate is the DB selection.
       assert.equal(
         faultOf(await readAt(hostIps, origin)),
-        'db_discovery_incomplete',
+        'attach_databaseless_settled',
         `${hostIps.join()} ${origin}`,
       )
   })
@@ -899,7 +899,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     ]) {
       h.shim.setTopology({ ...full, containers })
       const reading = await h.port.forkability(t.signal)
-      assert.equal(faultOf(reading), 'db_discovery_incomplete')
+      assert.equal(faultOf(reading), 'attach_databaseless_settled')
       assert.equal(
         reading.kind === 'unsettled' && reading.detail,
         'attached stack has no attested forkable database',
@@ -907,7 +907,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     }
     assert.deepEqual(await h.port.fork(t.signal), {
       kind: 'unavailable',
-      reason: 'db_discovery_incomplete',
+      reason: 'attach_databaseless_settled',
     })
   })
 

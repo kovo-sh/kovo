@@ -350,7 +350,8 @@ export async function exploreOnFork<T>(
   const state = { fork: newRoundForkLedger({ kind: 'fork_on_first_hop', checkout }) }
   try {
     const out = await checkout
-    if (out.kind !== 'forked') throw new Error(`fork unavailable: ${checkoutFailureText(out.failure)}`)
+    if (out.kind !== 'forked')
+      throw new Error(`fork unavailable: ${checkoutFailureText(out.failure)}`)
     return await body(out.fork.origin)
   } finally {
     await releaseRoundFork(state, { onCounter })

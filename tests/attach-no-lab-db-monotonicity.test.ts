@@ -11,6 +11,7 @@ import {
   createContractScope,
   currentContractScope,
   withContractScope,
+  type ContractScope,
 } from '../src/server/core/contracts/index.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
@@ -89,9 +90,15 @@ describe('a settled database-less attached stack', { concurrency: true }, () => 
     })
     assert.equal(r.count('checkout_retried'), 1)
     assert.equal(r.count('attach_databaseless_settled'), 0)
-    assert.equal(r.stack.state.discoveries, 4, 'each attempt asks for the fork, then for the attestation')
+    assert.equal(
+      r.stack.state.discoveries,
+      4,
+      'each attempt asks for the fork, then for the attestation',
+    )
   })
 })
+
+const idsOf = (scope: ContractScope) => scope.trips().map(({ first }) => String(first.id))
 
 describe('lab fork contracts', () => {
   it('rediscovering an unchanged settled stack is recorded, never thrown', () => {
@@ -103,7 +110,7 @@ describe('lab fork contracts', () => {
       scope.assertClean()
       checkSettledStackNotRediscovered('stack-a', 'stack-a')
     })
-    assert.throws(() => scope.assertClean(), /runtime\.lab_fork\.standing_refusal_non_retry/)
+    assert.deepEqual(idsOf(scope), ['runtime.lab_fork.standing_refusal_non_retry'])
   })
 
   it('a misaligned universe tuple and an unaccounted lease throw into the given run', () => {
@@ -115,8 +122,8 @@ describe('lab fork contracts', () => {
       ambient.assertClean()
       assert.throws(() => checkUniverseTupleAligned(2, 1), ContractViolationError)
     })
-    assert.throws(() => owner.assertClean(), /lease_reap_conservation \(unaccounted=1\)/)
-    assert.throws(() => ambient.assertClean(), /universe_tuple_aligned \(live=2, forks=1\)/)
+    assert.deepEqual(idsOf(owner), ['runtime.lab_fork.lease_reap_conservation'])
+    assert.deepEqual(idsOf(ambient), ['runtime.lab_fork.universe_tuple_aligned'])
   })
 
   it('work of a run without a scope never reports into the ambient one', () => {

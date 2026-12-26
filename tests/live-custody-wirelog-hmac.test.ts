@@ -53,7 +53,10 @@ describe('mandatory wire-event signing key', () => {
   test('a missing, empty, short, or all-zero key throws; a minted key is a private 32-byte copy', () => {
     for (const bad of [undefined, null, 'k'.repeat(32), new Uint8Array(0), new Uint8Array(16)])
       assert.throws(() => requireWireEventSigningKey(bad), ContractViolationError)
-    assert.throws(() => requireWireEventSigningKey(new Uint8Array(32)), /wire_signing_key_usable .*zeroed=true/)
+    assert.throws(() => requireWireEventSigningKey(new Uint8Array(32)), {
+      message:
+        'soundness contract violated: core.host_fact.wire_signing_key_usable (is_bytes=true, byte_length=32, zeroed=true)',
+    })
     const src = new Uint8Array(32).fill(7)
     const key = requireWireEventSigningKey(src)
     src.fill(0)

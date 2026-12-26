@@ -173,7 +173,10 @@ function persist(evaluations: readonly KisScenarioEvaluation[]): KernelInputSnap
       return row as KernelInputSnapshotRow
     },
   }
-  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'run-scenario'), new Map())
+  const taps = liveKernelKisTaps(
+    () => liveKisSink(withKisReadBack(store), 'run-scenario'),
+    new Map(),
+  )
   for (const e of evaluations) taps.onScenarioOracleEvaluated(e)
   return rows
 }

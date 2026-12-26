@@ -472,7 +472,10 @@ function settleWithKis(request: TemporalRevocationCausalRequest) {
       return rows.at(-1)!
     },
   }
-  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'run-temporal'), new Map())
+  const taps = liveKernelKisTaps(
+    () => liveKisSink(withKisReadBack(store), 'run-temporal'),
+    new Map(),
+  )
   const core = {
     kernel: createKernel(),
     kernelSnapshots: { kind: 'bound', ...taps },

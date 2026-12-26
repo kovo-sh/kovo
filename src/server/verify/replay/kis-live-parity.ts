@@ -132,7 +132,10 @@ const PARITY_KINDS: readonly KisParity['kind'][] = [
 
 /** Trip the contract `parity` breaks, if any; a gained confirmation throws (`soundness`). */
 export function checkKisParity(live: KernelInputSnapshotV1, parity: KisParity): void {
-  const facts = { live_confirmed: live.verdict.confirmed, parity: tokenFact(PARITY_KINDS, parity.kind) }
+  const facts = {
+    live_confirmed: live.verdict.confirmed,
+    parity: tokenFact(PARITY_KINDS, parity.kind),
+  }
   switch (parity.kind) {
     case 'match':
     case 'reason_shifted':

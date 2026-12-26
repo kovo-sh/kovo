@@ -761,7 +761,10 @@ function settleWithKis(request: ArmedJwt) {
       return rows.at(-1)!
     },
   }
-  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'run-jwt-read'), new Map())
+  const taps = liveKernelKisTaps(
+    () => liveKisSink(withKisReadBack(store), 'run-jwt-read'),
+    new Map(),
+  )
   const core = {
     kernel: createKernel(),
     kernelSnapshots: { kind: 'bound', ...taps },
