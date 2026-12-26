@@ -35,7 +35,7 @@ import { classifyBrokerFailure } from '../transport/broker-denial.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
-import { responseBodyCeilingCut } from '../transport/broker-response-custody.ts'
+import { responseBodyCeilingCut, type CapturedResponseBody } from '../transport/broker-response-custody.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type {
   AssetOriginScope, BrowserSeedCookie, classifyBrowserHttpRequest, resolvePersonaForBrowserRequest,
@@ -123,13 +123,13 @@ export interface WireTapCapturedFrame {
   readonly resourceType: string
   readonly persona: string | null
   /** Non-credential request headers (lower-cased names), e.g. `next-action`, `x-trpc-source`, `rsc`, tenant ids. */
-  readonly requestHeaders: Readonly<Record<string, string>>
+  readonly requestHeaders: ReadonlyMap<string, string>
   readonly requestBody: string | null
   readonly requestBodyTruncated: boolean
   readonly status: number
   readonly mediaType: string
   /** Response headers (lower-cased names); credential-bearing header values are replaced, the rest redacted. */
-  readonly responseHeaders: Readonly<Record<string, string>>
+  readonly responseHeaders: ReadonlyMap<string, string>
   readonly responseBody: string | null
   readonly responseBodyTruncated: boolean
   /** Operation IR decoded a non-REST protocol POST (server action / tRPC / GraphQL / JSON-RPC). */
@@ -143,8 +143,7 @@ export interface WireTapJsChunk {
   readonly url: string
   readonly origin: string
   readonly status: number
-  readonly body: string
-  readonly truncated: boolean
+  readonly body: CapturedResponseBody
   /** Document that loaded the chunk (request `Referer`, else the visit's page origin root); redacted. */
   readonly pageUrl: string
 }
@@ -303,15 +302,15 @@ function captureXhrJsonBody(
  * replaced by the scope-validated absolute target, or dropped (`null`); other responses keep theirs (e.g. 201).
  */
 function safeFulfillHeaders(respHeaders: Record<string, string>, redirect?: URL | null): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [k, v] of Object.entries(respHeaders)) {
     const lower = k.toLowerCase()
     if (CONNECTION_SPECIFIC.has(lower) || lower === 'content-length' || lower === 'content-encoding') continue
     if (lower === 'set-cookie' || (redirect !== undefined && lower === 'location')) continue
-    out[k] = v
+    out.set(k, v)
   }
-  if (redirect) out.location = redirect.href
-  return out
+  if (redirect) out.set('location', redirect.href)
+  return Object.fromEntries(out)
 }
 
 function rotatesJar(exchange: BrokerExchangeResult): boolean {
@@ -363,16 +362,16 @@ function buildCapturedFrame(
   persona: string | undefined,
 ): WireTapCapturedFrame {
   const budget = site.frameBudget ?? { chars: 0 }
-  const requestHeaders: Record<string, string> = {}
-  for (const [k, v] of Object.entries(forwardedHeaders)) requestHeaders[k.toLowerCase()] = redact(v, site.secrets)
+  const requestHeaders = new Map<string, string>()
+  for (const [k, v] of Object.entries(forwardedHeaders)) requestHeaders.set(k.toLowerCase(), redact(v, site.secrets))
   const reqBody = req.body ? boundedRedacted(req.body, site.secrets, frameRequestBodyChars, budget) : null
   const capturable = Boolean(exchange.body)
     && (capturableResponseMediaRe.test(exchange.mediaType) || /^\s*[{[]/.test(exchange.body.substring(0, 64)))
   const respBody = capturable ? boundedRedacted(exchange.body, site.secrets, frameResponseBodyChars, budget) : null
-  const responseHeaders: Record<string, string> = {}
+  const responseHeaders = new Map<string, string>()
   for (const [k, v] of Object.entries(exchange.respHeaders)) {
     const name = k.toLowerCase()
-    responseHeaders[name] = SENSITIVE_HTTP_HEADER_RE.test(name) ? '[redacted]' : redact(v, site.secrets)
+    responseHeaders.set(name, SENSITIVE_HTTP_HEADER_RE.test(name) ? '[redacted]' : redact(v, site.secrets))
   }
   return {
     method: req.method,
@@ -398,11 +397,12 @@ function emitJsChunk(site: WireTapSite, req: TappedRequest, exchange: Pick<Broke
   if (!site.onJsChunk || !exchange.body || exchange.status < 200 || exchange.status >= 400) return
   if (req.resourceType !== 'script' && !/\.m?js$/i.test(req.url.pathname)) return
   const redacted = redact(exchange.body, site.secrets)
-  const body = redacted.substring(0, jsChunkChars)
+  const text = redacted.substring(0, jsChunkChars)
   try {
     const url = redact(req.url.href, site.secrets)
     site.onJsChunk({
-      url, origin: req.url.origin, status: exchange.status, body, truncated: body.length < redacted.length,
+      url, origin: req.url.origin, status: exchange.status,
+      body: text.length < redacted.length ? { kind: 'truncated', prefix: text } : { kind: 'complete', text },
       pageUrl: requestPageUrl(site, req),
     })
   } catch (err) {

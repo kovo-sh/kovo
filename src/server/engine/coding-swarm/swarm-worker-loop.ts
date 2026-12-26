@@ -30,9 +30,9 @@
  *     siblings keep going. A child whose own shell stays dead through replacement containers while the run's other shells
  *     are healthy also retires alone (`worker.failed_isolated.sandbox_dead`). A `context_overflow` is that child's own
  *     conversation, never the shared provider: it retires the child alone. Only another non-isolatable typed provider
- *     failure (a request-level status, a hard auth / quota dead pool: the same provider every session shares) or a
- *     dead worker sandbox (`sandbox_unavailable`, or shells
- *     dead run-wide: `shell-health.ts`) fails the run closed through `failRun`.
+ *     failure (a request-level status, a hard auth / quota dead pool: the same provider every session shares), a dead
+ *     worker sandbox (`sandbox_unavailable`, or shells dead run-wide: `shell-health.ts`) or a runtime contract breach
+ *     (a host defect, even after a stop) fails the run closed through `failRun`.
  *   - The run's peak live-agent count (the Root + running children) is recorded as `PEAK_CONCURRENCY_COUNTER`.
  *   - `drain()` awaits live children while the run runs; once the run signal is aborted (deadline timer, stop, failure)
  *     the unwind is bounded by the registered physical flush grace (`SWARM_DRAIN_FLUSH_GRACE_MS`): a child still
@@ -47,6 +47,7 @@ import {
   SWARM_DRAIN_FLUSH_GRACE_MS,
   SWARM_WAIT_HEARTBEAT_MAX_MS,
 } from '../../core/budgets/run-safety-budgets-swarm.ts'
+import { ContractViolationError } from '../../core/contracts/index.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
@@ -73,6 +74,7 @@ import type {
 import { assertNever } from './seam-contracts.ts'
 import { sandboxDeadShellOf } from './shell-health.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
+import { stoppedWorkerHoldsNoClaim } from './swarm-contracts.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
 import {
   isRootConversationId,
@@ -168,6 +170,7 @@ type ChildFailureDisposition =
   | { readonly kind: 'unexpected' }
   | { readonly kind: 'isolated_sandbox' }
   | { readonly kind: 'fatal_provider' }
+  | { readonly kind: 'fatal_contract' }
   | { readonly kind: 'fatal_sandbox' }
 
 /**
@@ -176,6 +179,7 @@ type ChildFailureDisposition =
  * provider (only this child's prompt was too long), so it is no provider leaf: a 401 bundled with it still fails the run.
  */
 function childFailureDisposition(err: unknown): ChildFailureDisposition {
+  if (err instanceof ContractViolationError) return { kind: 'fatal_contract' }
   if (workerSandboxStartupFailureOf(err) !== null) return { kind: 'fatal_sandbox' }
   const dead = sandboxDeadShellOf(err)
   if (dead !== null) return { kind: dead.scope === 'run' ? 'fatal_sandbox' : 'isolated_sandbox' }
@@ -647,14 +651,14 @@ export class SwarmWorkerPool {
       w.summary = result.summary
     } catch (err) {
       w.summary = describeFailure(err)
-      if (w.signal.aborted) {
+      const disposition = childFailureDisposition(err)
+      if (w.signal.aborted && disposition.kind !== 'fatal_contract') {
         // A throw after the run's (or the Root's) abort, e.g. an aborted workspace open, is the stop itself.
         w.status = this.abortedStatus(w)
         o.counter('worker.throw_after_abort')
         return
       }
       o.counter('worker.failed')
-      const disposition = childFailureDisposition(err)
       // Retire this worker alone (unless the shared provider is unusable); the Root is woken, siblings keep confirming.
       switch (disposition.kind) {
         case 'provider_outage':
@@ -678,6 +682,7 @@ export class SwarmWorkerPool {
           o.failRun(err)
           break
         case 'fatal_provider':
+        case 'fatal_contract':
           w.status = 'failed'
           o.failRun(err)
           break
@@ -720,6 +725,11 @@ export class SwarmWorkerPool {
     this.noteUndeliveredMessages(w)
     this.unreported.push(this.report(w))
     this.notify('worker_exit', Number.POSITIVE_INFINITY)
+    try {
+      stoppedWorkerHoldsNoClaim(o.board.leads.rows(), workerId)
+    } catch (err) {
+      o.failRun(err) // the child is already settled: nothing awaits this step's throw
+    }
   }
 
   /** Root messages no served turn of the child read (it settled first): one raw fact line heading its report. */

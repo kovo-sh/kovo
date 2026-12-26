@@ -118,6 +118,7 @@ export async function stageCodeGraph(
     })
     bump('surface.code_graph.built')
     bump('surface.code_graph.files', stats.files)
+    bump('surface.code_graph.worker_shards_conserved', stats.workerShards)
     if (stats.walkTruncated) bump('surface.code_graph.walk_truncated')
     if (stats.oversizeSkipped > 0)
       bump('surface.code_graph.oversize_skipped', stats.oversizeSkipped)

@@ -19,6 +19,7 @@ import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
+import { WithheldPageRequests } from '../transport/broker-contracts.ts'
 import { normalizeRunKey } from '../transport/broker-types.ts'
 import { pageHopWireView } from '../transport/broker-exact-wire-view.ts'
 import {
@@ -279,6 +280,8 @@ export async function openIsolatedLivePage(
     signal,
     sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
   })
+  const withheld = new WithheldPageRequests()
+  const tapGuard = withheld.watch(req.requestGuard, () => hopRequestStore.getStore())
   const navRequests = new CdpNavRequestListener()
   const navLedger = new WireTapNavLedger(
     (attempt: RootNavAttempt) => {
@@ -426,7 +429,7 @@ export async function openIsolatedLivePage(
       validatedFetch: null,
       brokerScope: jarScope,
       quiesceOf,
-      requestGuard: req.requestGuard,
+      requestGuard: tapGuard,
       secrets,
       timeoutMs: resolveVisitTimeoutMs({}),
       signal: lifetime.signal,
@@ -449,6 +452,7 @@ export async function openIsolatedLivePage(
             inOpener(() => round.onUnrecorded())
           return
         }
+        withheld.assertAnswerable(hopRequestStore.getStore())
         const exchangeRef = req.onExchange?.(exchange, raw) ?? null
         // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
         const sentOrder =

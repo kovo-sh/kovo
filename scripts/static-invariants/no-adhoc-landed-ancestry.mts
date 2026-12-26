@@ -106,6 +106,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('review-session chains: a prior pass head must be an ancestor of HEAD'),
   ],
   [
+    'scripts/lib/kovo-dispatch-dag-early-replay.mts#tipContains',
+    not('merge-base choice: whether a job tip holds its start base or the main it already merged'),
+  ],
+  [
     'scripts/lib/kovo-dispatch-greening.mjs#mainSyncCmd',
     not('sync guard: a round fails when its checkout is behind the base ref'),
   ],

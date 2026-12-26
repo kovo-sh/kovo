@@ -36,7 +36,7 @@ function checkout(t: { after(fn: () => void): void }, o: { oxfmt: number; ratche
   put('scripts/lib/pre-enqueue-static-ratchets.mts', stub(['ratchet: check-x drifted'], o.ratchets))
   put('node_modules/typescript/bin/tsc', stub([], 0))
   put(
-    'scripts/lib/preflight-test-select.ts',
+    'scripts/lib/worker-self-check-select.mts',
     stub([JSON.stringify({ mode: 'scoped', deferredTests: [], selectedTests: [] })], 0),
   )
   put('scripts/kernel-manifest.json', JSON.stringify({ files: [] }))

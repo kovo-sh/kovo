@@ -265,7 +265,7 @@ describe('(3) the owner-create span reads under the round clock', () => {
     }
     const canonicalOrigin = 'http://127.0.0.1:4201'
     const loopbackOrigin = 'http://127.0.0.1:4202'
-    const fork = { forkId: 'kovo_fork_1', loopbackOrigin, canonicalOrigin }
+    const fork = { forkId: 'kovo_fork_1', loopbackOrigin, canonicalOrigin, s0Epoch: null }
     const round = { fork: newSharedRoundForkLedger() }
     assert.equal(snapshotPortOn(core, round, { kind: 'fork', role: 'probe', fork }), null)
     assert.deepEqual(counters, ['coding_prove.db_bracket.fork_unbracketed'])

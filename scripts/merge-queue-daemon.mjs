@@ -340,7 +340,7 @@ export async function main(argv) {
   if (opts.mode === 'status') {
     // Lazy: the sweep ledger reader's import graph stays off every non-status daemon start.
     const sweep = await import('./lib/merge-queue-full-sweep-overdue.mts')
-    const fullSweep = sweep.readFullSweepOverdue(opts.repo, paths().dir, Date.now()) // owed sweep the hourly timer missed
+    const fullSweep = sweep.readFullSweepOverdue(opts.repo, paths().dir, Date.now()) // owed sweep no GitHub Verify run covered
     sweep.syncConsultLatch(fullSweep, process.env, (l) => process.stderr.write(`${l}\n`)) // latch follows sweep state
     const s = { ...collectStatus(opts), fullSweep, fullSweepLine: sweep.fullSweepOverdueLine(fullSweep) }
     if (opts.json) process.stdout.write(`${JSON.stringify(s)}\n`)
@@ -367,7 +367,7 @@ export async function main(argv) {
   const daemonDeps = { lockPath: p.queueLock, redLock: p.redLock, standingFile: p.standing, log, onRedLock, onRedFixForward,
     runCycle: runConsumeCycle }
   if (opts.mode === 'daemon') {
-    // Every tick re-syncs the gate unit cache consult latch to the current full-sweep state (closes it once on time).
+    // Every tick re-syncs the gate unit cache consult latch to the current full-sweep state (closes it once a green run covers main).
     const sweep = await import('./lib/merge-queue-full-sweep-overdue.mts')
     daemonDeps.runCycle = sweep.withFullSweepLatchSync(runConsumeCycle, { repo: opts.repo, stateDir: p.dir, env: process.env, log })
     // Unowned post-merge P0s are retried on a timer too, not only on landings (lib/post-merge-p0-retry-timer.mts).

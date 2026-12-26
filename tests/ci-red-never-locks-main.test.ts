@@ -5,6 +5,7 @@
  * `--set-red-lock`) may lock main now. A red GitHub run is ONE `ci_red_no_lock` ledger row (reported by
  * `merge-queue-daemon.mjs --status`) plus the heal at normal priority and the escalation; a legacy CI-sourced lock
  * (`source=ci_check|ci_auto_heal`) still on disk is retired on the next --heal tick (`ci_lock_retired_policy`).
+ * The same poll settles the owed post-merge full sweeps a completed run covers (ci-heal-sweep-settle.mts).
  * Real processes: scripts/ci-auto-heal.mjs --heal against a sandbox git repo, a `gh` shim and a stub
  * kovo-dispatch.mjs (records its argv, exits 1); scripts/merge-queue-daemon.mjs --status; no network.
  */
@@ -28,6 +29,8 @@ import {
   ciRedStatusLines,
   readCiRedStatus,
 } from '../scripts/lib/ci-red-status.mts'
+import { readConsultLatch } from '../scripts/lib/gate-unit-cache-latch.mts'
+import { fastTestsReachedVerdict } from '../scripts/lib/ci-heal-sweep-settle.mts'
 import { classifyFailedLogRead } from '../scripts/lib/ci-log-readability.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -119,6 +122,18 @@ function sandbox(
     '--log-failed': fixture.log,
   }
   const exits: Record<string, number> = { '--log-failed': fixture.logExit }
+  const repliesFile = join(dir, 'gh-replies.json')
+  /** Replace what `gh run list` / `gh run view --json jobs` answer from the next call on. */
+  const github = (runs: readonly object[], jobs: object | string) =>
+    writeFileSync(
+      repliesFile,
+      JSON.stringify({
+        ...replies,
+        list: JSON.stringify(runs),
+        jobs: typeof jobs === 'string' ? jobs : JSON.stringify(jobs),
+      }),
+    )
+  github([run], fixture.jobs)
   const gh = join(dir, 'fake-gh')
   const ghLog = join(dir, 'gh.log')
   writeFileSync(
@@ -126,7 +141,7 @@ function sandbox(
     [
       `#!${process.execPath}`,
       `require('node:fs').appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(' ') + '\\n')`,
-      `const replies = ${JSON.stringify(replies)}`,
+      `const replies = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(repliesFile)}, 'utf8'))`,
       `const exits = ${JSON.stringify(exits)}`,
       "const key = process.argv[3] === 'list' ? 'list' : process.argv.at(-1)",
       'if (!(key in replies)) process.exit(1)',
@@ -140,6 +155,7 @@ function sandbox(
     KOVO_GH_BIN: gh,
     KOVO_CI_HEAL_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
+    KOVO_DATA_DIR: join(dir, 'data'),
     KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
   }
   const heal = (maxAttempts = 1) => {
@@ -196,7 +212,44 @@ function sandbox(
       consecutive: number
       runs: Record<string, Record<string, unknown>>
     }
-  return { head, lockFile, heal, events, dispatches, merges, status, lock, ghCalls, healState }
+  const ledgerFile = join(state, 'post-merge-full-sweep.jsonl')
+  const land = (name: string, ageMs: number) => {
+    git('commit', '-q', '--allow-empty', '-m', name)
+    const sha = git('rev-parse', 'HEAD')
+    const at = new Date(Date.now() - ageMs).toISOString()
+    const row = { at, sha, event: 'scheduled', base: 'main' }
+    writeFileSync(ledgerFile, `${JSON.stringify(row)}\n`, { flag: 'a' })
+    return sha
+  }
+  const ledger = () =>
+    readFileSync(ledgerFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as Record<string, unknown>)
+  const latch = () => readConsultLatch(env)
+  const runOf = (headSha: string, conclusion: string, over: object = {}) => ({
+    ...run,
+    headSha,
+    conclusion,
+    ...over,
+  })
+  return {
+    head,
+    lockFile,
+    heal,
+    events,
+    dispatches,
+    merges,
+    status,
+    lock,
+    ghCalls,
+    healState,
+    github,
+    land,
+    ledger,
+    latch,
+    runOf,
+  }
 }
 
 const priorityOf = (argv: string) => /--merge-priority (\S+)/.exec(argv)?.[1]
@@ -288,6 +341,155 @@ describe('GitHub CI red never locks main', () => {
     )
     assert.deepEqual(sb.events('ci_lock_retired_policy'), [])
     assert.deepEqual(sb.dispatches().map(priorityOf), ['normal', 'critical'])
+  })
+})
+
+const HOUR_MS = 60 * 60_000
+/** The five fast-test shards as `gh run view --json jobs` reports them; `over` replaces shards by number. */
+const fastJobs = (over: Record<number, { conclusion: string; suite: string } | null> = {}) => ({
+  jobs: [1, 2, 3, 4, 5].flatMap(k => {
+    const o = over[k] === undefined ? { conclusion: 'success', suite: 'success' } : over[k]
+    if (!o) return []
+    const name = `Run fast hermetic unit suites (shard ${k}/5, quarantine & orphan enforced)`
+    const steps = [
+      { name: 'Run npm ci', conclusion: 'success' },
+      { name, conclusion: o.suite },
+    ]
+    return [{ name: `fast-tests (${k})`, conclusion: o.conclusion, steps }]
+  }),
+})
+const RED_SHARD = fastJobs({ 2: { conclusion: 'failure', suite: 'failure' } })
+const latchReason = (l: ReturnType<typeof readConsultLatch>) =>
+  l.kind === 'latched' ? l.reason : 'open'
+
+describe('a completed GitHub Verify run settles the owed full sweep', () => {
+  it('green settles the landings it contains, not a later one, and closes the overdue latch', t => {
+    const sb = sandbox(t)
+    sb.land('one', 3 * HOUR_MS)
+    const swept = sb.land('two', 2 * HOUR_MS)
+    const later = sb.land('later', 60_000)
+    assert.match(sb.status(false), /FULL_SWEEP_OVERDUE /)
+    assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
+
+    sb.github([sb.runOf(swept, 'success')], fastJobs())
+    const r = sb.heal()
+    assert.equal(r.json.status, 'GREEN', r.stderr)
+    const rows = sb.ledger()
+    assert.deepEqual(
+      rows.map(x => [x.event, x.sha]),
+      [
+        ['scheduled', later],
+        ['github_verify', swept],
+      ],
+    )
+    assert.deepEqual([rows[1]?.runId, rows[1]?.verdict], [String(RUN_ID), 'green'])
+    assert.doesNotMatch(sb.status(false), /FULL_SWEEP_/)
+    assert.equal(latchReason(sb.latch()), 'open')
+
+    // The same run is recorded, and its jobs read, once.
+    const calls = sb.ghCalls().length
+    sb.heal()
+    assert.equal(sb.ledger().length, 2)
+    assert.equal(sb.ghCalls().length, calls + 1, 'only the run list')
+  })
+
+  it('red settles them, writes no lock and keeps the consult latched until a green run', t => {
+    const sb = sandbox(t)
+    const tip = sb.land('one', 2 * HOUR_MS)
+    sb.status(false)
+    assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
+    sb.github([sb.runOf(tip, 'failure')], RED_SHARD)
+    sb.heal()
+    assert.deepEqual(
+      sb.ledger().map(x => [x.event, x.sha, x.verdict]),
+      [['github_verify', tip, 'red']],
+    )
+    assert.equal(existsSync(sb.lockFile), false, 'GitHub red never locks main')
+    assert.equal(sb.events('ci_red_no_lock').length, 1, 'the CI heal path still owns the red')
+    assert.doesNotMatch(sb.status(false), /FULL_SWEEP_/, 'settled: nothing overdue')
+    assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
+
+    // The failed jobs re-run green: the same run's new verdict replaces the red one.
+    sb.github([sb.runOf(tip, 'success', { attempt: 2 })], fastJobs())
+    sb.heal()
+    assert.deepEqual(
+      sb.ledger().map(x => [x.event, x.verdict]),
+      [['github_verify', 'green']],
+    )
+    sb.status(false)
+    assert.equal(latchReason(sb.latch()), 'open')
+  })
+
+  it('a red run latches an open consult off', t => {
+    const sb = sandbox(t)
+    const tip = sb.land('one', 60_000)
+    sb.github([sb.runOf(tip, 'failure')], RED_SHARD)
+    sb.heal()
+    sb.status(false)
+    assert.equal(latchReason(sb.latch()), 'full_sweep_github_red')
+  })
+
+  const unsettled: { name: string; conclusion: string; jobs: object | string; fault: boolean }[] = [
+    { name: 'a cancelled run', conclusion: 'cancelled', jobs: fastJobs(), fault: false },
+    {
+      name: 'a run with a cancelled shard',
+      conclusion: 'failure',
+      jobs: fastJobs({ 3: { conclusion: 'cancelled', suite: 'cancelled' } }),
+      fault: false,
+    },
+    {
+      name: 'a run whose shard failed before its suite step',
+      conclusion: 'failure',
+      jobs: fastJobs({ 3: { conclusion: 'failure', suite: 'skipped' } }),
+      fault: false,
+    },
+    {
+      name: 'a run missing a shard',
+      conclusion: 'success',
+      jobs: fastJobs({ 5: null }),
+      fault: false,
+    },
+    { name: 'an unreadable jobs answer', conclusion: 'success', jobs: 'not json', fault: true },
+  ]
+  for (const c of unsettled)
+    it(`${c.name} settles nothing; the landing goes overdue naming GitHub Verify`, t => {
+      const sb = sandbox(t)
+      const tip = sb.land('one', 2 * HOUR_MS)
+      sb.github([sb.runOf(tip, c.conclusion)], c.jobs)
+      const r = sb.heal()
+      assert.deepEqual(
+        sb.ledger().map(x => [x.event, x.sha]),
+        [['scheduled', tip]],
+      )
+      const faults = r.stderr.split('\n').filter(l => l.startsWith('GITHUB_SWEEP_SETTLE_FAULT '))
+      assert.equal(faults.length, c.fault ? 1 : 0, r.stderr)
+      assert.match(sb.status(false), /FULL_SWEEP_OVERDUE .*no completed GitHub Verify run/)
+      assert.equal(latchReason(sb.latch()), 'full_sweep_overdue')
+    })
+
+  it('a run on a commit this checkout does not hold is a fault, never a ledger row', t => {
+    const sb = sandbox(t)
+    const tip = sb.land('one', 60_000)
+    sb.github([sb.runOf('ab'.repeat(20), 'success')], fastJobs())
+    assert.match(sb.heal().stderr, /^GITHUB_SWEEP_SETTLE_FAULT /m)
+    assert.deepEqual(
+      sb.ledger().map(x => [x.event, x.sha]),
+      [['scheduled', tip]],
+    )
+  })
+
+  it('verify.yml still names its fast-test shards the way the settle reads them', () => {
+    const yml = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'verify.yml'), 'utf8')
+    const job = /^  fast-tests:\n([\s\S]*?)^  \S/m.exec(yml)?.[1] ?? ''
+    const shards = (/shard: \[([\d, ]+)\]/.exec(job)?.[1] ?? '').split(',').map(Number)
+    const step = /- name: (.*\(shard .*)/.exec(job)?.[1] ?? ''
+    const jobs = shards.map(k => ({
+      name: `fast-tests (${k})`,
+      steps: [{ name: step.replace('${{ matrix.shard }}', String(k)), conclusion: 'success' }],
+    }))
+    assert.ok(shards.length > 1)
+    assert.equal(fastTestsReachedVerdict(jobs), true, step)
+    assert.equal(fastTestsReachedVerdict(jobs.slice(1)), false)
   })
 })
 

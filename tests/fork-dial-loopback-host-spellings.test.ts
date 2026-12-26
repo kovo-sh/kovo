@@ -102,7 +102,12 @@ describe('the other planes dial the same forks', () => {
         bind,
       )
       canonical = new URL(live.origin).host
-      const wire = { forkId: 'f', loopbackOrigin: fork.origin, canonicalOrigin: live.origin }
+      const wire = {
+        forkId: 'f',
+        loopbackOrigin: fork.origin,
+        canonicalOrigin: live.origin,
+        s0Epoch: null,
+      }
       const login = forkLoginEgress(defaultEgressBoundary, wire)
       const minted = await login.fetch(`${live.origin}/coupons`, { method: 'POST' })
       assert.equal(minted.status, 201)

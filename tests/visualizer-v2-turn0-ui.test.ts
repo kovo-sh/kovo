@@ -67,7 +67,24 @@ function recorder() {
       refreshIntervalSec: null,
       requests: {
         kind: 'recorded' as const,
-        requests: [{ method: 'POST', path: '/login', status: error ? 401 : 200, durationMs: ms }],
+        requests: [
+          {
+            ...{ method: 'POST', path: '/login', purpose: 'sign_in' as const },
+            ...{ status: error ? 401 : 200, durationMs: ms },
+          },
+          ...(error
+            ? []
+            : [
+                {
+                  ...{ method: 'GET', path: '/api/me', purpose: 'token_baseline' as const },
+                  ...{ status: 401, durationMs: 3 },
+                },
+                {
+                  ...{ method: 'GET', path: '/api/me', purpose: 'token_replay' as const },
+                  ...{ status: 200, durationMs: 4 },
+                },
+              ]),
+        ],
       },
     })
     const run = () => {
@@ -226,6 +243,18 @@ test('a failed sign-in page shows the request, its status and the error', () => 
   assert.equal(stepPage(failedSignIn(), 'user_a login').includes('role="alert"'), false)
 })
 
+test('a sign-in page says why each request ran and which refusals are expected', () => {
+  const html = stepPage(failedSignIn(), 'user_a login')
+  const cells = [...html.matchAll(/<t[hd](?: [^>]*)?>([^<]*)</g)].map(match => match[1])
+  assert.deepEqual(cells, [
+    ...['Method', 'Path', 'Purpose', 'Status', 'Time'],
+    ...['POST', '/login', 'Sign in', '200', '213 ms'],
+    ...['GET', '/api/me', 'Baseline without the new token (401 or login redirect expected)'],
+    ...['401', '3 ms'],
+    ...['GET', '/api/me', 'Check the new token', '200', '4 ms'],
+  ])
+})
+
 test('a failed code graph marks its parents while later steps still show', () => {
   const rec = recorder()
   const boom = new Error('The parser stopped.')
@@ -315,6 +344,7 @@ test('surface-mapping pages show counts, warnings, early stops and why a step wa
   const probe = stepPage(rec.events, `probe ${ORIGIN}`)
   for (const text of ['unreachable: transport_error', 'no response', '5.0 s', 'no answer'])
     assert.ok(probe.includes(text), text)
+  assert.equal(probe.includes('Purpose'), false, 'a probe records no purpose')
 })
 
 test('an older run says so and shows no time, bar or success', () => {

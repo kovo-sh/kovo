@@ -4,6 +4,8 @@ export {
   isOk,
   findNonErrorBatchRecord,
   extractTenantMarkers,
+  holdsOwnTenantOnlyVeto,
+  scanTenantMarkers,
   canonicalSignedResource,
   extractIssuedSignedUrl,
   deriveRecordAuthzDimension,

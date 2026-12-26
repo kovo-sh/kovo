@@ -12,7 +12,11 @@
  */
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import { stepMayReadState, stepReadsState } from '../../oracle-invariants.ts'
-import { extractTenantMarkers } from '../../v8-oracle-families.ts'
+import {
+  extractTenantMarkers,
+  holdsOwnTenantOnlyVeto,
+  scanTenantMarkers,
+} from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { extractWireLeafSet, MAX_WIRE_BODY_CHARS, MAX_WIRE_LEAVES } from '../wire-leaves.ts'
@@ -542,12 +546,11 @@ export function analyzeCrossTenantTerminalEvidence(
             .split(/[^\w.@-]+/)
         : [...rawToks.pathTokens, ...rawToks.queryAndBodyTokens, ...rawToks.headerTokens]),
     ])
-  const markersOf = (skipDenied: boolean, kn: ReadonlySet<string> | undefined): Set<string> =>
-    new Set(
-      [...extractTenantMarkers(termEx.step.json, termEx.step.body, skipDenied, kn)].map(canon),
-    )
-  const allMarkers = markersOf(false, vetoKnown),
-    servedMarkers = markersOf(true, known)
+  const scanOf = (skipDenied: boolean, kn: ReadonlySet<string> | undefined) =>
+    scanTenantMarkers(termEx.step.json, termEx.step.body, skipDenied, kn)
+  const vetoScan = scanOf(false, vetoKnown),
+    allMarkers = new Set([...vetoScan.markers].map(canon)),
+    servedMarkers = new Set([...scanOf(true, known).markers].map(canon))
   const pathTokens = new Set<string>([...rawToks.pathTokens].map(canon)),
     queryAndBodyTokens = new Set<string>([...rawToks.queryAndBodyTokens].map(canon)),
     headerTokens = new Set<string>([...rawToks.headerTokens].map(canon))
@@ -595,9 +598,7 @@ export function analyzeCrossTenantTerminalEvidence(
     : new Set<string>([...servedMarkers].filter(m => !strippedTokens.has(m)))
 
   const ownTenantOnly =
-    allMarkers.size > 0 &&
-    attackerTenants.size > 0 &&
-    [...allMarkers].every(t => attackerTenants.has(t))
+    attackerTenants.size > 0 && holdsOwnTenantOnlyVeto(vetoScan, t => attackerTenants.has(canon(t)))
   const reflectedTenantOnly = allMarkers.size > 0 && nonReflected.size === 0
   const directForeign = Boolean(
     !isStub &&

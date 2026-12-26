@@ -62,7 +62,12 @@ async function startCopy(t: TestContext, name: string) {
 }
 
 function forkDial(forkId: string, fork: string, live: string): LoopbackTargetDial {
-  const dial = createLoopbackTargetDial({ forkId, loopbackOrigin: fork, canonicalOrigin: live })
+  const dial = createLoopbackTargetDial({
+    forkId,
+    loopbackOrigin: fork,
+    canonicalOrigin: live,
+    s0Epoch: null,
+  })
   assert.ok(dial)
   return dial
 }
@@ -242,6 +247,7 @@ describe('createLoopbackTargetDial', () => {
       forkId: 'f',
       loopbackOrigin: 'http://127.0.0.1:4200',
       canonicalOrigin: 'http://127.0.0.1:4100',
+      s0Epoch: null,
     }
     assert.deepEqual(createLoopbackTargetDial(good), {
       ...{ kind: 'fork_forwarder', forkId: 'f', canonicalOrigin: good.canonicalOrigin },
@@ -259,7 +265,12 @@ describe('createLoopbackTargetDial', () => {
       ]) {
         const [loopbackOrigin, canonicalOrigin] = [4200, 4100].map(p => `${scheme}://${host}:${p}`)
         const dial = createLoopbackTargetDial({
-          ...{ forkId: 'f', loopbackOrigin: loopbackOrigin!, canonicalOrigin: canonicalOrigin! },
+          ...{
+            forkId: 'f',
+            loopbackOrigin: loopbackOrigin!,
+            canonicalOrigin: canonicalOrigin!,
+            s0Epoch: null,
+          },
         })
         assert.equal(dial?.forwarderOrigin, loopbackOrigin)
         assert.deepEqual([dial?.physicalHost, dial?.physicalPort], [bind, 4200])

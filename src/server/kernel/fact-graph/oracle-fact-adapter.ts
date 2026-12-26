@@ -156,9 +156,9 @@ function carriedAttestedAuthHeaders(
   attested: readonly string[] | null | undefined,
   headers: Readonly<Record<string, string>> | undefined,
 ): readonly string[] | null {
-  if (!attested) return null
+  if (!attested || !headers) return null
   const nonEmpty = new Set<string>()
-  for (const [k, v] of Object.entries(headers ?? {})) {
+  for (const [k, v] of Object.entries(headers)) {
     if (typeof v === 'string' && v.trim().length > 0) nonEmpty.add(k.trim().toLowerCase())
   }
   return attested.filter(n => typeof n === 'string' && nonEmpty.has(n.trim().toLowerCase()))
@@ -179,6 +179,8 @@ export function buildOracleFactGraphWith(
       ex.method,
       ex.path,
       ex.query ?? null,
+      // L9-01: an oracle's `headerKey` may fold both to `null`; an unrecorded plane never dedups into an observed one.
+      ex.requestHeaders !== undefined && ex.requestHeaders !== null,
       ports.headerKey(ex.requestHeaders),
       ex.status,
       ports.headerKey(ex.responseHeaders),

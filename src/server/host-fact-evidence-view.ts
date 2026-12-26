@@ -24,7 +24,7 @@ import {
   type HostFactLog,
   type HostFactLogCustody,
 } from './host-fact-log.ts'
-import { headerRecord, sealLiveEvidenceView, wrapClaim } from './kernel/evidence-view/seal.ts'
+import { sealLiveEvidenceView, wrapClaim } from './kernel/evidence-view/seal.ts'
 import type {
   EvidenceView,
   SealInputCarriedExchange,
@@ -210,7 +210,7 @@ export function sealHostFactEvidence(
       request: {
         origin: source !== null ? (source.origin ?? source.step.origin ?? '') : fact.origin,
         method,
-        headers: headerRecord(requestHeaders),
+        headers: requestHeaders,
         attestedAuthHeaders:
           (source !== null ? source.wireCredentialProvenance : fact.wireCredentialProvenance)
             ?.vaultHeaderNames ?? [],

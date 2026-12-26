@@ -68,10 +68,11 @@ import { CYBER_REFUSAL_REASONS, workerModelPinArgv } from './lib/dispatch-cyber-
 import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { analyzeDagCriticalPath, formatCriticalPathSummary } from './lib/dag-parallelism-lint.mts'
 import { ALLOW_DEEP_DAG_FLAG, DAG_PARALLELISM_VIOLATION, dagParallelismGate } from './lib/dag-parallelism-lint.mts'
-import { formatDagParallelismHint, lintDagParallelism } from './lib/dag-parallelism-lint.mts'
+import { formatDagParallelismHint, headImportGraph, lintDagParallelism } from './lib/dag-parallelism-lint.mts'
 import { WORKER_SELF_CHECK_STREAM_ENV, WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
+import { jobGateFailureLines, workerGateFailuresEnv } from './lib/worker-self-check-select.mts'
 import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalizeLabels } from './lib/dispatch-title-why.mjs'
-import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
+import { autofixOwnedLeaseRefusal, formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
 import { formatLeaseBriefTelemetry, injectLeaseWithTurn0Neighborhood } from './lib/dispatch-lease-prompt-inject.mts'
 import { defaultSymbolMapCacheDir } from './lib/repo-symbol-neighborhood.mts'
 import { readDispatchManifest, waveTitleLogField } from './lib/dispatch-title-why.mjs'
@@ -105,7 +106,7 @@ import { syncProofGtCassettesForJobs } from './lib/pool-cassette-sync.mts'
 import { effectiveMergeLane, parseDrumId, readActiveDrum } from './lib/merge-train-drum.mts'
 import { normalizeTicketPriority, parseCriticalReason } from './lib/merge-train-priority.mts'
 import { CRITICAL_REASON_FLAG, namedCriticalReason, withMergeTrainPressure } from './lib/kovo-dispatch-pressure.mts'
-import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC, runMergeStreamOffLoop } from './lib/kovo-dispatch-dag.mjs'
+import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC, rebaseStreamOntoMain, runMergeStreamOffLoop } from './lib/kovo-dispatch-dag.mjs'
 import { landWithLeaseGate, nodeTicketFacts, supersededP0Row } from './lib/kovo-dispatch-dag-lease.mjs'
 import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE, MERGE_LOCK_POLL_MS } from './lib/kovo-dispatch-results.mjs'
 import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from './lib/kovo-dispatch-results.mjs'
@@ -116,6 +117,7 @@ import { defaultGit, extractFinalResult, finalExitCode, formatSummary, readOr } 
 import { readJobLog, readJobResult, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
 import { RESULT_LOG_UNREADABLE, readWorkerResult } from './lib/worker-result-relay.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
+import { earlyStartPlan } from './lib/kovo-dispatch-dag-early-rule.mts'
 import { attachDeliverableResume } from './lib/deliverable-retry-resume.mts'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
 import { preGateOxfmtShaLine } from './lib/pre-gate-oxfmt-sha.mts'
@@ -191,6 +193,10 @@ import { AUDIT_BRANCH_FLAG, AUDIT_BRANCH_MODES, auditBranchProblem, auditBriefSe
 import { openAuditMirror, syncTargetBranch } from './lib/kovo-dispatch-target-branch.mts'
 import { NO_TARGET_SYNC_FLAG, TARGET_SYNC_BOOL_FLAGS, targetSyncFlagProblem } from './lib/kovo-dispatch-target-branch.mts'
 import { resolveTargetSyncConflict, settleTargetSyncConflict, spawnResolverDispatch } from './lib/kovo-dispatch-target-branch.mts'
+import { createEarlyTargetSync } from './lib/kovo-dispatch-target-early-sync.mts'
+import { targetSyncJobDetail } from './lib/kovo-dispatch-target-sync-report.mts'
+import { parseLease } from './lib/kovo-dispatch-dag-manifest.mts'
+import { OWNER_LEASE_ORIGIN } from './lib/merge-train-lease-source.mts'
 import { execArgOverflow } from './lib/remote-job-launch.mts'
 
 export const SELF = fileURLToPath(import.meta.url)
@@ -272,7 +278,7 @@ export const USAGE = `Usage:
       [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--hold]
       [--kernel-review [--sync-kernel-review]] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>]
       [--job-kind <kind>] [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>]
-      [--effort <level>] [--repo <dir>] [${AUDIT_BRANCH_FLAG} <ref>]
+      [--effort <level>] [--repo <dir>] [${AUDIT_BRANCH_FLAG} <ref>] [--lease <glob>[,<glob>]]
   node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote] [--effort <level>]
       [--hold] [--kernel-review [--sync-kernel-review]] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>]
       [--dry-run [--json]]
@@ -299,6 +305,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
 
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
+  --lease <globs>        implement: the single job's file lease (comma-separated, repeatable; a DAG job sets "lease").
   --model opus|${OPUS56_MODEL}|fable  opus -> claude-opus-5-6 (default in every mode and kernel lane); ${OPUS56_MODEL}: accepted synonym;
                          fable -> claude-fable-5-2; ${OPENCODE_TIER}: Tier-5 implement fallback;
                          ${OPUS_CYBER_MODEL} / ${FABLE_CYBER_MODEL}: Tier-1.5 cyber-verified Opus / Fable proxy (the node's
@@ -358,7 +365,11 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          (SOFT_LEASE_WIDENED) unless they cross the kernel boundary or train-owned generated JSON.
                          "exclusive": true (needs "lease") serializes a job against overlapping leases (an implicit
                          leaseWait, --append auto-chains it; per-node claim across dispatchers until it terminates).
-                         --dry-run prints the topological wave plan.
+                         A job starts early, on main + its upstreams' checked heads, once they passed their pre-enqueue
+                         check; it is still enqueued only after they landed, as its own change on main (DAG_EARLY_START).
+                         "earlyStart": false waits for the landed SHA. Kernel, targetBranch, hold, exclusive, leaseWait
+                         and cmd jobs always wait.
+                         --dry-run prints the topological wave plan and which jobs could start early.
   --batch <jobs.json>    Deprecated alias for --dag. Dry runs retain the JSON worker plan.
   --pool <mode>          auto (default; local under CI / KOVO_POOL_OFF=1) | local | remote. When compute-pool.json
                          disables \`local\`, pool local or any local-only job fails closed (LOCAL_POOL_DISABLED, exit 2;
@@ -427,8 +438,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          soundness fix, or the fix-forward of an open post-merge review P0. The last two also need
                          --emergency-ref <audit-or-incident-ref> (DAG "emergencyRef").
   --allow-deep-dag <reason>  --dag / --append only: launch despite a DAG_PARALLELISM_VIOLATION (critical path > 3 hops, a > 5
-                         src/scripts-file blocker with >= 2 waiters, or a CLI-wide --after-branch barrier); >= 8 chars,
-                         logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
+                         src/scripts-file blocker with >= 2 waiters, or a CLI-wide --after-branch barrier); >= 8 chars, names every
+                         flagged job id, logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
   --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort for that Opus reviewer (model stays pinned; omitted: the
                          reviewer's default). Per job: "reviewEffort" wins over the CLI default.
   --review-model ${REVIEW_MODEL_CHOICES.join('|')}  R3-05 reviewer (default ${DEFAULT_REVIEW_MODEL}: claude-opus-5-6). Kernel reviews
@@ -446,10 +457,13 @@ ${PREFLIGHT_REVIEW_USAGE.trimEnd()}
   --target-branch <ref>  Integration branch (e.g. agents/c25-int; created from main when absent). Before launch and
                          before --promote-main, origin/main / main are merged into <ref> (TARGET_SYNC: fast-forward or a
                          --no-edit merge in a temporary worktree). A launch-time sync conflict always runs ONE opus
-                         resolver job onto <ref> (conflicted files in its brief, --allow-kernel --kernel-review when
+                         resolver job onto <ref> (leased on the conflicted + both-sides-changed files, so it gets the
+                         normal gate repair round; --allow-kernel --kernel-review when
                          <ref>'s diff has kernel files; landing gated by the preflight typecheck), then TARGET_SYNC must come back
                          clean, else TARGET_SYNC_FAILED plus a target_sync_failed row in <state>/dispatch-rejections.jsonl
-                         (an external --repo always holds: its conflict is ledgered without a resolver).
+                         (an external --repo always holds: its conflict is ledgered without a resolver). The job's
+                         result line names the failed check, the retry command and the conflicting files. After each
+                         landing on <ref> it is synced again at once if main changed a file <ref> also changed.
                          ${NO_TARGET_SYNC_FLAG}: held experiments launch on <ref> as-is (never with --promote-main).
                          Jobs branch from its current HEAD; unless --hold, each green implement job fast-merges onto <ref>
                          (no main gate; serialized by a per-target lock), so --dag dependents start from the
@@ -711,6 +725,7 @@ export function parseDispatchArgs(
     else if (flag === '--wave-title') opts.waveTitle = normalizeLabels({ title: take() }, '--wave-title').title ?? ''
     else if (SINGLE_FLAGS[flag]) single[SINGLE_FLAGS[flag]] = take()
     else if (flag === '--extra-ref') (single.extraRef ??= []).push(take())
+    else if (flag === '--lease') (single.lease ??= []).push(...take().split(',').map((g) => g.trim()).filter(Boolean))
     else if (flag === ATTACH_FLAG) (single.attach ??= []).push(take())
     else if (flag === SNIPER_VERIFY_FLAG) single.sniperVerify = parseSniperVerifyFlag(take(), KovoDispatchUsageError)
     else if (flag === '--dag' || flag === '--batch') {
@@ -756,15 +771,17 @@ export function parseDispatchArgs(
     opts.jobs = opts.dag.filter((n) => n.job).map((n) => n.job)
   } else {
     if (!single.stream || !single.promptFile) throw new KovoDispatchUsageError('need --stream <name> --prompt-file <path>, or --dag <file>')
-    const job = normalizeJob(opts.allowPlanDoc ? { ...single, allowPlanDoc: true } : single, { baseDir: cwd, where: 'job' })
+    const { lease: globs, ...raw } = single
+    const job = normalizeJob(opts.allowPlanDoc ? { ...raw, allowPlanDoc: true } : raw, { baseDir: cwd, where: 'job' })
     const drum = opts.drum === undefined ? undefined : drumIdOf(opts.drum, '--drum')
-    opts.jobs.push(drum === undefined ? job : { ...job, drum }) // the plan forwards it to the merge-train ticket
+    const leased = globs === undefined ? {} : { lease: singleJobLease(job, globs) }
+    opts.jobs.push({ ...job, ...leased, ...(drum === undefined ? {} : { drum }) }) // drum: forwarded to the merge-train ticket
   }
   const lanes = { mergePriority: opts.mergePriority, priority: opts.priority, waveTitle: opts.waveTitle || undefined }
   for (const line of applyDispatchDrumAutoTag(opts.jobs, { ...lanes, active: activeDrum })) notice?.(line)
   for (const job of opts.jobs) jobMergeLane(job, opts) // every drum vs its enqueued lane before any node runs
   // The one per-job validator --append also runs (agent-docs leases, sync-review reason + audit, repeat-patch tripwire, sign-off origin).
-  validateDispatchJobs(opts.dag ?? opts.jobs.map((job) => ({ job })), {
+  validateDispatchJobs(opts.dag ?? opts.jobs.map((job) => ({ job, lease: job.lease })), {
     origin: { kind: 'launch', syncKernelReview: opts.syncKernelReview, syncKernelReviewReason: opts.syncKernelReviewReason },
     readFile, UsageError: KovoDispatchUsageError, notice: (line) => notice?.(line), repoDir: opts.repo ?? cwd, env,
   })
@@ -786,6 +803,18 @@ export function parseDispatchArgs(
   if (opsConflict) throw new KovoDispatchUsageError(opsConflict)
   return opts
 }
+
+/** A single job's `--lease`, under the DAG manifest's own lease rules. */
+function singleJobLease(job, globs) {
+  if (job.mode !== 'implement') throw new KovoDispatchUsageError('--lease only applies to implement jobs')
+  const refusal = autofixOwnedLeaseRefusal(job.stream, globs)
+  if (refusal !== null) throw new KovoDispatchUsageError(refusal)
+  return parseLease(globs, '--lease', KovoDispatchUsageError)
+}
+
+/** The leased jobs of a dispatch in DAG-node shape: the manifest's nodes, else the single `--lease` job. */
+const jobNodes = (opts) => opts.dag?.filter((n) => n.job)
+  ?? opts.jobs.filter((job) => job.lease).map((job) => ({ job, lease: job.lease, leaseOrigin: OWNER_LEASE_ORIGIN }))
 
 /** ENCODE-ANTI-SEQUENCING a: a structurally serial DAG fails closed (exit 2) unless an audited override names why. */
 function gateDagParallelism(opts, notice) {
@@ -941,7 +970,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, eff
  */
 export function buildJobCommand({
   stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null, labels = {},
-  effort = null, timeoutSec = null, external = false, auditBranch = null, attach = [],
+  effort = null, timeoutSec = null, external = false, auditBranch = null, attach = [], gateFailureLines = [],
 }) {
   const args = [
     'worker-exec',
@@ -968,6 +997,7 @@ export function buildJobCommand({
     // The resume tip rides a local-only env var, never a CLI flag: a remote worktree is a fresh checkout of the
     // branch tip whose (possibly older) worker-exec rejects unknown flags, and it never needs re-attaching.
     ...(timeoutSec ? [deadlineEnvShellLine(timeoutSec)] : []), // dispatch-worker checkpoints WIP before the kill
+    ...gateFailureLines, // the train's failure history for the worker's self-check (worker-self-check-select.mts)
     ...(resumeTip ? [`if [ "\${KOVO_POOL_REMOTE:-0}" != 1 ]; then ${RESUME_TIP_ENV}=${resumeTip}; export ${RESUME_TIP_ENV}; fi`] : []),
     'if [ -z "${KOVO_DISPATCH_CLAUDE_BIN:-}" ]; then KOVO_DISPATCH_CLAUDE_BIN="$(command -v claude || echo claude)"; export KOVO_DISPATCH_CLAUDE_BIN; fi',
     ...(localWorktree ? [jobWorktreeShellLine(localWorktree)] : []),
@@ -1097,6 +1127,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
     stream: job.stream, mode: job.mode, model: job.model, baseSha: ctx.headSha, localWorktree: implement ? localWorktree : null, promptB64,
     resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null, labels,
     effort, timeoutSec, external: Boolean(ctx.external), auditBranch: job.auditBranch ?? null, attach: job.attach ?? [],
+    gateFailureLines: opts.gateFailureLines ?? [],
   }
   const cmd = buildJobCommand(cmdArgs)
   // Remote codex: Opus-medium overflow variant on the non-attested workers (lib/codex-headroom-spill.mts), never built
@@ -1237,9 +1268,10 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
   const countLines = lineCount ?? repoLineCounter(ctx.repoRoot)
   const target = opts.targetBranch ?? null
   const autoMergeByJob = new Map(opts.dag?.map((n) => [n.job, n.autoMerge]))
-  const leaseByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.lease]))
-  const allowLedgersByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.allowLedgers !== false]))
-  const originByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.leaseOrigin])) // owner / derived
+  const nodes = jobNodes(opts)
+  const leaseByStream = new Map(nodes.map((n) => [n.job.stream, n.lease]))
+  const allowLedgersByStream = new Map(nodes.map((n) => [n.job.stream, n.allowLedgers !== false]))
+  const originByStream = new Map(nodes.map((n) => [n.job.stream, n.leaseOrigin])) // owner / derived
   const jobs = opts.jobs.map((job) => {
     let prompt
     try {
@@ -1290,6 +1322,12 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     jobOpts.reviewEffort = opts.reviewEffort // R3-05 reviewer --effort default (a per-job "reviewEffort" wins)
     jobOpts.reviewModel = opts.reviewModel // R3-05 reviewer --review-model default (a per-job "reviewModel" wins)
     jobOpts.syncKernelReview = opts.syncKernelReview === true // a per-job "syncKernelReview" wins in buildJobPlan
+    if (job.mode === 'implement' && !ctx.external) {
+      const branch = `${BRANCH_PREFIX}${job.stream}`
+      const tip = ctx.branchExists(branch) ? ctx.branchTip(branch) : null
+      const at = { repoRoot: ctx.repoRoot, env: ctx.env ?? process.env, branch, main: ctx.headSha, tip, git: defaultGit }
+      jobOpts.gateFailureLines = jobGateFailureLines(at)
+    }
     const built = buildJobPlan(job, ctx, { ...jobOpts, effort: opts.effort, timeoutSec: opts.timeoutSec ?? null })
     const lease = leaseByStream.get(job.stream) // S-P1-01: gated again before landing (landWithLeaseGate)
     const leased = lease
@@ -1558,7 +1596,7 @@ export async function runWorkerExec(argv, deps = {}) {
   // Per-job KOVO_JOB_* vars stay readable in-process; every worker child spawn drops them (dispatch-job-env.mts).
   // KOVO_WORKER_BRIEF + KOVO_WORKER_STREAM: scripts/worker-self-check.sh runs the brief's `## Deliverable Check`
   // manifest against the worktree (a cutover-shaped stream requires one); both survive the KOVO_JOB_* strip.
-  const workerEnv = { ...env, KOVO_WORKER_BRIEF: promptFile, [WORKER_SELF_CHECK_STREAM_ENV]: o.stream }
+  const workerEnv = { ...env, KOVO_WORKER_BRIEF: promptFile, [WORKER_SELF_CHECK_STREAM_ENV]: o.stream, ...workerGateFailuresEnv(env) }
   let handle = null
   let res = { exitCode: 1 }
   try {
@@ -1779,17 +1817,20 @@ async function executePlan(plan, opts, deps) {
   logDispatchStart(plan, say, deps.labelsLogged)
   // Proof-GT jobs: the pool workers (and the prove-flip gate's node) get the coordinator's cassette bundles first.
   await (deps.syncProofGtCassettes ?? syncProofGtCassettesForJobs)(plan.jobs, needsProofGtCassettes, { env, say })
+  const nodeStart = opts.nodeStart ?? null // --dag only (kovo-dispatch-dag-early-start.mts)
+  const deferred = nodeStart?.defersJobDone() === true // an early start: job-done runs once the upstreams landed
   try {
     const sink = { write: () => true } // run-batch's own table is replaced by the summary below
     const { inflightLedger, poolProbeCache, signalTarget } = deps // --dag: shared ledger + probe cache, per-run signal fan-out
     const batchDeps = { env, stdout: sink, stderr, hookDrainMs: HOOK_DRAIN_MS, inflightLedger, poolProbeCache, poolNodes, signalTarget }
     let jobs
     try {
-      ;({ jobs } = await (deps.runBatch ?? runBatch)(buildRunBatchOptions(plan, { hookCmd }), batchDeps))
+      ;({ jobs } = await (deps.runBatch ?? runBatch)(buildRunBatchOptions(plan, { hookCmd: deferred ? undefined : hookCmd }), batchDeps))
     } finally {
       // Idempotent: the job-done hook normally re-attached already; this covers killed / hook-less jobs.
       for (const j of plan.jobs) if (j.resume?.detachDuringRemote) syncResumeWorktree(j.stream, j.resume, { git, say })
     }
+    if (deferred) await nodeStart.finishJob({ plan, jobs, ctxFile, ctxJson, resultsDir, self: SELF, env, stderr })
     let registry
     const landingGate = { say, env, touchedFiles: deps.leaseTouchedFiles, overrun: deps.overrun }
     const settle = async (bj) => {
@@ -1854,20 +1895,22 @@ async function executePlan(plan, opts, deps) {
           const carried = admit.carried.map((c) => c.slice(0, 12)).join(',')
           say(`[kovo-dispatch] ATTESTATION_CARRIED job=${row.stream} attested=${row.attestedHead} bookkeeping=${carried}`)
         }
-        const merge = await deps.mergeTrain.enqueue(row.branch, widenTicketLease(ticket, widened)) // soft-hint widening
+        const enqueue = () => deps.mergeTrain.enqueue(row.branch, widenTicketLease(ticket, widened)) // soft-hint widening
+        const merge = await (nodeStart ? nodeStart.land(row, plan, enqueue) : enqueue())
         if (merge.exit && merge.logPath) merge.summary = extractMergeErrorSummary(`${merge.line}\n${readOr(merge.logPath, '')}`)
         return { ...row, merge, exit: merge.exit, detail: merge.exit ? mergeFailureDetail(merge) : null }
       })
     }
     const attempts = repairBudget(opts, plan.autoMerge)
     const repair = {
-      plan, attempts, env, say, git, rebaseStream: deps.rebaseStream,
+      plan, attempts, env, say, git,
+      rebaseStream: nodeStart ? nodeStart.repairRebase(deps.rebaseStream ?? rebaseStreamOntoMain) : deps.rebaseStream,
       landingGate,
       mergeDeps: { spawn: deps.mergeSpawn, exists: deps.mergeScriptExists }, mergeTrain: deps.mergeTrain,
       // Same session pinned to its node (local, or remote node N), else REPAIR_RESUME_FALLBACK + a fresh worker.
       dispatchRepair: (o) => deps.sessions.runRepair(o, (resumed, session, pinNode) => {
         const ctx = resolveRepoContext(plan.repoRoot, { env, git: deps.git })
-        const repairOpts = { ...resumed, dag: deps.overrun?.dag, noPreEnqueueCheck: opts.noPreEnqueueCheck }
+        const repairOpts = { ...resumed, dag: deps.overrun?.dag, noPreEnqueueCheck: opts.noPreEnqueueCheck, nodeStart }
         const repairPlan = deps.sessions.pin(buildDispatchPlan(repairOpts, ctx), session)
         const poolNodes = pinNode === null ? deps.poolNodes : poolRegistry(deps, env).filter((n) => n.name === pinNode)
         return executePlan(repairPlan, repairOpts, { ...deps, poolNodes, overrun: deps.overrun })
@@ -1999,6 +2042,7 @@ async function landRowsOnTarget(res, plan, deps, { env, say }) {
   if (!t?.intMerge) return res
   const git = deps.git ?? defaultGit
   let changed = false
+  let landings = 0
   for (const row of res.rows) {
     if (row.exit !== 0 || row.mode !== 'implement' || !row.branch || row.detail === ALREADY_ON_MAIN_DETAIL) continue
     if (row.detail === HANDOFF_OVERRIDE_DETAIL) continue // handoff_override: never landed
@@ -2032,8 +2076,9 @@ async function landRowsOnTarget(res, plan, deps, { env, say }) {
       const details = { conflict: 'int-merge-conflict', 'not-ff': TARGET_REF_NOT_FF_DETAIL, 'head-moved': PREMERGE_HEAD_UNATTESTED }
       row.detail = details[merge.status] ?? 'int-merge-failed'
       changed = true
-    }
+    } else landings++
   }
+  if (landings) await deps.syncTargetEarly?.(t.ref) // before the rows release their dependents
   return changed ? { exitCode: finalExitCode(res.rows.map((r) => r.exit)), rows: res.rows } : res
 }
 
@@ -2122,14 +2167,14 @@ async function promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say })
 
 /**
  * Create the integration branch from main when absent (never for --dry-run), then TARGET_SYNC it with upstream.
- * `{ ok, moved }`; ok=false (with a diagnostic) on a creation failure or a genuine sync conflict.
+ * `{ ok: true, moved }`, or `{ ok: false, detail }` (the jobs' result-line detail) on a creation or sync failure.
  */
 async function ensureTarget(opts, repoRoot, deps, say, env, external) {
   if (!opts.targetBranch) return { ok: true, moved: false }
   const git = deps.git ?? defaultGit
   const r = ensureTargetBranch({ repoRoot, ref: opts.targetBranch, git })
   say(`[kovo-dispatch] ${r.ok ? 'TARGET_BRANCH' : 'TARGET_BRANCH_FAILED'} ${r.note}`)
-  if (!r.ok) return { ok: false, moved: false }
+  if (!r.ok) return { ok: false, detail: `target-branch ${r.note}` }
   if (opts.noTargetSync) {
     say(`[kovo-dispatch] TARGET_SYNC_SKIPPED target=${opts.targetBranch} reason=${NO_TARGET_SYNC_FLAG}`)
     return { ok: true, moved: false }
@@ -2143,7 +2188,7 @@ async function ensureTarget(opts, repoRoot, deps, say, env, external) {
     const resolve = (conflict) => resolveTargetSyncConflict({ ...at, conflict, run, resync, say })
     s = await settleTargetSyncConflict({ conflict: s, ref: opts.targetBranch, external, resolve, env, say })
   }
-  return { ok: s.ok, moved: s.ok && s.status !== 'up-to-date' }
+  return s.ok ? { ok: true, moved: s.status !== 'up-to-date' } : { ok: false, detail: targetSyncJobDetail(s) }
 }
 
 /** Merge origin/main / main into the integration branch under its per-target lock (kovo-dispatch-target-branch.mts). */
@@ -2199,7 +2244,8 @@ export async function runKovoDispatch(argv, deps = {}) {
       return 0
     }
     const dagPath = opts.dagCriticalPath ?? null // gated fail-closed in parseDispatchArgs (DAG_PARALLELISM_VIOLATION)
-    const dagHints = dagPath ? [...lintDagParallelism(opts.dag, { targetBranch: opts.targetBranch }), ...dagPath.warnings] : []
+    const lintOpts = { targetBranch: opts.targetBranch, loadImportGraph: headImportGraph(resolve(cwd, opts.repo ?? '.')) }
+    const dagHints = dagPath ? [...lintDagParallelism(opts.dag, lintOpts), ...dagPath.warnings] : []
     for (const h of dagHints) say(formatDagParallelismHint(h))
     if (dagPath && opts.dryRun) say(formatCriticalPathSummary(dagPath))
     opts.dagParallelismHints = dagHints
@@ -2218,7 +2264,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     // SAFE-PROMPT-ENCODING: lint every brief before any Opus/Fable worker spawns (dry-run reports only).
     // Lint for the model(s) that actually run: a codex job carrying an Opus spill variant gets the Claude rules too.
     const isClaudeJob = (job) => dispatchRunModels(job, opts, env).some((m) => !isLocalCliModel(m))
-    briefLint = lintDispatchJobs(opts.jobs, { allowAll: opts.allowRawSecurityTerms, isClaudeJob, leaseOf: dagLeaseOf(opts.dag) })
+    briefLint = lintDispatchJobs(opts.jobs, { allowAll: opts.allowRawSecurityTerms, isClaudeJob, leaseOf: dagLeaseOf(jobNodes(opts)) })
     // A stale agy-nodes.json (> 45 min) is re-probed once (single flight, 15 min cooldown) before Gemini placement.
     const placesAgy = !opts.dryRun && briefLint.ok && opts.jobs.some((j) => isAgyModel(j.model))
     await refreshStaleAgyNodesForDispatch({ env, placesAgy, say })
@@ -2238,7 +2284,8 @@ export async function runKovoDispatch(argv, deps = {}) {
   const dryRunExit = briefLint.ok ? 0 : USAGE_EXIT_CODE // a dry run is a faithful brief-lint pre-check
   if (opts.dryRun && plan) {
     // Keep the existing JSON plan schema for consumers of --dry-run.
-    const edges = opts.dag ? { dag: dagPlanEdges(opts.dag), dagParallelismHints: opts.dagParallelismHints } : {}
+    const { dag, dagParallelismHints } = opts
+    const edges = dag ? { dag: dagPlanEdges(dag), dagParallelismHints, earlyStart: earlyStartPlan(dag, opts) } : {}
     stdout.write(`${JSON.stringify({ ...plan, ...edges, briefLint }, null, 2)}\n`)
     return dryRunExit
   }
@@ -2247,8 +2294,22 @@ export async function runKovoDispatch(argv, deps = {}) {
   const sessions = createWorkerSessionTracker({ env, git: deps.git ?? defaultGit, say, isLocalCliModel, abortExit: ABORT_EXIT_CODE,
     localDisabled: () => isLocalNodeDisabled(undefined, env), remote: remoteSessionPorts({ registry: () => poolRegistry(deps, env), env }),
     unavailableExit: POOL_UNAVAILABLE_EXIT_CODE, isPlacementRefusal: (err) => err instanceof KovoDispatchUsageError })
+  // The run's integration-branch primitives, serialized per ref: a node's sync, its promotion, a landing's early sync.
+  let targets = null
+  const openTargets = (repoRoot) => {
+    const ensure = (o) => ensureTarget(o, repoRoot, deps, say, env, repoExternal)
+    const syncEarly = createEarlyTargetSync({ git: deps.git ?? defaultGit, repoRoot, ensure, say })
+    const promote = (o, code) => promoteTargetToMain(o, code, { repoRoot, env, deps, say })
+    return (targets = serializedNodeTargets({ ensure, promote, syncEarly }))
+  }
+  const syncTargetEarly = (ref) => targets?.syncEarly({ ...opts, targetBranch: ref })
+  /** Every job of a dispatch whose integration branch is unusable gets its own result line naming why. */
+  const targetRefused = (detail) => {
+    stdout.write(formatSummary(opts.jobs.map((j) => ({ ...unplacedRow(j), detail })), USAGE_EXIT_CODE))
+    return rejected('target_branch', { message: detail })
+  }
   const execute = async (p, o, d) => {
-    const res = await executeDispatch(p, o, { ...d, sessions }, planFor)
+    const res = await executeDispatch(p, o, { ...d, sessions, syncTargetEarly }, planFor)
     recordAuditDeliveries(res.rows, { env, say }) // read-only Opus 5.6 audits (single job + every DAG node)
     const unplaced = res.rows.filter((r) => r.exit === POOL_UNAVAILABLE_EXIT_CODE)
     if (unplaced.length) rejected('pool_unavailable', { jobs: o.jobs.filter((j) => unplaced.some((r) => r.stream === j.stream)) })
@@ -2306,11 +2367,9 @@ export async function runKovoDispatch(argv, deps = {}) {
       stderr.write(`[kovo-dispatch] error: ${err.message}\n`)
       return rejected('repo_context', { message: err.message })
     }
-    if (!(await ensureTarget(opts, repoRoot, deps, say, env, repoExternal)).ok) return rejected('target_branch')
-    host.nodeTarget = serializedNodeTargets({ // per-node "targetBranch" / "promoteMain": the same two primitives
-      ensure: (o) => ensureTarget(o, repoRoot, deps, say, env, repoExternal),
-      promote: (o, code) => promoteTargetToMain(o, code, { repoRoot, env, deps, say }),
-    })
+    host.nodeTarget = openTargets(repoRoot) // per-node "targetBranch" / "promoteMain" too
+    const target = await host.nodeTarget.ensure(opts)
+    if (!target.ok) return targetRefused(target.detail)
     const appendWindowSec = opts.appendWindowSec ?? APPEND_WINDOW_SEC
     const live = { env, repo: mainRepo, waveTitle: opts.waveTitle ?? '', appendWindowSec, normalizeJob, say }
     live.UsageError = KovoDispatchUsageError
@@ -2337,8 +2396,8 @@ export async function runKovoDispatch(argv, deps = {}) {
   }
   deps.compactOutput?.arm()
   if (!poolConfigOk(env, deps, stderr)) return rejected('pool_config')
-  const target = await ensureTarget(opts, plan.repoRoot, deps, say, env, repoExternal)
-  if (!target.ok) return rejected('target_branch')
+  const target = await openTargets(plan.repoRoot).ensure(opts)
+  if (!target.ok) return targetRefused(target.detail)
   if (target.moved || queueGated) plan = planFor(opts) // the job branches from the synced / post-park tip
   const mergeTrain = mainMergeTrain(opts, plan.repoRoot, deps, say)
   const signoffs = createDispatchSignoffs(opts.jobs, { env, say })
@@ -2377,7 +2436,8 @@ function planForCwd(cwd, env, deps, external = false) {
     const git = deps.git ?? defaultGit
     const isDocsAuthor = isGeminiAgentDocsAuthor
     checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git, excludes: CHECKPOINT_EXCLUDES, claim, isDocsAuthor, say })
-    const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : ctx)
+    const mainCtx = o.nodeStart?.context(ctx) ?? ctx // an early-started DAG node branches from its upstreams' checked heads
+    const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : mainCtx)
     return assertLocalPlacementAllowed(plan, o, env, say)
   }
 }

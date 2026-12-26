@@ -11,6 +11,7 @@ import { describe, test, type TestContext } from 'node:test'
 
 import { headersToRecord } from '../src/server/boundary/egress/gateway-headers.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../src/server/boundary/egress/gateway-types.ts'
+import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
 import {
   clipWireHeaders,
   mintWireHeaderValue,
@@ -106,6 +107,32 @@ test('a profile gap fill never doubles a header the caller sent in another case'
   const fetched = headersToRecord({ Accept: 'application/json' })
   fillHeaderProfileGaps(fetched, profile)
   assert.deepEqual(fetched, { accept: 'application/json', 'x-gap': '1' })
+})
+
+test('header projection keeps own wire names and the last Set-Cookie value', () => {
+  const headers = headersToRecord([
+    ['__proto__', 'label'],
+    ['Set-Cookie', 'first=1'],
+    ['set-cookie', 'last=2'],
+  ])
+  assert.deepEqual(Object.entries(headers), [
+    ['__proto__', 'label'],
+    ['set-cookie', 'last=2'],
+  ])
+})
+
+test('egress sanitization keeps own keys while scrubbing nested values', () => {
+  const sanitizer = createEgressSanitizer({
+    secrets: [{ value: 'fixture-secret', placeholder: '[redacted]' }],
+  })
+  const headers = { ['__proto__']: 'fixture-secret', cookie: 'session=example' }
+  const payload = { ['__proto__']: { label: 'fixture-secret' }, headers }
+  const expectedHeaders = { ['__proto__']: '[redacted]', cookie: '[redacted]' }
+  const expectedPayload = { ['__proto__']: { label: '[redacted]' }, headers: expectedHeaders }
+  for (const channel of ['llm_tool_args', 'worker_rpc'] as const) {
+    assert.deepEqual(sanitizer.sanitizeHttpHeaders(headers, channel), expectedHeaders)
+    assert.deepEqual(sanitizer.sanitizeValue(payload, channel), expectedPayload)
+  }
 })
 
 for (const [label, chars, cut] of [

@@ -85,6 +85,7 @@ import {
 } from './coordinator-tool-surface.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { assertNever } from './seam-contracts.ts'
+import { finishScanDrained, observeProverStarvation } from './swarm-contracts.ts'
 import {
   canonicalLeaseArea,
   UNANCHORED_LEAD,
@@ -156,6 +157,12 @@ interface UnreadDelivery {
   readonly toolResults: number
 }
 
+/** Sub-worker results a `finish_scan` waits for. */
+interface ChildrenInFlight {
+  readonly active: number
+  readonly uncollected: number
+}
+
 const NOTHING_UNREAD: UnreadDelivery = { reports: 0, openLeads: 0, toolResults: 0 }
 
 /** `stopWorker` result: the abort was raised now, was already raised earlier, or the worker is not running. */
@@ -221,6 +228,8 @@ export class RootOrchestrator {
   /** Every sub-worker start of the run: the Root's finders, then the host's provers. */
   private readonly queue: WorkerDispatchQueue
   private spawned = 0
+  /** Open leads waited with no prover running at the previous dispatch. */
+  private proverStarved = false
   private finished: TerminalDisposition | null = null
   /** Results appended since the last served turn that read them (`acknowledgeDeliveries`). */
   private unread: UnreadDelivery = NOTHING_UNREAD
@@ -240,7 +249,7 @@ export class RootOrchestrator {
       readWire: cursor => this.readWire(cursor),
       nextWorkerId: () => this.nextWorkerId(),
       liveMaxChildren: mode => this.liveMaxChildren(mode),
-      admitting: () => this.finished === null && !this.runwaySpent(),
+      admitting: () => this.admitting(),
     })
   }
 
@@ -248,6 +257,16 @@ export class RootOrchestrator {
   dispatchQueued(): void {
     this.burnMeter.sample()
     this.queue.drain()
+    if (!this.admitting()) return
+    const { prover: provers, finder: finders } = this.o.host.activeModes()
+    const { queuedProvers } = this.queue
+    const now = { queuedProvers, provers, finders }
+    this.proverStarved = observeProverStarvation(this.proverStarved, now)
+  }
+
+  /** The run still starts queued work. */
+  private admitting(): boolean {
+    return this.finished === null && !this.runwaySpent()
   }
 
   /** A lead closed with its prover queued or running. */
@@ -529,7 +548,9 @@ export class RootOrchestrator {
     const { disposition } = args
     const { host } = this.o
     const spent = this.runwaySpent()
-    const held = spent ? null : await this.joinChildrenInFlight()
+    const inFlight = spent ? null : this.childrenInFlight()
+    // With no child in flight nothing below awaits, so a queued dispatch cannot start one before the acceptance.
+    const held = inFlight === null ? null : await this.joinChildrenInFlight(inFlight)
     const unread = spent || held !== null ? null : this.unreadDelivery()
     if (unread !== null) return output(unread)
     const spill = this.spillFinishFacts(
@@ -538,6 +559,8 @@ export class RootOrchestrator {
     )
     if (held !== null)
       return output(spill === null ? held : `${held}\n[host facts] finish_facts=${spill}`)
+    const [active, uncollected] = [host.activeChildren(), host.uncollectedReports()]
+    finishScanDrained({ runwaySpent: spent, active, uncollected })
     this.finished = disposition
     host.counter(`root.finish.${disposition}`)
     return { kind: 'finished', disposition, summary }
@@ -672,17 +695,19 @@ export class RootOrchestrator {
     )
   }
 
-  /**
-   * Sub-workers still running (the live `active_children`) or settled reports not yet delivered to the Root. The held
-   * call waits like `wait_for_workers` and returns what it delivered: an earlier wait may have woken on a board post, and
-   * a Root that only re-issues `finish_scan` would otherwise spend a turn per poll and never collect the report.
-   */
-  private async joinChildrenInFlight(): Promise<string | null> {
+  /** Sub-workers still running (the live `active_children`) or settled reports not yet delivered to the Root. */
+  private childrenInFlight(): ChildrenInFlight | null {
     const { host } = this.o
-    const active = host.activeChildren()
-    const uncollected = host.uncollectedReports()
-    if (active === 0 && uncollected === 0) return null
-    host.counter('root.finish.refused_children_in_flight')
+    const [active, uncollected] = [host.activeChildren(), host.uncollectedReports()]
+    return active === 0 && uncollected === 0 ? null : { active, uncollected }
+  }
+
+  /**
+   * Hold a `finish_scan` on the children in flight. The held call waits like `wait_for_workers` and returns what it
+   * delivered: an earlier wait may have woken on a board post, and a Root that only re-issues `finish_scan` would otherwise spend a turn per poll and never collect the report.
+   */
+  private async joinChildrenInFlight({ active, uncollected }: ChildrenInFlight): Promise<string> {
+    this.o.host.counter('root.finish.refused_children_in_flight')
     const delivered = await this.wait({})
     return (
       `[host facts] finish_scan not applied: sub-worker results not delivered yet (active_children=${active} ` +

@@ -26,6 +26,7 @@ import {
   isAuthRedirectTarget,
   isHttp2xxStatus,
 } from '../../core/http/next-flight.ts'
+import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import {
@@ -193,10 +194,14 @@ interface Answer {
   readonly refused: boolean
 }
 
-/** Replays one URL with exactly these headers; an answer is remembered unless `fresh` asks again. */
+/**
+ * Replays one URL with exactly these headers; an answer is remembered unless `fresh` asks again. `purpose` labels the
+ * request in the run timeline and is no part of what is remembered.
+ */
 type Ask = (
   url: string,
   sent: readonly Entry[],
+  purpose: LoginRequestPurpose,
   options?: { readonly cookie?: string; readonly fresh?: true },
 ) => Promise<Answer>
 
@@ -223,7 +228,7 @@ export interface SessionHeaderProofInput {
 function asker(input: SessionHeaderProofInput, signal: AbortSignal): Ask {
   const { deps, scope, tenantId } = input
   const known = new Map<string, Answer>()
-  return async (url, sent, { cookie, fresh } = {}) => {
+  return async (url, sent, purpose, { cookie, fresh } = {}) => {
     const key = JSON.stringify([
       url,
       cookie ?? null,
@@ -237,6 +242,7 @@ function asker(input: SessionHeaderProofInput, signal: AbortSignal): Ask {
       url,
       { method: 'GET', headers, redirect: 'manual' },
       target,
+      purpose,
       signal,
       undefined,
       tenantId,
@@ -271,12 +277,13 @@ async function cookieDecides(
   entries: readonly Entry[],
   cookie: string,
 ): Promise<boolean> {
-  if ((await ask(url, [], { cookie })).ok) {
-    const signedOut = await ask(url, [])
+  if ((await ask(url, [], 'cookies_only', { cookie })).ok) {
+    const signedOut = await ask(url, [], 'unauthenticated_baseline')
     return signedOut.refused || signedOut.status === 403
   }
-  if (entries.length === 0 || !(await ask(url, entries, { cookie })).ok) return false
-  return (await ask(url, entries)).refused
+  if (entries.length === 0) return false
+  if (!(await ask(url, entries, 'session_with_cookies', { cookie })).ok) return false
+  return (await ask(url, entries, 'session_replay')).refused
 }
 
 /**
@@ -289,8 +296,9 @@ async function contestsCookies(
   entries: readonly Entry[],
   cookie: string | null,
 ): Promise<boolean> {
-  if (!(await ask(url, entries)).ok || (await ask(url, [])).ok) return false
-  return cookie === null || !(await ask(url, [], { cookie })).ok
+  if (!(await ask(url, entries, 'session_replay')).ok) return false
+  if ((await ask(url, [], 'unauthenticated_baseline')).ok) return false
+  return cookie === null || !(await ask(url, [], 'cookies_only', { cookie })).ok
 }
 
 type Undecided = { readonly kind: 'unproven'; readonly reason: UnprovenReason }
@@ -308,19 +316,22 @@ async function decide(ask: Ask, url: string, input: SessionHeaderProofInput): Pr
   const entries: readonly Entry[] = ABLATION_ORDER.flatMap(wanted =>
     [...candidates.headers].filter(entry => classOf(entry) === wanted),
   )
-  if (!(await ask(url, entries)).ok) return undecided('no_private_witness')
+  if (!(await ask(url, entries, 'session_replay')).ok) return undecided('no_private_witness')
   const cookie = cookieFor(url)
   const nothingKnown = entries.every(entry => classOf(entry) === 'unknown')
-  if ((cookie !== null || nothingKnown) && !(await ask(url, [])).refused)
-    return undecided('no_private_witness')
-  if (cookie !== null && (await ask(url, [], { cookie })).ok) return { kind: 'cookie_session' }
+  if (cookie !== null || nothingKnown) {
+    const signedOut = await ask(url, [], 'unauthenticated_baseline')
+    if (!signedOut.refused) return undecided('no_private_witness')
+  }
+  if (cookie !== null && (await ask(url, [], 'cookies_only', { cookie })).ok)
+    return { kind: 'cookie_session' }
   if (nothingKnown) return { kind: 'compare' }
 
   let kept = entries
   const gates = new Set<string>()
   for (const entry of entries) {
     const rest = kept.filter(other => other !== entry)
-    const without = await ask(url, rest)
+    const without = await ask(url, rest, 'header_left_out')
     if (without.ok) kept = rest
     else if (without.refused) gates.add(entry[0])
   }
@@ -338,20 +349,23 @@ async function decide(ask: Ask, url: string, input: SessionHeaderProofInput): Pr
   if (kept.some(entry => classOf(entry) === 'unknown')) return { kind: 'compare' }
 
   /** The kept headers with one of them replaced. */
-  const keptWith = ([name, value]: Entry) =>
+  const keptWith = ([name, value]: Entry, purpose: LoginRequestPurpose) =>
     ask(
       url,
       kept.map(entry => (entry[0] === name ? [name, value] : entry)),
+      purpose,
     )
   for (const { name, value } of credential)
-    if (!(await keptWith(forge([name, value]))).refused) return undecided('not_verified')
+    if (!(await keptWith(forge([name, value]), 'forged_credential')).refused)
+      return undecided('not_verified')
 
   // A stored session qualified its headers together once already.
   if (credential.length > 1 && compared.kind === 'pair')
     for (const { name, value } of credential) {
       const before = compared.values.get(name.toLowerCase())
       if (before === undefined || before === value) continue
-      if (!(await keptWith([name, before])).refused) return undecided('independent_parts')
+      if (!(await keptWith([name, before], 'stale_credential')).refused)
+        return undecided('independent_parts')
     }
 
   const isCredential = ([name]: Entry) => credential.some(header => header.name === name)
@@ -359,11 +373,12 @@ async function decide(ask: Ask, url: string, input: SessionHeaderProofInput): Pr
   const identifier: Entry[] = []
   for (const entry of required)
     if (classOf(entry) === 'repeated' && accountOf(entry[1]) === account)
-      if ((await keptWith(forge(entry))).refused) identifier.push(entry)
+      if ((await keptWith(forge(entry), 'forged_identifier')).refused) identifier.push(entry)
   const others = kept.filter(entry => !isCredential(entry))
 
-  const alive = await ask(url, kept, { fresh: true })
-  if (!alive.ok || !(await ask(url, others)).refused) return undecided('unstable')
+  const alive = await ask(url, kept, 'session_recheck', { fresh: true })
+  if (!alive.ok || !(await ask(url, others, 'credential_missing')).refused)
+    return undecided('unstable')
   return {
     kind: 'proven',
     credential: [head, ...tail],

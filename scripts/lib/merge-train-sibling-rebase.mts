@@ -29,9 +29,11 @@
  *     reset, review attestations bound to the old head drop, and it records `trainRebase { from, to, onto }` so
  *     ticket waiters (merge-train-dag-wait.mts) follow the new head. Like every re-queue it writes one `requeues` row
  *     (cause `conflict`: the batch's CONFLICT_DEFERRED verdict) and clears `refusedHead` (merge-train-first-enqueue.mts).
+ *   - A sibling that merges onto `<main>` but cannot be moved (checked out), or already contains it, conflicted only with
+ *     a batch mate: re-queued as it is and never charged. If the mate lands, its next conflict is one with main.
  *
  * Log lines (stderr):
- * `TRAIN_SIBLING_REBASE branch=<b> outcome=<rebased|failed|infra_fault|kept> from=<sha> [to=<sha>] reason=..`.
+ * `TRAIN_SIBLING_REBASE branch=<b> outcome=<rebased|failed|infra_fault|batch_mate|kept> from=<sha> [to=<sha>] reason=..`.
  */
 import { partitionKernelMembers } from './merge-batch-kernel-isolation.mts'
 import { identityEnv } from './merge-batch-landing.mts'
@@ -75,6 +77,8 @@ type Rebase =
   | { readonly kind: 'rebased'; readonly to: string; readonly how: string }
   | { readonly kind: 'failed'; readonly reason: string }
   | { readonly kind: 'infra_fault'; readonly outcome: InfraOutcome; readonly reason: string }
+  /** Its conflict was with a batch mate alone: re-queued as it is, no attempt spent (CONFLICT_BATCH_MATE). */
+  | { readonly kind: 'batch_mate'; readonly reason: string }
   | { readonly kind: 'kept'; readonly reason: string }
 
 const short = (sha: string) => sha.slice(0, 12)
@@ -118,7 +122,7 @@ function composeOnMain(
   holder: string,
   env: Env,
 ): Rebase {
-  const held: Rebase = { kind: 'kept', reason: `branch checked out at ${holder}` }
+  const held = `branch checked out at ${holder}`
   const message = `Merge ${claim.branch} onto main ${short(mainSha)} (merge-train sibling rebase)`
   // merge-tree --write-tree: 0 clean, 1 conflicts; any other end is an infra fault, never the conflict verdict.
   const mt = git(
@@ -130,7 +134,7 @@ function composeOnMain(
   if (mt.kind !== 'verdict') return noVerdict(mt)
   const [tree = '', ...rest] = mt.stdout.trim().split('\n')
   if (mt.code === 0) {
-    if (holder) return held
+    if (holder) return { kind: 'batch_mate', reason: `merges onto main ${short(mainSha)}; ${held}` }
     const commit = ['commit-tree', tree, '-p', mainSha, '-p', claim.sha, '-m', message]
     const c = git(repo, commit, env, [0])
     return c.kind === 'verdict'
@@ -142,7 +146,7 @@ function composeOnMain(
   const files = [...new Set(rest.filter(Boolean))]
   const conflict = `conflicts with main ${short(mainSha)}: ${files.join(' ')}`
   if (!isGeneratedJsonOnlyConflict(files)) return { kind: 'failed', reason: conflict }
-  if (holder) return held
+  if (holder) return { kind: 'kept', reason: held }
   if (isKernelBranch(repo, mainSha, claim.sha))
     return { kind: 'kept', reason: `kernel-lane branch: no regen resolution (${conflict})` }
   const r = resolveManifestConflictDetached({
@@ -245,6 +249,12 @@ const infraRow = (r: Extract<Rebase, { kind: 'infra_fault' }>, sha: string) => (
   note: r.reason,
 })
 
+/** The uncharged row of a sibling whose conflict was with a batch mate alone. */
+const mateRow = (reason: string) => ({
+  status: MERGE_STATUS.CONFLICT_BATCH_MATE,
+  note: `conflicts only with a branch of its batch: ${reason}`,
+})
+
 function rebaseOne(
   claim: QueueClaim,
   opts: { queue: SiblingRebaseQueue; repo: string; file: string; mainSha: string; env: Env },
@@ -266,7 +276,7 @@ function rebaseOne(
   const contained = git(repo, ['merge-base', '--is-ancestor', mainSha, claim.sha], env, [0, 1])
   if (contained.kind !== 'verdict') return noVerdict(contained)
   if (contained.code === 0)
-    return { kind: 'kept', reason: `already contains main ${short(mainSha)}` }
+    return { kind: 'batch_mate', reason: `already contains main ${short(mainSha)}` }
   const composed = composeOnMain(repo, claim, mainSha, holder, env)
   if (composed.kind !== 'rebased') return composed
   const abort = publishRebase(opts.queue, repo, opts.file, claim, composed.to, mainSha, env)
@@ -298,7 +308,7 @@ export function rebaseConflictSiblings(
   if (!candidates.length || !/^[0-9a-f]{40,64}$/.test(opts.mainSha)) return settle(results)
   const env: Env = { ...process.env, ...identityEnv(opts.repo, process.env) }
   const published = new Map<string, 'requeued' | 'failed'>()
-  const faulted = new Map<string, BatchRow>()
+  const rewritten = new Map<string, BatchRow>()
   for (const c of candidates) {
     let r: Rebase
     try {
@@ -321,7 +331,10 @@ export function rebaseConflictSiblings(
     else if (r.kind === 'infra_fault') {
       // The queue's own infra-fault settlement (settleRow): charged to this head, re-queued without an attempt.
       const row = results.find(x => x.branch === c.branch)
-      faulted.set(c.branch, { ...row, branch: c.branch, ...infraRow(r, c.sha) })
+      rewritten.set(c.branch, { ...row, branch: c.branch, ...infraRow(r, c.sha) })
+    } else if (r.kind === 'batch_mate') {
+      const row = results.find(x => x.branch === c.branch)
+      rewritten.set(c.branch, { ...row, branch: c.branch, ...mateRow(r.reason) })
     }
     const to = r.kind === 'rebased' ? ` to=${r.to}` : ''
     const why = r.kind === 'rebased' ? r.how : r.reason
@@ -329,7 +342,7 @@ export function rebaseConflictSiblings(
       `TRAIN_SIBLING_REBASE branch=${c.branch} outcome=${r.kind} from=${c.sha}${to} reason=${why}`,
     )
   }
-  const settled = settle(faulted.size ? results.map(x => faulted.get(x.branch) ?? x) : results)
+  const settled = settle(rewritten.size ? results.map(x => rewritten.get(x.branch) ?? x) : results)
   if (!published.size) return settled
   const keep = (list: readonly string[]) => list.filter(b => !published.has(b))
   const into = (bucket: 'requeued' | 'failed') =>

@@ -52,6 +52,7 @@ export const forkHopDialOf = (
   role: ForkScopeRole,
   fork: Pick<ProveForkUniverse, 'forkId' | 'origin'>,
   targetOrigin: string,
+  s0Epoch: RuntimeForkDial['s0Epoch'],
 ): ForkHopDial => ({
   kind: 'fork',
   role,
@@ -59,6 +60,7 @@ export const forkHopDialOf = (
     forkId: fork.forkId,
     loopbackOrigin: fork.origin,
     canonicalOrigin: new URL(targetOrigin).origin,
+    s0Epoch,
   },
 })
 

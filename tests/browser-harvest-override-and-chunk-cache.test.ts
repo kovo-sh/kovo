@@ -220,7 +220,12 @@ describe('WireTap static-chunk cache never crosses personas', () => {
       const { calls, load } = harness(runId, { 'cache-control': 'public, immutable' })
       assert.equal(await load('alice'), 'self.persona="alice"')
       // No forwarder serves this https origin, so a hop that misses the cache is refused: only a replay has a body.
-      const dial = { forkId: 'f1', loopbackOrigin: 'http://127.0.0.1:9', canonicalOrigin: APP }
+      const dial = {
+        forkId: 'f1',
+        loopbackOrigin: 'http://127.0.0.1:9',
+        canonicalOrigin: APP,
+        s0Epoch: null,
+      }
       assert.equal(await load('alice', dial), '')
       assert.equal(await load('alice'), 'self.persona="alice"')
       assert.equal(calls.length, 1)

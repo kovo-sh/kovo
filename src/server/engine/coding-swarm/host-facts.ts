@@ -26,6 +26,7 @@ export type RootFooterKey =
   | 'status_403'
   | 'persona_exchanges'
   | 'persona_401'
+  | 'persona_login_redirect'
   | 'target_surface_collapsed'
   | 'board_leads'
   | 'refused_writes'
@@ -64,6 +65,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   status_403: 'sends answered 403 / all sends',
   persona_exchanges: 'sends per persona as <id>:<n>,...',
   persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',
+  persona_login_redirect: 'the same, by redirects to a sign-in page',
   target_surface_collapsed: 'paths silent after one mutation (its METHOD path, persona, board seq)',
   board_leads: 'kovo-board lead notes posted',
   refused_writes: 'refused shared-explore writes no isolated round has sent',

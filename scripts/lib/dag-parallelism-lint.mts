@@ -1,12 +1,18 @@
 /**
  * ENCODE-DAG-SPEED-POLICY (a + b): advisory `--dag` critical-path lint + the non-kernel Claude implement effort default.
  *
- * `lintDagParallelism` is pure and purely advisory: kovo-dispatch prints each hint as one
+ * `lintDagParallelism` is purely advisory (its one input beyond the DAG is the `loadImportGraph` port): kovo-dispatch prints each hint as one
  * `[kovo-dispatch] DAG_PARALLELISM_HINT ...` stderr line (and `--dag --dry-run --json` carries them as
  * `dagParallelismHints`); it never blocks a dispatch.
  */
 
+import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { streamKeyOf } from './merge-train-stream-key.mts'
+import {
+  defaultSymbolMapCacheDir,
+  loadOrBuildSymbolMap,
+  type RepoSymbolMap,
+} from './repo-symbol-neighborhood.mts'
 
 /** The parsed `--dag` node fields the lint reads (scripts/lib/kovo-dispatch-dag.mjs parseDagManifest). */
 export interface DagLintNode {
@@ -19,9 +25,13 @@ export interface DagLintNode {
   readonly leaseWait?: readonly string[]
   /** Per-node queue-wait branches (`agents/<stream>` or bare stream); in-DAG ones are wait edges. */
   readonly afterBranches?: readonly string[]
+  /** Per-node `targetBranch`: the node already lands on a shared branch, so folding it saves no gate. */
+  readonly targetBranch?: string | null
 }
 
 export type DagParallelismHintCode =
+  | 'ZERO_OVERLAP_EDGE'
+  | 'LEASE_OVERLAP_UNKNOWN'
   | 'SHARED_BROAD_GLOB_SERIALIZATION'
   | 'REDUNDANT_TRANSITIVE_DEP'
   | 'UNCOALESCED_CUTOVER_CHAIN'
@@ -35,8 +45,25 @@ export interface DagParallelismHint {
   readonly hint: string
 }
 
+/** The per-SHA import graph (type-only imports included), or why it could not be read. */
+export type DagImportGraph =
+  | { readonly kind: 'loaded'; readonly map: Pick<RepoSymbolMap, 'files' | 'imports'> }
+  | { readonly kind: 'unavailable'; readonly message: string }
+
 export interface DagLintCliOpts {
   readonly targetBranch: string | null
+  /** Called at most once, and only when two enumerable leases share no file. */
+  readonly loadImportGraph: () => DagImportGraph
+}
+
+/** The import graph of `repoDir`'s HEAD through the shared symbol-map cache; a git / cache failure is a value. */
+export const headImportGraph = (repoDir: string) => (): DagImportGraph => {
+  try {
+    const { map } = loadOrBuildSymbolMap({ repoDir, cacheDir: defaultSymbolMapCacheDir() })
+    return { kind: 'loaded', map }
+  } catch (err) {
+    return { kind: 'unavailable', message: err instanceof Error ? err.message : String(err) }
+  }
 }
 
 /** A broad wildcard lease glob: one ending in `/**` or `/*` (its base dir is everything before the wildcard). */
@@ -162,16 +189,152 @@ function cutoverChainHints(
   return hints
 }
 
-/** Pure advisory lint over a parsed `--dag` (never throws on a valid DAG, never blocks). */
+type EdgeOverlap =
+  | { readonly kind: 'linked' }
+  /** `untracked`: leased source files absent at HEAD, whose future imports the graph cannot know. */
+  | { readonly kind: 'independent'; readonly untracked: readonly string[] }
+  | { readonly kind: 'unknown'; readonly reason: string }
+
+const isGlob = (entry: string): boolean => /[*?{]/.test(entry) || entry.endsWith('/')
+const normalized = (lease: readonly string[]): string[] => lease.map(f => f.replace(/^\.\//, ''))
+
+type OverlapClassifier = (up: DagLintNode, down: DagLintNode) => EdgeOverlap
+
+/** Do two jobs' leases share a file, or does either lease a file that a file of the other imports directly? */
+function overlapClassifier(loadImportGraph: DagLintCliOpts['loadImportGraph']): OverlapClassifier {
+  let graph: DagImportGraph | undefined
+  let indexOf: ReadonlyMap<string, number> = new Map()
+  return (up, down) => {
+    for (const n of [up, down]) {
+      if (!n.lease?.length) return { kind: 'unknown', reason: `${n.id} has no lease` }
+      const glob = n.lease.find(isGlob)
+      if (glob !== undefined) return { kind: 'unknown', reason: `${n.id} leases the glob ${glob}` }
+    }
+    const a = normalized(up.lease!)
+    const b = normalized(down.lease!)
+    if (a.some(f => b.includes(f))) return { kind: 'linked' }
+    if (graph === undefined) {
+      graph = loadImportGraph()
+      if (graph.kind === 'loaded') indexOf = new Map(graph.map.files.map((f, i) => [f, i]))
+    }
+    if (graph.kind === 'unavailable')
+      return { kind: 'unknown', reason: `import graph unavailable: ${graph.message}` }
+    const { imports } = graph.map
+    const indices = (files: readonly string[]): number[] => files.flatMap(f => indexOf.get(f) ?? [])
+    const importsInto = (from: readonly number[], to: readonly number[]): boolean =>
+      from.some(i => imports[i]!.some(t => to.includes(t)))
+    const ia = indices(a)
+    const ib = indices(b)
+    if (importsInto(ia, ib) || importsInto(ib, ia)) return { kind: 'linked' }
+    const untracked = [...a, ...b].filter(f => /\.[cm]?[jt]sx?$/.test(f) && !indexOf.has(f))
+    return { kind: 'independent', untracked }
+  }
+}
+
+/** Declared code/queue edges (`dependsOn`, `afterBranches`) whose two leases have no file or import in common. */
+function zeroOverlapHints(
+  nodes: readonly DagLintNode[],
+  byId: ReadonlyMap<string, DagLintNode>,
+  classify: OverlapClassifier,
+): DagParallelismHint[] {
+  const byStream = new Map(nodes.map(n => [n.job?.stream ?? n.id, n]))
+  const hints: DagParallelismHint[] = []
+  const unknown: { readonly jobs: readonly string[]; readonly text: string }[] = []
+  for (const n of nodes) {
+    const field = new Map<string, 'dependsOn' | 'afterBranches'>()
+    for (const b of n.afterBranches ?? []) {
+      const up = byStream.get(streamKeyOf(b))
+      if (up === undefined)
+        unknown.push({ jobs: [n.id], text: `${b} -> ${n.id} (${b} is outside this DAG)` })
+      else if (up.id !== n.id) field.set(up.id, 'afterBranches')
+    }
+    for (const d of n.dependsOn) field.set(d, 'dependsOn')
+    for (const [upId, via] of field) {
+      const up = byId.get(upId)
+      if (up === undefined) continue
+      const overlap = classify(up, n)
+      if (overlap.kind === 'linked') continue
+      if (overlap.kind === 'unknown') {
+        unknown.push({ jobs: [upId, n.id], text: `${upId} -> ${n.id} (${overlap.reason})` })
+        continue
+      }
+      const unseen = overlap.untracked.length
+        ? `; not in the import graph yet: ${overlap.untracked.join(', ')}`
+        : ''
+      hints.push({
+        code: 'ZERO_OVERLAP_EDGE',
+        jobs: [upId, n.id],
+        hint: `${upId} -> ${n.id} leases share no file and no direct import${unseen}; drop ${upId} from ${n.id}'s ${via}, or state in ${n.id}'s brief what it needs from ${upId} (a type, a behaviour, a migration order)`,
+      })
+    }
+  }
+  if (unknown.length)
+    hints.push({
+      code: 'LEASE_OVERLAP_UNKNOWN',
+      jobs: [...new Set(unknown.flatMap(u => u.jobs))],
+      hint: `lease overlap unknown, not judged: ${unknown.map(u => u.text).join('; ')}`,
+    })
+  return hints
+}
+
+const dirOf = (file: string): string => file.slice(0, Math.max(0, file.lastIndexOf('/')))
+
+/**
+ * A small step that could be its upstream's PR: one upstream, at most one direct waiter (its one downstream-visible
+ * purpose), and every leased file inside the upstream's lease or in a directory it leases from. An independent pair is
+ * left to ZERO_OVERLAP_EDGE, and a fold that would itself be an oversized blocker is not suggested.
+ */
+function foldHints(
+  nodes: readonly DagLintNode[],
+  byId: ReadonlyMap<string, DagLintNode>,
+  opts: DagLintCliOpts,
+  chains: readonly DagParallelismHint[],
+  classify: OverlapClassifier,
+): DagParallelismHint[] {
+  if (opts.targetBranch !== null) return []
+  const foldable = (n: DagLintNode): boolean =>
+    n.kind === 'job' && n.job?.mode === 'implement' && !n.targetBranch && Boolean(n.lease?.length)
+  const byStream = new Map(nodes.map(n => [n.job?.stream ?? n.id, n.id]))
+  const ups = new Map(nodes.map(n => [n.id, waitUpstreams(n, byStream)]))
+  const waiters = new Map<string, number>()
+  for (const u of [...ups.values()].flat()) waiters.set(u, (waiters.get(u) ?? 0) + 1)
+  const hints: DagParallelismHint[] = []
+  for (const n of nodes) {
+    const [upId, ...rest] = ups.get(n.id)!
+    const up = upId === undefined ? undefined : byId.get(upId)
+    if (up === undefined || rest.length || !foldable(n) || !foldable(up)) continue
+    if ((n.afterBranches ?? []).some(b => !byStream.has(streamKeyOf(b)))) continue // a second, external upstream
+    if ((waiters.get(n.id) ?? 0) > 1 || n.lease!.some(isGlob)) continue
+    if (chains.some(c => c.jobs.includes(up.id) && c.jobs.includes(n.id))) continue
+    const files = normalized(n.lease!)
+    const upLease = normalized(up.lease!)
+    const upDirs = new Set(upLease.filter(f => !isGlob(f)).map(dirOf))
+    if (!files.every(f => upDirs.has(dirOf(f)) || fileInLease(f, upLease))) continue
+    if (productionFileCount([...upLease, ...files]) > MAX_BLOCKER_PRODUCTION_FILES) continue
+    if (classify(up, n).kind === 'independent') continue
+    hints.push({
+      code: 'UNCOALESCED_CUTOVER_CHAIN',
+      jobs: [up.id, n.id],
+      hint: `${n.id} waits only on ${up.id} and its lease sits inside or next to ${up.id}'s; fold ${n.id} into ${up.id}'s branch agents/${up.job!.stream} as one PR to save a merge-train gate`,
+    })
+  }
+  return hints
+}
+
+/** Advisory lint over a parsed `--dag` (never throws on a valid DAG, never blocks); its only I/O is the graph port. */
 export function lintDagParallelism(
   dag: readonly DagLintNode[],
   cliOpts: DagLintCliOpts,
 ): DagParallelismHint[] {
   const byId = new Map(dag.map(n => [n.id, n]))
+  const classify = overlapClassifier(cliOpts.loadImportGraph)
+  const chains = cutoverChainHints(dag, cliOpts)
   return [
     ...sharedGlobHints(dag, byId),
     ...redundantDepHints(dag, byId),
-    ...cutoverChainHints(dag, cliOpts),
+    ...zeroOverlapHints(dag, byId, classify),
+    ...chains,
+    ...foldHints(dag, byId, cliOpts, chains, classify),
   ]
 }
 
@@ -382,6 +545,12 @@ const REMEDIATION: Readonly<Record<string, string>> = {
     'that branch',
 }
 
+/** Job ids `reason` names as whole words (`a` is not named by `a-2` or by `scan`). */
+const namedIds = (reason: string): ReadonlySet<string> =>
+  new Set(reason.split(/[^\w.-]+/).map(w => w.replace(/^[.-]+|[.-]+$/g, '')))
+
+const shellQuote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`
+
 export type DagParallelismGate =
   | { readonly kind: 'clean' }
   | { readonly kind: 'override'; readonly line: string }
@@ -390,7 +559,8 @@ export type DagParallelismGate =
 /**
  * Fail-closed pre-launch verdict over `analyzeDagCriticalPath` (ENCODE-ANTI-SEQUENCING a). `reason` is the
  * `--allow-deep-dag` / manifest `"allowDeepDagReason"` text; a present reason is judged even on a clean DAG so a
- * malformed override never lingers silently.
+ * malformed override never lingers silently. An override must name every job id the violations flag, so a reason
+ * written for one chain never covers another.
  */
 export function dagParallelismGate(
   analysis: DagCriticalPathAnalysis,
@@ -407,7 +577,22 @@ export function dagParallelismGate(
   const violations = analysis.warnings.filter(w => BLOCKING_CODES.has(w.code))
   if (!violations.length) return { kind: 'clean' }
   const codes = [...new Set(violations.map(v => v.code))].join(',')
+  const flagged = [...new Set(violations.flatMap(v => v.jobs))]
   if (reason !== undefined) {
+    const named = namedIds(reason)
+    const missing = flagged.filter(id => !named.has(id))
+    if (missing.length) {
+      const fixed = `${reason.trim()} (also overrides: ${missing.join(', ')})`
+      return {
+        kind: 'reject',
+        message:
+          `${DAG_PARALLELISM_VIOLATION}: ${ALLOW_DEEP_DAG_FLAG} / "${ALLOW_DEEP_DAG_REASON_KEY}" must name every job it ` +
+          `overrides; missing ${missing.join(', ')}\n` +
+          violations.map(v => `  - ${v.code} [${v.jobs.join(', ')}]: ${v.hint}\n`).join('') +
+          `    fix: if the reason holds for them too, pass ${ALLOW_DEEP_DAG_FLAG} ${shellQuote(fixed)} or set ` +
+          `"${ALLOW_DEEP_DAG_REASON_KEY}": ${JSON.stringify(fixed)}`,
+      }
+    }
     return {
       kind: 'override',
       line: `[kovo-dispatch] DAG_PARALLELISM_OVERRIDE codes=${codes} reason=${JSON.stringify(reason.trim())}`,
@@ -421,7 +606,8 @@ export function dagParallelismGate(
     message:
       `${DAG_PARALLELISM_VIOLATION}: the DAG serializes work the merge train could run in parallel ` +
       `(critical path ${analysis.criticalPathIds.join(' -> ')}, ${analysis.criticalPathDepth} hops)\n` +
-      `${lines.join('\n')}\n  A genuinely unavoidable serial cutover: pass ${ALLOW_DEEP_DAG_FLAG} "<reason>" or set ` +
-      `"${ALLOW_DEEP_DAG_REASON_KEY}" in the manifest object (>= ${ALLOW_DEEP_DAG_REASON_MIN_CHARS} chars, audited).`,
+      `${lines.join('\n')}\n  A genuinely unavoidable serial cutover: pass ${ALLOW_DEEP_DAG_FLAG} "${flagged.join(', ')}: <reason>" ` +
+      `or set "${ALLOW_DEEP_DAG_REASON_KEY}" in the manifest object (>= ${ALLOW_DEEP_DAG_REASON_MIN_CHARS} chars, names ` +
+      `every flagged job id, audited).`,
   }
 }

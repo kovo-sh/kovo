@@ -25,17 +25,21 @@ const frame: WireTapCapturedFrame = {
   origin: 'https://app.example',
   resourceType: 'fetch',
   persona: 'alice',
-  requestHeaders: {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${NEEDLE}`,
-    'X-Team-Id': '42',
-    'X-Echo': `prefix-${NEEDLE}`,
-  },
+  requestHeaders: new Map([
+    ['Content-Type', 'application/json'],
+    ['Authorization', `Bearer ${NEEDLE}`],
+    ['X-Team-Id', '42'],
+    ['X-Echo', `prefix-${NEEDLE}`],
+    ['__proto__', `prefix-${NEEDLE}`],
+  ]),
   requestBody: '{"name":"widget"}',
   requestBodyTruncated: false,
   status: 201,
   mediaType: 'application/json',
-  responseHeaders: { 'Set-Cookie': `sid=${NEEDLE}`, 'Content-Type': 'application/json' },
+  responseHeaders: new Map([
+    ['Set-Cookie', `sid=${NEEDLE}`],
+    ['Content-Type', 'application/json'],
+  ]),
   responseBody: '{"id":7}',
   responseBodyTruncated: false,
   frameworkRpc: false,
@@ -79,6 +83,8 @@ describe('ScratchScrubbedHeaders plane', () => {
       'non-credential tenant selectors survive',
     )
     assert.equal(record.requestHeaders['x-echo'], 'prefix-[redacted:persona]')
+    assert.equal(Object.hasOwn(record.requestHeaders, '__proto__'), true)
+    assert.equal(record.requestHeaders['__proto__'], 'prefix-[redacted:persona]')
     assert.equal(record.responseHeaders['content-type'], 'application/json')
   })
 
@@ -86,6 +92,7 @@ describe('ScratchScrubbedHeaders plane', () => {
     const template = wireRequestTemplate(frame, scrub)
     assertScrubbedPlane(template.requestHeaders, 'authorization')
     assert.equal(template.requestHeaders['x-team-id'], '42')
+    assert.equal(template.requestHeaders['__proto__'], 'prefix-[redacted:persona]')
     assert.equal(template.requestBody?.mediaType, 'application/json')
   })
 
