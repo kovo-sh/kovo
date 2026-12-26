@@ -290,7 +290,7 @@ export function parseOracleRef(name: string): OracleRef {
   const canonical = route.canonical as CanonicalOracleId
   const settled = normalizeOracleName(settlementOracleName(name))
   const declared = declaredClassOf(route, settled)
-  if (!settlesSeveralClasses(route) || (declared === null && settled === route.canonical))
+  if (!settlesSeveralClasses(route) || (declared === null && !route.aliases.includes(settled)))
     return { kind: 'route', canonical }
   return { kind: 'narrower', canonical, sub: declared ?? settled }
 }
