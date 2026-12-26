@@ -354,7 +354,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const isolatedKey = s.effectivePersona.recoveryKey
     const persona = grant.personas?.get(personaHandle)
     const method = ctx.hop.method ?? req.method
-    const classified = classifyBrokerSession(wire, s.response, method, persona)
+    const read = classifyBrokerSession(wire, s.response, method, persona)
     const handler = isolatedKey ? this.mintIsolatedSessionHandler : this.reauthHandler
     const exchange = {
       ...{
@@ -383,6 +383,20 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     // forced into a re-auth + replay (a write is sent once); a later non-mutating hop heals the dead generation.
     // The tag precedes every return: a dead jar's 302 / 403 / 404 / 5xx is no refusal, whether or not a re-auth heals it.
     const shared = isolatedKey === null
+    // The probe asks the live target with the shared session: it says nothing about a fork or an isolated login, and a
+    // probe, a retry or a request that opted out of recovery is never probed for.
+    const settlesRedirect =
+      shared &&
+      req.forkDial === undefined &&
+      req.probeClass !== PERSONA_LIVENESS_PROBE_CLASS &&
+      !reauthAttempted &&
+      !req.authMutation &&
+      req.disableAutoReauth !== true &&
+      req.allowSessionDestructive !== true
+    const custodyHost = this.brokerCustodyHost(req, grant, personaHandle, s.signal, s.deadline)
+    const classified = settlesRedirect
+      ? await this.authCustody.settleRedirect(exchange, read, custodyHost)
+      : read
     const loginKey = personaLoginKey(exchange.personaKey, shared ? null : s.initialOrigin)
     const jar = this.observeSessionEnd(s, req, grant, exchange, loginKey, classified.expired)
     if (jar.kind !== 'live') s.evidenceInvalid = 'stale_generation'
@@ -424,7 +438,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         mediaType: s.obs.mediaType,
       },
       personaHeaders: s.personaHeaders,
-      host: this.brokerCustodyHost(req, grant, personaHandle, s.signal, s.deadline),
+      host: custodyHost,
       refresh: !handler
         ? null
         : async flightSignal => {

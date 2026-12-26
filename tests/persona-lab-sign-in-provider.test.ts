@@ -412,6 +412,7 @@ test('form login: a registered provider is auth-only HTTPS egress; without it th
       assetOrigins: undefined,
       scopePolicy: undefined,
       custodyManifest: undefined,
+      declaredRefreshUrl: undefined,
     })
   const egress = (p: ReturnType<typeof policy>, method: string, raw: string) => {
     const url = new URL(raw)
@@ -825,6 +826,7 @@ test("the sign-in browser loads the provider's declared asset hosts as subresour
     assetOrigins: [`https://${CLERK_ASSETS}`],
     scopePolicy: undefined,
     custodyManifest: undefined,
+    declaredRefreshUrl: undefined,
   })
   assert.equal(policy.isExactAllowlisted(`https://${CLERK_ASSETS}`), false)
   assert.equal(policy.isInScope(`https://${CLERK_ASSETS}`), false)

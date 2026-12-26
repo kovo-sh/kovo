@@ -44,6 +44,7 @@ import {
 } from './vault-credential-files.ts'
 import { bundleSecrets, createSecretNeedleBuilder } from './vault-secret-needles.ts'
 import { mergeEditedLoginConfig } from './vault-login-config-merge.ts'
+import { assertRefreshUrlInScope } from './vault-refresh-url.ts'
 import { readRetiredPersonaNeedles, removeRetiredPersonaNeedles, writeRetiredPersonaNeedles } from './vault-retired-needles.ts'
 import { captureDocumentOf, type CaptureSnapshot, decodeCapture } from './session-snapshot-codec.ts'
 import { captureSecrets, scopeToPersona } from './session-snapshot-scope.ts'
@@ -141,7 +142,10 @@ export function createProjectPersona(
           ...(rawCfg.verifyPath ? { verifyPath: rawCfg.verifyPath } : {}),
           ...(rawCfg.loginUrl ? { loginUrl: rawCfg.loginUrl } : {}),
           ...(rawCfg.refreshIntervalSec ? { refreshIntervalSec: rawCfg.refreshIntervalSec } : {}),
+          ...(rawCfg.refreshUrl ? { refreshUrl: rawCfg.refreshUrl } : {}),
+          ...(rawCfg.idpOrigins?.length ? { idpOrigins: rawCfg.idpOrigins } : {}),
         } as PersonaLoginConfig
+        assertRefreshUrlInScope(storedLoginConfig, input.originAllowlist)
         fileBody = JSON.stringify(captureDocumentOf(initialCapture))
       } else {
         if (!input.loginConfig || (!isImported && !input.loginConfig.email)) {
@@ -322,8 +326,10 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
     if (input.authKind === 'login') {
       if (!input.loginConfig) throw new Error('Email and login configuration are required for Email + Password personas.')
       if (nextIsBrowserSession) {
-        const { verifyPath, loginUrl, refreshIntervalSec } = input.loginConfig
-        storedLoginConfig = mergeEditedLoginConfig(mergeBase, { adapter: 'browser_session', verifyPath, loginUrl, refreshIntervalSec })
+        const { verifyPath, loginUrl, refreshIntervalSec, refreshUrl, idpOrigins } = input.loginConfig
+        const patch = { adapter: 'browser_session', verifyPath, loginUrl, refreshIntervalSec, refreshUrl, idpOrigins } as const
+        storedLoginConfig = mergeEditedLoginConfig(mergeBase, patch)
+        assertRefreshUrlInScope(storedLoginConfig, input.originAllowlist)
         if (hasNewSecret) {
           nextCapture = decodeCapture(rawSecret, input.originAllowlist[0])
           newFileBody = JSON.stringify(captureDocumentOf(nextCapture))
@@ -448,6 +454,9 @@ export interface CreateBrowserSessionPersonaInput {
   storageState: unknown
   observedHeaders?: HeaderBag
   verifyPath?: string | undefined
+  /** Renewal endpoint on an allowlisted or approved `idpOrigins` origin; the refresher may `POST` to exactly it. */
+  refreshUrl?: string | undefined
+  idpOrigins?: string[] | undefined
   refreshIntervalSec?: number | undefined
   canaryMarkers?: string[] | undefined
 }
@@ -477,6 +486,8 @@ export function createBrowserSessionPersona(
     loginConfig: {
       adapter: 'browser_session' as unknown as PersonaLoginConfig['adapter'],
       ...(input.verifyPath ? { verifyPath: input.verifyPath } : {}),
+      ...(input.refreshUrl ? { refreshUrl: input.refreshUrl } : {}),
+      ...(input.idpOrigins?.length ? { idpOrigins: input.idpOrigins } : {}),
       ...(input.refreshIntervalSec ? { refreshIntervalSec: input.refreshIntervalSec } : {}),
     } as PersonaLoginConfig,
     secret: JSON.stringify(captureDocumentOf(capture)),
@@ -499,6 +510,10 @@ export interface UpdateBrowserSessionPersonaInput {
   observedHeaders?: HeaderBag
   /** Omitted keeps the stored verify path; `null` clears it. */
   verifyPath?: string | null | undefined
+  /** Omitted keeps the stored refresh URL; `null` clears it. */
+  refreshUrl?: string | null | undefined
+  /** Omitted keeps the stored identity providers; `[]` clears them. */
+  idpOrigins?: string[] | undefined
   refreshIntervalSec?: number | undefined
   canaryMarkers?: string[] | undefined
 }
@@ -527,6 +542,8 @@ export function updateBrowserSessionPersona(
     loginConfig: {
       adapter: 'browser_session',
       ...(input.verifyPath !== undefined ? { verifyPath: input.verifyPath } : {}),
+      ...(input.refreshUrl !== undefined ? { refreshUrl: input.refreshUrl } : {}),
+      ...(input.idpOrigins !== undefined ? { idpOrigins: input.idpOrigins } : {}),
       ...(input.refreshIntervalSec ? { refreshIntervalSec: input.refreshIntervalSec } : {}),
     },
     ...(secret !== undefined ? { secret } : {}),

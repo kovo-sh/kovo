@@ -82,11 +82,13 @@ test('a 10 KB bearer sent over loopback is captured whole and leaves no raw byte
       assetOrigins: undefined,
       scopePolicy: undefined,
       custodyManifest: undefined,
+      declaredRefreshUrl: undefined,
     }),
     exactOriginHeadersOnly: false,
     recordCustody: false,
     onNavigationOrigin: undefined,
     publicHeaders: [],
+    provenHeaderNames: new Set(),
   })
   const headers = { authorization: `Bearer ${jwt}` }
   observer.observeRouted({ url: () => `${origin}/me`, headers: () => headers })

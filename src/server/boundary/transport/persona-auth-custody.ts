@@ -23,7 +23,11 @@
  * - Carrier: an exchange with a caller-set credential header is never session evidence (`persona-caller-carrier.ts`).
  */
 import type { CredentialGeneration } from '../auth/persona-auth-types.ts'
-import { reauthErrorClass, type SessionExpiryReason } from '../auth/session-liveness.ts'
+import {
+  reauthErrorClass,
+  type SessionExpiryReason,
+  type SessionExpirySignal,
+} from '../auth/session-liveness.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
@@ -89,6 +93,7 @@ import {
 import { jarSupersededVaultCookie } from './broker-jar-cookies.ts'
 import { sameLivenessRequest } from './persona-liveness-request.ts'
 import { PersonaLivenessGate } from './persona-liveness-gate.ts'
+import { settleUnattributedRedirect } from './persona-redirect-attribution.ts'
 import { LiveEgressJudges } from './live-egress-judge.ts'
 import { vaultCarried } from './persona-caller-carrier.ts'
 import { siblingMintedCredential } from './persona-sibling-escrow.ts'
@@ -153,14 +158,14 @@ export class PersonaAuthCustody {
   /** Send time (`startedAt`) of the persona's newest `2xx` exchange. */
   private readonly lastOkSentAt = new Map<string, number>()
   private readonly quarantined = new Set<string>()
-  private readonly lastAliveProbeAt = new Map<string, number>()
+  readonly lastAliveProbeAt = new Map<string, number>()
   private readonly lastRemintAt = new Map<string, number>()
   /** `personaKey\0template` -> every GET that answered `2xx` + its wire carrier (promotion + corroboration). */
-  private readonly okGets = new Map<string, LivenessTemplate & { readonly carrier: string }>()
+  readonly okGets = new Map<string, LivenessTemplate & { readonly carrier: string }>()
   /** `personaKey\0template` of liveness templates a promotion superseded (never death-corroboration witnesses). */
   private readonly demotedLiveness = new Set<string>()
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
-  private readonly gate = new PersonaLivenessGate()
+  readonly gate = new PersonaLivenessGate()
   /** `host.now()` a degraded persona's death was confirmed or it was last actively re-probed. */
   private readonly lastDegradedProbeAt = new Map<string, number>()
   private okGetsOmitted = 0
@@ -633,6 +638,11 @@ export class PersonaAuthCustody {
   private gatedLiveness(x: Pick<CustodyExchange, 'personaKey' | 'handle'>, host: CustodyHost) {
     const stores = { liveness: this.liveness, demoted: this.demotedLiveness, okGets: this.okGets }
     return this.gate.liveness(x, stores, host)
+  }
+
+  /** `signal` once a redirect no login page explains was compared with the anonymous first hop of its template. */
+  settleRedirect(x: CustodyExchange, signal: SessionExpirySignal, host: CustodyHost) {
+    return settleUnattributedRedirect(this, x, signal, host)
   }
 
   /** Record a `2xx` GET template (promotion candidate), bounded by the keeper's template budget with telemetry. */

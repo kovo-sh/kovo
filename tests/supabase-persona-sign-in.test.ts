@@ -174,6 +174,7 @@ describe("the lab's public keys", () => {
       policy: policyOf([APP, GATEWAY]),
       ...{ exactOriginHeadersOnly: false, recordCustody: false, onNavigationOrigin: undefined },
       publicHeaders,
+      provenHeaderNames: new Set(),
     })
     const send = (token: string) =>
       observer.observeRouted({
@@ -195,6 +196,7 @@ function policyOf(allowlist: string[]) {
   return resolveAuthOriginPolicy({
     ...{ profile: 'form_login', targetUrl: new URL(APP), allowlist, allowLocalLab: true },
     ...{ idpOrigins: [], assetOrigins: [], scopePolicy: undefined, custodyManifest: undefined },
+    declaredRefreshUrl: undefined,
   })
 }
 
@@ -218,6 +220,7 @@ async function routed(allowlist: string[], asked: { url: string; type: string; b
       observer: createAuthWireObserver({
         ...{ policy, exactOriginHeadersOnly: false, recordCustody: false },
         ...{ onNavigationOrigin: undefined, publicHeaders: [] },
+        provenHeaderNames: new Set(),
       }),
       vendor: { routes: { kind: 'none' }, session: new LabVendorSession(), secrets: [] },
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },

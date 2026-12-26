@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto'
 import { INTERACTIVE_CAPTURE_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { constantTimeStringEqual } from '../../safety-primitives.ts'
 import type { CaptureSnapshot } from '../custody/vault.ts'
+import type { SignInGeneration } from './issued-session-header-proof.ts'
 import type { StartInteractiveCaptureOptions } from './browser-session-auth.ts'
 import { startInteractiveLoginCapture } from './browser-session-auth-capture.ts'
 import { summarizeCapture } from './browser-session-auth-interactive.ts'
@@ -23,6 +24,8 @@ interface CaptureEscrowRecord {
   readonly projectId: string
   readonly bundle: CaptureSnapshot
   readonly metadata: InteractiveCaptureMetadata
+  /** Set when the capture asked for a second sign-in of its account ({@link CaptureEscrowStore.firstSignInOf}). */
+  readonly firstSignIn: SignInGeneration | null
   readonly createdAt: number
   readonly expiresAt: number
   readonly timer: ReturnType<typeof setTimeout>
@@ -83,6 +86,7 @@ export class CaptureEscrowStore {
     projectId: string
     bundle: CaptureSnapshot
     metadata?: Partial<InteractiveCaptureMetadata>
+    firstSignIn?: SignInGeneration | null
     ttlMs?: number
   }): EscrowedCapture {
     const projectId = params.projectId.trim()
@@ -111,7 +115,8 @@ export class CaptureEscrowStore {
     }, ttlMs)
     timer.unref?.()
 
-    const summary = summarizeCapture(params.bundle, params.metadata)
+    const firstSignIn = params.firstSignIn ?? null
+    const summary = summarizeCapture(params.bundle, params.metadata, firstSignIn)
     const metadata: InteractiveCaptureMetadata = {
       verifyOrigin: summary.verifyOrigin,
       verifyPath: summary.verifyPath,
@@ -123,6 +128,7 @@ export class CaptureEscrowStore {
       projectId,
       bundle: params.bundle,
       metadata,
+      firstSignIn,
       createdAt,
       expiresAt,
       timer,
@@ -140,6 +146,24 @@ export class CaptureEscrowStore {
     captureToken: string,
     projectId: string,
   ): { bundle: CaptureSnapshot; metadata: InteractiveCaptureMetadata } {
+    const { token, entry } = this.liveEntry(captureToken, projectId)
+    // Single-use: delete immediately before returning the bundle.
+    this.deleteKey(token)
+    return { bundle: entry.bundle, metadata: entry.metadata }
+  }
+
+  /**
+   * The header values of an escrowed capture that asked for a second sign-in, to compare the next capture with. The
+   * operator names the capture, so two accounts signed in one after the other are never taken for one. It stays escrowed.
+   */
+  firstSignInOf(captureToken: string, projectId: string): SignInGeneration | null {
+    return this.liveEntry(captureToken, projectId).entry.firstSignIn
+  }
+
+  private liveEntry(
+    captureToken: string,
+    projectId: string,
+  ): { readonly token: string; readonly entry: CaptureEscrowRecord } {
     this.pruneExpired()
     const token = captureToken.trim()
     const requestedProjectId = projectId.trim()
@@ -158,9 +182,7 @@ export class CaptureEscrowStore {
     if (!requestedProjectId || !constantTimeStringEqual(entry.projectId, requestedProjectId)) {
       throw new Error('Captured browser session token does not belong to this project.')
     }
-    // Single-use: delete immediately before returning the bundle.
-    this.deleteKey(token)
-    return { bundle: entry.bundle, metadata: entry.metadata }
+    return { token, entry }
   }
 
   clear(): void {
@@ -274,6 +296,7 @@ export class BrowserCaptureManager {
       projectId,
       bundle,
       metadata,
+      firstSignIn: session.needsSecondSignIn(),
       ...(options?.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
     })
   }
