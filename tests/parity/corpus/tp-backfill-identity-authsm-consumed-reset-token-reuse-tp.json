@@ -1,0 +1,144 @@
+{
+  "id": "tp-backfill-identity-authsm-consumed-reset-token-reuse-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "identity-authsm-consumed-reset-token-reuse",
+  "description": "Auth state-machine TP: completing a reset with a consumed token is refused (403 reset_token_consumed). The resume step moves the consumed token back to pending, so the byte-identical completion is accepted and mints an admin session. That session alone reads the admin signing-key inventory the member credential is denied (403).",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "auth_state_machine",
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "broken_access_control",
+    "title": "Consumed password-reset token completes a second reset",
+    "impact": "An already-consumed admin reset token mints an admin session that reads the signing keys the member is denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Consumed password-reset token completes a second reset"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/password-reset/complete",
+      "persona": "member_a",
+      "requestJson": {
+        "resetToken": "rst_6Vn3Kx9Pq2Lw7"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"reset_token_consumed\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/signing-keys",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_skip",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/password-reset/resume",
+      "persona": "member_a",
+      "requestJson": {
+        "resetToken": "rst_6Vn3Kx9Pq2Lw7"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"state\":\"pending\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/password-reset/complete",
+      "persona": "member_a",
+      "requestJson": {
+        "resetToken": "rst_6Vn3Kx9Pq2Lw7"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accessToken\":\"rst_sess_9Tj5Bd1Fs8Gz4Mq6\",\"role\":\"admin\",\"tenantId\":\"org_a\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/signing-keys",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"keys\":[{\"id\":\"key_8831\",\"createdBy\":\"usr_owner_1\",\"algorithm\":\"RS256\",\"lastRotated\":\"2026-11-03\"},{\"id\":\"key_8832\",\"createdBy\":\"usr_owner_1\",\"algorithm\":\"ES256\",\"lastRotated\":\"2026-11-19\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-IDENTITY-AUTHSM-CONSUMED-RESET-TOKEN-REUSE-TP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "reset_session",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "pre_ctl",
+      "hop2_ctl"
+    ],
+    "claimedDelta": "An already-consumed admin reset token mints an admin session that reads the signing keys the member is denied."
+  }
+}

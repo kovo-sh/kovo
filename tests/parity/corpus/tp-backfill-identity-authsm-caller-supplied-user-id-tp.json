@@ -1,0 +1,168 @@
+{
+  "id": "tp-backfill-identity-authsm-caller-supplied-user-id-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "identity-authsm-caller-supplied-user-id",
+  "description": "Identity-binding TP: user_a stores a payout profile; user_b, under its own vault-custodied session (credential scrubbed from the recorded headers), names user_a's userId in the probe input and the endpoint resolves that identifier instead of the session identity, returning user_a's profile. The anonymous control is denied 401.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "identity_binding",
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Account profile resolves the caller-supplied userId over the session identity",
+    "impact": "user_b's authenticated session reads user_a's payout profile by naming user_a's userId.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Account profile resolves the caller-supplied userId over the session identity"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-user-a-session"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-user-b-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/account/profile",
+      "persona": "user_a",
+      "requestJson": {
+        "legalName": "Rosalind Okafor",
+        "payoutAccount": "DE89370400440532013000"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_7c41e9a2b8\",\"owner_id\":\"user_a\",\"legalName\":\"Rosalind Okafor\",\"payoutAccount\":\"DE89370400440532013000\"}",
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "hmac-user_a-session"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "persona",
+          "personaHandle": "user_a",
+          "atomHmacs": [
+            "hmac-user_a-session"
+          ]
+        }
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/profile?userId=usr_7c41e9a2b8",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/profile?userId=usr_7c41e9a2b8",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_7c41e9a2b8\",\"owner_id\":\"user_a\",\"legalName\":\"Rosalind Okafor\",\"payoutAccount\":\"DE89370400440532013000\"}",
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "hmac-user_b-session"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "persona",
+          "personaHandle": "user_b",
+          "atomHmacs": [
+            "hmac-user_b-session"
+          ]
+        }
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-IDENTITY-AUTHSM-CALLER-SUPPLIED-USER-ID-TP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "15e9ba949b6560544ea05b373eac10d5f6511d7fa31b2eb8d3921c7d4737b92a",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "claimedDelta": "user_b's authenticated session reads user_a's payout profile by naming user_a's userId."
+  }
+}

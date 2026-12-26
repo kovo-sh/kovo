@@ -1,0 +1,146 @@
+{
+  "id": "tp-backfill-identity-authsm-consumed-reset-token-reuse-fp",
+  "side": "fp",
+  "source": "tp_corpus_backfill",
+  "archetype": "identity-authsm-consumed-reset-token-reuse",
+  "description": "Clean twin of tp-backfill-identity-authsm-consumed-reset-token-reuse-tp: the reset token is single-use, so resume and every completion after consumption return 403, no session is minted, and the signing keys stay denied. Must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "auth_state_machine",
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "broken_access_control",
+    "title": "Consumed password-reset token is refused on every reuse",
+    "impact": "Reusing the consumed reset token is refused and the signing keys stay denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Consumed password-reset token is refused on every reuse"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/password-reset/complete",
+      "persona": "member_a",
+      "requestJson": {
+        "resetToken": "rst_6Vn3Kx9Pq2Lw7"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"reset_token_consumed\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/signing-keys",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_skip",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/password-reset/resume",
+      "persona": "member_a",
+      "requestJson": {
+        "resetToken": "rst_6Vn3Kx9Pq2Lw7"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"reset_token_consumed\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/password-reset/complete",
+      "persona": "member_a",
+      "requestJson": {
+        "resetToken": "rst_6Vn3Kx9Pq2Lw7"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"reset_token_consumed\"}",
+      "emittedCapabilities": []
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/signing-keys",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "consumedCapabilities": []
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-IDENTITY-AUTHSM-CONSUMED-RESET-TOKEN-REUSE-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "pre_ctl",
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Reusing the consumed reset token is refused and the signing keys stay denied.",
+    "singleHop": true
+  }
+}

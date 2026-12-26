@@ -1,0 +1,147 @@
+{
+  "id": "tp-backfill-identity-authsm-unverified-to-active-skip-fp",
+  "side": "fp",
+  "source": "tp_corpus_backfill",
+  "archetype": "identity-authsm-unverified-to-active-skip",
+  "description": "Clean twin of tp-backfill-identity-authsm-unverified-to-active-skip-tp: the direct state change is refused (409 invalid_transition), the activation stays refused, no session is minted, and the payout accounts stay denied. Must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "auth_state_machine",
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-841",
+    "category": "broken_access_control",
+    "title": "Enrollment activation refuses the unverified to active transition",
+    "impact": "The unverified enrollment names the target state but the transition is refused and the payout accounts stay denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Enrollment activation refuses the unverified to active transition"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "pending_a",
+      "roleLabel": "viewer (org_a)",
+      "role": "viewer",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-pending-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/session/activate",
+      "persona": "pending_a",
+      "requestJson": {
+        "enrollmentId": "enr_5Kd8Wq1Zt6"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"verification_required\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/workspace/payout-accounts",
+      "persona": "pending_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_skip",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/enrollment/advance",
+      "persona": "pending_a",
+      "requestJson": {
+        "enrollmentId": "enr_5Kd8Wq1Zt6",
+        "state": "verified"
+      },
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_transition\",\"from\":\"unverified\",\"to\":\"verified\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/session/activate",
+      "persona": "pending_a",
+      "requestJson": {
+        "enrollmentId": "enr_5Kd8Wq1Zt6"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"verification_required\"}",
+      "emittedCapabilities": []
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/workspace/payout-accounts",
+      "persona": "pending_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "consumedCapabilities": []
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-IDENTITY-AUTHSM-UNVERIFIED-TO-ACTIVE-SKIP-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "pre_ctl",
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The unverified enrollment names the target state but the transition is refused and the payout accounts stay denied.",
+    "singleHop": true
+  }
+}
