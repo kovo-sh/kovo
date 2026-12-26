@@ -1,15 +1,22 @@
 /**
  * P2-2A-5b: the `observational_quotient` causal effect primitive (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM,
  * zero-regex, zero-wordlist). A differential input in ONE decoded request leaf (the slot) is judged as a quotient of
- * six host-sealed arms on the one shared host order counter: two repeated baselines then two true / false pairs nested
- * ABBA (`base_1 < base_2 < t1 < f1 < f2 < t2`, or the `f1 < t1 < t2 < f2` mirror). Each arm maps to an exact
- * observation class on ONE plane, or to `ambiguous`; only a `differs` relation is ever credited (`ambiguous !==
- * differs`):
- *  - `http_abba`: the response (status + Unicode tokens) modulo repeat drift `Noise = Drift(base_1, base_2) ∪
- *    Drift(t1, t2) ∪ Drift(f1, f2)` (`httpQuotient`); confirms `base ≈ true ≠ false` across both pairs only on a
- *    true / false difference outside Noise (every difference inside Noise is `ambiguous`). Its operands stay
- *    pairwise-fresh host-minted, token-symmetric and ABBA-ordered (`pairControl`); any other plane kind rejects
- *    (`plane_unsupported`);
+ * host-sealed arms on the one shared host order counter: two repeated baselines, then true / false pairs. Each arm maps
+ * to an exact observation class on ONE plane, or to `ambiguous`; only a `differs` relation is ever credited
+ * (`ambiguous !== differs`):
+ *  - `http_abba`: the response (status + Unicode tokens) modulo repeat drift `Noise = Drift(bases) ∪ Drift(trues) ∪
+ *    Drift(falses)` (`pairedHttpQuotient`); holds `base ≈ true ≠ false` across every pair only on a true / false
+ *    difference outside Noise (every difference inside Noise is `ambiguous`);
+ *  - `status_abba`: the response status alone, for a lookup whose false predicate finds no row: every baseline and true
+ *    arm answers one identical `2xx`, every false arm one identical `403` / `404` (`statusQuotient`). A `401`, a `429`,
+ *    a validation refusal or a `5xx` is no lookup denial (`false_arm_error`).
+ *    Operands of both planes stay pairwise-fresh host-minted and token-symmetric (`pairControl`); any other plane kind
+ *    rejects (`plane_unsupported`). A first-order round is one of two shapes:
+ *     - the six-arm SCREEN (`base_1 < base_2 < t1 < f1 < f2 < t2`, or the `f1 < t1 < t2 < f2` mirror): its two pairs
+ *       carry no attested orientation draw, so a clean page laid out by a hash of the query splits it like a predicate
+ *       with probability 1/16. It names every other defect and never confirms (`schedule_entropy_too_low`);
+ *     - the host-randomized schedule (`randomizedQuotient`): `K >= 16` ADJACENT pairs, each sent true first or false
+ *       first by its own CSPRNG bit drawn after every pre-window exchange (`FIRST_ORDER_PAIR_FLOOR` has the bound);
  *  - `stored_trigger_abba` (two-step `store -> trigger`, `storedScheduleQuotient`): NOT six arms but `2 + 2K` STORE
  *    steps (the slot rides them), two baselines then `K >= 34` ADJACENT pairs (`[inj[2k], inj[2k + 1]]`, one true and
  *    one false step each, pairwise-fresh host canaries), each store followed by one host-sent trigger read on one
@@ -27,9 +34,9 @@
  *    `<= 2 / |O_34| = 2^-32.9988` (`STORED_SCHEDULE_PAIR_FLOOR`). Balance and non-alternation remove the schedules a
  *    deterministic first-seen / last-seen or period-2 / period-4 twin matches outright.
  * Ported `query-differential.ts` guards: causal ordering, `route_mismatch`, `operation_unbound`,
- * `request_contradicted`, `same_request_arms`, `true_arm_replays_baseline`, `false_arm_error` (plus fresh repeats and
- * all six arms `2xx`). The observational plane (`http_abba`) credits `base ≈ true ≠ false` only over controlled,
- * host-fresh operands (`operandControl`). Council 2 M2 deleted the `db_wire_ast_diff` whole-window
+ * `request_contradicted`, `same_request_arms`, `true_arm_replays_baseline`, `false_arm_error` (plus fresh repeats).
+ * The first-order planes credit `base ≈ true ≠ false` only over controlled,
+ * host-fresh operands (`pairControl`). Council 2 M2 deleted the `db_wire_ast_diff` whole-window
  * query-multiset plane (it diffed skeletons of unstripped literals); a statement-journal SQL breakout is the 1-request
  * Token-Containment Law (`sql-containment.ts`). Every failure is a typed miss in the evaluator's
  * `CausalRejectCode`.
@@ -43,7 +50,7 @@ import {
   type DriftRead,
 } from '../../../core/text/unicode-tokens.ts'
 import { booleanCarrierRejection } from '../../support/boolean-pair.ts'
-import { foldStatus, outcomeIsOk } from '../../support/typed-outcome.ts'
+import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsOk } from '../../support/typed-outcome.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
 /**
@@ -94,15 +101,47 @@ export type QuotientCanary =
 /** One host-minted canary per ABBA round (`round_1` = `true_1 / false_1`); the observational planes' fresh words. */
 export type QuotientRound = 'round_1' | 'round_2'
 export type RoundCanaries = Readonly<Record<QuotientRound, QuotientCanary>>
-/** The six-arm plane (a stored schedule is `StoredSchedulePlane`). */
+/** What a first-order arm is observed on: the whole response, or its status alone (module doc). */
+export type FirstOrderPlaneKind = 'http_abba' | 'status_abba'
+/** The six-arm screen's plane (a randomized schedule is `RandomizedPlane`, a stored one `StoredSchedulePlane`). */
 export type ObservationPlane = {
-  readonly kind: 'http_abba'
+  readonly kind: FirstOrderPlaneKind
   readonly operandCanaries: RoundCanaries
 }
 export interface ObservationalQuotientInput {
   readonly slot: string
   readonly arms: Readonly<Record<QuotientArmName, QuotientArm>>
   readonly plane: ObservationPlane
+}
+
+/** The false-confirmation bound a finding must clear, `2^-32`, over the two independent rounds it always needs. */
+const SOUNDNESS_BITS = 32
+const INDEPENDENT_ROUNDS = 2
+/**
+ * Pair floor of a first-order randomized schedule: `K = 16` per round. The host draws each pair's orientation with one
+ * independent uniform CSPRNG bit after all pre-window traffic. A clean (non-evaluating) target cannot tell a pair's true
+ * operand from its false one (`pairControl`), so the side of each pair it renders `≈ base` is independent of the drawn
+ * vector `o`: whatever it keys on, exactly one of the `2^K` equiprobable vectors matches it, probability `2^-K` a round.
+ * A finding needs both of its independently drawn prove rounds to confirm: `2^-2K <= 2^-32` iff `K >= 16`. (A layout
+ * keyed on an independent hash of each request also needs every single arm to land right: `(p(1 - p))^K <= 2^-2K`, so
+ * `2^-32` in one round.) This is a derived soundness bound, not a tuning cap. The draw is uniform over all of
+ * `{0, 1}^K`: excluding any vector would only raise the match probability of the rest.
+ */
+export const FIRST_ORDER_PAIR_FLOOR = SOUNDNESS_BITS / INDEPENDENT_ROUNDS
+/** A first-order schedule: two baselines, then `2K` injected arms; pair `k` is the adjacent `[2k], [2k + 1]`. */
+export interface RandomizedSchedule<A = QuotientArm> {
+  readonly scheduleCustody: ScheduleCustody
+  readonly baselines: readonly [A, A]
+  readonly injected: readonly { readonly polarity: StoredPolarity; readonly arm: A }[]
+}
+export interface RandomizedPlane<A = QuotientArm> extends RandomizedSchedule<A> {
+  readonly kind: FirstOrderPlaneKind
+  /** Pair `k`'s host-minted canary. */
+  readonly pairCanaries: readonly QuotientCanary[]
+}
+export interface RandomizedQuotientInput {
+  readonly slot: string
+  readonly plane: RandomizedPlane
 }
 
 /**
@@ -122,11 +161,11 @@ export interface StoredStep<A = QuotientArm> {
 export interface StoredInjectedStep<A = QuotientArm> extends StoredStep<A> {
   readonly polarity: StoredPolarity
 }
-/** Who drew the orientation vector: the host, by CSPRNG from `O_K` after all pre-window traffic, or no attested draw. */
-export type StoredScheduleCustody = 'host_randomized' | 'unattested'
+/** Who drew the orientation vector: the host, by CSPRNG after all pre-window traffic, or no attested draw. */
+export type ScheduleCustody = 'host_randomized' | 'unattested'
 /** The `2 + 2K` steps in host send order: pair `k` is the adjacent `[injected[2k], injected[2k + 1]]`. */
 export interface StoredSchedule<A = QuotientArm> {
-  readonly scheduleCustody: StoredScheduleCustody
+  readonly scheduleCustody: ScheduleCustody
   readonly baselines: readonly [StoredStep<A>, StoredStep<A>]
   readonly injected: readonly StoredInjectedStep<A>[]
 }
@@ -139,9 +178,12 @@ export interface StoredQuotientInput {
   readonly slot: string
   readonly plane: StoredSchedulePlane
 }
-const isStoredInput = (
-  i: ObservationalQuotientInput | StoredQuotientInput,
-): i is StoredQuotientInput => i.plane.kind === 'stored_trigger_abba'
+export type QuotientEffectInput =
+  | ObservationalQuotientInput
+  | RandomizedQuotientInput
+  | StoredQuotientInput
+const isStoredInput = (i: QuotientEffectInput): i is StoredQuotientInput =>
+  i.plane.kind === 'stored_trigger_abba'
 
 export interface ObservationalQuotientStageMove {
   readonly causal_spec_malformed: 'cite_projected_arms'
@@ -213,14 +255,20 @@ const before = (a: { readonly endOrder: number }, b: { readonly startOrder: numb
   a.endOrder < b.startOrder
 const is2xx = (r: QuotientResponse): boolean =>
   r.kind === 'whole' && outcomeIsOk(foldStatus(r.status))
+/** A lookup that found no (visible) row: `403` / `404`, never a `401` (a lost session), `410`, `429` or validation refusal. */
+export const isLookupDenialStatus = (status: number): boolean => {
+  const o = foldStatus(status)
+  return outcomeIsDeniedOrNotFound(o) && o.kind !== 'unauthenticated'
+}
 type Decoded = Extract<QuotientRequest, { kind: 'decoded' }>
 
 /** Judges one `observational_quotient` effect (module doc); pure: the same input always yields the same result. */
 export function evaluateObservationalQuotientEffect(
   probeId: string,
-  i: ObservationalQuotientInput | StoredQuotientInput,
+  i: QuotientEffectInput,
 ): ObservationalQuotientResult {
   if (isStoredInput(i)) return storedScheduleQuotient(probeId, i.slot, i.plane)
+  if (!('arms' in i)) return randomizedQuotient(probeId, i.slot, i.plane)
   const a = i.arms
   const all = ARM_NAMES.map(n => a[n])
   if (new Set(all.map(x => x.exchangeId)).size !== all.length) return spec('duplicate_exchange')
@@ -258,15 +306,65 @@ export function evaluateObservationalQuotientEffect(
     v.false_2 === v.base_1
   )
     return uncontrolled('same_request_repeats')
-  // Response plane: every arm whole and 2xx (a false arm error is no observable predicate result).
-  if (all.some(x => x.response.kind === 'truncated')) return unwitnessed('response_truncated')
-  if (![a.base_1, a.base_2].every(x => is2xx(x.response))) return uncontrolled('baseline_error')
-  if (![a.true_1, a.true_2].every(x => is2xx(x.response))) return unwitnessed('true_arm_error')
-  if (![a.false_1, a.false_2].every(x => is2xx(x.response))) return uncontrolled('false_arm_error')
   const p = i.plane
-  // A cast or decoded plane of any other kind (the retired `db_snapshot_diff` included) observes nothing: fail closed.
-  if (p.kind !== 'http_abba') return spec(`plane_unsupported:${canon(p)}`)
-  return controlled(v, p.operandCanaries, httpQuotient(a))
+  // Two pairs of unattested orientation carry no schedule entropy: a clean screen never confirms.
+  return (
+    firstOrderPlane(
+      p,
+      [a.base_1.response, a.base_2.response],
+      [a.true_1.response, a.true_2.response],
+      [a.false_1.response, a.false_2.response],
+    ) ??
+    pairControl(v.base_1, [
+      [v.true_1, v.false_1, p.operandCanaries.round_1],
+      [v.true_2, v.false_2, p.operandCanaries.round_2],
+    ]) ??
+    uncontrolled('schedule_entropy_too_low')
+  )
+}
+
+/** The response plane of a first-order round: every arm whole, no arm error, then the plane's quotient; `null` = holds. */
+function firstOrderPlane(
+  p: { readonly kind: FirstOrderPlaneKind },
+  base: readonly [QuotientResponse, QuotientResponse],
+  trues: readonly QuotientResponse[],
+  falses: readonly QuotientResponse[],
+): Fail | null {
+  if ([...base, ...trues, ...falses].some(r => r.kind === 'truncated'))
+    return unwitnessed('response_truncated')
+  if (!base.every(is2xx)) return uncontrolled('baseline_error')
+  if (!trues.every(is2xx)) return unwitnessed('true_arm_error')
+  // A false arm error is no observable predicate result, but a lookup denial is exactly what the status plane reads.
+  const observable =
+    p.kind === 'status_abba'
+      ? (r: QuotientResponse) => r.kind === 'whole' && isLookupDenialStatus(r.status)
+      : is2xx
+  if (!falses.every(observable)) return uncontrolled('false_arm_error')
+  switch (p.kind) {
+    case 'http_abba':
+      return pairedHttpQuotient(base, trues, falses)
+    case 'status_abba':
+      return statusQuotient(base, trues, falses)
+    default: {
+      // A cast or decoded plane of any other kind (the retired `db_snapshot_diff` included) observes nothing.
+      const unknown: never = p.kind
+      void unknown
+      return spec(`plane_unsupported:${canon(p)}`)
+    }
+  }
+}
+
+/** `status_abba`: one identical `2xx` over every baseline and true arm, one identical lookup denial over every false arm. */
+function statusQuotient(
+  base: readonly QuotientResponse[],
+  trues: readonly QuotientResponse[],
+  falses: readonly QuotientResponse[],
+): Fail | null {
+  const statuses = (rs: readonly QuotientResponse[]) =>
+    new Set(rs.map(r => (r.kind === 'whole' ? r.status : null)))
+  if (statuses(base).size !== 1) return unwitnessed('ambiguous_baseline_volatile')
+  if (statuses([...base, ...trues]).size !== 1) return unwitnessed('true_not_baseline_equivalent')
+  return statuses(falses).size === 1 ? null : unwitnessed('ambiguous_repeat_volatile')
 }
 
 /**
@@ -304,7 +402,7 @@ function sharedRegion(t: string, f: string): readonly [string, string] {
 }
 
 /**
- * Operand control for the observational plane, checked after the plane's quotient so every plane defect keeps its own
+ * Operand control over a round's `[true, false, canary]` pairs, checked after the plane's quotient so every plane defect keeps its own
  * reason (as `query-differential.ts`). `base ≈ true ≠ false` is a predicate result only when nothing but evaluation
  * can split the arms:
  *  - `intentional_query_dsl_slot`: the baseline carrier is a scalar literal, never a query-DSL clause evaluated by design;
@@ -320,16 +418,6 @@ function sharedRegion(t: string, f: string): readonly [string, string] {
  *    search over `base w1 w2` vs `base w2 w1` with `w1 w2` in the data); a fresh word no stored value carries leaves
  *    only evaluation to split the arms.
  */
-function operandControl(
-  v: Readonly<Record<QuotientArmName, string>>,
-  canaries: RoundCanaries,
-): Fail | null {
-  return pairControl(v.base_1, [
-    [v.true_1, v.false_1, canaries.round_1],
-    [v.true_2, v.false_2, canaries.round_2],
-  ])
-}
-/** `operandControl` over any number of `[true, false, canary]` pairs (a stored schedule's K pairs). */
 function pairControl(
   base: string,
   pairs: readonly (readonly [string, string, QuotientCanary])[],
@@ -359,41 +447,21 @@ function pairControl(
   }
   return null
 }
-const controlled = (
-  v: Readonly<Record<QuotientArmName, string>>,
-  canaries: RoundCanaries,
-  r: ObservationalQuotientResult,
-): ObservationalQuotientResult => (r.ok ? (operandControl(v, canaries) ?? r) : r)
-
 const httpClass = (r: QuotientResponse): Obs =>
   r.kind === 'whole' ? cls(canon([r.status, r.text])) : AMBIGUOUS
 
 /**
- * `http_abba` modulo repeat drift (module doc). An arm's read carries the token slots where its same-request repeat
- * drifted (`noiseFloor(arm, repeat)`); `true ≈ base` is checked modulo the two pairs' own drift, then each true read
- * also carries the baseline's drift (aligned onto its own tokens), so `true ≠ false` is credited only on a hunk that
- * neither lies in nor touches a Noise slot. Over the alignment ceiling fails closed.
- */
-const httpQuotient = (
-  a: Readonly<Record<QuotientArmName, QuotientArm>>,
-): ObservationalQuotientResult =>
-  pairedHttpQuotient(
-    [a.base_1.response, a.base_2.response],
-    [a.true_1.response, a.true_2.response],
-    [a.false_1.response, a.false_2.response],
-  )
-
-/**
- * `httpQuotient` over K true / K false reads: each pair index once takes the reference (its true and false read first,
- * the same polarity's other reads its repeats), so every true read is checked `≈ base` modulo all true drift, and
- * `true ≠ false` credits only a hunk outside every true, false and baseline drift slot (all K reads of a polarity
- * agree there).
+ * `http_abba` modulo repeat drift (module doc) over K true / K false reads; `null` = `base ≈ true ≠ false` holds. A read
+ * carries the token slots where its polarity's other reads drifted (`noiseFloor(read, ...repeats)`). Each pair index
+ * once takes the reference (its true and false read first), so every true read is checked `≈ base` modulo all true
+ * drift, and `true ≠ false` credits only a hunk that neither lies in nor touches a true, false or baseline drift slot
+ * (all K reads of a polarity agree there). Over the alignment ceiling fails closed.
  */
 function pairedHttpQuotient(
   base: readonly [QuotientResponse, QuotientResponse],
   trues: readonly QuotientResponse[],
   falses: readonly QuotientResponse[],
-): ObservationalQuotientResult {
+): Fail | null {
   const toks = (r: QuotientResponse): readonly string[] =>
     r.kind === 'whole' ? [`status:${r.status}`, ...unicodeTokens(r.text)] : []
   const noiseFloor = (...repeats: QuotientResponse[]): DriftRead | null => {
@@ -425,7 +493,123 @@ function pairedHttpQuotient(
       return unwitnessed('false_arm_not_differs')
     return unwitnessed(baseDrift ? 'ambiguous_baseline_volatile' : 'ambiguous_repeat_volatile')
   }
-  return Object.freeze({ ok: true, entropyBits: 0 })
+  return null
+}
+
+type Injected<A> = { readonly polarity: StoredPolarity; readonly arm: A }
+/** The pairs `[inj[2k], inj[2k + 1]]` split by polarity (`null`: odd length, or a pair that is not one true, one false). */
+function adjacentPairs<S extends { readonly polarity: StoredPolarity }>(
+  inj: readonly S[],
+): { readonly trues: S[]; readonly falses: S[]; readonly trueFirst: boolean[] } | null {
+  const isPolarity = (x: unknown): boolean => x === 'true' || x === 'false'
+  if (inj.length % 2 !== 0 || !inj.every(s => isPolarity(s.polarity))) return null
+  const pairs = Array.from(
+    { length: inj.length / 2 },
+    (_, k) => [inj[2 * k]!, inj[2 * k + 1]!] as const,
+  )
+  if (pairs.some(([a, b]) => a.polarity === b.polarity)) return null
+  const trueFirst = pairs.map(([a]) => a.polarity === 'true')
+  return {
+    trues: pairs.map(([a, b], k) => (trueFirst[k] ? a : b)),
+    falses: pairs.map(([a, b], k) => (trueFirst[k] ? b : a)),
+    trueFirst,
+  }
+}
+
+/** `null` when the host attests it drew the schedule; an unattested (or unknown) custody never controls it. */
+function custodyMiss(custody: ScheduleCustody, code: string): Fail | null {
+  switch (custody) {
+    case 'host_randomized':
+      return null
+    case 'unattested':
+      return uncontrolled(code)
+    default: {
+      const unknown: never = custody
+      return uncontrolled(`${code}:${canon(unknown)}`)
+    }
+  }
+}
+
+/** The request plane of a schedule's slot-carrying arms: the baseline value and each pair's `[true, false, canary]`. */
+function scheduleOperands(
+  slot: string,
+  baselines: readonly QuotientArm[],
+  pairs: readonly (readonly [QuotientArm, QuotientArm, QuotientCanary])[],
+): Fail | { readonly base: string; readonly pairs: [string, string, QuotientCanary][] } {
+  const arms = [...baselines, ...pairs.flatMap(([t, f]) => [t, f])]
+  if (arms.some(x => x.request.kind === 'contradicted')) return spec('request_contradicted')
+  if (arms.some(x => x.request.kind === 'truncated')) return unwitnessed('request_truncated')
+  const v = slotValues(
+    slot,
+    arms.map(x => x.request as Decoded),
+  )
+  if ('ok' in v) return v
+  const [base, base2, ...iv] = v
+  if (base !== base2) return spec('baseline_not_repeated')
+  const operands = pairs.map(([, , c], k): [string, string, QuotientCanary] => [
+    iv[2 * k]!,
+    iv[2 * k + 1]!,
+    c,
+  ])
+  if (operands.some(([t, f]) => t === f)) return uncontrolled('same_request_arms')
+  if (operands.some(([t]) => t === base)) return uncontrolled('true_arm_replays_baseline')
+  if (new Set(iv).size !== iv.length || iv.includes(base!))
+    return uncontrolled('same_request_repeats')
+  return { base: base!, pairs: operands }
+}
+
+/**
+ * The first-order randomized schedule (module doc), judged in the six-arm precedence: schedule custody, shape and
+ * entropy, exchange identity, stamps, the one strict host-order chain, the request plane, the response plane over all K
+ * pairs, operand control. Discharges with the orientation draw's entropy: one uniform bit per pair.
+ */
+function randomizedQuotient(
+  probeId: string,
+  slot: string,
+  p: RandomizedPlane,
+): ObservationalQuotientResult {
+  const unattested = custodyMiss(p.scheduleCustody, 'schedule_unattested')
+  if (unattested !== null) return unattested
+  const shape = adjacentPairs<Injected<QuotientArm>>(p.injected)
+  if (shape === null) return uncontrolled('schedule_not_paired')
+  const entropyBits = shape.trueFirst.length
+  if (entropyBits < FIRST_ORDER_PAIR_FLOOR) return uncontrolled('schedule_entropy_too_low')
+  if (p.pairCanaries.length !== entropyBits) return spec('canary_not_host_minted')
+  const all = [...p.baselines, ...p.injected.map(s => s.arm)]
+  if (new Set(all.map(x => x.exchangeId)).size !== all.length) return spec('duplicate_exchange')
+  if (!p.injected.some(s => s.arm.exchangeId === probeId)) return spec('effect_omits_probe')
+  const epoch = all[0]!.span.orderEpochId
+  if (!all.every(x => stampedOn(epoch, x.span))) return spec('arm_stamp_malformed')
+  if (all.some((x, k) => k > 0 && !before(all[k - 1]!.span, x.span)))
+    return uncontrolled('arms_not_ordered')
+  const { trues, falses } = shape
+  const o = scheduleOperands(
+    slot,
+    p.baselines,
+    trues.map((t, k) => [t.arm, falses[k]!.arm, p.pairCanaries[k]!]),
+  )
+  if ('ok' in o) return o
+  return (
+    firstOrderPlane(
+      p,
+      [p.baselines[0].response, p.baselines[1].response],
+      trues.map(t => t.arm.response),
+      falses.map(f => f.arm.response),
+    ) ??
+    pairControl(o.base, o.pairs) ??
+    Object.freeze({ ok: true, entropyBits })
+  )
+}
+
+/** `log2(|O_K| / 2)`: the stored draw's match entropy (`STORED_SCHEDULE_PAIR_FLOOR`; 32.9988 bits at `K = 34`). */
+function storedScheduleEntropyBits(k: number): number {
+  const edge = Math.floor(k / 4)
+  let [choose, size] = [1, 0]
+  for (let t = 0; t <= k; t += 1) {
+    if (t >= edge && t <= k - edge) size += choose
+    choose = (choose * (k - t)) / (t + 1)
+  }
+  return Math.log2((size - 2) / 2)
 }
 
 /**
@@ -436,24 +620,18 @@ function pairedHttpQuotient(
  */
 function storedPairShape(
   inj: readonly StoredInjectedStep[],
-): Fail | { readonly trues: StoredInjectedStep[]; readonly falses: StoredInjectedStep[] } {
-  const isPolarity = (x: unknown): boolean => x === 'true' || x === 'false'
-  if (inj.length % 2 !== 0 || !inj.every(s => isPolarity(s.polarity)))
-    return uncontrolled('stored_schedule_predictable')
+): Fail | NonNullable<ReturnType<typeof adjacentPairs<StoredInjectedStep>>> {
+  if (inj.length % 2 !== 0) return uncontrolled('stored_schedule_predictable')
   const kCount = inj.length / 2
+  const shape = adjacentPairs(inj)
   if (kCount < STORED_SCHEDULE_PAIR_FLOOR) return uncontrolled('stored_schedule_too_short')
-  const pairs = Array.from({ length: kCount }, (_, k) => [inj[2 * k]!, inj[2 * k + 1]!] as const)
-  if (pairs.some(([a, b]) => a.polarity === b.polarity))
-    return uncontrolled('stored_schedule_predictable')
-  const o = pairs.map(([a]) => a.polarity === 'true')
+  if (shape === null) return uncontrolled('stored_schedule_predictable')
+  const o = shape.trueFirst
   const tfCount = o.filter(Boolean).length
   if (Math.min(tfCount, kCount - tfCount) < Math.floor(kCount / 4))
     return uncontrolled('stored_schedule_predictable')
   if (!o.some((x, j) => j > 0 && x === o[j - 1])) return uncontrolled('stored_schedule_predictable')
-  return {
-    trues: pairs.map(([a, b], k) => (o[k] ? a : b)),
-    falses: pairs.map(([a, b], k) => (o[k] ? b : a)),
-  }
+  return shape
 }
 
 /**
@@ -466,16 +644,8 @@ function storedScheduleQuotient(
   slot: string,
   p: StoredSchedulePlane,
 ): ObservationalQuotientResult {
-  switch (p.scheduleCustody) {
-    case 'host_randomized':
-      break
-    case 'unattested':
-      return uncontrolled('stored_schedule_unattested')
-    default: {
-      const unknown: never = p.scheduleCustody
-      return uncontrolled(`stored_schedule_unattested:${canon(unknown)}`)
-    }
-  }
+  const unattested = custodyMiss(p.scheduleCustody, 'stored_schedule_unattested')
+  if (unattested !== null) return unattested
   const inj = p.injected
   const shape = storedPairShape(inj)
   if ('ok' in shape) return shape
@@ -494,22 +664,12 @@ function storedScheduleQuotient(
     if (next !== undefined && !before(s.trigger.span, next.store.span))
       return uncontrolled('trigger_bracket_unbound')
   }
-  const stores = steps.map(s => s.store)
-  if (stores.some(x => x.request.kind === 'contradicted')) return spec('request_contradicted')
-  if (stores.some(x => x.request.kind === 'truncated')) return unwitnessed('request_truncated')
-  const v = slotValues(
+  const o = scheduleOperands(
     slot,
-    stores.map(x => x.request as Decoded),
+    p.baselines.map(s => s.store),
+    trues.map((t, k) => [t.store, falses[k]!.store, p.pairCanaries[k]!]),
   )
-  if ('ok' in v) return v
-  const [base, base2, ...iv] = v
-  if (base !== base2) return spec('baseline_not_repeated')
-  const valueOf = (s: StoredInjectedStep): string => iv[inj.indexOf(s)]!
-  const pairs = trues.map((t, k) => [valueOf(t), valueOf(falses[k]!), p.pairCanaries[k]!] as const)
-  if (pairs.some(([t, f]) => t === f)) return uncontrolled('same_request_arms')
-  if (pairs.some(([t]) => t === base)) return uncontrolled('true_arm_replays_baseline')
-  if (new Set(iv).size !== iv.length || iv.includes(base!))
-    return uncontrolled('same_request_repeats')
+  if ('ok' in o) return o
   const triggers = steps.map(s => s.trigger)
   if (triggers.some(x => x.request.kind === 'contradicted')) return spec('request_contradicted')
   if (triggers.some(x => x.request.kind === 'truncated')) return unwitnessed('request_truncated')
@@ -532,12 +692,13 @@ function storedScheduleQuotient(
     if (!ok(trues)) return unwitnessed('true_arm_error')
     if (!ok(falses)) return uncontrolled('false_arm_error')
   }
-  const r = pairedHttpQuotient(
+  const quotient = pairedHttpQuotient(
     [p.baselines[0].trigger.response, p.baselines[1].trigger.response],
     trues.map(s => s.trigger.response),
     falses.map(s => s.trigger.response),
   )
-  return r.ok ? (pairControl(base!, pairs) ?? r) : r
+  const entropyBits = storedScheduleEntropyBits(trues.length)
+  return quotient ?? pairControl(o.base, o.pairs) ?? Object.freeze({ ok: true, entropyBits })
 }
 
 /**
@@ -547,9 +708,6 @@ function storedScheduleQuotient(
 export const observationalQuotientEffectModule = definePureEffectModule({
   kind: 'observational_quotient',
   boundary: 'dimension',
-  evaluate: (
-    ctx,
-    input: ObservationalQuotientInput | StoredQuotientInput,
-  ): EffectDischarge<ObservationalQuotientMiss> =>
+  evaluate: (ctx, input: QuotientEffectInput): EffectDischarge<ObservationalQuotientMiss> =>
     evaluateObservationalQuotientEffect(ctx.probe.fact.exchangeId, input),
 })

@@ -1,8 +1,8 @@
 /**
  * `query_differential` custody builder (`layer: verify`, synchronous, zero sends): the differential windows the host
  * already recorded or replayed (`preparations/query-differential.ts`) -> the untouched `observational_quotient` kernel
- * adapter, through `judgeKernelWithKis` (the family's KIS codec captures every window judged). The first six-arm window
- * decides the round unless the kernel rejects it and confirms one of its fallbacks (an untried boolean style's window, or
+ * adapter, through `judgeKernelWithKis` (the family's KIS codec captures every window judged). The first window (its
+ * six-arm screen, or the host-randomized schedule a clean screen earned) decides the round unless the kernel rejects it and confirms one of its fallbacks (an untried boolean style's window, or
  * the host-randomized two-step `store -> trigger` schedule of a stored filter). The script's own return value is never
  * consulted.
  *
@@ -17,12 +17,14 @@ import type {
   QueryDiffExchange,
   QueryDiffRound,
   QueryDiffVulnClass,
+  RandomizedQueryDiffRound,
   SqlContainmentRound,
   StoredQueryDiffRound,
 } from '../../../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import type {
   QuotientArmName,
   QuotientCanary,
+  RandomizedSchedule,
   RoundCanaries,
   StoredSchedule,
   StoredStep,
@@ -223,6 +225,37 @@ export function sealSixArmRound(
   }
 }
 
+/** Seals one first-order host-randomized schedule: every arm, and pair `k`'s canary from the mint its two arms carry. */
+export function sealRandomizedRound(
+  core: ProveHostCore,
+  state: RoundState,
+  vulnClass: QueryDiffVulnClass,
+  s: RandomizedSchedule<RecordedRoundExchange>,
+): RandomizedQueryDiffRound {
+  const seal = exchangeSealer(core, state)
+  return {
+    vulnClass,
+    order: 'randomized_pairs',
+    scheduleCustody: s.scheduleCustody,
+    baselines: [seal(s.baselines[0]), seal(s.baselines[1])],
+    injected: s.injected.map(x => ({ polarity: x.polarity, arm: seal(x.arm) })),
+    pairCanaries: pairCanariesOf(state, s.injected, x => x.arm),
+  }
+}
+
+/** Each adjacent pair's canary, its true arm first to `roundCanaryOf` (one-polarity pairs carry no host canary). */
+const pairCanariesOf = <S extends { readonly polarity: 'true' | 'false' }>(
+  state: RoundState,
+  injected: readonly S[],
+  armOf: (s: S) => RecordedRoundExchange,
+): QuotientCanary[] =>
+  Array.from({ length: Math.floor(injected.length / 2) }, (_, k) => {
+    const [a, b] = [injected[2 * k]!, injected[2 * k + 1]!]
+    if (a.polarity === b.polarity) return MODEL_SUPPLIED
+    const [t, f] = a.polarity === 'true' ? [a, b] : [b, a]
+    return roundCanaryOf(state, armOf(t), armOf(f))
+  })
+
 /**
  * Seals one host-randomized stored schedule: every store and trigger (`exchangeSealer`), the host's
  * `scheduleCustody`, and pair `k`'s canary from the mint record its adjacent stores `injected[2k]` /
@@ -239,21 +272,13 @@ export function sealStoredRound(
     store: seal(x.store),
     trigger: seal(x.trigger),
   })
-  const pairs = Array.from(
-    { length: Math.floor(s.injected.length / 2) },
-    (_, k) => [s.injected[2 * k]!, s.injected[2 * k + 1]!] as const,
-  )
   return {
     vulnClass,
     order: 'store_then_trigger',
     scheduleCustody: s.scheduleCustody,
     baselines: [step(s.baselines[0]), step(s.baselines[1])],
     injected: s.injected.map(x => ({ polarity: x.polarity, ...step(x) })),
-    pairCanaries: pairs.map(([a, b]) => {
-      if (a.polarity === b.polarity) return MODEL_SUPPLIED
-      const [t, f] = a.polarity === 'true' ? [a, b] : [b, a]
-      return roundCanaryOf(state, t.store, f.store)
-    }),
+    pairCanaries: pairCanariesOf(state, s.injected, x => x.store),
   }
 }
 
@@ -303,22 +328,27 @@ export function sealContainmentRound(
 const queryEvidence = (kind: ProveArtifactQueryEvidence) => ({ queryEvidence: kind })
 
 /** Every exchange a round cites, in window order (a stored round: each store, then its trigger; a containment: the probe). */
-const citedIdsOf = (round: QueryDiffRound): readonly string[] =>
-  'arms' in round
-    ? ARM_NAMES.map(n => round.arms[n].exchangeId)
-    : 'kind' in round
-      ? [round.probe.exchangeId]
-      : [...round.baselines, ...round.injected].flatMap(x => [
-          x.store.exchangeId,
-          x.trigger.exchangeId,
-        ])
+function citedIdsOf(round: QueryDiffRound): readonly string[] {
+  if ('arms' in round) return ARM_NAMES.map(n => round.arms[n].exchangeId)
+  if ('kind' in round) return [round.probe.exchangeId]
+  if (round.order === 'randomized_pairs')
+    return [...round.baselines, ...round.injected.map(x => x.arm)].map(e => e.exchangeId)
+  return [...round.baselines, ...round.injected].flatMap(x => [
+    x.store.exchangeId,
+    x.trigger.exchangeId,
+  ])
+}
 
-const mutatedIdsOf = (round: QueryDiffRound): readonly string[] =>
-  'arms' in round
-    ? ARM_NAMES.filter(n => n !== 'base_1' && n !== 'base_2').map(n => round.arms[n].exchangeId)
-    : 'kind' in round
-      ? [round.probe.exchangeId]
-      : round.injected.map(x => x.store.exchangeId)
+function mutatedIdsOf(round: QueryDiffRound): readonly string[] {
+  if ('arms' in round)
+    return ARM_NAMES.filter(n => n !== 'base_1' && n !== 'base_2').map(
+      n => round.arms[n].exchangeId,
+    )
+  if ('kind' in round) return [round.probe.exchangeId]
+  return round.order === 'randomized_pairs'
+    ? round.injected.map(x => x.arm.exchangeId)
+    : round.injected.map(x => x.store.exchangeId)
+}
 
 /** One sealed window on the untouched kernel, captured through the family's KIS codec. */
 export function judgeQueryDiffRound(port: JudgePort, round: QueryDiffRound): JudgedQueryDiffRound {
@@ -355,7 +385,11 @@ export const settle: ProjectorSettle<QueryDiffEvidence> = ({
     note: string,
   ) => {
     const out = queryDifferentialOutcomeOf(verdict)
-    const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds, ...queryEvidence(evidence) }
+    const { entropyBits } = verdict
+    const receipt = {
+      ...{ vulnClass, witnessId: out.witnessId, exchangeIds, entropyBits },
+      ...queryEvidence(evidence),
+    }
     return relayCustodyOutcome(out, path, receipt, `${out.reason}${note}`)
   }
   // E3: a confirmed containment round is the whole proof (one request); a reject rides the hint.

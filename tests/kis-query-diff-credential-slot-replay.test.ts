@@ -13,7 +13,11 @@ import {
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { captureQueryDifferentialSnapshot } from '../src/server/verify/replay/kis-query-differential-capsule.ts'
-import { sixArmRound, type QueryDiffExchange } from './helpers/query-diff-canaries.ts'
+import {
+  decidingRound,
+  sixArmRound,
+  type QueryDiffExchange,
+} from './helpers/query-diff-canaries.ts'
 
 const BASE = 'hunter2-plain'
 const WORDS = [
@@ -64,7 +68,7 @@ function roundOf(o: {
   const canary = (a: string, b: string) =>
     ({ kind: 'host_minted', value: `${a} ${b}`, entropyBits: 64 }) as const
   // A bound parameter matches the baseline alone.
-  return sixArmRound({
+  const screen = sixArmRound({
     vulnClass: 'sqli_boolean',
     baseline: read('base', 1, base, true),
     pair1: {
@@ -77,6 +81,7 @@ function roundOf(o: {
     },
     roundCanaries: { round_1: canary(a1, b1), round_2: canary(a2, b2) },
   })
+  return decidingRound(screen)
 }
 
 function replayOf(round: ReturnType<typeof roundOf>) {

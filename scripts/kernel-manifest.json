@@ -7431,10 +7431,12 @@
     {
       "file": "src/server/kernel/support/wire-body-identity.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
+      ]
     },
     {
       "file": "src/server/kernel/support/wire-capability-tokens.ts",

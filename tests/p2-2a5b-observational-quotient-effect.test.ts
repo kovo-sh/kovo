@@ -1,7 +1,7 @@
 /**
  * @kernel
  * P2-2A-5b: the zero-hub `observational_quotient` causal effect leaf. Two repeated baselines then two nested ABBA
- * true / false pairs confirm on the HTTP plane (`base ≈ true ≠ false`; the `db_wire_ast_diff` multiset plane is
+ * true / false pairs screen clean on the HTTP plane (`tests/lkd-w0c-quotient-hardening.test.ts` confirms the schedule) (`base ≈ true ≠ false`; the `db_wire_ast_diff` multiset plane is
  * deleted: C2 M2 `sql-containment.ts`, and the producer-less `db_snapshot_diff` plane: S6-003, so a cast plane of any
  * other kind rejects `plane_unsupported`); every ported query-differential guard, a non-2xx arm and an `ambiguous`
  * (volatile) relation reject with a typed miss.
@@ -98,6 +98,8 @@ const run = (edit: (i: Input) => void = () => {}, probe?: string): Observational
   return evaluateObservationalQuotientEffect(probe ?? probeId, input)
 }
 const reason = (r: ObservationalQuotientResult): string => (r.ok ? 'confirmed' : r.unsat.reason)
+/** A six-arm round with no defect of its own: the screen's best outcome (only a randomized schedule confirms). */
+const CLEAN_SCREEN = 'schedule_entropy_too_low'
 const expectReject = (r: ObservationalQuotientResult, code: string, why: string): void => {
   assert.equal(r.ok, false, why)
   if (!r.ok) {
@@ -114,20 +116,16 @@ const setSlot = (i: Input, n: QuotientArmName, value: string): void => {
   req(i, n).leaves[1]!.value = value
 }
 
-describe('observational_quotient: positive confirmations', () => {
-  test('http plane confirms', () => assert.equal(reason(run()), 'confirmed'))
+describe('observational_quotient: clean six-arm screens', () => {
+  test('a clean six-arm screen has no defect but its schedule entropy', () =>
+    assert.equal(reason(run()), CLEAN_SCREEN))
   test('a cast plane of any other kind (the retired db_snapshot_diff) rejects plane_unsupported', () => {
     const r = run(i => void ((i.plane as { kind: string }).kind = 'db_snapshot_diff'))
     expectReject(r, 'causal_spec_malformed', 'an unknown observation plane observes nothing')
     assert.ok(reason(r).startsWith('plane_unsupported:'), reason(r))
   })
 
-  test('the observational planes discharge no canary entropy', () => {
-    const h = run()
-    assert.ok(h.ok && h.entropyBits === 0)
-  })
-
-  test('mirror nesting (f1 < t1 < t2 < f2) confirms', () => {
+  test('mirror nesting (f1 < t1 < t2 < f2) screens clean', () => {
     const r = run(i => {
       const [t1, f1, t2, f2] = (['true_1', 'false_1', 'true_2', 'false_2'] as const).map(
         n => i.arms[n].span,
@@ -140,7 +138,7 @@ describe('observational_quotient: positive confirmations', () => {
       swap(t1, f1) // f1 < t1 < f2 < t2
       swap(f2, t2) // f1 < t1 < t2 < f2
     })
-    assert.equal(reason(r), 'confirmed')
+    assert.equal(reason(r), CLEAN_SCREEN)
   })
 
   test('registry dispatches the discovered module for the probe arm', () => {
@@ -148,7 +146,7 @@ describe('observational_quotient: positive confirmations', () => {
     const mod = CAUSAL_EFFECT_REGISTRY.observational_quotient
     assert.equal(mod.boundary, 'dimension')
     const ctx = { probe: { fact: { exchangeId: probeId } } } as unknown as EffectContext
-    assert.ok(mod.evaluate(ctx, input).ok)
+    assert.deepEqual(mod.evaluate(ctx, input), evaluateObservationalQuotientEffect(probeId, input))
   })
 })
 
@@ -358,7 +356,7 @@ describe('observational_quotient: R3-05 FP parity pin replay', () => {
           byId.get(id)!.pathAndQuery = `/api/v1/catalog?q=${encodeURIComponent(q)}`
       }),
     )
-    assert.equal(reason(r), 'confirmed')
+    assert.equal(reason(r), CLEAN_SCREEN)
   })
   test('S6-003 unknown-plane pin: the confirming twin on a cast non-http_abba plane rejects plane_unsupported', () => {
     const twin = fromPin(byId => {
@@ -371,7 +369,7 @@ describe('observational_quotient: R3-05 FP parity pin replay', () => {
       ] as const)
         byId.get(id)!.pathAndQuery = `/api/v1/catalog?q=${encodeURIComponent(q)}`
     })
-    assert.equal(reason(evaluateObservationalQuotientEffect('t2', twin)), 'confirmed')
+    assert.equal(reason(evaluateObservationalQuotientEffect('t2', twin)), CLEAN_SCREEN)
     ;(twin.plane as { kind: string }).kind = 'db_snapshot_diff'
     const r = evaluateObservationalQuotientEffect('t2', twin)
     expectReject(r, 'causal_spec_malformed', 'a retired / unknown plane observes nothing')
@@ -480,7 +478,7 @@ describe('observational_quotient: operand control on the observational planes (p
       true_1: 'widget~k3q.m7z~k3q.m7z~lamp',
       false_1: 'widget~k3q.m7z~m7z.k3q~lamp',
     })
-    assert.equal(reason(run(extra)), 'confirmed')
+    assert.equal(reason(run(extra)), CLEAN_SCREEN)
     // The two rounds' canaries share a word: not pairwise-fresh.
     const shared = run(i => {
       const c = i.plane
@@ -502,7 +500,7 @@ describe('observational_quotient: operand control on the observational planes (p
     const draw = run(i => {
       canaries(i).round_1 = { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 30 }
     })
-    assert.equal(reason(draw), 'confirmed')
+    assert.equal(reason(draw), CLEAN_SCREEN)
     const inBase = run(i => {
       canaries(i).round_1 = { kind: 'host_minted', value: 'widget.k3q.m7z', entropyBits: 128 }
     })
