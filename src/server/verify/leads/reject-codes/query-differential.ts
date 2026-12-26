@@ -34,9 +34,13 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     // Every true / false difference lies inside repeat-drift Noise: a Tier 1 ceiling, never evidence either way.
     ambiguous_baseline_volatile: 'structural_block',
     ambiguous_repeat_volatile: 'structural_block',
-    // A2 / A5#4 two-step `store -> trigger` round: the six trigger reads must be one identical request (no slot or
-    // operand rides a trigger): re-send one fixed read after every store.
+    // A2 / A5#4 two-step `store -> trigger` round: the trigger reads must be one identical request (no slot or operand
+    // rides a trigger), or differ only in the id their own store's answer created: re-send that read after every store.
     trigger_variance: 'flash_suppliable',
+    // A store answer named no created id where the recorded ones did: nothing binds its trigger read.
+    created_id_unresolved: 'inconclusive',
+    // A created id repeats an operand or canary word, so the trigger would carry the operand: a re-prove draws new ones.
+    created_id_overlaps_operand: 'flash_suppliable',
     // The host sends each trigger right after its own store (`store_n < trigger_n < store_{n+1}`).
     trigger_not_after_store: 'script_defect',
     trigger_bracket_unbound: 'script_defect',

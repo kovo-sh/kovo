@@ -26,6 +26,7 @@ import {
   type QuotientCanary,
   type StoredPolarity,
 } from '../../src/server/kernel/causal/effects/observational-quotient-effect.ts'
+import type { StoredTriggerBinding } from '../../src/server/kernel/causal/effects/stored-trigger-binding.ts'
 import { listenDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { mintBooleanOperands } from '../../src/server/verify/coding-prove/prove-byte-parity.ts'
 import { drawStoredSchedule } from '../../src/server/verify/coding-prove/preparations/query-differential.ts'
@@ -219,6 +220,11 @@ export const oriented = (o: string): StoredPolarity[] =>
 
 export interface RoundOpts {
   readonly triggerCarriesSlot?: boolean
+  /** The trigger of a target whose every store creates an object: its binding, and the path read after `store`. */
+  readonly created?: {
+    readonly binding: StoredTriggerBinding
+    readonly pathAfter: (store: QueryDiffExchange) => string
+  }
 }
 
 /**
@@ -262,7 +268,8 @@ export async function storedRound(
   const step = async (value: string) => {
     const s = await store(value)
     const q = opts.triggerCarriesSlot ? `?${new URLSearchParams({ v: value })}` : ''
-    return { store: s, trigger: await stamped('GET', `/report${q}`) }
+    const path = opts.created?.pathAfter(s) ?? '/report'
+    return { store: s, trigger: await stamped('GET', `${path}${q}`) }
   }
   const baselines = [await step(BASE), await step(BASE)] as const
   const next: Record<StoredPolarity, number> = { true: 0, false: 0 }
@@ -279,6 +286,7 @@ export async function storedRound(
     vulnClass: 'sqli_boolean',
     order: 'store_then_trigger',
     scheduleCustody: 'host_randomized',
+    triggerBinding: opts.created?.binding ?? { kind: 'fixed' },
     baselines,
     injected,
     pairCanaries: pairs.map(canary),

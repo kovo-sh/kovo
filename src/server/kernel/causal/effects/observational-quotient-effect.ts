@@ -21,8 +21,9 @@
  *  - `stored_trigger_abba` (two-step `store -> trigger`, `storedScheduleQuotient`): NOT six arms but `2 + 2K` STORE
  *    steps (the slot rides them), two baselines then `K >= 34` ADJACENT pairs (`[inj[2k], inj[2k + 1]]`, one true and
  *    one false step each, pairwise-fresh host canaries), each store followed by one host-sent trigger read on one
- *    strict chain (`store_n < trigger_n < store_{n+1}`). All `2 + 2K` triggers are the one identical decoded request
- *    (only the stored state splits them) and the K-pair `http_abba` quotient runs on the trigger reads under
+ *    strict chain (`store_n < trigger_n < store_{n+1}`). All `2 + 2K` triggers are the one identical decoded request,
+ *    or identical but for the one leaf naming the object their own store created (`stored-trigger-binding.ts`), so
+ *    only the stored state splits them, and the K-pair `http_abba` quotient runs on the trigger reads under
  *    `http_boolean_pair` operand control over all K pairs. Soundness model (Space 2, `O_K`): the pairing `M` is fixed
  *    and public, so a data-only target that learns it from the operands' shared canary words learns nothing; the host
  *    draws the within-pair orientation vector `o` (`o_k = inj[2k]` is the true step) with K independent CSPRNG bits
@@ -53,6 +54,15 @@ import {
 import { booleanCarrierRejection } from '../../support/boolean-pair.ts'
 import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsOk } from '../../support/typed-outcome.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
+import {
+  createdIdMiss,
+  triggersAgree,
+  type BoundTriggerStep,
+  type StoredTriggerBinding,
+} from './stored-trigger-binding.ts'
+
+/** The stored plane's binding readers, for the adapter that seals its trigger requests. */
+export { locationPathOf, triggerSlotOf } from './stored-trigger-binding.ts'
 
 /**
  * Per-round floor of an `http_abba` boolean-pair canary (as `query-differential.ts`): the weakest host mint
@@ -154,7 +164,7 @@ export interface RandomizedQuotientInput {
  */
 export const STORED_SCHEDULE_PAIR_FLOOR = 34
 export type StoredPolarity = 'true' | 'false'
-/** One host store -> trigger step: the store carries the slot, the trigger is the one fixed read sent right after. */
+/** One host store -> trigger step: the store carries the slot, the trigger is the bound read sent right after. */
 export interface StoredStep<A = QuotientArm> {
   readonly store: A
   readonly trigger: A
@@ -167,6 +177,8 @@ export type ScheduleCustody = 'host_randomized' | 'unattested'
 /** The `2 + 2K` steps in host send order: pair `k` is the adjacent `[injected[2k], injected[2k + 1]]`. */
 export interface StoredSchedule<A = QuotientArm> {
   readonly scheduleCustody: ScheduleCustody
+  /** What the trigger reads may differ in: nothing, or the id of the object their own store created. */
+  readonly triggerBinding: StoredTriggerBinding
   readonly baselines: readonly [StoredStep<A>, StoredStep<A>]
   readonly injected: readonly StoredInjectedStep<A>[]
 }
@@ -174,6 +186,8 @@ export interface StoredSchedulePlane extends StoredSchedule {
   readonly kind: 'stored_trigger_abba'
   /** Pair `k`'s host-minted canary (its true / false operands' fresh words). */
   readonly pairCanaries: readonly QuotientCanary[]
+  /** The decoded path of each store's created `Location`, by store exchange id (absent: the store named none). */
+  readonly createdLocations: ReadonlyMap<string, readonly string[]>
 }
 export interface StoredQuotientInput {
   readonly slot: string
@@ -618,8 +632,9 @@ function storedPairShape(
 
 /**
  * The stored schedule (module doc), judged in the six-arm precedence: schedule custody and shape, exchange identity,
- * stamps, the one strict host-order chain, the stores' request plane and slot values, the one identical trigger
- * request, the response plane (stores, then triggers), the K-pair quotient over the trigger reads, operand control.
+ * stamps, the one strict host-order chain, the stores' request plane and slot values, the trigger requests outside their
+ * binding's slot, the response plane (stores, then triggers), each trigger's created id re-derived from its own store's
+ * answer, the K-pair quotient over the trigger reads, operand control.
  */
 function storedScheduleQuotient(
   probeId: string,
@@ -655,18 +670,9 @@ function storedScheduleQuotient(
   const triggers = steps.map(s => s.trigger)
   if (triggers.some(x => x.request.kind === 'contradicted')) return spec('request_contradicted')
   if (triggers.some(x => x.request.kind === 'truncated')) return unwitnessed('request_truncated')
-  // One identical trigger request: every decoded leaf equal, so no operand or slot rides a trigger.
-  const triggerKey = (r: QuotientRequest): string =>
-    r.kind === 'decoded'
-      ? canon([
-          r.method,
-          r.route,
-          r.operation,
-          r.leaves.map(l => [l.path, l.value]).sort((x, y) => (canon(x) < canon(y) ? -1 : 1)),
-        ])
-      : r.kind
-  const key0 = triggerKey(triggers[0]!.request)
-  if (triggers.some(x => triggerKey(x.request) !== key0)) return spec('trigger_variance')
+  // One trigger request but for the binding's slot: no operand rides a trigger.
+  const bound = triggers.map(x => x.request as Decoded)
+  if (!triggersAgree(p.triggerBinding, bound)) return spec('trigger_variance')
   if (all.some(x => x.response.kind === 'truncated')) return unwitnessed('response_truncated')
   for (const role of ['store', 'trigger'] as const) {
     const ok = (group: readonly StoredStep[]) => group.every(s => is2xx(s[role].response))
@@ -674,6 +680,20 @@ function storedScheduleQuotient(
     if (!ok(trues)) return unwitnessed('true_arm_error')
     if (!ok(falses)) return uncontrolled('false_arm_error')
   }
+  const answered = steps.flatMap(({ store: { exchangeId, response: r } }, k): BoundTriggerStep[] =>
+    r.kind === 'whole'
+      ? [
+          {
+            store: { text: r.text, locationPath: p.createdLocations.get(exchangeId) ?? null },
+            trigger: bound[k]!,
+          },
+        ]
+      : [],
+  )
+  const canaries = p.pairCanaries.flatMap(c => (c.kind === 'host_minted' ? [c.value] : []))
+  const operands = [o.base, ...o.pairs.flatMap(([t, f]) => [t, f]), ...canaries]
+  const unbound = createdIdMiss(p.triggerBinding, answered, operands)
+  if (unbound !== null) return spec(unbound)
   const quotient = pairedHttpQuotient(
     [p.baselines[0].trigger.response, p.baselines[1].trigger.response],
     trues.map(s => s.trigger.response),

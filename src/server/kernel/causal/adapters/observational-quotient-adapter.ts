@@ -35,6 +35,8 @@
 import {
   evaluateObservationalQuotientEffect,
   isLookupDenialStatus,
+  locationPathOf,
+  triggerSlotOf,
   type FirstOrderPlaneKind,
   type ObservationPlane,
   type ObservationalQuotientInput,
@@ -63,7 +65,12 @@ import { unicodeTokens } from '../../../core/text/unicode-tokens.ts'
 import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
 import type { EvidenceView } from '../../evidence-view/types.ts'
-import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../../support/typed-outcome.ts'
+import {
+  exchangeNamesCreatedLocation,
+  foldOutcome,
+  outcomeIsOk,
+  type OutcomeExchange,
+} from '../../support/typed-outcome.ts'
 import { requestBodyLeaves } from '../../support/wire-body-identity.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 
@@ -101,6 +108,8 @@ export interface ObservationalQuotientRound {
 export interface QuotientRoundPlane extends StoredSchedule<CitedQuotientArm> {
   readonly kind: 'stored_trigger_abba'
   readonly pairCanaries: readonly QuotientCanary[]
+  /** Each store's created `Location` path, by store id (`StoredSchedulePlane.createdLocations`). */
+  readonly createdLocations: ReadonlyMap<ArmId, readonly string[]>
 }
 /** One host-sealed `2 + 2K`-step stored schedule round; the probe is one injected store. */
 export interface StoredQuotientRound {
@@ -251,9 +260,11 @@ function settleStoredRound(
     plane: {
       kind: 'stored_trigger_abba',
       scheduleCustody: p.scheduleCustody,
+      triggerBinding: p.triggerBinding,
       baselines: [b1, b2],
       injected,
       pairCanaries: p.pairCanaries,
+      createdLocations: p.createdLocations,
     },
   })
 }
@@ -284,8 +295,8 @@ export interface RandomizedQueryDiffRound extends RandomizedSchedule<QueryDiffEx
 }
 /**
  * A two-step stored round (`stored_trigger_abba`): `2 + 2K` host steps in send order, each a STORE request (the slot
- * rides it) and the one identical trigger read the host sent right after it; the last injected false store is the
- * probe.
+ * rides it) and the trigger read the host sent right after it, identical across steps but for the created id its
+ * `triggerBinding` names; the last injected false store is the probe.
  */
 export interface StoredQueryDiffRound extends StoredSchedule<QueryDiffExchange> {
   readonly vulnClass: QueryDiffVulnClass
@@ -510,6 +521,18 @@ function polarExchanges(input: QuotientQueryDiffRound): {
   }
 }
 
+/** The path of the created `Location` each store answer names (`exchangeNamesCreatedLocation`), by store id. */
+const createdLocationsOf = (
+  stores: readonly PolarExchange[],
+): ReadonlyMap<ArmId, readonly string[]> =>
+  new Map(
+    stores.flatMap(({ ex }) => {
+      const named = exchangeNamesCreatedLocation(ex)
+      const path = named === null ? null : locationPathOf(named.target)
+      return path === null ? [] : [[ex.exchangeId, path] as const]
+    }),
+  )
+
 /** The first-order plane the sealed statuses show: `status_abba` when every false arm is a lookup denial. */
 const firstOrderPlaneOf = (arms: readonly PolarExchange[]): FirstOrderPlaneKind =>
   arms.every(a => a.group !== 'false' || isLookupDenialStatus(a.ex.status ?? 0))
@@ -637,10 +660,11 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
   if (rt?.kind === 'decoded' && rf?.kind === 'decoded' && split.length !== 1)
     return reject(fail('causal_spec_malformed', `slot_unresolved:${split.length}`))
   const slot = split[0] ?? ''
-  // Only a store carries the slot: a trigger's whole path is bound.
+  // A trigger never carries the operand slot: its whole path is bound but for its created-id leaf.
+  const triggerSlot = isStored(round) ? triggerSlotOf(round.triggerBinding) : null
   const ledger = [
     ...stores.map(a => ({ ex: a.ex, blank: slot })),
-    ...triggers.map(a => ({ ex: a.ex, blank: null })),
+    ...triggers.map(a => ({ ex: a.ex, blank: triggerSlot })),
   ].map(({ ex, blank }): SealedQuotientArm => {
     const arm = sealed.get(ex.exchangeId)!
     const { request } = arm
@@ -664,6 +688,8 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
           plane: {
             kind: 'stored_trigger_abba',
             scheduleCustody: round.scheduleCustody,
+            triggerBinding: round.triggerBinding,
+            createdLocations: createdLocationsOf(stores),
             baselines: [
               {
                 store: observed(round.baselines[0].store),

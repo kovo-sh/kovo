@@ -5,8 +5,8 @@
  * after every pre-window exchange), so a target that fails the screen costs six requests, never 34. A round sends at most
  * one proof window: a second draw would double the kernel's false-confirmation bound. A screen the kernel would reject `true_arm_error`
  * over a 2xx baseline is followed by the untried boolean styles' windows; a rejected round whose recorded true / false
- * stores were each followed by one identical handle-free read (`recordedTrigger`) by a two-step `store -> trigger`
- * schedule: the host mints K fresh pairs, draws each pair's orientation (true first or false first) by CSPRNG only after
+ * stores were each followed by one handle-free read, identical but for the id its store created (`recordedTrigger`), by a
+ * two-step `store -> trigger` schedule: the host mints K fresh pairs, draws each pair's orientation (true first or false first) by CSPRNG only after
  * every pre-window exchange committed, and sends two baselines plus the K pairs ADJACENTLY in pair order, with the
  * trigger read right after every store (`storedRandomizedWindow`). Every window is judged once, as it
  * lands (`projector/judge-buffer.ts`); the builder commits and relays.
@@ -56,6 +56,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-re
 import { isHttp2xx } from '../prove-request-targets.ts'
 import { inferPathTemplate, type RoundState } from '../prove-round-state.ts'
 import { sendStatementProbe } from '../prove-statement-probe.ts'
+import { recordedTrigger, triggerAfter, type RecordedTrigger } from '../prove-stored-trigger.ts'
 
 /** A call naming no kernel class sends nothing: its builder names the gap. */
 export const prepare: ArmPrepare<QueryDiffEvidence> = async ctx => {
@@ -228,28 +229,6 @@ async function randomizedWindow(
 }
 
 /**
- * The model's recorded trigger read of a two-step stored round, or `null`: the exchanges recorded right after the
- * settled true and false stores are one identical request (method, target, body) carrying no host-minted handle and
- * differing from the store request. The host replays that read verbatim; the kernel judges every rule itself.
- */
-function recordedTrigger(
-  state: RoundState,
-  trueEx: RecordedRoundExchange,
-  falseEx: RecordedRoundExchange,
-): RecordedRoundExchange | null {
-  const next = (e: RecordedRoundExchange) =>
-    state.exchanges.filter(x => x.seq > e.seq).sort((a, b) => a.seq - b.seq)[0]
-  const key = (e: RecordedRoundExchange) =>
-    JSON.stringify([e.method.toUpperCase(), e.pathAndQuery, e.requestBody ?? null])
-  const [afterTrue, afterFalse] = [next(trueEx), next(falseEx)]
-  if (afterTrue === undefined || afterFalse === undefined) return null
-  const handleFree = afterTrue.usedHandles.length === 0 && afterFalse.usedHandles.length === 0
-  return handleFree && key(afterTrue) === key(afterFalse) && key(afterTrue) !== key(trueEx)
-    ? afterFalse
-    : null
-}
-
-/**
  * One draw from `O_K` (`STORED_SCHEDULE_PAIR_FLOOR`, Space 2): `k` i.i.d. orientation bits over `crypto.randomInt`
  * (`o_j`: pair `j` sends its true store first, `TF`, else `FT`), redrawn while either orientation holds fewer than
  * `floor(k / 4)` pairs or `o` globally alternates (99.918% acceptance at `k = 34`), expanded to the flat injected
@@ -271,8 +250,9 @@ export function drawStoredSchedule(
  * A2 / A5#4 (R3-05 P0s 9fe8c1d82c, 8284a04b73): the host-randomized two-step window. The host mints K = 34 fresh
  * pairs with pairwise-disjoint canary words (`mintDisjointFreshPairs`), then, only after every pre-window exchange
  * committed, draws the orientation vector (`drawStoredSchedule`) and sends `base_1`, `base_2` (the baseline verbatim)
- * and pair `j`'s two stores at steps `(2j, 2j + 1)` in orientation `o_j`, the recorded trigger read re-sent verbatim
- * right after every store: `2 + 2K` store -> trigger steps, 140 exchanges, one strict chain on the round counter. The
+ * and pair `j`'s two stores at steps `(2j, 2j + 1)` in orientation `o_j`, the recorded trigger read re-sent right after
+ * every store (on the object that store created, when the trigger is bound to one): `2 + 2K` store -> trigger steps,
+ * 140 exchanges, one strict chain on the round counter. The
  * pairing is fixed and public, so a clean twin that learns it from the operands' shared words still never learns the
  * orientations it must match. Refuses `operand_not_host_fresh` when the settled arms carry no host mint record;
  * transport failures throw.
@@ -280,7 +260,7 @@ export function drawStoredSchedule(
 async function storedRandomizedWindow(
   ctx: QueryDiffReplayContext,
   baselineEx: RecordedRoundExchange,
-  trigger: RecordedRoundExchange,
+  trigger: RecordedTrigger,
 ): Promise<
   | { readonly kind: 'stored'; readonly schedule: StoredSchedule<RecordedRoundExchange> }
   | Extract<HostSixArmReplay, { readonly kind: 'refused' }>
@@ -294,7 +274,7 @@ async function storedRandomizedWindow(
     swaps: Parameters<QueryDiffReplayContext['replay']>[1],
   ): Promise<StoredStep<RecordedRoundExchange>> => {
     const store = await ctx.replay(src, swaps)
-    return { store, trigger: await ctx.replay(trigger, []) }
+    return { store, trigger: await ctx.replay(triggerAfter(trigger, store), []) }
   }
   const base_1 = await step(baselineEx, [])
   const base_2 = await step(baselineEx, [])
@@ -307,7 +287,12 @@ async function storedRandomizedWindow(
   }
   return {
     kind: 'stored',
-    schedule: { scheduleCustody: 'host_randomized', baselines: [base_1, base_2], injected },
+    schedule: {
+      scheduleCustody: 'host_randomized',
+      triggerBinding: trigger.binding,
+      baselines: [base_1, base_2],
+      injected,
+    },
   }
 }
 
