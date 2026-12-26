@@ -11,7 +11,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { id } from '../../../src/domain/primitives.ts'
 import { redact } from '../../../src/server/redact.ts'
 import { type Manifest, type ManifestEntry, readManifest } from '../collect/manifest.ts'
-import type { RunRow, RunsList, RunState } from '../shared.ts'
+import type { DiskReserve, RunRow, RunsList, RunState } from '../shared.ts'
 import { databaseStamp, openUntouched } from './open-untouched.ts'
 
 const RUN_DB = 'kovo.sqlite'
@@ -126,6 +126,16 @@ function preference({ row }: FoundRun): number {
   }
 }
 
+/** Of several folders' notes: one that says collecting stopped, else the newest. */
+function pickReserve(reserves: readonly DiskReserve[]): DiskReserve | null {
+  const [first = null] = [...reserves].sort(
+    (a, b) =>
+      Number(b.diskReserveReached) - Number(a.diskReserveReached) ||
+      Date.parse(b.checkedAt) - Date.parse(a.checkedAt),
+  )
+  return first
+}
+
 export class RunIndex {
   private readonly roots: readonly string[]
   private readonly workRoot: string
@@ -140,11 +150,12 @@ export class RunIndex {
   list(): RunsList {
     const problems: string[] = []
     const machines = new Map<string, string>()
+    const reserves: DiskReserve[] = []
     const best = new Map<string, FoundRun>()
     const scanned: typeof this.scanned = new Map()
     for (const root of this.roots) {
       try {
-        for (const run of this.runsIn(root, scanned, machines, problems)) {
+        for (const run of this.runsIn(root, scanned, machines, reserves, problems)) {
           const key = run.row.runId ?? run.row.key
           const other = best.get(key)
           if (!other || preference(run) > preference(other)) best.set(key, run)
@@ -163,6 +174,7 @@ export class RunIndex {
         .map(([name, lastDeliveryAt]) => ({ name, lastDeliveryAt }))
         .sort((a, b) => a.name.localeCompare(b.name)),
       problems,
+      diskReserve: pickReserve(reserves),
     }
   }
 
@@ -175,6 +187,7 @@ export class RunIndex {
     root: string,
     scanned: typeof this.scanned,
     machines: Map<string, string>,
+    reserves: DiskReserve[],
     problems: string[],
   ): Generator<FoundRun> {
     if (!existsSync(root)) {
@@ -189,6 +202,8 @@ export class RunIndex {
     }
     for (const [name, { lastDeliveryAt }] of Object.entries(manifest?.machines ?? {}))
       if (lastDeliveryAt > (machines.get(name) ?? '')) machines.set(name, lastDeliveryAt)
+
+    if (manifest?.diskReserve) reserves.push(manifest.diskReserve)
 
     const copies = join(root, 'runs')
     const listed = new Map(Object.entries(manifest?.runs ?? {}))

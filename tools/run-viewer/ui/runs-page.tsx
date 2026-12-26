@@ -13,6 +13,7 @@ import {
 import { cn, runBtn } from '../../../src/components/run/tw.ts'
 import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
 import {
+  type DiskReserve,
   filterRuns,
   NOT_RECORDED,
   resultText,
@@ -64,6 +65,18 @@ export function RunsPage({
   )
 }
 
+const gib = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GiB`
+
+export function DiskReserveNotice({ reserve }: { reserve: DiskReserve }) {
+  return (
+    <Notice>
+      Collecting new runs has stopped: the disk has {gib(reserve.freeBytes)} free, and{' '}
+      {gib(reserve.minFreeBytes)} is kept in reserve. No runs were deleted. Checked{' '}
+      {fmtFullDateTime(Date.parse(reserve.checkedAt))}.
+    </Notice>
+  )
+}
+
 function LoadedRuns({
   list,
   filters,
@@ -104,6 +117,7 @@ function LoadedRuns({
   const isFiltered = Object.values(filters).some(Boolean)
   return (
     <>
+      {list.diskReserve?.diskReserveReached && <DiskReserveNotice reserve={list.diskReserve} />}
       {list.problems.map(problem => (
         <Notice key={problem}>{problem}</Notice>
       ))}

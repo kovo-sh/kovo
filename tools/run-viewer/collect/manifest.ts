@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
 import { isSqliteBusyError } from '../../../src/server/core/result/stage-result.ts'
+import type { DiskReserve } from '../shared.ts'
 
 const MANIFEST_VERSION = 1
 /** How long a collection waits for the one before it; a large run takes minutes to clean. */
@@ -45,10 +46,18 @@ const manifestEntry = z.discriminatedUnion('status', [
     recordedAt: z.string(),
   }),
 ])
+const diskReserve = z.object({
+  diskReserveReached: z.boolean(),
+  freeBytes: z.number(),
+  minFreeBytes: z.number(),
+  checkedAt: z.string(),
+}) satisfies z.ZodType<DiskReserve>
 const manifestSchema = z.object({
   version: z.literal(MANIFEST_VERSION),
   runs: z.record(z.string(), manifestEntry),
   machines: z.record(z.string(), z.object({ lastDeliveryAt: z.string() })),
+  /** Absent until a collection has stopped for lack of disk space. */
+  diskReserve: diskReserve.optional(),
 })
 
 export type ManifestEntry = z.output<typeof manifestEntry>
@@ -76,6 +85,12 @@ export function recordRun(dest: string, entry: ManifestEntry): void {
       ? { ...manifest.machines, [entry.from]: { lastDeliveryAt: entry.collectedAt } }
       : manifest.machines
   writeManifest(dest, { ...manifest, runs: { ...manifest.runs, [entry.runId]: entry }, machines })
+}
+
+/** Note that the disk is down to its floor, or take back an earlier note. Otherwise the list stays as it is. */
+export function recordDiskReserve(dest: string, reserve: DiskReserve): void {
+  if (!reserve.diskReserveReached && !readManifest(dest).diskReserve?.diskReserveReached) return
+  withCollectionLock(dest, () => writeManifest(dest, { ...readManifest(dest), diskReserve: reserve }))
 }
 
 /** Why a run whose database lacks tables or columns of the current format is not copied. Never listed. */
