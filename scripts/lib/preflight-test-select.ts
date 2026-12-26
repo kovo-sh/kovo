@@ -562,5 +562,8 @@ function main(argv: readonly string[]): number {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  process.exitCode = main(process.argv.slice(2))
+  // After this module finishes evaluating: the repo-guard scan `require`s a module that imports this one.
+  setImmediate(() => {
+    process.exitCode = main(process.argv.slice(2))
+  })
 }

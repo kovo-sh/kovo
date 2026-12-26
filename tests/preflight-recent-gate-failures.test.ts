@@ -282,13 +282,14 @@ describe('recent gate failures of other branches (fixture repo)', () => {
 
   test('the selector CLI reads the same ledger', t => {
     const state = stateWith(t, {
-      [LEDGER]: { observations: failedTwice([WALKER]), filed: [] },
+      [LEDGER]: { observations: failedTwice([WALKER, REPO_GUARD]), filed: [] },
     })
     const args = [PREFLIGHT, '--root', root, '--changed', CHANGE.join(',')]
     const env = { ...process.env, ...envFor(state, 1) }
     const r = spawnSync(process.execPath, args, { encoding: 'utf8', env })
     assert.equal(r.status, 0, r.stderr)
     const sel = JSON.parse(r.stdout) as PreflightTestSelection
-    assert.ok(sel.selectedTests.includes(WALKER), sel.reason)
+    // REPO_GUARD needs the repo-guard scan, which imports the selector module back.
+    for (const file of [WALKER, REPO_GUARD]) assert.ok(sel.selectedTests.includes(file), sel.reason)
   })
 })
