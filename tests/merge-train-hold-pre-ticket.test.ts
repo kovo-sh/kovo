@@ -96,3 +96,37 @@ test('a re-slice held until the branch it replaces landed is claimable, unless t
   assert.deepEqual(claims(false), { untilLanded: [], claimed: [B] })
   assert.deepEqual(claims(true), { untilLanded: [[B, A]], claimed: [] })
 })
+
+test('an older re-slice enqueued again keeps its number: the newer queued slice is never retired', t => {
+  const state = mkdtempSync(join(tmpdir(), 'kovo-reslice-again-'))
+  t.after(() => rmSync(state, { recursive: true, force: true }))
+  const env = { ...process.env, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state }
+  const file = q.queuePath(env)
+  const host = { host: hostname(), ssh: 'train', repo: state }
+  writeFileSync(join(state, 'merge-train-host.json'), `${JSON.stringify(host)}\n`)
+  const slices = () =>
+    Object.fromEntries(
+      q
+        .readQueue(file)
+        .entries.map((e: Entry & { slice?: { n: number } }) => [e.branch, [e.state, e.slice?.n]]),
+    )
+  const [S2, S3] = ['agents/base-r2', 'agents/base-r3']
+  const enqueue = (branch: string, digit: string, extra = {}) =>
+    q.enqueueBranch({ branch, sha: digit.repeat(40), resliceOf: 'base', ...extra }, { file, env })
+  enqueue(S2, '2')
+  q.dequeueReadyBatch({ file, env, soloSlots: 4, holdFacts: facts(Date.now()) }) // the train claims S2 alone
+  enqueue(S3, '3')
+  assert.deepEqual(slices(), { [S2]: ['in_flight', 2], [S3]: ['queued', 3] })
+  // The same head at a higher priority, then a follow-up commit: S2 stays slice 2 both times.
+  assert.equal(enqueue(S2, '2', { priority: 'high' }).enqueued, false)
+  assert.deepEqual(slices(), { [S2]: ['in_flight', 2], [S3]: ['queued', 3] })
+  enqueue(S2, '4')
+  assert.deepEqual(slices(), { [S2]: ['queued', 2], [S3]: ['queued', 3] })
+  // A new slice still counts above, and retires, both.
+  enqueue('agents/base-r4', '5')
+  assert.deepEqual(slices(), {
+    [S2]: ['superseded', 2],
+    [S3]: ['superseded', 3],
+    'agents/base-r4': ['queued', 4],
+  })
+})
