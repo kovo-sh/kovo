@@ -74,7 +74,7 @@ export interface FsSentinelRecord {
   readonly plantedAtMs: number
   readonly snapshots: FsDropListing[]
 }
-/** One drop-dir entry: name, content SHA-256 and its retained (bounded) bytes. */
+/** One drop-dir entry: name, content SHA-256, its retained (bounded) bytes and the scan of its content for the nonce. */
 export type FsDirEntry = FsSentinelTreeEntry
 /** One attested drop-tree listing: host seq, the host ms instant the walk began, and its entries. */
 export interface FsDropListing {
@@ -294,14 +294,15 @@ export function snapshotFsSentinel(
       FS_SENTINEL_READ_ONLY,
     )
   }
-  // Descriptor-pinned O_NOFOLLOW walk; a file larger than the nonce can never carry it (kernel compares exact SHA-256),
-  // and the 64-byte bound also holds a canonical blind-exec product (<= 59 digits plus CRLF) as retained bytes.
+  // Descriptor-pinned O_NOFOLLOW walk. The 64-byte bound retains the bare nonce and a canonical blind-exec product (<= 59
+  // digits plus CRLF); a larger file (a templated or wrapped write) is scanned for the nonce, its bytes never retained.
   const dropDir =
     rec.mountedName === null
       ? rec.hostDropDir
       : sentinelDropDirOf(state.fork.sentinels, rec.mountedName, rec.hostDropDir)
   const tree = snapshotFsSentinelTree(dropDir, {
     maxCanonicalExpectedBytes: rec.nonce.length,
+    nonce: rec.nonce,
   })
   if (tree.kind === 'inconclusive') {
     const why = `kovo.mint("fsSnapshot"): drop tree inconclusive (${tree.reason}); no snapshot recorded`

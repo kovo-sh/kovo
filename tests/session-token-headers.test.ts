@@ -401,9 +401,10 @@ function exchange(
     ...{ method, url: APP + path, requestHeaders: sent, status: 200 },
     responseHeaders: answer.issued ?? {},
     ...(answer.body === undefined ? {} : { responseBody: JSON.stringify(answer.body) }),
-    ...(answer.requestBody === undefined
-      ? {}
-      : { requestBody: JSON.stringify(answer.requestBody) }),
+    requestBody:
+      answer.requestBody === undefined
+        ? { kind: 'empty' }
+        : { kind: 'text', text: JSON.stringify(answer.requestBody) },
   }
 }
 

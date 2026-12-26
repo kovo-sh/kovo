@@ -1,6 +1,6 @@
 /**
  * DJ-AFL S3b host form-login drive (`layer: verify`, host-only) of the `anti_abuse_parity` route. A form login answers
- * a wrong password with its `2xx` login page, so the script's own burst never proves a failed guess. The host instead
+ * a wrong password with its `2xx` login page or a redirect back to it, so the script's own burst never proves a failed guess. The host instead
  * drives the twin-control choreography the kernel's wire-parity gate (`kernel/support/anti-abuse-wire-parity.ts`)
  * judges, on two fresh anonymous round-ephemeral jars, from the script's recorded `validControl` (the operation) and one
  * `invalidGuess` (which body field is the guessed credential):
@@ -35,7 +35,10 @@ import { classifyAntiForgeryFormField } from '../../core/http/credential-headers
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
-import { tokenShapeAlphabet } from '../../kernel/support/anti-abuse-readback-control.ts'
+import {
+  redirectsToVerifiedLogin,
+  tokenShapeAlphabet,
+} from '../../kernel/support/anti-abuse-readback-control.ts'
 import {
   foreignTokenLike,
   readbackArmIds,
@@ -199,7 +202,7 @@ interface SessionReadbackRound {
 /**
  * The session readback of `control` on `jar` (a `GET` of its private redirect target) and its cookie-ablation bracket
  * (else the reason nothing was sent / a non-`ok` readback). `carrier === null` (pre-flight): the first minted cookie the
- * readback carried whose swap the route refuses with `401` / `403` and whose liveness replay answers `2xx`. `carrier`
+ * readback carried whose swap the route refuses (`401` / `403`, or a bounce to a verified login route) and whose liveness replay answers `2xx`. `carrier`
  * named (post-burst): that cookie's value as this control minted it, bracketed once and never judged here.
  */
 async function sendSessionReadback(
@@ -247,8 +250,17 @@ async function sendSessionReadback(
       livenessReplay: livenessReplay.exchangeId,
     }
     if (!preflight) return { bracket, carrier: c.name, armIds, sendFailed }
-    const refused = statusOf(state, bracket.negativeControl)
-    if ((refused === 401 || refused === 403) && isOk(statusOf(state, bracket.livenessReplay)))
+    const negative = state.exchanges.find(e => e.exchangeId === bracket.negativeControl)
+    const refused =
+      negative !== undefined &&
+      (negative.status === 401 ||
+        negative.status === 403 ||
+        redirectsToVerifiedLogin(
+          { status: negative.status, location: headerCI(negative.responseHeaders, 'location') },
+          { route: readback, target: readback.pathAndQuery },
+          params.custody,
+        ))
+    if (refused && isOk(statusOf(state, bracket.livenessReplay)))
       return { bracket, carrier: c.name, armIds, sendFailed }
   }
   return { bracket: null, carrier: null, armIds, sendFailed }
@@ -293,6 +305,7 @@ function readbackTargetOf(
     r.origin === route.origin && r.path === route.path
   if (url.origin !== pre.origin || url.pathname === pre.path) return null
   if ([...custody.verifiedLoginTargets, ...custody.publicRoutes].some(same)) return null
+  url.hash = '' // a fragment never reaches the wire
   return url.href
 }
 

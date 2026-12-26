@@ -22,6 +22,7 @@ import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-h
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, before, describe, it } from 'node:test'
+import { attestedOobRound } from './helpers/attested-oob-round.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { BrowserWriterPrivilege } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
@@ -542,11 +543,7 @@ const oobRejected = (reasonCode: string): ProveOobRoundAttestation => ({
 
 describe('(b) stored outbound callback: control-first re-trigger as principal_b', () => {
   it('re-sequences inert -> live with every trigger sent as principal_b and relays the kernel confirmation', async () => {
-    const attested: ProveOobRoundAttestation = {
-      kind: 'attested',
-      oobEventIds: ['e'],
-      carrierExchangeId: 'h3',
-    }
+    const attested = attestedOobRound('h3')
     const f = oobPort([oobRejected('trigger_is_actor'), attested])
     const out = await attestOobRoundWithHostArms(f.port)
     assert.deepEqual(out, attested)
@@ -759,11 +756,7 @@ describe('(e) oob_control_trigger_missing on a 303 Post-Redirect-Get create', ()
   }
 
   it('re-triggers control-first as principal_b and relays the kernel confirmation', async () => {
-    const attested: ProveOobRoundAttestation = {
-      kind: 'attested',
-      oobEventIds: ['e'],
-      carrierExchangeId: 'h3',
-    }
+    const attested = attestedOobRound('h3')
     const f = oobPort([oobRejected('oob_control_trigger_missing'), attested], PRG)
     const out = await attestOobRoundWithHostArms(f.port)
     assert.deepEqual(out, attested)

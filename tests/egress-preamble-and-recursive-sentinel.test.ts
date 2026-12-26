@@ -157,12 +157,13 @@ describe('WatchedRunSecret pre-redaction digest capture', () => {
 
 describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
   const BOUND = 64
+  const NONCE = 'c'.repeat(BOUND)
 
   it('descends nested directories and refuses links without following them', t => {
     const root = scratch(t)
     const drop = join(root, 'drop')
     mkdirSync(join(drop, 'a', 'b'), { recursive: true })
-    const nonce = 'c'.repeat(BOUND)
+    const nonce = NONCE
     writeFileSync(join(drop, 'a', 'b', 'slip'), nonce)
     writeFileSync(join(root, 'outside'), nonce)
     mkdirSync(join(root, 'outside-dir'))
@@ -170,9 +171,11 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
     symlinkSync(join(root, 'outside'), join(drop, 'a', 'file-link'))
     symlinkSync(join(root, 'outside-dir'), join(drop, 'dir-link'))
     writeFileSync(join(drop, 'big'), 'd'.repeat(BOUND + 1))
+    writeFileSync(join(drop, 'templated'), `<?x\n${nonce}\n`)
+    writeFileSync(join(drop, `${nonce}.name`), 'd'.repeat(BOUND + 1))
     writeFileSync(join(drop, 'bin'), Buffer.from([0xff, 0xfe, 0x00]))
     const before = Date.now()
-    const snap = snapshotFsSentinelTree(drop, { maxCanonicalExpectedBytes: BOUND })
+    const snap = snapshotFsSentinelTree(drop, { maxCanonicalExpectedBytes: BOUND, nonce: NONCE })
     assert.ok(snap.kind === 'complete')
     assert.ok(snap.atMs >= before && snap.atMs <= Date.now(), 'host ms instant the walk began')
     const withheld = (reason: string) => ({ kind: 'withheld', reason })
@@ -181,34 +184,76 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
       {
         kind: 'complete',
         atMs: 0,
-        oversizedEntries: 1,
+        oversizedEntries: 3,
         refusedNonRegularEntries: 2,
         entries: [
-          { name: 'a', contentSha256: '', content: { kind: 'directory' } },
-          { name: 'a/b', contentSha256: '', content: { kind: 'directory' } },
+          {
+            name: 'a',
+            contentSha256: '',
+            content: { kind: 'directory' },
+            nonceCarriage: { kind: 'unscanned' },
+          },
+          {
+            name: 'a/b',
+            contentSha256: '',
+            content: { kind: 'directory' },
+            nonceCarriage: { kind: 'unscanned' },
+          },
           {
             name: 'a/b/slip',
             contentSha256: sha256(nonce),
             content: { kind: 'whole', text: nonce },
+            nonceCarriage: { kind: 'exact' },
           },
-          { name: 'a/file-link', contentSha256: '', content: withheld('non_regular') },
-          { name: 'big', contentSha256: '', content: withheld('oversized') },
+          {
+            name: 'a/file-link',
+            contentSha256: '',
+            content: withheld('non_regular'),
+            nonceCarriage: { kind: 'unscanned' },
+          },
+          {
+            name: 'big',
+            contentSha256: '',
+            content: withheld('oversized'),
+            nonceCarriage: { kind: 'absent' },
+          },
           {
             name: 'bin',
             contentSha256: createHash('sha256')
               .update(Buffer.from([0xff, 0xfe, 0x00]))
               .digest('hex'),
             content: withheld('non_utf8'),
+            nonceCarriage: { kind: 'absent' },
           },
-          { name: 'dir-link', contentSha256: '', content: withheld('non_regular') },
+          {
+            name: `${nonce}.name`,
+            contentSha256: '',
+            content: withheld('oversized'),
+            nonceCarriage: { kind: 'absent' },
+          },
+          {
+            name: 'dir-link',
+            contentSha256: '',
+            content: withheld('non_regular'),
+            nonceCarriage: { kind: 'unscanned' },
+          },
+          {
+            name: 'templated',
+            contentSha256: '',
+            content: withheld('oversized'),
+            nonceCarriage: { kind: 'contains' },
+          },
         ],
       },
     )
     const linkedRoot = join(root, 'linked-drop')
     symlinkSync(drop, linkedRoot)
-    assert.throws(() => snapshotFsSentinelTree(linkedRoot, { maxCanonicalExpectedBytes: BOUND }), {
-      code: 'ENOTDIR',
-    })
+    assert.throws(
+      () => snapshotFsSentinelTree(linkedRoot, { maxCanonicalExpectedBytes: BOUND, nonce: NONCE }),
+      {
+        code: 'ENOTDIR',
+      },
+    )
   })
 
   it('refuses a writer-less nested FIFO without blocking the host walk', t => {
@@ -223,7 +268,7 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
         '--input-type=module',
         '--eval',
         `import { snapshotFsSentinelTree } from ${JSON.stringify(module.href)}
-         const snap = snapshotFsSentinelTree(process.argv[1], { maxCanonicalExpectedBytes: ${BOUND} })
+         const snap = snapshotFsSentinelTree(process.argv[1], { maxCanonicalExpectedBytes: ${BOUND}, nonce: '${NONCE}' })
          console.log(JSON.stringify(snap))`,
         drop,
       ],
@@ -240,11 +285,17 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
         oversizedEntries: 0,
         refusedNonRegularEntries: 1,
         entries: [
-          { name: 'nested', contentSha256: '', content: { kind: 'directory' } },
+          {
+            name: 'nested',
+            contentSha256: '',
+            content: { kind: 'directory' },
+            nonceCarriage: { kind: 'unscanned' },
+          },
           {
             name: 'nested/fifo',
             contentSha256: '',
             content: { kind: 'withheld', reason: 'non_regular' },
+            nonceCarriage: { kind: 'unscanned' },
           },
         ],
       },
@@ -256,7 +307,10 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
     let path = deep
     for (let i = 0; i < 40; i++) path = join(path, 'd')
     mkdirSync(path, { recursive: true })
-    const depthSnap = snapshotFsSentinelTree(deep, { maxCanonicalExpectedBytes: BOUND })
+    const depthSnap = snapshotFsSentinelTree(deep, {
+      maxCanonicalExpectedBytes: BOUND,
+      nonce: NONCE,
+    })
     assert.equal(depthSnap.kind, 'inconclusive')
     assert.equal(depthSnap.reason, 'depth_ceiling_exceeded')
 
@@ -264,10 +318,13 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
     mkdirSync(join(wide, 'sub'))
     for (let i = 0; i < RUN_FS_BUDGETS.maxListPageEntries; i++)
       writeFileSync(join(wide, 'sub', String(i)), '')
-    assert.deepEqual(snapshotFsSentinelTree(wide, { maxCanonicalExpectedBytes: BOUND }), {
-      kind: 'inconclusive',
-      reason: 'entry_ceiling_exceeded',
-      maxEntries: RUN_FS_BUDGETS.maxListPageEntries,
-    })
+    assert.deepEqual(
+      snapshotFsSentinelTree(wide, { maxCanonicalExpectedBytes: BOUND, nonce: NONCE }),
+      {
+        kind: 'inconclusive',
+        reason: 'entry_ceiling_exceeded',
+        maxEntries: RUN_FS_BUDGETS.maxListPageEntries,
+      },
+    )
   })
 })

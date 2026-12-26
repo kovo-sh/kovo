@@ -32,7 +32,7 @@ import {
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { credentialShape, traceCredentialProvenance } from './credential-provenance.ts'
-import type { CapturedExchange } from './credential-provenance.ts'
+import type { CapturedExchange, CapturedRequestBody } from './credential-provenance.ts'
 import { cookieCodec, decodeJwtClaims } from './auth-credential-codec.ts'
 import type {
   CustodyTuple,
@@ -337,9 +337,10 @@ function firstHeaderValue(
 
 /** The captured request as wire-grammar input; a body the recorder did not keep stays `null` (no form grammar). */
 function authWireRequestOf(exchange: CapturedExchange): AuthWireRequest {
-  const { method, url, requestHeaders, requestBody: text } = exchange
+  const { method, url, requestHeaders, requestBody } = exchange
   const contentType = headerCI(requestHeaders, 'content-type')
-  return { method, url, body: text === undefined ? null : { contentType, text } }
+  const body = requestBody.kind === 'text' ? { contentType, text: requestBody.text } : null
+  return { method, url, body }
 }
 
 /** The request went to an IdP: an RFC 6749 authorization request or a SAML `SAMLRequest` (not the SP-bound reply). */
@@ -481,6 +482,23 @@ function readsBody(resourceType: string | undefined, status: number): boolean {
   return status < 300 || status >= 400
 }
 
+/**
+ * The body of one request. `postData()` is `null` both for a request without one and for one the browser does not show (a
+ * file, a stream), so only the request's own framing (a read method, or a declared length of zero) says it was empty.
+ */
+function capturedRequestBody(
+  request: ReturnType<PlaywrightResponseShape['request']>,
+  headers: Readonly<Record<string, string>>,
+): CapturedRequestBody {
+  const text = request.postData?.() ?? null
+  if (text !== null && text.length > CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars)
+    return { kind: 'unobserved', why: 'over_budget' }
+  if (text) return { kind: 'text', text }
+  const declared = headerCI(headers, 'content-length')
+  const isEmpty = declared === '' ? isBodilessReadMethod(request.method()) : Number(declared) === 0
+  return text === '' || isEmpty ? { kind: 'empty' } : { kind: 'unobserved', why: 'unread' }
+}
+
 function isResponseShape(value: unknown): value is PlaywrightResponseShape {
   const rec = value as Partial<PlaywrightResponseShape> | null
   return (
@@ -547,18 +565,14 @@ export function createCustodyExchangeRecorder(): {
         ? text
         : undefined
     // The request body is what carried the sign-in secret (`observed-sign-in-operation.ts`); same budget as a response.
-    const posted = request.postData?.() ?? undefined
-    if (posted !== undefined && posted.length > CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars)
-      truncated = true
-    const requestBody =
-      posted !== undefined && posted.length <= CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars
-        ? posted
-        : undefined
+    const sentHeaders = requestHeaders ?? request.headers()
+    const requestBody = capturedRequestBody(request, sentHeaders)
+    if (requestBody.kind === 'unobserved' && requestBody.why === 'over_budget') truncated = true
     return {
       method: request.method(),
       url: response.url(),
       resourceType,
-      requestHeaders: requestHeaders ?? request.headers(),
+      requestHeaders: sentHeaders,
       status,
       responseHeaders: resolvedResponseHeaders,
       responseBody,
@@ -580,7 +594,10 @@ export function createCustodyExchangeRecorder(): {
       for (const line of news) refusedLines.add(line)
       const requestHeaders = Object.fromEntries(headers)
       pending.push(
-        Promise.resolve({ method, url, requestHeaders, status: undefined, responseHeaders: {} }),
+        Promise.resolve({
+          ...{ method, url, requestHeaders, status: undefined, responseHeaders: {} },
+          requestBody: { kind: 'unobserved', why: 'unread' },
+        }),
       )
     },
     onResponse(value) {

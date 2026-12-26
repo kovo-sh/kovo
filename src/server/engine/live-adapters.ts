@@ -576,6 +576,7 @@ export function bindSwarmLeadPersistence(
         sourceLead: {
           source: lead.source,
           area: lead.area,
+          origin: lead.origin,
           route: lead.route,
           routePath: lead.routePath,
           oracle: lead.oracle,

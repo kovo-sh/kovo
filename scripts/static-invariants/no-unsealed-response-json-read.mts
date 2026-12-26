@@ -59,7 +59,6 @@ const LEGACY_RESPONSE_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/oracles/resource-scoped-rbac.ts',
   'src/server/kernel/oracles/same-tenant-refused-then-done.ts',
   'src/server/kernel/oracles/self-role-grant.ts',
-  'src/server/kernel/oracles/signed-url-upload-policy.ts',
   'src/server/kernel/oracles/tenancy-canary-probe.ts',
   'src/server/kernel/oracles/tenancy-canary-settlement.ts',
   'src/server/kernel/oracles/tenancy-context-swap.ts',

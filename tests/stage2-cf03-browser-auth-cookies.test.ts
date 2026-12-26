@@ -19,6 +19,7 @@ describe('wire attestation fails closed', () => {
     sameSite: 'Lax' as const,
   }
   const issuing = (...lines: string[]): CapturedExchange => ({
+    requestBody: { kind: 'empty' },
     method: 'POST',
     url: 'https://app-a.test/login',
     requestHeaders: {},

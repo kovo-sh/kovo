@@ -14,10 +14,11 @@ import {
   type BoardMessageKind,
 } from '../../../domain.ts'
 import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
+import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import type { Run } from '../store-session.ts'
-import { decodeRows, sqlNullable, sqlText, type RowCodec } from './decode-row.ts'
+import { decodeRows, sqlNullable, sqlText, type ColumnGuard, type RowCodec } from './decode-row.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 
 export type BoardPostInput = {
@@ -41,6 +42,7 @@ export type BoardPostInput = {
 interface BoardSourceLeadColumns {
   readonly source: string
   readonly area: string
+  readonly origin: CanonicalOrigin | null
   readonly route: string | null
   readonly routePath: string | null
   readonly oracle: string | null
@@ -52,12 +54,20 @@ export interface StoredBoardLead {
   /** `board_messages.id`. */
   readonly id: string
   readonly area: string
+  /** The origin the post names; `null`: it names none, or was posted before the column existed. */
+  readonly origin: CanonicalOrigin | null
   readonly route: string | null
   /** The path as posted, ids unfolded; `null`: posted by `route` alone, or before the column existed. */
   readonly routePath: string | null
   readonly oracle: string | null
   readonly text: string
 }
+
+/** The origin as stored; `null` when redaction would alter it (the route then decides, as for a post naming none). */
+const storedOriginOf = (
+  origin: CanonicalOrigin | null,
+  secrets: readonly NamedSecret[],
+): CanonicalOrigin | null => (origin !== null && redact(origin, secrets) === origin ? origin : null)
 
 /** Write a source lead's structured columns beside its board row; every worker string is redacted here. */
 export function writeBoardSourceLead(
@@ -70,11 +80,12 @@ export function writeBoardSourceLead(
     value === null ? null : redact(value, secrets)
   client
     .prepare(
-      'UPDATE board_messages SET source = ?, area = ?, route = ?, route_path = ?, oracle = ?, raw_body = ? WHERE id = ?',
+      'UPDATE board_messages SET source = ?, area = ?, origin = ?, route = ?, route_path = ?, oracle = ?, raw_body = ? WHERE id = ?',
     )
     .run(
       lead.source,
       clean(lead.area),
+      storedOriginOf(lead.origin, secrets),
       clean(lead.route),
       clean(lead.routePath),
       clean(lead.oracle),
@@ -87,22 +98,33 @@ export function writeBoardSourceLead(
 export function writeBoardLeadRoute(
   client: DatabaseSync,
   messageId: string,
-  { route, routePath, oracle }: Pick<BoardSourceLeadColumns, 'route' | 'routePath' | 'oracle'>,
+  {
+    origin,
+    route,
+    routePath,
+    oracle,
+  }: Pick<BoardSourceLeadColumns, 'origin' | 'route' | 'routePath' | 'oracle'>,
   secrets: readonly NamedSecret[],
 ): void {
   const clean = (value: string | null): string | null =>
     value === null ? null : redact(value, secrets)
   const { changes } = client
-    .prepare('UPDATE board_messages SET route = ?, route_path = ?, oracle = ? WHERE id = ?')
-    .run(clean(route), clean(routePath), clean(oracle), messageId)
+    .prepare(
+      'UPDATE board_messages SET origin = ?, route = ?, route_path = ?, oracle = ? WHERE id = ?',
+    )
+    .run(storedOriginOf(origin, secrets), clean(route), clean(routePath), clean(oracle), messageId)
   if (Number(changes) !== 1) throw new Error(`Board lead ${messageId} has no stored row to route.`)
 }
+
+const sqlCanonicalOrigin: ColumnGuard<CanonicalOrigin> = (value): value is CanonicalOrigin =>
+  typeof value === 'string' && toCanonicalOrigin(value) === value
 
 const boardLeadCodec: RowCodec<StoredBoardLead> = {
   source: 'board_messages.source_leads',
   columns: {
     id: sqlText,
     area: sqlText,
+    origin: sqlNullable(sqlCanonicalOrigin),
     route: sqlNullable(sqlText),
     routePath: sqlNullable(sqlText),
     oracle: sqlNullable(sqlText),
@@ -116,7 +138,7 @@ export function listStoredBoardLeads(client: DatabaseSync, runId: string): Store
     boardLeadCodec,
     client
       .prepare(
-        `SELECT id, area, route, route_path AS routePath, oracle, raw_body AS text FROM board_messages
+        `SELECT id, area, origin, route, route_path AS routePath, oracle, raw_body AS text FROM board_messages
          WHERE run_id = ? AND kind = 'lead' AND source = 'board_lead' AND tainted = 0 ORDER BY seq`,
       )
       .all(runId),

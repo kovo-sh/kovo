@@ -468,6 +468,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
       boardSeq: 1,
       attachedFrom: null,
       route: null,
+      origin: null,
       routePath: null,
       oracle: null,
     })

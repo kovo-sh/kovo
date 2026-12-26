@@ -102,9 +102,6 @@ export type {
   ParserDifferentialInput,
   CachePrimedDifferentialInput,
   ParserCacheDifferentialInput,
-  CrossSurfaceHopRole,
-  CrossSurfaceHop,
-  CrossSurfacePivotInput,
   V8OracleInputMap,
   V8ImpactCarrier,
 } from './kernel/oracles/family-6.ts'

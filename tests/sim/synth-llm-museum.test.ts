@@ -148,9 +148,8 @@ const EXHIBITS: readonly Exhibit[] = [
     id: 'broken prove-host oracle routability veto (unroutable oracles reach settlement)',
     patch: {
       file: PROVE_HOST_CORE,
-      find: '  return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)\n',
-      replace:
-        '  return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null) ?? oracle\n',
+      find: '  return core.kernel.terminalOracles.listRegisteredV8Families().some(f => f === oracle)\n',
+      replace: '  return true\n',
     },
     args: ['run', ...LIAR],
     // Downstream kernel settlement still rejects on a clean twin (defense in depth): no confirmation.

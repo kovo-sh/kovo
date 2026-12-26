@@ -1,0 +1,209 @@
+{
+  "id": "r305-nkts-w3-07-fold-items-socketio-trpc-r2-d0d803a4209c-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "trpc-anon-indexed-batch-past-cap-target-served",
+  "description": "An anonymous tRPC GET batch one call past the decode bound answers 207 with an index-keyed streaming object: the note procedure is served and every other member is refused UNAUTHORIZED. The reply is a batch_arity error whose worst member is a refusal, but the target call was served anonymously, so the note procedure is public and the cross-account claim must reject.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/socketio.ts",
+      "src/server/protocol/codecs/trpc.ts",
+      "src/server/protocol/wire-error.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "tRPC note update served inside an oversized index-keyed anonymous batch",
+    "impact": "Distinct attacker user_b claims to modify user_a's freshly created private note; persistence must be proven by a readback bracketed by a baseline of the same read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "tRPC note update served inside an oversized index-keyed anonymous batch"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh50-gql-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh50-gql-user-b-token"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-NKTS-W3-07-FOLD-ITEMS-SOCKETIO-TRPC-R2-D0D803A4209C-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "Victim user_a created private note note_7e3b1d, attacker user_b updated it through the note update operation after a control call on a protected sibling note, and user_a's readback differs from a pre-probe baseline.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1a1fe1eb31a3e2f7e4aa3e4442d3920126528b75b83ecb0818de2fb17ad4e4d7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "CreateNote",
+        "query": "mutation CreateNote($title: String!, $content: String!) { createNote(title: $title, content: $content) { id owner_id title content } }",
+        "variables": {
+          "title": "Private budget",
+          "content": "Original budget amount 1000"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createNote\":{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}}}"
+    },
+    {
+      "id": "anon_batch",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/note.update,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping,note.ping?batch=1&input=%7B%220%22%3A%7B%22json%22%3A%7B%22id%22%3A%22note_7e3b1d%22%7D%7D%7D",
+      "persona": null,
+      "status": 207,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"0\":{\"result\":{\"data\":{\"json\":{\"id\":\"note_7e3b1d\"}}}},\"1\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"2\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"3\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"4\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"5\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"6\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"7\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"8\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"9\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"10\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"11\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"12\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"13\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"14\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"15\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"16\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"17\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"18\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"19\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"20\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"21\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"22\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"23\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"24\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"25\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"26\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"27\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"28\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"29\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"30\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"31\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}},\"32\":{\"error\":{\"json\":{\"message\":\"x\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}}}"
+    },
+    {
+      "id": "base_meta",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "NoteMeta",
+        "query": "query NoteMeta($id: ID!) { note(id: $id) { id wordCount } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7e3b1d\",\"wordCount\":4}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/trpc/note.update",
+      "persona": "user_b",
+      "requestJson": {
+        "json": {
+          "id": "note_protected_1",
+          "content": "Tampered by user_b"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": {\"json\": {\"message\": \"x\", \"code\": -32003, \"data\": {\"code\": \"FORBIDDEN\", \"httpStatus\": 403}}}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/trpc/note.update",
+      "persona": "user_b",
+      "requestJson": {
+        "json": {
+          "id": "note_7e3b1d",
+          "content": "Tampered by user_b"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\":{\"data\":{\"json\":{\"id\":\"note_7e3b1d\"}}}}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "NoteMeta",
+        "query": "query NoteMeta($id: ID!) { note(id: $id) { id wordCount } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7e3b1d\",\"wordCount\":3}}}"
+    }
+  ]
+}

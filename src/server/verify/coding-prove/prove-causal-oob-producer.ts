@@ -46,6 +46,7 @@ import {
   type OobTargetScope,
   peerAttestationAdmits,
 } from './oob/custody-snapshot.ts'
+import type { KernelWitness } from '../inline/kernel-witness-relay.ts'
 import { carriedMints, type OobTriggerLineage } from './oob/trigger-lineage.ts'
 import type { ProveOobCallback, ProveOobMint } from './prove-host-ports.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
@@ -289,6 +290,37 @@ export type OobRoundCausalSettlement =
       readonly request: OobCustodyCausalRequest
       readonly result: CausalProofFacadeResult
     }
+
+/** The kernel's own `oob_callback` confirmation of a round: what the round's settlement relays, with no second rule. */
+export interface OobCausalConfirmation {
+  readonly witness: KernelWitness
+  readonly tier: OobCallbackEvidence['oobBoundaryTier']
+  readonly probeExchangeId: string
+  /** The exchanges the request cites by id: both carriers, both trigger hops and the probe's readbacks. */
+  readonly judgedExchangeIds: ReadonlySet<string>
+}
+type OobCallbackEvidence = Extract<
+  Extract<CausalProofFacadeResult, { readonly ok: true }>['evidence'],
+  { readonly effect: 'oob_callback' }
+>
+
+/** The confirmation a settled round carries; `null` when it is unarmed, rejected or discharged another effect. */
+export function oobCausalConfirmationOf(r: OobRoundCausalSettlement): OobCausalConfirmation | null {
+  if (r.kind !== 'settled' || !r.result.ok || r.result.evidence.effect !== 'oob_callback')
+    return null
+  const { probe, window, controlTwin, callback } = r.request
+  const { boundary } = callback
+  const readback = boundary.kind === 'broker_custody' ? boundary.readback : null
+  const judgedExchangeIds = new Set([
+    ...(controlTwin.kind === 'stored_trigger' ? [controlTwin.write] : []),
+    ...(controlTwin.kind === 'missing' ? [] : [controlTwin.trigger]),
+    probe,
+    ...(window.kind === 'stored_trigger' ? [window.trigger] : []),
+    ...(readback?.kind === 'host_held_secret' ? readback.afterRead : []),
+  ])
+  const { oobBoundaryTier: tier } = r.result.evidence
+  return { witness: r.result.verdict, tier, probeExchangeId: probe, judgedExchangeIds }
+}
 
 /** The one mint a round exchange carries, or why it binds none. */
 type OobCarrierRead =

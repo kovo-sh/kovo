@@ -28,7 +28,6 @@ import {
   hasTenantRoleAtLeast,
   isJobOrHandleStub,
   resolveTenantRole,
-  type CrossSurfacePivotInput,
   type CryptographicScopeReplayInput,
   type DualTenantActor,
   type HostSignedRecord,
@@ -785,7 +784,7 @@ describe('v8 oracle family 5: parser_cache_differential', () => {
 /* ─────────────────── 6. Cross-Surface Pivot Tests ───────────────────────── */
 
 describe('v8 oracle family 6: cross_surface_pivot', () => {
-  const validBrowserPivot = (): CrossSurfacePivotInput => ({
+  const validBrowserPivot = () => ({
     attackerOriginPersona: { actorId: 'member_a', role: 'member', tenantId: 'org_a' },
     preChainControlDenied: rec({ id: 'pre-ctrl', route: '/api/audit-vault', status: 403, timestampMs: T0, actorId: 'member_a' }),
     hops: [

@@ -70,7 +70,7 @@ function caseOf(evidence: Evidence): Pick<Tier2JudgedPass, 'leads' | 'snapshotOf
     return { leads: [lead], snapshotOf: () => snapshot, source: facts }
   }
   const post = {
-    ...{ id: 'claimed', area: 'src', route: 'GET /claimed', routePath: null },
+    ...{ id: 'claimed', area: 'src', route: 'GET /claimed', origin: null, routePath: null },
     ...{ oracle: 'intra_tenant_rbac', text: 'A viewer can read what only an editor may.' },
   }
   const routes = [{ origin: ORIGIN, method: 'GET', pathTemplate: '/claimed' }]

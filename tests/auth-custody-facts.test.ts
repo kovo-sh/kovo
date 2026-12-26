@@ -229,6 +229,7 @@ describe('deriveObservedAuthCustodyFacts', () => {
   const jwt = jwtFor('user-42')
   const exchanges: CapturedExchange[] = [
     {
+      requestBody: { kind: 'empty' },
       method: 'GET',
       url: 'https://app.example.test/',
       requestHeaders: {},
@@ -238,6 +239,7 @@ describe('deriveObservedAuthCustodyFacts', () => {
       },
     },
     {
+      requestBody: { kind: 'empty' },
       method: 'GET',
       url: 'https://app.example.test/docs/auth/overview',
       requestHeaders: {},
@@ -245,6 +247,7 @@ describe('deriveObservedAuthCustodyFacts', () => {
       responseHeaders: { 'content-type': 'text/html' },
     },
     {
+      requestBody: { kind: 'empty' },
       method: 'POST',
       url: 'https://app.example.test/api/s?pw=hunter2pw',
       requestHeaders: { 'content-type': 'application/json' },
@@ -252,6 +255,7 @@ describe('deriveObservedAuthCustodyFacts', () => {
       responseHeaders: { 'set-cookie': `sid=${jwt}; Path=/; HttpOnly` },
     },
     {
+      requestBody: { kind: 'empty' },
       method: 'GET',
       url: 'https://app.example.test/api/me',
       requestHeaders: { cookie: `sid=${jwt}` },
@@ -303,7 +307,10 @@ describe('deriveObservedAuthCustodyFacts', () => {
     requestHeaders: { 'Content-Type': type },
     status: 200,
     responseHeaders: { 'content-type': 'text/html' },
-    requestBody,
+    requestBody:
+      requestBody === undefined
+        ? { kind: 'unobserved', why: 'unread' }
+        : { kind: 'text', text: requestBody },
   })
   const idpOriginsOf = (...posts: CapturedExchange[]) =>
     deriveObservedAuthCustodyFacts({ manifest: null, exchanges: posts }).idpOrigins

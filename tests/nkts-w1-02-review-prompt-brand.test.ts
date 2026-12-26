@@ -144,6 +144,7 @@ test('the review pass briefs each case with the prompt of its own evidence', asy
           id: 'claimed',
           area: 'src',
           route: 'GET /claimed',
+          origin: null,
           routePath: null,
           oracle: 'intra_tenant_rbac',
           text: 'A viewer can export what only an editor may.',

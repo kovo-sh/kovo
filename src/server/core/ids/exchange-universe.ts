@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * The state universe one recorded exchange ran against, as `broker_exchanges.fork_id` stores it: the live target
  * ({@link CANONICAL_UNIVERSE}) or the lab fork named by its host-minted id. `null` is no universe at all: the recording

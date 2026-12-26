@@ -48,6 +48,8 @@ const REFUTED = {
 
 const KERNEL = {
   missing_persona: 'flash_suppliable',
+  // The mint body has no single JSON reading: no judgement of the policy.
+  host_fact_log_json_duplicate_key: 'integrity',
   malformed_request_carrier: 'integrity',
   signed_url_policy_malformed_input: 'integrity',
   anon_wire_provenance_missing: 'integrity',

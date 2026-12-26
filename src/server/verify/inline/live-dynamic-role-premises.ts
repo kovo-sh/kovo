@@ -1,3 +1,4 @@
+// @closed-union
 /** C32-E6: plain-data dynamic RBAC premise resolver (`layer: verify`, zero `engine/`/`discovery/` imports). */
 import { createHash } from 'node:crypto'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'

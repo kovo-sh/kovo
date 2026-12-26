@@ -66,8 +66,13 @@ describe('a redirected write probe', () => {
 
   describe('whose Location leaves the API origin', () => {
     const FRONTEND = 'http://web.test/items/7'
-    const settleRound = (location: string, after: string, effects = WIRE_ONLY) => {
-      const read = { method: 'GET', path: '/items/7' }
+    const settleRound = (
+      location: string,
+      after: string,
+      effects = WIRE_ONLY,
+      reader = 'owner_a',
+    ) => {
+      const read = { method: 'GET', path: '/items/7', actorPersona: reader }
       const facts = [
         fact({ ...read, exchangeId: 'before', seq: 1, responseBody: '{"id":7,"name":"old"}' }),
         fact({
@@ -96,6 +101,12 @@ describe('a redirected write probe', () => {
     test('TP: a readback delta or a clean sensor mutation proves the write landed', () => {
       assert.equal(planeOf(settleRound(FRONTEND, 'renamed')), 'http_readback')
       assert.equal(planeOf(settleRound(FRONTEND, 'old', SENSOR_SAW_MUTATION)), 'db_row')
+    })
+
+    test("the prober's own readback proves the landing alone: reviewed from source, never refused", () => {
+      const own = (after: string) => planeOf(settleRound(FRONTEND, after, WIRE_ONLY, 'member_a'))
+      assert.equal(own('renamed'), 'source_only')
+      assert.equal(own('old'), 'probe_not_served')
     })
 
     test('a sensor no-op vetoes an acknowledged write only: another redirect stays a gap of this attempt', () => {

@@ -50,7 +50,6 @@ import { evaluateFlowCanary as rawEvaluateFlowCanary } from './oracles/flow-cana
 import { evaluateIdentityBindingOracle as rawEvaluateIdentityBindingOracle } from './oracles/identity-binding.ts'
 import { evaluateIntraTenantRbac } from './oracles/intra-tenant-rbac.ts'
 import { evaluateResourceScopedRbac } from './oracles/resource-scoped-rbac.ts'
-import { evaluateScaCorroboratedCve as rawEvaluateScaCorroboratedCve } from './oracles/sca-corroborated-cve.ts'
 import { evaluateSameTenantRefusedThenDone } from './oracles/same-tenant-refused-then-done.ts'
 import { evaluateSelfRoleGrant } from './oracles/self-role-grant.ts'
 import { evaluateSignedUrlUploadPolicy as rawEvaluateSignedUrlUploadPolicy } from './oracles/signed-url-upload-policy.ts'
@@ -89,7 +88,15 @@ export {
   type StepUpFactorBypassInput,
   type StepUpFactorState,
 } from './oracles/protocol-state.ts'
-export * from './oracles/sca-corroborated-cve.ts'
+export {
+  createHostVerifiedExchangeWitness,
+  isHostVerifiedExchangeWitness,
+  type HostVerifiedExchangeWitness,
+} from './support/host-exchange-witness.ts'
+export {
+  computeHostExchangeContentDigest,
+  type ModernSaasOracleVerdict,
+} from './support/modern-saas-custody-bind.ts'
 // Named (not `export *`): both oracles declare their own `OriginQuiesceProof`, which collides with tenancy-canary's.
 export {
   evaluateSelfRoleGrant,
@@ -254,9 +261,6 @@ export const assessMissingAuthenticationDifferential = (
   )
 export const evaluateFlowCanary = (input: Parameters<typeof rawEvaluateFlowCanary>[0]) =>
   witnessKernelVerdict(rawEvaluateFlowCanary(input), 'kernel.evaluateFlowCanary')
-export const evaluateScaCorroboratedCve = (
-  input: Parameters<typeof rawEvaluateScaCorroboratedCve>[0],
-) => witnessKernelVerdict(rawEvaluateScaCorroboratedCve(input), 'kernel.evaluateScaCorroboratedCve')
 export const evaluateXffRateLimitBypass = (
   input: Parameters<typeof rawEvaluateXffRateLimitBypass>[0],
 ) => witnessKernelVerdict(rawEvaluateXffRateLimitBypass(input), 'kernel.evaluateXffRateLimitBypass')
@@ -318,7 +322,6 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
     policyContext?: TerminalOraclePolicyContext,
   ) => KernelWitnessedVerdict<TerminalOracleResult>
   readonly classifyTerminalEffect: typeof classifyTerminalEffect
-  readonly evaluateScaCorroboratedCve: typeof evaluateScaCorroboratedCve
   readonly evaluateSignedUrlUploadPolicy: typeof evaluateSignedUrlUploadPolicy
   readonly evaluateXffRateLimitBypass: typeof evaluateXffRateLimitBypass
   // C111 W1-E: the 6 authz / RLS facades return a confirmation only as its minted Tier 1 witness.
@@ -491,7 +494,6 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
     },
     classifyTerminalEffect: (...args: Parameters<typeof classifyTerminalEffect>) =>
       assertSynchronousVerdict(classifyTerminalEffect(...args), 'kernel.classifyTerminalEffect'),
-    evaluateScaCorroboratedCve,
     evaluateSignedUrlUploadPolicy,
     evaluateXffRateLimitBypass,
     evaluateTenancyCanary: (...args: Parameters<typeof evaluateTenancyCanary>) =>

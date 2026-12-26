@@ -8,8 +8,12 @@
  *   - the very object the probe acted on (`readsActedObject`) turning from served to `404` / `410`;
  *   - a leaf of that object that stood still over two reads before the probe, with no write between them, and shows
  *     another value after it (`movedLeavesOf`): one read before attests nothing about a leaf that drifts on its own.
+ *
+ * Under an access-control claim the principal must not be the prober reading what may be its own row
+ * (`showsCounterpartyState`): such a round only shows that the write landed (`landedOnReadback`).
  */
 import { isDeepStrictEqual } from 'node:util'
+import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
@@ -20,18 +24,26 @@ import {
   scalarLeaves,
   type ScalarLeaf,
 } from '../coding-prove/support/json-leaves.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
 import { clockOf } from './counterparty-witness.ts'
 import { comparableReadWith, ranOnForeignFork } from './fork-universe-scope.ts'
 import { surelyBefore } from './state-pollution.ts'
+import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   claimReferencedIds,
   decodedRequestOf,
   emptyJsonRootOf,
   graphqlDocumentsOf,
   isAnonymousKisFact,
+  leafCarries,
+  mintsOf,
   objectArgsOf,
   probeReachOf,
+  requestTextOf,
   responseLeavesOf,
   statusMayHaveLanded,
 } from './wire-facts.ts'
@@ -176,11 +188,74 @@ function movedLeavesOf(
     .map(([path]) => path.join('.'))
 }
 
-/** The HTTP readback delta a write probe left, or `null`. */
+type ReadbackDelta = readonly [string, ...string[]]
+
+/**
+ * The HTTP readback delta that bears on the claim, or `null`. An access-control claim says the probe reached another
+ * principal's state: a route that ignores the id it was sent and writes the caller's own row changes the caller's own
+ * view just the same, so there the prober's own readback shows no such delta (`showsCounterpartyState`).
+ */
 export function readbackDeltaOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
-): readonly [string, ...string[]] | null {
+): ReadbackDelta | null {
+  const scope = factScopeOf(kisOracleIdentityOf(snapshot))
+  switch (scope) {
+    case 'access_control':
+      return firstDeltaOf(snapshot, probe, before =>
+        showsCounterpartyState(snapshot, before, probe),
+      )
+    case 'not_access_control':
+      return firstDeltaOf(snapshot, probe, () => true)
+    default:
+      return assertNever(scope, 'FactScope')
+  }
+}
+
+/** Some principal's readback, the prober's own included, shows that the write landed; not whose state it changed. */
+export const landedOnReadback = (snapshot: KernelInputSnapshotV1, probe: KisFact): boolean =>
+  firstDeltaOf(snapshot, probe, () => true) !== null
+
+/**
+ * The read `before` the probe is of state that is not the prober's alone: another principal's view of it, or the
+ * prober's view of the very object it then acted on, already carrying a counterparty's host mint. The path never says
+ * so: a route may ignore the id it names.
+ */
+function showsCounterpartyState(
+  snapshot: KernelInputSnapshotV1,
+  before: KisFact,
+  probe: KisFact,
+): boolean {
+  if (before.actorPersona !== probe.actorPersona) return true
+  if (carriesBrokerCutMark(before.responseHeaders) || !readsActedObject(before, probe)) return false
+  const shown = responseLeavesOf(before)
+  return (
+    (shown.kind === 'json' || shown.kind === 'markup') &&
+    carriesCounterpartyMint(snapshot, before, shown.leaves)
+  )
+}
+
+/** The served `leaves` of `f` carry another principal's host mint that its request never sent. */
+export function carriesCounterpartyMint(
+  snapshot: KernelInputSnapshotV1,
+  f: KisFact,
+  leaves: ReadonlyMap<string, string>,
+): boolean {
+  const request = requestTextOf(f)
+  return [...mintsOf(snapshot, f)].some(
+    ([mint, custody]) =>
+      custody === 'counterparty' &&
+      !request.includes(mint.toLowerCase()) &&
+      leafCarries(leaves, mint),
+  )
+}
+
+/** The first delta among the read targets whose view before the probe `bears` on the question asked. */
+function firstDeltaOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  bears: (before: KisFact) => boolean,
+): ReadbackDelta | null {
   const sent = scalarsWithinCeiling(decodedRequestOf(probe).args)
   if (sent === null) return null
   const cited = claimReferencedIds(snapshot)
@@ -222,7 +297,7 @@ export function readbackDeltaOf(
     if (b0 === undefined || a0 === undefined) continue
     const before = bs.reduce(latest, b0)
     const after = as.reduce((a, f) => (precedes(f, a) ? f : a), a0)
-    if (!outcomeIsOk(foldStatus(before.status))) continue
+    if (!outcomeIsOk(foldStatus(before.status)) || !bears(before)) continue
     if (writes.some(w => !precedes(w, before) && !precedes(after, w))) continue
     const was = stateLeavesOf(before)
     if (was === null) continue

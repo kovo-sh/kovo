@@ -27,8 +27,8 @@ import {
   wireLeafNumberAt,
   type WitnessedWireExchange,
 } from '../../kernel/wire-leaves.ts'
-import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
@@ -135,7 +135,7 @@ export function settlesLiveConservation(
   state: Pick<RoundState, 'proveCalls'>,
 ): boolean {
   return (
-    v8FamilySpecOf(input.oracle)?.canonicalName === 'economic_conservation' &&
+    resolveOracleRoute(input.oracle)?.dialects.some(d => d.mode === 'race_twins') === true &&
     roundTwinsOf(state.proveCalls)?.of === 'race'
   )
 }

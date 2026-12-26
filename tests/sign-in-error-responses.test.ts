@@ -33,7 +33,7 @@ function exchange(
     status,
     responseHeaders: { 'content-type': 'application/json' },
     responseBody: typeof responseBody === 'string' ? responseBody : JSON.stringify(responseBody),
-    requestBody,
+    requestBody: { kind: 'text', text: requestBody },
   }
 }
 

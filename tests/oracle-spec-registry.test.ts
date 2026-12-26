@@ -79,8 +79,12 @@ describe('ORACLE_SPEC_REGISTRY bijection', () => {
 
   it('lists every registered v8 family beside the routes', () => {
     const v8 = ORACLE_SPEC_REGISTRY.filter(s => s.kind === 'v8_family').map(s => s.canonicalName)
-    assert.deepEqual(v8, [...REGISTERED_V8_FAMILIES])
-    assert.ok(v8.includes('economic_conservation'))
+    // `economic_conservation` settles on its own route row, so the registry never lists it twice.
+    assert.deepEqual(
+      v8,
+      [...REGISTERED_V8_FAMILIES].filter(f => f !== 'economic_conservation'),
+    )
+    assert.equal(resolveOracleRoute('economic_conservation')?.canonical, 'economic_conservation')
   })
 })
 

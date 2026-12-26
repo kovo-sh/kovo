@@ -1,4 +1,6 @@
+// @closed-union
 /** KovoScanRuntime port shapes: rendered-browser steps, attestation, visit results, and source leads (re-exported by `kovo-scan-runtime.ts`). */
+import type { CanonicalOrigin } from './floor-and-load.ts'
 import type { PageBundleArchive, RuntimeSharedPlaneBinding } from './kovo-scan-runtime-proof.ts'
 
 /** One interactive step of a rendered browser session (selectors are CSS; values never leave the browser). */
@@ -266,6 +268,8 @@ interface SourceLeadFacts {
   readonly area: string
   /** The `kovo-board lead` hand-off area; `null` for a final reply. */
   readonly targetArea: string | null
+  /** The origin serving `route`; `null`: the lead names none, so its route alone decides. */
+  readonly origin: CanonicalOrigin | null
   /** The exact operation the lead names (`METHOD /path/template`); `null` when it names none (or a final reply). */
   readonly route: string | null
   /** The path as the worker posted it, ids unfolded (`route` folds them); `null`: the lead is known by `route` alone. */

@@ -2,8 +2,8 @@
  * C84-W2 (M5): read-only value-custody view (pure k2 support leaf).
  *
  * Projects a host-recorded transcript into what custody reads: each exchange's host-attested holder, its raw request
- * wire, and every plane a value can sit in (raw request wire, raw reply, and the structured request planes read through
- * the EvidenceView seal). An exchange the seal refuses, or whose body the seal keeps only pre-parsed, is `unsealed`:
+ * wire, and every plane a value can sit in, request planes (raw wire and the structured planes read through the
+ * EvidenceView seal) apart from the raw reply, so a channel can order the reply alone against an effect. An exchange the seal refuses, or whose body the seal keeps only pre-parsed, is `unsealed`:
  * custody can prove nothing about it, so every absence over it fails closed. Planes are sealed lazily, at most once per
  * exchange, so a custody check that stops early never seals the rest of the transcript.
  *
@@ -28,10 +28,10 @@ interface CustodyExchange {
 
 /** Every plane of one exchange, or `unsealed` when the seal refuses its structured request planes. */
 type CustodyPlanes =
-  | { readonly kind: 'sealed'; readonly planes: readonly string[] }
+  | { readonly kind: 'sealed'; readonly request: readonly string[]; readonly reply: string }
   | { readonly kind: 'unsealed' }
 
-interface CustodyEntry {
+export interface CustodyEntry {
   readonly exchangeId: string
   readonly holder: string
   readonly wire: string
@@ -94,7 +94,8 @@ export function projectCustodyView(transcript: readonly CustodyExchange[]): Cust
     const planes = (): CustodyPlanes => {
       if (sealed === null) {
         const req = requestPlanesOf(e.exchangeId, e.request)
-        sealed = req === null ? UNSEALED : { kind: 'sealed', planes: [e.wire, e.reply, ...req] }
+        sealed =
+          req === null ? UNSEALED : { kind: 'sealed', request: [e.wire, ...req], reply: e.reply }
       }
       return sealed
     }

@@ -182,6 +182,7 @@ describe('coding-swarm source leads persist at emission time', () => {
           area: 'src/api',
           targetArea: 'src/orders',
           text: LEAD_TEXT,
+          origin: null,
           route: 'GET /orders/:id',
           routePath: '/orders/:id',
           oracle: null,
@@ -195,6 +196,7 @@ describe('coding-swarm source leads persist at emission time', () => {
           area: 'src/api',
           targetArea: null,
           text: FINAL_TEXT,
+          origin: null,
           route: null,
           routePath: null,
           oracle: null,
@@ -212,6 +214,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       targetArea: 'src/orders',
       text: LEAD_TEXT,
       route: null,
+      origin: null,
       routePath: null,
       oracle: null,
       source: 'board_lead',
@@ -330,6 +333,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       targetArea: 'src/orders',
       text: `${LEAD_TEXT} (fixture token ${synthetic}) @w9`,
       route: null,
+      origin: null,
       routePath: null,
       oracle: null,
       source: 'board_lead',
@@ -360,6 +364,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       targetArea: null,
       text: `tenant is read from the request:\n${headers}`,
       route: 'GET /orders/:id',
+      origin: null,
       routePath: null,
       oracle: null,
       source: 'board_lead',
@@ -383,10 +388,10 @@ describe('coding-swarm source leads persist at emission time', () => {
     ])
     const text = `renders <form action="/settings"> & uses ${synthetic} ${'handler detail '.repeat(100)}end`
     const base = { workerId: 'w1', mode: 'child', area: 'src/api', targetArea: null } as const
-    const anchor = { route: 'POST /settings', routePath: null, oracle: 'csrf' }
+    const anchor = { route: 'POST /settings', origin: null, routePath: null, oracle: 'csrf' }
     persist({ ...base, ...anchor, text, source: 'board_lead', boardSeq: 1, attachedFrom: null })
     persist({
-      ...{ ...base, route: null, routePath: null, oracle: null },
+      ...{ ...base, route: null, origin: null, routePath: null, oracle: null },
       ...{ text: 'final words', source: 'final_reply' },
     })
     persist({ ...base, ...anchor, text: 'wire anomaly', source: 'wire_fact' })

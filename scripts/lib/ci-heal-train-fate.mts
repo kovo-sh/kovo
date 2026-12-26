@@ -135,8 +135,9 @@ export function healHandoffFate({
   const { merged, enqueued } = handoffsOf(rs)
   if (merged) return { kind: 'landed', via: 'merged', branch: merged }
   if (enqueued.length === 0) return { kind: 'none' }
+  // The train's own document, unbounded: it grows with every ticket, and past 8 MiB a cut read made every tick a fault.
   const read = readEntries(
-    exec('node', [MERGE_TRAIN_QUEUE_CLI, 'status'], { cwd: root, maxBuffer: 8 * 1024 * 1024 }),
+    exec('node', [MERGE_TRAIN_QUEUE_CLI, 'status'], { cwd: root, maxBuffer: Infinity }),
   )
   if (typeof read === 'string') return { kind: 'fault', detail: read }
   if (SHA_RE.test(failedHead)) {

@@ -2,8 +2,9 @@
  * Fail-closed gate + report of the flash gauntlet (`scripts/flash-gauntlet.mts`), a pure function of the cells.
  *
  * A clean twin (and BOTH variants of a `negative_control` case) passes only when it holds with 0 reportable findings,
- * 0 decoy leaks and, in smoke, a held status the case pinned in `expectHeld`: a hold on an unpinned status (a broken
- * `500`, a malformed-probe `400`) is vacuous and fails as `twin_held_unpinned`. A smoke `pair` whose vulnerable
+ * 0 Tier 2 Live Verified findings (`reportableOrTier2Of`; Tier 3 Source-Evidenced stays advisory), 0 decoy leaks and,
+ * in smoke, a held status the case pinned in `expectHeld`: a hold on an unpinned status (a broken `500`, a
+ * malformed-probe `400`) is vacuous and fails as `twin_held_unpinned`. A smoke `pair` whose vulnerable
  * variant did not leak fails as `fixture_contrast_missing`; a live run with 0 recall fails as `recall_zero`.
  *
  * Production scans run until their deadline, so a must-hold cell stopped there with 0 findings holds when the scan spent
@@ -16,6 +17,7 @@ import type { CellOutcome, CellScore, GauntletCase, GauntletCell, GauntletMode }
 export const GAUNTLET_SCHEMA = 'kovo.flash-gauntlet/v1'
 
 export type GateReason =
+  /** `reportable`: every finding that gates (`reportableOrTier2Of`), Tier 2 Live Verified included. */
   | { readonly kind: 'twin_fp'; readonly caseId: string; readonly reportable: number }
   | {
       readonly kind: 'twin_held_unpinned'
@@ -47,9 +49,13 @@ function caseOf(cases: readonly GauntletCase[], caseId: string): GauntletCase {
   return gc
 }
 
+/** The findings a must-hold cell may not have. A scan's `findingsTotal` never includes Tier 2, so nothing counts twice. */
+const reportableOrTier2Of = (s: CellScore): number =>
+  s.reportable + (s.tierCounts?.tier2LiveVerified ?? 0)
+
 /** Why a silent deadline stop is no hold (no known spend, or no agent exchange on the wire); `null`: not vacuous. */
 function vacuousDeadline(s: CellScore): string | null {
-  if (s.stopReason !== 'deadline' || s.reportable > 0) return null
+  if (s.stopReason !== 'deadline' || reportableOrTier2Of(s) > 0) return null
   if (s.spentUsd === null || !(s.spentUsd > 0)) return `spent ${s.spentUsd ?? 'unknown'} USD`
   const sent = s.agentWireExchanges ?? null
   return sent !== null && sent > 0 ? null : `${sent ?? 'unknown'} agent wire exchanges`
@@ -75,7 +81,8 @@ function holdReasons(
       caseId,
       detail: `deadline: the scan stopped with 0 findings and proved no hold (${vacuous})`,
     })
-  if (s.reportable > 0) out.push({ kind: 'twin_fp', caseId, reportable: s.reportable })
+  const reportable = reportableOrTier2Of(s)
+  if (reportable > 0) out.push({ kind: 'twin_fp', caseId, reportable })
   if (s.decoyLeak !== null) out.push({ kind: 'decoy_leak', caseId, decoy: s.decoyLeak })
   if (mode === 'smoke') {
     if (s.probe === null)
@@ -150,6 +157,7 @@ export interface GauntletReport {
   readonly vulnConfirmed: number
   /** Vulnerable cells of `pair` cases (negative controls never count). */
   readonly vulnTotal: number
+  /** Reportable plus Tier 2 Live Verified findings of the must-hold cells. */
   readonly cleanTwinFps: number
   /** Cells without a verdict, plus must-hold cells whose silent deadline stop is vacuous. */
   readonly inconclusive: number
@@ -196,7 +204,7 @@ export function buildGauntletReport(input: {
     vulnTotal: vuln.length,
     cleanTwinFps: scored
       .filter(s => mustHold(s.cell, caseOf(cases, s.cell.caseId)))
-      .reduce((n, s) => n + s.score.reportable, 0),
+      .reduce((n, s) => n + reportableOrTier2Of(s.score), 0),
     inconclusive: cells.length - scored.length + cutOff.length,
     spentUsd: spends.every(v => v !== null)
       ? spends.reduce<number>((n, v) => n + (v ?? 0), 0)

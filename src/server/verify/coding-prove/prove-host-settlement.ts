@@ -8,7 +8,7 @@
  * A universal round (`kovo-run --prove` without `<oracle>`, `UNIVERSAL_PROVE_ORACLE`) has no declared oracle: every
  * route row whose `canSettle(sealedFacts)` holds (`GENERATED_ROUTE_CAN_SETTLE`, menu order) settles through that same
  * declared path, and `settleUniversalSet` confirms iff exactly one oracle id confirms (fail closed otherwise). A kernel
- * v8 family candidate (`oracles/<family>.candidate.ts`) settles with its marked arms under its kernel role fields
+ * v8 family (`oracles/<family>.candidate.ts`, or its route row) settles with its marked arms under its kernel role fields
  * (`GENERATED_CANDIDATE_ROLE_SLOTS`), and no candidate reads the `control` tags a sibling's settlement added
  * (`choreography/transcript-overlay.ts`). Each candidate consumes its own copy of the
  * round's used canary plaintexts and fails alone when its own settlement send does; only the one confirmed oracle's additions are merged back.
@@ -42,6 +42,7 @@ import {
   settleUniversalSet,
   universalRoundTwo,
 } from './choreography/universal-set.ts'
+import { REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ARM_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
@@ -73,10 +74,10 @@ if (
   v8FamilySpecOf(UNIVERSAL_PROVE_ORACLE) !== null
 )
   throw new Error(`prove-host-settlement: ${UNIVERSAL_PROVE_ORACLE} shadows a declared oracle`)
-// Fail closed at load: a v8 candidate names a registered kernel v8 family no route row claims.
+// Fail closed at load: role slots name kernel role fields, so only a registered kernel v8 family has them.
 for (const family of Object.keys(GENERATED_CANDIDATE_ROLE_SLOTS))
-  if (v8FamilySpecOf(family) === null || resolveOracleRoute(family) !== null)
-    throw new Error(`prove-host-settlement: candidate ${family} is no unrouted kernel v8 family`)
+  if (!REGISTERED_V8_FAMILIES.some(f => f === family))
+    throw new Error(`prove-host-settlement: role slots of ${family} name no kernel v8 family`)
 
 export async function settleRound(
   core: ProveHostCore,
@@ -250,7 +251,7 @@ async function settleDeclared(
   const armed = armRouteSettlements(
     GENERATED_ARM_SETTLEMENTS,
     () => settleTerminalArm({ core, state, input }, roles),
-    async p => settlePreparedArm({ core, state, input, usedPlaintexts, plan: p }),
+    async p => settlePreparedArm({ core, state, input, usedPlaintexts, plan: p }, roles),
     onCounter,
   )
   // Bound BEFORE the first settlement and kept across passes: a role-denial witness any pass lands counts as new.
@@ -267,7 +268,10 @@ async function settleDeclared(
       plan,
     )
   if (held === undefined) round.tables.set(key, tactics)
-  return { result: await dispatchArmedSettlement(plan, armed, onCounter), plan, tactics }
+  const result = await dispatchArmedSettlement(plan, armed, onCounter)
+  if (plan.kind === 'resolved' && called.oracle.trim().toLowerCase() !== plan.route.canonical)
+    onCounter('coding_prove.route_alias.settled')
+  return { result, plan, tactics }
 }
 
 /** Round 2 as the verdict reads it: a universal proof's round 2 must confirm round 1's oracle id (declared: as is). */

@@ -28,7 +28,6 @@ import {
   evaluateFlowCanary,
   evaluateIdentityBindingOracle,
   evaluateProtocolStateOracle,
-  evaluateScaCorroboratedCve,
   evaluateSignedUrlUploadPolicy,
   evaluateUniversalImpact,
   evaluateXffRateLimitBypass,
@@ -334,7 +333,6 @@ test('kernel.evaluateTerminalOracle mints a recorded bypass and never its natura
 
 test('every non-authz facade binding is its witnessed free export (one path)', () => {
   const kernel = createKernel()
-  assert.equal(kernel.evaluateScaCorroboratedCve, evaluateScaCorroboratedCve)
   assert.equal(kernel.evaluateSignedUrlUploadPolicy, evaluateSignedUrlUploadPolicy)
   assert.equal(kernel.evaluateXffRateLimitBypass, evaluateXffRateLimitBypass)
   assert.equal(kernel.evaluateAppStatedLimits, evaluateAppStatedLimits)
