@@ -29,9 +29,9 @@ import {
   type ProveOobCustodyPort,
 } from '../../prove-host-ports.ts'
 import {
-  firstRoleArm,
   oracleModeContractsOf,
   resolveOracleRoute,
+  soleRoleArms,
 } from '../../prove-oracle-routing.ts'
 import { personaInfoOf } from '../../prove-persona-info.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
@@ -52,6 +52,10 @@ import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 /** The mode whose watched secret is the round's host-planted fs sentinel. */
 const FS_SENTINEL_EGRESS_MODE = 'fs_sentinel_egress'
 const STAGE = 'egress_exfil'
+type EgressRole = 'victimSetup' | 'control' | 'probe'
+/** The single-exchange roles each mode reads. */
+const SENTINEL_ROLES: readonly EgressRole[] = ['control', 'probe']
+const CROSS_PRINCIPAL_ROLES: readonly EgressRole[] = ['victimSetup', 'control', 'probe']
 
 /** The closed watch and every round callback of the drained round, or why the drain did not complete. */
 export type EgressDrain = OobRoundDrain<
@@ -211,11 +215,16 @@ export function egressRoundOf(ctx: ProjectorSettlementContext): EgressRound {
       `${sentinelMode ? FS_SENTINEL_EGRESS_MODE : STAGE} settles only over a recorded fact log.`,
     )
   const contracts = oracleModeContractsOf(input.oracle, input.mode)
-  const roleArm = (role: string) => firstRoleArm(state.exchanges, contracts, role)
+  const slots = soleRoleArms(
+    state.exchanges,
+    contracts,
+    sentinelMode ? SENTINEL_ROLES : CROSS_PRINCIPAL_ROLES,
+  )
+  if (slots.kind === 'ambiguous') return gap(slots.code, slots.why)
   const facts = factLog.orderedExchanges(state.exchanges.map(e => e.exchangeId))
   const tokens = state.oobMints.map(m => m.token)
-  const tokenArm = (role: string): EgressArmRead => {
-    const arm = roleArm(role)
+  const tokenArm = (role: 'control' | 'probe'): EgressArmRead => {
+    const arm = slots.arms[role]
     if (!arm) return { kind: 'role_unbound' }
     const read = egressArmToken(
       facts.find(f => f.exchangeId === arm.exchangeId),
@@ -243,15 +252,16 @@ export function egressRoundOf(ctx: ProjectorSettlementContext): EgressRound {
     return { kind: 'bound', arms: { port, facts, probe: probe.arm, control: control.arm } }
   }
   const arms = armsRead()
-  return sentinelMode ? sentinelRoundOf(ctx, arms) : crossPrincipalRoundOf(ctx, arms, roleArm)
+  return sentinelMode
+    ? sentinelRoundOf(ctx, arms)
+    : crossPrincipalRoundOf(ctx, arms, slots.arms.victimSetup)
 }
 
 function crossPrincipalRoundOf(
   { core, state }: ProjectorSettlementContext,
   read: RoundArmsRead,
-  roleArm: (role: string) => RecordedProveExchange | undefined,
+  seed: RecordedProveExchange | undefined,
 ): EgressRound {
-  const seed = roleArm('victimSetup')
   const needs =
     'egress_exfil needs recorded b kovo.bind({ victimSetup: res }), then kovo.diff control and probe arms, each arm ' +
     "carrying exactly one kovo.mint('oobCanary') URL of its own."

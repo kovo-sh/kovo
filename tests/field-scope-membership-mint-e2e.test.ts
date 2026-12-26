@@ -121,6 +121,13 @@ describe('field_scope_rls membership mode settles through the real host + untouc
     assert.equal(clean.reasonCode, 'membership_reflection_only', clean.hint ?? '')
   })
 
+  it('a second t1 read bound by a later kovo.bind is refused as ambiguous, never dropped', async () => {
+    const out = await prove(`${membershipExample()}\nkovo.bind({ t1: await list('none') })`, 'vuln')
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'ambiguous_role_slot', out.hint ?? '')
+    assert.match(out.hint ?? '', /t1 holds 2 exchanges/)
+  })
+
   it('script-supplied decoy text (no host mint) never confirms on the leaky filter', async () => {
     const forged = membershipExample().replace(
       "c.map(permutes => kovo.mint('membershipDecoy', { permutes }))",

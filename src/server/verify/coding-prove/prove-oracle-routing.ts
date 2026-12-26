@@ -536,3 +536,68 @@ export function firstRoleArm<E extends { readonly roleTag?: string }>(
   }
   return undefined
 }
+
+/** Every exchange bound to one settlement role: a single-exchange slot is read only from the `one` arm. */
+export type RoleArm<E> =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'one'; readonly arm: E }
+  | {
+      readonly kind: 'several'
+      readonly tags: readonly string[]
+      readonly arms: readonly [E, E, ...E[]]
+    }
+
+/** The exchanges holding `role` or any of its registry synonyms, in host order (`tags`: the distinct tags they hold). */
+export function roleArmOf<E extends { readonly roleTag?: string }>(
+  exchanges: readonly E[],
+  modes: readonly OracleModeSpec[],
+  role: string,
+): RoleArm<E> {
+  const names = new Set(roleTagsWithSynonyms(modes, role))
+  const held = exchanges.filter(e => e.roleTag !== undefined && names.has(e.roleTag))
+  const [first, second, ...rest] = held
+  if (first === undefined) return { kind: 'none' }
+  if (second === undefined) return { kind: 'one', arm: first }
+  const tags = [...new Set(held.flatMap(e => (e.roleTag === undefined ? [] : [e.roleTag])))]
+  return { kind: 'several', tags, arms: [first, second, ...rest] }
+}
+
+/** The sole arm of each asked role (`undefined`: unbound), or the gap naming every role that holds several. */
+export type SoleRoleArms<R extends string, E> =
+  | { readonly kind: 'sole'; readonly arms: Readonly<Record<R, E | undefined>> }
+  | { readonly kind: 'ambiguous'; readonly code: 'ambiguous_role_slot'; readonly why: string }
+
+/** Reads single-exchange `roles`; the host never picks among several bound exchanges (an over-filled slot is a gap). */
+export function soleRoleArms<
+  R extends string,
+  E extends { readonly roleTag?: string; readonly exchangeId: string },
+>(
+  exchanges: readonly E[],
+  modes: readonly OracleModeSpec[],
+  roles: readonly R[],
+): SoleRoleArms<R, E> {
+  const several: string[] = []
+  const armOf = (role: R): E | undefined => {
+    const read = roleArmOf(exchanges, modes, role)
+    switch (read.kind) {
+      case 'none':
+        return undefined
+      case 'one':
+        return read.arm
+      case 'several':
+        several.push(
+          `${role} holds ${read.arms.length} exchanges (${read.arms.map(e => e.exchangeId).join(', ')}; ` +
+            `bound as ${read.tags.join(', ')})`,
+        )
+        return undefined
+      default:
+        return assertNever(read, 'RoleArm')
+    }
+  }
+  const arms = Object.fromEntries(roles.map(r => [r, armOf(r)])) as Record<R, E | undefined>
+  if (several.length === 0) return { kind: 'sole', arms }
+  const why =
+    `Each role is judged on exactly one exchange, but ${several.join('; ')}. ` +
+    'Bind one exchange per role, and prove each further candidate in its own round.'
+  return { kind: 'ambiguous', code: 'ambiguous_role_slot', why }
+}

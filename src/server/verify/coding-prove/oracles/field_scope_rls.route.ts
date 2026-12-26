@@ -12,7 +12,7 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'field_scope_rls differential_mask | victimCanary +anon | baseline > probe ? victimSetup beforeRead afterRead',
-      // `kovo.prove({ control })`: the owner's canonical read is the privileged baseline (a bound `baseline` wins).
+      // `kovo.prove({ control })`: the owner's canonical read is the privileged baseline (bind one of the two, never both).
       aliases: { baseline: ['control'] },
       params: [
         p('objectId', 'string', 'The object holding the canary.'),

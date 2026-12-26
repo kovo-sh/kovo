@@ -356,6 +356,8 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     missing_fk_leaf_path: 'inconclusive',
     missing_witness_role: 'inconclusive',
     ambiguous_witness_role: 'inconclusive',
+    // `soleRoleArms`: a single-exchange role holds several bound exchanges, so no arm was judged.
+    ambiguous_role_slot: 'inconclusive',
     handle_param_missing: 'inconclusive',
     missing_victim_canary: 'inconclusive',
     // W3B-1 field_scope_rls settlement: no script-named objectId / fieldPath claim (the kernel never judged it).
