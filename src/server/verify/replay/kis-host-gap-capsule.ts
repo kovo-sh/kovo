@@ -9,6 +9,8 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
+import { PREFIXED_ORACLE_IDS } from '../leads/reject-lattice.ts'
 import { isRec, isStr } from './kis-capsule-arms.ts'
 import type {
   KernelInputSnapshotV1,
@@ -29,6 +31,47 @@ import type {
 export type NonCodecCustody = 'host_gap' | 'kernel_direct' | 'kernel_capsule_lost'
 const isNonCodecCustody = (v: unknown): v is NonCodecCustody =>
   v === 'host_gap' || v === 'kernel_direct' || v === 'kernel_capsule_lost'
+
+/** A protocol-state sub-oracle; the family's own name states none of them. */
+type ProtocolStateSub = Exclude<ProtocolStateOracleId, 'protocol_state'>
+
+/**
+ * What a sealed round claims. The capsule's `oracle` is its one persisted spelling ({@link sealedOracleOf}):
+ *   - `route`: the name the route's own kernel capsules are sealed under;
+ *   - `protocol_state`: one sub-oracle of that family. They share a route and are still separate defects, so a round of
+ *     one neither duplicates nor refutes a round of another;
+ *   - `protocol_state_unresolved`: the family alone. The round named no sub-oracle, or its row was persisted before
+ *     sub-oracles were sealed. It is a claim of its own and never speaks for a named sub-oracle.
+ */
+export type NonCodecClaim =
+  | { readonly kind: 'route'; readonly sealedAs: string }
+  | { readonly kind: 'protocol_state'; readonly sub: ProtocolStateSub }
+  | { readonly kind: 'protocol_state_unresolved' }
+
+const PROTOCOL_STATE_FAMILY = 'protocol_state' satisfies ProtocolStateOracleId
+
+/** The `oracle` a claim is sealed under; {@link nonCodecClaimOf} reads it back. */
+export function sealedOracleOf(claim: NonCodecClaim): string {
+  switch (claim.kind) {
+    case 'route':
+      return claim.sealedAs
+    case 'protocol_state':
+      return claim.sub
+    case 'protocol_state_unresolved':
+      return PROTOCOL_STATE_FAMILY
+    default:
+      return assertNever(claim, 'NonCodecClaim')
+  }
+}
+
+/** The claim a persisted oracle identity states: a causal capsule's family and a sealed sub-oracle of one name are one. */
+export function nonCodecClaimOf(oracle: string): NonCodecClaim {
+  const id = PREFIXED_ORACLE_IDS.find(known => known === oracle)
+  if (id === undefined) return { kind: 'route', sealedAs: oracle }
+  return id === PROTOCOL_STATE_FAMILY
+    ? { kind: 'protocol_state_unresolved' }
+    : { kind: 'protocol_state', sub: id }
+}
 
 /** Whether a kernel oracle judged a sealed round, and what the capsule kept of that evaluation. */
 export type KernelJudgment =
@@ -66,7 +109,7 @@ export interface KisHostGapSnapshotV1 extends KisSnapshotEnvelope {
 
 /** What the host holds of a rejected round that left no kernel capsule. */
 export interface HostGapRound {
-  /** The prove route's oracle. */
+  /** The round's claim as it is sealed (`sealedOracleOf`). */
   readonly oracle: string
   /** The reject code of the host (`causal_write_unarmed`, ...) or of the kernel that judged it. */
   readonly reasonCode: string

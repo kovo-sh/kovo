@@ -308,7 +308,7 @@ const isCapsuleFamily = (oracle: string): oracle is keyof typeof PUBLIC_SERVE_RE
  * public there), never one that stands on its own custody (a header contract, browser execution, OOB or protocol state) or
  * IS the anonymous serve (missing authentication). Not the `ReviewQuestion` scope: a missing-authentication review is
  * `access_control` and an economic one a `defect`. A host gap claims what its route's family would have; it is sealed
- * under `sealedAs` (`mixed_op_race` -> `protocol_state`), so the route's own `nonAuthz` settles a name that is no family.
+ * under its claim (`sealedOracleOf`), so the route's own `nonAuthz` settles a name that is no family (`csrf_bypass`).
  * An unknown name, like an exchange-fact capsule (flow / tenancy / RBAC), stays refutable (fail closed).
  */
 export function publicServeRefutes(s: KernelInputSnapshotV1): boolean {

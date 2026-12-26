@@ -25,7 +25,12 @@ import { protocolArmWireOf } from './prove-exchange-views.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { describeOracles, firstRoleArm, resolveOracleRoute } from './prove-oracle-routing.ts'
+import {
+  describeOracles,
+  firstRoleArm,
+  resolveOracleRoute,
+  type ProveOracleDescriptor,
+} from './prove-oracle-routing.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import type { RaceShape } from './prove-protocol-race-settlement.ts'
 import type { ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
@@ -41,7 +46,10 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 
 const HUB = 'protocol_state'
-const ROUTES = describeOracles().filter(r => r.settlement === HUB)
+/** The route settles through this settlement: the hub, or a sibling route that is one sub-oracle. */
+export const settlesProtocolState = (route: Pick<ProveOracleDescriptor, 'settlement'>): boolean =>
+  route.settlement === HUB
+const ROUTES = describeOracles().filter(settlesProtocolState)
 const SIBLINGS = ROUTES.filter(r => r.canonical !== HUB)
 
 /** Sub-oracle -> its registry mode contract. */
@@ -63,7 +71,7 @@ export const PROTOCOL_STATE_SUB_ORACLES: ReadonlySet<string> = new Set([
 export function protocolStateSubOracleNamed(name: string): string | null {
   if (PROTOCOL_STATE_SUB_ORACLES.has(name)) return name
   const route = resolveOracleRoute(name)
-  if (route && route.settlement === HUB && PROTOCOL_STATE_SUB_ORACLES.has(route.canonical))
+  if (route && settlesProtocolState(route) && PROTOCOL_STATE_SUB_ORACLES.has(route.canonical))
     return route.canonical
   return SIBLINGS.find(r => r.spec.modes.some(m => m.mode === name))?.canonical ?? null
 }

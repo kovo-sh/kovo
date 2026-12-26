@@ -17,10 +17,16 @@ import {
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import { unadjudicated } from './prove-round-probe.ts'
-import type { HostGapRound } from '../replay/kis-host-gap-capsule.ts'
+import {
+  sealedOracleOf,
+  type HostGapRound,
+  type NonCodecClaim,
+} from '../replay/kis-host-gap-capsule.ts'
+import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { settlesProtocolState } from './prove-protocol-state-contracts.ts'
 import { rejectingOracleOf } from './prove-rejection-diagnostics.ts'
 import { sealRoundEnvelope, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
@@ -133,6 +139,19 @@ function documentLoadWireOf(core: ProveHostCore, state: RoundState): GapWire | n
   }
 }
 
+/**
+ * What the round claimed when `called` rejected it. A `protocol_state` settlement claims the sub-oracle it settled for
+ * (`protocolSubOracleOf`: the called alias, the round's twins, then `mode`); any other route claims the identity its own
+ * kernel capsules carry: a gap under the route name would open a lead whose operation that kernel already refuted.
+ */
+function roundClaimOf(state: RoundState, input: ProofScriptInput, called: string): NonCodecClaim {
+  const route = resolveOracleRoute(called)
+  if (route === null) return { kind: 'route', sealedAs: called }
+  if (!settlesProtocolState(route)) return { kind: 'route', sealedAs: route.spec.sealedAs }
+  const sub = protocolSubOracleOf({ ...input, oracle: called }, state)
+  return sub === null ? { kind: 'protocol_state_unresolved' } : { kind: 'protocol_state', sub }
+}
+
 function hostGapOf(
   core: ProveHostCore,
   state: RoundState,
@@ -153,9 +172,7 @@ function hostGapOf(
   const slot = (roleTag: string): string | null =>
     hops.find(h => h.roleTag === roleTag)?.exchangeId ?? null
   return {
-    // The identity the route's own kernel capsules carry: a gap under the route name would open a lead whose operation
-    // that kernel already refuted.
-    oracle: resolveOracleRoute(called)?.spec.sealedAs ?? called,
+    oracle: sealedOracleOf(roundClaimOf(state, input, called)),
     reasonCode: result.reasonCode,
     reason: result.hint ?? result.reasonCode,
     missingFact: null,
