@@ -177,7 +177,7 @@ async function pipeline(t: TestContext, sc: Scenario) {
         q.dequeueReadyBatch({ ...o, file, env, soloSlots: 4, max: 1 }) as QueueClaim[],
       claimableTickets: () => q.claimableTickets(file),
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
-      passRate: lane => ({ lane, p: 0.9, samples: 10 }),
+      batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
       applyBatchResults: (claims, results, o) => {
         const settled = q.applyBatchResults(claims, results, { ...o, file })
