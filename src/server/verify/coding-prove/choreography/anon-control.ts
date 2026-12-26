@@ -347,8 +347,9 @@ async function sendIsolatedControl(
   const parityStandsIn = writeCanary === null || plan.placement === 'before_probe'
   // W0-NEG: a script anon call stands in only on the probe's own proactive negotiation plane (a one-sided or differing
   // `Accept` never binds in the kernel); else the host sends its control, aligned to the probe's recorded negotiation.
+  // A read's soft error with no absent-object controls yet is no denial, so it never stands in for one either.
   const standsIn = (e: RecordedRoundExchange): boolean =>
-    (read || e.requestBody === parityBody) &&
+    (read ? !isUncontrolledSoftError(e) : e.requestBody === parityBody) &&
     negotiationPlanesBind(Object.entries(e.requestHeaders), Object.entries(probe.requestHeaders)).ok
   if (parityStandsIn && sameOp.some(standsIn)) return
   if (sameOp.length > 0) count('coding_prove.anon_control.body_parity_resent')
@@ -421,6 +422,9 @@ async function sendIsolatedControl(
 
 const ABSENT_COUNTER = 'coding_prove.anon_control.absent_object'
 const is2xx = (e: RecordedRoundExchange): boolean => e.status >= 200 && e.status < 300
+/** A `2xx` error beside other members that no absent-object controls were recorded for yet. */
+const isUncontrolledSoftError = (e: RecordedRoundExchange): boolean =>
+  e.absentAnonControls === undefined && is2xx(e) && dataBesideError(e.responseJson) !== undefined
 
 /**
  * The absent-object controls (AKS W1e) of every anonymous `GET` at the probe's address answered `2xx` with an error
@@ -440,9 +444,7 @@ async function sendAbsentObjectControls(
       e.method === 'GET' &&
       e.origin === probe.origin &&
       e.pathAndQuery === probe.pathAndQuery &&
-      e.absentAnonControls === undefined &&
-      is2xx(e) &&
-      dataBesideError(e.responseJson) !== undefined,
+      isUncontrolledSoftError(e),
   )
   for (const anon of softErrors) {
     const slot = objectSlotOf(state, anon.pathAndQuery)

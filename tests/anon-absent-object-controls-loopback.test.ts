@@ -105,8 +105,7 @@ describe('live absent-object controls of an anonymous soft error', { concurrency
     const { out, sent } = await prove(t, 'teaser', SCRIPT)
     assert.equal(out.confirmed, false)
     assert.equal(out.receiptId, undefined)
-    assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak')
-    assert.match(out.hint ?? '', /anon_refusal_differs_from_absent/)
+    assert.equal(out.reasonCode, 'anon_refusal_differs_from_absent')
     assert.ok(sent > 0)
   })
 

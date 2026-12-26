@@ -7,6 +7,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
+import type { OracleExchangeLike } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import type { HostUniverseStamp } from '../../kernel/support/shared-authz-bedrock.ts'
@@ -208,7 +209,10 @@ function stampAttestedCredential(ex: RecordedRoundExchange, value: string): Reco
 export const withAttestedCredential = (ex: RecordedRoundExchange): RecordedRoundExchange =>
   stampAttestedCredential(ex, credentialStamp('authz', ex.credentialFingerprint ?? ''))
 
-/** The response headers minus the run transport's stamp of this hop's id (a header holding any other value stays). */
+/**
+ * The response headers minus the run transport's stamp of this hop's id (a header holding any other value stays). The
+ * stamp is no target header: it differs on every hop, so the absent-object differential would read each reply as varying.
+ */
 const withoutHostExchangeId = (ex: RecordedRoundExchange): Readonly<Record<string, string>> =>
   Object.fromEntries(
     Object.entries(ex.responseHeaders).filter(
@@ -223,8 +227,7 @@ const withoutHostExchangeId = (ex: RecordedRoundExchange): Readonly<Record<strin
  * credential header on that hop. The stamp is never a persona label (two labels backed by one credential are one
  * principal; a rotated credential is a new one) and never the whole-jar per-hop fingerprint while a vault binding
  * exists (a jar that churns on every response would refute every same-principal write readback through
- * `requestPlaneParityGap`). An `unattested` hop stays credential-free. The run transport's own exchange-id stamp is no
- * target response header: it differs on every hop, so the absent-object differential would read each reply as varying.
+ * `requestPlaneParityGap`). An `unattested` hop stays credential-free.
  */
 export function toTenancyExchange(
   raw: RecordedRoundExchange,
@@ -234,18 +237,22 @@ export function toTenancyExchange(
   const ex = stamp === null ? raw : stampAttestedCredential(raw, stamp)
   return {
     ...toRbacExchange(ex),
-    responseHeaders: withoutHostExchangeId(ex),
     ...(ex.binaryCustody ? { responseBinary: ex.binaryCustody } : {}),
     ...(ex.wireRequest ? { attestedAuthHeaders: ex.wireRequest.hostAddedHeaders } : {}),
     ...(raw.jarLineage ? { jarLineage: raw.jarLineage } : {}), // DJ-RCP S3: broker-attested hops only
-    ...(raw.absentAnonControls ? { absentAnonControls: raw.absentAnonControls } : {}),
   }
 }
 
-/** Intra-tenant RBAC view: the recorded wire core plus the decoded query / body and the host actor stamps. */
-export function toRbacExchange(ex: RecordedRoundExchange): IntraTenantRbacExchange {
+/**
+ * Intra-tenant RBAC view: the recorded wire core plus the decoded query / body, the host actor stamps and the hop's
+ * absent-object controls (the tenancy view spreads this one, so both kernels read them).
+ */
+export function toRbacExchange(
+  ex: RecordedRoundExchange,
+): IntraTenantRbacExchange & Pick<OracleExchangeLike, 'absentAnonControls'> {
   return {
     ...kernelWireCoreOf(ex, RECORDED_MASKED),
+    responseHeaders: withoutHostExchangeId(ex),
     path: kernelPathOf(ex),
     query: ex.query,
     requestBody: wireRequestBodyOf(ex),
@@ -254,6 +261,7 @@ export function toRbacExchange(ex: RecordedRoundExchange): IntraTenantRbacExchan
     actorTenant: ex.actorTenant,
     actorRole: ex.actorRole,
     credentialFingerprint: ex.credentialFingerprint,
+    ...(ex.absentAnonControls ? { absentAnonControls: ex.absentAnonControls } : {}),
   }
 }
 
