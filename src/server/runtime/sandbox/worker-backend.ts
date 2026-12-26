@@ -194,7 +194,7 @@ export function resolveWorkerSharedGid(env: NodeJS.ProcessEnv = process.env): nu
 }
 
 /** Per-container host tmpfs (or DooD scratch) dir mounted at `/kovo-ipc` (one-shot and `--session`). */
-function makeOneShotIpcDir(sessionId?: string, env: NodeJS.ProcessEnv = process.env): { ipcDir: string; cleanupDir: string } {
+function makeOneShotIpcDir(sessionId?: string, env: NodeJS.ProcessEnv = process.env): string {
   const ipcDir = allocateMountDir(env, { sessionId: sessionId ?? `ipc-${randomUUID()}`, subdir: 'ipc', prefix: 'kovo-ipc-' })
   try {
     normalizeRwDirPermissions(ipcDir, resolveWorkerSharedGid(env))
@@ -202,7 +202,7 @@ function makeOneShotIpcDir(sessionId?: string, env: NodeJS.ProcessEnv = process.
     rmSync(ipcDir, { recursive: true, force: true })
     throw error
   }
-  return { ipcDir, cleanupDir: ipcDir }
+  return ipcDir
 }
 
 /** Worker image resolution: explicit input, then `KOVO_WORKER_IMAGE`, then the pinned default tag. */
@@ -260,9 +260,9 @@ export function stageReadableReposTree(
 
 /** Prepare a read-only repository snapshot tracked in the worker host's exit ledger. */
 export function prepareReposMount(
-  reposDir?: string,
+  reposDir: string,
   doodOptions?: StageReposLimits & { sessionId?: string; env?: NodeJS.ProcessEnv },
-): PreparedReposMount | null {
+): PreparedReposMount {
   const env = doodOptions?.env ?? process.env
   return stageReposMount(workerHost, reposDir, { ...doodOptions, env }, stageReadableReposTree)
 }

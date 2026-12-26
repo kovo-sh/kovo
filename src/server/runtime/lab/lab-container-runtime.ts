@@ -6,7 +6,11 @@
  */
 import { release } from 'node:os'
 import { posix } from 'node:path'
-import { classifyContainerRuntime } from '../sandbox/container-runtime-profile.ts'
+import {
+  classifyContainerRuntime,
+  parseProbeDoc,
+  type ProbeDoc,
+} from '../sandbox/container-runtime-profile.ts'
 import { type LabContainerRuntime, labRuntimeEnv } from './lab-db-plant-startup.ts'
 
 /** How the lab engine was chosen: the operator's flag / engine CLI env, or a probe of the local endpoints. */
@@ -47,21 +51,10 @@ function declaredEngineCli(env: NodeJS.ProcessEnv): LabContainerRuntime | null {
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-function jsonObject(raw: string): Record<string, unknown> | null {
-  try {
-    const parsed = JSON.parse(raw.trim()) as unknown
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
-
 /**
  * The lab engine endpoint: a declared runtime as is; otherwise the first local endpoint whose `ps` lists running
  * containers (else the first that answers at all), its engine read from its `info` / `version` documents. An endpoint
- * whose documents classify as neither engine keeps both compose label sets (`podman`: the label superset). No
+ * whose documents classify no engine (an unanswered probe included) keeps both compose label sets (`podman`: the label superset). No
  * answering endpoint is an `engine_error` naming every endpoint's failure.
  */
 export async function resolveLabRuntime(
@@ -96,19 +89,19 @@ export async function resolveLabRuntime(
   }
   const chosen = answered.find(a => a.running > 0) ?? answered[0]
   if (chosen === undefined) return { kind: 'engine_error', detail: failures.join('; ') }
-  const doc = async (verb: 'info' | 'version'): Promise<Record<string, unknown> | null> => {
+  const doc = async (verb: 'info' | 'version'): Promise<ProbeDoc> => {
     try {
-      return jsonObject(await run([verb, '--format', '{{json .}}'], chosen.env, signal))
+      return parseProbeDoc(await run([verb, '--format', '{{json .}}'], chosen.env, signal))
     } catch {
       signal.throwIfAborted()
-      return null
+      return { kind: 'unanswered', reason: 'exit_failed' }
     }
   }
   const info = await doc('info')
-  const version = info === null ? null : await doc('version')
+  const version = info.kind === 'unanswered' ? info : await doc('version')
   const host = { platform: process.platform, kernelRelease: release() }
-  const profile = classifyContainerRuntime(info, version, host)
-  return profile === null
+  const runtime = classifyContainerRuntime(info, version, host)
+  return runtime.kind === 'unclassified'
     ? { kind: 'resolved', runtime: 'podman', env: chosen.env, source: 'probe_unclassified' }
-    : { kind: 'resolved', runtime: profile.engine, env: chosen.env, source: 'probe_classified' }
+    : { kind: 'resolved', runtime: runtime.profile.engine, env: chosen.env, source: 'probe_classified' }
 }

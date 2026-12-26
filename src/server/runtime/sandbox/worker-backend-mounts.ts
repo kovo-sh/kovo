@@ -40,7 +40,13 @@ import {
   resolveWorkerSharedGid,
 } from './worker-backend-docker.ts'
 import { resolveStageLimits } from './worker-backend-helpers.ts'
-import type { PreparedReposMount, StageReposLimits, WorkerHost } from './worker-backend-types.ts'
+import type {
+  PreparedReposMount,
+  StagedReposDir,
+  StageReposLimits,
+  WorkerHost,
+} from './worker-backend-types.ts'
+import { WorkerSandboxStartupError } from './worker-sandbox-startup-error.ts'
 
 /** Container path of a worker's private read/write scratch (`KOVO_SCRATCH`). */
 export const WORKER_SCRATCH_MOUNT_TARGET = MOUNTS.scratch.target
@@ -346,15 +352,25 @@ function resolveSdkMountArgs(shared: string, env: NodeJS.ProcessEnv): string[] {
 }
 
 /**
- * Validate a host `reposDir` (no NUL/comma/newline, existing directory) and return its realpath, or `null` when it is
- * unset or absent. Shared by the `/repos` mount builder and the staged `prepareReposMount`.
+ * A white-box worker's requested source root does not exist: every later create would fail identically, so it is a
+ * startup refusal. Launching without `/repos` would leave the worker blind.
  */
-function resolveExistingReposDir(reposDir: string | undefined): string | null {
-  if (!reposDir) return null
+export class ReposMountMissingError extends WorkerSandboxStartupError {
+  constructor(reposDir: string) {
+    super('REPOS_MOUNT_MISSING', `the requested repository root ${JSON.stringify(reposDir)} does not exist.`)
+    this.name = 'ReposMountMissingError'
+  }
+}
+
+/**
+ * Validate a requested host `reposDir` (no NUL/comma/newline, existing directory) and return its realpath; a missing
+ * one throws. Shared by the `/repos` mount builder and the staged `prepareReposMount`.
+ */
+function resolveExistingReposDir(reposDir: string): string {
   if (/[\0,\r\n]/.test(reposDir)) {
     throw new Error('Invalid repository mount path.')
   }
-  if (!existsSync(reposDir)) return null
+  if (!existsSync(reposDir)) throw new ReposMountMissingError(reposDir)
   const st = statSync(reposDir)
   if (!st.isDirectory()) {
     throw new Error('Repository mount path must be an existing directory.')
@@ -372,7 +388,7 @@ function resolveExistingReposDir(reposDir: string | undefined): string | null {
  */
 export function prepareReposMount(
   host: WorkerHost,
-  reposDir: string | undefined,
+  reposDir: string,
   options: StageReposLimits & { sessionId?: string; env: NodeJS.ProcessEnv },
   stage: (
     resolvedRoot: string,
@@ -382,9 +398,8 @@ export function prepareReposMount(
       onTargetResolved: (mountDir: string) => void
     },
   ) => { mountDir: string },
-): PreparedReposMount | null {
+): PreparedReposMount {
   const resolved = resolveExistingReposDir(reposDir)
-  if (!resolved) return null
   const { env } = options
   const stageLimits = resolveStageLimits(options)
   const dood = resolveDoodScratchConfig(env)
@@ -410,7 +425,7 @@ export function prepareReposMount(
   }
   let cleaned = false
   return {
-    mountDir,
+    mountDir: mountDir as StagedReposDir,
     staged: true,
     cleanup() {
       if (cleaned) return
@@ -425,6 +440,6 @@ export function resolveReposMountArgs(
   reposDir: string | undefined,
   env: NodeJS.ProcessEnv,
 ): string[] {
-  const resolved = resolveExistingReposDir(reposDir)
-  return resolved ? toMountArg(MOUNTS.repos, resolved, env) : []
+  if (reposDir === undefined) return [] // black-box worker: no source was requested
+  return toMountArg(MOUNTS.repos, resolveExistingReposDir(reposDir), env)
 }
