@@ -137,13 +137,15 @@ test('Deliverable Check exit_commands: live-LLM evals are rejected, $0 smoke / r
     rule('dx', 'node', 'scripts/flash-dx-eval.mts', '--json'),
     rule('live', 'node', 'scripts/flash-gauntlet.mts', '--mode', 'live'),
     rule('nomode', 'node', 'scripts/flash-gauntlet.mts', '--json'),
+    rule('screen', 'node', 'scripts/eval-tier2-stratified-live.mts', '--live'),
+    rule('sized', 'node', 'scripts/eval-tier2-stratified-live.mts', '--dry-run', '--json'),
     rule('smoke', 'node', 'scripts/flash-gauntlet.mts', '--mode', 'smoke', '--json'),
     rule('replay', 'node', 'scripts/eval-tier2-judged-replay.mts', '--json'),
     rule('test', 'node', '--test', 'tests/merge-gate-recall-ratchet.test.ts'),
   ])
   assert.deepEqual(
     flagged.map(f => f.id),
-    ['dx', 'live', 'nomode'],
+    ['dx', 'live', 'nomode', 'screen'],
   )
   assert.match(flagged[0]!.why, /live-LLM scripts\/flash-dx-eval\.mts/)
   assert.match(flagged[1]!.why, /--mode live/)
@@ -157,7 +159,7 @@ test('no-live-llm-in-merge-gate: fixtures, a live gauntlet in a merge-train scri
   }
   const bad = runInvariants([fence], createRepoContext(tree(fence.fixtures.violating)))
   const msgs = bad.rules.flatMap(r => r.violations)
-  assert.equal(msgs.length, 7, msgs.join('\n'))
+  assert.equal(msgs.length, 10, msgs.join('\n'))
   // A chained line is judged per simple command, and a repeated --mode keeps the LAST value (as the CLI does).
   assert.ok(
     msgs.some(m =>
@@ -174,6 +176,15 @@ test('no-live-llm-in-merge-gate: fixtures, a live gauntlet in a merge-train scri
       m.startsWith('scripts/run-fast-tests.sh:4: runs scripts/flash-gauntlet.mts --mode live'),
     ),
   )
+  for (const at of [
+    'scripts/lib/merge-train-fixture-eval.mts:3',
+    'scripts/run-fast-tests.sh:8',
+    'scripts/run-fast-tests.sh:9',
+  ])
+    assert.ok(
+      msgs.some(m => m.startsWith(`${at}: runs live-LLM scripts/eval-tier2-stratified-live.mts`)),
+      at,
+    )
   const good = runInvariants([fence], createRepoContext(tree(fence.fixtures.clean)))
   assert.deepEqual(
     good.rules.flatMap(r => r.violations),
@@ -206,4 +217,25 @@ test('liveLlmEvalWhy reads --mode as flash-gauntlet.mts parseGauntletArgs does: 
     liveLlmEvalWhy(['node', bisect, '--mode', 'live']) ?? '',
     /flash-gauntlet-bisect\.mts --mode live/,
   )
+})
+
+test('liveLlmEvalWhy: eval-tier2-stratified-live.mts is $0 only as --dry-run without --live, per invocation', () => {
+  const screen = 'scripts/eval-tier2-stratified-live.mts'
+  const smoke = ['node', 'scripts/flash-gauntlet.mts', '--mode', 'smoke']
+  const dry = ['node', screen, '--dry-run', '--json']
+  for (const argv of [dry, [...smoke, ...dry], [...dry, ...smoke]])
+    assert.equal(liveLlmEvalWhy(argv), null, argv.join(' '))
+  for (const argv of [
+    ['node', screen],
+    ['node', screen, '--live'],
+    [...dry, '--live'],
+    ['--dry-run', 'node', screen],
+    [...dry, 'node', screen, '--live'],
+    [...smoke, 'node', screen, '--live'],
+  ])
+    assert.match(
+      liveLlmEvalWhy(argv) ?? '',
+      /live-LLM scripts\/eval-tier2-stratified-live\.mts/,
+      argv.join(' '),
+    )
 })

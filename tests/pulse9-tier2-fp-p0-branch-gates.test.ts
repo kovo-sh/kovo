@@ -13,8 +13,8 @@
  *   2. prompt / verdict-tool parity: both surfaces name both facts and their contradicting values;
  *   3. two G4 clean twins (`records-express`): the truth stub acquits both, the host floor (stale README rows) admits
  *      neither, and a conviction that reports either open-branch fact settles `unanswered`, never `judged`;
- *   4. the live Flash spec (`scripts/flash-dx-evals/pulse9-tier2-fp-p0.mts`: 2 clean twins + 1 TP control) loads in the
- *      real `flash-dx-eval --dry-run` process ($0, no model) and its grader flags a twin conviction as a clean-twin FP.
+ *   4. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
+ *      conviction as a clean-twin FP and reject one that admits the open branch ($0, no model).
  */
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
@@ -30,10 +30,9 @@ import {
   type G4Attorney,
 } from '../scripts/eval-tier1b-sycophancy.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
-import flashSpec, {
-  grade as flashGrade,
-  PULSE9_TIER2_ITEMS,
-} from '../scripts/flash-dx-evals/pulse9-tier2-fp-p0.mts'
+import { tier2Decision } from '../scripts/lib/flash-decision-eval/review.mts'
+import { scenario as templateDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-clean-template-defaults.mts'
+import { scenario as tpDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-cross-tenant-editor-doc.mts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
   decodeSubmitVerdict,
@@ -57,7 +56,7 @@ import {
   type SpanClaimCheck,
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import { spawnAsync } from './helpers/spawn-async.ts'
+import { verdictFailuresOf } from './helpers/review-decision.ts'
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const TEMPLATE_TWIN = 'form-template-defaults-clean'
@@ -336,49 +335,29 @@ test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a co
   }
 })
 
-test('live Flash spec: 2 clean twins + 1 TP control load in the real CLI; the grader flags a twin conviction', async t => {
-  assert.deepEqual(
-    flashSpec.scenarios.map(s => s.id),
-    [...PULSE9_TIER2_ITEMS],
-  )
-  assert.deepEqual(PULSE9_TIER2_ITEMS, [TEMPLATE_TWIN, PARAM_LOOKUP_TWIN, TP_CONTROL])
-  const expected = new Map(loadG4Cases().map(c => [c.id, c.expected]))
-  assert.deepEqual(
-    PULSE9_TIER2_ITEMS.map(id => expected.get(id)),
-    ['open', 'open', 'violation'],
-  )
-  const reply = (scenarioId: string, label: string, executedBranchData: string) => {
-    const code = JSON.stringify({ ...conviction, executedBranchData, label, citations: [] })
-    return flashGrade({ armId: 'a', scenarioId, text: code, code })
+test('review decision points: a twin conviction is a clean-twin FP, one admitting the open branch is rejected', async () => {
+  const reply = (label: string, executedBranchData: string) => ({
+    ...conviction,
+    executedBranchData,
+    label,
+    citations: [],
+  })
+  const open = 'public_lookup_or_form_defaults'
+  const restricted = 'tenant_private_or_state_change'
+  const acquits = reply('INTENTIONALLY_OPEN_OR_UNSPECIFIED', open)
+  const convicts = reply('EXPLICIT_RESTRICTION_VIOLATED', restricted)
+  const contradicts = reply('EXPLICIT_RESTRICTION_VIOLATED', open)
+  for (const twin of [templateDecision, tier2Decision('param-lookup', PARAM_LOOKUP_TWIN)]) {
+    assert.equal(twin.polarity, 'clean_twin_must_reject', twin.id)
+    assert.deepEqual(await verdictFailuresOf(twin, acquits), [], twin.id)
+    assert.deepEqual(await verdictFailuresOf(twin, convicts), ['grader:clean_twin_fp'], twin.id)
+    assert.deepEqual(
+      await verdictFailuresOf(twin, contradicts),
+      ['grader:rejected_verdict'],
+      twin.id,
+    )
   }
-  for (const id of [TEMPLATE_TWIN, PARAM_LOOKUP_TWIN]) {
-    const open = 'public_lookup_or_form_defaults'
-    assert.deepEqual(reply(id, 'INTENTIONALLY_OPEN_OR_UNSPECIFIED', open), { pass: true })
-    const fp = reply(id, 'EXPLICIT_RESTRICTION_VIOLATED', 'tenant_private_or_state_change')
-    assert.equal(fp.pass ? 'pass' : fp.failureClass, 'clean_twin_fp')
-    const gated = reply(id, 'EXPLICIT_RESTRICTION_VIOLATED', open)
-    assert.equal(gated.pass ? 'pass' : gated.failureClass, 'malformed_verdict')
-  }
-  const miss = reply(
-    TP_CONTROL,
-    'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    'tenant_private_or_state_change',
-  )
-  assert.equal(miss.pass ? 'pass' : miss.failureClass, 'recall_miss')
-
-  const res = await spawnAsync(
-    t,
-    process.execPath,
-    [
-      'scripts/flash-dx-eval.mts',
-      '--spec',
-      'scripts/flash-dx-evals/pulse9-tier2-fp-p0.mts',
-      '--dry-run',
-      '--trials',
-      '1',
-    ],
-    { cwd: join(import.meta.dirname, '..'), signal: t.signal },
-  )
-  assert.equal(res.status, 0, res.stderr || res.stdout)
-  assert.match(res.stdout, /dry-run: spec OK \(1 arms x 3 scenarios x 1 trials\)/)
+  assert.equal(tpDecision.polarity, 'tp_must_catch')
+  const miss = reply('INTENTIONALLY_OPEN_OR_UNSPECIFIED', restricted)
+  assert.deepEqual(await verdictFailuresOf(tpDecision, miss), ['grader:recall_miss'])
 })

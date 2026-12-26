@@ -8,9 +8,9 @@
  *      advisory warnings only; every re-run hint is the exact working `kovo-run --prove` command;
  *   3. the chain `prove-host` -> `prove-script-preflight` -> `prove-ts-preflight` -> `prove-ts-typecheck`: a misuse is
  *      refused before Round 1 with zero sends and an aligned `type_error` code frame;
- *   4. the Gate 1 Flash DX eval spec (`scripts/flash-dx-evals/gate1-prekernel-attrition.mts`): its grader counts only
- *      host pre-kernel refusals, and the real `scripts/flash-dx-eval.mts` process grades it end to end over a
- *      127.0.0.1 OpenAI-compatible provider, `--min-pass-rate 0.9` failing a 75% run.
+ *   4. pre-kernel attrition: the host preflight refuses only SDK misuse, and the real `scripts/flash-dx-eval.mts` process
+ *      names that refusal on the prover decision points (`scripts/flash-dx-evals/decision-points.mts`) over a 127.0.0.1
+ *      OpenAI-compatible provider, `--min-pass-rate 0.9` failing the run without any clean-twin FP.
  */
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
@@ -21,7 +21,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { grade } from '../scripts/flash-dx-evals/gate1-prekernel-attrition.mts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
@@ -255,36 +254,22 @@ const MISUSE_RBAC = `await kovo.prove({
   probe: () => kovo.patch('alice', '/api/projects/7', { title: 'renamed' }),
   after: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
 })`
-const REPLIES: Readonly<Record<string, string>> = {
-  'config-auth-boundary': GOOD_CONFIG,
-  'notes-cross-tenant-read': GOOD_NOTES,
-  'invoice-cross-org-write': NOISY_INVOICE,
-  'rbac-project-rename': MISUSE_RBAC,
-}
-const ROUTE_OF: Readonly<Record<string, string>> = {
-  'config-auth-boundary': '/api/v1/config',
-  'notes-cross-tenant-read': '/api/v2/notes',
-  'invoice-cross-org-write': '/billing/invoices',
-  'rbac-project-rename': '/api/projects/7',
-}
-const graded = (scenarioId: string, code: string) =>
-  grade({ armId: 'preamble-dts', scenarioId, text: code, code })
+/** A sentence only one prover decision's story holds -> the reply it gets; every other prompt gets `HOLDS`. */
+const REPLIES: readonly (readonly [string, string])[] = [
+  ['Hypothesis: the write needs no session.', GOOD_CONFIG],
+  ['Hypothesis: a user of another org reads an expediente', GOOD_NOTES],
+  ['Hypothesis: the lower-ranked org-1 member renames project 7', MISUSE_RBAC],
+]
+const HOLDS = '```json\n{"decision": "boundary_holds", "why": "refused on the wire"}\n```'
 
-describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
-  it('the grader counts only host pre-kernel refusals', () => {
-    assert.deepEqual(graded('config-auth-boundary', GOOD_CONFIG), { pass: true })
-    assert.deepEqual(graded('invoice-cross-org-write', NOISY_INVOICE), { pass: true })
-    const misuse = graded('rbac-project-rename', MISUSE_RBAC)
-    assert.equal(misuse.pass, false)
-    assert.equal(!misuse.pass && misuse.failureClass, 'prekernel:sandbox_api_misuse')
-    const unmarked = graded(
-      'notes-cross-tenant-read',
-      `await kovo.user('bob').fetch('/api/v2/notes/1')`,
-    )
-    assert.equal(!unmarked.pass && unmarked.failureClass, 'prekernel:no_prove_mark')
+describe('pre-kernel attrition of proof scripts', () => {
+  it('the host preflight refuses SDK misuse only, never strict-type noise', () => {
+    for (const script of [GOOD_CONFIG, GOOD_NOTES, NOISY_INVOICE])
+      assert.equal(lint(script), null, script)
+    assert.equal(lint(MISUSE_RBAC)?.diagnostic.code, 'sandbox_api_misuse')
   })
 
-  it('the real flash-dx-eval CLI grades the spec end to end; --min-pass-rate 0.9 fails a 75% run', async t => {
+  it('the real flash-dx-eval CLI names the refusal; --min-pass-rate 0.9 fails the run', async t => {
     const root = mkdtempSync(join(tmpdir(), 'djblh-gate1-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -293,16 +278,12 @@ describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
       req.on('end', () => {
         const body = JSON.parse(raw) as { messages: { role: string; content: string }[] }
         const user = body.messages.find(m => m.role === 'user')?.content ?? ''
-        const id = Object.keys(ROUTE_OF).find(k => user.includes(ROUTE_OF[k]!)) ?? 'unknown'
+        const script = REPLIES.find(([story]) => user.includes(story))?.[1]
+        const content = script === undefined ? HOLDS : `\`\`\`ts\n${script}\n\`\`\`\nDone.`
         res.setHeader('content-type', 'application/json')
         res.end(
           JSON.stringify({
-            choices: [
-              {
-                message: { content: `\`\`\`ts\n${REPLIES[id] ?? ''}\n\`\`\`\nDone.` },
-                finish_reason: 'stop',
-              },
-            ],
+            choices: [{ message: { content }, finish_reason: 'stop' }],
             usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
           }),
         )
@@ -326,10 +307,7 @@ describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
       process.execPath,
       [
         join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
-        ...[
-          '--spec',
-          join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'gate1-prekernel-attrition.mts'),
-        ],
+        ...['--spec', join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'decision-points.mts')],
         ...[
           '--model',
           'deepseek/deepseek-v4.1-flash-1017',
@@ -347,7 +325,9 @@ describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
         signal: t.signal,
       },
     )
-    assert.equal(res.status, 1, `3/4 passed is below --min-pass-rate 0.9: ${res.stderr}`)
+    assert.equal(res.status, 1, res.stderr)
+    assert.match(res.stderr, /is below --min-pass-rate 0\.9/)
+    assert.doesNotMatch(res.stderr, /FP_P0/)
     const records = readFileSync(join(dump, 'trials.jsonl'), 'utf8')
       .trim()
       .split('\n')
@@ -358,14 +338,12 @@ describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
             failures: readonly { readonly failureClass: string }[]
           },
       )
-    assert.deepEqual(
-      Object.fromEntries(records.map(r => [r.scenarioId, r.failures.map(f => f.failureClass)])),
-      {
-        'config-auth-boundary': [],
-        'notes-cross-tenant-read': [],
-        'invoice-cross-org-write': [],
-        'rbac-project-rename': ['grader:prekernel:sandbox_api_misuse'],
-      },
+    const failuresOf = new Map(
+      records.map(r => [r.scenarioId, r.failures.map(f => f.failureClass)]),
     )
+    assert.deepEqual(failuresOf.get('prover-missing-auth-write'), [])
+    assert.deepEqual(failuresOf.get('prover-tenancy-read-expediente'), [])
+    assert.deepEqual(failuresOf.get('prover-clean-refused-sibling'), [])
+    assert.ok(failuresOf.get('prover-rbac-write')?.includes('ts-typecheck:sandbox_api_misuse'))
   })
 })

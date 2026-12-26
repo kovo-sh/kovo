@@ -11,7 +11,7 @@
  *   G5  one scan: each table is read once per close, and no capsule reader is held through a conversation;
  *   G6  every row above: the clean twins store no assessment and no finding, the vulnerable ones store theirs;
  *   G7  the static guard rejects each way back to a second path.
- * G8 is the live model eval (`scripts/flash-dx-evals/tier{2,3}-clean-twin-fp.mts`): it spends money, so it is never run
+ * G8 is the live model eval (`scripts/flash-dx-evals/decision-points.mts`): it spends money, so it is never run
  * here. The sealed-lead halves of G1/G2 are in `clead-reconcile-resume.test.ts`, the replayed corpora of G6 in
  * `eval-tier{2,3}-*-replay.test.ts`, and the reviewer's blindness types in `clead-question-dedup-and-blindness.test.ts`.
  */
