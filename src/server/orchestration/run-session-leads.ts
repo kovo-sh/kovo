@@ -17,6 +17,7 @@ import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { Run } from '../store.ts'
 import type {
+  ReconciledRunLeads,
   StoredVerificationLead,
   VerificationLeadInput,
 } from '../storage/repos/verification-leads.ts'
@@ -173,6 +174,7 @@ export function settleRunSessionLeads(
   const admitted = [...selection.leads, ...explore.leads].map(lead => leadRowInput(run.id, lead))
   let leadSet: ReviewLeadSet
   let retracted = 0
+  let malformedExisting: ReconciledRunLeads['malformedExisting'] = []
   let failed = 0
   if (unreadable > 0) {
     leadSet = { kind: 'selection_unreadable', unreadableSnapshots: unreadable }
@@ -180,6 +182,7 @@ export function settleRunSessionLeads(
     try {
       const reconciled = graph.storage.reconcileRunLeads(run.id, admitted)
       retracted = reconciled.retracted
+      malformedExisting = reconciled.malformedExisting
       leadSet = { kind: 'reconciled', leads: reconciled.leads }
     } catch (err) {
       failed = admitted.length
@@ -212,6 +215,8 @@ export function settleRunSessionLeads(
     `Review leads settled: ${evaluated} evaluated, ${counts.admitted} admitted, ${persisted} persisted, ${retracted} retracted.`,
     {
       ...counts,
+      // Admitted leads whose stored row was corrupt and is now rewritten (row id and column only).
+      malformedExisting,
       refutingCapsules: selection.refutingCapsules,
       dropReasons: sortedCounts(selection.drops),
       exploreDropReasons: sortedCounts(explore.drops),
