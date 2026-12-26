@@ -43,6 +43,7 @@
  * `wire-json` codecs, so it adds no member to the kernel file SCC. The caller builds the `ProvenanceExchange` ports
  * from its own sealed custody view.
  */
+import { boundedContains } from './bounded-contains.ts'
 import { SseStreamParser } from '../../core/http/sse-parser.ts'
 import { orderedJsonReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
@@ -282,19 +283,6 @@ export type GrantProvenanceVeto =
         | 'unattested_cross_tenant_link'
       readonly exchangeId: string
     }
-
-const ID_CHAR_RE = /[A-Za-z0-9_-]/
-/** Boundary-checked `needle` search (no dynamic regex). */
-export function boundedContains(hay: string, needle: string): boolean {
-  let from = 0
-  for (;;) {
-    const i = hay.indexOf(needle, from)
-    if (i < 0) return false
-    if (!ID_CHAR_RE.test(hay[i - 1] ?? ' ') && !ID_CHAR_RE.test(hay[i + needle.length] ?? ' '))
-      return true
-    from = i + 1
-  }
-}
 
 // kovo-cap: physical:WITNESS_FLIGHT_MAX_STRUCTURAL_NODES — JSON nodes one provenance leaf walk visits before it vetoes.
 const PROVENANCE_WALK_CEILING_NODES = 131_072

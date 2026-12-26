@@ -2,7 +2,7 @@
 import { hasPeriodicBody, rawResponseContainsCanary } from './tenancy-secondary-fk.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import { CAPABILITY_FLOOR_CHARS } from '../support/tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import { servedCustodyMayHold } from './tenancy-visibility.ts'

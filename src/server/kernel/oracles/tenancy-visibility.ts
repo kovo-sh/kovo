@@ -18,7 +18,7 @@ import {
 } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { buildOracleFactGraph } from '../support/shared-authz-bedrock.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import { sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../support/custody-token.ts'
 import {

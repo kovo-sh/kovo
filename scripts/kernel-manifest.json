@@ -319,12 +319,14 @@
     "src/server/kernel/support/anti-abuse-readback-control.ts",
     "src/server/kernel/support/anti-abuse-wire-parity.ts",
     "src/server/kernel/support/arm-identity-relation.ts",
+    "src/server/kernel/support/ascii-class.ts",
     "src/server/kernel/support/bare-object-action-get.ts",
     "src/server/kernel/support/binding-ledger-types.ts",
     "src/server/kernel/support/body-presence.ts",
     "src/server/kernel/support/boolean-base-scalar.ts",
     "src/server/kernel/support/boolean-pair.ts",
     "src/server/kernel/support/boolean-parity-core.ts",
+    "src/server/kernel/support/bounded-contains.ts",
     "src/server/kernel/support/bounded-json-walk.ts",
     "src/server/kernel/support/browser-page-route.ts",
     "src/server/kernel/support/browser-stack-custody.ts",
@@ -467,6 +469,7 @@
     "src/server/kernel/support/request-subject-ids.ts",
     "src/server/kernel/support/resource-identity.ts",
     "src/server/kernel/support/response-body-names.ts",
+    "src/server/kernel/support/response-json.ts",
     "src/server/kernel/support/response-leaves.ts",
     "src/server/kernel/support/response-skeleton.ts",
     "src/server/kernel/support/rfc3339-token.ts",
@@ -4976,6 +4979,16 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/ascii-class.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/bare-object-action-get.ts",
       "reasons": [
         "call_graph_reachable"
@@ -5054,6 +5067,22 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
         "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/bounded-contains.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -7064,6 +7093,17 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/response-json.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/response-leaves.ts",
       "reasons": [
         "call_graph_reachable"
@@ -7351,13 +7391,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
-        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
     },
     {

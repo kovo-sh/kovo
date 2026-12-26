@@ -72,7 +72,7 @@ import {
   type WireNeedle,
 } from './private-read-custody.ts'
 import { decodeHtmlCharRefs } from '../../../core/http/html-char-refs.ts'
-import { boundedContains } from '../../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../../support/bounded-contains.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import { textCarriesPercentDecoded } from '../../support/percent-decode-run.ts'
 import { writeAck } from '../../support/write-ack.ts'

@@ -42,7 +42,7 @@ import {
   valueAtSamePath,
   withoutBrowserAmbient,
 } from './viewer-planes.ts'
-import { boundedContains } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import { principalPlanesOf, requestPlaneTexts, structuredResultOf } from './principal-planes.ts'
 import {
   hasVisibilityPolarity,

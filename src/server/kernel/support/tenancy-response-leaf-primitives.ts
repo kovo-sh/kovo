@@ -6,7 +6,7 @@
 import { isErrorMember } from '../../protocol/operation-ir.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
 import { objectScopeAdmits, type ObjectTouch } from './object-address.ts'
-import { boundedContains } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import { normStr } from './tenant-identity.ts'
 
 type Rec = Record<string, unknown>

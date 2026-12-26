@@ -8,7 +8,7 @@ import {
   type RoleName,
 } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied, isHttpDeniedOrNotFound } from '../fact-graph/index.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import { sameEntryOperation } from '../support/observed-operation.ts'
 import { creditsCleanAblation } from '../support/hydrated-entry-primitives.ts'
 import type { CustodyOf } from '../support/session-custody.ts'

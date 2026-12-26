@@ -9,11 +9,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
-import {
-  jsonText,
-  readResponseJson,
-  walkReading,
-} from '../src/server/kernel/invariants/victim-setup-idor-response.ts'
+import { walkReading } from '../src/server/kernel/invariants/victim-setup-idor-response.ts'
+import { jsonText, readResponseJson } from '../src/server/kernel/support/response-json.ts'
 import type { HostSignedRecord } from '../src/server/kernel/oracles/family-1.ts'
 import { extractResponseScope } from '../src/server/kernel/oracles/family-1.ts'
 import { evaluateStateDeltaAndConservation } from '../src/server/kernel/oracles/family-3.ts'

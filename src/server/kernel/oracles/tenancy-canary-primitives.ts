@@ -47,7 +47,7 @@ import {
   type KernelCitationRole,
   type KernelCitations,
 } from '../support/kernel-citations.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import type {
   TenancyCanaryEvidence,
   TenancyCanaryExchange,

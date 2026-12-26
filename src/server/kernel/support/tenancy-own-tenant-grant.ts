@@ -22,7 +22,7 @@ import { stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { isRefusedExchange } from './canonical-refusal.ts'
 import { sealedResponseJsonReadings } from './principal-planes.ts'
-import { boundedContains } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import {
   addLeaves,
   CANON_SEG_RE,

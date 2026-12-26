@@ -40,7 +40,7 @@ import { pathSegments, sameOwner, sameSegments } from './tenancy-peer-denial-wit
 import type { WithRunGrantCustody } from '../causal/run-grant-custody-input.ts'
 import { PUBLIC_TENANTS, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { ambiguousTarget, requestContainsLiteral } from '../support/tenancy-visibility-helpers.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import { exchangeAuthorities, jsonText, mentions } from '../support/tenancy-wire-primitives.ts'
 import {

@@ -25,7 +25,7 @@ import type {
   MembershipPair,
 } from '../../../../kernel/support/field-scope-membership.ts'
 import { leafVisitor, walkJsonBounded } from '../../../../kernel/support/bounded-json-walk.ts'
-import { boundedContains } from '../../../../kernel/support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../../../../kernel/support/bounded-contains.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { parseProveJsonPath } from '../../oracle-spec-registry.ts'
 import type {

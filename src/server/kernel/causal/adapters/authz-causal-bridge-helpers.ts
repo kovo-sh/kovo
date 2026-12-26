@@ -9,10 +9,8 @@ import {
 } from '../../support/typed-outcome.ts'
 import { decodeOnce } from '../../support/compute-expr-wire.ts'
 import { isVolatileTransportHeader } from '../../support/request-credentials.ts'
-import {
-  boundedContains,
-  type FreshTenantAttestation,
-} from '../../support/tenancy-grant-provenance.ts'
+import { type FreshTenantAttestation } from '../../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../../support/bounded-contains.ts'
 import type { KeyAddressCarrier } from '../../support/key-address-planes.ts'
 import type { HostDeltaMint } from '../delta-witness.ts'
 import { type CodecPath, type EntityHandle } from '../entity-binding.ts'

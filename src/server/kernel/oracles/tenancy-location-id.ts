@@ -24,7 +24,7 @@ import type { FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
 import { namesHandle, type SightingExchange } from '../support/first-sight.ts'
 import { exchangeNamesCreatedLocation, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import {
   exchangeMentions,
   factPrincipalKey,
