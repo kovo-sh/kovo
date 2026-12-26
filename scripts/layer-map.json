@@ -64,7 +64,7 @@
         "k2": {
           "rank": 2,
           "globs": [
-            "src/server/kernel/{causal,fact-graph,invariants,primitives,support}/**",
+            "src/server/kernel/{authz,causal,fact-graph,invariants,primitives,support}/**",
             "src/server/proof-kernel/**",
             "src/server/{oracle-invariants,retry-governor,v8-oracle-hydrate}.ts"
           ]

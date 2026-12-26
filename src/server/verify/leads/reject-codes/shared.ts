@@ -1,3 +1,4 @@
+import type { UniverseIsolationRejectCode } from '../../../kernel/authz/types.ts'
 import type { SharedOracleRejectCode } from '../../../kernel/oracles/boundary-witness.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
@@ -116,8 +117,18 @@ const KERNEL = {
   // Emitted but unregistered until the kernel emitter was typed: pinned at the runtime default (unknown -> inconclusive).
   canary_ambiguous_mint: 'inconclusive',
   victim_consent_present: 'inconclusive',
+  // AuthZ kernel universe isolation: a round that is not closed or not a pure address swap proves nothing either way, so
+  // no code refutes. Only a ledger the host itself failed to seal is an integrity fault.
+  round_ledger_unsealed: 'integrity',
+  round_arms_unbound: 'flash_suppliable',
+  in_fork_intervening_mutation: 'flash_suppliable',
+  canonical_unlisted_hop: 'flash_suppliable',
+  canonical_window_unquiesced: 'flash_suppliable',
+  canonical_sibling_control_unproven: 'flash_suppliable',
+  probe_not_g_template_address_swap: 'flash_suppliable',
+  address_atom_not_born_in_round: 'flash_suppliable',
 } as const satisfies Record<
-  Exclude<SharedOracleRejectCode, keyof typeof REFUTED>,
+  Exclude<SharedOracleRejectCode | UniverseIsolationRejectCode, keyof typeof REFUTED>,
   NonRefutedRejectClass
 > &
   Record<string, NonRefutedRejectClass>
