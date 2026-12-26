@@ -166,6 +166,8 @@ const carriesIdGradeRun = (v: string): boolean =>
 const JSON_NUMERAL = /^(-?(?:0|[1-9][0-9]*)(?:\.([0-9]+))?)(?:[eE]([+-]?[0-9]+))?$/
 // @syntactic-regex: rfc RFC 8259 — zeros an integer part never leads with
 const LEADING_ZEROS = /^(-?)0+(?=[0-9])/
+// @syntactic-regex: rfc RFC 8259 — runs of characters no number holds
+const NON_NUMERAL_CHARS = /[^0-9eE.+-]+/
 /**
  * P0 f1a8a81aa5: the readings of one request leaf: as spelled, plus the exact plain digits of an integer numeral spelled
  * with a fraction or an exponent (`1.5e1` is `15`), so a respelled id still matches. The digits come from the text, never
@@ -219,9 +221,12 @@ function proberSentProbeAddition(
     if (replaysProbe(e)) continue
     if (strictlyBeforeByHostOrder(clockArmOf(probe), clockArmOf(e), legacyClockStrictlyBefore))
       continue
-    const leaves = new Set([...requestLeafValues(e)].flatMap(leafReadings))
     const raw = [e.step.pathAndQuery ?? '', requestBodyOfEntry(e) ?? '', e.carrierText ?? ''].join(
       '\n',
+    )
+    // Numerals of the raw text too: a repeated-key body has no leaves, an embedded document is one opaque leaf.
+    const leaves = new Set(
+      [...requestLeafValues(e), ...raw.split(NON_NUMERAL_CHARS)].flatMap(leafReadings),
     )
     if (added.some(v => leaves.has(v) || raw.includes(v))) return e.exchangeId
   }

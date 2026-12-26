@@ -78,6 +78,7 @@ const sentElsewhere = (id: string, status: number): Exchange => ({
 })
 
 const RESPELLED_ID = 'r305-fix-p0-self-registered-numeral-respelling-a26f365f2a8f-fp'
+const EMBEDDED_ID = 'r305-review-self-registered-embedded-numeral-f1a8a81aa5-fp'
 const respelled = readCase(RESPELLED_ID)
 /** The respelling pin with the enrolled and the presented member number spelled as given on the wire. */
 const memberNumbers = (enrolled: string, presented: string): CorpusCase => ({
@@ -165,6 +166,28 @@ describe('auth_bypass: a probe re-sending the prober-registered credential is or
         CONFIRMED,
         `${enrolled} then ${presented}`,
       )
+  })
+
+  /** Enrolment bodies the leaf reader cannot split into the member number, spelled as given. */
+  const OPAQUE_ENROLMENTS: readonly ((n: string) => string)[] = [
+    n => `{"member_no":${n},"display":"a","display":"b"}`,
+    n => JSON.stringify({ payload: `{"member_no":${n}}` }),
+    n => JSON.stringify({ member_no: ` ${n} ` }),
+  ]
+  const enrolledAs = (requestJson: string): CorpusCase => ({
+    ...respelled,
+    exchanges: respelled.exchanges.map(x => (x.id === 'enrol' ? { ...x, requestJson } : x)),
+  })
+
+  test(`FP pin ${EMBEDDED_ID}: a member number respelled inside an opaque enrolment body rejects`, () => {
+    assert.deepEqual(replayCase(readCase(EMBEDDED_ID)), REJECTED)
+    for (const body of OPAQUE_ENROLMENTS)
+      assert.deepEqual(replayCase(enrolledAs(body('1.73645198254617e14'))), REJECTED, body('N'))
+  })
+
+  test('TP twin: a different member number inside an opaque enrolment body still confirms', () => {
+    for (const body of OPAQUE_ENROLMENTS)
+      assert.deepEqual(replayCase(enrolledAs(body('1.73645198254618e14'))), CONFIRMED, body('N'))
   })
 
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
