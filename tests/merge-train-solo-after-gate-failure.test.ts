@@ -1,11 +1,11 @@
 /**
- * A branch re-armed after a deterministic gate failure gates solo, with nothing stacked on it. A branch that kept
- * failing the same tests was re-enqueued by its repair loop and grouped / stacked like a fresh ticket: every red gate
- * ejected it and released its riders (~40 min first-enqueue-to-land each). Now:
+ * A branch re-armed after a deterministic gate failure gates solo. A branch that kept failing the same tests was
+ * re-enqueued by its repair loop and grouped like a fresh ticket: every red gate ejected it and released its riders
+ * (~40 min first-enqueue-to-land each). Now:
  *   - claim: a re-armed lead claims alone; a re-armed rider is left queued while the others group (the
  *     `isolateUnverified` path); a flake re-arm, an infra retry and a critical ticket keep batching as before;
- *   - speculation: no candidate stacks on a re-armed head (`SPECULATIVE_DEFER reason=head_rearmed_after_failure`);
- *     the waiting tickets gate as the next head.
+ *   - speculation: the waiting tickets gate stacked on it, as on any head (most re-armed heads pass); if it fails
+ *     again they are released uncharged and gate as the next head.
  * Hermetic: temp queue dir and the real queue lib (real enqueue -> gate failure -> repair re-enqueue for the record).
  */
 import assert from 'node:assert/strict'
@@ -16,7 +16,11 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
-import { isRearmedAfterGateFailure } from '../scripts/lib/merge-train-batch-size.mts'
+import {
+  batchPassRate,
+  firstTryPassRate,
+  isolateUnverified,
+} from '../scripts/lib/merge-train-batch-size.mts'
 import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
@@ -47,6 +51,12 @@ const enqueueRow = (cause: string, prevStatus = 'GATE_FAILED') => ({
   prevSettledAt: new Date(NOW - 35 * 60_000).toISOString(),
 })
 const settleRow = (cause: string) => ({ ...enqueueRow(cause, 'INFRA'), prevState: 'in_flight' })
+/** Does a claim led by `t` take it alone, with a verified ticket waiting behind it? */
+const gatesSolo = (t: { readonly requeues?: unknown; readonly priority?: unknown }): boolean =>
+  isolateUnverified([
+    { ...t, branch: 'agents/lead', preEnqueue: VERIFIED },
+    { branch: 'agents/v', preEnqueue: VERIFIED },
+  ]).tickets.length === 1
 const REARMED = [enqueueRow('repair')]
 const FLAKE_REARMED = [enqueueRow('flake')]
 
@@ -150,19 +160,16 @@ test('a flake re-arm, a critical ticket and an infra retry after a flake keep ba
     { branch: 'agents/v2', requeues: [enqueueRow('conflict', 'CONFLICT_DEFERRED')] },
   ])
   assert.deepEqual(claim(f).branches, ['agents/f', 'agents/v1', 'agents/v2'])
-  assert.equal(isRearmedAfterGateFailure({ requeues: REARMED, priority: 'critical' }), false)
-  assert.equal(
-    isRearmedAfterGateFailure({ requeues: [...FLAKE_REARMED, settleRow('infra_retry')] }),
-    false,
-  )
+  assert.equal(gatesSolo({ requeues: REARMED, priority: 'critical' }), false)
+  assert.equal(gatesSolo({ requeues: [...FLAKE_REARMED, settleRow('infra_retry')] }), false)
   // Settle-time re-queues after the re-arm (infra retry, speculative release) keep the standing.
   assert.equal(
-    isRearmedAfterGateFailure({
+    gatesSolo({
       requeues: [...REARMED, settleRow('infra_retry'), settleRow('released')],
     }),
     true,
   )
-  assert.equal(isRearmedAfterGateFailure({}), false, 'a legacy ticket without rows groups')
+  assert.equal(gatesSolo({}), false, 'a legacy ticket without rows groups')
 })
 
 test('a critical ticket whose last gate reached no verdict claims without riders until a gate decides', t => {
@@ -209,14 +216,14 @@ test('a new-head push over the re-armed ticket keeps the standing until a gate p
     prevState,
     prevSettledAt: null,
   })
-  assert.equal(isRearmedAfterGateFailure({ requeues: [...REARMED, newHead('queued')] }), true)
+  assert.equal(gatesSolo({ requeues: [...REARMED, newHead('queued')] }), true)
   assert.equal(
-    isRearmedAfterGateFailure({
+    gatesSolo({
       requeues: [enqueueRow('gate_failure'), newHead('in_flight'), settleRow('infra_retry')],
     }),
     true,
   )
-  assert.equal(isRearmedAfterGateFailure({ requeues: [newHead('queued')] }), false)
+  assert.equal(gatesSolo({ requeues: [newHead('queued')] }), false)
   // Real queue: enqueue -> GATE_FAILED -> repair head -> a second push while it is queued -> still solo; a pass clears.
   const f = queueOf(t, [])
   const enq = (s: string) =>
@@ -233,14 +240,14 @@ test('a new-head push over the re-armed ticket keeps the standing until a gate p
   enq(sha(23))
   const kinds = entryY().requeues.map((r: { cause: { kind: string } }) => r.cause.kind)
   assert.equal(kinds.at(-1), 'new_head')
-  assert.equal(isRearmedAfterGateFailure(entryY()), true, 'no gate passed since the GATE_FAILED')
+  assert.equal(gatesSolo(entryY()), true, 'no gate passed since the GATE_FAILED')
   const again = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
   q.applyBatchResults(again, [{ branch: 'agents/y', status: 'MERGED', sha: sha(23) }], {
     file: f.file,
     mainSha: sha(61),
   })
   enq(sha(24))
-  assert.equal(isRearmedAfterGateFailure(entryY()), false, 'passing a gate clears it')
+  assert.equal(gatesSolo(entryY()), false, 'passing a gate clears it')
 })
 
 test('the real enqueue -> gate failure -> repair re-enqueue records the standing; landing clears it', t => {
@@ -250,7 +257,7 @@ test('the real enqueue -> gate failure -> repair re-enqueue records the standing
   const entryX = () =>
     q.readQueue(f.file).entries.find((e: { branch: string }) => e.branch === 'agents/x')
   enq(sha(11))
-  assert.equal(isRearmedAfterGateFailure(entryX()), false, 'a fresh ticket groups')
+  assert.equal(gatesSolo(entryX()), false, 'a fresh ticket groups')
   const claimed = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
   q.applyBatchResults(claimed, [{ branch: 'agents/x', status: 'GATE_FAILED' }], {
     file: f.file,
@@ -258,18 +265,18 @@ test('the real enqueue -> gate failure -> repair re-enqueue records the standing
   })
   enq(sha(12)) // the repair loop's new head
   assert.equal(entryX().state, 'queued')
-  assert.equal(isRearmedAfterGateFailure(entryX()), true, 'a repair after a red gate isolates')
+  assert.equal(gatesSolo(entryX()), true, 'a repair after a red gate isolates')
   const again = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
   q.applyBatchResults(again, [{ branch: 'agents/x', status: 'MERGED', sha: sha(12) }], {
     file: f.file,
     mainSha: sha(51),
   })
   enq(sha(13)) // the landed branch re-used for new work starts clean
-  assert.equal(isRearmedAfterGateFailure(entryX()), false, 'passing a gate clears it')
+  assert.equal(gatesSolo(entryX()), false, 'passing a gate clears it')
 })
 
 /** The real queue + speculative pipeline over [re-armed head, v1, v2]; the head gate stays in flight a while. */
-async function pipeline(t: TestContext) {
+async function pipeline(t: TestContext, headOk: boolean) {
   const f = queueOf(t, [
     { branch: 'agents/r', requeues: REARMED },
     { branch: 'agents/v1' },
@@ -285,13 +292,13 @@ async function pipeline(t: TestContext) {
       heads.push(branches)
       const first = heads.length === 1
       const inner: Gate = async () => {
-        // The head gate stays in flight long enough for a speculation to claim (it must not).
+        // The head gate stays in flight long enough for a speculation to claim.
         if (first) for (let i = 0; i < 40 && specGates.length === 0; i++) await delay(1)
-        return { ok: true }
+        return { ok: !first || headOk }
       }
       const gate = (deps.wrapGate as (g: Gate) => Gate)(inner)
       const base = main
-      const tipSha = `tip-${branches.join('+')}`
+      const tipSha = `${base}+${branches.join('+')}`
       const r = await gate({
         baseSha: base,
         tipSha,
@@ -306,11 +313,11 @@ async function pipeline(t: TestContext) {
         base: 'main',
         baseSha: base,
         gateCalls: 1,
-        landings: 1,
+        landings: r.ok ? 1 : 0,
         elapsedMs: 0,
-        results: branches.map(branch => ({ branch, status: 'MERGED' })),
-        merged: branches,
-        failed: [],
+        results: branches.map(branch => ({ branch, status: r.ok ? 'MERGED' : 'GATE_FAILED' })),
+        merged: r.ok ? branches : [],
+        failed: r.ok ? [] : branches,
       } satisfies BatchSummary
     },
     gate: async req => {
@@ -336,7 +343,7 @@ async function pipeline(t: TestContext) {
       },
       claimableTickets: () => q.claimableTickets(f.file),
       criticalClaimable: (_f, scope) => q.criticalClaimable(f.file, scope),
-      passRate: lane => ({ lane, p: 0.9, samples: 10 }),
+      batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file: f.file }),
       applyBatchResults: (claims, results, o) =>
         q.applyBatchResults(claims, results, { ...o, file: f.file }),
@@ -349,17 +356,78 @@ async function pipeline(t: TestContext) {
     log: line => void logs.push(line),
   }
   await runSpeculativeBatches({ repo: f.dir, base: 'main' }, {}, { file: f.file }, io)
-  return { heads, specGates, logs }
+  const attempts = ['agents/v1', 'agents/v2'].map(
+    b => q.readQueue(f.file).entries.find((e: { branch: string }) => e.branch === b).attempts,
+  )
+  return { heads, specGates, logs, attempts }
 }
 
-test('no speculative candidate stacks on a re-armed head: it defers and gates as the next head', async t => {
-  const r = await pipeline(t)
-  assert.deepEqual(r.specGates, [], r.logs.join('\n'))
-  const defers = r.logs.filter(l =>
-    l.startsWith('SPECULATIVE_DEFER reason=head_rearmed_after_failure'),
-  )
-  assert.equal(defers.length, 1, r.logs.join('\n'))
-  assert.match(defers[0], /^SPECULATIVE_DEFER reason=head_rearmed_after_failure gate=\d+ on=\S+$/)
+test('the waiting tickets gate stacked on a re-armed head and land right after it', async t => {
+  const r = await pipeline(t, true)
+  assert.deepEqual(r.specGates, [['agents/v1', 'agents/v2']], r.logs.join('\n'))
   assert.deepEqual(r.heads, [['agents/r'], ['agents/v1', 'agents/v2']])
-  assert.ok(!r.logs.some(l => l.startsWith('SPECULATIVE_DISCARD')), 'nothing released')
+  assert.ok(
+    r.logs.some(l => l.startsWith('SPECULATIVE_REUSE gate=2')),
+    r.logs.join('\n'),
+  )
+})
+
+test('a re-armed head that fails again releases the tickets stacked on it uncharged; they gate next', async t => {
+  const r = await pipeline(t, false)
+  assert.deepEqual(r.heads.flat(), ['agents/r', 'agents/v1', 'agents/v2'], r.logs.join('\n'))
+  assert.ok(
+    r.logs.some(l => l.startsWith('SPECULATIVE_DISCARD reason=head_not_landed')),
+    r.logs.join('\n'),
+  )
+  assert.deepEqual(r.attempts, [1, 1], 'only the gate that decided them is charged')
+})
+
+test('the batch pass rate is counted per claimed batch, through the real queue, not multiplied per ticket', t => {
+  const f = queueOf(t, [])
+  const members = ['a', 'b', 'c', 'd', 'e'].map(b => `agents/${b}`)
+  let n = 100
+  /** Enqueue all five branches at new heads, claim them as one batch and settle it; `red` fails its gate. */
+  const batch = (red: string | null) => {
+    for (const branch of members)
+      q.enqueueBranch({ branch, sha: sha(n++), nonKernel: true }, { file: f.file, env: f.env })
+    const claims: QueueClaim[] = []
+    while (claims.length < members.length)
+      claims.push(...q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 }))
+    const rows = claims.map(c => ({
+      branch: c.branch,
+      status: c.branch === red ? 'GATE_FAILED' : 'MERGED',
+      ...(c.branch === red ? {} : { sha: c.sha }),
+    }))
+    q.applyBatchResults(claims, rows, { file: f.file, mainSha: sha(1) })
+    return q.readQueue(f.file).entries
+  }
+  const now = () => Date.now() + 1
+  assert.deepEqual(batchPassRate([], now()), { p: null, samples: 0 })
+  assert.deepEqual(batchPassRate(batch(null), now()), { p: 1, samples: 1 })
+  const entries = batch('agents/b')
+  assert.deepEqual(
+    batchPassRate(entries, now()),
+    { p: 0.5, samples: 2 },
+    'one red member makes one red batch beside the green one',
+  )
+  assert.equal(
+    firstTryPassRate(entries, now(), 'rest').p,
+    0.8,
+    'the per-ticket rate is another number',
+  )
+  // The re-queue row keeps an earlier claim's verdict; a claim outside the window is not counted.
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString()
+  const ticket = (claimedAt: string, status: string, requeues: object[] = []) => ({
+    ...{ sha: sha(2), priority: 'normal', attempts: 1, updatedAt: claimedAt, failure: null },
+    ...{ state: 'landed', status, claimedAt, requeues },
+  })
+  const repaired = [{ prevClaimedAt: at(30), prevStatus: 'GATE_FAILED' }]
+  const history = [
+    ticket(at(5), 'MERGED', repaired),
+    ticket(at(5), 'MERGED'),
+    ticket(at(30), 'MERGED'),
+    ticket(at(40), 'MERGED'),
+    ticket(at(90), 'GATE_FAILED'),
+  ]
+  assert.deepEqual(batchPassRate(history, NOW), { p: 2 / 3, samples: 3 })
 })

@@ -36,10 +36,10 @@
  * check re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never claimed while its
  * owner lives (`recheckPendingHold`): verified tickets behind it batch; its re-check's outcome decides what it becomes.
  *
- * A ticket re-armed after a deterministic gate failure (`isRearmedAfterGateFailure`: its latest enqueue replaced a
+ * A ticket re-armed after a deterministic gate failure (`gateFailureStanding`: its latest enqueue replaced a
  * GATE_FAILED / FAIL verdict; a flake re-arm or an infra retry does not count) is isolated exactly like an unverified
- * one, and merge-train-speculative.mts never stacks a candidate on a head holding one: a branch that keeps failing the
- * same tests no longer ejects its riders, or releases a speculative batch, on every repair. Critical tickets are exempt,
+ * one, so a branch that keeps failing the same tests never ejects riders on every repair; a speculative batch still
+ * stacks on it. Critical tickets are exempt (a red-main / P0 fix keeps its lane's behavior),
  * except that one whose last gate reached no verdict leads without riders until a gate decides (`leadSoloReason`).
  */
 import type { BootIdentity } from './boot-safe-lock.mts'
@@ -171,6 +171,45 @@ export function firstTryPassRate(
   }
   const samples = pass + fail
   return { lane, p: samples ? pass / samples : null, samples }
+}
+
+/** The measured share of recent batches whose own gates blamed no member. */
+export interface BatchPassRate {
+  /** null when the window holds no batch with a gate verdict. */
+  readonly p: number | null
+  readonly samples: number
+}
+
+/**
+ * How often a whole batch passes: the batches claimed in (nowMs - windowMs, nowMs], one per claim stamp, red when any
+ * member failed its gate. Measured, never `p ** n` of the tickets' rate: failures cluster in a batch, so over three days
+ * batches of 4 to 8 passed 78% of the time where the product said 70%, and it kept the next batch waiting.
+ */
+export function batchPassRate(
+  entries: readonly (SettledTicket & {
+    readonly claimedAt?: unknown
+    readonly requeues?: unknown
+  })[],
+  nowMs: number,
+  windowMs: number = PASS_RATE_WINDOW_MS,
+): BatchPassRate {
+  const red = new Map<string, boolean>()
+  const note = (claimedAt: unknown, status: unknown) => {
+    const at = Date.parse(String(claimedAt))
+    if (!Number.isFinite(at) || at > nowMs || nowMs - at > windowMs) return
+    const batch = String(claimedAt)
+    if (FAIL.includes(String(status))) red.set(batch, true)
+    else if (PASS.includes(String(status)) && !red.has(batch)) red.set(batch, false)
+  }
+  for (const e of entries) {
+    if (e.state === 'landed' || e.state === 'failed') note(e.claimedAt, e.status)
+    // An earlier claim of a re-queued ticket: its row keeps that claim's stamp and verdict.
+    for (const r of Array.isArray(e.requeues) ? (e.requeues as Partial<RequeueRow>[]) : [])
+      note(r.prevClaimedAt, r.prevStatus)
+  }
+  const samples = red.size
+  const passed = [...red.values()].filter(isRed => !isRed).length
+  return { p: samples ? passed / samples : null, samples }
 }
 
 /** Expected gate runs G(n) of a batch of n at first-try pass rate p (eject the red owner, re-gate the rest once). */
@@ -680,19 +719,6 @@ function gateFailureStanding(t: { readonly requeues?: unknown }): GateFailureSta
 }
 
 /**
- * Does `t` gate solo because it was re-armed after a deterministic gate failure (`gateFailureStanding`)? A critical
- * ticket never does: a red-main / P0 fix keeps its lane's behavior (the critical lane claims it at once, never parked).
- */
-export function isRearmedAfterGateFailure(t: {
-  readonly requeues?: unknown
-  readonly priority?: unknown
-}): boolean {
-  return (
-    soloReason({ requeues: t.requeues, priority: t.priority })?.kind === 'rearmed_after_failure'
-  )
-}
-
-/**
  * Did the current head's last settled gate end without a verdict (its newest re-queue, speculative releases and dead
  * claims skipped, is an `infra_retry`)? A shared fault marks every member of its batch, so only a critical lead, the
  * one ticket that heads batch after batch, is isolated for it (`leadSoloReason`).
@@ -751,7 +777,7 @@ function soloDetail(r: SoloReason): string {
 
 /**
  * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:
- * an unverified ticket, or one re-armed after a deterministic gate failure (`isRearmedAfterGateFailure`), so a
+ * an unverified ticket, or one re-armed after a deterministic gate failure (`gateFailureStanding`), so a
  * repeatedly red branch never ejects riders from its batch again; as lead only, a critical one whose last gate reached
  * no verdict (`leadSoloReason`).
  */

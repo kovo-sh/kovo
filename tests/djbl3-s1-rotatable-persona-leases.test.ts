@@ -5,7 +5,7 @@
  *
  * TP-1 (`variant_arm`):
  *  - an `admin_mutation` state-changing hop naming an ACTIVE prove lease's wire-attested own principal id is refused
- *    before the wire (`broker_denied`, `LANE_ISOLATION`);
+ *    before the wire (`lane_isolation`);
  *  - a rotatable round lease whose own session dies on an arbitrary non-English route (`/abmelden`) re-mints ONCE and
  *    the retry never re-mints again;
  *  - a shared persona's cookie kill that a broker-wide re-auth silently healed (`noteRefreshed`) quarantines the route
@@ -19,6 +19,7 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
+import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
@@ -48,6 +49,7 @@ const noTruncation = { event: () => assert.fail('no truncation') }
 
 const hop = (lane: PersonaLane | null, method: string, path: string, handle = 'admin') => ({
   ...{ runKey: RUN, handle, lane, isolated: false, method, origin: ORIGIN },
+  universe: egressUniverseOf(null),
   ...{ template: `${ORIGIN}\0${path}\0${method}`, pathname: path },
 })
 
@@ -82,7 +84,7 @@ describe('variant_arm: Tier A lane isolation', () => {
         {},
         0,
       )
-      assert.equal(denial?.reasonCode, 'broker_denied', method)
+      assert.equal(denial?.code, 'lane_isolation', method)
       assert.match(denial?.message ?? '', /^LANE_ISOLATION: /, method)
       assert.match(denial?.message ?? '', /persona "principal_a"/, method)
     }

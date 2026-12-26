@@ -24,13 +24,13 @@ import {
 } from '../src/server/runtime/sandbox/worker-backend-docker.ts'
 import {
   capWorkerCpus,
+  daemonCpuCount,
   dockerCliConfigEnv,
-  parseDaemonCpuCount,
   parseDockerContextHost,
-  probeDaemonCpuCount,
   removeContainerConfirmed,
   resolveActiveDockerContextHost,
 } from '../src/server/runtime/sandbox/worker-backend-portability.ts'
+import { parseProbeDoc } from '../src/server/runtime/sandbox/container-runtime-profile.ts'
 import type { DockerRunner } from '../src/server/runtime/sandbox/worker-backend-types.ts'
 import { sessionNamespace } from '../src/server/runtime/sandbox/worker-backend-types.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -39,18 +39,11 @@ const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix))
 
 describe('1. daemon CPU cap', () => {
   it('reads NCPU from docker info JSON and caps the requested quota', () => {
-    assert.equal(parseDaemonCpuCount('{"NCPU":1,"MemTotal":1}'), 1)
-    assert.equal(parseDaemonCpuCount('{"NCPU":0}'), null)
-    assert.equal(parseDaemonCpuCount('not json'), null)
-    const seen: string[][] = []
-    const daemon = probeDaemonCpuCount(
-      args => (seen.push(args), { status: 0, stdout: '{"NCPU":1}\n' }),
-      16,
-    )
-    assert.equal(daemon, 1)
-    assert.deepEqual(seen, [['info', '--format', '{{json .}}']])
+    assert.equal(daemonCpuCount(parseProbeDoc('{"NCPU":1,"MemTotal":1}\n'), 16), 1)
+    assert.equal(daemonCpuCount(parseProbeDoc('{"NCPU":0}'), 6), 6)
+    assert.equal(daemonCpuCount(parseProbeDoc('not json'), 6), 6)
     assert.equal(
-      probeDaemonCpuCount(() => ({ status: null, stdout: '' }), 6),
+      daemonCpuCount({ kind: 'unanswered', reason: 'timeout' }, 6),
       6,
       'unreachable daemon: host CPUs',
     )
@@ -136,7 +129,10 @@ describe('3. create-abort orphan cleanup', () => {
       if (fail-- > 0) throw new Error('No such container')
       return ''
     }
-    await removeContainerConfirmed(runner, 'kovo-x', 5)
+    assert.deepEqual(await removeContainerConfirmed(runner, 'kovo-x', 5), {
+      kind: 'gone',
+      how: 'removed',
+    })
     assert.deepEqual(calls, [
       ['container', 'rm', '--force', 'kovo-x'],
       ['container', 'rm', '--force', 'kovo-x'],
@@ -144,6 +140,32 @@ describe('3. create-abort orphan cleanup', () => {
     calls.length = 0
     await removeContainerConfirmed(runner, 'kovo-y', 5)
     assert.equal(calls.length, 1, 'a successful first removal is not retried')
+  })
+
+  it('two failed removals are `absent` only when the engine lists no such container', async () => {
+    const removal = (listing: () => string) =>
+      removeContainerConfirmed(
+        async args => {
+          if (args[1] === 'ls') return listing()
+          throw new Error('rm failed')
+        },
+        'kovo-x',
+        1,
+      )
+    assert.deepEqual(await removal(() => 'kovo-x-other\n'), { kind: 'gone', how: 'absent' })
+    assert.deepEqual(await removal(() => 'kovo-x\n'), {
+      kind: 'retained',
+      name: 'kovo-x',
+      error: 'rm failed',
+    })
+    const unanswered = await removal(() => {
+      throw new Error('daemon timeout')
+    })
+    assert.deepEqual(unanswered, {
+      kind: 'retained',
+      name: 'kovo-x',
+      error: 'rm failed; listing failed: daemon timeout',
+    })
   })
 
   it('an aborted one-shot create retries the removal of the possibly-materialized container', async () => {

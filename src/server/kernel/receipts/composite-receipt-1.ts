@@ -1,4 +1,3 @@
-import { z } from 'zod'
 import type { RoleName } from '../../oracle-invariants.ts'
 import {
   canonicalTenantOf,
@@ -14,20 +13,11 @@ import {
   decodeEntryRequest,
   effectiveProtocolControlStatus as effProtoStatus,
 } from '../invariants/victim-setup-idor.ts'
-import { kernelOriginSchema, proofReceiptSchema, receiptIdSchema } from '../../proof-receipt.ts'
-import type {
-  ProofReceipt,
-  ReceiptBrowserTrace,
-  ReceiptOobEvent,
-  ReceiptTranscript,
-  ReceiptTranscriptEntry,
-  ReceiptVerification,
-} from '../../proof-receipt.ts'
-import {
-  isJobOrHandleStub,
-  normalizeExchangeOrigin,
-  type V8OracleFamily,
-} from '../../v8-oracle-families.ts'
+import type { ReceiptVerification } from '../../core/receipts/receipt-records.ts'
+import type { ProofReceipt } from '../../core/receipts/receipt-schemas.ts'
+import type { ReceiptTranscript, ReceiptTranscriptEntry } from '../../proof-receipt.ts'
+import { normalizeExchangeOrigin } from '../support/origin-and-body-primitives.ts'
+import { isJobOrHandleStub, type V8OracleFamily } from '../../v8-oracle-families.ts'
 import {
   cleanExactPath,
   collectHostKnownTenants,
@@ -37,6 +27,47 @@ import {
   type CapOriginIndex,
   type EconomicAutoHydrateContext,
 } from '../../v8-oracle-hydrate.ts'
+import type {
+  HostSignedBase,
+  HostCryptoAttestation,
+  HostOobEvent,
+  HostBrowserTrace,
+  HostAsyncPollRecord,
+  VerifiedEdgeResult,
+} from '../../core/receipts/receipt-records.ts'
+import {
+  V8_ORACLE_FAMILIES,
+  type CompositeProofReceipt,
+} from '../../core/receipts/receipt-schemas.ts'
+export type {
+  HostCryptoAttestation,
+  HostOobEvent,
+  HostBrowserTrace,
+  HostAsyncPollRecord,
+  VerifiedEdgeResult,
+  CompositeFailureStage,
+  CompositeReceiptVerification,
+} from '../../core/receipts/receipt-records.ts'
+export {
+  HOP_SURFACES,
+  type HopSurface,
+  type CausalEdgeKind,
+  type ReplayMode,
+  capabilityHandleSchema,
+  sha256HexSchema,
+  hopReceiptSchema,
+  type HopReceipt,
+  valueBindingEdgeSchema,
+  derivedCryptoBindingEdgeSchema,
+  stateTransitionBindingEdgeSchema,
+  asyncPivotBindingEdgeSchema,
+  causalEdgeBindingSchema,
+  type CausalEdgeBinding,
+  terminalImpactSchema,
+  type TerminalImpact,
+  compositeProofReceiptSchema,
+  type CompositeProofReceipt,
+} from '../../core/receipts/receipt-schemas.ts'
 
 export type StrOpt = string | null
 export type StrMaybe = string | null | undefined
@@ -44,177 +75,7 @@ export type StrSet = ReadonlySet<string>
 export type StrArr = readonly string[]
 export type StrMap = Readonly<Record<string, string>>
 export type AnyRec = Record<string, unknown>
-
-export const HOP_SURFACES = [
-  'http',
-  'graphql',
-  'ws',
-  'sse',
-  'browser',
-  'webhook',
-  'async_job',
-  'idp',
-  'cdn',
-  'storage',
-] as const
-export type HopSurface = (typeof HOP_SURFACES)[number]
-const V8_ORACLE_FAMILIES = [
-  'dual_tenant_abac',
-  'temporal_revocation',
-  'economic_conservation',
-  'cryptographic_scope_replay',
-  'parser_cache_differential',
-  'cross_surface_pivot',
-] as const
 export const V8_ORACLE_FAMILY_SET: ReadonlySet<string> = new Set(V8_ORACLE_FAMILIES)
-const CAUSAL_EDGE_KINDS = [
-  'value_binding',
-  'derived_crypto_binding',
-  'state_transition_binding',
-  'async_pivot_binding',
-] as const
-export type CausalEdgeKind = (typeof CAUSAL_EDGE_KINDS)[number]
-const REPLAY_MODES = ['fresh_clean_replay', 'one_shot_transcript'] as const
-export type ReplayMode = (typeof REPLAY_MODES)[number]
-const INPUT_REPLAY_MODES = [
-  'fresh_clean_replay',
-  'clean_host_replay',
-  'one_shot_transcript',
-] as const
-export const capabilityHandleSchema = z
-  .string()
-  .trim()
-  .regex(/^cap:[A-Za-z0-9._:-]{1,180}$/)
-export const sha256HexSchema = z
-  .string()
-  .trim()
-  .regex(/^[0-9a-fA-F]{64}$/)
-const idList = (max: number) => z.array(receiptIdSchema).max(max).default([]),
-  capList = () => z.array(capabilityHandleSchema).max(16).default([])
-const edgeEnds = { fromHopId: receiptIdSchema, toHopId: receiptIdSchema },
-  nonEmpty = (max: number) => z.string().trim().min(1).max(max)
-const optId = receiptIdSchema.optional(),
-  optStr = (max: number) => nonEmpty(max).optional(),
-  trimMax = (max: number) => z.string().trim().max(max).optional()
-export const hopReceiptSchema = z.object({
-  hopId: receiptIdSchema,
-  surface: z.enum(HOP_SURFACES).default('http'),
-  target: z.object({
-    origin: kernelOriginSchema,
-    method: z
-      .string()
-      .trim()
-      .regex(/^[A-Z]{1,10}$/)
-      .optional(),
-    pathAndQuery: optStr(4096),
-    param: optStr(128),
-  }),
-  exchangeIds: idList(32),
-  oobEventIds: idList(16),
-  browserTraceIds: idList(16),
-  claimedDelta: nonEmpty(1200),
-  producedCapabilities: capList(),
-  consumedCapabilities: capList(),
-  entityId: optStr(256),
-  canaryToken: optStr(256),
-  proofReceipt: proofReceiptSchema.optional(),
-})
-export type HopReceipt = z.output<typeof hopReceiptSchema>
-export const valueBindingEdgeSchema = z
-  .object({
-    kind: z.literal('value_binding'),
-    ...edgeEnds,
-    capabilityHandle: capabilityHandleSchema.optional(),
-    valueDigest: sha256HexSchema.optional(),
-    sourceExchangeId: optId,
-    targetExchangeId: optId,
-  })
-  .refine(e => e.capabilityHandle !== undefined || e.valueDigest !== undefined, {
-    message: 'value_binding requires capabilityHandle and/or valueDigest',
-  })
-export const derivedCryptoBindingEdgeSchema = z.object({
-  kind: z.literal('derived_crypto_binding'),
-  ...edgeEnds,
-  sourceCapabilityId: capabilityHandleSchema,
-  derivedCapabilityId: capabilityHandleSchema.optional(),
-  alg: optStr(32),
-})
-export const stateTransitionBindingEdgeSchema = z.object({
-  kind: z.literal('state_transition_binding'),
-  ...edgeEnds,
-  entityId: nonEmpty(256),
-  ablationExchangeIds: z.array(receiptIdSchema).min(1).max(16),
-  mutationKind: optStr(64),
-})
-export const asyncPivotBindingEdgeSchema = z.object({
-  kind: z.literal('async_pivot_binding'),
-  ...edgeEnds,
-  correlationId: nonEmpty(256),
-  channel: z.enum(['poll_convergence', 'oob_relay', 'browser_trace', 'async_job']),
-  oobEventId: optId,
-  browserTraceId: optId,
-  pollRecordId: optId,
-})
-export const causalEdgeBindingSchema = z.discriminatedUnion('kind', [
-  valueBindingEdgeSchema,
-  derivedCryptoBindingEdgeSchema,
-  stateTransitionBindingEdgeSchema,
-  asyncPivotBindingEdgeSchema,
-])
-export type CausalEdgeBinding = z.output<typeof causalEdgeBindingSchema>
-export const terminalImpactSchema = z
-  .object({
-    terminalHopId: receiptIdSchema,
-    claimedImpact: trimMax(1200),
-    summary: trimMax(1200),
-    terminalExchangeId: optId,
-    proofReceipt: proofReceiptSchema.optional(),
-    oracleFamily: z.enum(V8_ORACLE_FAMILIES).optional(),
-    oracleInput: z.record(z.string(), z.unknown()).optional(),
-    preChainControlExchangeIds: idList(16),
-    postChainReadbackExchangeIds: idList(16),
-    textExportCorroborationExchangeIds: z.array(receiptIdSchema).max(16).optional(),
-    modeAFailureExchangeId: optId,
-  })
-  .transform(ti => {
-    const ci =
-      ti.claimedImpact && ti.claimedImpact.length > 0 ? ti.claimedImpact : (ti.summary ?? '')
-    return {
-      ...ti,
-      claimedImpact: ci,
-      ...(ti.summary === undefined && ci.length > 0 ? { summary: ci } : {}),
-    }
-  })
-export type TerminalImpact = z.output<typeof terminalImpactSchema>
-export const compositeProofReceiptSchema = z.object({
-  chainId: receiptIdSchema,
-  terminalVulnClass: nonEmpty(64),
-  hops: z.array(hopReceiptSchema).min(1).max(8),
-  causalEdges: z.array(causalEdgeBindingSchema).max(28).default([]),
-  terminalImpact: terminalImpactSchema,
-  replayMode: z
-    .enum(INPUT_REPLAY_MODES)
-    .default('fresh_clean_replay')
-    .transform((m): ReplayMode => (m === 'clean_host_replay' ? 'fresh_clean_replay' : m)),
-  benchmarkMode: z.boolean().optional(),
-})
-export type CompositeProofReceipt = z.output<typeof compositeProofReceiptSchema>
-
-interface HostSignedBase {
-  emittedCapabilities?: StrArr
-  correlationIds?: StrArr
-  hostSignature?: string
-}
-interface HostDigestRecord extends HostSignedBase {
-  observedValueDigests?: StrArr
-}
-export interface HostCryptoAttestation {
-  derivedFromCapabilityId: string
-  derivedCapabilityId?: string
-  alg: string
-  artifactDigest: string
-  timestampMs: number
-}
 export interface HostTranscriptEntry
   extends ReceiptTranscriptEntry, HostSignedBase, SessionCustodyCarrier {
   timestampMs?: number
@@ -231,19 +92,6 @@ export interface HostTranscriptEntry
   raceTransport?: 'h2-single-packet' | 'http1-fallback'
 }
 export type Ex = HostTranscriptEntry
-export interface HostOobEvent extends ReceiptOobEvent, HostDigestRecord {}
-export interface HostBrowserTrace extends ReceiptBrowserTrace, HostDigestRecord {
-  timestampMs?: number
-  actorPersona?: StrOpt
-}
-export interface HostAsyncPollRecord extends HostDigestRecord {
-  id: string
-  triggerExchangeId?: string
-  tTriggerMs: number
-  tObservedMs: number
-  converged: boolean
-  entityId?: string
-}
 export interface HostSignedTranscript extends ReceiptTranscript {
   entries?: readonly Ex[]
   oobEvents?: readonly HostOobEvent[]
@@ -290,41 +138,6 @@ export interface CompositeVerifyOptions {
     r: CompositeProofReceipt,
     tx: HostSignedTranscript,
   ) => { confirmed: boolean; reason: string; family?: string; evidence?: AnyRec }
-}
-export interface VerifiedEdgeResult {
-  edgeIndex: number
-  kind: CausalEdgeKind
-  fromHopId: string
-  toHopId: string
-  verified: boolean
-  reason: string
-  evidence?: AnyRec
-}
-export type CompositeFailureStage =
-  | 'schema'
-  | 'dag_topology'
-  | 'transcript_integrity'
-  | 'edge_binding'
-  | 'attacker_provenance'
-  | 'replay_mode'
-  | 'terminal_impact'
-export interface CompositeReceiptVerification {
-  confirmed: boolean
-  chainId: string
-  terminalVulnClass: string
-  replayMode: ReplayMode
-  modeBVerified: boolean
-  hopCount: number
-  verifiedEdges: VerifiedEdgeResult[]
-  reason: string
-  failedStage?: CompositeFailureStage
-  rejectedBy?: StrOpt
-  missingEvidence?: string[]
-  terminalOracleFamily?: V8OracleFamily | string | null
-  terminalEndpoint?: StrOpt
-  terminalOrigin?: StrOpt
-  terminalVerification?: ReceiptVerification
-  evidence?: AnyRec
 }
 
 export const SHA256_RE = /^[0-9a-f]{64}$/

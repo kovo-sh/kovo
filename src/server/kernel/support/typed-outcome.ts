@@ -10,6 +10,7 @@ import type { EvidenceView, LiveSealSource } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { sharesAttestedForgeryToken } from './forgery-plane-drift.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from './request-credentials.ts'
+import { omitsRequestSlot, type RequestSlotCarrier, type SlotRequest } from './jwt-wire-carrier.ts'
 import {
   envelopeCarriesErrors,
   multiplexedEnvelopeHasPartialData,
@@ -361,13 +362,21 @@ export type DenialPremise =
 const noPremise = (gap: DenialPremiseGap): DenialPremise =>
   Object.freeze({ kind: 'no_premise', gap })
 
-/** Response media type (parameters dropped, lowercased); `null` when unobserved or the header repeats. */
-export function responseMediaType(p: FactEvidenceProjection, arm: CustodyArm): string | null {
-  const values = p.view.wireHeaders(arm.ref, 'response', 'content-type')
+/** One plane's media type (parameters dropped, lowercased); `null` when unobserved or the header repeats. */
+function planeMediaType(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  plane: 'request' | 'response',
+): string | null {
+  const values = p.view.wireHeaders(arm.ref, plane, 'content-type')
   if ('kind' in values || values.length > 1) return null
   if (values.length === 0) return ''
   return (p.view.read(values[0]!).split(';', 1)[0] ?? '').trim().toLowerCase()
 }
+
+/** Response media type ({@link planeMediaType}). */
+export const responseMediaType = (p: FactEvidenceProjection, arm: CustodyArm): string | null =>
+  planeMediaType(p, arm, 'response')
 
 /** Raw request body (`null`: no body on the wire; `undefined`: lossy or unobserved, never equal to anything). */
 function requestBodyOf(p: FactEvidenceProjection, arm: CustodyArm): string | null | undefined {
@@ -532,6 +541,28 @@ export function rebasedSpelling(text: string, swaps: readonly RebasedCarrier[]):
   return out
 }
 
+/** The arm's raw sealed request as a JWT request-slot reading (`./jwt-wire-carrier.ts`; an unread body: `null`). */
+export function slotRequestOf(p: FactEvidenceProjection, arm: CustodyArm): SlotRequest {
+  const body = requestBodyOf(p, arm)
+  return {
+    pathAndQuery: arm.fact.pathAndQuery,
+    mediaType: planeMediaType(p, arm, 'request'),
+    body: body === undefined ? null : (body ?? ''),
+  }
+}
+
+/** C-44: control and probe are the same sealed request, the control omitting exactly the probe's JWT request slot. */
+const sameRequestSansSlot = (
+  p: FactEvidenceProjection,
+  c: CustodyArm,
+  q: CustodyArm,
+  slot: RequestSlotCarrier,
+): boolean =>
+  !(
+    'kind' in
+    p.view.bind(c.ref, q.ref, ['origin', 'operation', 'requestPlane'] as const, { baseline: null })
+  ) && omitsRequestSlot(slot, slotRequestOf(p, c), slotRequestOf(p, q))
+
 /**
  * R3-05: control and probe are the same sealed request modulo credentials (and `swap`: origin, object, operation, query,
  * body; `rebase`: the same, with the probe's target and body re-addressed by that ONE value).
@@ -592,6 +623,8 @@ function headerPlaneOf(q: CustodyArm, swap: ReArmedCarrier | null): FactExchange
  * Every gap fails closed. No error-code or vendor wordlist is read: header and media-type parity are structural. `swap`
  * (Gap 2A H1, only `causal/principal-echo.ts` attests one): the control differs from the probe by exactly that carrier;
  * `rebase` (M1, only `causal/db-row-scope-rebase.ts` mints one): its target and body by exactly that rebased value.
+ * `slot` (C-44): the probe's credential is a JWT in that one query / body slot, which the control omits; the slot, not a
+ * credential header, is then the principal contrast of two header-anonymous arms.
  */
 export function assessBoundDenialControl(
   p: FactEvidenceProjection,
@@ -600,6 +633,7 @@ export function assessBoundDenialControl(
   swap: ReArmedCarrier | null = null,
   acceptance: ProbeAcceptanceMode = SERVED_2XX_ONLY,
   rebase: RebasedCarrier | null = null,
+  slot: RequestSlotCarrier | null = null,
 ): DenialPremise {
   if (!p.owns(control) || !p.owns(probe) || control.ref === probe.ref) return noPremise('unsealed')
   const c = foldSealedOutcome(p.view, control.ref)
@@ -608,14 +642,18 @@ export function assessBoundDenialControl(
   const plane = headerPlaneOf(probe, swap)
   if (plane === null || !nonCredHeadersMatch(control.fact, plane))
     return noPremise('header_plane_drift')
-  if (!sameRequestShape(p, control, probe, swap, rebase)) return noPremise('request_drift')
+  const sameRequest =
+    slot === null
+      ? sameRequestShape(p, control, probe, swap, rebase)
+      : sameRequestSansSlot(p, control, probe, slot)
+  if (!sameRequest) return noPremise('request_drift')
   const principalBind = p.view.bind(control.ref, probe.ref, ['principal'], { baseline: null })
   if (!('kind' in principalBind)) return noPremise('principal_unchanged')
   if (principalBind.fact.kind !== 'contradicted') {
     if (principalBind.fact.suffix !== 'principal_unobserved') return noPremise('unsealed')
     const controlAnon = credentialHeaderEntries(control.fact).length === 0
     const probeAnon = credentialHeaderEntries(probe.fact).length === 0
-    if (controlAnon && probeAnon) return noPremise('principal_unchanged')
+    if (controlAnon && probeAnon && slot === null) return noPremise('principal_unchanged')
     if (!controlAnon && !probeAnon) return noPremise('unsealed')
   }
   const side = (a: CustodyArm) => ({ fact: a.fact, body: requestBodyOf(p, a) ?? null })

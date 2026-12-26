@@ -38,6 +38,12 @@ import {
 import { carrierBodyMayCarry, type CarrierBody } from './missing-authentication-binary-upload.ts'
 import type { StepJsonReading } from './json-leaves.ts'
 
+/**
+ * Share-style routes, whose callers are anonymous by design. Residual Heuristic (Debt): a path wordlist, kept only as a
+ * false-positive veto until a structural same-verb sibling denial rejects every pin it covers. It never credits a finding.
+ */
+export const PUBLIC_ROUTE_RE = /\/(?:public|share|shared|embed|preview|open|link)(?:\/|$)/i
+
 /** Shared kernel primitives the lifecycle rules read, injected by `causal/anon-create-entitlement.ts` (all required). */
 export interface LifecyclePorts {
   /** Empty or anonymous actor handle. */
@@ -61,8 +67,6 @@ export interface LifecyclePorts {
   readonly carrierBody: (step: ImpactStep) => CarrierBody
   /** A credential-issuance / session-listing route (`isCredentialIssuanceSegments`). */
   readonly issuanceSegments: (segments: readonly string[]) => boolean
-  /** A public / share-link route (`PUBLIC_ROUTE_RE`). */
-  readonly publicRoute: (route: string) => boolean
 }
 
 const UNSEEN_CREDENTIAL =
@@ -99,7 +103,6 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
     bodyFields: stepBodyFields,
     bodyUnread,
     issuanceSegments,
-    publicRoute,
   } = ports
   const parsedJson = (step: ImpactStep): unknown => {
     const reading = responseJson(step)
@@ -218,7 +221,8 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
     if (issuanceSegments(segmentsOf(routeOf(probe)))) {
       return 'the probed route issues or lists credentials/sessions'
     }
-    if (publicRoute(routeOf(probe))) return 'the probed route is a public/share-link surface'
+    if (PUBLIC_ROUTE_RE.test(routeOf(probe)))
+      return 'the probed route is a public/share-link surface'
     if (
       segmentsOf((probe.pathAndQuery ?? probe.route ?? '').split(/[?#]/, 1)[0]!).some(
         isAnonymousByDesignSegment,

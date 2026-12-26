@@ -10,7 +10,7 @@ import {
 } from '../report-summary.ts'
 import { buildCoverageGapReport } from './app/export/coverage-gaps/coverage-gaps.ts'
 import type { CoverageGapReport } from './app/export/coverage-gaps/coverage-gaps.ts'
-import type { CompositeProofReceipt } from './composite-receipt.ts'
+import type { CompositeProofReceipt } from './core/receipts/receipt-schemas.ts'
 import {
   buildPortableCompositeReceiptRecord,
   exportRunReceiptBundle,

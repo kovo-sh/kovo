@@ -101,6 +101,8 @@ describe('Root untouched-surface raw facts', () => {
           queuedFinders: 0,
           queuedProvers: 0,
           liveRoutes: 3,
+          getOnlyPaths: 0,
+          unsentAllowedPaths: 0,
           routeCoverageFile: null,
           spendUsd: 0.25,
           budgetUsd: 2,

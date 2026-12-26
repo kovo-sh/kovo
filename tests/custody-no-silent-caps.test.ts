@@ -137,7 +137,7 @@ test('operator extra headers keep any count and length, and still reject bad syn
   const headers = normalizePersonaExtraHeaders(input, { authKind: 'bearer' })
   assert.deepEqual({ ...headers }, input)
   writePersonaExtraHeadersFile(path, headers)
-  assert.deepEqual({ ...readPersonaExtraHeadersFile(path) }, input)
+  assert.deepEqual(readPersonaExtraHeadersFile(path), { kind: 'declared', headers: input })
   for (const bad of [{ 'X Bad': 'v' }, { 'X-Bad': 'a\r\nb' }])
     assert.throws(() => normalizePersonaExtraHeaders(bad, { authKind: 'bearer' }), /Persona header/)
 })

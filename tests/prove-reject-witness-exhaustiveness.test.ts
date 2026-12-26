@@ -174,6 +174,7 @@ const roleGap: RolePremiseGapFacts = {
   probeIsReadOperation: false,
   probePath: '/fixture-a/settings',
   probePersona: 'member',
+  probeServed: true,
   denialWitnessCount: 1,
   unresolved: null,
   writeDenialWitnesses: 1,

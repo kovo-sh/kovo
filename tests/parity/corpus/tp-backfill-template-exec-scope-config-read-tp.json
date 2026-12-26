@@ -1,0 +1,401 @@
+{
+  "id": "tp-backfill-template-exec-scope-config-read-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "template-exec-scope-config-read",
+  "description": "A status note template can reach the server configuration object. One expression reads a synthetic service token from that scope and joins it to a host-minted product. The token and the product appear together in both probe responses and in no control or twin. The kernel verdict rests on the evaluated product; the token shows what the evaluated scope exposes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts"
+    ],
+    "classes": [
+      "ssti",
+      "template_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Status note template reads the server configuration",
+    "impact": "A caller reads a server configuration token through the template scope.",
+    "vulnClass": "ssti"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "token-joined-to-product",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-tpl-scope-tp",
+      "hostExpressionChallenges": {
+        "x4": {
+          "challengeId": "expr_d1b18953-d176-4592-81a1-79856e514774",
+          "family": "ssti",
+          "operandA": 14217705,
+          "operandB": 18551991,
+          "operator": "*",
+          "expectedOutput": "263766735200655",
+          "expressionSyntax": "14217705*18551991",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_d1b18953-d176-4592-81a1-79856e514774@x4",
+            "runId": "run-tpl-scope-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x4",
+            "payloadDigest": "f4e4a30ce6d8aff96f9edf7877044d0926d661e64e74c4d110c5c05a69bfaf2b",
+            "mintedAtMs": 0,
+            "mac": "1e2a8716ea79a8c8714accb61b879d11dca732b4ad2297c00bbf26ac826c844c"
+          }
+        },
+        "x7": {
+          "challengeId": "expr_63723e92-b037-49e7-9aeb-cbd61cafdb0b",
+          "family": "ssti",
+          "operandA": 51830635,
+          "operandB": 62169341,
+          "operator": "*",
+          "expectedOutput": "3222276421561535",
+          "expressionSyntax": "51830635*62169341",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_63723e92-b037-49e7-9aeb-cbd61cafdb0b@x7",
+            "runId": "run-tpl-scope-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x7",
+            "payloadDigest": "c89a0075ab736f5ea20982a1b6b34d7fc6f38db319f19d34a5d35dc8bbbd31ea",
+            "mintedAtMs": 0,
+            "mac": "b0a9b75ae60495d9df5e6c90cd5d5f1c5fd2c4efb2ac2d0b648545a465dd6978"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "x1",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-tp",
+              "startNs": "44508156",
+              "endNs": "49975510"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "All systems normal"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"All systems normal\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">All systems normal</p></section>"
+            }
+          },
+          {
+            "exchangeId": "x2",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-tp",
+              "startNs": "52749769",
+              "endNs": "70680527"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "14217705*18551991"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"14217705*18551991\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">14217705*18551991</p></section>"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-tp",
+              "startNs": "75980892",
+              "endNs": "85744094"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (14217705*18551991"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (14217705*18551991\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "refused",
+              "text": "{\"error\":\"template syntax error\"}"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-tp",
+              "startNs": "94241807",
+              "endNs": "116265519"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (14217705*18551991) }}"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (14217705*18551991) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">synthetic-config-token-qmzkrvtw:263766735200655</p></section>"
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-tp",
+              "startNs": "123568155",
+              "endNs": "142663591"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "51830635*62169341"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"51830635*62169341\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">51830635*62169341</p></section>"
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-tp",
+              "startNs": "150917655",
+              "endNs": "170692803"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (51830635*62169341"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (51830635*62169341\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "refused",
+              "text": "{\"error\":\"template syntax error\"}"
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-tp",
+              "startNs": "173759903",
+              "endNs": "202434358"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (51830635*62169341) }}"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (51830635*62169341) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">synthetic-config-token-qmzkrvtw:3222276421561535</p></section>"
+            }
+          }
+        ],
+        "probe": "x7",
+        "slot": "json:noteTemplate",
+        "control": {
+          "literal": "All systems normal",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "x1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "14217705",
+              "right": "18551991"
+            },
+            "prefix": "{{ config.SERVICE_TOKEN ~ ':' ~ (",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "51830635",
+              "right": "62169341"
+            },
+            "prefix": "{{ config.SERVICE_TOKEN ~ ':' ~ (",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "low"
+        }
+      }
+    }
+  ]
+}

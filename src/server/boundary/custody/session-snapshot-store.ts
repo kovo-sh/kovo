@@ -181,7 +181,7 @@ export function dropMintedSession(credentialPath: string): void {
 }
 
 /** Remove every session file of a credential. */
-export function removeSessionFiles(credentialPath: string): void {
+function removeSessionFiles(credentialPath: string): void {
   for (const suffix of [SESSION_SNAPSHOT_SUFFIX, LEGACY_SESSION_SUFFIX])
     rmSync(credentialPath + suffix, { force: true })
 }

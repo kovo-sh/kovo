@@ -32,8 +32,25 @@ interface TrackedToolCallSlot {
 
 const nonEmptyText = (value: unknown): string | undefined =>
   typeof value === 'string' && value ? value : undefined
-const numeric = (value: unknown): number | undefined =>
-  typeof value === 'number' ? value : undefined
+
+declare const wireIndex: unique symbol
+/** An `index` / `output_index` the wire itself sent, never a position in a local walk. */
+type WireSlotIndex = number & { readonly [wireIndex]: true }
+const wireSlotIndex = (raw: unknown): WireSlotIndex | null =>
+  typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? (raw as WireSlotIndex) : null
+
+/** The ids a frame names its call by (`undefined` = the frame does not carry that id). */
+interface ToolCallSlotKey {
+  readonly callId: string | undefined
+  readonly itemId: string | undefined
+}
+const NO_SLOT_KEY: ToolCallSlotKey = { callId: undefined, itemId: undefined }
+
+/** The frame names another call than the slot holds: a gateway reused the index for a parallel call. */
+const namesAnotherCall = (slot: TrackedToolCallSlot, key: ToolCallSlotKey): boolean =>
+  key.callId !== undefined && slot.callId !== undefined
+    ? key.callId !== slot.callId
+    : key.itemId !== undefined && slot.itemId !== undefined && key.itemId !== slot.itemId
 
 function sanitizeJsonParseErrorMessage(rawMessage: string): string {
   // Strip any quoted token echo from V8 SyntaxError messages (e.g. `"..." is not valid JSON`)
@@ -54,7 +71,8 @@ function sanitizeJsonParseErrorMessage(rawMessage: string): string {
  * validation returns the real parse error instead of blaming missing schema fields.
  */
 export class SseToolCallArgTracker {
-  private readonly slotsByIndex = new Map<number, TrackedToolCallSlot>()
+  /** The call each wire index currently extends (the latest one, when a gateway reuses the index). */
+  private readonly slotsByIndex = new Map<WireSlotIndex, TrackedToolCallSlot>()
   private readonly slotsByKey = new Map<string, TrackedToolCallSlot>()
   private readonly orderedSlots: TrackedToolCallSlot[] = []
   private truncatedByMaxTokens = false
@@ -70,70 +88,52 @@ export class SseToolCallArgTracker {
   }
 
   /** The slot of the call a frame extends, which becomes the open call. */
-  private touchSlot(
-    index: number | undefined,
-    keys: readonly (string | undefined)[],
-  ): TrackedToolCallSlot {
-    this.openCall = this.getOrCreateSlot(index, keys)
-    return this.openCall
-  }
-
-  private getOrCreateSlot(
-    index: number | undefined,
-    keys: readonly (string | undefined)[],
-  ): TrackedToolCallSlot {
-    if (index !== undefined) {
-      const existing = this.slotsByIndex.get(index)
-      if (existing) {
-        this.registerKeys(existing, keys)
-        return existing
-      }
+  private touchSlot(index: WireSlotIndex | null, key: ToolCallSlotKey): TrackedToolCallSlot {
+    const slot = this.findSlot(index, key) ?? this.openSlot()
+    if (index !== null) {
+      slot.outputIndex ??= index
+      this.slotsByIndex.set(index, slot)
     }
-    for (const key of keys) {
-      if (!key) continue
-      const existing = this.slotsByKey.get(key)
-      if (existing) {
-        if (index !== undefined && existing.outputIndex === undefined) {
-          existing.outputIndex = index
-          this.slotsByIndex.set(index, existing)
-        }
-        this.registerKeys(existing, keys)
-        return existing
-      }
-    }
-    const slot: TrackedToolCallSlot = {
-      ordinal: this.orderedSlots.length,
-      ...(index !== undefined ? { outputIndex: index } : {}),
-      deltaText: '',
-    }
-    this.orderedSlots.push(slot)
-    if (index !== undefined) this.slotsByIndex.set(index, slot)
-    this.registerKeys(slot, keys)
+    this.registerKey(slot, key)
+    this.openCall = slot
     return slot
   }
 
-  private registerKeys(slot: TrackedToolCallSlot, keys: readonly (string | undefined)[]): void {
-    for (const key of keys) {
-      if (key) this.slotsByKey.set(key, slot)
+  /** The call a frame names by id, else the one at its wire index unless the frame names another call. */
+  private findSlot(
+    index: WireSlotIndex | null,
+    key: ToolCallSlotKey,
+  ): TrackedToolCallSlot | undefined {
+    for (const id of [key.callId, key.itemId]) {
+      const named = id === undefined ? undefined : this.slotsByKey.get(id)
+      if (named && !namesAnotherCall(named, key)) return named
     }
-    if (slot.callId && slot.itemId) {
-      this.slotsByKey.set(`${slot.callId}|${slot.itemId}`, slot)
-    }
+    const indexed = index === null ? undefined : this.slotsByIndex.get(index)
+    return indexed && !namesAnotherCall(indexed, key) ? indexed : undefined
+  }
+
+  private openSlot(): TrackedToolCallSlot {
+    const slot: TrackedToolCallSlot = { ordinal: this.orderedSlots.length, deltaText: '' }
+    this.orderedSlots.push(slot)
+    return slot
+  }
+
+  private registerKey(slot: TrackedToolCallSlot, { callId, itemId }: ToolCallSlotKey): void {
+    if (callId) this.slotsByKey.set((slot.callId = callId), slot)
+    if (itemId) this.slotsByKey.set((slot.itemId = itemId), slot)
+    if (slot.callId && slot.itemId) this.slotsByKey.set(`${slot.callId}|${slot.itemId}`, slot)
   }
 
   /** A Responses output item: a function call, or other output that proves the previous call was complete. */
-  private recordOutputItem(index: number | undefined, item: Fields | undefined, isDone: boolean) {
+  private recordOutputItem(index: WireSlotIndex | null, item: Fields | undefined, isDone: boolean) {
     if (item?.type !== 'function_call') {
       this.openCall = undefined
       return
     }
     const callId = nonEmptyText(item.call_id)
     const itemId = nonEmptyText(item.id)
-    const slot = this.touchSlot(index, [callId, itemId])
-    if (callId) slot.callId = callId
-    if (itemId) slot.itemId = itemId
+    const slot = this.touchSlot(index, { callId, itemId })
     slot.name = nonEmptyText(item.name) ?? slot.name
-    this.registerKeys(slot, [callId, itemId])
     const args = nonEmptyText(item.arguments)
     if (args && isDone) slot.itemDoneText = args
     else if (args && !slot.deltaText) slot.deltaText = args
@@ -149,8 +149,7 @@ export class SseToolCallArgTracker {
       if (!call) continue
       const fn = fields(call.function)
       const callId = nonEmptyText(call.id)
-      const slot = this.touchSlot(numeric(call.index), [callId])
-      if (callId) slot.callId = callId
+      const slot = this.touchSlot(wireSlotIndex(call.index), { callId, itemId: undefined })
       slot.name = nonEmptyText(fn?.name) ?? slot.name
       slot.deltaText += nonEmptyText(fn?.arguments) ?? ''
     }
@@ -167,14 +166,14 @@ export class SseToolCallArgTracker {
       case 'response.output_item.added':
       case 'response.output_item.done': {
         const isDone = data.type === 'response.output_item.done'
-        this.recordOutputItem(numeric(data.output_index), fields(data.item), isDone)
+        this.recordOutputItem(wireSlotIndex(data.output_index), fields(data.item), isDone)
         return
       }
       case 'response.function_call_arguments.delta':
       case 'response.function_call_arguments.done': {
         const itemId = nonEmptyText(data.item_id)
-        const slot = this.touchSlot(numeric(data.output_index), [itemId])
-        if (itemId) slot.itemId = itemId
+        const index = wireSlotIndex(data.output_index)
+        const slot = this.touchSlot(index, { callId: undefined, itemId })
         slot.name = nonEmptyText(data.name) ?? slot.name
         if (typeof data.delta === 'string') slot.deltaText += data.delta
         if (typeof data.arguments === 'string') slot.doneText = data.arguments
@@ -190,8 +189,8 @@ export class SseToolCallArgTracker {
         )
           this.truncatedByMaxTokens = true
         if (!Array.isArray(response?.output)) return
-        for (const [i, item] of response.output.entries())
-          this.recordOutputItem(i, fields(item), true)
+        // An array position is not an `output_index`: these items correlate by `call_id` / `id` only.
+        for (const item of response.output) this.recordOutputItem(null, fields(item), true)
         return
       }
       // Anthropic Messages API events
@@ -202,15 +201,14 @@ export class SseToolCallArgTracker {
           return
         }
         const callId = nonEmptyText(block.id)
-        const slot = this.touchSlot(numeric(data.index), [callId])
-        if (callId) slot.callId = callId
+        const slot = this.touchSlot(wireSlotIndex(data.index), { callId, itemId: undefined })
         slot.name = nonEmptyText(block.name) ?? slot.name
         return
       }
       case 'content_block_delta': {
         const delta = fields(data.delta)
         if (delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string')
-          this.touchSlot(numeric(data.index), []).deltaText += delta.partial_json
+          this.touchSlot(wireSlotIndex(data.index), NO_SLOT_KEY).deltaText += delta.partial_json
         return
       }
       case 'message_delta':

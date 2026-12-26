@@ -185,6 +185,32 @@ export interface CanaryHit {
   timestamp: number
 }
 
+/**
+ * A stored hit whose row does not hold every recorded field (an older writer's row, or a malformed one): display
+ * fields only. No receipt, digest, echo or peer verdict is claimed, and `capture` says so instead of staying absent,
+ * so no reader can take the unknown capture bounds for "nothing was cut".
+ */
+export type LegacyCanaryHit = Omit<CanaryHit, 'capture' | CanaryCustodyField> & {
+  readonly [K in CanaryCustodyField]?: never
+} & { readonly capture: 'legacy_lossy' }
+
+/** Hit fields that claim custody (a receipt, digest, echo or peer verdict): never read from a legacy row. */
+type CanaryCustodyField =
+  | 'servedSecretEchoes'
+  | 'watchedSecretEchoes'
+  | 'evaluatedProducts'
+  | 'peerAttestation'
+  | 'receiptKind'
+  | 'responseBodyMode'
+  | 'responseSecretSha256'
+  | 'imdsCanaryTokenSha256'
+  | 'redirectSentinelTokenSha256'
+
+/** One persisted hit read back: every recorded field intact (`exact`), or display fields only (`legacy_lossy`). */
+export type StoredCanaryHitRead =
+  | { readonly kind: 'exact'; readonly hit: CanaryHit }
+  | { readonly kind: 'legacy_lossy'; readonly hit: LegacyCanaryHit }
+
 /** Plane of a callback a host-held value was found in: an HTTP request plane or the DNS query name. */
 export type CanaryCallbackPlane = 'path' | 'query' | 'header' | 'body' | 'dns_qname'
 
@@ -335,7 +361,7 @@ export interface CanaryCheckResult {
   found: boolean
   hit: boolean
   triggered: boolean
-  hits: CanaryHit[]
+  hits: StoredCanaryHitRead['hit'][]
   detail: Record<string, unknown> | null
 }
 

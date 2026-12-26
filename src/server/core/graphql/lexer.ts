@@ -101,6 +101,8 @@ export type GraphqlDocumentParseResult =
       readonly literalSpans: readonly GraphqlLiteralSpan[]
       /** Spec-lexed significant tokens (ignored tokens dropped): the whitespace/comment-blind document signature. */
       readonly tokens: readonly GraphqlToken[]
+      /** `tokens` less every field alias and its colon. */
+      readonly aliasFreeTokens: readonly GraphqlToken[]
       /** The parsed executable-definition tree (operations in document order, fragments by name). */
       readonly definitions: GraphqlDefinitions
     }
@@ -437,6 +439,7 @@ class ExecutableDocumentParser {
   readonly operations: GraphqlOperationNode[] = []
   readonly fragments = new Map<string, GraphqlFragmentNode>()
   readonly literalSpans: GraphqlLiteralSpan[] = []
+  readonly aliasTokens = new Set<Token>()
   private readonly tokens: readonly Token[]
   private pos = 0
   private depth = 0
@@ -688,6 +691,7 @@ class ExecutableDocumentParser {
     const responseKey = this.expectName()
     let field = responseKey
     if (this.atPunct(':')) {
+      for (const token of this.tokens.slice(this.pos - 1, this.pos + 1)) this.aliasTokens.add(token)
       this.pos += 1
       field = this.expectName()
     }
@@ -790,6 +794,7 @@ export function parseGraphqlExecutableDocument(
     anyMutation: operations.some(op => op.type === 'mutation'),
     literalSpans: parser.literalSpans,
     tokens: lexed.tokens,
+    aliasFreeTokens: lexed.tokens.filter(token => !parser.aliasTokens.has(token)),
     definitions: { operations: parser.operations, fragments: parser.fragments },
   }
 }

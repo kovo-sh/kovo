@@ -16,7 +16,7 @@ import {
   hasTraversalOrSeparatorDifferential,
   normalizeRequestCarrier,
   type NormalizedRequestCarrier,
-} from '../../proof-kernel/reflection.ts'
+} from './wire-carrier-primitives.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { extractSignedCloudUrls, normalizedPersonaHandle } from './signed-url-exchange.ts'
 import type {

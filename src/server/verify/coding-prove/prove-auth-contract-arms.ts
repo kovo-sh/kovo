@@ -28,7 +28,7 @@ import {
 } from '../../boundary/transport/request-admission-headers.ts'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import { isNonTransportRequestHeader } from '../../proof-kernel/reflection.ts'
+import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import type { ProveHostCore } from './prove-host-core.ts'

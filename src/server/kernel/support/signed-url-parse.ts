@@ -5,7 +5,7 @@
  * `signed-url-exchange.ts`, `signed-url-traversal.ts` and the oracle entry `signed-url-mint.ts`.
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
-import type { NormalizedRequestCarrier } from '../../proof-kernel/reflection.ts'
+import type { NormalizedRequestCarrier } from './wire-carrier-primitives.ts'
 
 export type SignedCloudStorageProvider = 'gcs' | 'aws_s3' | 'azure_blob' | 'cloudflare_r2'
 export type SignedUrlMintVariant = 'key_traversal' | 'unauth_write_mint'

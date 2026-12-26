@@ -34,13 +34,11 @@ describe('prove outcome classifier: CodingProveHost kernel rejections', () => {
   })
 
   test('structural inapplicability settles not_applicable', () => {
-    for (const code of [
-      'missing_role_restriction_premise',
-      'actor_role_not_below_required',
-      'not_applicable',
-    ]) {
+    for (const code of ['actor_role_not_below_required', 'not_applicable']) {
       assert.equal(classifyProveOutcome(kernelReject(code)), 'not_applicable', code)
     }
+    // A role-premise miss with no attached premise facts checked nothing: it settles nothing.
+    assert.equal(classifyProveOutcome(kernelReject('missing_role_restriction_premise')), 'open')
   })
 
   test('script defects, sandbox misuse, transport errors, and choreography omissions stay non-terminal', () => {

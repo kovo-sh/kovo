@@ -3,8 +3,10 @@ import { agentScriptProofEnvelopeSchema, declarativeReplaySpecSchema, floorRecip
 import type { AgentScriptProofEnvelope, DeclarativeReplaySpec, ReplayAssertionOutcome } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import type { Store } from '../../store.ts'
-import { validateReplayAgentScriptEnvelope } from '../../proof-receipt.ts'
-import type { ProofReceipt, ProofReceiptMode, ReceiptVerification } from '../../proof-receipt.ts'
+import { validateReplayAgentScriptEnvelope } from '../../kernel/support/replay-envelope-guard.ts'
+import type { ReceiptVerification } from '../../core/receipts/receipt-records.ts'
+import type { ProofReceipt } from '../../core/receipts/receipt-schemas.ts'
+import type { ProofReceiptMode } from '../../kernel/support/replay-envelope-guard.ts'
 import { outcomeText, payloadSha256, retestPersistedProveArtifact } from './replay-prove-retest.ts'
 
 /** Parse a persisted legacy agent-script envelope off a replay spec (`null` when absent or malformed). */

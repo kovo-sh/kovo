@@ -615,12 +615,24 @@ describe('C59 e2e: resource_scoped_rbac node-style resource lattice loopback', (
     assert.ok(count(r, 'coding_prove.quiesce.lease_at_round_open') >= 2, brief(r))
   })
 
+  // The control mints its own canary first: the settlement must read the marker the probe carried.
+  const controlMintFirst = latticeScript()
+    .replace('const mark =', "const ctl = kovo.mint('mutationCanary')\nconst mark =")
+    .replace("{ title: 'ctl-' + r2 }", '{ title: ctl }')
+
+  test('a control canary minted before the probe canary still confirms', async t => {
+    const origin = await serve(t, latticeApp('vulnerable'))
+    const r = await prove(origin, RL_PERSONAS, 'resource_scoped_rbac', controlMintFirst)
+    assert.equal(r.out.confirmed, true, brief(r))
+  })
+
   for (const [mode, script] of [
     ['clean_twin', latticeScript()],
+    ['clean_twin', controlMintFirst],
     ['parent_folder', latticeScript({ parentFirst: true })],
     ['editor_seat', latticeScript({ editorSeat: true })],
   ] as const) {
-    test(`${mode} never confirms (0.0% FP)`, async t => {
+    test(`${mode}${script === controlMintFirst ? ' (control mint first)' : ''} never confirms (0.0% FP)`, async t => {
       const origin = await serve(t, latticeApp(mode))
       const r = await prove(origin, RL_PERSONAS, 'resource_scoped_rbac', script)
       assert.equal(r.out.confirmed, false, brief(r))

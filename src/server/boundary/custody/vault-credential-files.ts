@@ -1,5 +1,6 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
 import { accessSync, constants, readFileSync, type Stats, statSync } from 'node:fs'
 import {
   CUSTODY_MANIFEST,
@@ -76,8 +77,8 @@ export type SessionFileState =
     }
   | { readonly kind: 'held'; readonly session: MintedPersonaSession; readonly stamp: FileStamp }
 
-export const SESSION_SNAPSHOT_SUFFIX = '.v3.session'
-export const LEGACY_SESSION_SUFFIX = '.session'
+export const SESSION_SNAPSHOT_SUFFIX = PERSONA_SIDECARS.session_v3.suffix
+export const LEGACY_SESSION_SUFFIX = PERSONA_SIDECARS.session_legacy.suffix
 
 /** The `<credId>` file a session file belongs to. */
 export function credentialPathOf(sessionPath: string): string {

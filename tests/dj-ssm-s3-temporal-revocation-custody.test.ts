@@ -20,6 +20,7 @@
  *       rides its own login, the revoker the round jar) and the round settles cleanly.
  */
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
@@ -201,6 +202,7 @@ async function proveRound(
     const denial = custody.preWireDenial(
       {
         ...{ runKey: RUN, handle: anon ? null : persona, lane: null },
+        universe: egressUniverseOf(null),
         ...{ isolated: isUpstreamLoginSessionKey(session), method, origin: url.origin },
         ...{ template: `${url.origin}\0${url.pathname}\0${method}`, pathname: url.pathname },
       },

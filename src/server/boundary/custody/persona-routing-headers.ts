@@ -11,18 +11,20 @@
  *
  * Persisted in a 0600 `<credential>.routing` sidecar beside the credential file. Errors name the header only.
  */
-import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, writeFileSync } from 'node:fs'
 import { isRedactionCandidateHeader } from '../../core/http/credential-headers.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { normalizePersonaExtraHeaders } from './persona-extra-headers.ts'
+import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
+import {
+  type HeaderSidecarRead,
+  normalizePersonaExtraHeaders,
+  readHeaderSidecar,
+} from './persona-extra-headers.ts'
 import {
   custodyHeaderMap,
   type CustodyHeaderMap,
   type PersonaCredentialFrame,
 } from './vault-bundle.ts'
-
-/** Sidecar suffix appended to the persona credential path. */
-export const PERSONA_ROUTING_HEADERS_SUFFIX = '.routing'
 
 /** Primary credential header name of a static persona (lowercased); login sessions use the credential vocabulary. */
 function primaryCredentialName(
@@ -66,13 +68,13 @@ export function writePersonaRoutingHeadersFile(
   headers: CustodyHeaderMap | undefined,
 ): void {
   if (!headers || Object.keys(headers).length === 0) return
-  const path = credentialPath + PERSONA_ROUTING_HEADERS_SUFFIX
+  const path = credentialPath + PERSONA_SIDECARS.routing.suffix
   writeFileSync(path, JSON.stringify({ v: 1, headers }), { mode: 0o600, flag: 'wx' })
   chmodSync(path, 0o600)
 }
 
 /**
- * Read the routing-header sidecar; `undefined` when absent. Fails closed on unsafe permissions, and re-applies the
+ * Read the routing-header sidecar. Fails closed on an unsafe or malformed file, and re-applies the
  * credential-name rejection so a hand-edited sidecar can never declare a credential header as routing. (An extra-header
  * name collision, rejected at write time, stays harmless here: the frame's extra wins on the wire, so the recorded
  * value never equals the declared routing value and the anonymous replay strips it.)
@@ -80,22 +82,10 @@ export function writePersonaRoutingHeadersFile(
 export function readPersonaRoutingHeadersFile(
   credentialPath: string,
   primary: { readonly authKind: string; readonly headerName?: string | null | undefined },
-): CustodyHeaderMap | undefined {
-  const path = credentialPath + PERSONA_ROUTING_HEADERS_SUFFIX
-  let stat: ReturnType<typeof statSync>
-  try {
-    stat = statSync(path)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-    throw err
-  }
-  if ((stat.mode & 0o077) !== 0) {
-    throw new Error('Persona routing-header file must have owner-only permissions.')
-  }
-  if (!stat.isFile() || stat.size === 0) return undefined
-  const parsed = JSON.parse(readFileSync(path, 'utf8')) as { headers?: unknown }
-  const headers = normalizePersonaRoutingHeaders(parsed.headers, primary, undefined)
-  return Object.keys(headers).length > 0 ? headers : undefined
+): HeaderSidecarRead {
+  return readHeaderSidecar(credentialPath, 'routing', headers =>
+    normalizePersonaRoutingHeaders(headers, primary, undefined),
+  )
 }
 
 /**

@@ -232,12 +232,13 @@ describe('coverage classifier: a recorded guard_anchor_* stage keeps a missing r
       'open',
     )
   })
-  it('plain absence on a genuinely unguarded route -> not_applicable', () => {
-    assert.equal(
-      classifyProveOutcome({ confirmed: false, reasonCode: code, failedStage: code }),
-      'not_applicable',
-    )
-    assert.equal(classifyProveOutcome({ confirmed: false, reasonCode: code }), 'not_applicable')
+  it('absence over checked evidence -> not_applicable; with no attached premise facts -> open', () => {
+    const fact = { kind: 'role_premise_gap', probeServed: true, denialWitnessCount: 1 }
+    const rejectionFacts = { witness: { kind: 'typed_fact', fact } }
+    const miss = { confirmed: false, reasonCode: code }
+    assert.equal(classifyProveOutcome({ ...miss, rejectionFacts }), 'not_applicable')
+    assert.equal(classifyProveOutcome({ ...miss, failedStage: code }), 'open')
+    assert.equal(classifyProveOutcome(miss), 'open')
   })
   it('a guard_anchor_* stage never demotes a settled non-premise verdict', () => {
     assert.equal(

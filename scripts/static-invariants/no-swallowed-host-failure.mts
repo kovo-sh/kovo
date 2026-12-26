@@ -22,6 +22,7 @@ const VERIFY = 'src/server/verify/'
 const HOST_CUSTODY = [
   'src/server/boundary/auth/',
   'src/server/boundary/browser/',
+  'src/server/boundary/custody/',
   'src/server/boundary/identity/',
   'src/server/broker-session-isolation.ts',
   'src/server/verify/coding-prove/oob/',
@@ -224,6 +225,8 @@ export const invariant: RepoInvariant = {
       ].join('\n'),
       'src/server/boundary/auth/isolated-mint-planted.ts':
         'export function find(store, id) {\n  try { return store.run(id) } catch { return null }\n}\n',
+      'src/server/boundary/custody/planted.ts':
+        'export const drop = path => { try { unlinkSync(path) } catch { /* no sidecar */ } }\n',
       'src/server/verify/coding-prove/planted.ts':
         'export const nav = { bindingInstalled: true as const }\n',
     },

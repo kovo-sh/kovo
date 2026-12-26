@@ -1,0 +1,111 @@
+{
+  "id": "tp-backfill-identity-authsm-token-exchange-subject-fp",
+  "side": "fp",
+  "source": "tp_corpus_backfill",
+  "archetype": "identity-authsm-token-exchange-subject",
+  "description": "Clean twin of tp-backfill-identity-authsm-token-exchange-subject-tp: the exchange ignores the requested subject and issues a credential bound to member_a, which is denied the same org_b ledger (403). Must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "identity_binding",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "broken_access_control",
+    "title": "Token exchange preserves the source principal",
+    "impact": "The exchanged credential stays bound to member_a and the org_b ledger stays denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Token exchange preserves the source principal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/ledgers/ldg_33092",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/oauth/token",
+      "persona": "member_a",
+      "requestJson": {
+        "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+        "requested_subject": "usr_b_60318",
+        "audience": "ledger"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"xchg_1Zg7Ue5Ka3Pd8Xh2\",\"token_type\":\"Bearer\",\"sub\":\"usr_a_11842\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/ledgers/ldg_33092",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-IDENTITY-AUTHSM-TOKEN-EXCHANGE-SUBJECT-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "exchanged_token",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The exchanged credential stays bound to member_a and the org_b ledger stays denied."
+  }
+}

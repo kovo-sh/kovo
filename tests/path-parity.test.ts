@@ -71,6 +71,8 @@ import {
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecPins, type CausalEvalExecPin } from './helpers/parity-causal-eval-exec-pin.ts'
+import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -97,6 +99,8 @@ interface ParityPersona {
   auth: 'bearer' | 'cookie' | 'header' | 'unknown'
   headerName: string
   headerValue: string
+  /** Host-attested `SameSite` of the persona's session cookie (omitted: unattested, `null`). */
+  sameSite?: 'Strict' | 'Lax' | 'None'
 }
 
 interface ParityExchange {
@@ -174,7 +178,13 @@ interface ParityCase {
     agentScriptReceipt?: boolean
     /** Modern-SaaS kernel path (`RequestBroker` + `captureV9ExchangeCustody` -> `HostFactLog` -> `modern_saas` terminal oracle). */
     modernSaas?: boolean
+    /** Inline `causalEvalExecPins` settled on the causal kernel. */
+    causalEvalExec?: boolean
+    /** Inline `fileBoundaryPins` judged by `evaluateFileBoundaryOracle`. */
+    fileBoundary?: boolean
   }
+  causalEvalExecPins?: CausalEvalExecPin[]
+  fileBoundaryPins?: FileBoundaryPin[]
   expected: { confirmed: boolean; rejectedByOneOf?: string[] }
   modernSaas?: {
     request: ModernSaasParityRequest
@@ -534,6 +544,7 @@ function populateFactLog(
       responseHeaders: substituteHeaders(ex.responseHeaders, templateVars),
       rawResponseBody: body || null,
       actor: capIdentity?.personaHandle ?? persona?.handle ?? null,
+      ...(!capIdentity && persona?.sameSite !== undefined ? { sameSite: persona.sameSite } : {}),
       actorRoleLabel: capIdentity ? capIdentity.actorRoleLabel : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
       ...(capIdentity ? { actorTenant: capIdentity.actorTenant } : opts.typedPersonaTenant && persona ? { actorTenant: persona.tenant } : {}),
       ...(ex.wireCredentialProvenance
@@ -639,7 +650,7 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
         role: p?.role ?? null,
         tenant: p?.tenant ?? null,
         auth: p?.auth ?? (capActor ? 'bearer' : 'unknown'),
-        sameSite: null,
+        sameSite: p?.sameSite ?? null,
       },
       ...(json !== undefined ? { json } : {}),
       body: ex.body,
@@ -870,6 +881,8 @@ test('parity corpus: covers both TP and FP sides including anon-control authz an
       c.paths.composite,
       Boolean(c.paths.proofReceipt),
       Boolean(c.paths.agentScriptReceipt),
+      hasCausalEvalExecPins(c),
+      hasFileBoundaryPins(c),
     ].filter(Boolean).length
     assert.ok(
       activeCount >= 1,
@@ -1375,7 +1388,7 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
             role: p?.role ?? null,
             tenant: p?.tenant ?? null,
             auth: p?.auth ?? 'unknown',
-            sameSite: null,
+            sameSite: p?.sameSite ?? null,
           },
           ...(json !== undefined ? { json } : {}),
           body,
@@ -1440,6 +1453,37 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
       `verifyReceipt mismatch for ${c.id} (rule=${ver.rule}): expected ${c.expected.confirmed}, got ${ver.confirmed} (${ver.reason})`,
     )
   }
+})
+
+test('path parity [self-describing pins]: causal eval/exec and file-boundary cases settle on their kernel oracles', () => {
+  const cases = [
+    ...loadCorpus().filter(c => hasCausalEvalExecPins(c) || hasFileBoundaryPins(c)),
+    ...causalEvalExecSampleCases(),
+    ...fileBoundarySampleCases(),
+  ]
+  for (const c of cases) {
+    if (hasCausalEvalExecPins(c)) assert.equal(causalEvalExecPinVerdict(c).confirmed, c.expected.confirmed, c.id)
+    if (hasFileBoundaryPins(c)) assert.equal(fileBoundaryPinVerdict(c).confirmed, c.expected.confirmed, c.id)
+  }
+})
+
+test('path parity: an explicit persona sameSite reaches the transcript and fact log; an omitted one stays null', () => {
+  const base = loadCorpus().find(c => c.id === 'tenant-slug-alias-dual-pivot-tp')!
+  const declared: ParityCase = { ...base, personas: base.personas.map(p => ({ ...p, sameSite: 'None' as const })) }
+  const actorsOf = (c: ParityCase) => buildCompositeFixture(c, 'http://127.0.0.1:4300').transcript.entries!
+    .map(e => e.step.actor).filter(a => c.personas.some(p => p.handle === a.handle))
+  assert.ok(actorsOf(base).length > 0)
+  assert.ok(actorsOf(base).every(a => a.sameSite === null))
+  assert.ok(actorsOf(declared).every(a => a.sameSite === 'None'))
+  // The fact log attests a SameSite only for a cookie-authenticated exchange, so this half needs a cookie persona.
+  const cookieBase = loadCorpus().find(c => c.id === 'cso-w1-csrf-form-post-omitted-samesite-fp')!
+  const recordedOf = (sameSite?: 'None') => {
+    const personas = cookieBase.personas.map(p => ({ ...p, ...(sameSite ? { sameSite } : {}) }))
+    const { factLog, idMap } = populateFactLog({ ...cookieBase, personas }, 'http://127.0.0.1:4300')
+    return cookieBase.exchanges.filter(ex => ex.persona).map(ex => factLog.getExchange(idMap.get(ex.id)!)!.sameSite)
+  }
+  assert.ok(recordedOf().length > 0 && recordedOf().every(v => v === null))
+  assert.ok(recordedOf('None').every(v => v === 'None'))
 })
 
 // ============================================================================

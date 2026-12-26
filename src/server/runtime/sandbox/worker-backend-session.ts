@@ -16,7 +16,11 @@ import {
   disposePtcHostDir,
   formatWorkerFailure,
 } from './worker-backend-docker.ts'
-import { SessionExecFaultError, type WorkerContainerCore } from './worker-backend-exec.ts'
+import {
+  SessionExecFaultError,
+  withStagedRepos,
+  type WorkerContainerCore,
+} from './worker-backend-exec.ts'
 import {
   classifyWorkerCreateFailure,
   WORKER_CREATE_PROBE_TIMEOUT_MS,
@@ -30,7 +34,7 @@ import {
   BoundedLineDecoder,
   shellExecRequestSchema,
   shellExecResultSchema,
-  type WorkerHost,
+  type ReposAcquisition,
 } from './worker-backend-types.ts'
 
 /** Open one interactive `--session` container over the backend's container core. */
@@ -47,33 +51,24 @@ export async function openWorkerSession(
   const name = 'kovo-' + randomUUID()
   core.activeContainers.add(name)
   core.host.trackLiveContainer(name)
-  let repoAcquisition: { mountDir: string; release: () => void } | null = null
+  let repos: ReposAcquisition = { kind: 'not_requested' }
   let ipcDir: string | undefined
-  const releaseHostDirs = () => {
-    const current = repoAcquisition
-    repoAcquisition = null
-    current?.release()
-    disposePtcHostDir(core.host, ipcDir)
-    ipcDir = undefined
-  }
-  const discard = async () => {
-    await core.removeContainer(name)
-    releaseHostDirs()
-    core.activeContainers.delete(name)
-    core.host.liveContainers.delete(name)
-  }
+  const teardown = () =>
+    core.teardownContainer(name, () => {
+      if (repos.kind === 'staged') repos.release()
+      disposePtcHostDir(core.host, ipcDir)
+      ipcDir = undefined
+    })
   try {
-    repoAcquisition = core.acquireReposForCall(options, `sess-${randomUUID()}`)
-    const effectiveOptions = repoAcquisition
-      ? { ...options, reposDir: repoAcquisition.mountDir }
-      : options
+    repos = core.acquireReposForCall(options, `sess-${randomUUID()}`)
+    const effectiveOptions = withStagedRepos(options, repos)
     ipcDir = allocateSessionIpcDir(core.host, 'sess-ipc')
     await core.docker(
       core.containerCreateArgs(name, assignmentId, ['--session'], effectiveOptions, ipcDir),
       AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     )
   } catch (error) {
-    await discard()
+    await teardown()
     throw await classifyWorkerCreateFailure(
       error,
       core.image,
@@ -86,18 +81,14 @@ export async function openWorkerSession(
   try {
     cli = core.spawnSession(name)
   } catch (error) {
-    await discard()
+    await teardown()
     throw error
   }
   return new WorkerSessionChannel({
     cli,
-    name,
     signal,
     ipcDir: () => ipcDir,
-    releaseHostDirs,
-    host: core.host,
-    activeContainers: core.activeContainers,
-    removeContainer: containerName => core.removeContainer(containerName),
+    teardown,
   }).session()
 }
 
@@ -108,14 +99,11 @@ type SessionWaiter = {
 /** A created session container plus its teardown hooks. */
 interface SessionChannelInput {
   cli: ChildProcess
-  name: string
   signal: AbortSignal
   /** Read lazily: the host `/kovo-ipc` dir is cleared once the session releases its host dirs. */
   ipcDir(): string | undefined
-  releaseHostDirs(): void
-  host: WorkerHost
-  activeContainers: Set<string>
-  removeContainer(name: string): Promise<void>
+  /** Removes the container, then (once it is confirmed gone) releases its host dirs and ledger entries. */
+  teardown(): Promise<void>
 }
 
 /**
@@ -273,14 +261,10 @@ class WorkerSessionChannel {
 
   /** The container goes first: it may still write to its mounts, and it stays in the exit ledger until it is gone. */
   private async closeOnce(): Promise<void> {
-    const { name, activeContainers, host, signal } = this.s
     this.closed = true
-    signal.removeEventListener('abort', this.onAbort)
+    this.s.signal.removeEventListener('abort', this.onAbort)
     this.terminateChild()
-    await this.s.removeContainer(name)
-    this.s.releaseHostDirs()
-    activeContainers.delete(name)
-    host.liveContainers.delete(name)
+    await this.s.teardown()
   }
 
   private request(

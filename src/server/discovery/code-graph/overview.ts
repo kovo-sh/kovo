@@ -50,11 +50,19 @@ export function renderHeaderHeads(dbPath: string): string {
   }
 }
 
-/** Every file the graph at `dbPath` indexed, repo-relative, in path order. */
-export function readIndexedFiles(dbPath: string): string[] {
+/**
+ * Every source file of the graph at `dbPath`, repo-relative, in path order: the indexed ones, and the ones it only lists
+ * as `no_grammar` gaps.
+ */
+export function readGraphSourceFiles(dbPath: string): string[] {
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
-    const rows = db.prepare('SELECT path FROM files ORDER BY path').all()
+    const rows = db
+      .prepare(
+        `SELECT path FROM files
+         UNION SELECT path FROM coverage_gaps WHERE reason = 'no_grammar' ORDER BY path`,
+      )
+      .all()
     return rowsOf(rows, { path: 'str' }).map(r => r.path)
   } finally {
     db.close()

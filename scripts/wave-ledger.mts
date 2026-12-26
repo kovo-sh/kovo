@@ -608,7 +608,7 @@ export function createGitLookup(
 /** The merge train's MERGED landing records for `env` (an unreadable queue fails closed, exit 1). */
 async function trainLandingRecords(
   env: Record<string, string | undefined>,
-): Promise<LandingRecord[]> {
+): Promise<readonly LandingRecord[]> {
   const file = await trainQueueFile(env)
   try {
     return readTrainLandingRecords(file)

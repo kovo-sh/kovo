@@ -242,7 +242,7 @@ describe('a deployment mount changes no discovery fact and no verdict', () => {
       const unsubscribe = rt.hopTap.subscribe(hop => ledger.recordHop(hop))
       const sink = new SourceRouteSink()
       try {
-        writeSurfaceTopologyDocs(buildSurfaceTopology(repoRoot, null), planeDir, r => r)
+        writeSurfaceTopologyDocs(buildSurfaceTopology(repoRoot, null), planeDir, [origin], r => r)
         ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(planeDir))
         const plane = { hostDir: planeDir, mountedAt: '/kovo-shared' }
         sink.bind({ repoRoot, plane, routeLedger: ledger, spillRouteCoverage: () => {} })

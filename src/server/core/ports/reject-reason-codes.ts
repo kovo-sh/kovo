@@ -79,9 +79,26 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   selector_undecodable: true,
   throttled_429: true,
   throttled_503: true,
+  // `HostReceiptRefusalCode`: the kernel confirmed the proof, but the host persisted no finding for it.
+  host_receipt_sink_unbound: true,
+  host_receipt_target_unrecorded: true,
+  oracle_not_settled_identity: true,
+  finding_sink_persist_failed: true,
 } as const)
 
 export type RejectReasonCode = keyof typeof REJECT_REASON_CODE_TABLE
+
+/**
+ * Why the host persisted no finding for a kernel-confirmed proof (`finding_sink_settlement`). A lost confirmation is a
+ * host fault, never a verdict on the operation.
+ */
+export type HostReceiptRefusalCode = Extract<
+  RejectReasonCode,
+  | 'host_receipt_sink_unbound'
+  | 'host_receipt_target_unrecorded'
+  | 'oracle_not_settled_identity'
+  | 'finding_sink_persist_failed'
+>
 
 export const REJECT_REASON_CODES: readonly RejectReasonCode[] = Object.freeze(
   Object.keys(REJECT_REASON_CODE_TABLE) as RejectReasonCode[],
@@ -96,9 +113,10 @@ export function isRejectReasonCode(v: string): v is RejectReasonCode {
 /**
  * c88 W0-A: the typed split of one `missing_role_restriction_premise` verdict (the coverage classifier's exact
  * `failedStage` table maps each host pre-kernel stage to its kind):
- *   - `premise_absent`             the kernel judged the round and found no host-verified role restriction
- *   - `premise_unobserved`         the kernel's miss, but the host never checked restriction evidence (zero denial
- *                                  witnesses): retryable, never settled
+ *   - `premise_absent`             the kernel judged a served probe over >= 1 checked denial witness and found no
+ *                                  host-verified role restriction
+ *   - `premise_unobserved`         the kernel's miss, but no restriction evidence was read against an observed allow (zero
+ *                                  denial witnesses, an unserved probe, or no premise facts): retryable, never settled
  *   - `premise_evidence_malformed` the kernel's miss, but the round's recorded denial witness count is unreadable: never
  *                                  settled
  *   - `anchor_candidate_rejected`  a white-box guard-anchor candidate was offered and rejected (`guard_anchor_*`)
@@ -110,10 +128,7 @@ export type HostRolePremiseGapKind = 'slot_unbound' | 'citation_unresolved' | 'w
 
 export type RolePremiseGap =
   | { readonly kind: 'premise_absent' }
-  | {
-      readonly kind: 'premise_unobserved'
-      readonly denialWitnessCount: number
-    }
+  | { readonly kind: 'premise_unobserved' }
   | { readonly kind: 'premise_evidence_malformed' }
   | { readonly kind: 'anchor_candidate_rejected'; readonly stage: string }
   | { readonly kind: HostRolePremiseGapKind; readonly stage: string }

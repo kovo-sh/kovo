@@ -53,7 +53,15 @@ const restoredPhaseOf = (phase: SurfacePhase): SurfacePhase =>
 const answerSlot = (a: SurfaceAnswer): string =>
   JSON.stringify([a.phase, a.persona, a.status, a.locationTemplate])
 const proofSlot = (p: SurfaceProof): string =>
-  JSON.stringify([p.phase, p.oracle, p.persona, p.outcome, p.reasonCode, p.receiptId])
+  JSON.stringify([
+    p.phase,
+    p.oracle,
+    p.persona,
+    p.outcome,
+    p.settlement.kind,
+    p.reasonCode,
+    p.receiptId,
+  ])
 
 /** Whether a spec names the operation: the repo's own, or one the target served. */
 const namedBySpec = ({ sources }: OperationEntry): boolean =>

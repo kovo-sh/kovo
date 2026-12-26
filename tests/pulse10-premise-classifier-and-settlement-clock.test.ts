@@ -66,13 +66,13 @@ describe('kernel role-premise miss: retire only checked evidence', () => {
     assert.equal(classifyProveOutcome(ev), 'open')
   })
 
-  it('a non-role-premise witness fact never changes the classification', () => {
+  it('a non-role-premise witness fact is no checked restriction evidence: open', () => {
     const ev: ProveOutcomeEvidence = {
       confirmed: false,
       reasonCode: 'missing_role_restriction_premise',
       rejectionFacts: { witness: { kind: 'contract_slot' } },
     }
-    assert.equal(classifyProveOutcome(ev), 'not_applicable')
+    assert.equal(classifyProveOutcome(ev), 'open')
   })
 })
 

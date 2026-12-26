@@ -24,7 +24,7 @@ import {
   tryDecodeSeg,
   type GuardChronoEntry,
 } from './hydrated-entry-primitives.ts'
-import { allHeaderStrings, singleHeader } from './v8-family-evidence.ts'
+import { allHeaderStrings, singleHeader } from '../../core/http/rfc-transport-headers.ts'
 import { readBodyJson, type StepJsonReading } from './json-leaves.ts'
 
 type HEntry = HydratableEntry

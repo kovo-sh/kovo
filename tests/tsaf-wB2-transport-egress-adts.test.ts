@@ -223,7 +223,9 @@ test('a canary callback header is redacted whole, then clipped on record (clean 
     await res.text()
     const { hits } = broker.checkCanary(callback.token, { runId })
     assert.equal(hits.length, 1)
-    return hits[0]!
+    const hit = hits[0]!
+    assert.ok(hit.capture !== 'legacy_lossy', 'an in-memory hit keeps its capture bounds')
+    return hit
   }
 
   // The served secret straddles the ceiling: a cut before redaction would keep its first half.

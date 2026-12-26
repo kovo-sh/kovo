@@ -19,8 +19,8 @@ import {
   responseText,
   hasNonceInExecutableMarkupContext,
 } from './oracle-invariants-4.ts'
-import { routeFamily } from './oracle-invariants-5.ts'
-
+import { routeFamily } from '../support/origin-and-body-primitives.ts'
+export { PUBLIC_ROUTE_RE } from '../support/missing-authentication-lifecycle.ts'
 export { statusContrastNeedsSecondRound } from '../../proof-kernel/boolean-differential.ts'
 
 /** A failing response alone cannot establish impact. */
@@ -299,6 +299,3 @@ export function assessMarkupImpact(input: ImpactInput): MarkupAssessment {
     },
   }
 }
-
-/** Share-style routes: link holders may read them, so cross-tenant reads are by design. */
-export const PUBLIC_ROUTE_RE = /\/(?:public|share|shared|embed|preview|open|link)(?:\/|$)/i

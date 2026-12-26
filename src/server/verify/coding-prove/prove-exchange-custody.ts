@@ -9,13 +9,13 @@
  * an exchange carrying zero or several custody-bearing handles gets no stamp, so custody fails closed.
  */
 import { hasMediaType, headerCI, type HeaderBag } from '../../core/http/header-read.ts'
-import {
-  exactPathnameOf,
-  type HostMintedBooleanPairChallenge,
-  type HostMintedExpressionChallenge,
-  type HostMintedOracle,
-  type HostStampedBooleanPair,
-} from '../../proof-receipt.ts'
+import type { HostMintedExpressionChallenge } from '../../core/receipts/receipt-records.ts'
+import type {
+  HostMintedBooleanPairChallenge,
+  HostStampedBooleanPair,
+} from '../../kernel/support/boolean-parity-core.ts'
+import type { HostMintedOracle } from '../../kernel/support/host-mint-oracle.ts'
+import { exactPathnameOf } from '../../kernel/support/origin-and-body-primitives.ts'
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import { armRequestDocumentOf } from '../inline/arm-request-document.ts'
 import { wireKeyRecord } from '../wire-key-fold.ts'
