@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
-import type { WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
+import { NO_CSRF_BOUND, type WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -92,15 +92,26 @@ describe('sendBrokerProveHop carries the broker CSRF wire binding (live-seam par
     assert.ok(Object.isFrozen(fact.csrfWireBinding))
   })
 
-  test('clean twin: an unbound hop records no binding', async t => {
+  test('clean twin: an unbound hop records the explicit empty binding, an unprojected one none', async t => {
     const { response, record } = await brokered(t)
-    for (const [id, res] of [
-      ['csrf-absent', { ...response, csrfWireBinding: undefined }],
-      ['csrf-null', { ...response, csrfWireBinding: null }],
+    const none = { headerName: null, mirroredCookie: null, bodyFields: [] }
+    for (const [id, res, recorded] of [
+      ['csrf-absent', { ...response, csrfWireBinding: undefined }, undefined],
+      ['csrf-null', { ...response, csrfWireBinding: null }, none],
     ] as const) {
       const fact = await record(res, id)
       assert.ok(fact)
-      assert.equal(fact.csrfWireBinding, undefined)
+      assert.deepEqual(fact.csrfWireBinding, recorded)
     }
+  })
+
+  test('TP twin: a bound hop keeps its attested binding beside an unbound hop recorded as NO_CSRF_BOUND', async t => {
+    const { response, record } = await brokered(t)
+    const bound = await record({ ...response, csrfWireBinding: BINDING }, 'csrf-twin-bound')
+    const unbound = await record({ ...response, csrfWireBinding: null }, 'csrf-twin-unbound')
+    assert.ok(bound && unbound)
+    assert.deepEqual(bound.csrfWireBinding, BINDING)
+    assert.deepEqual(unbound.csrfWireBinding, NO_CSRF_BOUND)
+    assert.notDeepEqual(bound.csrfWireBinding, NO_CSRF_BOUND)
   })
 })

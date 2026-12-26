@@ -4,6 +4,7 @@
  * its transport recorded) or states why none exists, and a terminal round under an `unbound` binding settles as the
  * glue code `fact_log_unbound` (never `refuted`, so a Gate-6 retest can never report a false `fixed`).
  */
+import { randomBytes } from 'node:crypto'
 import type { RoleWitnessAttempts } from './choreography/role-witness-attempts.ts'
 import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
@@ -77,10 +78,14 @@ export const createProveHostKernel = (): BoundKernel => createKernel()
 /**
  * A fresh recording fact log for a prove host whose root owns no run fact log (Gate-6 retest trial). Remediation roots
  * may not import `verify/compiler`, so they mint it here alongside the kernel. Stamped on the process's ONE shared host
- * order clock, the same clock the lab physical sensor journal stamps (P2-2A1).
+ * order clock, the same clock the lab physical sensor journal stamps (P2-2A1). L9-05 K1: it signs under a fresh key that
+ * never leaves it, as the live run log does, so a retest's custody facts attest exactly as the confirmed round's did.
  */
 export const createProveHostFactLog = (): HostFactLog =>
-  new HostFactLog({ orderClock: processHostOrderClock() })
+  new HostFactLog({
+    orderClock: processHostOrderClock(),
+    signingKey: randomBytes(32).toString('hex'),
+  })
 
 /** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
 export type ProveSessionEnd = (session: string) => void

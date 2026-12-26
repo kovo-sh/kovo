@@ -27,6 +27,7 @@
  */
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import type { SessionCustodyCarrier } from '../../core/ports/session-custody-port.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
 import { isHttp2xx as is2xx, isHttpAuthDenied as isDeniedStatus } from '../fact-graph/predicates.ts'
@@ -48,10 +49,10 @@ import {
 import { normalizeV8OracleInputKeys, type HydratableEntry } from '../../v8-oracle-hydrate.ts'
 
 /** Host transcript view consumed by the guard (a `HydratableEntry` plus optional composite metadata). */
-export type StalePrivilegeEntry = HydratableEntry & {
-  cleanSession?: boolean
-  replayAttempt?: string
-}
+export type StalePrivilegeEntry = HydratableEntry &
+  SessionCustodyCarrier & {
+    replayAttempt?: string
+  }
 
 export interface StalePrivilegeGuardParams<T extends StalePrivilegeEntry> {
   /** Normalized `terminalVulnClass`. */

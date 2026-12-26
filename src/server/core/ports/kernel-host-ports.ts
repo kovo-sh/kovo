@@ -285,6 +285,13 @@ export interface WireCsrfBinding {
   readonly literalPlaceholderCarriers?: readonly string[]
 }
 
+/** L9-05 K1: the explicit "binder bound nothing" record. An absent binding on a fact means only "not recorded". */
+export const NO_CSRF_BOUND: Readonly<WireCsrfBinding> = Object.freeze({
+  headerName: null,
+  mirroredCookie: null,
+  bodyFields: Object.freeze([]),
+})
+
 /** Deep-frozen copy of one hop's CSRF wire binding (the host fact never aliases the broker's arrays). */
 export function freezeWireCsrfBinding(
   binding: WireCsrfBinding | undefined,

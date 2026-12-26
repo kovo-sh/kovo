@@ -14,6 +14,7 @@ import {
   verifyStateTransitionWitness,
 } from '../src/server/kernel/invariants/state-witness.ts'
 import type { HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 const OBJ = '/api/v1/orgs/org_b/projects/prj_58213'
 const DENIED_ENVELOPE = '{"success":false,"error":"forbidden"}'
@@ -207,6 +208,7 @@ test('@kernel state-witness fold (R3-05 review): verifyStateTransitionWitness re
       isLoginCap: () => false,
       sameCredIdentity: () => true,
       sameAccount: () => true,
+      custodyOf: LEGACY_UNSTAMPED,
       normRouteFam: () => '/v1/orgs/:id/invites/:id/records',
     })
   }
