@@ -34,6 +34,7 @@ import {
 import {
   bodyJsonOf,
   bodyTextOf,
+  jsonReadingsOf,
   jsonValueOf,
   lastQueryCopies,
   PROTOCOL_DECODE_BUDGETS,
@@ -316,10 +317,24 @@ function urlCarrierConflicts(req: ProtocolRequestView, raws: unknown[], merged: 
 const urlEnvelope = (q: QueryPlane): Record<string, unknown> =>
   Object.fromEntries(lastQueryCopies(q))
 
-/** The raw URL envelope runs a GraphQL document or persisted operation (never a REST search `?query=` term). */
-function carriesGraphql(raw: Record<string, unknown>): boolean {
+/** The raw envelope runs a GraphQL document or persisted operation (never a REST search `query` term). */
+function carriesGraphql(raw: unknown): boolean {
   const env = envelopeOf(raw)
   return env !== null && (selectOperation(env).op !== null || env.persisted.kind !== 'none')
+}
+
+/**
+ * systemic-41b575aac9: a sole JSON / form body whose `query` is a REST search term has no document for a URL key to
+ * conflict with, so a repeated facet key never relabels it. Every copy is judged on its own, in the URL and under a
+ * repeated JSON body key (a first-wins server runs the earlier one), and a target that was never recorded may hold a
+ * document, so it still counts as one.
+ */
+function someCarrierRunsGraphql(req: ProtocolRequestView, raws: unknown[]): boolean {
+  return (
+    req.query.kind === 'unseen_target' ||
+    [...raws, ...jsonReadingsOf(req.body)].some(carriesGraphql) ||
+    req.query.pairs.some(([k, v]) => carriesGraphql({ [k]: v }))
+  )
 }
 
 /**
@@ -344,7 +359,7 @@ const TRUNCATED_PAIR = {
   aliasFreeQuery: null,
 } as const
 
-function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | null {
+export function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | null {
   const ct = headerCI(req.headers, 'content-type').toLowerCase()
   const bodyJson = multipartJsonField(req, 'operations') ?? bodyJsonOf(req.body) // multipart upload
   const bodyText = bodyTextOf(req.body)
@@ -385,7 +400,8 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
   // last-wins while first-wins servers run the other copy: it never decodes to one document either. A byte-identical
   // repeat has one reading on every server, so it still decodes (QA-0B992CAB0 n9 binds it).
   const conflict = bodyCarrier
-    ? urlCarrierConflicts(req, raws, merged)
+    ? urlCarrierConflicts(req, raws, merged) &&
+      (merged || isBatch || someCarrierRunsGraphql(req, raws))
     : urlOnlyCarrierConflicts(req)
   const slots = envs.map(env => {
     if (env === null) return null
