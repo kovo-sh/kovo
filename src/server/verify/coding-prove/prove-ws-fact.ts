@@ -267,7 +267,8 @@ function recordedWsPlanes(res: BrokerWebsocketResult, plane1: BrokerWsRawCapture
       received: wsFrameTexts(res, 'received'),
       upgradeHeaders: res.upgradeHeaders,
       // The broker's projection is already clipped: a value at the ceiling may be a cut one (fail closed).
-      setCookieClipped: (res.upgradeHeaders['set-cookie'] ?? '').length >= HEADER_VALUE_CEILING_CHARS,
+      setCookieClipped:
+        (res.upgradeHeaders['set-cookie'] ?? '').length >= HEADER_VALUE_CEILING_CHARS,
     }
   }
   const secrets = plane1.redactionSecrets
