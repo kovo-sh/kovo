@@ -4,7 +4,7 @@
  * and that claims a relational access boundary, wrapped as the `schemaVersion: 3` causal KIS capsule the live
  * settlement persists (`captureCausalProofSnapshot`). Both kernel entrypoints judge every subject:
  * `kernel.evaluateCausalProof` (the sole facade over `kernel/causal/evaluator.ts`) on the capsule's exact request,
- * and `evaluateSnapshot` (`verify/diagnostics/counterfactual-diff.ts`) on the capsule, both as captured and as the run
+ * and `evaluateSnapshot` (`verify/replay/kis-evaluate-snapshot.ts`) on the capsule, both as captured and as the run
  * store gives it back (`observePersisted`).
  *
  * Relational boundary = the request seals a victim-tenancy relation (`victimTenancy`, or a `victim_tenancy`

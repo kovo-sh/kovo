@@ -14,7 +14,7 @@
  *   sibling `-gate.test.ts`) never load the pool or its worker body in their own process (their module-load closure as
  *   the gate's selector scans it, `scanSource`), so they reach the pool only through the spawned CLI; this suite's own
  *   closure reaches both (the control);
- * - a pool worker's own closure holds the KIS reader but never the live binding-ledger producer.
+ * - a pool worker's own closure holds the KIS reader but never a live round producer.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -248,10 +248,17 @@ test('the pre-enqueue clean-twin fuzz suites never load the pool or its worker b
   )
 })
 
-test('a replay worker loads the KIS reader without the live binding-ledger producer (about 470 more modules)', () => {
+test('a replay worker loads the KIS reader without a live round producer (each brings the prove host: 470+ modules)', () => {
   const worker = moduleClosure('scripts/lib/clean-twin-property-worker.mts')
-  const producer = 'src/server/verify/coding-prove/prove-binding-ledger.ts'
+  const producers = [
+    'src/server/verify/coding-prove/prove-binding-ledger.ts',
+    'src/server/verify/coding-prove/prove-causal-temporal-producer.ts',
+  ]
   assert.ok(worker.has('src/server/verify/replay/kernel-input-snapshot.ts'))
   assert.ok(worker.has('src/server/verify/coding-prove/binding-ledger-canonical.ts'))
-  assert.equal(worker.has(producer), false, `${producer} is back in every replay worker's graph`)
+  assert.ok(worker.has('src/server/verify/coding-prove/temporal-revocation-scope.ts'))
+  for (const producer of producers) {
+    assert.ok(isFile(producer), producer)
+    assert.equal(worker.has(producer), false, `${producer} is back in every replay worker's graph`)
+  }
 })

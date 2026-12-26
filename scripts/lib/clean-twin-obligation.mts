@@ -9,7 +9,7 @@
  */
 import { assertNever } from '../../src/shared/run-status.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
-import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { evaluateSnapshot } from '../../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import {
   type KernelInputSnapshotV1,
   type KisStoreLike,

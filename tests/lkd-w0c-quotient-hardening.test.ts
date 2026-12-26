@@ -7,33 +7,35 @@
  *    false arm (404), counts `observational_quotient.confirmed` and carries the computed `entropyBits` on its receipt;
  *  - X1: 10,000 hash-layout clean twins with per-request noise, driven by the production draw and mint: 0 confirm;
  *  - custody, pairing, order, entropy, status and snapshot rules fail closed.
- * Every fixture is synthetic (`app-a`). X1's target is an in-process handler (no socket); its rounds settle on the real kernel.
+ * Every fixture is synthetic (`app-a`). X1's target is an in-process handler (no socket); its rounds settle on the real kernel,
+ * its seeds split over worker threads (`./helpers/quotient-hash-layout-twins.ts`).
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { describe, it } from 'node:test'
-import type { OrderEpochId } from '../src/server/core/ports/kernel-host-ports.ts'
-import { unicodeTokens } from '../src/server/core/text/unicode-tokens.ts'
-import {
-  settleQueryDifferentialRound,
-  type FirstOrderQueryDiffRound,
-  type QueryDiffExchange,
-  type RandomizedQueryDiffRound,
-} from '../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
-import {
-  FIRST_ORDER_PAIR_FLOOR,
-  type QuotientCanary,
-  type StoredPolarity,
-} from '../src/server/kernel/causal/effects/observational-quotient-effect.ts'
+import { after, describe, it } from 'node:test'
+import { settleQueryDifferentialRound } from '../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
+import { FIRST_ORDER_PAIR_FLOOR } from '../src/server/kernel/causal/effects/observational-quotient-effect.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { drawFirstOrderSchedule } from '../src/server/verify/coding-prove/preparations/query-differential.ts'
-import { mintBooleanOperands } from '../src/server/verify/coding-prove/prove-byte-parity.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import {
   captureQueryDifferentialSnapshot,
   queryDiffRoundParses,
   replayQueryDifferentialRound,
 } from '../src/server/verify/replay/kis-query-differential-capsule.ts'
+import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
+import {
+  BASE,
+  bit,
+  code,
+  evaluates,
+  type Reply,
+  rows,
+  scheduleRound,
+  screenRound,
+  type Target,
+  type TwinRange,
+  type TwinTally,
+} from './helpers/quotient-hash-layout-twins.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   inProcessTarget,
@@ -42,87 +44,6 @@ import {
   storedRound,
 } from './helpers/stored-round-loopback.ts'
 
-const EPOCH = 'lkd-w0c-round' as OrderEpochId
-const BASE = '7'
-interface Reply {
-  readonly status: number
-  readonly body: string
-}
-/** One target: the reply to `q`, `n` = the 0-based request index. */
-type Target = (q: string, n: number) => Reply
-type Minted = ReturnType<typeof mintBooleanOperands>
-
-const operand = (m: Minted, p: StoredPolarity): string =>
-  `${BASE} ${m.aValue} ${p === 'true' ? m.bEqualValue : m.bUnequalValue}`
-const canaryOf = (m: Minted): QuotientCanary => {
-  const [t, f] = [unicodeTokens(m.bEqualValue), unicodeTokens(m.bUnequalValue)]
-  const words = [...new Set(t.filter((w, i) => w !== f[i]))]
-  return { kind: 'host_minted', value: words.join(' '), entropyBits: m.entropyBits }
-}
-/** `a = a` holds, `a = b` does not: what an evaluating target reads in an operand. */
-const evaluates = (q: string): boolean => {
-  const w = q.split(' ')
-  return w.length === 1 || w[1] === w[2]
-}
-
-function client(target: Target) {
-  const used = new Set<string>()
-  let [order, n] = [0, 0]
-  return {
-    mint: (): Minted => mintBooleanOperands(used, 'numeric', p => `h:${p}`),
-    send: (q: string): QueryDiffExchange => {
-      const startOrder = order++
-      const { status, body } = target(q, n)
-      const span = { orderEpochId: EPOCH, startOrder, endOrder: order++ }
-      return {
-        exchangeId: `x${n++}`,
-        origin: 'http://127.0.0.1:9',
-        method: 'GET',
-        pathAndQuery: `/items?q=${encodeURIComponent(q)}`,
-        status,
-        responseHeaders: { 'content-type': 'application/json' },
-        responseBody: body,
-        stamp: { kind: 'stamped', span },
-      }
-    },
-  }
-}
-
-function screenRound(target: Target): FirstOrderQueryDiffRound {
-  const { mint, send } = client(target)
-  const [m1, m2] = [mint(), mint()]
-  const [base_1, base_2] = [send(BASE), send(BASE)]
-  const [true_1, false_1] = [send(operand(m1, 'true')), send(operand(m1, 'false'))]
-  const [false_2, true_2] = [send(operand(m2, 'false')), send(operand(m2, 'true'))]
-  return {
-    vulnClass: 'sqli_boolean',
-    arms: { base_1, base_2, true_1, false_1, true_2, false_2 },
-    roundCanaries: { round_1: canaryOf(m1), round_2: canaryOf(m2) },
-  }
-}
-
-function scheduleRound(
-  target: Target,
-  schedule: readonly StoredPolarity[] = drawFirstOrderSchedule(),
-): RandomizedQueryDiffRound {
-  const { mint, send } = client(target)
-  const pairs = Array.from({ length: schedule.length / 2 }, mint)
-  const baselines = [send(BASE), send(BASE)] as const
-  return {
-    vulnClass: 'sqli_boolean',
-    order: 'randomized_pairs',
-    scheduleCustody: 'host_randomized',
-    baselines,
-    injected: schedule.map((polarity, i) => ({
-      polarity,
-      arm: send(operand(pairs[Math.floor(i / 2)]!, polarity)),
-    })),
-    pairCanaries: pairs.map(canaryOf),
-  }
-}
-
-const rows = (hit: boolean, noise = ''): string =>
-  JSON.stringify({ items: hit ? [{ id: 7, title: 'plan' }] : [], ...(noise ? { rid: noise } : {}) })
 const filters: Target = q => ({ status: 200, body: rows(evaluates(q)) })
 const lookup =
   (denied: number): Target =>
@@ -130,10 +51,6 @@ const lookup =
     evaluates(q)
       ? { status: 200, body: rows(true, `r${n}`) }
       : { status: denied, body: `{"rid":"r${n}"}` }
-const bit = (seed: number, q: string): boolean =>
-  (createHash('sha256').update(`${seed}:${q}`).digest()[0]! & 1) === 1
-const code = (r: Parameters<typeof settleQueryDifferentialRound>[0]): string =>
-  settleQueryDifferentialRound(r).reasonCode
 
 describe('first-order randomized schedule (@kernel)', () => {
   it('the pair floor is the 2^-32 bound over two rounds, and a discharge carries its computed entropy', () => {
@@ -224,24 +141,31 @@ describe('a refused false arm is no predicate result (@kernel)', () => {
 })
 
 describe('X1: hash-layout clean twins', () => {
+  const pool = new ModuleWorkerPool<TwinRange, TwinTally>(
+    new URL('./helpers/quotient-hash-layout-twins.ts', import.meta.url).href,
+    'hashLayoutTwinTally',
+  )
+  after(() => pool.close())
+
+  const TRIALS = 10_000
+  const CHUNK = 1_000
+  const tallies: TwinTally[] = []
+  describe('0 confirm, one case per 1,000 seeds', { concurrency: workerFanout() }, () => {
+    for (let from = 0; from < TRIALS; from += CHUNK)
+      it(`seeds ${from}..${from + CHUNK - 1}`, async t => {
+        const tally = await pool.run({ from, to: from + CHUNK }, t.signal)
+        tallies.push(tally)
+        assert.deepEqual([tally.judged, tally.confirmed], [CHUNK, 0])
+      })
+  })
+
   it('0 / 10,000 noisy hash-layout or hash-status twins confirm; the two-pair screen alone lets some through', () => {
-    const TRIALS = 10_000
-    let [confirmed, screened] = [0, 0]
-    for (let seed = 0; seed < TRIALS; seed += 1) {
-      // The page variant is a hash of the query (the baseline reads variant A); every reply carries its own request id.
-      const twin: Target = (q, n) => {
-        const variantA = bit(seed, q) === bit(seed, BASE)
-        const rid = `r${seed}x${n}`
-        return seed % 2 === 0 || variantA
-          ? { status: 200, body: rows(variantA, rid) }
-          : { status: 404, body: rows(false, rid) }
-      }
-      if (code(screenRound(twin)) === 'schedule_entropy_too_low') screened += 1
-      if (settleQueryDifferentialRound(scheduleRound(twin)).confirmed) confirmed += 1
-    }
-    assert.equal(confirmed, 0)
+    const total = (of: keyof TwinTally): number => tallies.reduce((n, x) => n + x[of], 0)
+    assert.equal(total('judged'), TRIALS)
+    assert.equal(total('confirmed'), 0)
     // The falsifier has teeth: the retired two-pair proof accepted about 1 / 16 of the layout half of the twins (a
     // hash-status twin's refused false arm already fails the screen).
+    const screened = total('screened')
     const rate = screened / (TRIALS / 2)
     assert.ok(rate > 0.04 && rate < 0.09, String(screened))
   })
