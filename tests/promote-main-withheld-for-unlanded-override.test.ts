@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { GATE_OVERRIDE_REL, GATE_OVERRIDE_SCHEMA } from '../scripts/lib/gate-override.mts'
 import { promoteTargetToMain } from '../scripts/lib/kovo-dispatch-target-landing.mts'
-import { fixture, gitPort, run, writes } from './helpers/dag-early-start-fixture.ts'
+import { fixture, run, writes } from './helpers/dag-early-start-fixture.ts'
 
 const TARGET = 'agents/integration'
 const PROMOTE = ['--target-branch', TARGET, '--promote-main']
@@ -88,7 +88,7 @@ test('promoteTargetToMain: a red run keeps its own reason and exit code, unlande
   const io = {
     repoRoot: f.repo,
     env: f.env,
-    deps: { git: gitPort(f), mergeSpawnSync },
+    deps: { mergeSpawnSync },
     say: (l: string) => void lines.push(l),
   }
   const opts = { promoteMain: true, targetBranch: TARGET }

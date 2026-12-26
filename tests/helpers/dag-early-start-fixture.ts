@@ -202,19 +202,16 @@ export async function run(f: Fixture, s: Scenario) {
     s.launch === 'single'
       ? ['--stream', jobs[0]!.stream, '--prompt-file', brief, '--model', 'opus']
       : ['--dag', manifest, '--append-window-sec', '0']
-  const code = await runKovoDispatch(
-    [...launch, '--pool', 'local', ...(s.argv ?? [])],
-    {
-      env: f.env,
-      cwd: f.repo,
-      stdout: { write: (c: string) => ((summary += c), true) },
-      stderr,
-      runBatch,
-      mergeTrain,
-      ...(s.mergeSpawnSync ? { mergeSpawnSync: s.mergeSpawnSync } : {}),
-      signalTarget: new EventEmitter(),
-    },
-  )
+  const code = await runKovoDispatch([...launch, '--pool', 'local', ...(s.argv ?? [])], {
+    env: f.env,
+    cwd: f.repo,
+    stdout: { write: (c: string) => ((summary += c), true) },
+    stderr,
+    runBatch,
+    mergeTrain,
+    ...(s.mergeSpawnSync ? { mergeSpawnSync: s.mergeSpawnSync } : {}),
+    signalTarget: new EventEmitter(),
+  })
   const log = `${lines.join('\n')}\n${summary}`
   return { code, log, lines, events, enqueued, bases, summary }
 }
