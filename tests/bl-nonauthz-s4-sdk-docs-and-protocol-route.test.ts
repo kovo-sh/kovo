@@ -112,9 +112,15 @@ describe('05-sync-and-concurrency.md: zero prior requests before a twins race', 
       explore: false,
     }
     await assert.rejects(
-      runTwinForks({} as never, state as never, 'usage', ['race_parallel', 'race_serial'], async () => {
-        ran += 1
-      }),
+      runTwinForks(
+        {} as never,
+        state as never,
+        'usage',
+        ['race_parallel', 'race_serial'],
+        async () => {
+          ran += 1
+        },
+      ),
       /fork_scope_unsupported/,
     )
     assert.equal(ran, 0)
@@ -209,7 +215,9 @@ it('the hand-written examples type-check over kovo.d.ts', () => {
     ...base,
     getSourceFile: (name, lang) => {
       const text = files.get(name)
-      return text === undefined ? base.getSourceFile(name, lang) : ts.createSourceFile(name, text, lang)
+      return text === undefined
+        ? base.getSourceFile(name, lang)
+        : ts.createSourceFile(name, text, lang)
     },
     fileExists: name => files.has(name) || base.fileExists(name),
     readFile: name => files.get(name) ?? base.readFile(name),
