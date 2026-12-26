@@ -152,6 +152,8 @@ function sandbox(
     ].join('\n'),
     { mode: 0o755 },
   )
+  const gitConfig = join(dir, 'gitconfig')
+  writeFileSync(gitConfig, '[user]\n\tuseConfigOnly = true\n')
   const env = {
     ...baseEnv(),
     KOVO_GH_BIN: gh,
@@ -159,6 +161,9 @@ function sandbox(
     KOVO_GATE_STATE_DIR: state,
     KOVO_DATA_DIR: join(dir, 'data'),
     KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
+    // No operator git identity, and none guessed from the hostname: every commit must bring its own.
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: gitConfig,
   }
   const heal = (maxAttempts = 1) => {
     const r = spawnSync(

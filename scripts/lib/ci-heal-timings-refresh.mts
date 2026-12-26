@@ -22,6 +22,14 @@ const SEED_REFRESH_BRANCH = `agents/${SEED_REFRESH_STREAM}`
 /** Names the newest green run a refresh commit measured: that run is never tried twice. */
 const NEWEST_RUN_TRAILER = 'Timings-newest-run'
 
+/** The refresh commit's own identity: a timer host may have no git user configured. */
+const REFRESH_IDENT = Object.freeze({
+  GIT_AUTHOR_NAME: 'kovo-timings-refresh',
+  GIT_AUTHOR_EMAIL: 'timings-refresh@kovo.local',
+  GIT_COMMITTER_NAME: 'kovo-timings-refresh',
+  GIT_COMMITTER_EMAIL: 'timings-refresh@kovo.local',
+})
+
 interface GhRun {
   readonly databaseId: number | string
   readonly status: string
@@ -105,7 +113,7 @@ function refresh(o: RefreshInput): void {
   if (next === null) return
   const sha = foldBlobsIntoTip(
     gitOk,
-    { repo: o.root, tip, env: o.env, owner: 'branch' },
+    { repo: o.root, tip, env: { ...o.env, ...REFRESH_IDENT }, owner: 'branch' },
     [{ path: TIMINGS_SEED_REL, text: next.text }],
     {
       subject: 'chore(tests): refresh the fast-test timing seed',
