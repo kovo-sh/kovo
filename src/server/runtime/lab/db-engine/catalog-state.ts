@@ -113,7 +113,8 @@ const PG_DDL = union(pgRows, [
       ...(['n.nspname', 'c.relname', 'a.attnum', 'a.attname', 'a.attisdropped'] as const),
       ...['pg_catalog.format_type(a.atttypid, a.atttypmod)', 'a.attnotnull', 'a.attidentity'],
       ...[
-        'a.attgenerated',
+        // PostgreSQL 12+ alone has the column; read off the row, 11 answers NULL instead of refusing the statement.
+        "to_jsonb(a) ->> 'attgenerated'",
         'CAST(a.attacl AS text)',
         'pg_catalog.pg_get_expr(ad.adbin, ad.adrelid)',
       ],
