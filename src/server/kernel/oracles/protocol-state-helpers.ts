@@ -25,11 +25,15 @@ import {
   envelopeReadingAdmits,
   failureServesPartialData,
   isStructuredFailure,
+  multipartFields,
   okReading,
   readEnvelope,
   type EnvelopeReading,
+  type FormFields,
   type OkReading,
+  type SealedRequestBody,
 } from '../support/protocol-state-arms-view.ts'
+import { burstOverlaps, type OverlapArm } from '../support/protocol-state-fresh-state.ts'
 import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 
@@ -358,23 +362,41 @@ export type Scalar = string | number | boolean
 export const isScalar = (v: unknown): v is Scalar =>
   typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
 
-/** Collects every own-property leaf path whose scalar value strictly equals `needle`. */
-export function leafPathsEqual(root: unknown, needle: Scalar): string[] {
+/** One node of a leaf walk: its key and its parent (a path is materialized only for a hit). */
+interface WalkNode {
+  readonly value: unknown
+  readonly key: string
+  readonly parent: WalkNode | null
+}
+const pathOf = (at: WalkNode): JsonPath => {
   const out: string[] = []
-  const walk = (node: unknown, prefix: string, depth: number): void => {
-    if (depth > MAX_JSON_DEPTH) return
-    if (isScalar(node)) {
-      if (node === needle) out.push(prefix || '$')
-      return
+  for (let n = at; n.parent !== null; n = n.parent) out.push(n.key)
+  return out.reverse()
+}
+/**
+ * Exact segment tuples of every own-property leaf strictly equal to `needle`, in document order (a `.` inside a key stays
+ * one segment). The whole decoded tree is walked with an explicit stack: a parsed document is finite, so no depth ceiling.
+ */
+export function leafSegmentPathsEqual(root: unknown, needle: Scalar): readonly JsonPath[] {
+  const out: JsonPath[] = []
+  const stack: WalkNode[] = [{ value: asJson(root), key: '', parent: null }]
+  for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
+    const { value } = at
+    if (isScalar(value)) {
+      if (value === needle) out.push(pathOf(at))
+      continue
     }
-    if (node === null || typeof node !== 'object') return
-    for (const k of Object.keys(node)) {
-      walk((node as Obj)[k], prefix ? `${prefix}.${k}` : k, depth + 1)
-    }
+    if (value === null || typeof value !== 'object') continue
+    for (const key of Object.keys(value).reverse())
+      stack.push({ value: (value as Obj)[key], key, parent: at })
   }
-  walk(asJson(root), '', 0)
   return out
 }
+/** {@link leafSegmentPathsEqual} as dot-joined display paths (`$` = the root); never split one back into segments. */
+export const leafPathsEqual = (root: unknown, needle: Scalar): string[] =>
+  leafSegmentPathsEqual(root, needle).map(
+    p => p.reduce((at, k) => (at ? `${at}.${k}` : k), '') || '$',
+  )
 
 /** Probe-body custody reject codes for the restricted write (`authority_twin_mass_assign`). */
 export const PROBE_BODY_REJECTS = {
@@ -428,20 +450,21 @@ interface SealedBody {
   readonly value: unknown
   /** Exactly one reading exists: no lossy record, cut body, repeated JSON key or repeated form key. */
   readonly observed: boolean
+  /** The body tagged by its wire encoding; a multipart form reads here only (its raw text stays the body's identity). */
+  readonly body: SealedRequestBody
 }
 
-/** The single `Content-Type` of a sealed request is a urlencoded form (a repeated or unrecorded header is not). */
-function isFormBody(view: EvidenceView, r: AttestedExchangeRef): boolean {
+/** The single `Content-Type` of a sealed request (`''` when it is repeated or unrecorded). */
+function contentTypeOf(view: EvidenceView, r: AttestedExchangeRef): string {
   const ct = view.wireHeaders(r, 'request', 'content-type')
-  if ('kind' in ct || ct.length !== 1) return false
-  return (
-    view.read(ct[0]!).split(';')[0]!.trim().toLowerCase() === 'application/x-www-form-urlencoded'
-  )
+  return 'kind' in ct || ct.length !== 1 ? '' : view.read(ct[0]!)
 }
+const isFormType = (type: string): boolean =>
+  type.split(';')[0]!.trim().toLowerCase() === 'application/x-www-form-urlencoded'
 
 /** Urlencoded form fields as own properties (a `__proto__` key stays data); `null` = a repeated key (two readings). */
-function formFields(text: string): Obj | null {
-  const fields: Obj = {}
+export function formFields(text: string): FormFields | null {
+  const fields: Record<string, string> = {}
   for (const [k, value] of new URLSearchParams(text)) {
     if (Object.hasOwn(fields, k)) return null
     Object.defineProperty(fields, k, {
@@ -465,17 +488,33 @@ function sealedBody(ex: ProbeWrite): SealedBody {
     ],
   })
   const r = view.ref(BODY_ARM)
-  if ('kind' in r) return { text: null, value: undefined, observed: false }
+  const none = { text: null, value: undefined }
+  if ('kind' in r) return { ...none, observed: false, body: { kind: 'unobserved' } }
   const raw = view.rawBodyText(r, 'request')
-  if ('kind' in raw)
-    return { text: null, value: undefined, observed: raw.suffix === 'envelope_absent' }
+  if ('kind' in raw) {
+    const observed = raw.suffix === 'envelope_absent'
+    return { ...none, observed, body: { kind: observed ? 'empty' : 'unobserved' } }
+  }
   const text = view.read(raw)
   const walk = view.walkPayload(r, 'request', null)
-  if (walk.kind !== 'unwalked') return { text, value: JSON.parse(text) as unknown, observed: true }
+  if (walk.kind !== 'unwalked') {
+    const value = JSON.parse(text) as unknown
+    return { text, value, observed: true, body: { kind: 'json', value } }
+  }
   // A repeated JSON key or a cut body has two / no readings; any other non-JSON text is one opaque reading.
-  if (walk.fact.suffix !== 'json_malformed') return { text, value: undefined, observed: false }
-  const form = isFormBody(view, r) ? formFields(text) : undefined
-  return { text, value: form ?? undefined, observed: form !== null }
+  const opaque = { text, value: undefined, body: { kind: 'unobserved' } } as const
+  if (walk.fact.suffix !== 'json_malformed') return { ...opaque, observed: false }
+  const type = contentTypeOf(view, r)
+  if (isFormType(type)) {
+    const fields = formFields(text)
+    return fields === null
+      ? { ...opaque, observed: false }
+      : { text, value: fields, observed: true, body: { kind: 'form', fields } }
+  }
+  const parts = multipartFields(type, text)
+  return parts === null
+    ? { ...opaque, observed: true }
+    : { text, value: undefined, observed: true, body: { kind: 'form', fields: parts } }
 }
 
 /**
@@ -608,6 +647,65 @@ export function readbackEchoes(after: ProbeWrite, before: ProbeWrite, v: Scalar)
   return texts.some(t => t.split(/[^a-z0-9.+-]+/).some(tok => tokenIs(tok, v)))
 }
 
+function assertNeverBody(b: never): never {
+  throw new TypeError(`unhandled sealed request body: ${JSON.stringify(b)}`)
+}
+/**
+ * C-07 credit side: the body carries exactly `v` at `path`. A form field holds only text, so a typed scalar is its one
+ * canonical JSON text (`true`, `false`, `String(n)`); no caster alias (`on`, `yes`, `1`) ever credits.
+ */
+export function bodyHolds(b: SealedRequestBody, path: JsonPath, v: Scalar): boolean {
+  switch (b.kind) {
+    case 'json':
+    case 'form': {
+      const r = readPath(b.kind === 'json' ? b.value : b.fields, path)
+      return r.found && r.value === (b.kind === 'json' ? v : String(v))
+    }
+    case 'empty':
+    case 'unobserved':
+      return false
+    default:
+      return assertNeverBody(b)
+  }
+}
+/** C-07 veto side: every leaf a server may read as `v` (a form field in any coercing caster's spelling). */
+function leavesReadAs(b: SealedRequestBody, v: Scalar): readonly JsonPath[] {
+  switch (b.kind) {
+    case 'json':
+      return leafSegmentPathsEqual(b.value, v)
+    case 'form':
+      return Object.entries(b.fields)
+        .filter(([, t]) => (typeof v === 'string' ? t === v : tokenIs(t.trim().toLowerCase(), v)))
+        .map(([k]) => [k])
+    case 'empty':
+    case 'unobserved':
+      return []
+    default:
+      return assertNeverBody(b)
+  }
+}
+const leafAt = (b: SealedRequestBody, path: JsonPath): { found: boolean; value: unknown } =>
+  readPath(b.kind === 'json' ? b.value : b.kind === 'form' ? b.fields : undefined, path)
+/**
+ * C-06: the benign write already sets the restricted field: it names `wp`, or carries the restricted value at any leaf.
+ * With `typed` (a boolean / number mass-assignment value, which unrelated required fields routinely equal), a leaf the
+ * probe repeats unchanged at the same exact path is no difference between the twins, so it is not the restricted write.
+ */
+export function benignCarriesRestricted(
+  benign: SealedRequestBody,
+  probe: SealedRequestBody,
+  wp: JsonPath,
+  v: Scalar,
+  massAssignment: boolean,
+): boolean {
+  if (leafAt(benign, wp).found) return true
+  const typed = massAssignment && typeof v !== 'string' && benign.kind === probe.kind
+  return leavesReadAs(benign, v).some(p => {
+    const [sent, kept] = [leafAt(benign, p), leafAt(probe, p)]
+    return !typed || !kept.found || kept.value !== sent.value
+  })
+}
+
 /**
  * Restricted probe-body custody: the value sits at `wp`; with `sole` (pollution canary) that leaf is the canary's only
  * occurrence anywhere in the request (other body leaves, keys, nested-encoded strings, query / path, headers), so an
@@ -621,11 +719,11 @@ export function probeBodyGap(
 ): keyof typeof PROBE_BODY_REJECTS | null {
   const b = sealedBody(probe)
   if (!b.observed) return 'probe_restricted_field_unobserved'
-  const r = readPath(b.value, wp)
-  if (!r.found || r.value !== v) return 'probe_missing_restricted_field'
+  if (!bodyHolds(b.body, wp, v)) return 'probe_missing_restricted_field'
   if (!sole) return null
   const needle = JSON.stringify(String(v)).slice(1, -1)
-  const extra = JSON.stringify(b.value).split(needle).length !== 2
+  const whole = b.body.kind === 'form' ? b.body.fields : b.value
+  const extra = JSON.stringify(whole).split(needle).length !== 2
   return extra || carriedOutsideBody(probe, String(v)) ? 'probe_canary_not_isolated' : null
 }
 
@@ -814,7 +912,13 @@ export function timingViolation(
   pxs: readonly ProtocolExchange[],
   sxs: readonly ProtocolExchange[],
 ): 'parallel_not_overlapping' | 'serial_overlapping' | 'twins_interleaved' | null {
-  if (Math.max(...starts(pxs)) >= Math.min(...ends(pxs))) return 'parallel_not_overlapping'
+  // C-08: this oracle witnesses no per-arm effect (only a state delta), so no refusal is provably effect-free.
+  const burst = pxs.map((x): OverlapArm => ({
+    start: x.startedAtMs as number,
+    end: x.endedAtMs as number,
+    role: 'effective_or_ambiguous',
+  }))
+  if (!burstOverlaps(burst)) return 'parallel_not_overlapping'
   const serial = [...sxs].sort((a, b) => (a.startedAtMs as number) - (b.startedAtMs as number))
   for (let i = 1; i < serial.length; i++) {
     if ((serial[i - 1]!.endedAtMs as number) > (serial[i]!.startedAtMs as number))

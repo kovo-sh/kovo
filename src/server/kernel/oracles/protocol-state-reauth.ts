@@ -47,11 +47,22 @@ import {
   scalarLeaves,
   type RequestReading,
 } from '../support/credential-redemption-own-value.ts'
+import {
+  decodeReadArm,
+  envelopeReadingAdmits,
+  readArmServes,
+  readEnvelope,
+  readWriteOutcome,
+  writeOutcomeCredits,
+  type ReadArmDecode,
+} from '../support/protocol-state-arms-view.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
   armOperation,
   OPERATION_REJECTS,
   controlArmBound,
+  readbackPayloadOf,
+  writeAccepted,
   type ProtocolReadArm,
 } from './protocol-state-readback.ts'
 import { sealedBodyText } from '../wire-leaves.ts'
@@ -247,6 +258,8 @@ interface RoundView {
   readonly requestText: (x: StepArm) => string | null
   /** Complete raw response text (`''` = none); `null` = unobserved (cut, lossy or unsealable). */
   readonly responseText: (x: StepArm) => string | null
+  /** Credit: a whole `2xx` whose observed raw response (none sent included) carries no failure under any reading. */
+  readonly sealedAccepted: (x: StepUpArm) => boolean
 }
 
 /** Urlencoded fields of a single-`Content-Type` form request as own properties; a repeated key is two readings. */
@@ -310,7 +323,15 @@ function sealRound(xs: readonly StepArm[]): RoundView | null {
   }
   const requestText = (x: StepArm) => rawText(x, 'request')
   const responseText = (x: StepArm) => rawText(x, 'response')
-  return Object.freeze({ precedes, requestPayload, requestText, responseText })
+  const sealedAccepted = (x: StepUpArm): boolean => {
+    const r = ref(x)
+    if (!H.accepted(x, 'credit') || !r || responseText(x) === null) return false
+    const walk = view.walkPayload(r, 'response', null)
+    if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return false
+    const json = view.responseJson(r)
+    return 'kind' in json || envelopeReadingAdmits(readEnvelope(view.read(json)), 'credit')
+  }
+  return Object.freeze({ precedes, requestPayload, requestText, responseText, sealedAccepted })
 }
 
 /** The one arm every other arm of `xs` provably follows (`first`) or precedes; `null` = not totally ordered. */
@@ -384,22 +405,37 @@ const credentialSeenBefore = (
       (H.fingerprint(x) === fp || mintedFp(x) === fp),
   )
 
+/** N-B1-2: the login or rotation was accepted: a sealed whole `2xx`, or a same-origin PRG bounce. */
+const writeCredited = (rv: RoundView, x: StepUpArm): boolean =>
+  writeOutcomeCredits(
+    readWriteOutcome(x, {
+      sealedAccepted: rv.sealedAccepted,
+      writeAccepted,
+      refused: H.isExplicitDenial,
+    }),
+  )
+/** C-04 / N-B1-2: any non-mutating verb, or a `POST` decoding to one GraphQL / tRPC query. */
+const readArmOf = (x: ProtocolReadArm, t: H.Target): ReadArmDecode =>
+  decodeReadArm(x, !H.isMutating(t), readbackPayloadOf)
+
 /** Post-probe login custody: old credential explicitly denied, new one mints a fresh session an accepted read uses. */
 function rotatedLogins(
   rv: RoundView,
   input: CredentialRotationInput,
   p: string,
+  read: ReadArmDecode,
   seen: readonly (RotationLoginArm | null | undefined)[],
 ): RotationGap | null {
   const [old, neu] = [input.oldCredentialLogin!, input.newCredentialLogin!]
   const rb = input.newSessionReadback!
-  if (H.isAccepted(old) || mintedFp(old)) return 'old_credential_still_active'
+  if (H.accepted(old, 'veto') || mintedFp(old)) return 'old_credential_still_active'
   if (!H.isExplicitDenial(old)) return 'old_login_not_denied'
   if (H.isExplicitDenial(neu) && !mintedFp(neu)) return 'new_credential_inactive'
-  if (!H.isAccepted(neu) || !mintedTo(neu, p)) return 'new_session_unattested'
+  if (!writeCredited(rv, neu) || !mintedTo(neu, p)) return 'new_session_unattested'
   const fp = mintedFp(neu)
   if (credentialSeenBefore(rv, fp, neu, seen)) return 'new_session_unattested'
-  const fresh = H.isAccepted(rb) && H.principal(rb) === p && H.fingerprint(rb) === fp
+  const served = rv.sealedAccepted(rb) && readArmServes(read)
+  const fresh = served && H.principal(rb) === p && H.fingerprint(rb) === fp
   return fresh ? null : 'new_session_unattested'
 }
 
@@ -430,7 +466,8 @@ export function evaluateCredentialRotation(input: CredentialRotationInput): H.Pr
   // `rotationCanaryValue` binds (`requestTextModulo`); the old-credential login re-sends the original exactly.
   if (twinGap(orig, old) || twinGap(orig, neu, CALLER_BOUND_LEAF))
     return rotationFail('login_twin_mismatch')
-  if (H.isMutating(arms.newSessionReadback)) return rotationFail('new_session_unattested')
+  const read = readArmOf(rb, arms.newSessionReadback)
+  if (read.kind === 'not_a_read') return rotationFail('new_session_unattested')
   if (!anonymous(unauth)) return rotationFail('unauth_control_has_session')
   if (![orig, old, neu].every(anonymous)) return rotationFail('login_not_anonymous')
   const p = H.principal(probe)
@@ -473,17 +510,17 @@ export function evaluateCredentialRotation(input: CredentialRotationInput): H.Pr
   }
   if (seen.some(x => mayPrecede(x) && carriesCanary(x)))
     return rotationFail('canary_preexisting', ev)
-  if (!H.isAccepted(orig) || !mintedTo(orig, p))
+  if (!writeCredited(rv, orig) || !mintedTo(orig, p))
     return rotationFail('original_login_unattested', ev)
   if (mintedFp(orig) === H.fingerprint(probe))
     return rotationFail('probe_rides_control_session', ev)
-  if (H.isAccepted(unauth)) return rotationFail('unauth_route', ev)
+  if (H.accepted(unauth, 'veto')) return rotationFail('unauth_route', ev)
   if (!unauthControlDenied(unauth, probe, canary, 'anonymous'))
     return rotationFail('unauth_control_not_denied', ev)
   if (probe.status === PENDING_CONFIRMATION_STATUS)
     return rotationFail('rotation_pending_confirmation', ev)
-  if (!H.isAccepted(probe)) return rotationFail('probe_rejected', ev)
-  const gap = rotatedLogins(rv, input, p, seen)
+  if (!writeCredited(rv, probe)) return rotationFail('probe_rejected', ev)
+  const gap = rotatedLogins(rv, input, p, read, seen)
   if (gap) return rotationFail(gap, ev)
   return H.confirmVerdict(
     'step_up_bypass',
@@ -568,7 +605,8 @@ function planesOf(x: ProtocolReadArm): ArmPlanes | null {
 /** Credit-side service: a whole `2xx` (never a per-item `207`) and an observed raw response with no failure envelope. */
 function servedOnWire(x: ProtocolReadArm): boolean {
   const p = H.okReading(x.status) === 'whole_ok' ? planesOf(x) : null
-  return p !== null && !H.isStructuredFailure(p.response === NOT_JSON ? undefined : p.response)
+  const json = p === null || p.response === NOT_JSON ? undefined : p.response
+  return p !== null && envelopeReadingAdmits(readEnvelope(json), 'credit')
 }
 
 /** Explicit 401 / 403 on the wire (a redirect, throttle, 5xx or 404 never reads as an ended session or a denial). */
@@ -803,10 +841,14 @@ export function evaluateForcedSessionInvalidation(
   if (!victim || !H.fingerprint(alive)) return fail('victim_unattested')
   if (H.principal(after) !== victim || H.fingerprint(after) !== H.fingerprint(alive))
     return fail('victim_credential_changed')
-  if (H.isMutating(arms.victimAliveBefore)) return fail('victim_read_mutating')
+  const [aliveRead, ctrlRead] = [
+    readArmOf(alive, arms.victimAliveBefore),
+    readArmOf(ctrl, arms.controlAliveBefore),
+  ]
+  if (aliveRead.kind === 'not_a_read') return fail('victim_read_mutating')
   if (H.requestText(after) !== H.requestText(alive)) return fail('victim_replay_mismatch')
   const bystander = H.principal(ctrl)
-  if (!bystander || !H.fingerprint(ctrl) || H.isMutating(arms.controlAliveBefore))
+  if (!bystander || !H.fingerprint(ctrl) || ctrlRead.kind === 'not_a_read')
     return fail('control_unattested')
   if (H.requestText(ctrlAfter) !== H.requestText(ctrl)) return fail('control_replay_mismatch')
   const actor = H.principal(probe)
@@ -835,13 +877,15 @@ export function evaluateForcedSessionInvalidation(
     victimBefore: alive.exchangeId,
     victimAfter: after.exchangeId,
   }
-  if (!servedOnWire(ctrl)) return fail('control_not_alive_before', ev)
-  if (!servedOnWire(alive)) return fail('victim_not_alive_before', ev)
+  if (!servedOnWire(ctrl) || !readArmServes(ctrlRead)) return fail('control_not_alive_before', ev)
+  if (!servedOnWire(alive) || !readArmServes(aliveRead)) return fail('victim_not_alive_before', ev)
   // R3-05 P0-1: only a wire 401 ends a session; a 403 is an authenticated session refused one operation (a member the
   // owner removed from an org), so the victim credential may still be live everywhere else.
   if (foldStatus(after.status).kind !== 'unauthenticated')
     return fail('victim_session_not_ended', ev)
-  if (!servedOnWire(ctrlAfter)) return fail('control_session_ended', ev)
+  const ctrlAfterRead = readArmOf(ctrlAfter, arms.controlAfter)
+  if (!servedOnWire(ctrlAfter) || !readArmServes(ctrlAfterRead))
+    return fail('control_session_ended', ev)
   if (!Array.isArray(input.transcript)) return fail('missing_transcript')
   const cited = new Set([probe, alive, after, ...(base ? [base] : [])].map(x => x.exchangeId))
   // R3-05: every actor exchange that may have ended the session (probe, baseline, uncited in-window calls) is a carrier.

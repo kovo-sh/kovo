@@ -72,7 +72,7 @@ test('semantic refusal call sites across the kernel and proof kernel', () => {
     }
   }
   assert.deepEqual(sites.sort(), [
-    'kernel/oracles/protocol-state-mixed-race.ts/evaluateMixedOpRace/call',
+    'kernel/oracles/protocol-state-mixed-race.ts/<module>/call',
     'kernel/oracles/protocol-state-mixed-race.ts/evaluateMixedOpRace/call',
     'kernel/oracles/protocol-state-mixed-race.ts/evaluateSerialTwinRace/argument 1',
   ])

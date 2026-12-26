@@ -52,6 +52,7 @@ export interface FreshStateReadings<X extends RaceExchange, T extends { readonly
   readonly cleanStr: (v: unknown) => string
   readonly targetOf: (x: X | null | undefined) => T | null
   readonly isMutating: (t: T) => boolean
+  /** Credit side: `x` is an accepted write over the sealed raw wire (a whole `2xx`, or a same-origin PRG bounce). */
   readonly isAccepted: (x: X) => boolean
   /** Credit side: `v` is a leaf of `x`'s attested response JSON (the response minted it). */
   readonly responseMints: (x: X, v: string) => boolean
@@ -74,8 +75,40 @@ export const timed = (x: RaceExchange): boolean =>
   finiteNum(x.startedAtMs) && finiteNum(x.endedAtMs) && x.endedAtMs >= x.startedAtMs
 export const t0 = (xs: readonly RaceExchange[]) => Math.min(...xs.map(x => x.startedAtMs as number))
 export const t1 = (xs: readonly RaceExchange[]) => Math.max(...xs.map(x => x.endedAtMs as number))
-export const minEnd = (xs: readonly RaceExchange[]) =>
-  Math.min(...xs.map(x => x.endedAtMs as number))
+
+/**
+ * C-08: an arm's part in the burst's common-instant gate. Only an arm explicitly denied AND without a witnessed effect
+ * is `explicitly_denied_no_effect`; an accepted, throttled, failed, unknown or effect-bearing arm always gates.
+ */
+export type OverlapArmRole = 'effective_or_ambiguous' | 'explicitly_denied_no_effect'
+export const overlapArmRole = (explicitlyDenied: boolean, effect: string | null): OverlapArmRole =>
+  explicitlyDenied && effect === null ? 'explicitly_denied_no_effect' : 'effective_or_ambiguous'
+
+/** One burst arm's in-flight span (wall-clock ms or host ticks: one axis per burst) and its role. */
+export interface OverlapArm {
+  readonly start: number
+  readonly end: number
+  readonly role: OverlapArmRole
+}
+function gatesOverlap(role: OverlapArmRole): boolean {
+  switch (role) {
+    case 'effective_or_ambiguous':
+      return true
+    case 'explicitly_denied_no_effect':
+      return false
+    default:
+      throw new TypeError(`unhandled overlap role: ${String(role satisfies never)}`)
+  }
+}
+/**
+ * The burst's gating arms were all in flight at one instant. An early refusal releases the burst only when two or more
+ * gating arms remain; with fewer there is no race to credit, so every arm must share the instant.
+ */
+export function burstOverlaps(arms: readonly OverlapArm[]): boolean {
+  const gating = arms.filter(a => gatesOverlap(a.role))
+  const xs = gating.length >= 2 ? gating : arms
+  return Math.max(...xs.map(a => a.start)) < Math.min(...xs.map(a => a.end))
+}
 /** One race transcript epoch: protocol-state arms carry wall-clock spans, never prove-host order stamps. */
 const RACE_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-race' })
 /**

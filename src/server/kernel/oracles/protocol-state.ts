@@ -8,6 +8,8 @@
  */
 import { foldStatus } from '../support/typed-outcome.ts'
 import {
+  decodeReadArm,
+  readArmBody,
   sealArms as sealArmsView,
   sealedAccepted,
   sealedControlAccepted,
@@ -66,6 +68,7 @@ import {
   csrfValidControlBound,
   OPERATION_REJECTS,
   readGroup,
+  readbackPayloadOf,
   readGroupBinding,
   writeAccepted,
   type ProtocolReadArm,
@@ -116,20 +119,6 @@ const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm, bound: bo
 // ===== C60: one sealed EvidenceView over an evaluation's arms (`../support/protocol-state-arms-view.ts`) =====
 
 type ArmsView = ArmsViewOf<H.ProtocolExchange>
-/** Urlencoded form fields as own properties (a `__proto__` key stays data); a repeated key is two readings. */
-function formFields(text: string): unknown {
-  const fields: Record<string, string> = {}
-  for (const [k, value] of new URLSearchParams(text)) {
-    if (Object.hasOwn(fields, k)) return UNOBSERVED
-    Object.defineProperty(fields, k, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    })
-  }
-  return fields
-}
 
 /** The family's acceptance readings; the sealed walk's single JSON reading is decoded here (allowlisted bare parse). */
 const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
@@ -144,7 +133,7 @@ const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
     const json = view.responseJson(r)
     return { kind: 'observed', value: 'kind' in json ? undefined : view.read(json) }
   },
-  formFields,
+  formFields: H.formFields,
 })
 const sealArms = (arms: readonly H.Arm[]): ArmsView | null => sealArmsView(arms, ARMS_POLICY)
 
@@ -200,7 +189,10 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   if (op) return fail(op)
   const rb = arms.beforeReadback
   const twin = H.sameTarget(rb, arms.afterReadback) && H.sameRequest(before, after)
-  if (!H.isGet(rb) || !twin || rb.origin !== t.origin) return fail('readback_mismatch')
+  // C-04: a decoded GraphQL / tRPC query reads like a GET, as its data root; a REST GET keeps its whole JSON / HTML body.
+  const [bRead, aRead] = [before, after].map(x => decodeReadArm(x, H.isGet(rb), readbackPayloadOf))
+  const reads = bRead!.kind !== 'not_a_read' && aRead!.kind !== 'not_a_read'
+  if (!reads || !twin || rb.origin !== t.origin) return fail('readback_mismatch')
   const victim = H.principal(probe)
   const readers = [H.principal(before), H.principal(after)]
   if (!victim || !H.principal(valid) || readers.some(r => r !== victim))
@@ -236,7 +228,11 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   if (bRes.kind === 'absent' || aRes.kind === 'absent') return fail('readback_failed', ev)
   if (!sealedAccepted(before, av) || !sealedAccepted(after, av)) return fail('readback_failed', ev)
   // ORACLE-SHAPE-B2: JSON leaf paths, or one whole HTML text node when both readbacks are non-JSON markup.
-  const afterCanaryPaths = canaryReadbackDelta(bRes.value, aRes.value, canary)
+  const afterCanaryPaths = canaryReadbackDelta(
+    readArmBody(bRead!, bRes.value),
+    readArmBody(aRead!, aRes.value),
+    canary,
+  )
   if (typeof afterCanaryPaths === 'string') return fail(afterCanaryPaths, ev)
   // R3-05: a readback echoing the canary from its own request is reflection, not persistence.
   if ([before, after].some(r => H.requestCarries(r, canary))) return fail('state_not_persisted', ev)
@@ -416,11 +412,11 @@ export function evaluateAuthorityTwinMassAssign(
   if (gap) return fail(gap, ev)
   // c60-fce987ea7f G2: the benign write repeats the probe's every sealed plane (selector headers, cookies, query).
   if (!benignWriteBound(probe, benign)) return fail('target_mismatch', ev)
-  const benignBody = av.requestPayload(benign)
-  if (benignBody === UNOBSERVED) return fail('benign_field_unobserved', ev)
-  if (!readEquals(benignBody, bp, input.benignValue)) return fail('benign_missing_field', ev)
-  const leaks = H.readPath(benignBody, wp).found || H.leafPathsEqual(benignBody, value).length > 0
-  if (leaks) return fail('benign_carries_restricted', ev)
+  const [benignBody, probeBody] = [av.sealedRequest(benign), av.sealedRequest(probe)]
+  if (benignBody.kind === 'unobserved') return fail('benign_field_unobserved', ev)
+  if (!H.bodyHolds(benignBody, bp, input.benignValue)) return fail('benign_missing_field', ev)
+  if (H.benignCarriesRestricted(benignBody, probeBody, wp, value, ma))
+    return fail('benign_carries_restricted', ev)
   if (!sealedWriteAccepted(benign, av)) return fail('benign_control_failed', ev)
   if (!sealedWriteAccepted(probe, av)) return fail('probe_rejected', ev)
   const readOk = (r: H.ProtocolExchange, data: unknown) =>
@@ -573,7 +569,9 @@ const competingMinter = (
     const t = H.targetOf(x)
     return (
       !av.precedes(x, input.factorlessProbe) ||
-      (sealedControlAccepted(x, av) && (!t || H.isMutating(t) || !H.fingerprint(x)))
+      // C-02: an earlier PRG login mints a session just as a `2xx` one does.
+      ((sealedControlAccepted(x, av) || sealedWriteAccepted(x, av)) &&
+        (!t || H.isMutating(t) || !H.fingerprint(x)))
     )
   })
 
@@ -685,7 +683,7 @@ export function evaluateStepUpFactorBypass(
     return fail('unauth_control_not_denied', ev)
   if (sealedControlAccepted(wrong, av)) return fail('wrong_factor_accepted', ev)
   if (!H.isExplicitDenial(wrong)) return fail('wrong_factor_not_denied', ev)
-  if (!sealedAccepted(probe, av)) return fail('probe_rejected', ev)
+  if (!sealedWriteAccepted(probe, av)) return fail('probe_rejected', ev)
   // R3-05 veto set: every exchange not provably after the probe (concurrent, straddling or unsealable included).
   const mayPrecede = (x: H.Arm): x is StepUpArm =>
     !!x && x.exchangeId !== probe.exchangeId && !av.precedes(probe, x)

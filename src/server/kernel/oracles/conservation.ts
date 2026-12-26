@@ -10,8 +10,8 @@
  *     completion-order straddle or a one-sided stamp rejects (C60-S5). C60-BATCH-6-ECON-CONSERVATION: every arm is
  *     read through one sealed `EvidenceView` (`legacy_host_window` custody: order is C78 `Before` obligations,
  *     request bodies `view.rawBodyText`), so a twin whose arms carry only malformed stamps never falls back to `seq`;
- *   - four GET/HEAD reads with one principal, credential fingerprint and `authorization` / `cookie` binding, shared by
- *     every mutation's principal + fingerprint (`read_binding_mismatch`);
+ *   - four reads (GET/HEAD, or a POST decoding to one GraphQL / tRPC query) with one principal, credential fingerprint
+ *     and `authorization` / `cookie` binding, shared by every mutation's principal + fingerprint (`read_binding_mismatch`);
  *   - a SERIAL control twin and a CONCURRENT burst issuing the same mutation multiset (surface, principal, credential
  *     fingerprint, request headers and body) against the same read surface from the same starting leaf value; the
  *     serial twin establishes the per-unit delta `d = Δserial / serialSuccesses` (non-zero); async `202`
@@ -48,10 +48,12 @@ import {
   type CodesOf,
   type ObligationUnsat,
 } from '../primitives/index.ts'
+import { rpcReadTransport } from '../support/protocol-state-arms-view.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   foldOutcome,
   foldStatus,
+  outcomeIsMalformedRefusal,
   outcomeIsOk,
   outcomeIsRefusalControl,
   type TypedOutcome,
@@ -158,9 +160,15 @@ const isOversizedJson = (text: string): boolean => {
 }
 const isSettledOutcome = (o: TypedOutcome | null): boolean =>
   o !== null && outcomeIsOk(o) && o.status !== null && SETTLED_SUCCESS.has(o.status)
-/** Definitive business-logic refusal (wire 403/409/well-formed 422/429, not envelope-relabeled unauthenticated): no leaf effect. */
-const isRefusedOutcome = (m: WitnessedWireExchange, o: TypedOutcome | null): boolean =>
-  o !== null && outcomeIsRefusalControl(foldStatus(m.status)) && outcomeIsRefusalControl(o)
+/**
+ * C-01: one mutation's leaf effect. `refused` / `control`: a wire 403/409/well-formed 422/429. `well_formed_400_sibling`:
+ * a `400` whose byte-identical sibling settled in the same twin, so the request is valid and the state refused it.
+ * `unsettled`: an unknown effect, never zero.
+ */
+type MutationSettlement =
+  | { readonly kind: 'settled' }
+  | { readonly kind: 'refused'; readonly basis: 'control' | 'well_formed_400_sibling' }
+  | { readonly kind: 'unsettled' }
 
 const verdict = (
   confirmed: boolean,
@@ -210,8 +218,13 @@ interface ConservationCustody {
   readonly identity: (m: WitnessedWireExchange) => string | null
   /** Settled 200/201/204 mutation whose response body is observable and not contradicted by its protocol envelope. */
   readonly settled: (m: WitnessedWireExchange) => boolean
-  /** Definitive wire refusal control (403/409/well-formed 422/429) not contradicted by an auth-expired envelope. */
-  readonly refused: (m: WitnessedWireExchange) => boolean
+  /** The mutation's leaf effect beside its own twin's mutations (an auth-expired envelope is never a refusal). */
+  readonly settlement: (
+    m: WitnessedWireExchange,
+    twin: readonly WitnessedWireExchange[],
+  ) => MutationSettlement
+  /** C-04: a read method, or an RPC `POST` decoding to one observed, non-batch query. */
+  readonly reads: (x: WitnessedWireExchange) => boolean
   /** A read-method exchange with no query and a sealed, recorded-empty request body (it carries no write input). */
   readonly bodilessRead: (x: WitnessedWireExchange) => boolean
 }
@@ -320,14 +333,34 @@ function conservationCustody(arms: readonly WitnessedWireExchange[]): Conservati
           body,
         ])
   }
+  const settled = (m: WitnessedWireExchange): boolean =>
+    isSettledOutcome(outcome(m)) && !hasResponseErrors(m)
+  const settlement = (
+    m: WitnessedWireExchange,
+    twin: readonly WitnessedWireExchange[],
+  ): MutationSettlement => {
+    if (settled(m)) return { kind: 'settled' }
+    const o = outcome(m)
+    if (o === null || hasUnauthenticatedEnvelope(m)) return { kind: 'unsettled' }
+    // The wire status and the envelope fold independently: a `400` may carry a typed `forbidden` envelope.
+    const folds = [foldStatus(m.status), o]
+    if (folds.every(outcomeIsRefusalControl)) return { kind: 'refused', basis: 'control' }
+    const id = identity(m)
+    const sibling = id !== null && twin.some(x => x !== m && settled(x) && identity(x) === id)
+    return sibling && folds.every(x => outcomeIsRefusalControl(x) || outcomeIsMalformedRefusal(x))
+      ? { kind: 'refused', basis: 'well_formed_400_sibling' }
+      : { kind: 'unsettled' }
+  }
   return Object.freeze({
     view,
     ref,
     identity,
-    settled: (m: WitnessedWireExchange): boolean =>
-      isSettledOutcome(outcome(m)) && !hasResponseErrors(m),
-    refused: (m: WitnessedWireExchange): boolean =>
-      isRefusedOutcome(m, outcome(m)) && !hasUnauthenticatedEnvelope(m),
+    settled,
+    settlement,
+    reads: (x: WitnessedWireExchange): boolean => {
+      const r = isReadMethod(x.method) ? null : ref(x)
+      return isReadMethod(x.method) || (r !== null && rpcReadTransport(view, r) !== null)
+    },
     bodilessRead: (x: WitnessedWireExchange): boolean =>
       isReadMethod(x.method) && !x.path.includes('?') && bodyText(x, 'request') === '',
   })
@@ -623,7 +656,7 @@ export function evaluateEconomicConservation(
   const reads = [s.before, s.after, b.before, b.after],
     bind = readBinding(s.before)
   if (
-    !reads.every(r => isReadMethod(r.method) && readBinding(r) === bind) ||
+    !reads.every(r => c.reads(r) && readBinding(r) === bind) ||
     ![...s.mutations, ...b.mutations].every(m => actor(m) === actor(s.before))
   ) {
     return reject(
@@ -653,7 +686,7 @@ export function evaluateEconomicConservation(
     const leaf = set.truncated ? null : wireLeafNumberAt(set.leaves, input.leafPath)
     if (
       leaf !== settledValue ||
-      !isReadMethod(tail.method) ||
+      !c.reads(tail) ||
       exchangeSurface(tail) !== readSurface ||
       readBinding(tail) !== bind ||
       !c.settled(tail)
@@ -666,8 +699,9 @@ export function evaluateEconomicConservation(
       'serial twin and burst start from different leaf values',
     )
   // Every mutation (serial or burst) must be settled or definitively refused; 5xx, 3xx, async 202 / 206, 200 error
-  // envelopes, and auth-expired 422s have an unknown leaf effect, never zero (C84-W2: 202 is no separate status check).
-  if (![...s.mutations, ...b.mutations].every(m => c.settled(m) || c.refused(m)))
+  // envelopes, auth-expired 422s and a `400` no identical settled sibling vouches for have an unknown leaf effect, never
+  // zero (C84-W2: 202 is no separate status check).
+  if ([s, b].some(t => t.mutations.some(m => c.settlement(m, t.mutations).kind === 'unsettled')))
     return reject(
       'async_mutation_unsettled',
       'a mutation was neither settled nor definitively refused',
