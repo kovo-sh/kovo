@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
+import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   forkFactOf,
@@ -171,6 +172,49 @@ describe('an unattested topology', { concurrency: true }, () => {
     lab.engine.refusal = refusal
     await lab.checkout()
     assert.equal(lab.count('checkout_retried'), 2)
+  })
+})
+
+describe('the peers_unattested_refusal contract', { concurrency: true }, () => {
+  const enforce = () => createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+
+  it('records every refused attempt with its masked detail and never throws', async t => {
+    const scope = enforce()
+    const secret = 'peer at postgres://app:hunter2pw@db/app is gone'
+    const lab = labOf(t, unsettled(PEERS, secret))
+    const out = await withContractScope(scope, () => lab.checkout())
+    assert.ok(out.kind === 'failed' && out.failure.kind === 'refused')
+    assert.ok(out.failure.detail !== undefined)
+    const chars = out.failure.detail.length
+    await withContractScope(scope, () => lab.checkout())
+    assert.equal(lab.count(TRIPPED), 2, 'the breaker still stops the retry')
+    assert.deepEqual(scope.trips(), [
+      {
+        first: {
+          id: 'runtime.lab_fork.peers_unattested_refusal',
+          severity: 'diagnostic',
+          kind: 'invariant',
+          facts: {
+            reason: { kind: 'token', token: PEERS },
+            detail: { kind: 'masked', chars },
+          },
+        },
+        count: lab.asked(),
+      },
+    ])
+    assert.doesNotMatch(JSON.stringify(scope.trips()), /hunter2pw|postgres/)
+    assert.throws(() => scope.assertClean(), /runtime\.lab_fork\.peers_unattested_refusal/)
+  })
+
+  it('stays clean over a served fork and over any other refusal', async t => {
+    const scope = enforce()
+    const lab = labOf(t, FORKABLE)
+    assert.equal((await withContractScope(scope, () => lab.checkout())).kind, 'forked')
+    lab.engine.refusal = { reason: 'fork_mounts_unattested', detail: TAP }
+    const refused = await withContractScope(scope, () => lab.checkout())
+    assert.deepEqual(refused, refusedWith('fork_mounts_unattested', TAP))
+    assert.deepEqual(scope.trips(), [])
+    scope.assertClean()
   })
 })
 
