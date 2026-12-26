@@ -651,6 +651,23 @@ describe('DB-BINDING S1 clean twin (d): a side-table row sharing the key', () =>
     assert.equal(verdict(r), 'confirmed')
   })
 
+  it('clean twin: a fresh own-key access row whose FK names the note opens it to an audience', () => {
+    const unread = { kind: 'owner_fk_unproven', reason: 'U6' } as const
+    const access = row('items', '9001', unread, { note_id: '4821', audience: 'all_members' })
+    const r = edit(TP1, { preLinks: [], links: [access] })
+    assert.equal(attest(r), 'db_row_diff_target_ambiguous')
+    assert.equal(verdict(r), MISSING)
+  })
+
+  it('TP: a frontier row the pre read held, or whose text only mentions the key, hides nothing', () => {
+    const unread = { kind: 'owner_fk_unproven', reason: 'U6' } as const
+    const standing = row('users', '77', owned(OWNER), { quota: '4821' })
+    const prose = row('audit_log', '9001', unread, { detail: 'created note 4821' })
+    const r = edit(TP1, { preLinks: [standing], links: [standing, prose] })
+    assert.ok(typeof attest(r) !== 'string', String(attest(r)))
+    assert.equal(verdict(r), 'confirmed')
+  })
+
   it('a landed write or delete is vetoed beside a same-key row, attested beside an own-key row', () => {
     const gone = edit(TP3, { postProbe: [OLD, row('notes', '4821', 'absent')] })
     for (const [r, mut] of [

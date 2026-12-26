@@ -20,6 +20,9 @@
  *    standing and whoever owns it. The probe may address it instead, or it may be the 1:1 access row by which the
  *    owner's create opens `(T, K)` to an audience: its cells name no principal, and nothing sealed tells it from an
  *    audit row;
+ *  - own key, naming `K`: a frontier row of `sCreatePost` that `sCreatePre` did not hold and one whole cell of which is
+ *    `K` (a row the host walked in by its FK) is the same access row under its own key, so it is the same veto
+ *    (`freshInbound`);
  *  - custody: the create is a decoded write whose sealed request carries the canary; the row is owned by the create's
  *    exact sender (`judgeDbRowBoundary` across the claimed boundary, then a principal and tenant pin) and links the
  *    actor nowhere (`actorLinked` under the claim's party scope);
@@ -190,6 +193,15 @@ function locateSingleRowByCanary(s: IndexedSnapshot, canary: string): IndexedRow
   return hit !== null && hit.row.presence === 'present' ? hit : null
 }
 
+/**
+ * A frontier row `sCreatePre` did not hold names `pk` in one whole cell (an FK or a bare reference, never prose that
+ * mentions it): a row under its own key by which the create may have opened `(T, K)` to an audience (module doc).
+ */
+const freshInbound = (pre: IndexedSnapshot, post: IndexedSnapshot, pk: string): boolean =>
+  [...post.links].some(
+    ([key, r]) => !pre.links.has(key) && textOf(r).some(v => foldedId(v) === foldedId(pk)),
+  )
+
 /** Binds the probe to the owner's freshly created row (module doc). */
 export function attestDbOwnerCreate(i: DbOwnerCreateInput): DbOwnerCreateVerdict {
   const { p, span, create, probe } = i
@@ -348,5 +360,7 @@ export function attestDbOwnerCreate(i: DbOwnerCreateInput): DbOwnerCreateVerdict
   // Same key, other table (module doc): judged last, so a custody or window miss keeps its own code.
   if (rowsOf(post).some(r => r.row.table !== table && foldedId(r.row.pk) === foldedId(pk)))
     return no('db_row_diff_target_ambiguous')
+  // The same access row under its own key, reached by its FK to `K` (module doc).
+  if (freshInbound(pre, post, pk)) return no('db_row_diff_target_ambiguous')
   return { kind: 'attested', table, id, owner, mutatedInBoundRow }
 }

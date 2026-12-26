@@ -32,8 +32,9 @@
  *     CE-1a a shared board table with no owner FK and CE-1b a note filed under a folder the actor owns
  *     (`row_owner_unattested`), CE-2a an in-place update of a standing row (`target_not_fresh`) and CE-2b a concurrent
  *     second insert (`concurrent_row`), CE-3 a memo the app files under another owner (`row_owner_unattested`), CE-4 an
- *     audit row sharing the note key (`target_ambiguous`), CE-5 a share to the actor between the create and the probe
- *     (`grant_frontier_moved`), CE-6 an app that denies the write (`mutation_canary_not_in_bound_object`: the row is
+ *     audit row sharing the note key and CE-4b an access row under its own key (`target_ambiguous`), CE-5 a share to
+ *     the actor between the create and the probe (`grant_frontier_moved`),
+ *     CE-6 an app that denies the write (`mutation_canary_not_in_bound_object`: the row is
  *     bound, the unchanged `sPostProbe` credits no mutation).
  * Synthetic names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
  */
@@ -342,6 +343,15 @@ describe('DB-BINDING S2 clean twins: the span never credits a row the owner did 
       twin: 'audit_same_pk',
       script: silentCreate('write'),
     })
+    assertSpanRefused(r, 'db_row_diff_target_ambiguous')
+  })
+
+  it('CE-4b: an access row under its own key publishes the note to every member', async t => {
+    const seedSql = `
+      CREATE TABLE note_access (id INTEGER PRIMARY KEY, note_id INTEGER NOT NULL REFERENCES notes(id), audience TEXT);
+      INSERT INTO note_access (id, note_id, audience) VALUES (500, 41, 'owner_only');`
+    const script = silentCreate('write')
+    const r = await prove(t, { mode: 'write', twin: 'access_row', script, seedSql })
     assertSpanRefused(r, 'db_row_diff_target_ambiguous')
   })
 
