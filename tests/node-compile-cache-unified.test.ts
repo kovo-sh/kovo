@@ -4,7 +4,7 @@
  * run-fast-tests.sh all resolve `$HOME/.cache/kovo/node-compile-cache` (no `kovo-node-compile-cache` /
  * `$XDG_CACHE_HOME` split), and the worker spawn path never walks or prunes the cache.
  */
-import { test } from 'node:test'
+import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
@@ -25,6 +25,7 @@ import {
   nodeCompileCacheShellLines,
 } from '../scripts/lib/node-compile-cache.mts'
 import { remoteGateCacheLines } from '../scripts/lib/pool-remote-run.mts'
+import { buildHermeticTestEnv } from '../scripts/runtime-profile.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 const { REMOTE_COMPILE_CACHE } = (await import('../scripts/pool-scheduler.mjs' as string)) as {
   REMOTE_COMPILE_CACHE: string
@@ -94,73 +95,17 @@ test('opt-out, explicit dir and an unwritable home keep their semantics', t => {
   assert.equal(res.env.NODE_COMPILE_CACHE, undefined)
 })
 
-test('run-fast-tests.sh prunes a large backlog oldest-first in batched rm calls, never one fork per file', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'ncc-prune-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const cache = join(root, 'cache')
-  const entries = join(cache, 'v26')
-  const bin = join(root, 'bin')
-  const suites = join(root, 'tests')
-  const rmLog = join(root, 'rm.log')
-  for (const d of [entries, bin, suites]) mkdirSync(d, { recursive: true })
-  // 512 entries of 4 KiB = twice the 1 MiB cap; entry i was last read at second i, so low names are the LRU victims.
-  const names = Array.from({ length: 512 }, (_, i) => i.toString(16).padStart(8, '0'))
-  names.forEach((name, i) => {
-    writeFileSync(join(entries, name), Buffer.alloc(4096, 1))
-    utimesSync(join(entries, name), 1_000_000 + i, 1_000_000 + i)
-  })
-  writeFileSync(
-    join(suites, 'one.test.ts'),
-    "import { test } from 'node:test'\ntest('ok', () => {})\n",
-  )
-  const quarantine = join(root, 'q.json')
-  writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
-  // PATH shim: logs the cache entries each real `rm` process was handed (one line per fork).
-  const realRm = execFileSync('sh', ['-c', 'command -v rm'], { encoding: 'utf8' }).trim()
-  const shim = `#!/bin/sh\ncase "$*" in *"$RM_SHIM_DIR"*) echo "$#" >>"$RM_SHIM_LOG";; esac\nexec ${realRm} "$@"\n`
-  writeFileSync(join(bin, 'rm'), shim, { mode: 0o755 })
-  const args = ['--suites-only', '--jobs', '1', '--tests-dir', suites, '--quarantine', quarantine]
-  const res = await spawnAsync(t, 'bash', [join(ROOT, 'scripts/run-fast-tests.sh'), ...args], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
-      PATH: `${bin}:${process.env.PATH ?? ''}`,
-      RM_SHIM_DIR: entries,
-      RM_SHIM_LOG: rmLog,
-      KOVO_CACHE_DIR: join(root, 'kovo-cache'),
-      KOVO_FAST_TEST_TIMINGS: '0',
-      KOVO_FAST_TEST_COMPILE_CACHE: cache,
-      KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB: '1',
-      KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB: '0',
-    },
-    signal: t.signal,
-  })
-  assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
-  const kept = readdirSync(entries)
-    .filter(n => names.includes(n))
-    .sort()
-  assert.ok(kept.length > 0 && kept.length <= 256, `pruned down to the cap: ${kept.length} kept`)
-  assert.deepEqual(kept, names.slice(-kept.length), 'the least recently read entries went first')
-  const forks = readFileSync(rmLog, 'utf8').trim().split('\n')
-  assert.equal(
-    forks.length,
-    1,
-    `${names.length - kept.length} victims took ${forks.length} rm process(es)`,
-  )
-})
+const RUN_FAST_TESTS = join(ROOT, 'scripts/run-fast-tests.sh')
 
-test('a scoped (--files) run and a full-lane run hand test children the same compile-cache env', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'ncc-modes-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+/** A tests dir whose one test records the NODE_COMPILE_CACHE of a process IT starts: the env an engine child compiles under. */
+function probeSuite(root: string) {
   const suites = join(root, 'tests')
-  const home = join(root, 'home')
-  for (const d of [suites, home]) mkdirSync(d, { recursive: true })
+  mkdirSync(suites, { recursive: true })
   const file = join(suites, 'probe.test.ts')
   const seen = join(root, 'seen')
-  // The probe records what a process STARTED BY a test sees: the env an engine child compiles under.
   writeFileSync(
     file,
-    `import { test } from 'node:test'
+    `import { describe, test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 test('probe', () => {
@@ -171,13 +116,112 @@ test('probe', () => {
   )
   const quarantine = join(root, 'q.json')
   writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
-  const modes = {
+  return {
+    seen,
     scoped: ['--files', file],
     full: ['--suites-only', '--jobs', '1', '--tests-dir', suites, '--quarantine', quarantine],
   }
+}
+
+// The two real end-to-end runs (one per mode) overlap.
+describe('run-fast-tests.sh owns the compile cache of its test children', { concurrency: true }, () => {
+  test('a full-lane run prunes a large backlog oldest-first in batched rm calls, never one fork per file', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'ncc-prune-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const cache = join(root, 'cache')
+    const entries = join(cache, 'v26')
+    const bin = join(root, 'bin')
+    const rmLog = join(root, 'rm.log')
+    for (const d of [entries, bin]) mkdirSync(d, { recursive: true })
+    const suite = probeSuite(root)
+    // 512 entries of 4 KiB = twice the 1 MiB cap; entry i was last read at second i, so low names are the LRU victims.
+    const names = Array.from({ length: 512 }, (_, i) => i.toString(16).padStart(8, '0'))
+    names.forEach((name, i) => {
+      writeFileSync(join(entries, name), Buffer.alloc(4096, 1))
+      utimesSync(join(entries, name), 1_000_000 + i, 1_000_000 + i)
+    })
+    // PATH shim: logs the cache entries each real `rm` process was handed (one line per fork).
+    const realRm = execFileSync('sh', ['-c', 'command -v rm'], { encoding: 'utf8' }).trim()
+    const shim = `#!/bin/sh\ncase "$*" in *"$RM_SHIM_DIR"*) echo "$#" >>"$RM_SHIM_LOG";; esac\nexec ${realRm} "$@"\n`
+    writeFileSync(join(bin, 'rm'), shim, { mode: 0o755 })
+    const res = await spawnAsync(t, 'bash', [RUN_FAST_TESTS, ...suite.full], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+        RM_SHIM_DIR: entries,
+        RM_SHIM_LOG: rmLog,
+        KOVO_CACHE_DIR: join(root, 'kovo-cache'),
+        KOVO_FAST_TEST_TIMINGS: '0',
+        KOVO_FAST_TEST_COMPILE_CACHE: cache,
+        KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB: '1',
+        KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB: '0',
+      },
+      signal: t.signal,
+    })
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+    const kept = readdirSync(entries)
+      .filter(n => names.includes(n))
+      .sort()
+    assert.ok(kept.length > 0 && kept.length <= 256, `pruned down to the cap: ${kept.length} kept`)
+    assert.deepEqual(kept, names.slice(-kept.length), 'the least recently read entries went first')
+    const forks = readFileSync(rmLog, 'utf8').trim().split('\n')
+    assert.equal(
+      forks.length,
+      1,
+      `${names.length - kept.length} victims took ${forks.length} rm process(es)`,
+    )
+    assert.equal(readFileSync(suite.seen, 'utf8'), cache, 'its test children compile into that cache')
+  })
+
+  test('a scoped (--files) run hands an opted-out cache to its test children', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'ncc-modes-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const suite = probeSuite(root)
+    const res = await spawnAsync(t, 'bash', [RUN_FAST_TESTS, ...suite.scoped], {
+      cwd: ROOT,
+      env: {
+        ...runnerEnv(root),
+        KOVO_NODE_COMPILE_CACHE: '0',
+        NODE_COMPILE_CACHE: join(root, 'explicit'),
+      },
+      signal: t.signal,
+    })
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+    assert.equal(readFileSync(suite.seen, 'utf8'), 'unset')
+  })
+})
+
+function runnerEnv(root: string): Record<string, string> {
+  return {
+    PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+    HOME: join(root, 'home'),
+    TMPDIR: process.env.TMPDIR ?? tmpdir(),
+    KOVO_CACHE_DIR: join(root, 'kovo-cache'),
+    KOVO_FAST_TEST_TIMINGS: '0',
+  }
+}
+
+test('a scoped (--files) run and a full-lane run hand test children the same compile-cache env', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'ncc-modes-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const suite = probeSuite(root)
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  // PATH shim: run-fast-tests.sh runs for real up to its runner, whose env it records. Both runners build every child
+  // env with buildHermeticTestEnv (the two end-to-end runs above), applied here to what the runner was handed.
+  const shim = `#!/bin/sh
+case "$1" in
+  scripts/lib/fast-test-hang-classifier.mts) mode=scoped ;;
+  --input-type=module) mode=full ;;
+  *) exit 0 ;;
+esac
+printf '%s %s' "$mode" "\${NODE_COMPILE_CACHE-unset}" >"$SEEN"
+`
+  writeFileSync(join(bin, 'node'), shim, { mode: 0o755 })
   const explicit = join(root, 'explicit')
   const cases: { name: string; env: Record<string, string>; want: string }[] = [
-    { name: 'default', env: {}, want: join(home, SHARED) },
+    { name: 'default', env: {}, want: join(root, 'home', SHARED) },
     { name: 'explicit dir', env: { NODE_COMPILE_CACHE: explicit }, want: explicit },
     {
       name: 'opt-out beats an inherited dir',
@@ -185,23 +229,23 @@ test('probe', () => {
       want: 'unset',
     },
   ]
-  for (const c of cases) {
-    for (const [mode, args] of Object.entries(modes)) {
-      rmSync(seen, { force: true })
-      const res = await spawnAsync(t, 'bash', [join(ROOT, 'scripts/run-fast-tests.sh'), ...args], {
+  const runs = cases.flatMap(c => (['scoped', 'full'] as const).map(mode => ({ ...c, mode })))
+  await Promise.all(
+    runs.map(async ({ name, env, want, mode }, i) => {
+      const seen = join(root, `seen-${i}`)
+      const base = runnerEnv(root)
+      const res = await spawnAsync(t, 'bash', [RUN_FAST_TESTS, ...suite[mode]], {
         cwd: ROOT,
-        env: {
-          PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
-          HOME: home,
-          TMPDIR: process.env.TMPDIR ?? tmpdir(),
-          KOVO_CACHE_DIR: join(root, 'kovo-cache'),
-          KOVO_FAST_TEST_TIMINGS: '0',
-          ...c.env,
-        },
+        env: { ...base, PATH: `${bin}:${base.PATH}`, SEEN: seen, ...env },
         signal: t.signal,
       })
-      assert.equal(res.status, 0, `${c.name} / ${mode}: ${res.stdout}\n${res.stderr}`)
-      assert.equal(readFileSync(seen, 'utf8'), c.want, `${c.name} / ${mode}`)
-    }
-  }
+      assert.equal(res.status, 0, `${name} / ${mode}: ${res.stdout}\n${res.stderr}`)
+      const [ran, ...dir] = readFileSync(seen, 'utf8').split(' ')
+      assert.equal(ran, mode, `${name}: the runner of this mode started`)
+      const cache = dir.join(' ')
+      const baseEnv = { HOME: base.HOME, ...(cache === 'unset' ? {} : { NODE_COMPILE_CACHE: cache }) }
+      const child = buildHermeticTestEnv(join(root, `sandbox-${i}`), { baseEnv })
+      assert.equal(child.NODE_COMPILE_CACHE ?? 'unset', want, `${name} / ${mode}`)
+    }),
+  )
 })

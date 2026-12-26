@@ -89,14 +89,20 @@ const digestPackagePolicy: OnPackageImport = (spec, abs) => {
     )
 }
 
-/** Local specifiers of one module; a non-literal dynamic import throws, a package import goes to `onPackage`. */
-function localSpecifiers(abs: string, text: string, onPackage: OnPackageImport): string[] {
-  const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
-  const out: string[] = []
-  const take = (spec: string, typeOnly: boolean): void => {
-    if (spec.startsWith('.')) out.push(spec)
-    else if (!typeOnly && !spec.startsWith('node:')) onPackage(spec, abs)
-  }
+/** One import of a module text, in visit order; `opaque` is a non-literal dynamic import. */
+type ModuleImport =
+  | { readonly kind: 'spec'; readonly spec: string; readonly typeOnly: boolean }
+  | { readonly kind: 'opaque' }
+
+function parseModuleImports(text: string): ModuleImport[] {
+  const sf = ts.createSourceFile(
+    'module.ts',
+    text,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS,
+  )
+  const out: ModuleImport[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       // A type-only package import is erased at runtime; a local one is still hashed (over-invalidation only).
@@ -104,18 +110,35 @@ function localSpecifiers(abs: string, text: string, onPackage: OnPackageImport):
         ? node.importClause?.isTypeOnly === true
         : node.isTypeOnly
       if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier))
-        take(node.moduleSpecifier.text, typeOnly)
+        out.push({ kind: 'spec', spec: node.moduleSpecifier.text, typeOnly })
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const arg = node.arguments[0]
-      if (!arg || !ts.isStringLiteralLike(arg))
-        throw new Error(
-          `static-check-file-cache: ${abs} has a non-literal dynamic import the rule digest cannot follow`,
-        )
-      take(arg.text, false)
+      if (arg && ts.isStringLiteralLike(arg))
+        out.push({ kind: 'spec', spec: arg.text, typeOnly: false })
+      else out.push({ kind: 'opaque' })
     }
     ts.forEachChild(node, visit)
   }
   visit(sf)
+  return out
+}
+
+/** Module text -> its imports (a pure function of the text): closures sharing helper modules parse each one once. */
+const importsByText = new Map<string, readonly ModuleImport[]>()
+
+/** Local specifiers of one module; a non-literal dynamic import throws, a package import goes to `onPackage`. */
+function localSpecifiers(abs: string, text: string, onPackage: OnPackageImport): string[] {
+  let imports = importsByText.get(text)
+  if (imports === undefined) importsByText.set(text, (imports = parseModuleImports(text)))
+  const out: string[] = []
+  for (const i of imports) {
+    if (i.kind === 'opaque')
+      throw new Error(
+        `static-check-file-cache: ${abs} has a non-literal dynamic import the rule digest cannot follow`,
+      )
+    if (i.spec.startsWith('.')) out.push(i.spec)
+    else if (!i.typeOnly && !i.spec.startsWith('node:')) onPackage(i.spec, abs)
+  }
   return out
 }
 
