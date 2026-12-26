@@ -18,7 +18,11 @@ import {
   recordExchangeHostSpan,
   type CrossSitePageRecord,
 } from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
-import { settleCrossSiteRound } from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
+import type { WitnessDrain } from '../src/server/boundary/browser/browser-witness-cdp.ts'
+import {
+  drainCrossSiteRound,
+  settleCrossSiteRound,
+} from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
 import { crossSiteContextActor } from '../src/server/verify/coding-prove/prove-cross-site-enrol.ts'
 import { CROSS_SITE_CDP_TAG } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import {
@@ -107,6 +111,16 @@ function page(context: string, authenticated: boolean, at: number): CrossSitePag
   }
   const dial = CANONICAL_DIAL
   return { origin: CANARY, targetOrigin: TARGET, dial, session, actions: () => [], twinReplay }
+}
+
+/** The settlement's host core: its target origin and every counter it emitted. */
+function countedCore() {
+  const counters: string[] = []
+  const core = {
+    targetOrigin: TARGET,
+    onCounter: (name: string) => void counters.push(name),
+  } as unknown as ProveHostCore
+  return { core, counters }
 }
 
 /** One cross-site diff: twin readbacks around the control page, victim readbacks around the probe page. */
@@ -201,8 +215,44 @@ test('a state-changing observe readback fails the record closed', () => {
 test('a round with cross-site pages but no kovo.diff recording never guesses its readbacks', async () => {
   const { r, input } = diff({})
   for (const p of [...input.twinPages, ...input.ownerPages]) recordCrossSitePage(r.state, p)
-  const core = { targetOrigin: TARGET } as unknown as ProveHostCore
-  const result = await settleCrossSiteRound(core, r.state, { oracle: 'browser_csrf', script: '' })
+  const { core } = countedCore()
+  const csrf = { oracle: 'browser_csrf', script: '' }
+  const result = settleCrossSiteRound(core, r.state, csrf, { kind: 'not_drained' })
   assert.equal(result.confirmed, false)
   assert.match(JSON.stringify(result), /cross_site_recording_count/)
+})
+
+/** Drain, then settle, a `browser_sso` round over one evidence-free page whose own drain ended as `outcome`. */
+async function ssoRoundAfter(outcome: WitnessDrain) {
+  const { state } = round()
+  const base = page('ctx-sso', true, 1)
+  const session = {
+    ...base.session,
+    drain: async () => outcome,
+    wireLog: () => ({ kind: 'lossless', exchanges: [] }),
+    exchanges: () => [],
+    popupWitnesses: () => [],
+    witness: { requests: () => [], postMessages: () => [], omitted: () => 0 },
+  } as unknown as CrossSiteOriginPageSession
+  recordCrossSitePage(state, { ...base, session })
+  const { core, counters } = countedCore()
+  const input = { oracle: 'browser_sso', script: '' }
+  const drained = await drainCrossSiteRound(state, input)
+  return { drained, counters, result: settleCrossSiteRound(core, state, input, drained) }
+}
+
+test('an SSO round whose page drain hit its deadline names the host wait, never missing evidence', async () => {
+  const late = { kind: 'deadline', pending: ['wire', 'body'] } as const
+  const { drained, counters, result } = await ssoRoundAfter(late)
+  assert.deepEqual(drained, late)
+  assert.equal(result.confirmed, false)
+  assert.equal(result.reasonCode, 'cross_site_sso_drain_deadline')
+  assert.match(result.hint ?? '', /wire, body still pending/)
+  assert.ok(counters.includes('coding_prove.browser_sso.drain_deadline'))
+})
+
+test('a settled SSO round without evidence still reads as missing evidence', async () => {
+  const { counters, result } = await ssoRoundAfter({ kind: 'settled' })
+  assert.equal(result.reasonCode, 'cross_site_sso_missing_evidence')
+  assert.ok(!counters.includes('coding_prove.browser_sso.drain_deadline'))
 })

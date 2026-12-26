@@ -195,7 +195,8 @@ interface KovoBrowserVisitResult {
   readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
   /** Did the page settle? Only \`quiesced\` was observed settled: a silent binding (0 callbacks) proves nothing otherwise. */
   readonly hydration:
-    | { readonly kind: 'quiesced'; readonly cycles: number; readonly network: 'observed' | 'unobserved'; readonly elapsedMs: number }
+    | { readonly kind: 'quiesced'; readonly cycles: number; readonly elapsedMs: number }
+    | { readonly kind: 'dom_idle_network_unobserved'; readonly cycles: number; readonly reason: string; readonly elapsedMs: number }
     | { readonly kind: 'budget_exhausted'; readonly cycles: number; readonly inflightRequests: number; readonly elapsedMs: number }
     | { readonly kind: 'unreadable'; readonly reason: string; readonly elapsedMs: number }
 }

@@ -27,7 +27,13 @@ import {
   type CdpWitnessSession,
   type CdpWitnessTarget,
 } from './browser-witness-wire-ledger.ts'
-import type { CdpWitnessBus, CdpWitnessConsumer } from './browser-witness-cdp.ts'
+import {
+  mergeWitnessDrains,
+  witnessDrainOf,
+  type CdpWitnessBus,
+  type CdpWitnessConsumer,
+  type WitnessDrain,
+} from './browser-witness-cdp.ts'
 import { WitnessRetention } from './witness-retention.ts'
 import type { HostExecutionAttestor } from './scoped-browser-types.ts'
 
@@ -217,7 +223,7 @@ export interface CrossSiteCdpWitness {
    * task turn in the witness world (a click's scheduled form submission enters CDP), and every load and request that
    * turn started settled; `signal` bounds the wait.
    */
-  drain(signal: AbortSignal): Promise<void>
+  drain(signal: AbortSignal): Promise<WitnessDrain>
   /** Freeze the frame-survival facts at page teardown: later detaches are the teardown itself, never a frame bust. */
   sealSurvival(): void
 }
@@ -569,23 +575,29 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
       return latest
     }
 
-    const drain = async (signal: AbortSignal): Promise<void> => {
-      const aborted = new Promise<void>(r =>
-        signal.addEventListener('abort', () => r(), { once: true }),
-      )
-      await bus.attachesSettled(signal)
+    const drain = async (signal: AbortSignal): Promise<WitnessDrain> => {
+      const aborted = new Promise<void>(r => {
+        if (signal.aborted) r()
+        else signal.addEventListener('abort', () => r(), { once: true })
+      })
+      const attached = await bus.attachesSettled(signal)
       // One task turn in each OOPIF's witness world (page scripts cannot stall it). A rejection means the context is
       // already gone: the frame navigated, so its request already entered CDP; either outcome completes the flush.
+      let unflushed = 0
+      const flushEnded = (): void => void (unflushed -= 1)
       const flushes = bus.children().map(child => {
         const contextId = witnessContextOf(child)
         if (contextId === null) return Promise.resolve()
+        unflushed += 1
         const expression = 'new Promise(r => setTimeout(r, 0))'
         return child
           .send('Runtime.evaluate', { expression, contextId, awaitPromise: true })
           .then(flushEnded, flushEnded)
       })
       await Promise.race([Promise.all(flushes), aborted])
-      await bus.drain(signal, () => true)
+      // An unfinished task turn may still issue a request the wire has not seen.
+      const flushed = witnessDrainOf(unflushed > 0 ? ['wire'] : [])
+      return mergeWitnessDrains([attached, flushed, await bus.drain(signal, () => true)])
     }
 
     return {
@@ -623,9 +635,6 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
   }
   return { consumer, over }
 }
-
-/** A witness-world flush completed, or its context was destroyed by a navigation (both end the task turn). */
-const flushEnded = (): void => undefined
 
 function reportOopifFailure(targetId: string): (err: unknown) => void {
   return err =>

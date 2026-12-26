@@ -31,6 +31,7 @@ import {
   type CdpWitnessBus,
   type CdpWitnessConsumer,
   type HostCdpSession,
+  type WitnessDrain,
 } from './browser-witness-cdp.ts'
 import {
   cdpHeaderLines,
@@ -435,7 +436,7 @@ export interface CrossSiteWireRecorder {
   /** The page is gone: settle every WebSocket still open on it. */
   teardown(): void
   /** Wait for every started load, issued request and WebSocket handshake of this page to settle. */
-  drain(signal: AbortSignal): Promise<void>
+  drain(signal: AbortSignal): Promise<WitnessDrain>
 }
 
 /** Open `page`'s witness bus and record its wire. Call after the page exists and before it navigates. */

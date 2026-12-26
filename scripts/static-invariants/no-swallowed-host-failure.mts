@@ -2,7 +2,8 @@
  * Swallowed host custody failure guard (type-safety migration wave A). A browser, sign-in, lab-sensor or host-send
  * step that failed must reach its reader as a typed arm: an empty answer reads as "clean", and a silent twin on a page
  * the attestation binding never reached is a false confirmation. Zero baseline, five shapes:
- *  1. `attachToPage(...)` / `attachToCdp(...)` whose receipt nobody reads;
+ *  1. `attachToPage(...)` / `attachToCdp(...)` whose receipt nobody reads, or a browser witness `drain(...)` whose
+ *     `settled | deadline` outcome nobody reads (a cut wait would pass for a settled page);
  *  2. a hardcoded `bindingInstalled: true` in `verify/**` (it is a host observation: read the install receipt);
  *  3. an empty `catch {}`, or a rejection handler that only answers `undefined`, `null`, `''`, `[]` or `{}`;
  *  4. an argument-less `socket.destroy()` outside the one `finish` that settles the typed outcome;
@@ -37,6 +38,11 @@ const LAB_SENSORS = [
 /** Readers of persisted receipts: rule 5 only. */
 const RECEIPT_READERS = ['src/server/app/export/']
 const ATTACH: ReadonlySet<string> = new Set(['attachToPage', 'attachToCdp'])
+/** Browser witness custody, whose `drain` answers how the wait ended (other subsystems' `drain` answers nothing). */
+const WITNESS_DRAIN = [
+  'src/server/boundary/browser/',
+  'src/server/verify/coding-prove/prove-browser',
+]
 const IN_PAGE: ReadonlySet<string> = new Set(['evaluate', 'evaluateHandle', 'addInitScript'])
 
 const under = (file: string, prefixes: readonly string[]): boolean =>
@@ -122,6 +128,7 @@ function violationsOf(file: string, sf: ts.SourceFile): string[] {
   const out: string[] = []
   const custody = under(file, HOST_CUSTODY)
   const swallowScoped = custody || under(file, LAB_SENSORS)
+  const witnessDrain = under(file, WITNESS_DRAIN)
   const receiptReader = under(file, RECEIPT_READERS)
   const flag = (node: ts.Node, message: string): void => {
     const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
@@ -150,6 +157,8 @@ function violationsOf(file: string, sf: ts.SourceFile): string[] {
     const call = memberCall(node)
     if (call !== null && ATTACH.has(call.name) && isDiscarded(node))
       flag(node, `discarded \`${call.name}(...)\` receipt; switch on its \`attached | failed\` arm`)
+    if (witnessDrain && call?.name === 'drain' && isDiscarded(node))
+      flag(node, 'discarded `drain(...)` outcome; switch on its `settled | deadline` arm')
     const handler =
       call?.name === 'catch'
         ? node.arguments[0]
@@ -176,6 +185,8 @@ const CLEAN: Readonly<Record<string, string>> = {
     'export async function open(attestor, page, report) {',
     '  const receipt = await attestor.attachToPage(page)',
     "  if (receipt.kind === 'failed') report(receipt)",
+    '  const drained = await page.drain(signal)',
+    "  if (drained.kind === 'deadline') report(drained)",
     "  await page.close().catch(report('handle_close'))",
     '  await page.evaluate(() => {',
     '    try { return document.cookie } catch {}',
@@ -225,6 +236,7 @@ export const invariant: RepoInvariant = {
         'export async function open(attestor, page, socket) {',
         '  await attestor.attachToPage(page)',
         '  void attestor.attachToCdp(page).catch(err => console.warn(err))',
+        '  await page.drain(signal)',
         '  try { page.url() } catch { /* ignore */ }',
         '  await page.close().catch(() => undefined)',
         '  const rows = await page.rows().catch(() => [])',

@@ -9,7 +9,6 @@ import type { RuntimeBrowserHydration } from '../../src/server/core/ports/kovo-s
 export const QUIESCED_HYDRATION: RuntimeBrowserHydration = Object.freeze({
   kind: 'quiesced',
   cycles: 1,
-  network: 'observed',
   elapsedMs: 0,
 })
 
@@ -20,7 +19,6 @@ export const QUIESCED_VISIT_OUTCOME = Object.freeze({
       kind: 'quiesced',
       cycles: 1,
       revealedDetails: 0,
-      network: 'observed',
       elapsedMs: 0,
     }),
     csp: Object.freeze({ kind: 'unarmed' }),

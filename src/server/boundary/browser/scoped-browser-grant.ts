@@ -270,9 +270,8 @@ function scrubSubresources(
 }
 
 /**
- * The visit's host-observed hydration outcome, relayed per closed visit outcome (never reduced to counters): a
- * `budget_exhausted` / `unreadable` visit was never observed settled, so its silent attestation binding is no
- * refutation downstream.
+ * The visit's host-observed hydration outcome, relayed per closed visit outcome (never reduced to counters): only a
+ * `quiesced` visit was observed settled, so the silent attestation binding of any other is no refutation downstream.
  */
 function hydrationOutcomeOf(
   r: BrowserVisitResult,
@@ -281,7 +280,16 @@ function hydrationOutcomeOf(
   switch (r.kind) {
     case 'quiesced': {
       const q = r.hydration.quiescence
-      return { kind: r.kind, cycles: q.cycles, network: q.network, elapsedMs: q.elapsedMs }
+      return { kind: r.kind, cycles: q.cycles, elapsedMs: q.elapsedMs }
+    }
+    case 'dom_idle_network_unobserved': {
+      const q = r.hydration.quiescence
+      return {
+        kind: r.kind,
+        cycles: q.cycles,
+        reason: redact(scrub(q.reason)),
+        elapsedMs: q.elapsedMs,
+      }
     }
     case 'budget_exhausted': {
       const q = r.hydration.quiescence

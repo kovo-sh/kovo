@@ -373,28 +373,36 @@ type BrowserVisitOf<Q extends BrowserHydrationQuiescence> = BrowserVisitFacts & 
 
 /**
  * Closed visit outcome, keyed by the visit's structural hydration quiescence. Only a `quiesced` visit was observed
- * settled, so only there is silence (zero binding callbacks, no attested / canary sink) evidence of absence. A
- * `budget_exhausted` or `unreadable` visit keeps its positive facts (an attested callback still happened) but its
- * silence proves nothing: every consumer switches on `kind` (with `assertNever`) before it reads sinks or callbacks
+ * settled, so only there is silence (zero binding callbacks, no attested / canary sink) evidence of absence. Every other
+ * visit keeps its positive facts (an attested callback still happened) but its silence proves nothing: every consumer
+ * switches on `kind` (with `assertNever`) before it reads sinks or callbacks
  * (`scripts/static-invariants/no-unchecked-browser-visit-sinks.mts`).
  */
 export type BrowserVisitResult =
   | BrowserVisitOf<Extract<BrowserHydrationQuiescence, { kind: 'quiesced' }>>
+  | BrowserVisitOf<Extract<BrowserHydrationQuiescence, { kind: 'dom_idle_network_unobserved' }>>
   | BrowserVisitOf<Extract<BrowserHydrationQuiescence, { kind: 'budget_exhausted' }>>
   | BrowserVisitOf<Extract<BrowserHydrationQuiescence, { kind: 'unreadable' }>>
 
 /**
  * Structural hydration quiescence of one isolated visit, bounded by the visit's own `timeoutMs` (no invented window):
- * `quiesced` = a full DOM idle cycle with zero mutations and zero in-flight requests (`network: 'unobserved'` when the
- * page exposed no CDP channel); `budget_exhausted` = the visit budget ran out first; `unreadable` = the page's cycle
- * read failed or returned a malformed result on the same document.
+ * `quiesced` = a full DOM idle cycle with zero mutations and zero in-flight requests; `dom_idle_network_unobserved` = the
+ * same DOM idle cycle on a page whose requests the host could not watch (`reason`), so one may still be in flight;
+ * `budget_exhausted` = the visit budget ran out first; `unreadable` = the page's cycle read failed or returned a
+ * malformed result on the same document.
  */
 export type BrowserHydrationQuiescence =
   | {
       readonly kind: 'quiesced'
       readonly cycles: number
       readonly revealedDetails: number
-      readonly network: 'observed' | 'unobserved'
+      readonly elapsedMs: number
+    }
+  | {
+      readonly kind: 'dom_idle_network_unobserved'
+      readonly cycles: number
+      readonly revealedDetails: number
+      readonly reason: string
       readonly elapsedMs: number
     }
   | {
