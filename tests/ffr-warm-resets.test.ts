@@ -1,7 +1,7 @@
 /**
  * Fast fork recovery, M3 + M4 (`<5s`, `$0`, no Docker): what an explore fork may be reused on, and how its database goes
  * back to `S_0` in place.
- *   1. Any writable mount the engine lists ends reuse, whatever method the round sent; a proof takes a clean heap only.
+ *   1. Any writable mount that is not the fork's own ends reuse, whatever method the round sent; a proof takes a clean heap only.
  *   2. The digest sees a burnt sequence value and a DDL change, so neither passes for `S_0` after a reset.
  *   3. SQLite goes back through its online backup (host-side, and by the container's own clients) under open handles; a
  *      busy file refuses.
@@ -181,6 +181,16 @@ function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged)
   return { host, forks, counters, explore, count }
 }
 
+/** A fork launched with its own clone of the primary's uploads, on an image that declares a `VOLUME`. */
+const LAUNCHED = {
+  launchArgv: ['run', '--mount', 'type=volume,source=kovo-clone-1,target=/app/uploads', 'app:1'],
+  hostOwned: ['/app/uploads'],
+}
+const FORK_MOUNTS = [
+  { Type: 'volume', Name: 'kovo-clone-1', Destination: '/app/uploads', RW: true },
+  { Type: 'volume', Name: 'c0'.repeat(32), Destination: '/var/cache/app', RW: true },
+]
+
 describe('M3: real mounts, never the HTTP method, decide whether a fork is kept', () => {
   it('a GET on a fork with a writable mount goes cold, though its DB reads back unchanged', async t => {
     const l = lab(t, { rootfs: 'read_only', writableMounts: ['/app/uploads'] })
@@ -210,20 +220,52 @@ describe('M3: real mounts, never the HTTP method, decide whether a fork is kept'
     await l.host.closeExploreForks()
   })
 
-  it('an unlisted image VOLUME counts, the host-owned mounts and a tmpfs do not', () => {
+  it('cloned mounts and an engine-minted image VOLUME reset and reuse one fork across real writes', async t => {
+    const l = lab(t, parseWriteSurface(JSON.stringify([false, FORK_MOUNTS]), LAUNCHED))
+    await l.explore('/touch', 'POST')
+    await l.explore('/touch', 'GET')
+    await l.explore('/health', 'GET')
+    assert.equal(l.count('explore_pod_reset'), 2, String(l.counters))
+    assert.equal(l.count('explore_reused'), 2)
+    assert.equal(l.count('explore_spent.writable_mounts'), 0)
+    assert.equal(l.count('explore_spent.db_rows_changed'), 0)
+    assert.deepEqual(l.forks, { checkedOut: 1, disposed: 0 })
+    await l.host.closeExploreForks()
+  })
+
+  it('one unowned writable host bind beside them still sends every round cold', async t => {
     const mounts = [
-      { Type: 'volume', Destination: '/var/cache/app', RW: true },
+      ...FORK_MOUNTS,
+      { Type: 'bind', Source: '/srv/up', Destination: '/up', RW: true },
+    ]
+    const surface = parseWriteSurface(JSON.stringify([false, mounts]), LAUNCHED)
+    assert.deepEqual(surface.writableMounts, ['/up'])
+    const l = lab(t, surface)
+    await l.explore('/touch', 'POST')
+    await l.explore('/health', 'GET')
+    assert.equal(l.count('explore_reused'), 0, String(l.counters))
+    assert.equal(l.count('explore_pod_reset'), 0)
+    assert.equal(l.count('explore_spent.writable_mounts'), 2)
+    assert.deepEqual(l.forks, { checkedOut: 2, disposed: 2 })
+  })
+
+  it('a volume handed over by name or without one counts; host-owned mounts and a tmpfs do not', () => {
+    const mounts = [
+      { Type: 'volume', Name: 'shared-cache', Destination: '/var/cache/app', RW: true },
+      { Type: 'volume', Destination: '/var/unnamed', RW: true },
       { Type: 'volume', Destination: '/data/', RW: true },
       { Type: 'bind', Destination: '/etc/app', RW: false },
       { Type: 'tmpfs', Destination: '/run', RW: true },
     ]
-    assert.deepEqual(parseWriteSurface(JSON.stringify([false, mounts]), ['/data']), {
+    const launchArgv = ['run', '-v', 'shared-cache:/var/cache/app', 'app:1']
+    const launched = { launchArgv, hostOwned: ['/data'] }
+    assert.deepEqual(parseWriteSurface(JSON.stringify([false, mounts]), launched), {
       rootfs: 'writable',
-      writableMounts: ['/var/cache/app'],
+      writableMounts: ['/var/cache/app', '/var/unnamed'],
     })
-    assert.deepEqual(parseWriteSurface('[true,null]', []), NO_MOUNTS)
+    assert.deepEqual(parseWriteSurface('[true,null]', launched), NO_MOUNTS)
     for (const answer of ['{}', '[true]', '[null,[]]', '[true,[{"Destination":"/x"}]]'])
-      assert.throws(() => parseWriteSurface(answer, []), /lab fork/, answer)
+      assert.throws(() => parseWriteSurface(answer, launched), /lab fork/, answer)
   })
 
   it('PROVE: a fork whose heap served a round is no FreshForkUniverse', () => {

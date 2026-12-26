@@ -442,7 +442,7 @@ export interface ProveForkUniverse {
   readonly dbSnapshots: ProveDbSnapshotPort
   /** Puts THIS fork's own databases back under its running app; `unbound` when nothing can (it then goes cold). */
   readonly warmReset: WarmPodResetPort
-  /** Where THIS fork's app container can persist a write: any writable mount ends its reuse. */
+  /** Where THIS fork's app container can persist a write: a writable mount not its own ends its reuse. */
   readonly writeSurface: ForkWriteSurface
   /** Whether a round already dialed THIS fork: a proof round installs a {@link FreshForkUniverse} alone. */
   readonly heap: PodHeapIsolation
