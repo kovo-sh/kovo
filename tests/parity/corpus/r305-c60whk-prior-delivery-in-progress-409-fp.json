@@ -4,10 +4,7 @@
   "archetype": "c60whk-webhook-control-binding",
   "description": "Review of P0 643a73dc8c: the first signed delivery is answered 409 because the receiver already holds it (in progress or processed). The tampered copy is then refused 422 as a reused idempotency key and the signed copy is replayed with 200, so no answer judged the signature. A conflict answer names a delivery, unlike the other 4xx. Clean twin: r305-c60whk-prior-refused-deliveries-tp.",
   "covers": {
-    "files": [
-      "src/server/kernel/receipts/proof-receipt-10.ts",
-      "src/server/kernel/receipts/webhook-inline-signature.ts"
-    ],
+    "files": ["src/server/kernel/causal/adapters/webhook-causal-adapter.ts"],
     "classes": [
       "webhook_forgery"
     ]

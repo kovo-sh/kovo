@@ -3,6 +3,7 @@
   "unbound": [],
   "exempt": {
     "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts::slotRequestsConsistent": "Veto polarity (QA-F25EF5CEB, R3-05 review): a declared race slot operationKey not 1:1 with its sealed fact operation fails race_unbound; nothing is cited. (2 raw selections exempt)",
+    "src/server/kernel/causal/adapters/webhook-causal-adapter.ts::sameRequest": "Lifts the prior-delivery veto (P0 643a73dc8c) only for an exact repeat of the control (actor, origin, method, target, headers, body); nothing is cited. (2 raw selections exempt)",
     "src/server/kernel/invariants/repeated-transition.ts::findVerifiedRepeatedTransition": "Veto polarity (QA-D4B5D17C7 n7): the stale-404 branch credits a deletion only when the read targets the probe object; nothing is cited. (1 raw selection exempt)",
     "src/server/kernel/invariants/state-witness.ts::isRefusedMutationReadbackUnattributed": "Refused-mutation scan only demands a baseline delta (veto polarity); the terminal exemption binds the decoded operation (BH86). (1 raw selection exempt)",
     "src/server/kernel/oracles/field-scope-rls.ts::isRestSibling": "Veto polarity (W3B1-FSR-01): a REST path sibling of the canonical read never credits an objectId-free projection; nothing is cited. (1 raw selection exempt)",
@@ -133,7 +134,7 @@
     "src/server/proof-receipt.ts::verifyReceipt": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/proof-receipt.ts::verifyRedirectRule": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/proof-receipt.ts::verifyTimingRule": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
-    "src/server/kernel/causal/adapters/webhook-causal-adapter.ts::adaptWebhookForgery": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
+    "src/server/kernel/causal/adapters/webhook-causal-adapter.ts::adaptWebhookForgery": "BH86-KERNEL-SELECTION-BINDING: 3 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/protocol/operation-ir.ts::protocolOperationsOverlapForPublicVeto": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/retry-governor.ts::deriveImpactRemediationCode": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them."
   },

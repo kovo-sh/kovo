@@ -4,10 +4,7 @@
   "archetype": "c60whk-webhook-control-binding",
   "description": "Review of P0 643a73dc8c: a receiver that ignores the inline signature accepts the tampered delivery, refuses its exact repeat 422 as a duplicate, and accepts the signed copy because its bytes are new. The earlier accepted copy carries the control signature, not the probe signature. Clean twin: r305-c60whk-prior-refused-deliveries-tp.",
   "covers": {
-    "files": [
-      "src/server/kernel/receipts/proof-receipt-10.ts",
-      "src/server/kernel/receipts/webhook-inline-signature.ts"
-    ],
+    "files": ["src/server/kernel/causal/adapters/webhook-causal-adapter.ts"],
     "classes": [
       "webhook_forgery"
     ]

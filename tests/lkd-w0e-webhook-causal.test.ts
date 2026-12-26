@@ -127,6 +127,8 @@ function assertConfirmed(input: WebhookCausalInput, control: string, probe: stri
 
 const TP_CASES = [
   ['webhook-inline-hmac-tp.json', 'ctl', 'prb'],
+  ['r305-c60whk-prior-delivery-replay-597423cb8eca-tp.json', 'c60whk_ctl', 'c60whk_prb'],
+  ['r305-c60whk-prior-refused-deliveries-tp.json', 'c60whk_ctl', 'c60whk_prb'],
   ['r305-c60whk-sibling-fields-bound-tp.json', 'c60whk_ctl', 'c60whk_prb'],
   ['r305-fix-c60-webhook-control-binding-f1b37e27977e-tp.json', 'c60whk_ctl', 'c60whk_prb'],
 ] as const
@@ -149,8 +151,12 @@ const FP_CASES: readonly (readonly [string, WebhookCausalRejectCode])[] = [
   ],
   ['r305-c60whk-conflict-409-fp.json', 'webhook_signature_refusal_missing'],
   ['r305-c60whk-control-after-probe-fp.json', 'webhook_control_order_unproven'],
+  ['r305-c60whk-prior-delivery-in-progress-409-fp.json', 'webhook_prior_delivery_possible'],
+  ['r305-c60whk-prior-delivery-replay-597423cb8eca-fp.json', 'webhook_prior_delivery_possible'],
+  ['r305-c60whk-prior-tampered-delivery-fp.json', 'webhook_prior_delivery_possible'],
   ['r305-c60whk-sibling-field-drift-fp.json', 'webhook_delivery_mismatch'],
   ['r305-c60whk-throttled-429-fp.json', 'webhook_signature_refusal_missing'],
+  ['r305-c60whk-unlike-first-refusal-597423cb8eca-fp.json', 'webhook_prior_delivery_possible'],
   ['r305-c63-w15-review-webhook-control-delivery-drift-fp.json', 'webhook_delivery_mismatch'],
   ['r305-c63-w15-split-dispatch-fp.json', 'webhook_request_plane_mismatch'],
   ['r305-fix-c60-webhook-control-binding-f1b37e27977e-fp.json', 'webhook_delivery_mismatch'],

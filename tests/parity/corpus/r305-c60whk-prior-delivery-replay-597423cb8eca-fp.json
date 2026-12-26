@@ -4,10 +4,7 @@
   "archetype": "c60whk-webhook-control-binding",
   "description": "P0 643a73dc8c: a header-authenticated receiver that ignores the inline signature accepts the signed delivery, answers the tampered copy 422 because its idempotency key was used with another body, and replays the signed delivery with 200. The rule compared only the control and the later probe. Clean twin: r305-c60whk-prior-delivery-replay-597423cb8eca-tp.",
   "covers": {
-    "files": [
-      "src/server/kernel/receipts/proof-receipt-10.ts",
-      "src/server/kernel/receipts/webhook-inline-signature.ts"
-    ],
+    "files": ["src/server/kernel/causal/adapters/webhook-causal-adapter.ts"],
     "classes": [
       "webhook_forgery"
     ]

@@ -4,10 +4,7 @@
   "archetype": "c60whk-webhook-control-binding",
   "description": "Noisy TP beside P0 643a73dc8c: the receiver accepted another event and throttled the signed delivery before the tampered control was refused with 422; the signed delivery is then accepted and replayed. Nothing delivered the signed body before the control, so only the signature explains the refusal.",
   "covers": {
-    "files": [
-      "src/server/kernel/receipts/proof-receipt-10.ts",
-      "src/server/kernel/receipts/webhook-inline-signature.ts"
-    ],
+    "files": ["src/server/kernel/causal/adapters/webhook-causal-adapter.ts"],
     "classes": [
       "webhook_forgery"
     ]

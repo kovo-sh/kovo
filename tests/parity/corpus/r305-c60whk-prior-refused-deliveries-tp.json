@@ -4,10 +4,7 @@
   "archetype": "c60whk-webhook-control-binding",
   "description": "Noisy TP beside r305-c60whk-prior-delivery-in-progress-409-fp and r305-c60whk-prior-tampered-delivery-fp: the signed delivery first met a 404 on a wrong route and an earlier tampered copy was refused with 400. A typed refusal delivers nothing, so only the signature explains the refused control.",
   "covers": {
-    "files": [
-      "src/server/kernel/receipts/proof-receipt-10.ts",
-      "src/server/kernel/receipts/webhook-inline-signature.ts"
-    ],
+    "files": ["src/server/kernel/causal/adapters/webhook-causal-adapter.ts"],
     "classes": [
       "webhook_forgery"
     ]
