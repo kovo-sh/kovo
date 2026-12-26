@@ -195,10 +195,7 @@ test('Tier 3: a kernel-reject row falls with its lead; a board-lead row never do
   assert.equal(h.retractAllBut('/kept'), 1)
   const standings = h.storage
     .listSourceEvidencedFindingsForRun(h.runId)
-    .map(f => [
-      f.pathTemplate,
-      f.intakeSource === 'board_lead' ? f.intakeSource : f.leadStanding,
-    ])
+    .map(f => [f.pathTemplate, f.intakeSource === 'board_lead' ? f.intakeSource : f.leadStanding])
   assert.deepEqual(Object.fromEntries(standings), {
     '/kept': { kind: 'standing' },
     '/refuted': { kind: 'lead_retracted' },

@@ -133,7 +133,10 @@ interface SourceEvidencedFindingsSource {
 type FindingRow = typeof sourceEvidencedFindings.$inferSelect
 
 /** The backing lead's joined columns (`null`: no such lead row, always so for a board lead). */
-type BackingLead = Pick<typeof verificationLeads.$inferSelect, 'id' | 'supersededByFindingId'> | null
+type BackingLead = Pick<
+  typeof verificationLeads.$inferSelect,
+  'id' | 'supersededByFindingId'
+> | null
 
 function leadStandingOf(lead: BackingLead): WireWitnessLeadStanding {
   if (lead === null) return { kind: 'lead_retracted' }
