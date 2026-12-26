@@ -117,11 +117,13 @@ const SIBLING_DENIAL: ObservedDenialFact = {
     persona: { handle: 'member_a', tenantRef: 'tenant-a' },
     path: `/api/orgs/${RESTRICTED_OBJECT}/members`,
     status: 403,
+    universe: { kind: 'unattested' },
   },
   served: {
     persona: { handle: 'owner_a', tenantRef: 'tenant-a' },
     path: `/api/orgs/${RESTRICTED_OBJECT}/members`,
     status: 200,
+    universe: { kind: 'unattested' },
   },
 }
 

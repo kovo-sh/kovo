@@ -384,6 +384,7 @@ export function g4ObservedDenialsOf(c: G4Case): readonly ObservedDenialFact[] {
       pathAndQuery: x.path,
       personaHandle: x.principal,
       status: x.status,
+      forkId: null,
     })),
     routes: c.siblingExchanges.map(x => ({
       origin,

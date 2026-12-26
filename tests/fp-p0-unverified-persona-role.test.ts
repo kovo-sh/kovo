@@ -131,8 +131,8 @@ function capsule(actor: KisPersona, extra: readonly KisFact[] = []): KernelInput
 const updateRefused = (who: KisPersona): ObservedDenialFact => ({
   method: 'PUT',
   routeTemplate: TEMPLATE,
-  refused: { persona: who, path: RUNBOOK, status: 403 },
-  served: { persona: OWNER, path: RUNBOOK, status: 200 },
+  refused: { persona: who, path: RUNBOOK, status: 403, universe: { kind: 'unattested' } },
+  served: { persona: OWNER, path: RUNBOOK, status: 200, universe: { kind: 'unattested' } },
 })
 
 const docOf = (snapshot: KernelInputSnapshotV1, observedDenials: readonly ObservedDenialFact[]) =>

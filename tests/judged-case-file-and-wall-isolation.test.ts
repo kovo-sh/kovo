@@ -389,22 +389,26 @@ const ROUTES = [
 }))
 const KEY_SECRET = 'k3y-SECRET-0123456789'
 
+/** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
+type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+
 const row = (
   method: string,
   pathAndQuery: string,
   personaHandle: string | null,
   status: number,
-  extra: Partial<BrokerExchangeOriginLike> = {},
-): BrokerExchangeOriginLike => ({
+  extra: Partial<BrokerRow> = {},
+): BrokerRow => ({
   origin: ORIGIN,
   method,
   pathAndQuery,
   personaHandle,
   status,
+  forkId: null,
   ...extra,
 })
 
-const BROKER_ROWS: readonly BrokerExchangeOriginLike[] = [
+const BROKER_ROWS: readonly BrokerRow[] = [
   // Sibling delete: the actor is refused twice (both indexed; the case file shows one per route), the owner is served.
   row('DELETE', `/api/orgs/org-a/api-keys/${KEY_SECRET}`, 'member_a', 403),
   row('DELETE', '/api/orgs/org-a/api-keys/k2', 'member_a', 403),
@@ -507,8 +511,18 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
     return {
       method: 'GET',
       routeTemplate: `/api/orgs/{orgId}/${role}-area`,
-      refused: { persona: { handle: `${role}_${tenantRef}`, tenantRef }, path, status: 403 },
-      served: { persona: { handle: 'root_a', tenantRef }, path, status: 200 },
+      refused: {
+        persona: { handle: `${role}_${tenantRef}`, tenantRef },
+        path,
+        status: 403,
+        universe: { kind: 'unattested' },
+      },
+      served: {
+        persona: { handle: 'root_a', tenantRef },
+        path,
+        status: 200,
+        universe: { kind: 'unattested' },
+      },
     }
   }
   const ladder = [...ranks.map(r => refusalOf(r)), refusalOf('owner', 'tenant-b')]
