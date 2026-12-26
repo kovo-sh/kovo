@@ -61,6 +61,11 @@ import {
   type RoomNote,
   registerPostLandSpec,
 } from './lib/postland-contract.mts'
+import {
+  type BundleRecordedWindow,
+  DEFAULT_MAX_AGE_HOURS,
+  staleness,
+} from './lib/proof-gt-bundle-provenance.mts'
 import { PROOF_GT_REPORT_SCHEMA } from './lib/proof-gt-pair-accounting.mts'
 import { acquirePidLock, readPidLockHolder, releasePidLock } from './lib/pid-claim.mts'
 
@@ -106,6 +111,12 @@ type ReplayOutcome =
         readonly regressed: number
         readonly newFpDecoys: number
       } | null
+      /** Which bundle was replayed and how old it is (telemetry: an old archive never fails a landing). */
+      readonly bundle: {
+        readonly sha256: string
+        readonly ageHours: number | null
+        readonly stale: boolean
+      }
       readonly reportPath: string
     }
   | { readonly kind: 'failed'; readonly detail: string }
@@ -223,13 +234,32 @@ function runBacklog(plan: PostLandPlan, event: MainLandingEvent, paths: Paths): 
 
 type ReplayRan = Extract<ReplayOutcome, { readonly kind: 'ran' }>
 
+/** The report's recording window (`unknown` unless it names a parseable start: read as stale). */
+function recordedWindowOf(report: Record<string, unknown>): BundleRecordedWindow {
+  const recorded = isRecord(report.provenance) ? report.provenance.recorded : null
+  if (!isRecord(recorded)) return { kind: 'unknown' }
+  const { kind, oldest, newest } = recorded
+  return (kind === 'stamped' || kind === 'http_date') &&
+    typeof oldest === 'string' &&
+    typeof newest === 'string' &&
+    !Number.isNaN(Date.parse(oldest))
+    ? { kind, oldest, newest }
+    : { kind: 'unknown' }
+}
+
 /** The `--json` report of a finished replay; null when it is missing or lacks its counters (no verdict). */
 function readReplayReport(reportPath: string, exitCode: number): ReplayRan | null {
   if (!existsSync(reportPath)) return null
   const report: unknown = JSON.parse(readFileSync(reportPath, 'utf8'))
-  if (!isRecord(report) || typeof report.fpP0 !== 'number' || typeof report.replayed !== 'number') {
+  if (
+    !isRecord(report) ||
+    typeof report.fpP0 !== 'number' ||
+    typeof report.replayed !== 'number' ||
+    typeof report.bundleSha256 !== 'string'
+  ) {
     return null
   }
+  const age = staleness({ recorded: recordedWindowOf(report) }, Date.now(), DEFAULT_MAX_AGE_HOURS)
   const d = report.delta
   const count = (v: unknown): number => (Array.isArray(v) ? v.length : 0)
   return {
@@ -244,6 +274,7 @@ function readReplayReport(reportPath: string, exitCode: number): ReplayRan | nul
           newFpDecoys: count(d.newFpDecoys),
         }
       : null,
+    bundle: { sha256: report.bundleSha256, ageHours: age.ageHours, stale: age.stale },
     reportPath,
   }
 }

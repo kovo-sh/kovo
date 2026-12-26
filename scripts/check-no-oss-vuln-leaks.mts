@@ -301,6 +301,24 @@ function git(cwd: string, args: readonly string[]): string {
   return r.stdout
 }
 
+/** Every target token (normalized, `-`-joined) a text carries. */
+export type TargetScanner = (text: string) => readonly string[]
+
+function targetsOf(privateTargets: string | undefined): Targets {
+  const poly = new Set(TARGET_TOKENS.map(t => t[0]))
+  const sha = new Set(TARGET_TOKENS.map(t => t[1]))
+  if (privateTargets !== undefined)
+    for (const name of readPrivateTargets(privateTargets))
+      (poly.add(tokenPoly(name)), sha.add(tokenHash(name)))
+  return { poly, sha }
+}
+
+/** The target-name scanner of this guard for one text (`privateTargets`: the `--private-targets` file). */
+export function targetScanner(privateTargets?: string): TargetScanner {
+  const matcher = targetMatcher(targetsOf(privateTargets))
+  return text => [...new Set(matcher(Buffer.from(text)).map(m => m.token))]
+}
+
 /** Plaintext private names as tokens, under the `TARGET_TOKENS` contract: `-`-joined parts plus, when multi-part, the compact join. */
 function readPrivateTargets(file: string): string[] {
   return readFileSync(file, 'utf8')
@@ -401,13 +419,7 @@ export function main(args: string[] = process.argv.slice(2), ctx?: StaticCheckCo
   const started = performance.now()
   let scan: Scan
   try {
-    const targets = {
-      poly: new Set(TARGET_TOKENS.map(t => t[0])),
-      sha: new Set(TARGET_TOKENS.map(t => t[1])),
-    }
-    if (values['private-targets'] !== undefined)
-      for (const name of readPrivateTargets(values['private-targets']))
-        (targets.poly.add(tokenPoly(name)), targets.sha.add(tokenHash(name)))
+    const targets = targetsOf(values['private-targets'])
     const root = git(ctx ? resolve(ctx.tree.root) : process.cwd(), [
       'rev-parse',
       '--show-toplevel',

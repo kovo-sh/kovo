@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @coord-callable: distill Proof-GT cassettes into TP scenarios, or export off-git recall repros
 /**
  * C103-W1-E (M6 / seam edge E8): off-git Proof-GT -> closed-vocabulary TP scenario distiller.
  *
@@ -11,12 +12,19 @@
  * must be a non-vacuous kernel rejection (0 FP). Only on `--write` is each fidelity-passing scenario written as
  * canonical `<registry>/<bodyHash16>.json`.
  *
+ * Twin gate: a kernel-confirmed case becomes an `active` scenario only when `pairAccounting` credits it (every recorded
+ * clean twin replayed and explicitly rejected, 0 confirming decoys); any other confirmation is `twin_gated_skipped`.
+ *
+ * `--export-repros <off-git dir>` instead bundles every kernel-rejected case with its clean-twin decoys for
+ * `scripts/proof-gt-replay.mts` (`lib/proof-gt-repro-export.mts`); it exits 1 on any confirming decoy.
+ *
  * Public stdout is aggregate-only: `scripts/lib/public-summary.mts` over the replay records plus one `distill` line
  * keyed by closed axis / outcome names. Per-case diagnostics (case ids, app slugs, hosts, routes) only ever reach an
  * off-git `--private-report` file (mode 0600).
  *
  * CLI: node scripts/proof-gt-distill.mts [--cassettes <path>] [--registry <dir>] [--write]
  *        [--format json|md|stdout] [--private-report <off-git path>]
+ *      node scripts/proof-gt-distill.mts --export-repros <off-git dir> [--cassettes <path>] [--format json|stdout]
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -37,13 +45,19 @@ import { createSeamPool, type SeamPool } from '../tests/helpers/quirk-kit/seam-p
 import { recipeOf, type ScenarioEntry } from '../tests/helpers/tp-scenarios/record-cell.ts'
 import { InvalidTwinCell, runTwinCell } from '../tests/helpers/tp-scenarios/twin-cell.ts'
 import { writeFileAtomic } from './lib/atomic-write.mts'
-import { type ShapeAxis, projectKisToScenario } from './lib/kis-shape.mts'
+import { type ShapeAxis, type ShapeProjection, projectKisToScenario } from './lib/kis-shape.mts'
 import {
   type ProofGtCassetteV1,
   type ProofGtReplayVerdict,
   readProofGtCassettes,
   replayCassette,
 } from './lib/proof-gt-cassette.mts'
+import { pairAccounting, type PairRow } from './lib/proof-gt-pair-accounting.mts'
+import {
+  exportRecallRepros,
+  renderReproExport,
+  ReproExportError,
+} from './lib/proof-gt-repro-export.mts'
 import {
   type CaseRecord,
   privateReport,
@@ -162,6 +176,8 @@ export async function verifyFidelity(
 
 export interface DistillTally {
   readonly projected: number
+  /** Confirmed cases `pairAccounting` does not credit (no clean twin, or one that did not reject): never promoted. */
+  readonly twinGated: number
   readonly mapped: number
   readonly unmapped: ReadonlyMap<ShapeAxis, number>
   readonly scenarios: number
@@ -256,15 +272,35 @@ export async function distill(opts: {
   const unmapped = new Map<ShapeAxis, number>()
   const realized = new Map<string, ScenarioEntry>()
   const outcomes = new Map<FidelityOutcome, number>()
+  const rows: PairRow[] = []
+  const projections: ShapeProjection[] = []
   let projected = 0
+  let twinGated = 0
   let mapped = 0
   for (const c of opts.cassettes) {
     const startedAt = Date.now()
     const replay = replayCassette(c)
     records.push(caseRecord(c, replay.verdict, startedAt))
-    if (c.isDecoy) continue
+    rows.push({
+      caseId: c.caseId,
+      app: c.app,
+      findingId: c.findingId,
+      pairedFindingIds: c.pairedFindingIds ?? [],
+      isDecoy: c.isDecoy,
+      kernelOracle: replay.snapshot.oracle,
+      verdictKind: replay.verdict.kind,
+    })
+    projections.push(projectKisToScenario(replay.snapshot, replay.verdict))
+  }
+  const { credited } = pairAccounting(rows)
+  for (const [i, row] of rows.entries()) {
+    if (row.isDecoy) continue
     projected += 1
-    const p = projectKisToScenario(replay.snapshot, replay.verdict)
+    if (row.verdictKind === 'confirmed' && credited[i] !== true) {
+      twinGated += 1
+      continue
+    }
+    const p = projections[i]!
     if (p.kind === 'unmapped') {
       bump(unmapped, p.axis)
       continue
@@ -300,6 +336,7 @@ export async function distill(opts: {
     records,
     tally: {
       projected,
+      twinGated,
       mapped,
       unmapped,
       scenarios: realized.size,
@@ -315,6 +352,7 @@ export async function distill(opts: {
 export function renderDistillLine(t: DistillTally): string {
   const parts = [
     `projected=${t.projected}`,
+    `twin_gated_skipped=${t.twinGated}`,
     `mapped=${t.mapped}`,
     ...[...t.unmapped.entries()]
       .sort(([a], [b]) => (a < b ? -1 : 1))
@@ -338,6 +376,8 @@ interface CliArgs {
   readonly write: boolean
   readonly format: OutputFormat
   readonly privateReport: string | null
+  /** Off-git output root of the recall-repro export (`null`: distill scenarios). */
+  readonly exportRepros: string | null
 }
 
 function parseCliArgs(argv: readonly string[]): CliArgs {
@@ -346,6 +386,7 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
   let write = false
   let format: OutputFormat = 'stdout'
   let priv: string | null = null
+  let exportRepros: string | null = null
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]
     if (flag === '--write') {
@@ -357,6 +398,7 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
     if (flag === '--cassettes') cassettes = value
     else if (flag === '--registry') registry = value
     else if (flag === '--private-report') priv = value
+    else if (flag === '--export-repros') exportRepros = resolve(value)
     else if (flag === '--format') {
       if (value !== 'json' && value !== 'md' && value !== 'stdout')
         throw new DistillError('proof-gt-distill: --format must be json|md|stdout')
@@ -364,12 +406,23 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
     } else throw new DistillError('proof-gt-distill: unknown argument')
     i += 1
   }
-  return { cassettes, registry, write, format, privateReport: priv }
+  if (exportRepros !== null && (write || priv !== null || format === 'md'))
+    throw new DistillError(
+      'proof-gt-distill: --export-repros excludes --write, --private-report and --format md',
+    )
+  return { cassettes, registry, write, format, privateReport: priv, exportRepros }
 }
 
 async function main(argv: readonly string[]): Promise<number> {
   try {
     const args = parseCliArgs(argv)
+    if (args.exportRepros !== null) {
+      const report = await exportRecallRepros(resolve(args.cassettes), args.exportRepros)
+      process.stdout.write(
+        args.format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : renderReproExport(report),
+      )
+      return report.cleanTwinFp === 0 ? 0 : 1
+    }
     const cassettes = readProofGtCassettes(args.cassettes)
     const result = await distill({ cassettes, registry: args.registry, write: args.write })
     if (args.privateReport !== null)
@@ -385,7 +438,9 @@ async function main(argv: readonly string[]): Promise<number> {
     const msg =
       err instanceof DistillError
         ? err.message
-        : `proof-gt-distill: failed (${err instanceof Error ? err.name : 'unknown'})`
+        : err instanceof ReproExportError
+          ? `proof-gt-distill: ${err.message}`
+          : `proof-gt-distill: failed (${err instanceof Error ? err.name : 'unknown'})`
     process.stderr.write(`${msg}\n`)
     return 2
   }

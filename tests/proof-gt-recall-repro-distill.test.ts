@@ -1,11 +1,20 @@
 /**
- * `scripts/c103-distill-recall-repros.mts` real-process contract over compact synthetic Proof-GT cassettes (tmp dir only,
- * zero host-path dependency): kernel-rejected targets distill with their same-app/same-oracle clean-twin decoys into
- * deterministic off-git repro bundles + manifest; `--replay` re-executes them, reports `rejected -> confirmed` flips, and
- * enforces 0.0% clean-twin FP (exit 1 on any confirming decoy); in-repo `--out` and a missing archive fail closed.
+ * `scripts/proof-gt-distill.mts` real-process contract over compact synthetic Proof-GT cassettes (tmp dir only, zero
+ * host-path dependency). `--export-repros`: kernel-rejected targets export with their same-app/same-oracle clean-twin
+ * decoys into deterministic off-git repro bundles + manifest that `proof-gt-replay.mts` replays, at 0.0% clean-twin FP
+ * (exit 1 on any confirming decoy); an in-repo output, a foreign output dir and a missing archive fail closed. Distill
+ * mode: a confirmation no clean twin credits is never promoted.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -25,7 +34,7 @@ import {
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
-const CLI = join(REPO_ROOT, 'scripts', 'c103-distill-recall-repros.mts')
+const CLI = join(REPO_ROOT, 'scripts', 'proof-gt-distill.mts')
 const ORIGIN = 'http://127.0.0.1'
 const MARK = 'kovo_rb_c103distill0a1b2c3d4e5f60718'
 const OWNER_FP = 'owner-credential-fingerprint-01'
@@ -236,11 +245,13 @@ const bundleCases = (path: string): string[] =>
     .filter(l => l !== '')
     .map(l => (JSON.parse(l) as { caseId: string }).caseId)
 
-test('distill: rejected target + paired decoy -> deterministic off-git repro, 0.0% FP, replay command', async t => {
+const exportTo = (src: string, out: string): string[] => ['--cassettes', src, '--export-repros', out]
+
+test('export: rejected target + paired decoy -> deterministic off-git repro, 0.0% FP, replay command', async t => {
   const dir = scratch(t)
   const src = archive(dir, [CONFIRMED, DECOY, REJECTED, OTHER_APP_DECOY])
   const out = join(dir, 'out')
-  const r = await run(t, ['--cassettes', src, '--out', out, '--format', 'json'])
+  const r = await run(t, [...exportTo(src, out), '--format', 'json'])
   assert.equal(r.status, 0, r.stderr)
   const rep = JSON.parse(r.stdout)
   assert.equal(rep.archive, 'rep12-latest')
@@ -256,7 +267,7 @@ test('distill: rejected target + paired decoy -> deterministic off-git repro, 0.
   assert.equal(rep.clusters.length, 1)
   assert.equal(rep.clusters[0].oracleId, 'intra_tenant_rbac')
   assert.equal(rep.clusters[0].targets, 1)
-  assert.match(rep.replayCommand, /^node scripts\/c103-distill-recall-repros\.mts --replay /)
+  assert.match(rep.replayCommand, /^node scripts\/proof-gt-replay\.mts --cassettes .* --fail-on-fp$/)
 
   const repDir = join(out, 'rep12-latest')
   const m = readManifest(repDir)
@@ -272,112 +283,91 @@ test('distill: rejected target + paired decoy -> deterministic off-git repro, 0.
     ['alpha-twin-001'],
   )
   const bundle = join(repDir, 'repros', repro!.file)
+  assert.ok(rep.replayCommand.includes(`/repros/${repro!.file}"`), 'names the exported bundle')
   assert.deepEqual(bundleCases(bundle), ['alpha-case-001', 'alpha-twin-001'])
   assert.equal(statSync(bundle).mode & 0o777, 0o600)
   assert.equal(statSync(join(repDir, 'manifest.json')).mode & 0o777, 0o600)
   assert.ok(!readdirSync(out).some(n => n.startsWith('.')), 'staging dir removed')
 
-  // Deterministic: a re-distill reproduces byte-identical manifest + bundle, replacing the previous dir.
+  // Deterministic: a second export reproduces byte-identical manifest + bundle, replacing the previous dir.
   const manifestBytes = readFileSync(join(repDir, 'manifest.json'))
   const bundleBytes = readFileSync(bundle)
-  const again = await run(t, ['--cassettes', src, '--out', out])
+  const again = await run(t, exportTo(src, out))
   assert.equal(again.status, 0, again.stderr)
   assert.match(again.stdout, /cleanTwinFp=0 \(0\.0%\)/)
   assert.match(again.stdout, /clean-twin FP: OK \(0\.0%\)/)
-  assert.match(again.stdout, /replay: node scripts\/c103-distill-recall-repros\.mts --replay /)
-  assert.match(again.stdout, new RegExp(`--repro ${repro!.reproId}`))
+  assert.match(again.stdout, /^replay: node scripts\/proof-gt-replay\.mts /m)
   assert.ok(!again.stdout.includes('alpha-case-001'), 'case ids stay off stdout')
   assert.deepEqual(readFileSync(join(repDir, 'manifest.json')), manifestBytes)
   assert.deepEqual(readFileSync(bundle), bundleBytes)
 })
 
-test('replay: still-rejected baseline, then flip detection rejected -> confirmed at 0.0% FP', async t => {
+test('an exported repro replays through proof-gt-replay: 0 provable, clean twin rejected, gate green', async t => {
   const dir = scratch(t)
   const out = join(dir, 'out')
-  const d = await run(t, ['--cassettes', archive(dir, [REJECTED, DECOY]), '--out', out])
+  const d = await run(t, exportTo(archive(dir, [REJECTED, DECOY]), out))
   assert.equal(d.status, 0, d.stderr)
   const repDir = join(out, 'rep12-latest')
   const [repro] = readManifest(repDir).repros
-
-  const base = await run(t, ['--replay', repDir, '--format', 'json'])
-  assert.equal(base.status, 0, base.stderr)
-  const b = JSON.parse(base.stdout)
-  assert.deepEqual(
-    [b.repros, b.targets, b.flipped, b.stillRejected, b.decoys, b.cleanTwinFp, b.cleanTwinFpPct],
-    [1, 1, 0, 1, 1, 0, '0.0%'],
+  const bundle = join(repDir, 'repros', repro!.file)
+  const r = await spawnAsync(
+    t,
+    process.execPath,
+    [join(REPO_ROOT, 'scripts', 'proof-gt-replay.mts'), '--cassettes', bundle, '--fail-on-fp'],
+    { cwd: REPO_ROOT, signal: t.signal },
   )
-
-  // A kernel/host fix that now confirms the target: same caseId, confirming capsule.
-  const fixed = {
-    ...cassette('alpha-case-001', {
-      app: 'app-alpha',
-      findingId: 'CASE-001',
-      isDecoy: false,
-      fp: OWNER_FP,
-    }),
-  }
-  writeFileSync(join(repDir, 'repros', repro!.file), gzipSync(jsonl([fixed, DECOY])))
-  const flip = await run(t, ['--replay', repDir, '--repro', repro!.reproId, '--format', 'json'])
-  assert.equal(flip.status, 0, flip.stderr)
-  const f = JSON.parse(flip.stdout)
-  assert.equal(f.flipped, 1)
-  assert.equal(f.stillRejected, 0)
-  assert.equal(f.cleanTwinFp, 0)
-  assert.deepEqual(f.flips, [
-    {
-      reproId: repro!.reproId,
-      oracleId: 'intra_tenant_rbac',
-      was: repro!.targets[0]!.rejectReason,
-    },
-  ])
-  const text = await run(t, ['--replay', repDir, '--bucket', repro!.targets[0]!.rejectReason])
-  assert.equal(text.status, 0, text.stderr)
-  assert.match(text.stdout, /flipped=1 /)
-  assert.match(text.stdout, /flipped rejected->confirmed/)
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /provable0fp=0\/1 .* decoys=1 fpP0=0 rejectedTwins=1 gate=pass/)
+  assert.match(r.stdout, new RegExp(`bucket ${repro!.targets[0]!.rejectReason}: 1`))
 })
 
-test('clean-twin FP is enforced: a confirming decoy exits 1 on distill and on replay', async t => {
+test('clean-twin FP is enforced: a confirming decoy exits 1 on export', async t => {
   const dir = scratch(t)
-  const out = join(dir, 'out')
-  const d = await run(t, [
-    '--cassettes',
-    archive(dir, [REJECTED, DECOY, FP_DECOY]),
-    '--out',
-    out,
-    '--format',
-    'json',
-  ])
+  const src = archive(dir, [REJECTED, DECOY, FP_DECOY])
+  const d = await run(t, [...exportTo(src, join(dir, 'out')), '--format', 'json'])
   assert.equal(d.status, 1, d.stderr)
   const rep = JSON.parse(d.stdout)
   assert.equal(rep.cleanTwinFp, 1)
   assert.equal(rep.cleanTwinFpPct, '50.0%')
-  const repDir = join(out, 'rep12-latest')
-  const r = await run(t, ['--replay', repDir])
-  assert.equal(r.status, 1, r.stderr)
-  assert.match(r.stdout, /cleanTwinFp=1 \(50\.0%\)/)
-  assert.match(r.stdout, /clean-twin FP: FAIL/)
 })
 
-test('fails closed (exit 2): in-repo --out, missing archive, unknown --repro, stray filters', async t => {
+test('twin gate: only a confirmation credited by a rejecting clean twin is distilled as active', async t => {
+  const dir = scratch(t)
+  const tally = async (rows: readonly object[]): Promise<string> => {
+    const r = await run(t, [
+      '--cassettes',
+      archive(dir, rows),
+      '--registry',
+      join(dir, 'registry'),
+      '--write',
+    ])
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout
+  }
+  const twin = { ...DECOY, pairedFindingIds: ['CASE-002'] }
+  assert.match(await tally([CONFIRMED]), /^distill projected=1 twin_gated_skipped=1 mapped=0 /m)
+  assert.match(await tally([CONFIRMED, DECOY]), / twin_gated_skipped=1 mapped=0 /)
+  assert.match(await tally([CONFIRMED, twin]), / twin_gated_skipped=0 /)
+  assert.match(await tally([CONFIRMED, twin, FP_DECOY]), / twin_gated_skipped=1 mapped=0 /)
+})
+
+test('fails closed (exit 2): in-repo export, missing archive, foreign output dir, mixed modes', async t => {
   const dir = scratch(t)
   const src = archive(dir, [REJECTED, DECOY])
-  const inRepo = await run(t, ['--cassettes', src, '--out', join(REPO_ROOT, 'tmp-c103-out')])
+  const inRepo = await run(t, exportTo(src, join(REPO_ROOT, 'tmp-c103-out')))
   assert.equal(inRepo.status, 2)
   assert.match(inRepo.stderr, /outside the repository/)
-  const missing = await run(t, ['--cassettes', join(dir, 'nope.jsonl.gz'), '--out', join(dir, 'o')])
+  const missing = await run(t, exportTo(join(dir, 'nope.jsonl.gz'), join(dir, 'o')))
   assert.equal(missing.status, 2)
   assert.match(missing.stderr, /cassette archive not found/)
-  const out = join(dir, 'out')
-  assert.equal((await run(t, ['--cassettes', src, '--out', out])).status, 0)
-  const unknown = await run(t, [
-    '--replay',
-    join(out, 'rep12-latest'),
-    '--repro',
-    'ffffffffffffffff',
-  ])
-  assert.equal(unknown.status, 2)
-  assert.match(unknown.stderr, /--repro names an id absent/)
-  const stray = await run(t, ['--cassettes', src, '--bucket', 'x'])
-  assert.equal(stray.status, 2)
-  assert.match(stray.stderr, /require --replay/)
+  const foreign = join(dir, 'foreign', 'rep12-latest')
+  mkdirSync(foreign, { recursive: true })
+  writeFileSync(join(foreign, 'notes.txt'), 'keep me')
+  const kept = await run(t, exportTo(src, join(dir, 'foreign')))
+  assert.equal(kept.status, 2)
+  assert.match(kept.stderr, /not a repro export/)
+  assert.deepEqual(readdirSync(foreign), ['notes.txt'])
+  const mixed = await run(t, [...exportTo(src, join(dir, 'out')), '--write'])
+  assert.equal(mixed.status, 2)
+  assert.match(mixed.stderr, /--export-repros excludes --write/)
 })

@@ -25,12 +25,17 @@
  * `accountingHealth.status === 'zero_twin_key_overlap'` (decoys + confirmed findings, yet no finding joins any external
  * decoy) always prints `ACCOUNTING_BROKEN` and a live-doc caution banner. Bundle provenance (stamps, else snapshot HTTP
  * `Date` headers) heads the live doc, with a STALE banner past `--max-age-hours` (default 6) or when undatable.
+ * Case ids and stamps are rendered there by hashed handle: a legacy bundle's own may spell a target name.
+ *
+ * Every run prints one `freshness` line. `--fail-on-stale` (opt-in, never on a merge gate) exits 75 only on the
+ * structural verdict: an undatable bundle, or one that is not `--expect-pulse` / `--expect-sha`; age alone only warns.
  *
  * Exits (PROOF_GT_REPLAY_EXITS in lib/proof-gt-replay-exits.mts, imported by every caller that grades a tree with this replay): 0 ok, 1 when
  * `--fail-on-fp` and the gate fails (a decoy confirms or is not explicitly rejected, or NO_DECOYS_REPLAYED) and, with no
  * flag, whenever no finding joins any decoy (ACCOUNTING_BROKEN), 2 when the replayed tree's own kernel throws on a
  * well-formed cassette (ProofGtKernelThrew: a verdict on that tree), 64 usage, 75 host fault (an unreadable /
- * malformed bundle, a replay process lost or OOM-killed, an unwritable output): no verdict on the tree.
+ * malformed bundle, a stale one under `--fail-on-stale`, a replay process lost or OOM-killed, an unwritable output): no
+ * verdict on the tree.
  */
 import { randomUUID } from 'node:crypto'
 import {
@@ -56,9 +61,14 @@ import {
   renderSubbucketLines,
 } from './lib/proof-gt-arm-demand.mts'
 import {
+  type BundleFreshnessVerdict,
+  bundleFreshness,
   bundleProvenance,
+  bundleSha256,
+  DEFAULT_MAX_AGE_HOURS,
   type HeadInfo,
   headInfo,
+  publicHandle,
   renderProvenanceLine,
   renderStaleBanner,
   type Staleness,
@@ -79,7 +89,8 @@ import { ProofGtKernelThrew, replayCassettesParallel } from './lib/proof-gt-repl
 const USAGE =
   'Usage: node scripts/proof-gt-replay.mts [--cassettes <path>] [--baseline <prev.json>] [--bucket <reason>] ' +
   '[--apps <a,b>] [--target <bucket-or-app>] [--summary] [--jobs <n>] [--fail-on-fp] [--json <out.json>] ' +
-  '[--write-live-md <path>] [--max-age-hours <h>] [--autopsy-subbuckets]'
+  '[--write-live-md <path>] [--max-age-hours <h>] [--fail-on-stale] [--expect-pulse <id>] ' +
+  '[--expect-sha <sha256>] [--autopsy-subbuckets]'
 
 class UsageError extends Error {}
 
@@ -225,7 +236,18 @@ type Report = Awaited<ReturnType<typeof buildReport>>['report']
 interface LiveContext {
   readonly head: HeadInfo
   readonly staleness: Staleness
+  readonly freshness: BundleFreshnessVerdict
 }
+
+const freshnessText = (f: BundleFreshnessVerdict): string =>
+  f.kind === 'fresh' ? 'fresh' : `stale:${f.reason}`
+
+/** The one freshness telemetry line (`stale` is the structural verdict, `ageWarning` the wall-clock one). */
+const renderFreshnessLine = (r: Report, live: LiveContext): string =>
+  `proof-gt-replay: freshness bundleSha256=${r.bundleSha256.slice(0, 16)} ` +
+  `ageHours=${live.staleness.ageHours ?? 'unknown'} ageWarning=${live.staleness.stale ? 1 : 0} ` +
+  `commitsBehind=${(live.head.kind === 'head' ? live.head.commitsSinceGuardianSha : null) ?? 'unknown'} ` +
+  `stale=${live.freshness.kind === 'stale' ? 1 : 0} verdict=${freshnessText(live.freshness)}\n`
 
 function accountingBrokenText(r: Report): string {
   const h = r.accountingHealth
@@ -252,6 +274,7 @@ function renderMarkdown(r: Report, live: LiveContext): string {
       ? [`> [!CAUTION] ${NO_DECOYS_TEXT}`, '']
       : []),
     renderProvenanceLine(r.provenance, live.head),
+    `- Bundle SHA-256: \`${r.bundleSha256}\` (${freshnessText(live.freshness)})`,
     `- Provable at 0 FP: **${r.provable0fp} / ${r.totalFindings}** (${r.ceilingPct}%) = ` +
       `${b.externalPaired} external-paired + ${b.selfTwinned} self-twinned` +
       (r.fpP0 > 0 ? ' (0 credited: fpP0 > 0)' : ''),
@@ -267,7 +290,7 @@ function renderMarkdown(r: Report, live: LiveContext): string {
     `- Pair dispositions: ${PAIR_DISPOSITION_KINDS.map(k => `${k}=${r.pairs[k]}`).join(' ')}`,
     `- Replay walltime: ${r.elapsedMs} ms over ${r.replayed} cassettes`,
   ]
-  for (const d of r.fpDecoys) lines.push(`  - FP decoy \`${d.caseId}\` (${d.oracleId})`)
+  for (const d of r.fpDecoys) lines.push(`  - FP decoy \`${publicHandle('case', d.caseId)}\` (${d.oracleId})`)
   if (r.delta) {
     lines.push('', `## Delta vs baseline`, '')
     lines.push(`- Newly unlocked: ${r.delta.newlyUnlocked.length}`)
@@ -385,7 +408,7 @@ function defaultJobs(writeLiveMd: boolean): number {
 }
 
 function parseMaxAgeHours(raw: string | undefined): number {
-  if (raw === undefined) return 6
+  if (raw === undefined) return DEFAULT_MAX_AGE_HOURS
   const n = Number(raw)
   if (raw.trim() === '' || !Number.isFinite(n) || n <= 0) {
     throw new UsageError(`--max-age-hours must be a positive number, got ${raw}`)
@@ -402,6 +425,14 @@ function parseJobs(raw: string | undefined): number | null {
   return n
 }
 
+/** `--expect-sha`: a whole SHA-256, or the 16 leading hex digits a bundle file is named by. */
+function parseExpectSha(raw: string | undefined): string | null {
+  if (raw === undefined) return null
+  if (!/^(?:[0-9a-f]{16}|[0-9a-f]{64})$/.test(raw))
+    throw new UsageError('--expect-sha must be 16 or 64 lowercase hex digits')
+  return raw
+}
+
 async function buildReport(opts: {
   readonly cassettes: string
   readonly apps: ReadonlySet<string> | null
@@ -412,7 +443,10 @@ async function buildReport(opts: {
   readonly autopsy: boolean
 }) {
   const started = performance.now()
-  const run = await replayCassettesParallel(opts.cassettes, opts.jobs, {
+  // One inode for the digest and the replay: a refresh that swaps the bundle's name mid-run never mixes the two.
+  const pinned = existsSync(opts.cassettes) ? realpathSync(opts.cassettes) : opts.cassettes
+  const sha256 = await bundleSha256(pinned)
+  const run = await replayCassettesParallel(pinned, opts.jobs, {
     apps: opts.apps === null ? null : [...opts.apps],
     bucket: opts.bucket,
     target: opts.target,
@@ -429,6 +463,7 @@ async function buildReport(opts: {
       bucket: opts.bucket,
       target: opts.target,
     },
+    bundleSha256: sha256,
     cassettesLoaded: run.loaded,
     replayed: rows.length,
     ...summary,
@@ -462,6 +497,9 @@ function parseCliArgs() {
         jobs: { type: 'string' },
         'fail-on-fp': { type: 'boolean' },
         'max-age-hours': { type: 'string' },
+        'fail-on-stale': { type: 'boolean' },
+        'expect-pulse': { type: 'string' },
+        'expect-sha': { type: 'string' },
         json: { type: 'string' },
         'write-live-md': { type: 'string' },
         'autopsy-subbuckets': { type: 'boolean' },
@@ -490,6 +528,10 @@ async function main(): Promise<number> {
       )
     : null
   const maxAgeHours = parseMaxAgeHours(values['max-age-hours'])
+  const expected = {
+    pulse: values['expect-pulse'] ?? null,
+    sha256: parseExpectSha(values['expect-sha']),
+  }
   const jobs = parseJobs(values.jobs) ?? defaultJobs(values['write-live-md'] !== undefined)
   const { report, replayProcessMaxRssBytes } = await buildReport({
     cassettes,
@@ -505,14 +547,15 @@ async function main(): Promise<number> {
     mkdirSync(dirname(path), { recursive: true })
     atomicWriteJsonSync(path, report)
   }
-  if (values['write-live-md']) {
-    const live: LiveContext = {
-      head: headInfo(REPO_ROOT, report.provenance.guardianShas),
-      staleness: staleness(report.provenance, Date.now(), maxAgeHours),
-    }
-    atomicWriteText(resolve(values['write-live-md']), renderMarkdown(report, live))
+  const live: LiveContext = {
+    head: headInfo(REPO_ROOT, report.provenance.guardianShas),
+    staleness: staleness(report.provenance, Date.now(), maxAgeHours),
+    freshness: bundleFreshness(report.provenance, report.bundleSha256, expected),
   }
+  if (values['write-live-md'])
+    atomicWriteText(resolve(values['write-live-md']), renderMarkdown(report, live))
   process.stdout.write(renderText(report, values.summary === true))
+  process.stdout.write(renderFreshnessLine(report, live))
   if (report.autopsySubbuckets !== undefined)
     process.stdout.write(`${renderSubbucketLines(report.autopsySubbuckets).join('\n')}\n`)
   if (values.target !== undefined && report.replayed === 0) {
@@ -545,6 +588,13 @@ async function main(): Promise<number> {
   if (report.accountingHealth.status === 'zero_twin_key_overlap') {
     process.stderr.write(`proof-gt-replay: ${accountingBrokenText(report)}\n`)
     return 1
+  }
+  // A stale bundle says nothing about the tree, so it is a host fault; a gate failure above stays the stronger verdict.
+  if (values['fail-on-stale'] && live.freshness.kind === 'stale') {
+    process.stderr.write(
+      `proof-gt-replay: STALE BUNDLE (${live.freshness.reason}): no verdict on this tree; refresh the cassettes\n`,
+    )
+    return INFRA_FAULT_EXIT
   }
   return 0
 }
