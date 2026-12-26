@@ -31,7 +31,8 @@
  *   - `local`: this host's own train state.
  *   - `sent`: a pre-enqueue check placed on a pool node, which has no train state. The coordinator resolves its own
  *     history for the branch and sends the test names (`pre-enqueue-gate-failures.mts`); the node never reads its state.
- *   - `none`: neither state file exists (a worker's own worker-self-check.sh): selection is exactly the budgeted one.
+ *     A dispatched worker's self-check gets the same (`worker-self-check-select.mts`).
+ *   - `none`: neither state file exists: selection is exactly the budgeted one.
  * A ticket whose changed files cannot be resolved (unknown objects, no failed main sha) is counted as `unreadable` and
  * shown in the selection summary, never guessed; so is a malformed ledger, while a missing one is empty.
  */

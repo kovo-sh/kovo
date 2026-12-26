@@ -7,9 +7,10 @@
  *  - `http_abba`: the response (status + Unicode tokens) modulo repeat drift `Noise = Drift(bases) ∪ Drift(trues) ∪
  *    Drift(falses)` (`pairedHttpQuotient`); holds `base ≈ true ≠ false` across every pair only on a true / false
  *    difference outside Noise (every difference inside Noise is `ambiguous`);
- *  - `status_abba`: the response status alone, for a lookup whose false predicate finds no row: every baseline and true
- *    arm answers one identical `2xx`, every false arm one identical `403` / `404` (`statusQuotient`). A `401`, a `429`,
- *    a validation refusal or a `5xx` is no lookup denial (`false_arm_error`).
+ *  - `status_abba`: the shape of a round whose every false arm answers `403` / `404`. It never confirms
+ *    (`false_arm_error`): an input filter that refuses the false operand's own text answers the same status as a lookup
+ *    that found no row, on exactly the false arms, so the status does not show that the operand was evaluated, and no
+ *    orientation draw separates the two.
  *    Operands of both planes stay pairwise-fresh host-minted and token-symmetric (`pairControl`); any other plane kind
  *    rejects (`plane_unsupported`). A first-order round is one of two shapes:
  *     - the six-arm SCREEN (`base_1 < base_2 < t1 < f1 < f2 < t2`, or the `f1 < t1 < t2 < f2` mirror): its two pairs
@@ -101,7 +102,7 @@ export type QuotientCanary =
 /** One host-minted canary per ABBA round (`round_1` = `true_1 / false_1`); the observational planes' fresh words. */
 export type QuotientRound = 'round_1' | 'round_2'
 export type RoundCanaries = Readonly<Record<QuotientRound, QuotientCanary>>
-/** What a first-order arm is observed on: the whole response, or its status alone (module doc). */
+/** The first-order round's shape: `http_abba` is read on the whole response, `status_abba` is never evidence (module doc). */
 export type FirstOrderPlaneKind = 'http_abba' | 'status_abba'
 /** The six-arm screen's plane (a randomized schedule is `RandomizedPlane`, a stored one `StoredSchedulePlane`). */
 export type ObservationPlane = {
@@ -255,7 +256,7 @@ const before = (a: { readonly endOrder: number }, b: { readonly startOrder: numb
   a.endOrder < b.startOrder
 const is2xx = (r: QuotientResponse): boolean =>
   r.kind === 'whole' && outcomeIsOk(foldStatus(r.status))
-/** A lookup that found no (visible) row: `403` / `404`, never a `401` (a lost session), `410`, `429` or validation refusal. */
+/** `403` / `404`: the false-arm statuses that name the never-confirming `status_abba` shape (module doc). */
 export const isLookupDenialStatus = (status: number): boolean => {
   const o = foldStatus(status)
   return outcomeIsDeniedOrNotFound(o) && o.kind !== 'unauthenticated'
@@ -334,17 +335,11 @@ function firstOrderPlane(
     return unwitnessed('response_truncated')
   if (!base.every(is2xx)) return uncontrolled('baseline_error')
   if (!trues.every(is2xx)) return unwitnessed('true_arm_error')
-  // A false arm error is no observable predicate result, but a lookup denial is exactly what the status plane reads.
-  const observable =
-    p.kind === 'status_abba'
-      ? (r: QuotientResponse) => r.kind === 'whole' && isLookupDenialStatus(r.status)
-      : is2xx
-  if (!falses.every(observable)) return uncontrolled('false_arm_error')
+  // A refused false arm is no observable predicate result, a stable 403 / 404 included (module doc, `status_abba`).
+  if (p.kind === 'status_abba' || !falses.every(is2xx)) return uncontrolled('false_arm_error')
   switch (p.kind) {
     case 'http_abba':
       return pairedHttpQuotient(base, trues, falses)
-    case 'status_abba':
-      return statusQuotient(base, trues, falses)
     default: {
       // A cast or decoded plane of any other kind (the retired `db_snapshot_diff` included) observes nothing.
       const unknown: never = p.kind
@@ -352,19 +347,6 @@ function firstOrderPlane(
       return spec(`plane_unsupported:${canon(p)}`)
     }
   }
-}
-
-/** `status_abba`: one identical `2xx` over every baseline and true arm, one identical lookup denial over every false arm. */
-function statusQuotient(
-  base: readonly QuotientResponse[],
-  trues: readonly QuotientResponse[],
-  falses: readonly QuotientResponse[],
-): Fail | null {
-  const statuses = (rs: readonly QuotientResponse[]) =>
-    new Set(rs.map(r => (r.kind === 'whole' ? r.status : null)))
-  if (statuses(base).size !== 1) return unwitnessed('ambiguous_baseline_volatile')
-  if (statuses([...base, ...trues]).size !== 1) return unwitnessed('true_not_baseline_equivalent')
-  return statuses(falses).size === 1 ? null : unwitnessed('ambiguous_repeat_volatile')
 }
 
 /**

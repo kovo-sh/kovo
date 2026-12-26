@@ -26,6 +26,11 @@ import {
   type SealedAuthorityTaint,
 } from '../policy-corroboration/state-pollution.ts'
 import {
+  withRowUniverse,
+  withRowUniverses,
+  type RowUniverseReader,
+} from '../policy-corroboration/fork-universe-scope.ts'
+import {
   argumentValuesOf,
   decodedRequestOf,
   emptyJsonRootOf,
@@ -450,7 +455,8 @@ export function priorRunGrantsOf(
     if (!statusMayHaveLanded(r.status) || !mayShareState(r.forkId, at.forkId)) continue
     const fact = hydrateWireFact(store, runId, r.id)
     if (fact === null) return { kind: 'unreadable' }
-    if (reach.actor(fact) || reach.object(fact)) facts.push({ ...fact, seq: r.wireSeq })
+    if (reach.actor(fact) || reach.object(fact))
+      facts.push({ ...withRowUniverse(fact, () => r.forkId), seq: r.wireSeq })
   }
   return { kind: 'read', facts }
 }
@@ -464,10 +470,14 @@ export interface SealedAttemptStore {
   }
 }
 
-/** The authority taints of the run's sealed attempts, one capsule at a time; one that cannot be read taints the run. */
+/**
+ * The authority taints of the run's sealed attempts, one capsule at a time, each exchange on the universe its broker row
+ * names; one that cannot be read taints the run.
+ */
 export function sealedAuthorityTaintsOf(
   store: SealedAttemptStore,
   runId: string,
+  rowUniverseOf: RowUniverseReader,
 ): readonly SealedAuthorityTaint[] {
   const attempts = store.listKernelInputSnapshots(runId)
   if (attempts.length === 0) return []
@@ -476,7 +486,7 @@ export function sealedAuthorityTaintsOf(
     return attempts.flatMap(({ snapshotJson }) => {
       const read = readKernelInputSnapshot(snapshotJson, reader.read)
       if (!read.ok) return [{ kind: 'run_wide' as const, code: RUN_CAPSULE_UNREADABLE }]
-      const taint = sealedAuthorityTaintOf(read.snapshot)
+      const taint = sealedAuthorityTaintOf(withRowUniverses(read.snapshot, rowUniverseOf))
       return taint === null ? [] : [taint]
     })
   } finally {

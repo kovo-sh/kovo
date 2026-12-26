@@ -5,6 +5,7 @@
  * `extraHeaders` value stays a fail-closed `primary_credential` needle, and a credential-bearing name declared as a
  * routing header fails closed at load time.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -55,7 +56,7 @@ function persona(
     headerName: null,
     secret: `tok_${randomBytes(16).toString('hex')}`,
     canaryMarkers: [],
-    routingHeaders: { [TENANT_HEADER]: 'default' },
+    routingHeaders: custodyHeaderMap({ [TENANT_HEADER]: 'default' }),
     ...over,
   }
 }
@@ -116,7 +117,9 @@ test('declared routing header is attested, never a needle, and replays on anon c
 })
 
 test('X-Tenant-Id routing value is never scrubbed; the kernel bypass grammar still strips it from anon controls', () => {
-  const p = persona('principal_a', 'branch-a', { routingHeaders: { 'X-Tenant-Id': 'default' } })
+  const p = persona('principal_a', 'branch-a', {
+    routingHeaders: custodyHeaderMap({ 'X-Tenant-Id': 'default' }),
+  })
   assert.deepEqual(personaRoutingHeaders(p), {
     'x-tenant-id': { source: 'declared_routing', value: 'default' },
   })
@@ -131,7 +134,9 @@ test('X-Tenant-Id routing value is never scrubbed; the kernel bypass grammar sti
 })
 
 test('extraHeaders values stay primary_credential needles beside declared routing headers', () => {
-  const p = persona('principal_a', 'branch-a', { extraHeaders: { 'X-Partner-Pin': '1234' } })
+  const p = persona('principal_a', 'branch-a', {
+    extraHeaders: custodyHeaderMap({ 'X-Partner-Pin': '1234' }),
+  })
   const built = needles(p)
   assert.ok(
     built.some(n => n.value === '1234'),

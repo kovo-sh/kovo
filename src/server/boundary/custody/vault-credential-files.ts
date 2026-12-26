@@ -322,7 +322,7 @@ export function refreshPersonaSession(persona: ResolvedPersona): MintedPersonaSe
 export function buildPersonaHeader(
   persona: ResolvedPersona,
   origin: CanonicalOrigin,
-): Record<string, string> | null {
+): PersonaCredentialFrame['headers'] | null {
   if (!persona.originAllowlist.includes(origin)) return null
   let frame: PersonaCredentialFrame | null = null
   if (persona.authKind === 'login') {

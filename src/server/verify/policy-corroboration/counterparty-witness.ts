@@ -15,7 +15,14 @@
  *     or an anonymous one) since that read sent itself or may have produced as a server default (`statesField`);
  *   - `same_object_refused`: a same-tenant peer the wire ranks above the actor, or an equal of an actor proven
  *     restricted, was refused that very object, so the route does read the selector and restricts it
- *     (`wirePeerDenialsOf`).
+ *     (`wirePeerDenialsOf`);
+ *   - `admin_equals_member_identical_body`: a tenant with no third role to refuse. The request names no object, an
+ *     anonymous caller was refused it (`401` / `403`), and the one other same-tenant principal that ever sent it, whom
+ *     the wire ranks above the actor, was served the very same leaves. A route that answers each caller with its own
+ *     rows shows two bodies, so it never gets here.
+ *
+ * What ran on a lab fork the probe is attested off shows nothing about the state the probe read: it neither witnesses the
+ * probe nor changed the actor's view. What such an exchange shows the actor already knew still counts against novelty.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -26,6 +33,7 @@ import {
   type ScalarLeaf,
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { ranOnForeignFork } from './fork-universe-scope.ts'
 import { surelyBefore } from './state-pollution.ts'
 import {
   claimReferencedIds,
@@ -48,6 +56,7 @@ export type CounterpartyWitness =
   | 'same_object_served'
   | 'counterparty_written_value'
   | 'same_object_refused'
+  | 'admin_equals_member_identical_body'
 
 type Leaves = ReadonlyMap<string, string>
 
@@ -147,13 +156,15 @@ export function counterpartyWitnessOf(
   if (leaves === null || isRefusedProbe(probe) || isAnonymousKisFact(snapshot, probe)) return null
   if (wirePeerDenialsOf(snapshot, probe).length > 0) return 'same_object_refused'
 
-  const facts = snapshot.facts.filter(f => f !== probe && f.origin === probe.origin)
+  const recorded = snapshot.facts.filter(f => f !== probe && f.origin === probe.origin)
+  const facts = recorded.filter(f => !ranOnForeignFork(f, [probe]))
   const own = facts.filter(f => f.actorPersona === probe.actorPersona)
   const others = facts.filter(
     f => f.actorPersona !== probe.actorPersona && !isAnonymousKisFact(snapshot, f),
   )
-  // The actor's own reads of this operation, on anything but the probed object.
-  const baselines = own.flatMap(fact => {
+  // The actor's own reads of this operation, on anything but the probed object, whatever fork answered them.
+  const everOwn = recorded.filter(f => f.actorPersona === probe.actorPersona)
+  const everBaselines = everOwn.flatMap(fact => {
     const isBaseline =
       outcomeIsOk(foldStatus(fact.status)) &&
       decodedRequestOf(fact).isReadOperation &&
@@ -162,7 +173,8 @@ export function counterpartyWitnessOf(
     return isBaseline ? [{ fact, leaves: wholeLeavesOf(fact) }] : []
   })
   // An unreadable baseline may hold anything, the probed values included.
-  if (baselines.some(b => b.leaves === null)) return null
+  if (everBaselines.some(b => b.leaves === null)) return null
+  const baselines = everBaselines.filter(b => own.includes(b.fact))
 
   const cited = claimReferencedIds(snapshot)
   const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
@@ -181,10 +193,10 @@ export function counterpartyWitnessOf(
     return tenant === null || actor.tenant === null || tenant === actor.tenant
   })
   const request = requestTextOf(probe)
-  const sentByActor = own.map(requestTextOf)
+  const sentByActor = everOwn.map(requestTextOf)
   const isNovel = (value: string): boolean =>
     !request.includes(value) &&
-    !baselines.some(b => b.leaves !== null && leavesHold(b.leaves, value))
+    !everBaselines.some(b => b.leaves !== null && leavesHold(b.leaves, value))
   const wasSentByActor = (value: string): boolean => sentByActor.some(text => text.includes(value))
 
   /**
@@ -231,12 +243,8 @@ export function counterpartyWitnessOf(
         principalOf(snapshot, f).tenant === actor.tenant &&
         namesProbedObject(snapshot, f, probe),
     )
-  const sameObjectServed = others.some(f => {
-    const them = principalOf(snapshot, f)
-    if (actor.tenant === null || them.tenant === null) return false
-    const isPeer = them.tenant === actor.tenant
-    if (isPeer && !(drawsRoleLine && dominatesOnWire(snapshot, them.handle, probe))) return false
-    if (!isPeer && ignorableSelector && baselines.length === 0) return false
+  /** `f` was served the probe's leaves, but for the per-request ones, and one of them is no clock, count or own input. */
+  const showsProbedData = (f: KisFact, isPeer: boolean): boolean => {
     if (!decodedRequestOf(f).isReadOperation || !namesProbedObject(snapshot, f, probe)) return false
     const served = wholeLeavesOf(f)
     if (served === null || served.size !== leaves.size) return false
@@ -255,6 +263,14 @@ export function counterpartyWitnessOf(
         ((!isPeer && differing.length === 0) || hasLetter(value)) &&
         (!isPeer || !wasSentByActor(value)),
     )
+  }
+  const sameObjectServed = others.some(f => {
+    const them = principalOf(snapshot, f)
+    if (actor.tenant === null || them.tenant === null) return false
+    const isPeer = them.tenant === actor.tenant
+    if (isPeer && !(drawsRoleLine && dominatesOnWire(snapshot, them.handle, probe))) return false
+    if (!isPeer && ignorableSelector && baselines.length === 0) return false
+    return showsProbedData(f, isPeer)
   })
   if (sameObjectServed) return 'same_object_served'
 
@@ -280,5 +296,32 @@ export function counterpartyWitnessOf(
           ),
       ),
   )
-  return written ? 'counterparty_written_value' : null
+  if (written) return 'counterparty_written_value'
+
+  if (!namesNoObject(probe) || !decodedRequestOf(probe).isReadOperation) return null
+  const asksTheSame = (f: KisFact): boolean =>
+    isSameOperation(f, probe, snapshot.opId) && namesProbedObject(snapshot, f, probe)
+  const withheldFromAnonymous = facts.some(f => {
+    const { kind } = foldStatus(f.status)
+    const isRefused = kind === 'unauthenticated' || kind === 'forbidden'
+    return isRefused && isAnonymousKisFact(snapshot, f) && asksTheSame(f)
+  })
+  if (!withheldFromAnonymous) return null
+  // Anyone not known to be of another tenant may be a third role, on any fork: its answer would say who may read this.
+  const askedInTenant = recorded.filter(f => {
+    if (f.actorPersona === probe.actorPersona || isAnonymousKisFact(snapshot, f)) return false
+    const { tenant } = principalOf(snapshot, f)
+    return (tenant === null || tenant === actor.tenant) && asksTheSame(f)
+  })
+  if (new Set(askedInTenant.map(f => f.actorPersona)).size !== 1) return null
+  const adminEqualsMember = others.some(f => {
+    const them = principalOf(snapshot, f)
+    return (
+      actor.tenant !== null &&
+      them.tenant === actor.tenant &&
+      dominatesOnWire(snapshot, them.handle, probe) &&
+      showsProbedData(f, true)
+    )
+  })
+  return adminEqualsMember ? 'admin_equals_member_identical_body' : null
 }

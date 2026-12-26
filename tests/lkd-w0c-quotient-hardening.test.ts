@@ -3,8 +3,8 @@
  * LKD W0c: the first-order `observational_quotient` proof is a host-randomized schedule of 16 fresh pairs, never the
  * two-pair ABBA screen. A clean page laid out by a hash of its query splits the screen like a predicate about once in 16
  * tries; the schedule's orientation draw leaves it 2^-16 per prove round, 2^-32 over the two rounds a finding needs.
- *  - E4: a real `CodingProveHost` run over a `127.0.0.1` target confirms on `http_abba` and on `status_abba` (a lookup
- *    answering 404), counts `observational_quotient.confirmed` and carries the computed `entropyBits` on its receipt;
+ *  - E4: a real `CodingProveHost` run over a `127.0.0.1` target confirms on `http_abba` and rejects a refused
+ *    false arm (404), counts `observational_quotient.confirmed` and carries the computed `entropyBits` on its receipt;
  *  - X1: 10,000 hash-layout clean twins with per-request noise, driven by the production draw and mint: 0 confirm;
  *  - custody, pairing, order, entropy, status and snapshot rules fail closed.
  * Every fixture is synthetic (`app-a`). X1's target is an in-process handler (no socket); its rounds settle on the real kernel.
@@ -205,29 +205,19 @@ describe('first-order randomized schedule (@kernel)', () => {
   })
 })
 
-describe('status_abba plane (@kernel)', () => {
-  it('a lookup answering a stable 403 / 404 on every false arm confirms through volatile bodies', () => {
-    for (const denied of [403, 404]) {
-      assert.equal(code(screenRound(lookup(denied))), 'schedule_entropy_too_low')
-      const v = settleQueryDifferentialRound(scheduleRound(lookup(denied)))
-      assert.equal(v.confirmed, true, v.reason)
-      assert.equal(v.entropyBits, FIRST_ORDER_PAIR_FLOOR)
+describe('a refused false arm is no predicate result (@kernel)', () => {
+  it('any non-2xx false arm rejects, a stable 403 / 404 included, on the screen and on the schedule', () => {
+    for (const status of [400, 401, 403, 404, 410, 422, 429, 500, 503]) {
+      assert.equal(code(screenRound(lookup(status))), 'false_arm_error', String(status))
+      assert.equal(code(scheduleRound(lookup(status))), 'false_arm_error', String(status))
     }
   })
 
-  it('a lost session, a limiter, a validation refusal or a server error is no lookup denial', () => {
-    for (const status of [400, 401, 410, 422, 429, 500, 503])
-      assert.equal(code(scheduleRound(lookup(status))), 'false_arm_error', String(status))
-  })
-
-  it('mixed false statuses, a drifting true status and denied true arms reject', () => {
+  it('mixed false statuses and denied true arms reject', () => {
     const mixed: Target = (q, n) => lookup(n % 3 === 0 ? 403 : 404)(q, n)
-    assert.equal(code(scheduleRound(mixed)), 'ambiguous_repeat_volatile')
+    assert.equal(code(scheduleRound(mixed)), 'false_arm_error')
     const partial: Target = (q, n) => lookup(n > 20 ? 200 : 404)(q, n)
     assert.equal(code(scheduleRound(partial)), 'false_arm_error')
-    const drift: Target = (q, n) =>
-      evaluates(q) ? { status: n > 9 ? 206 : 200, body: rows(true) } : { status: 404, body: '' }
-    assert.equal(code(scheduleRound(drift)), 'true_not_baseline_equivalent')
     const denies: Target = q => ({ status: q === BASE ? 200 : 404, body: rows(true) })
     assert.equal(code(scheduleRound(denies)), 'true_arm_error')
   })
@@ -250,8 +240,10 @@ describe('X1: hash-layout clean twins', () => {
       if (settleQueryDifferentialRound(scheduleRound(twin)).confirmed) confirmed += 1
     }
     assert.equal(confirmed, 0)
-    // The falsifier has teeth: the retired two-pair proof accepted about 1 / 16 of the same twins.
-    assert.ok(screened / TRIALS > 0.04 && screened / TRIALS < 0.09, String(screened))
+    // The falsifier has teeth: the retired two-pair proof accepted about 1 / 16 of the layout half of the twins (a
+    // hash-status twin's refused false arm already fails the screen).
+    const rate = screened / (TRIALS / 2)
+    assert.ok(rate > 0.04 && rate < 0.09, String(screened))
   })
 })
 
@@ -290,16 +282,16 @@ describe('E4: the live prove host settles on the randomized schedule (loopback)'
     return { out, counters: rt.counters() }
   }
 
-  for (const twin of ['filter', 'lookup'] as const)
-    it(`${twin}: confirms, counts and carries entropyBits`, async t => {
-      const { out, counters } = await prove(t, twin)
-      assert.equal(out.confirmed, true, JSON.stringify(out))
-      assert.ok((counters[COUNTER] ?? 0) > 0)
-      assert.match(JSON.stringify(out), /"entropyBits":16\b/)
-    })
+  it('filter: confirms, counts and carries entropyBits', async t => {
+    const { out, counters } = await prove(t, 'filter')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok((counters[COUNTER] ?? 0) > 0)
+    assert.match(JSON.stringify(out), /"entropyBits":16\b/)
+  })
 
-  for (const twin of ['bound', 'layout'] as const)
-    it(`${twin}: the clean twin never confirms`, async t => {
+  // `lookup` evaluates, but its false arms are refused with a 404, which an input filter answers just the same.
+  for (const twin of ['lookup', 'bound', 'layout'] as const)
+    it(`${twin}: never confirms`, async t => {
       const { out, counters } = await prove(t, twin)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(counters[COUNTER] ?? 0, 0)

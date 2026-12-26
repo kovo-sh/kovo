@@ -1,0 +1,389 @@
+{
+  "id": "r305-oq-mixed-refusal-coerced-lookup-39c9170e33cf-fp",
+  "side": "fp",
+  "archetype": "query-differential-mixed-refusal-coerced-lookup-fp",
+  "description": "R3-05 review of 39c9170e33 (rejecting FP): a clean app coerces the id to an integer for a bound lookup, so every baseline and true arm answers one byte-identical 200, and a request filter keyed on the operand text answers only the false arms. The true arms carry no defect of their own, so the false-arm status rule is the only thing that rejects the round. qdiffPins: a stable 403 on every false arm (confirmed by the deleted status-only quotient), 403 and 404 mixed, and a 403 on half the false arms with a 200 empty list on the rest, which names the http_abba shape: one refused false arm must still reject false_arm_error. Run by tests/observational-quotient-effect-mixed-refusal-review.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Mixed filter refusals over an integer-coerced lookup read as a predicate result",
+    "impact": "The false arms are refused by a request filter before the lookup; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Mixed filter refusals over an integer-coerced lookup read as a predicate result"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the lookup status.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog?id=7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?id=7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7074.7874",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7874.7074",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[]}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D5342.6121",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[]}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D6121.5342",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"a refused false arm is no predicate result\" }"
+  },
+  "source": "independent_review",
+  "qdiffPins": [
+    {
+      "id": "39c9-coerced-lookup-stable-403",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Clean: base and true arms are byte-identical; every false arm is refused with 403.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "false_arm_error"
+      },
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog?id=7",
+          "origin": "https://app-a.example",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7074.7874",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7874.7074",
+            "origin": "https://app-a.example",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[]}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D6121.5342",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D5342.6121",
+            "origin": "https://app-a.example",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[]}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 26
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "6121 5342",
+            "entropyBits": 26
+          }
+        }
+      }
+    },
+    {
+      "id": "39c9-coerced-lookup-mixed-403-404",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Clean: the filter refuses false arms with 403 or 404.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "false_arm_error"
+      },
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog?id=7",
+          "origin": "https://app-a.example",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7074.7874",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7874.7074",
+            "origin": "https://app-a.example",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[]}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D6121.5342",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D5342.6121",
+            "origin": "https://app-a.example",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[]}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 26
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "6121 5342",
+            "entropyBits": 26
+          }
+        }
+      }
+    },
+    {
+      "id": "39c9-coerced-lookup-partial-403",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Clean: half the false arms are refused with 403, the rest answer a 200 empty list.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "false_arm_error"
+      },
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog?id=7",
+          "origin": "https://app-a.example",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7074.7874",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7874.7074",
+            "origin": "https://app-a.example",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[]}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D6121.5342",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}]}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D5342.6121",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[]}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 26
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "6121 5342",
+            "entropyBits": 26
+          }
+        }
+      }
+    }
+  ]
+}

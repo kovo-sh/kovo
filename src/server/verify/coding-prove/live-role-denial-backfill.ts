@@ -259,12 +259,12 @@ export function backfillRoleDenialLedgerFromPhase0(input: {
     input.emit(PHASE0_ROLE_DENIAL_BACKFILLED, refused)
     return refused
   }
-  const dropped: Partial<Record<Phase0BackfillDropReason, number>> = {}
+  const dropped = new Map<Phase0BackfillDropReason, number>()
   const cutOrigins = new Set<string>()
   const vetoOnly: Phase0VetoOnlyExchange[] = []
   // Every dropped frame either rides the veto transcript (an untruncated anonymous / tenantless hop) or cuts its origin.
   const drop = (frame: Phase0CapturedFrame, r: Phase0BackfillDropReason): void => {
-    dropped[r] = (dropped[r] ?? 0) + 1
+    dropped.set(r, (dropped.get(r) ?? 0) + 1)
     const veto = MAY_VETO[r] ? vetoOnlyOf(frame) : null
     if (veto) vetoOnly.push(veto)
     else cutOrigins.add(frame.origin)
@@ -303,7 +303,7 @@ export function backfillRoleDenialLedgerFromPhase0(input: {
     fed: admitted.length,
     pairsRecorded: ledger.pairsRecorded - before,
     principals: new Set(admitted.map(b => b.credKey)).size,
-    dropped: Object.freeze({ ...dropped }),
+    dropped: Object.freeze(Object.fromEntries(dropped)),
     vetoOnly: vetoOnly.length,
     originsTruncated: cutOrigins.size,
   }

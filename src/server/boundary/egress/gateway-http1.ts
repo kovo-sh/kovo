@@ -8,11 +8,7 @@ import type { Duplex } from 'node:stream'
 import { TLSSocket } from 'node:tls'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type {
-  SseCaptureSummary,
-  WireBodyCapture,
-  WireBodyCaptureFlag,
-} from '../../core/http/wire-contracts.ts'
+import type { SseCaptureSummary, WireBodyCapture } from '../../core/http/wire-contracts.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { assertPinnedPeer } from '../transport/broker-contracts.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
@@ -36,6 +32,7 @@ import {
 import { EgressDeniedError, socketEgressIp } from './gateway-types.ts'
 import { clipWireHeaders, mintWireHeaderValue } from './wire-header-value.ts'
 import type {
+  CompleteOrTruncatedBody,
   EgressGatewayHost,
   EgressRawHttp1Response,
   PinnedAddress,
@@ -92,20 +89,15 @@ export function rawHeaderCustody(
   return { locationCount, headerTruncated, setCookieLineTruncated }
 }
 
-/** Capped, decompressed body of one HTTP response (shared by every Layer-1 reader). */
-export type CappedResponseBody = CappedResponsePayload & WireBodyCaptureFlag
-
-interface CappedResponsePayload {
-  body: string
-  /** Exact capped post-decompression bytes; `body` is their UTF-8 decoding. */
-  rawBytes: Buffer
-  bodyBytes: number
-  headers: IncomingHttpHeaders
+type CappedBody = CompleteOrTruncatedBody & {
   /** Response trailer fields (H1 chunked trailer section / H2 trailing HEADERS); `{}` when none or the body was cut. */
   trailers: IncomingHttpHeaders
   /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
   sseCapture?: SseCaptureSummary
 }
+
+/** Capped, decompressed body of one HTTP response (shared by every Layer-1 reader). */
+export type CappedResponseBody = CappedBody & { headers: IncomingHttpHeaders }
 
 /** {@link WireBodyRead} hooks of a caller that settles the flat {@link CappedResponseBody} projection. */
 export interface CappedBodyRead extends Omit<WireBodyRead, 'settle'> {
@@ -128,9 +120,7 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
   })
 }
 
-function cappedBodyOf(
-  capture: Exclude<WireBodyCapture, { kind: 'decode_error' }>,
-): Omit<CappedResponsePayload, 'headers'> & WireBodyCaptureFlag {
+function cappedBodyOf(capture: Exclude<WireBodyCapture, { kind: 'decode_error' }>): CappedBody {
   const empty = { body: '', rawBytes: Buffer.alloc(0), bodyBytes: 0 }
   switch (capture.kind) {
     case 'bodiless':
@@ -482,7 +472,12 @@ export function exchangeHttp1<TTls>(
         }
         if (read.kind === 'skip') {
           finish()
-          const unread = { body: '', rawBytes: Buffer.alloc(0), bodyBytes: 0, bodyTruncated: false }
+          const unread = {
+            body: '',
+            rawBytes: Buffer.alloc(0),
+            bodyBytes: 0,
+            bodyTruncated: false,
+          } satisfies CompleteOrTruncatedBody
           resolve({ status, headers, ...unread, ...custody })
           res.destroy()
           return

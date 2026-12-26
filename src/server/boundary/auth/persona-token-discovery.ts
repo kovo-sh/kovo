@@ -7,6 +7,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { PERSONA_TOKEN_DISCOVERY_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { isJwtShaped } from './auth-credential-codec.ts'
 import { classifyStorageToken, KIND_RANK, OPAQUE_TOKEN_RE } from './session-wire-truth.ts'
 import type { StorageTokenKind } from './session-wire-truth.ts'
@@ -26,6 +27,12 @@ export interface LoginTokenDiscovery {
   truncated: boolean
 }
 
+/** Which leg of the replay sandwich a request is. */
+export type TokenReplayPurpose = Extract<
+  LoginRequestPurpose,
+  'token_baseline' | 'forged_token' | 'token_replay'
+>
+
 /**
  * Replays one request against the allowlisted probe target with an optional bearer and, when
  * `withCookieSession`, the login cookies that apply to that target; `null` = no evidence.
@@ -33,6 +40,7 @@ export interface LoginTokenDiscovery {
 export type TokenReplayProbe = (
   bearer: string | null,
   withCookieSession: boolean,
+  purpose: TokenReplayPurpose,
 ) => Promise<{ status: number; body: string } | null>
 
 export type LoginTokenSelection =
@@ -180,10 +188,10 @@ async function replaySandwich(
   withCookieSession: boolean,
 ): Promise<SandwichOutcome> {
   const label = withCookieSession ? 'cookie-session' : 'anonymous'
-  const baseline = await probe(null, withCookieSession)
+  const baseline = await probe(null, withCookieSession, 'token_baseline')
   if (!baseline) return { kind: 'unstable', reason: `${label} replay baseline unavailable` }
   for (const candidate of replayable) {
-    const before = await probe(decoyLike(candidate), withCookieSession)
+    const before = await probe(decoyLike(candidate), withCookieSession, 'forged_token')
     // RFC 6585 §5: the target refuses any bearer of this length, so this value cannot be its bearer.
     if (before?.status === 431) continue
     const unstable: SandwichOutcome = {
@@ -191,14 +199,14 @@ async function replaySandwich(
       reason: `replay baseline unstable (${label} vs ${candidate.shape} decoy before ${candidate.path})`,
     }
     if (before?.status !== baseline.status) return unstable
-    const res = await probe(candidate.value, withCookieSession)
+    const res = await probe(candidate.value, withCookieSession, 'token_replay')
     if (!res || res.status >= 400) continue
     const byStatus = res.status !== baseline.status
     if (!byStatus) {
       if (!sameDocument(before, baseline)) return unstable
       if (sameDocument(res, baseline)) continue
     }
-    const after = await probe(decoyLike(candidate), withCookieSession)
+    const after = await probe(decoyLike(candidate), withCookieSession, 'forged_token')
     if (after?.status !== baseline.status || !(byStatus || sameDocument(after, baseline))) {
       return {
         kind: 'unstable',

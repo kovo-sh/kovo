@@ -21,16 +21,19 @@
  *                 `<queue>/merge-train-queue.json` (queue wait: landed `updatedAt` - `enqueuedAt` per ticket landed in
  *                 the window), windowed `main` commit subjects, merged branch commits included (regen
  *                 share: generated-reset + enqueue-autofix bot commits) and first-parent commit count (invariants)
+ *                 `conflictHotspots`: distinct conflict reports per file (lib/conflict-hotspots.mts) over the window and the
+ *                 last 7 days, from the queue tickets + the standing consumer's log; deleted files read off `main`'s tree
  * `<state>` is the state root, `<train>` the merge-train state dir and `<queue>` the merge-train queue dir their writers
  * use (scripts/lib/kovo-state-dir.mts `resolveKovoStateDir()` / `resolveKovoStatePath('gate')` /
  * `resolveMergeTrainQueueDir()`); an explicit `--state-dir` is all three.
  *   4 warmFarm    `<runs>/proof-gt-rep12-latest.json`, else `<runs>/proof-gt-latest.json`
  *   5 alert       `status: ok | alert` + `breaches[]` (PERF_THRESHOLDS) over valid metrics only: an invariant break
  *                 (lib/perf-telemetry-layers.mts `mergeTrainViolations`) names its inputs, and each metric built on one of
- *                 them is listed in its layer's `invalid` with the reason, never a breach; other metrics still alert
+ *                 them is listed in its layer's `invalid` with the reason, never a breach; other metrics still alert;
+ *                 one breach per conflict hotspot (CONFLICT_HOTSPOT_THRESHOLD)
  * Dispatch logs stay mtime-windowed: each is one run's log (dispatch-worker `resolveWorkerLogPath`), never a stream.
  * Writes `<runs>/perf-telemetry-latest.{md,json}` atomically (tmp + rename, mode 0600). Only counts, percentages and
- * metric names are emitted: no paths, branches, streams or log text. Exit: 0 written, 1 read/write failure, 2 usage.
+ * metric names are emitted, plus the repo files and branches of `conflictHotspots`: no host paths, streams or log text. Exit: 0 written, 1 read/write failure, 2 usage.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -40,11 +43,21 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { writeFileAtomic } from '../src/server/core/scratch/shared-plane-files.ts'
 import {
+  HOTSPOT_DAYS,
+  type ConflictHotspots,
+  logConflicts,
+  reduceConflictHotspots,
+  renderConflictHotspots,
+  renderHotspotBreach,
+  ticketConflicts,
+} from './lib/conflict-hotspots.mts'
+import {
   resolveKovoStateDir,
   resolveKovoStatePath,
   resolveMergeTrainQueueDir,
 } from './lib/kovo-state-dir.mts'
 import { dateMergeLogLines, mergeLogFileStartMs } from './lib/merge-log-clock.mts'
+import { STANDING_LOG } from './lib/merge-train-critpath.mts'
 import { readQueue } from './lib/merge-train-queue.mjs'
 import {
   type Breach,
@@ -203,6 +216,42 @@ function landedQueueWaitsMs(queueFile: string, sinceMs: number, nowMs: number): 
   })
 }
 
+/** Every file of `main` (null: no `main` ref / not a repo). */
+function mainTreeFiles(repo: string): ReadonlySet<string> | null {
+  try {
+    const args = ['-C', repo, 'ls-tree', '-r', '--name-only', '-z', '--full-tree', 'main']
+    const out = execFileSync('git', args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: Infinity,
+    })
+    return new Set(out.split('\0').filter(Boolean))
+  } catch {
+    return null // reported as `onMain: null`; a hotspot then still alerts
+  }
+}
+
+/** Conflict reports of the queue tickets and the standing consumer's log. */
+function conflictHotspots(s: Sources, mergeDir: string, windowSinceMs: number): ConflictHotspots {
+  const weekSinceMs = s.nowMs - HOTSPOT_DAYS * 24 * 3_600_000
+  const path = join(mergeDir, STANDING_LOG)
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
+  const { sightings, undated } = logConflicts(
+    dateMergeLogLines(text, mergeLogFileStartMs(STANDING_LOG)),
+  )
+  const tickets = readQueue(join(s.queueDir, 'merge-train-queue.json')).entries
+  return reduceConflictHotspots({
+    sightings: [...ticketConflicts(tickets), ...sightings],
+    // A line only bounded by a clock older than both windows is provably outside them.
+    undatedLines: undated.filter(
+      l => l.time.kind === 'unknown' || l.time.ms >= Math.min(weekSinceMs, windowSinceMs),
+    ).length,
+    windowSinceMs,
+    weekSinceMs,
+    mainFiles: mainTreeFiles(s.repo),
+  })
+}
+
 function readJsonFile(path: string): unknown {
   return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
 }
@@ -266,6 +315,7 @@ export function computePerfTelemetry(s: Sources): PerfTelemetryDigest {
               s.nowMs,
             ),
             commitSubjects: mainCommitSubjects(s.repo, sinceMs, false),
+            conflictHotspots: conflictHotspots(s, mergeDir, sinceMs),
           }),
           firstParent?.length ?? null,
         )
@@ -293,7 +343,7 @@ function assembleDigest(s: Sources, layers: PerfTelemetryDigest['layers']): Perf
     regenCommitSharePct: validMetric(mergeTrain, 'regenCommitSharePct'),
     warmFarmReseedSharePct: validMetric(warmFarm, 'warmFarmReseedSharePct'),
   }
-  const breaches = evaluateBreaches(metrics)
+  const breaches = evaluateBreaches(metrics, validMetric(mergeTrain, 'conflictHotspots'))
   return {
     schema: PERF_TELEMETRY_SCHEMA,
     generatedAt: new Date(s.nowMs).toISOString(),
@@ -330,7 +380,10 @@ export function renderPerfTelemetryMarkdown(d: PerfTelemetryDigest): string {
     '',
   ]
   for (const b of d.breaches)
-    out.push(`- BREACH \`${b.metric}\` = ${b.value} (threshold ${b.op} ${b.threshold})`)
+    out.push(
+      `- BREACH \`${b.metric}\` = ${b.value} (threshold ${b.op} ${b.threshold})` +
+        (b.metric === 'conflictHotspots' ? ` ${renderHotspotBreach(b)}` : ''),
+    )
   if (d.breaches.length) out.push('')
   for (const key of Object.keys(LAYER_TITLES) as (keyof typeof LAYER_TITLES)[]) {
     const layer = d.layers[key]
@@ -341,7 +394,10 @@ export function renderPerfTelemetryMarkdown(d: PerfTelemetryDigest): string {
     }
     const invalid: Readonly<Record<string, string | undefined>> = layer.invalid
     out.push('| metric | value |', '| --- | --- |')
-    for (const [k, v] of Object.entries(layer.value)) {
+    const cells: Record<string, unknown> = { ...layer.value }
+    if ('conflictHotspots' in layer.value)
+      cells.conflictHotspots = renderConflictHotspots(layer.value.conflictHotspots)
+    for (const [k, v] of Object.entries(cells)) {
       const why = invalid[k]
       out.push(
         `| ${k} | ${cell(v)}${why === undefined ? '' : ` _(invalid, not thresholded: ${why})_`} |`,

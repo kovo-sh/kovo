@@ -153,8 +153,11 @@ const settle = (oracle: string, p: Probe, effects: SealedEffectSource): string =
       return s.reason
     case 'source_only':
       return s.kind
-    case 'live_effect':
-      return s.effect.kind === 'disclosure' ? `disclosure:${s.effect.bearing.mint}` : s.effect.kind
+    case 'live_effect': {
+      if (s.effect.kind !== 'disclosure') return s.effect.kind
+      const { bearing } = s.effect
+      return `disclosure:${bearing.kind === 'principal' ? bearing.mint : bearing.kind}`
+    }
   }
 }
 

@@ -42,7 +42,35 @@ const sentRequest = z.strictObject({
   status: z.number().int().nullable(),
   durationMs: z.number().nonnegative(),
 })
-export type SentRequest = z.infer<typeof sentRequest>
+/** Why a sign-in sent a request. The code that sends it says so; it is never read off the path or the status. */
+const loginRequestPurpose = z.enum([
+  'browser_sign_in',
+  'csrf_prefetch',
+  'sign_in',
+  'token_refresh',
+  /** A token found in the sign-in answer, and its controls: no such token, and a made-up one. */
+  'token_replay',
+  'token_baseline',
+  'forged_token',
+  /** The headers the sign-in issued: alone, beside the cookies, and once more at the end. */
+  'session_replay',
+  'session_with_cookies',
+  'session_recheck',
+  'cookies_only',
+  'header_left_out',
+  /** Negative controls of those headers: the app is expected to refuse each one. */
+  'unauthenticated_baseline',
+  'forged_credential',
+  'stale_credential',
+  'forged_identifier',
+  'credential_missing',
+])
+export type LoginRequestPurpose = z.infer<typeof loginRequestPurpose>
+const loginRequest = sentRequest.extend({
+  /** Null only in a record written before purposes were recorded. */
+  purpose: loginRequestPurpose.nullable().default(null),
+})
+export type LoginRequest = z.infer<typeof loginRequest>
 /** Why a probe ended early; it says nothing about whether the origin is alive. */
 const probeStopReason = z.enum(['aborted', 'circuit_open', 'broker_denied', 'request_ceiling'])
 /** A surface-mapping step either ran, with its counts and warning text, or was skipped for a stated reason. */
@@ -81,7 +109,7 @@ const stepDetailSchema = z.discriminatedUnion('kind', [
     requests: z.discriminatedUnion('kind', [
       z.strictObject({
         kind: z.literal('recorded'),
-        requests: z.array(sentRequest),
+        requests: z.array(loginRequest),
       }),
       z.strictObject({ kind: z.literal('not_recorded') }),
     ]),

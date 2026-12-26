@@ -213,7 +213,9 @@ describe('intra_tenant_rbac premise gap: refused-then-done reroute (real kernel)
   const brokered = (round: RecordedProveExchange[], attested = true): RecordedProveExchange[] =>
     round.map(e => {
       if (e.actorPersona === 'anonymous') return e
-      const { cookie: _injected, ...scriptHeaders } = e.requestHeaders
+      const { cookie: _injected, ...uninjected } = e.requestHeaders
+      // One untagged map for both planes: the script's headers are all that either recorded.
+      const scriptHeaders: Record<string, string> = uninjected
       return {
         ...e,
         requestHeaders: scriptHeaders,

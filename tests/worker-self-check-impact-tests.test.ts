@@ -1,8 +1,8 @@
 /**
  * ENCODE-ANTI-SEQUENCING b: no multi-round pre-enqueue bounces.
- *   1. scripts/worker-self-check.sh runs every suite the pre-enqueue check selects (`preflight-test-select.ts
- *      --pre-enqueue`) and names EVERY failing test file in its summary (`FAILED_TEST_FILES=`), via the real script in
- *      a temp checkout whose selector is a stub and whose tests are real `node --test` files.
+ *   1. scripts/worker-self-check.sh runs every selected suite and names EVERY failing test file in its summary
+ *      (`FAILED_TEST_FILES=`), via the real script in a temp checkout whose selector is a stub and whose tests are real
+ *      `node --test` files. What it selects: worker-self-check-recent-failures.test.ts.
  *   2. A conclusive failing-suite shard drains the pre-enqueue tail queue instead of cancelling its siblings, and the
  *      fanout's failure is the deduplicated union of every shard's failing files.
  */
@@ -33,7 +33,6 @@ import {
   type StreamShard,
   streamToken,
 } from '../scripts/lib/pre-enqueue-shard-run.mts'
-import { withPreEnqueueTests } from '../scripts/lib/preflight-test-select.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const pass = (rel: string) =>
@@ -61,13 +60,8 @@ function checkout(t: { after(fn: () => void): void }, tests: Record<string, 'pas
   put('scripts/check-oxfmt-changed.mjs', ok('oxfmt-changed: OK'))
   put('scripts/lib/pre-enqueue-static-ratchets.mts', ok('ratchets: OK'))
   put('node_modules/typescript/bin/tsc', '')
-  // The selector stub: refuses to select unless asked for the pre-enqueue suites (worker-self-check.sh passes it).
   const selection = { mode: 'scoped', deferredTests: [], selectedTests: Object.keys(tests) }
-  put(
-    'scripts/lib/preflight-test-select.ts',
-    `if (!process.argv.includes('--pre-enqueue')) { console.error('missing --pre-enqueue'); process.exit(1) }\n` +
-      ok(JSON.stringify(selection)),
-  )
+  put('scripts/lib/worker-self-check-select.mts', ok(JSON.stringify(selection)))
   put('scripts/kernel-manifest.json', JSON.stringify({ files: [] }))
   put('scripts/self-check-kernel-parity.sh', 'exit 0\n')
   put('scripts/lib/stale-revert-guard.mts', ok('stale-revert: PASS'))
@@ -101,7 +95,7 @@ const selfCheck = (dir: string) => {
   })
 }
 
-test('real process: every failing pre-enqueue-impacted test file is listed in the self-check summary', t => {
+test('real process: every failing impacted test file is listed in the self-check summary', t => {
   const r = selfCheck(
     checkout(t, {
       'tests/a.test.ts': 'fail',
@@ -127,50 +121,6 @@ test('real process: green impacted tests (todo failures included) pass with no F
   assert.match(r.stdout, /^running 2 impacted fast test file\(s\)$/m)
   assert.doesNotMatch(r.stdout, /FAILED/)
   assert.match(r.stdout, /worker-self-check: OK in \d+s\s*$/)
-})
-
-test('the self-check selection adds every scoped pre-enqueue suite unbudgeted; FULL stays on the pool', () => {
-  const preflight = {
-    mode: 'scoped' as const,
-    reason: 'preflight-affected',
-    selectedTests: ['tests/a.test.ts'],
-    deferredTests: ['tests/b.test.ts', 'tests/z.test.ts'],
-    hopsByTest: {},
-    estimatedWallMs: 1,
-    budgetMs: 15_000,
-    jobs: 4,
-    changedFiles: ['src/x.ts'],
-    fastTestCount: 9,
-    elapsedMs: 1,
-  }
-  const scoped = withPreEnqueueTests(preflight, {
-    tests: ['tests/a.test.ts', 'tests/b.test.ts', 'tests/sweep-part-1.test.ts'],
-    selection: 'scoped: closure',
-  })
-  assert.deepEqual(scoped.selectedTests, [
-    'tests/a.test.ts',
-    'tests/b.test.ts',
-    'tests/sweep-part-1.test.ts',
-  ])
-  assert.deepEqual(
-    scoped.deferredTests,
-    ['tests/z.test.ts'],
-    'only suites the enqueue check skips stay deferred',
-  )
-  const skipped = withPreEnqueueTests(
-    { ...preflight, mode: 'skip', selectedTests: [], deferredTests: [] },
-    {
-      tests: ['tests/p.test.ts'],
-      selection: 'scoped: guard',
-    },
-  )
-  assert.equal(skipped.mode, 'scoped')
-  assert.deepEqual(skipped.selectedTests, ['tests/p.test.ts'])
-  const full = withPreEnqueueTests(preflight, {
-    tests: ['tests/every.test.ts'],
-    selection: 'full: hub',
-  })
-  assert.deepEqual(full, preflight)
 })
 
 const testFailure = (files: string[]): ShardFailure => ({

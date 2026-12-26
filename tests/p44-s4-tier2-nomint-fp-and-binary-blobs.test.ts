@@ -190,6 +190,7 @@ describe('timestamped export twins over the wire', { concurrency: true }, () => 
         assert.ok(
           settled.kind === 'live_effect' &&
             settled.effect.kind === 'disclosure' &&
+            settled.effect.bearing.kind === 'principal' &&
             settled.effect.bearing.mint === 'counterparty',
         )
 

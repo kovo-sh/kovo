@@ -238,7 +238,8 @@ export class PersonaAuthManager {
       launchBrowserSession: options.launchBrowserSession,
       mfaAbortMessage,
       assertCredentialTarget: (...args) => transport.assertCredentialTarget(...args),
-      credentialFetch: (...args) => transport.credentialFetch(...args),
+      credentialFetch: (url, init, target, _purpose, ...rest) =>
+        transport.credentialFetch(url, init, target, ...rest),
       finishSession,
       browserHostSafety: (...args) => transport.browserHostSafety(...args),
       createFormLoopbackProxy: params => transport.createFormLoopbackProxy(params),

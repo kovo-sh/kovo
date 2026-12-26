@@ -130,7 +130,7 @@ jobs:
   fast-tests:
     # Backend fast gate only: zero Chromium launches and no `npm run build`. Browser suites live in
     # tests/ui/ and run in the e2e-ui job (guarded by tests/t2-ui-tier-split.test.ts).
-    # ALWAYS-FULL POST-MERGE BACKSTOP: every `main` push runs the WHOLE fast inventory (5 shards, no job `if:`,
+    # ALWAYS-FULL POST-MERGE BACKSTOP: every `main` push runs the WHOLE fast inventory (7 shards, no job `if:`,
     # no graph-selector flags). Merge gates run only the test-impact graph selection (6-suite spine + closure +
     # kernel-dependency closure); this job is the safety net behind it.
     runs-on: ubuntu-24.04
@@ -138,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     env:
       NODE_COMPILE_CACHE: /tmp/node-compile-cache
       # run-fast-tests.sh hands this dir to every child `node --test` as NODE_COMPILE_CACHE.
@@ -170,8 +170,8 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ripgrep
           rg --version
-      - name: Run fast hermetic unit suites (shard ${{ matrix.shard }}/5, quarantine & orphan enforced)
-        run: bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard ${{ matrix.shard }}/5
+      - name: Run fast hermetic unit suites (shard ${{ matrix.shard }}/7, quarantine & orphan enforced)
+        run: bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json --jobs 2 --shard ${{ matrix.shard }}/7
       - name: Save Node compile cache (main pushes only)
         if: github.event_name == 'push' && steps.node-cc.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
