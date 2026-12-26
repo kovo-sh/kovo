@@ -9,11 +9,12 @@
  *     so a DB-only reset is never enough for a proof.
  *   - Explore rounds (never confirming) reuse a warm app container: zero attested writes -> `reuse`; otherwise a DB
  *     reset back to `S_0` -> `reset`. The fork's clones of its primary's mounts are read against their own snapshot after
- *     EVERY round (a `GET` writes a file too) and put back where they differ. Either way the app's heap has served traffic (`db_reset_dirty_heap`), and so has
- *     its own rootfs, tmpfs and image volumes: nothing such a round observes can promote a lead on its own.
+ *     EVERY round (a `GET` writes a file too) and put back where they differ. Either way the app's heap has
+ *     served traffic (`db_reset_dirty_heap`), and so has its own rootfs, tmpfs and image volumes: nothing such a round
+ *     observes can promote a lead on its own.
  *   - Fail closed to a full cold fork: any shared writable mount, or a clone no reset covers
- *     ({@link ForkWriteSurface}; whatever method the round sent), an unbound reset port, any un-resettable sidecar, a reset answering anything but success, or an attested
- *     statement journal that no longer reads `complete`.
+ *     ({@link ForkWriteSurface}; whatever method the round sent), an unbound reset port, any un-resettable sidecar,
+ *     a reset answering anything but success, or an attested statement journal that no longer reads `complete`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { defineContract, invariant, maskedFact, tokenFact } from '../../core/contracts/index.ts'
