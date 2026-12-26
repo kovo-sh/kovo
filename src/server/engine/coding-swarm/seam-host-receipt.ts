@@ -46,6 +46,7 @@ import {
   type ConfirmedChainComposite,
 } from '../../verify/coding-prove/prove-chain-settlement.ts'
 import { wsEndpointOf } from '../../verify/coding-prove/prove-cross-site-cswsh.ts'
+import { WS_EXCHANGE_METHOD } from '../../verify/coding-prove/prove-ws-fact.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import { agentProofAttribution } from '../../verify/inline/exec-verify-finding-identity.ts'
 import { resolveConfirmedOpId } from '../../verify/confirmed-finding-identity.ts'
@@ -508,6 +509,15 @@ function mutationIdentityOf(
   return { kind: 'input', input }
 }
 
+/**
+ * The HTTP request method of a recorded wire verb: itself, or `GET` for a `kovo.ws` conversation (RFC 6455 section 4.1: the
+ * handshake that opens the socket is a `GET`). Any other verb has no HTTP request to name and fails closed (`null`).
+ */
+function requestMethodOf(wireVerb: string): HttpMethod | null {
+  if (wireVerb === WS_EXCHANGE_METHOD) return 'GET'
+  return httpMethods.find(m => m === wireVerb) ?? null
+}
+
 function persistHostConfirmedReceipt(
   deps: {
     readonly sink: FindingSink
@@ -531,10 +541,10 @@ function persistHostConfirmedReceipt(
   const target = resolveReceiptTarget(r, deps.factLog, recorded)
   if (!target) return null
   const { origin, pathAndQuery } = target
-  const upper = target.method.toUpperCase()
-  // Kernel-recorded wire verbs outside the replay-spec vocabulary fail closed (never re-labelled as another verb).
-  if (!(httpMethods as readonly string[]).includes(upper)) return null
-  const method = upper as HttpMethod
+  // The custody receipt (and the severity and tenancy read off it) keeps the recorded verb: a conversation is no safe read.
+  const wireVerb = target.method.toUpperCase()
+  const method = requestMethodOf(wireVerb)
+  if (method === null) return null
   const route = resolveOracleRoute(r.oracle)
   const attribution = agentProofAttribution(r.vulnClass)
   const copy = settlementCopy(r)
@@ -545,7 +555,7 @@ function persistHostConfirmedReceipt(
   )
   const receipt = kernelCustodyReceiptRow({
     vulnClass: r.vulnClass,
-    target: { origin, method, pathAndQuery },
+    target: { origin, method: wireVerb, pathAndQuery },
     exchangeIds,
     oobEventIds,
     actor: target.actor,
@@ -553,7 +563,7 @@ function persistHostConfirmedReceipt(
       pairing: route?.spec.personas ?? null,
       authzRoute: route !== null && !routeSettlesNonAuthz(route),
       actor: target.actor,
-      method,
+      method: wireVerb,
       probeTenant: target.probeTenant,
       citedTenants: recorded.map(f => f.actorTenant),
       servedTenants: recorded.filter(f => isHttp2xxStatus(f.status)).map(f => f.actorTenant),
