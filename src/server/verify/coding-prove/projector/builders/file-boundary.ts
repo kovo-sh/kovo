@@ -367,13 +367,13 @@ function settledListing(
   }
 }
 
-/** Every exchange recorded strictly between two listings, in host seq order. */
-const recordedBetween = (
+/** The chain a bound arm ends: every exchange recorded after the listing that opens its window, up to the arm itself. */
+const chainEndingAt = (
   state: RoundState,
-  from: { readonly seq: number },
-  to: { readonly seq: number },
+  opening: { readonly seq: number },
+  arm: RecordedRoundExchange,
 ): RecordedRoundExchange[] =>
-  state.exchanges.filter(x => x.seq > from.seq && x.seq < to.seq).sort((a, b) => a.seq - b.seq)
+  state.exchanges.filter(x => x.seq > opening.seq && x.seq <= arm.seq).sort((a, b) => a.seq - b.seq)
 
 function writeModeCustody(
   core: ProveHostCore,
@@ -401,35 +401,33 @@ function writeModeCustody(
       result: rejectedSettlement(path, 'missing_fs_snapshots', why, 'file_boundary'),
     }
   }
-  // Upload-then-process rounds: the listings bracket each side, so equally long windows are the two chains as recorded,
-  // last stage first-class. Any other shape stays one request per side and the kernel refuses the extra exchanges.
-  const controlChain = recordedBetween(state, snapBefore, snapAfterCtl)
-  const variantChain = recordedBetween(state, snapAfterCtl, snapAfterProbe)
+  // Upload-then-process rounds: each bound arm is the last stage of its chain, opened by the listing before it. A request
+  // after a bound arm is no stage (the kernel admits only exact variant replicas there); unequal chains stay single.
+  const controlChain = chainEndingAt(state, snapBefore, benignControl)
+  const variantChain = chainEndingAt(state, snapAfterCtl, variant)
   const staged = controlChain.length > 1 && controlChain.length === variantChain.length
-  const [controls, variants] = staged ? [controlChain, variantChain] : [[benignControl], [variant]]
-  const stages = [...controls, ...variants]
-  const [lastControl, lastVariant] = [controls.at(-1)!, variants.at(-1)!]
+  const stages = staged ? [...controlChain, ...variantChain] : [benignControl, variant]
   const seal = (x: RecordedRoundExchange) => sealRoundExchange(core, state, x)
   const { runId } = core
   const attestSnap = ({ seq, entries }: (typeof rec.snapshots)[number]) =>
     attestFileBoundaryDirSnapshot({ runId, dir: rec.dir, seq, entries })
   const custody: FileBoundaryInput = {
     mode,
-    sentinel: attestSentinel(core, rec, false, lastVariant.origin),
+    sentinel: attestSentinel(core, rec, false, variant.origin),
     snapshotBefore: attestSnap(snapBefore),
-    benignControl: seal(lastControl),
+    benignControl: seal(benignControl),
     snapshotAfterControl: attestSnap(snapAfterCtl),
-    variant: seal(lastVariant),
+    variant: seal(variant),
     snapshotAfterProbe: attestSnap(snapAfterProbe),
     ...(staged && {
       earlierStages: {
-        control: controls.slice(0, -1).map(seal),
-        variant: variants.slice(0, -1).map(seal),
+        control: controlChain.slice(0, -1).map(seal),
+        variant: variantChain.slice(0, -1).map(seal),
       },
     }),
     roundExchanges: state.exchanges.filter(x => !stages.includes(x)).map(seal),
   }
-  return sealed(custody, lastVariant, stages, null)
+  return sealed(custody, variant, stages, null)
 }
 
 /**

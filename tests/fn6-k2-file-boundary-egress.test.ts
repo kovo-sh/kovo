@@ -508,6 +508,12 @@ describe('host settlement of templated and staged writes (real mount, unmocked k
     const out = await settle('vulnerable', SCRIPT)
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
+  test('TP twin: an exact replay after the bound process stage is no extra stage', async () => {
+    const replay = `await post('/process', { draft: (await b.json()).draft, dest: s.dir + '/k.txt' })
+    kovo.mint('fsSnapshot')`
+    const out = await settle('vulnerable', `${SCRIPT}${replay}`)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
   test('the root-confined clean twin never confirms', async () => {
     const out = await settle('clean', SCRIPT)
     assert.equal(out.confirmed, false, JSON.stringify(out))
