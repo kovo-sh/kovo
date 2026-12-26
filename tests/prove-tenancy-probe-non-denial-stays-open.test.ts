@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
+import { surfaceOutcomeOf } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { recordProveVerdict } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
@@ -66,7 +67,7 @@ async function settle(t: Pick<TestContext, 'after'>, probeStatus: number, script
   const dump = JSON.stringify(out)
   assert.equal(out.confirmed, false, dump)
   assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', dump)
-  return { out, outcome: proofs[0]?.outcome, dump }
+  return { out, outcome: proofs[0] && surfaceOutcomeOf(proofs[0].verdict), dump }
 }
 
 describe('tenancy: a probe refusal settles the operation only when it decided access', () => {

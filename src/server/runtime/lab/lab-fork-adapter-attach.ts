@@ -258,10 +258,11 @@ export class AttachLabForks {
         ? JSON.stringify([origin, [...bridgePeerIds].sort(), topology.key])
         : null
     if (stack !== null && this.#databaseless.get(runId) === stack) return noForkableDatabase(stack)
-    const template = await readAttachForkTemplate(exec, resolved.server, origin, signal)
+    const read = await readAttachForkTemplate(exec, resolved.server, origin, signal)
     const discovery = await discover(origin, signal, bridgePeerIds)
     if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
-    const { primaryContainer: primary } = template
+    const primary =
+      read.kind === 'template' ? read.template.primaryContainer : read.primaryContainer
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') {
       if (selected.reason === 'no_lab_db') {
@@ -277,6 +278,13 @@ export class AttachLabForks {
       reason: Extract<StandingRefusal, { readonly proof: 'primary' }>['reason'],
     ): Promise<RefusedFinding> =>
       standingOnPrimary(exec, { runId, primary, refusal: { proof: 'primary', reason }, signal })
+    // Only once a database is attested: an attached stack without one is never a standing refusal.
+    if (read.kind === 'unsupported_mounts') {
+      const held = read.mounts.map(m => `${m.type} at ${m.target}`).join(', ')
+      console.warn(`[lab] fork of ${primary.name} refused: no fork can own its mounts: ${held}`)
+      return standing('engine_unforkable')
+    }
+    const { template } = read
     const joined = await resolveAttachForkNetwork(exec, {
       ...{ runId, template, live, bridgePeerIds, signal },
     })

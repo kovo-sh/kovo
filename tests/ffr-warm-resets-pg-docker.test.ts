@@ -6,8 +6,9 @@
  *   - A sequence's first `nextval()`, a new policy, trigger, table or database each move the digest, and what the replay
  *     cannot undo still does after it.
  *   - A table an open transaction holds refuses the reset; `S_0` gains no role and no schema.
- *   - The whole path: the fork pipeline launches a real app container holding a clone of its primary's volume AND an
- *     image-declared `VOLUME`, and the prove host keeps that one fork over rounds that write its database and both mounts.
+ *   - The whole path: the fork pipeline launches a real app container on an image that declares a `VOLUME`, and the prove
+ *     host keeps that one fork over rounds that write its database and that mount. With a clone of its primary's volume
+ *     too, every round gets a fork of its own: a DB reset would leave the clone's files behind.
  *
  * Gate: runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image FAILS it (never pulled). Every
  * container is non-root, `--cap-drop ALL`, `no-new-privileges`, on internal networks only (SANDBOX-RULE).
@@ -320,15 +321,16 @@ http.createServer(async (req, res) => {
   try {
     if (req.method === 'POST') {
       await query("INSERT INTO notes (body) VALUES ('new')")
-      for (const dir of ['/app/uploads', '/home/node']) fs.appendFileSync(dir + '/note', 'x')
+      for (const dir of ['/app/uploads', '/home/node']) if (fs.existsSync(dir)) fs.appendFileSync(dir + '/note', 'x')
     }
     res.end(await query('SELECT count(*) FROM notes'))
   } catch (error) { res.statusCode = 500; res.end(String(error)) }
 }).listen(3000, '0.0.0.0')
 `
 
-async function warmPodRoundTrip(t: TestContext): Promise<void> {
-  const runId = `ffrapp-${process.pid}-${Date.now().toString(36)}`
+async function warmPodRoundTrip(t: TestContext, holds: 'image_volume' | 'and_clone') {
+  const cloned = holds === 'and_clone'
+  const runId = `ffrapp-${cloned ? 'c' : 'i'}-${process.pid}-${Date.now().toString(36)}`
   const label = `dev.kovo.run=${runId}`
   const imageName = `kovo-ffr-app:${runId}`
   const signal = AbortSignal.timeout(170_000)
@@ -361,11 +363,11 @@ async function warmPodRoundTrip(t: TestContext): Promise<void> {
     readSession: { kind: 'startup_one_shot' },
   }
   const uploads = `kovo-lab-uploads-${runId}`
-  await docker(['volume', 'create', '--label', label, uploads], signal)
+  if (cloned) await docker(['volume', 'create', '--label', label, uploads], signal)
   const runArgs: LabContainerRunArgsInput = {
     ...{ containerName: `kovo-lab-app-${runId}`, networkName: net, runId, serviceName: 'web' },
     ...{ imageName, cmd: ['node', '-e', APP_JS], internalPort: 3000, env: {}, extraEnv: {} },
-    mountArgs: ['--mount', `type=volume,source=${uploads},target=/app/uploads`],
+    mountArgs: cloned ? ['--mount', `type=volume,source=${uploads},target=/app/uploads`] : [],
     ...{ memoryLimit: '256m', cpus: '0.5', pidsLimit: 64, user: '1000:1000' },
     extraLabels: supervisor.ownerExtraLabels(),
     resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
@@ -449,8 +451,16 @@ async function warmPodRoundTrip(t: TestContext): Promise<void> {
       assert.deepEqual(await explore('GET'), [200, '1'], 'the next round reads S_0 again')
     }
   })
-  scope.assertClean()
   assert.deepEqual(refusals, [], 'fork_peers_unattested is never answered')
+  if (cloned) {
+    assert.equal(count('explore_reused'), 0, String(counters))
+    assert.equal(count('explore_pod_reset'), 0)
+    assert.equal(count('explore_spent.writable_mounts'), 4)
+    assert.equal(served.length, 4, 'every round got a fork of its own')
+    for (const f of served) assert.deepEqual(f.writeSurface.writableMounts, ['/app/uploads'])
+    return
+  }
+  scope.assertClean()
   assert.equal(count('explore_reused'), 3, String(counters))
   assert.equal(count('explore_pod_reset'), 2, 'both writing rounds moved the digest, and went back')
   assert.equal(count('explore_pod_reset.postgres'), 2)
@@ -468,10 +478,9 @@ async function warmPodRoundTrip(t: TestContext): Promise<void> {
     const at = mounts.find(m => m.Destination === target && m.Type === 'volume' && m.RW)
     return at?.Name ?? assert.fail(`${target}: ${JSON.stringify(mounts)}`)
   }
-  const [clone, minted] = [volumeAt('/app/uploads'), volumeAt('/home/node')]
-  assert.notEqual(clone, uploads, 'its own clone of the live volume')
-  const wrote = ['exec', fork.containerName, 'cat', '/app/uploads/note', '/home/node/note']
-  assert.equal(await docker(wrote, signal), 'xxxx', 'the app wrote both of its mounts')
+  const minted = volumeAt('/home/node')
+  const wrote = ['exec', fork.containerName, 'cat', '/home/node/note']
+  assert.equal(await docker(wrote, signal), 'xx', 'the app wrote its image volume')
   assert.equal(await liveSql('SELECT count(*) FROM notes'), '1', 'the live server is untouched')
 
   await host.closeExploreForks()
@@ -483,12 +492,16 @@ async function warmPodRoundTrip(t: TestContext): Promise<void> {
     liveDb,
   ])
   assert.deepEqual(await labelled('network', label, names), [net])
-  assert.deepEqual(await labelled('volume', label, names), [uploads])
+  assert.deepEqual(await labelled('volume', label, names), [])
   await assert.rejects(raw(['volume', 'inspect', minted]), /no such volume/i)
 }
 
-test(
-  'a real app fork with a cloned mount and an image VOLUME is reused after a round wrote its database',
-  { skip: REQUIRE_DOCKER ? false : 'KOVO_REQUIRE_DOCKER_TESTS is not set', timeout: 180_000 },
-  warmPodRoundTrip,
-)
+for (const [label, holds] of [
+  ['an image VOLUME is reused after a round wrote its database', 'image_volume'],
+  ['a cloned mount beside it serves one round only', 'and_clone'],
+] as const)
+  test(
+    `a real app fork with ${label}`,
+    { skip: REQUIRE_DOCKER ? false : 'KOVO_REQUIRE_DOCKER_TESTS is not set', timeout: 180_000 },
+    t => warmPodRoundTrip(t, holds),
+  )

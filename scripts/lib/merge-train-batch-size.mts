@@ -36,10 +36,11 @@
  * check re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never claimed while its
  * owner lives (`recheckPendingHold`): verified tickets behind it batch; its re-check's outcome decides what it becomes.
  *
- * A ticket re-armed after a deterministic gate failure (`gateFailureStanding`: its latest enqueue replaced a
- * GATE_FAILED / FAIL verdict; a flake re-arm or an infra retry does not count) is isolated exactly like an unverified
+ * A ticket re-armed after two gate failures in a row (`gateFailureStanding`: GATE_FAILED / FAIL verdicts with no flake
+ * between them; a conflict or an infra retry is no verdict) is isolated exactly like an unverified
  * one, so a branch that keeps failing the same tests never ejects riders on every repair; a speculative batch still
- * stacks on it. Critical tickets are exempt (a red-main / P0 fix keeps its lane's behavior),
+ * stacks on it. After ONE failure it groups like a fresh ticket: in a day 41 of 43 repaired branches passed their next
+ * gate (fresh ones: 589 of 632), while waiting to lead the queue alone cost them up to 84 minutes (2026-12-26). Critical tickets are exempt (a red-main / P0 fix keeps its lane's behavior),
  * except that one whose last gate reached no verdict leads without riders until a gate decides (`leadSoloReason`).
  */
 import type { BootIdentity } from './boot-safe-lock.mts'
@@ -683,12 +684,11 @@ const SETTLE_REQUEUE_CAUSES: readonly string[] = [
 ] satisfies readonly SettleRequeueKind[]
 
 /**
- * Whether a ticket's current enqueue re-armed it after a deterministic gate failure (closed: `kind` is exhaustive).
- * Read off its typed `requeues` rows (merge-train-first-enqueue.mts `carryFirstEnqueue`): the LATEST enqueue-time row
- * (settle-time re-queues skipped: an infra retry or a speculative release after the re-arm keeps the standing)
- * replaced a `failed` ticket whose verdict was a gate failure (GATE_FAILED / FAIL). A `flake` re-arm (the head's one
- * cross-host flake retry) and every other verdict are `clean`. A `new_head` row (a push over a still queued /
- * in-flight ticket) carries no verdict either, so the scan reads past it: [GATE_FAILED, new_head] stays re-armed.
+ * Whether a ticket was re-armed after two gate failures in a row (closed: `kind` is exhaustive), with the latest one.
+ * Read off its typed `requeues` rows (merge-train-first-enqueue.mts `carryFirstEnqueue`), newest first: a row that
+ * replaced a `failed` ticket with a gate failure (GATE_FAILED / FAIL) counts; a `flake` re-arm (the head's one
+ * cross-host flake retry) ends the scan as `clean`; any other row (a settle-time re-queue, a conflict, a `new_head` push
+ * over a still queued / in-flight ticket) carries no gate verdict and is read past.
  * A pass lands the ticket, and a landed ticket's next enqueue starts with no rows, so the standing clears only once
  * the branch passes a gate.
  */
@@ -703,20 +703,19 @@ const CLEAN_STANDING: GateFailureStanding = Object.freeze({ kind: 'clean' })
 
 function gateFailureStanding(t: { readonly requeues?: unknown }): GateFailureStanding {
   const rows = Array.isArray(t.requeues) ? (t.requeues as readonly unknown[]) : []
+  let latest: Extract<GateFailureStanding, { readonly kind: 'rearmed_after_failure' }> | null = null
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i] as Partial<Record<keyof RequeueRow, unknown>> | null
     const cause = (row?.cause as { readonly kind?: unknown } | null | undefined)?.kind
+    if (cause === ('flake' satisfies RequeueCauseKind)) return CLEAN_STANDING
     if (typeof cause !== 'string' || SETTLE_REQUEUE_CAUSES.includes(cause)) continue
-    if (cause === ('new_head' satisfies RequeueCauseKind)) continue
-    const failed =
-      cause !== 'flake' && row?.prevState === 'failed' && FAIL.includes(String(row.prevStatus))
-    return failed
-      ? {
-          kind: 'rearmed_after_failure',
-          failedSha: String(row?.prevSha ?? ''),
-          failedStatus: String(row?.prevStatus),
-        }
-      : CLEAN_STANDING
+    if (row?.prevState !== 'failed' || !FAIL.includes(String(row.prevStatus))) continue // no gate verdict
+    if (latest !== null) return latest
+    latest = {
+      kind: 'rearmed_after_failure',
+      failedSha: String(row?.prevSha ?? ''),
+      failedStatus: String(row?.prevStatus),
+    }
   }
   return CLEAN_STANDING
 }
@@ -771,7 +770,7 @@ function soloDetail(r: SoloReason): string {
     case 'rearmed_after_failure':
       return (
         `reason=rearmed_after_failure failed=${r.failedSha.slice(0, 12)} status=${r.failedStatus} ` +
-        '(re-armed after a deterministic gate failure)'
+        '(re-armed after two gate failures in a row)'
       )
     default:
       return assertNever(r)
@@ -797,7 +796,7 @@ type JoinClassified = { readonly nonKernel?: unknown; readonly gateLane?: unknow
 
 /**
  * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:
- * an unverified ticket, or one re-armed after a deterministic gate failure (`gateFailureStanding`), so a
+ * an unverified ticket, or one re-armed after two gate failures in a row (`gateFailureStanding`), so a
  * repeatedly red branch never ejects riders from its batch again; as lead only, a critical one whose last gate reached
  * no verdict (`leadSoloReason`).
  */

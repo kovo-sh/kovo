@@ -32,6 +32,7 @@ import {
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import { buildReviewPrompt } from '../src/server/verify/policy-corroboration/review-prompt.ts'
 import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import {
   pinRepoIntake,
@@ -259,6 +260,7 @@ test('TP twins: a restriction the wire itself establishes is still judged', asyn
 test('both reviewers read one fail-closed rule for config roles', () => {
   const flat = (s: string): string => s.replace(/\s+/g, ' ')
   const guide = flat(WIRE_READING_GUIDE)
+  const basisGuide = buildReviewPrompt('sealed_wire', RESTRICTION_BASIS_GUIDE)
   for (const rule of [
     'No application role, rank or tier is stated for any persona',
     'never state one the wire does not show',
@@ -267,20 +269,18 @@ test('both reviewers read one fail-closed rule for config roles', () => {
     'A restriction by tenant, ownership or authentication needs no role',
   ])
     assert.ok(guide.includes(rule), rule)
-  assert.ok(
-    flat(RESTRICTION_BASIS_GUIDE).includes("read only from that actor's own recorded exchanges"),
-  )
+  assert.ok(flat(basisGuide).includes("read only from that actor's own recorded exchanges"))
   for (const prompt of [
     defenseAttorneySystemPromptOf('access_control'),
-    sourceReviewerSystemPromptOf('access_control'),
+    sourceReviewerSystemPromptOf('access_control', 'recorded_wire_unproved'),
   ]) {
     assert.ok(prompt.includes(WIRE_READING_GUIDE))
-    assert.ok(prompt.includes(RESTRICTION_BASIS_GUIDE))
+    assert.ok(prompt.includes(basisGuide))
   }
   // A sealed effect has a recorded actor; a source claim has none, so production code must prove the principal class.
   const wireRule = 'the label MUST be INSUFFICIENT_EVIDENCE, however plainly'
   assert.ok(flat(defenseAttorneySystemPromptOf('access_control')).includes(wireRule))
-  const source = flat(sourceReviewerSystemPromptOf('access_control'))
+  const source = flat(sourceReviewerSystemPromptOf('access_control', 'source_claim'))
   assert.ok(!source.includes(wireRule))
   assert.ok(source.includes('production code proving that a concrete role or non-owner principal'))
 })

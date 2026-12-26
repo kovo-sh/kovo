@@ -410,7 +410,7 @@ export async function startTwoRoleFixture(t: Pick<TestContext, 'after'>, twin: T
           kind: 'forked',
           fork: {
             ...{ forkId, origin: fork.origin, dbSnapshots },
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             ...FRESH_FORK_POD,
             ...FORK_IDLE,
             dispose: async () => void (fork.disposed += 1),

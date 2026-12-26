@@ -25,6 +25,7 @@ import {
 import { redact } from '../src/server/redact.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 function makePersona(overrides: Partial<ResolvedPersona> & { handle: string }): ResolvedPersona {
   return {
@@ -133,7 +134,7 @@ test('C1: WeakMap non-serialization, rotation scrubbing (isolated + cloned sessi
   const isoCache = new IsolatedSessionCache()
   await isoCache.getOrMint(
     { runId, sessionKey: 'control:a1:default', personaHandle: 'member_rot', origin: 'https://app.example.test' },
-    async () => ({ headers: { Authorization: `Bearer ${isoSecret}` } }),
+    async () => mintedLogin({ headers: { Authorization: `Bearer ${isoSecret}` } }),
   )
 
   // Register cloned worker persona & rotate cookie via clone.applySetCookie

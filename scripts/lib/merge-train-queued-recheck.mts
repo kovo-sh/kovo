@@ -88,6 +88,7 @@ import {
   type SchedulerSpawn,
   spawnPoolScheduler,
 } from './post-job-remote-offload.mts'
+import { withPlacementLane } from './pool-scheduler-priority.mts'
 import { runPlacedPreEnqueueCheck } from './pre-enqueue-check.mts'
 
 type Env = Record<string, string | undefined>
@@ -623,7 +624,8 @@ function recheckUnverified(o: { repo: string; file: string; env: Env }, mainSha:
       runPlacedPreEnqueueCheck(
         { repoRoot: o.repo, branch: h.branch, sha: h.sha, skip: false },
         place(h.stream),
-        { env: o.env },
+        // Its first check already waited a whole placement budget for a host: this one takes the next free node.
+        { env: withPlacementLane(o.env, 'critical') },
       ),
     flake: (h, failed) =>
       retryPreEnqueueFlake({ stream: h.stream, branch: h.branch, baseSha: mainSha }, failed, {

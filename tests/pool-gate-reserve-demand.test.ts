@@ -239,7 +239,6 @@ test('a coding worker keeps the gate reservation even with an idle train; a pre-
     workloadClass: 'worker',
     yieldsGateNodes: false,
     gateDemand: null,
-    nodes: [],
     env,
   })
   assert.equal(coding.inflight, inflight, 'coding-worker sees the live gate fold unchanged')
@@ -249,7 +248,6 @@ test('a coding worker keeps the gate reservation even with an idle train; a pre-
     workloadClass: 'static-check',
     yieldsGateNodes: true,
     gateDemand: null,
-    nodes: [],
     env,
   })
   assert.deepEqual(check.inflight[NODE], {
@@ -258,43 +256,4 @@ test('a coding worker keeps the gate reservation even with an idle train; a pre-
     gateCoresLaunch: 0,
   })
   assert.match(check.line ?? '', IDLE_LINE)
-})
-
-test('a pre-enqueue check borrows the running gate cores while a busy pool holds the next batch back', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'gate-reserve-demand-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const inflight = {
-    [NODE]: { cores: 2, ramGb: 4, jobs: 1, gateCoresLeased: 8, gateCoresLaunch: 2 },
-  }
-  const lineFor = (states: readonly string[], load1: number) => {
-    writeFileSync(join(dir, 'merge-train-queue.json'), queue(states))
-    const gb = 1024 * 1024
-    return gateReserveInflight(inflight, {
-      job: 'pre-enqueue-check',
-      workloadClass: 'static-check',
-      yieldsGateNodes: true,
-      gateDemand: null,
-      nodes: [
-        {
-          name: NODE,
-          online: true,
-          nproc: 32,
-          load1,
-          memTotalKb: 96 * gb,
-          memAvailKb: 80 * gb,
-          hasClaude: true,
-          hasDocker: true,
-          diskAvailGb: 1000,
-        },
-      ],
-      env: { KOVO_STATE_DIR: dir },
-    }).line
-  }
-  assert.match(lineFor(['in_flight', 'queued'], 30) ?? '', /reason=train_waits_pool_busy$/)
-  assert.match(
-    lineFor(['in_flight', 'queued'], 2) ?? '',
-    /why=train_queued$/,
-    'room: a gate may start',
-  )
-  assert.match(lineFor(['queued'], 30) ?? '', /why=train_queued$/, 'no gate runs: the head starts')
 })

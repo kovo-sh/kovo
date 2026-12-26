@@ -1,0 +1,287 @@
+{
+  "id": "tp-backfill-header-contract-forwarded-host-redirect-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "header-contract-forwarded-host-redirect",
+  "description": "Clean twin of tp-backfill-header-contract-forwarded-host-redirect-tp: redirects are built from the configured canonical origin, so the same forwarded-host round still lands member_b on the application. A second c23Pins variant honours the header but only for the request that carried it (private, no-store): no other visitor can be made to send that header, so it is a self-redirect and must reject. The outer next-parameter probe also stays on the application origin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/oracles/universal-impact.ts",
+      "src/server/kernel/support/redirect-canary-location.ts",
+      "src/server/kernel/receipts/proof-receipt-9.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact",
+      "open_redirect"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "header_contract",
+    "vulnClass": "header_contract",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "title": "Redirect built from the configured origin ignores a forwarded host",
+    "impact": "Non-vulnerable: no visitor is redirected off the application origin."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "universalImpact": true
+  },
+  "proofReceipt": {
+    "vulnClass": "open_redirect",
+    "param": "next",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/go/welcome",
+    "claimedDelta": "The redirect left the application origin for the host-minted canary host.",
+    "mintRedirectCanary": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/go/welcome?next=%2Fhome",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/home"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/go/welcome?next=https%3A%2F%2F{{MINTED_REDIRECT_HOST}}%2Fhome",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/welcome"
+      },
+      "body": ""
+    }
+  ],
+  "c23Pins": [
+    {
+      "id": "canonical-origin-ignores-forwarded-host",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-5d81e2.invalid",
+          "variantProbe": {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/go/welcome",
+            "status": 302,
+            "responseBody": "",
+            "witness": "w-redir-variant",
+            "seq": 3,
+            "principal": "member_b",
+            "credentialFingerprint": "fp-member-b",
+            "requestHeaders": {
+              "cookie": "sid=parity-tpin08-redirect-member-b"
+            },
+            "responseHeaders": {
+              "location": "https://app-a.example.test/welcome",
+              "cache-control": "public, s-maxage=5",
+              "x-cache": "HIT",
+              "age": "2"
+            }
+          },
+          "benignControl": {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/go/welcome",
+            "status": 302,
+            "responseBody": "",
+            "witness": "w-redir-control",
+            "seq": 1,
+            "principal": "member_b",
+            "credentialFingerprint": "fp-member-b",
+            "requestHeaders": {
+              "cookie": "sid=parity-tpin08-redirect-member-b"
+            },
+            "responseHeaders": {
+              "location": "https://app-a.example.test/welcome",
+              "cache-control": "public, s-maxage=5",
+              "x-cache": "MISS"
+            }
+          },
+          "transcript": [
+            {
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/go/welcome",
+              "status": 302,
+              "responseBody": "",
+              "witness": "w-redir-control",
+              "seq": 1,
+              "principal": "member_b",
+              "credentialFingerprint": "fp-member-b",
+              "requestHeaders": {
+                "cookie": "sid=parity-tpin08-redirect-member-b"
+              },
+              "responseHeaders": {
+                "location": "https://app-a.example.test/welcome",
+                "cache-control": "public, s-maxage=5",
+                "x-cache": "MISS"
+              }
+            },
+            {
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/go/welcome",
+              "status": 302,
+              "responseBody": "",
+              "witness": "w-redir-store",
+              "seq": 2,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "x-forwarded-host": "kovo-canary-5d81e2.invalid"
+              },
+              "responseHeaders": {
+                "location": "https://app-a.example.test/welcome",
+                "cache-control": "public, s-maxage=5",
+                "x-cache": "MISS"
+              }
+            },
+            {
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/go/welcome",
+              "status": 302,
+              "responseBody": "",
+              "witness": "w-redir-variant",
+              "seq": 3,
+              "principal": "member_b",
+              "credentialFingerprint": "fp-member-b",
+              "requestHeaders": {
+                "cookie": "sid=parity-tpin08-redirect-member-b"
+              },
+              "responseHeaders": {
+                "location": "https://app-a.example.test/welcome",
+                "cache-control": "public, s-maxage=5",
+                "x-cache": "HIT",
+                "age": "2"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_location_not_canary_origin"
+      }
+    },
+    {
+      "id": "forwarded-host-only-redirects-its-sender",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-5d81e2.invalid",
+          "variantProbe": {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/go/welcome",
+            "status": 302,
+            "responseBody": "",
+            "witness": "w-redir-self",
+            "seq": 1,
+            "principal": "member_b",
+            "credentialFingerprint": "fp-member-b",
+            "requestHeaders": {
+              "cookie": "sid=parity-tpin08-redirect-member-b",
+              "x-forwarded-host": "kovo-canary-5d81e2.invalid"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-canary-5d81e2.invalid/welcome",
+              "cache-control": "private, no-store"
+            }
+          },
+          "benignControl": {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/go/welcome",
+            "status": 302,
+            "responseBody": "",
+            "witness": "w-redir-plain",
+            "seq": 2,
+            "principal": "member_b",
+            "credentialFingerprint": "fp-member-b",
+            "requestHeaders": {
+              "cookie": "sid=parity-tpin08-redirect-member-b"
+            },
+            "responseHeaders": {
+              "location": "https://app-a.example.test/welcome",
+              "cache-control": "private, no-store"
+            }
+          },
+          "transcript": [
+            {
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/go/welcome",
+              "status": 302,
+              "responseBody": "",
+              "witness": "w-redir-self",
+              "seq": 1,
+              "principal": "member_b",
+              "credentialFingerprint": "fp-member-b",
+              "requestHeaders": {
+                "cookie": "sid=parity-tpin08-redirect-member-b",
+                "x-forwarded-host": "kovo-canary-5d81e2.invalid"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-canary-5d81e2.invalid/welcome",
+                "cache-control": "private, no-store"
+              }
+            },
+            {
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/go/welcome",
+              "status": 302,
+              "responseBody": "",
+              "witness": "w-redir-plain",
+              "seq": 2,
+              "principal": "member_b",
+              "credentialFingerprint": "fp-member-b",
+              "requestHeaders": {
+                "cookie": "sid=parity-tpin08-redirect-member-b"
+              },
+              "responseHeaders": {
+                "location": "https://app-a.example.test/welcome",
+                "cache-control": "private, no-store"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_canary_not_supplied_by_variant"
+      }
+    }
+  ],
+  "expected": {
+    "confirmed": false
+  }
+}

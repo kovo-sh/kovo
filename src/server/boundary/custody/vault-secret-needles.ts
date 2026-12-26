@@ -14,7 +14,7 @@ import {
   type PersonaStorageSnapshot,
 } from './vault-bundle.ts'
 import {
-  readLegacyIssuedHeaderNeedles,
+  readSessionFileState,
   refreshPersonaSecret,
   refreshPersonaSession,
 } from './vault-credential-files.ts'
@@ -568,9 +568,11 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     // name, length or padding, also beside a cookie. An older file that is no session any more keeps its values too.
     for (const value of persona.session ? issuedHeaderValues(persona.session) : [])
       addRaw(placeholder, value, 'primary_credential')
-    if (!persona.session && persona.authKind === 'login' && persona.sessionPath)
-      for (const value of readLegacyIssuedHeaderNeedles(persona.sessionPath))
+    if (!persona.session && persona.authKind === 'login' && persona.sessionPath) {
+      const state = readSessionFileState(persona.sessionPath)
+      for (const value of state.kind === 'drained_legacy' ? state.needles : [])
         addRaw(placeholder, value, 'primary_credential')
+    }
     // 5. Operator extra headers (static sidecar values, or login templates bound to the current session): every value
     // is primary (fail closed; neither the header name nor the value shape decides). A routing / tenant selector value
     // is non-secret only when the operator declares it as persona identity (`tenantRef`), which `finalize` excludes, or

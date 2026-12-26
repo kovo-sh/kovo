@@ -27,7 +27,7 @@
  *         | { "kind": "line-count", "min"?: number, "max": number }
  *         | { "kind": "token-estimate", "max": number }
  *
- * Each call sends system = `systemPrompt` + `promptCard`, user = scenario `prompt`, temperature 0; the model never sees
+ * Each call sends system = arm `systemPrompt` + scenario `systemPrompt` + `promptCard`, user = scenario `prompt`, temperature 0; the model never sees
  * arm ids.
  * Outputs are checked for truncation (`finish_reason !== 'stop'`, `length` = truncated), unclosed code fences and
  * a missing visible answer (`answer_in_reasoning_channel`, `tool_call_only`, else `empty_output`) BEFORE grading. A stopped
@@ -157,8 +157,10 @@ export interface SpendPolicy {
   readonly price: TokenPrice
 }
 
-export const systemPromptOf = (arm: ArmSpec): string =>
-  [arm.systemPrompt, arm.promptCard].filter((s): s is string => s !== null && s !== '').join('\n\n')
+export const systemPromptOf = (arm: ArmSpec, scenario: ScenarioSpec): string =>
+  [arm.systemPrompt, scenario.systemPrompt, arm.promptCard]
+    .filter((s): s is string => s !== null && s !== '')
+    .join('\n\n')
 
 const armLetter = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : `#${i + 1}`)
 
@@ -259,7 +261,7 @@ export async function runEval(
       return unansweredTrial(key, BUDGET_REFUSED, `not sent: --budget-usd could be exceeded`)
     const res = await transport({
       model: opts.model,
-      system: systemPromptOf(arm),
+      system: systemPromptOf(arm, scenario),
       user: scenario.prompt,
       maxOutputTokens: opts.maxOutputTokens,
       maxReasoningTokens: opts.maxReasoningTokens,
@@ -484,7 +486,7 @@ export interface TokenPrice {
 }
 
 const inputTokensOf = (arm: ArmSpec, scenario: ScenarioSpec): number =>
-  estimateTokens(systemPromptOf(arm) + scenario.prompt)
+  estimateTokens(systemPromptOf(arm, scenario) + scenario.prompt)
 
 /** One call at the planning rates, were it to use every output token. */
 const worstCaseUsd = (

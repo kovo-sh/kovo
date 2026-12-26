@@ -1,4 +1,5 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
+import type { EgressUniverse } from '../ids/exchange-universe.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
 import type { ObligationOutcome } from '../ports/kovo-scan-runtime.ts'
 import type {
@@ -18,9 +19,16 @@ export interface SurfaceDiscovery extends OperationSpelling {
   readonly source: SurfaceDiscoverySource
 }
 
+/**
+ * The state universe an answer was drawn from: the live target, one lab fork of it, or `unattested` (no tapped hop shows
+ * which, or the row predates the field). An unattested answer is comparable with no other.
+ */
+export type SightingUniverse = EgressUniverse | { readonly kind: 'unattested' }
+
 /** What one answered request showed, bound to its host fact-log exchange. */
 export interface SurfaceSighting {
   readonly exchangeId: string
+  readonly universe: SightingUniverse
   /** The persona id the host sent it as (the roster's own id for an anonymous send). */
   readonly persona: string
   /** Host-attested: the persona is an `authenticated` roster persona (`false`: anonymous or not on the roster). */
@@ -39,28 +47,32 @@ export interface SurfaceExchange extends OperationSpelling, SurfaceSighting {
 }
 
 /**
- * Whether a kernel judged a prove round's claim. An `unjudged` round leaves the operation as unproved as it was: the host
- * could not arm or attest it, it failed transiently, or a prerequisite was missing.
+ * How one prove round ended on its operation. `confirmed` carries the host receipt that proves it. `kernel_judged`: a kernel
+ * ruled on the claim without confirming it (`open`: it left the claim open). `host_unarmed`: no kernel judged it, because
+ * the host could not arm or attest the round, it failed transiently, or a prerequisite was missing, so the operation stays
+ * as unproved as it was.
  */
 export type ProofSettlementState =
+  | { readonly kind: 'confirmed'; readonly receiptId: string }
   | {
       readonly kind: 'kernel_judged'
-      readonly outcome: 'confirmed' | 'enforced_control' | 'not_applicable' | 'kernel_open'
+      readonly outcome: 'enforced_control' | 'not_applicable' | 'open'
     }
   | {
-      readonly kind: 'unjudged'
-      readonly gap: 'host_unarmed' | 'transient_error' | 'blocked_missing_prereq'
+      readonly kind: 'host_unarmed'
+      readonly outcome: 'open' | 'blocked_missing_prereq' | 'transient_error'
     }
+
+/** The obligation outcome a verdict stands for (an `open` one was judged and left open, or never judged). */
+export const surfaceOutcomeOf = (v: ProofSettlementState): ObligationOutcome =>
+  v.kind === 'confirmed' ? 'confirmed' : v.outcome
 
 /** One settled kernel prove round on one operation, as the host classified its verdict. */
 export interface SurfaceProve extends OperationSpelling {
   readonly oracle: string
   readonly persona: string
-  readonly outcome: ObligationOutcome
-  readonly settlement: ProofSettlementState
+  readonly verdict: ProofSettlementState
   readonly reasonCode: string | null
-  /** The host receipt; set exactly when `outcome` is `confirmed`. */
-  readonly receiptId: string | null
 }
 
 /**
@@ -89,7 +101,7 @@ export interface ObservedMountFact {
   readonly path: string
 }
 
-/** One distinct `(persona, status, redirect target)` answer and the first exchange that showed it. */
+/** One distinct `(universe, persona, status, redirect target)` answer and the first exchange that showed it. */
 export interface SurfaceAnswer extends SurfaceSighting {
   readonly phase: SurfacePhase
 }

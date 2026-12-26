@@ -13,6 +13,7 @@ import type { Grant, PublicAddress } from '../src/server/boundary/transport/brok
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ORIGIN = 'https://app.public-liveness.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -68,7 +69,7 @@ function harness() {
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async () => {
       live.add(SIBLING_TOKEN)
-      return { headers: { Authorization: `Bearer ${SIBLING_TOKEN}` } }
+      return mintedLogin({ headers: { Authorization: `Bearer ${SIBLING_TOKEN}` } })
     },
     transport: async (url, _address, _signal, options) => {
       const token = /^Bearer (\S+)$/.exec(options?.headers?.Authorization ?? '')?.[1] ?? ''

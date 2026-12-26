@@ -29,6 +29,7 @@ import {
   retestPersistedProveArtifact,
 } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ORIGIN = 'https://app.retest-round-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -72,7 +73,7 @@ function harness() {
       mints.push(input.sessionKey)
       const token = `sess_tok_${++minted}_${'b'.repeat(16)}`
       live.add(token)
-      return { headers: { Authorization: `Bearer ${token}` } }
+      return mintedLogin({ headers: { Authorization: `Bearer ${token}` } })
     },
     transport: transport as never,
   })

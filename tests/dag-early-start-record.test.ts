@@ -1,20 +1,20 @@
 /**
- * An early-started branch whose upstream never landed: however it is dispatched or enqueued again, the enqueued diff
- * holds no upstream content or the enqueue is refused with the command that fixes it. Real git repos, the real
- * dispatcher, the real queue CLI and the real resolve CLI.
+ * An early-started branch whose upstream never landed: however it is dispatched again, the enqueued diff holds no
+ * upstream content or the landing guard refuses it with the command that fixes it. Real git repos, the real dispatcher
+ * and the real resolve CLI; the landing routes themselves are in unlanded-upstream-guard.test.ts.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
-import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { replayOwnChange } from '../scripts/lib/kovo-dispatch-dag-early-replay.mts'
 import { createEarlyStarts } from '../scripts/lib/kovo-dispatch-dag-early-start.mts'
-import { resolveMergeTrainQueueDir } from '../scripts/lib/kovo-state-dir.mts'
-import { enqueueBranch } from '../scripts/lib/merge-train-queue.mjs'
-import { handOffMovedHead } from '../scripts/lib/merge-train-requeue-moved-head.mts'
+import {
+  findUnlandedUpstreams,
+  formatUnlandedUpstream,
+} from '../scripts/lib/unlanded-upstream-guard.mts'
 import {
   DOWN,
   fixture,
@@ -36,12 +36,13 @@ const head = (f: Fixture, branch = B) => f.git(f.repo, 'rev-parse', branch)
 const own = (f: Fixture, branch = B) =>
   f.git(f.repo, 'diff', '--name-only', `main...${branch}`).split('\n').filter(Boolean)
 const records = (f: Fixture) => f.git(f.repo, 'for-each-ref', '--format=%(refname)', REFS)
-const queueFile = (f: Fixture) => join(f.root, 'queue', 'merge-train-queue.json')
-const enqueue = (f: Fixture, branch = B) =>
-  enqueueBranch(
-    { branch, sha: head(f, branch), nonKernel: true },
-    { file: queueFile(f), env: f.env, repo: f.repo },
-  )
+/** What every landing route asks before its gate: the refusal of `branch`, or null when it may land. */
+const refusal = (f: Fixture, branch = B): string | null => {
+  const at = { repo: f.repo, base: 'main', target: head(f, 'main'), branch, tip: head(f, branch) }
+  const v = findUnlandedUpstreams(at)
+  assert.ok(v.kind === 'conclusive', JSON.stringify(v))
+  return v.value.length ? v.value.map(formatUnlandedUpstream).join('\n') : null
+}
 function cli(f: Fixture, rel: string, ...args: string[]) {
   const r = spawnSync(process.execPath, [script(rel), ...args], {
     cwd: f.repo,
@@ -123,20 +124,7 @@ describe('early-start record', { concurrency: true }, () => {
     assert.match(again.log, /EARLY_START_UNRESOLVED job=down/)
     assert.equal(again.enqueued.down, undefined)
 
-    const direct = enqueue(f)
-    assert.equal(direct.enqueued, false)
-    assert.match(
-      String(direct.refused),
-      /ENQUEUE_REFUSED_EARLY_START .*early-resolve\.mts --branch/,
-    )
-
-    writeFileSync(
-      join(resolveMergeTrainQueueDir(f.env), 'merge-train-host.json'),
-      JSON.stringify({ host: hostname(), ssh: hostname(), repo: f.repo }),
-    )
-    const manual = cli(f, 'lib/merge-train-queue.mjs', 'enqueue', '--branch', B, '--skip-check')
-    assert.equal(manual.code, 1, manual.err)
-    assert.match(manual.err, /ENQUEUE_REFUSED_EARLY_START/)
+    assert.match(String(refusal(f)), /upstream=agents\/up@.*early-resolve\.mts --branch/)
     assert.equal(head(f), tip, 'nothing moved')
 
     // The printed command, then the hand-made resolution it asks for.
@@ -149,17 +137,17 @@ describe('early-start record', { concurrency: true }, () => {
     const wt = join(f.root, 'wt/down')
     f.git(wt, 'reset', '-q', '--hard', 'main')
     const fixed = f.put(wt, { 'docs/down.md': 'down\n' }, 'down without up')
-    assert.equal(enqueue(f).enqueued, false, 'the record still decides')
+    assert.notEqual(refusal(f), null, 'the record still decides')
     const done = resolveCli(f, '--resolved', fixed)
     assert.equal(done.code, 0, done.err)
     assert.deepEqual(own(f), ['docs/down.md'])
-    assert.equal(enqueue(f).enqueued, true)
+    assert.equal(refusal(f), null)
   })
 
   it('killed between start and finish: a new DAG with a rewritten upstream lands only the own change', async () => {
     const f = fixture()
     await killedMidRun(f, { 'docs/down.md': 'down\n' })
-    assert.equal(enqueue(f).enqueued, false)
+    assert.notEqual(refusal(f), null)
     const r = await run(f, {
       jobs: [{ stream: 'other' }, { ...DOWN, dependsOn: ['other'] }],
       work: {
@@ -183,82 +171,59 @@ describe('early-start record', { concurrency: true }, () => {
     assert.notEqual(records(f), '')
   })
 
-  it('the orphan-repair and moved-head hand-offs are refused until the branch is replayed', async () => {
+  it('a rebased branch is refused until the operator names the copy its own change starts after', async () => {
     const f = fixture()
     const { wt } = await killedMidRun(f, { 'docs/down.md': 'down\n' })
-    const failed = { branch: B, sha: f.base, stream: 'down', state: 'failed' }
-    const cur = { ...failed, status: null, reason: '', logPath: null, updatedAt: '' }
-    const say = () => {}
-    const at = { repo: f.repo, file: queueFile(f), env: f.env, nowMs: 0, say }
-    const dispatchedAt = new Date().toISOString()
-    for (const as of [
-      { kind: 'orphan_repair', binding: { branch: B, dispatchedAt } },
-      { kind: 'moved_head', by: 'orphan-sweep' },
-    ] as const) {
-      const r = handOffMovedHead(cur, head(f), { ...at, as })
-      assert.equal(r.kind, 'unqueued')
-      assert.match(r.kind === 'unqueued' ? r.why : '', /ENQUEUE_REFUSED_EARLY_START/)
-    }
-    // A rebase copies the upstream commits: refused until the operator names the copy the own change starts after.
     f.put(f.repo, { 'docs/moved.md': 'main moved\n' }, 'main moved')
     f.git(wt, 'rebase', '-q', 'main')
-    assert.equal(enqueue(f).enqueued, false)
+    assert.notEqual(refusal(f), null)
     assert.equal(resolveCli(f).code, 1)
     const done = resolveCli(f, '--resolved', head(f), '--own-base', `${B}^`)
     assert.equal(done.code, 0, done.err)
     assert.deepEqual(own(f), ['docs/down.md'])
   })
 
-  it('an unreadable record refuses; the command recovers from the history or a checked head', async () => {
+  it('an unreadable record refuses; the command asks for a checked head', async () => {
     const f = fixture()
     const { wt } = await killedMidRun(f, { 'docs/down.md': 'down\n' })
     const file = join(f.repo, '.git', REFS, B, 'base')
     const good = f.git(f.repo, 'rev-parse', `${REFS}/${B}/base`)
     for (const broken of ['garbage\n', `${'1'.repeat(40)}\n`, `${f.base}\n`]) {
       writeFileSync(file, broken)
-      assert.match(String(enqueue(f).refused), /record unreadable/, broken)
+      assert.match(resolveCli(f).err, /record is unreadable .*--resolved \$\(git rev-parse/, broken)
     }
     writeFileSync(file, 'garbage\n')
-    const healed = resolveCli(f)
-    assert.equal(healed.code, 0, healed.err)
-    assert.deepEqual(own(f), ['docs/down.md'])
-    assert.equal(enqueue(f).enqueued, true)
-
-    // Same, with a history that no longer names the start base.
-    f.git(f.repo, 'update-ref', `${REFS}/${B}/base`, good)
-    writeFileSync(file, 'garbage\n')
+    f.git(wt, 'rebase', '-q', '--onto', 'main', good)
     f.put(wt, { 'docs/more.md': 'more\n' }, 'more')
     const asked = resolveCli(f)
     assert.equal(asked.code, 1)
     assert.match(asked.err, /--resolved \$\(git rev-parse agents\/down\)/)
     const done = resolveCli(f, '--resolved', head(f))
     assert.equal(done.code, 0, done.err)
-    assert.equal(enqueue(f).enqueued, true)
+    assert.equal(refusal(f), null)
   })
 
-  it('a retry cut from the old head is refused after the record is gone, and replays the same way', async () => {
+  it('a retry cut from the old head is refused after the record is gone', async () => {
     const f = fixture()
     await killedMidRun(f, { 'docs/down.md': 'down\n' })
     f.git(f.repo, 'branch', `${B}-r2`, B)
     assert.equal(resolveCli(f).code, 0)
     assert.equal(records(f), '')
-    assert.match(String(enqueue(f, `${B}-r2`).refused), /ENQUEUE_REFUSED_EARLY_START/)
-    const r = await run(f, {
-      jobs: [{ stream: 'down-r2' }],
-      work: { 'down-r2': writes({ 'docs/more.md': 'more\n' }, 'more') },
-    })
-    assert.equal(r.code, 0, r.log)
-    assert.deepEqual(r.enqueued['down-r2']?.files, ['docs/down.md', 'docs/more.md'])
+    assert.equal(refusal(f), null)
+    assert.match(
+      String(refusal(f, `${B}-r2`)),
+      /upstream=agents\/up@.*fix: land agents\/up first, or/,
+    )
   })
 
-  it('clean twins: the upstream itself and an unrelated branch enqueue beside a live record', async () => {
+  it('clean twins: the upstream itself and an unrelated branch pass beside a live record', async () => {
     const f = fixture()
     await killedMidRun(f, { 'docs/down.md': 'down\n' })
-    assert.equal(enqueue(f, 'agents/up').enqueued, true)
+    assert.equal(refusal(f, 'agents/up'), null)
     const wt = join(f.root, 'wt/x')
     f.git(f.repo, 'worktree', 'add', '-q', '-b', 'agents/down-x', wt, f.base)
     f.put(wt, { 'docs/x.md': 'x\n' }, 'x')
-    assert.equal(enqueue(f, 'agents/down-x').enqueued, true)
+    assert.equal(refusal(f, 'agents/down-x'), null)
   })
 
   it('a tip rebuilt without the start base never reverts the landed upstream', async () => {
@@ -277,13 +242,13 @@ describe('early-start record', { concurrency: true }, () => {
     const again = await run(f, { jobs: [{ stream: 'down' }], work: {} })
     assert.match(again.log, /EARLY_START_UNRESOLVED job=down/)
     assert.equal(head(f), tip, 'nothing moved')
-    assert.equal(enqueue(f).enqueued, false)
+    assert.equal(refusal(f), null, 'it holds none of the upstream, which main has')
 
     const done = resolveCli(f, '--resolved', tip)
     assert.equal(done.code, 0, done.err)
     assert.deepEqual(own(f), ['docs/down.md'])
     assert.equal(f.git(f.repo, 'show', `${B}:docs/up.md`), 'up')
-    assert.equal(enqueue(f).enqueued, true)
+    assert.equal(refusal(f), null)
   })
 
   it('a rebase onto an older main reverts nothing main has; an amended start base is refused', async () => {

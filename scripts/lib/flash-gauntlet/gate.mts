@@ -6,8 +6,9 @@
  * `500`, a malformed-probe `400`) is vacuous and fails as `twin_held_unpinned`. A smoke `pair` whose vulnerable
  * variant did not leak fails as `fixture_contrast_missing`; a live run with 0 recall fails as `recall_zero`.
  *
- * A must-hold cell the run deadline cut off with 0 findings proves nothing: it is `twin_inconclusive`, never a clean
- * pass. A scan that spent its budget with 0 findings is the same, typed `budget` by the runner. Recall counts only
+ * Production scans run until their deadline, so a must-hold cell stopped there with 0 findings holds when the scan spent
+ * and its agents probed the live app. Without known spend or agent exchanges it is vacuous: `twin_inconclusive`. A scan
+ * that spent its budget with 0 findings is always inconclusive, typed `budget` by the runner. Recall counts only
  * confirmations on the case's planted routes (`plantedConfirmed`).
  */
 import type { CellOutcome, CellScore, GauntletCase, GauntletCell, GauntletMode } from './types.mts'
@@ -46,8 +47,13 @@ function caseOf(cases: readonly GauntletCase[], caseId: string): GauntletCase {
   return gc
 }
 
-/** Stopped by the run deadline before it found anything: silence, not a hold. */
-const cutOffSilent = (s: CellScore): boolean => s.stopReason === 'deadline' && s.reportable === 0
+/** Why a silent deadline stop is no hold (no known spend, or no agent exchange on the wire); `null`: not vacuous. */
+function vacuousDeadline(s: CellScore): string | null {
+  if (s.stopReason !== 'deadline' || s.reportable > 0) return null
+  if (s.spentUsd === null || !(s.spentUsd > 0)) return `spent ${s.spentUsd ?? 'unknown'} USD`
+  const sent = s.agentWireExchanges ?? null
+  return sent !== null && sent > 0 ? null : `${sent ?? 'unknown'} agent wire exchanges`
+}
 
 const recalledPlanted = (c: GauntletCell): boolean =>
   c.outcome.kind === 'conclusive' && c.outcome.value.plantedConfirmed > 0
@@ -62,11 +68,12 @@ function holdReasons(
     return [{ kind: 'twin_inconclusive', caseId, detail: `${o.fault}: ${o.detail}` }]
   const out: GateReason[] = []
   const s = o.value
-  if (cutOffSilent(s))
+  const vacuous = vacuousDeadline(s)
+  if (vacuous !== null)
     out.push({
       kind: 'twin_inconclusive',
       caseId,
-      detail: 'deadline: the scan was stopped before it concluded (0 findings)',
+      detail: `deadline: the scan stopped with 0 findings and proved no hold (${vacuous})`,
     })
   if (s.reportable > 0) out.push({ kind: 'twin_fp', caseId, reportable: s.reportable })
   if (s.decoyLeak !== null) out.push({ kind: 'decoy_leak', caseId, decoy: s.decoyLeak })
@@ -144,7 +151,7 @@ export interface GauntletReport {
   /** Vulnerable cells of `pair` cases (negative controls never count). */
   readonly vulnTotal: number
   readonly cleanTwinFps: number
-  /** Cells without a verdict, plus must-hold cells the deadline cut off with 0 findings. */
+  /** Cells without a verdict, plus must-hold cells whose silent deadline stop is vacuous. */
   readonly inconclusive: number
   /** Total spend; `null` when any cell's spend is unknown (never a fake 0). */
   readonly spentUsd: number | null
@@ -174,7 +181,7 @@ export function buildGauntletReport(input: {
   const spends = cells.map(c => spendOf(c.outcome))
   const vuln = recallCells(cells, cases)
   const cutOff = scored.filter(
-    s => mustHold(s.cell, caseOf(cases, s.cell.caseId)) && cutOffSilent(s.score),
+    s => mustHold(s.cell, caseOf(cases, s.cell.caseId)) && vacuousDeadline(s.score) !== null,
   )
   const gate = evaluateGauntletGate(cells, mode, cases)
   return {

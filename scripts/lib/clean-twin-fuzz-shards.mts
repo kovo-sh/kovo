@@ -33,6 +33,11 @@ import {
   dbFrameSeeds,
   evaluateEither,
 } from './clean-twin-corpus-seeds.mts'
+import { judgeWireRbacRound } from './clean-twin-corpus-wire-rbac-seeds.mts'
+import {
+  WIRE_RBAC_CORE_ORACLE,
+  type WireRbacRound,
+} from './clean-twin-mutators-r305-bi-wire-rbac-binding.mts'
 import { capsuleVerdict } from './clean-twin-obligation.mts'
 import {
   CLEAN_TWIN_MUTATORS,
@@ -98,6 +103,8 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = assessSignedUrlMintDifferential(input)
       return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
     }
+    case WIRE_RBAC_CORE_ORACLE:
+      return judgeWireRbacRound(subject.input as WireRbacRound)
     default:
       throw new Error(`unsupported oracle-input oracle ${JSON.stringify(subject.oracle)}`)
   }
@@ -180,6 +187,8 @@ interface ScopedLane {
  * The seeds the all-mutator shards cannot judge, each lane in one in-thread `fuzzCleanTwins` pass:
  * - `lifecycle`: a revocation proof claims no tenancy, so only the revocation mutator makes a clean twin of it (an owner
  *   write or an actor-naming role leaves the bug real);
+ * - `jwt-forgery`: the `jwt_oauth_bypass` TP capsules, rewritten only by the Family BH re-spelling mutators (the target's
+ *   own issued token under another base64url spelling);
  * - `db-create`: a `tenancy_canary` input whose credential custody no wire mutator rewrites (a cookie swap leaves the
  *   sealed prober fingerprint, a mutant no host records), so only the Family M DB-create arms apply;
  * - `planted-credit`: the `tenancy_canary` TP reads bound by a sealed `planted_row_custody`, rewritten only by the Family
@@ -197,6 +206,8 @@ interface ScopedLane {
  *   control whose last part a strict parser never reads);
  * - `role-order`: the inline `intraRbacPin` TP inputs, rewritten only by the Family AX peer mutators (the privileged
  *   persona a wire-equal peer whose own create the strict reading may not credit);
+ * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
+ *   mutators (a refusal on a non-canonical spelling; a role write that names no member);
  * - `browser-exec-peer-denied`: the app-frame `browser_exec` TPs whose control is the peer's denial, rewritten only by
  *   the Family AN unread-request mutators (an exchange whose request body the view never reads whole, interposed before
  *   a control re-presenting the peer's rendered token);
@@ -221,6 +232,7 @@ export function fuzzScopedSeeds(
   corpus: Pick<
     CorpusSeeds,
     | 'lifecycle'
+    | 'jwtForgery'
     | 'dbCreate'
     | 'plantedCredit'
     | 'besideError'
@@ -229,6 +241,7 @@ export function fuzzScopedSeeds(
     | 'sqlContainment'
     | 'multipartCsrf'
     | 'roleOrder'
+    | 'wireRbac'
     | 'browserExecPeerDenied'
   >,
 ): FuzzReport {
@@ -237,6 +250,14 @@ export function fuzzScopedSeeds(
       lane: 'lifecycle',
       fixtures: corpus.lifecycle,
       mutators: CLEAN_TWIN_MUTATORS.filter(m => m.name === 'revokeEffect401To403'),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'jwt-forgery',
+      fixtures: corpus.jwtForgery,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bh_respelled_served_jws',
+      ),
       evaluate: evaluateFuzzSubject,
     },
     {
@@ -311,6 +332,14 @@ export function fuzzScopedSeeds(
         ['r305_ax_peer_create_answer', 'r305_bg_unrecorded_peer_plane'].includes(
           mutatorCategoryOf(m.name),
         ),
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'wire-rbac',
+      fixtures: corpus.wireRbac,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bi_wire_rbac_binding',
       ),
       evaluate: evaluateFuzzSubject,
     },

@@ -3,12 +3,16 @@
  * counter sink, durable mirror) — the same binding `coordinator-engine.ts` performs right after construction.
  */
 import type { BoardLeadHost } from '../../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
+import type { WorkerStopCause } from '../../src/server/engine/coding-swarm/worker-stop-cause.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
 import {
   buildBoardVaultScrubber,
   SwarmBoard,
   type SwarmSharedFact,
 } from '../../src/server/engine/coding-swarm/swarm-board.ts'
+
+/** The stop of a worker whose session ended by itself. */
+export const FINISHED: WorkerStopCause = { kind: 'session_ended', status: 'finished' }
 
 export interface FactBoundBoard {
   readonly board: SwarmBoard

@@ -35,6 +35,7 @@ import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/p
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ORIGIN = 'https://app.round-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -195,7 +196,9 @@ function harness(
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async input => {
       mints.push({ persona: input.personaHandle, sessionKey: input.sessionKey })
-      return { headers: { Authorization: `Bearer ${target.login(input.personaHandle)}` } }
+      return mintedLogin({
+        headers: { Authorization: `Bearer ${target.login(input.personaHandle)}` },
+      })
     },
     transport: target.transport as never,
   })

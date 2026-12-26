@@ -1,5 +1,6 @@
 import type { JsonTokenCarrier } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isAuthRedirectTarget } from '../../core/http/next-flight.ts'
 import { extractScrubbableCookieMapNeedles } from '../custody/vault.ts'
 import type {
   MintedPersonaSession,
@@ -34,15 +35,23 @@ export function tokenHeader(
   }
 }
 
+/** `wwwAuthenticate` is the answer's challenge; `redirectTo` is where a `3xx` leads (never followed), else `null`. */
+interface JsonLoginReplayAnswer {
+  readonly status: number
+  readonly body: string
+  readonly wwwAuthenticate: string | null
+  readonly redirectTo: URL | null
+}
+
 /**
  * Allowlist-bound replay of a GET on the probe target; `credential` is the header under test and `cookies` (when set) is
- * scoped to that target by the caller. `wwwAuthenticate` is the answer's challenge.
+ * scoped to that target by the caller.
  */
 export type JsonLoginReplayProbe = (
   credential: ReturnType<typeof tokenHeader> | null,
   cookies: PersonaCredentialBundle | undefined,
   purpose: TokenReplayPurpose,
-) => Promise<{ status: number; body: string; wwwAuthenticate: string | null } | null>
+) => Promise<JsonLoginReplayAnswer | null>
 
 function buildJsonTokenSession(
   token: string,
@@ -187,6 +196,23 @@ interface LoginToken {
   readonly carrier: JsonTokenCarrier
 }
 
+/** The page a redirect leads to. Its query is left out: it carries per-request `state` and return paths. */
+const landingPage = ({ redirectTo }: JsonLoginReplayAnswer): string | null =>
+  redirectTo && `${redirectTo.origin}${redirectTo.pathname}${redirectTo.hash}`
+
+/** The cookie is sent to another page than an anonymous visitor, and that page is not a sign-in page. */
+function landsElsewhere(
+  anonymous: JsonLoginReplayAnswer,
+  signedIn: JsonLoginReplayAnswer,
+): boolean {
+  const { redirectTo } = signedIn
+  if (!redirectTo || !anonymous.redirectTo) return false
+  return (
+    landingPage(signedIn) !== landingPage(anonymous) &&
+    !isAuthRedirectTarget(redirectTo.href, redirectTo.origin)
+  )
+}
+
 /**
  * A 2xx login that sets a cookie may be an error envelope with a locale or anti-forgery cookie: its jar is a session only
  * when the probe target accepts it and answers it differently from an anonymous visitor.
@@ -199,8 +225,14 @@ async function cookieStanding(
   const anonymous = await probe(null, undefined, 'token_baseline')
   const signedIn = await probe(null, bundle, 'token_replay')
   if (!anonymous || !signedIn) return { kind: 'cookie_unproven', reason: 'probe_error' }
-  if (anonymous.status === signedIn.status && sameDocument(anonymous, signedIn))
-    return { kind: 'cookie_unproven', reason: 'same_as_anonymous' }
+  if (anonymous.status === signedIn.status && sameDocument(anonymous, signedIn)) {
+    if (!landsElsewhere(anonymous, signedIn))
+      return { kind: 'cookie_unproven', reason: 'same_as_anonymous' }
+    // A target that changes on every request differs without any session: anonymous visitors must share theirs.
+    const again = await probe(null, undefined, 'token_baseline')
+    if (!again || landingPage(again) !== landingPage(anonymous))
+      return { kind: 'cookie_unproven', reason: 'probe_error' }
+  }
   // An error answer to the cookie, or a throttled or failing baseline, says nothing about the session.
   if (signedIn.status >= 400 || (anonymous.status >= 400 && !isRefusal(anonymous.status)))
     return { kind: 'cookie_unproven', reason: 'probe_error' }

@@ -40,6 +40,7 @@ import { degradedFenceDecision } from '../src/server/boundary/transport/persona-
 import type { WireSessionCookies } from '../src/server/boundary/transport/persona-death-attribution.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ORIGIN = 'https://app.lifecycle.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -100,7 +101,7 @@ function harness(
         throw Object.assign(new Error('login form unavailable'), { code: 'LOGIN_DOWN' })
       const token = `iso_${(isoSeq += 1)}_bbbbbbbbbbbb`
       mint.live.add(token)
-      return { headers: { Authorization: `Bearer ${token}` } }
+      return mintedLogin({ headers: { Authorization: `Bearer ${token}` } })
     },
     transport: async (url, _address, _signal, options) => {
       const headers = options?.headers ?? {}

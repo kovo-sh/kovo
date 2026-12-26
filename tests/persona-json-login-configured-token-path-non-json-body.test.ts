@@ -69,6 +69,7 @@ test('without a configured tokenJsonPath, a non-JSON body with Set-Cookie keeps 
       status: cookies ? 200 : 401,
       body: '',
       wwwAuthenticate: null,
+      redirectTo: null,
     })),
   )
   assert.equal(session.headerType, 'cookie')

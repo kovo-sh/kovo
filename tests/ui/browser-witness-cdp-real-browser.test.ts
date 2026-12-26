@@ -121,15 +121,20 @@ describe('CDP witness bus (real Chromium)', () => {
     const launcher = async (options: never) => {
       const { chromium } = await import('playwright-core')
       const browser = await chromium.launch(options)
-      const newContext = browser.newContext.bind(browser)
-      browser.newContext = async o => {
-        const context = await newContext(o)
-        const attach = context.newCDPSession.bind(context)
-        context.newCDPSession = async page => {
-          if (context.pages().indexOf(page as never) > 0) throw new Error('attach refused')
-          return attach(page)
+      // The host attaches a popup from its browser-level session, as Chromium creates it (popup-target-watch.ts).
+      const open = browser.newBrowserCDPSession.bind(browser)
+      browser.newBrowserCDPSession = async () => {
+        const session = await open()
+        const send = session.send.bind(session) as (
+          method: string,
+          params?: object,
+        ) => Promise<unknown>
+        const refuse = async (method: string, params?: object) => {
+          if (method === 'Target.attachToTarget') throw new Error('attach refused')
+          return send(method, params)
         }
-        return context
+        session.send = refuse as typeof session.send
+        return session
       }
       return browser as unknown as PlaywrightBrowser
     }

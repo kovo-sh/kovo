@@ -6,7 +6,8 @@
  *
  * One listing sequence never spans universes: entering a fork drops the listings taken before it, and a listing after
  * the fork was released, or inside a fork without a sentinel mount, refuses (typed) instead of reading the live dir,
- * which that fork never wrote.
+ * which that fork never wrote. Entering such a fork with a sentinel already planted refuses too: a read proof takes no
+ * listing, so it would dial a fork that lacks the planted file and read as unconfirmed.
  */
 import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -63,21 +64,35 @@ function mirrorInto(hostDir: string, tree: MirroredSentinel): void {
   writeSentinelTree(root, tree.secretName, tree.secret)
 }
 
-/** Mirror every planted tree into `fork` (a fork without a sentinel mount carries none). */
-function mirrorForkSentinels(
-  ledger: ForkSentinelLedger,
-  fork: Pick<ProveForkUniverse, 'fsSentinel'>,
-): void {
-  if (fork.fsSentinel.kind !== 'private_write_dir') return
-  for (const tree of ledger.planted) mirrorInto(fork.fsSentinel.hostDir, tree)
+/** The fork's private sentinel dir on the host; a fork without one refuses, naming why. */
+function forkSentinelDirOf({
+  forkId,
+  fsSentinel: site,
+}: Pick<ProveForkUniverse, 'forkId' | 'fsSentinel'>): string {
+  switch (site.kind) {
+    case 'private_write_dir':
+      return site.hostDir
+    case 'not_armed':
+      throw unavailable(`fork ${forkId} mounts no FS sentinel dir (not_armed)`)
+    case 'not_carried':
+      throw unavailable(`fork ${forkId} mounts no FS sentinel dir (not_carried: ${site.why})`)
+    default:
+      return assertNever(site, 'ProveForkUniverse.fsSentinel')
+  }
 }
 
-/** The round's hops now dial `fork`: it carries every planted tree, and earlier listings (another universe's) drop. */
+/**
+ * The round's hops now dial `fork`: it carries every planted tree, and earlier listings (another universe's) drop. A
+ * fork that cannot carry a planted tree refuses before the ledger moves, so no hop dials it.
+ */
 export function enterForkSentinels(
   ledger: ForkSentinelLedger,
   fork: Pick<ProveForkUniverse, 'forkId' | 'fsSentinel'>,
 ): void {
-  mirrorForkSentinels(ledger, fork)
+  if (ledger.planted.length > 0) {
+    const hostDir = forkSentinelDirOf(fork)
+    for (const tree of ledger.planted) mirrorInto(hostDir, tree)
+  }
   for (const tree of ledger.planted) tree.snapshots.length = 0
   ledger.universe = { kind: 'fork', fork }
 }
@@ -90,12 +105,7 @@ export function leaveForkSentinels(ledger: ForkSentinelLedger): void {
 /** Track a tree just planted in the shared write dir; inside a fork it is mirrored there at once. */
 export function trackPlantedSentinel(ledger: ForkSentinelLedger, tree: MirroredSentinel): void {
   const { universe } = ledger
-  if (universe.kind === 'fork') {
-    const site = universe.fork.fsSentinel
-    if (site.kind === 'not_mounted')
-      throw unavailable(`fork ${universe.fork.forkId} mounts no FS sentinel dir`)
-    mirrorInto(site.hostDir, tree)
-  }
+  if (universe.kind === 'fork') mirrorInto(forkSentinelDirOf(universe.fork), tree)
   ledger.planted.push(tree)
 }
 
@@ -109,12 +119,8 @@ export function sentinelDropDirOf(
   switch (universe.kind) {
     case 'live':
       return liveDropDir
-    case 'fork': {
-      const site = universe.fork.fsSentinel
-      if (site.kind === 'not_mounted')
-        throw unavailable(`fork ${universe.fork.forkId} mounts no FS sentinel dir`)
-      return join(realpathSync(site.hostDir), name, 'drop')
-    }
+    case 'fork':
+      return join(realpathSync(forkSentinelDirOf(universe.fork)), name, 'drop')
     case 'released':
       throw unavailable('the round released its fork, and the sentinel drop dir with it')
     default:

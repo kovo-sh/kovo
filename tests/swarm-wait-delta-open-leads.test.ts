@@ -17,6 +17,7 @@ import {
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
+import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 
 /** An idle pool (no running child: every `wait()` returns at once) over a fresh board. */
 function idlePool() {
@@ -82,7 +83,7 @@ describe('wait_for_workers: delta-only open leads', () => {
 
       // A proving verify stop over the billing lead re-emits nothing (no host claim fold); one new lead opens.
       board.recordWorkerLifecycle('w5', { phase: 'spawned', area: 'billing' })
-      board.recordWorkerLifecycle('w5', { phase: 'stopped', reason: 'finished' })
+      board.recordWorkerLifecycle('w5', { phase: 'stopped', cause: FINISHED })
       board.postLead('w9', 'docs', 'docs lead', { kind: 'model_authored' })
       const wake3 = await pool.wait(signal)
       assert.equal(wake3.openLeadCount, 3)
@@ -97,7 +98,7 @@ describe('wait_for_workers: delta-only open leads', () => {
       board.leads.claim(1, 'w6', { readWire: cursor => ({ rows: [], cursor }) })
       const held = await pool.wait(signal)
       assert.deepEqual([held.openLeadCount, held.openLeads.length], [2, 0])
-      board.recordWorkerLifecycle('w6', { phase: 'stopped', reason: 'finished' })
+      board.recordWorkerLifecycle('w6', { phase: 'stopped', cause: FINISHED })
       const givenBack = await pool.wait(signal)
       assert.equal(givenBack.openLeadCount, 3)
       assert.deepEqual(

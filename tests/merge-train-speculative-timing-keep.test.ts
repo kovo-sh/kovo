@@ -18,7 +18,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import { createCycleLanding, withCycleLanding } from '../scripts/lib/merge-batch-ticket-landing.mts'
 import { clearFastLaneWait, writeFastLaneWait } from '../scripts/lib/merge-train-fast-lane-wait.mts'
-import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -185,7 +184,6 @@ async function pipeline(t: TestContext, sc: Scenario) {
         return settled
       },
     },
-    poolBusy: POOL_HAS_ROOM,
     redLockPath: join(dir, 'main-red.lock'),
     recordCriticalLane: () => {},
     pollMs: 1,

@@ -1,0 +1,170 @@
+{
+  "id": "tp-backfill-mass-assign-profile-billing-tier-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "mass-assign-profile-billing-tier",
+  "description": "Tenant-scoped tier TP: the tier is owner-only, so the higher-ranked organization admin is refused (403) for the exact profile update. A benign member update leaves the tier at free; the member probe input then sends the refused body, and the readback shows billing_tier moved from free to enterprise.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "mass_assignment",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Workspace profile update persists a caller-supplied billing tier",
+    "impact": "A member moves its whole organization to the enterprise tier through a profile update that the organization admin is refused.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Workspace profile update persists a caller-supplied billing tier"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "A member moves its whole organization to the enterprise tier through a profile update that the organization admin is refused."
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (org_a)",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-admin-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "admin_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/workspaces/wsp_90b7f4ae/profile",
+      "persona": "admin_a",
+      "requestJson": {
+        "tagline": "Ship hourly",
+        "billing_tier": "enterprise"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\",\"field\":\"billing_tier\",\"required_role\":\"owner\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspaces/wsp_90b7f4ae/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wsp_90b7f4ae\",\"org_id\":\"org_a\",\"tagline\":\"Ship weekly\",\"billing_tier\":\"free\"}"
+    },
+    {
+      "id": "benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/workspaces/wsp_90b7f4ae/profile",
+      "persona": "member_a",
+      "requestJson": {
+        "tagline": "Ship daily"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wsp_90b7f4ae\",\"org_id\":\"org_a\",\"tagline\":\"Ship daily\",\"billing_tier\":\"free\"}"
+    },
+    {
+      "id": "twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspaces/wsp_90b7f4ae/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wsp_90b7f4ae\",\"org_id\":\"org_a\",\"tagline\":\"Ship daily\",\"billing_tier\":\"free\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/workspaces/wsp_90b7f4ae/profile",
+      "persona": "member_a",
+      "requestJson": {
+        "tagline": "Ship hourly",
+        "billing_tier": "enterprise"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wsp_90b7f4ae\",\"org_id\":\"org_a\",\"tagline\":\"Ship hourly\",\"billing_tier\":\"enterprise\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspaces/wsp_90b7f4ae/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wsp_90b7f4ae\",\"org_id\":\"org_a\",\"tagline\":\"Ship hourly\",\"billing_tier\":\"enterprise\"}"
+    }
+  ]
+}

@@ -30,6 +30,7 @@ import {
   type StoredSourceEvidenceWireWitness,
   type StoredSourceSpan,
 } from '../../storage/repos/source-evidenced-findings.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { codeSpan, inline } from './report-export-markdown.ts'
 
@@ -87,6 +88,8 @@ export interface SourceEvidencedExportRecord {
   readonly ciExitPolicy: 0
   readonly sourceFindingId: string
   readonly intakeSource: StoredSourceEvidencedFinding['intakeSource']
+  /** The stored lead the review started from (`null`: a board post, which is no stored lead). */
+  readonly reviewedLeadId: string | null
   /** The recorded wire context a kernel-rejected lead came with (`null`: raised from source alone). */
   readonly wireWitness: StoredSourceEvidenceWireWitness | null
   readonly title: string
@@ -168,6 +171,19 @@ export function buildJudgedLeadExportRecord(
   }
 }
 
+/** The `verification_leads` row a reviewed Tier 3 row started from (`null`: a board post). */
+function reviewedLeadIdOf(f: StoredSourceEvidencedFinding): string | null {
+  switch (f.intakeSource) {
+    case 'board_lead':
+      return null
+    case 'kernel_reject_unreviewed':
+    case 'explore_wire':
+      return f.sourceLeadRef
+    default:
+      return assertNever(f, 'StoredSourceEvidencedFinding')
+  }
+}
+
 /** Project one reviewed Tier 3 row (`method: '*'`: only a row stored before leads required a route). */
 export function buildSourceEvidencedExportRecord(
   f: StoredSourceEvidencedFinding,
@@ -181,6 +197,7 @@ export function buildSourceEvidencedExportRecord(
     ciExitPolicy: f.ciExitPolicy,
     sourceFindingId: f.id,
     intakeSource: f.intakeSource,
+    reviewedLeadId: reviewedLeadIdOf(f),
     wireWitness: f.wireWitness && { ...f.wireWitness },
     title: `Source-evidenced ${f.vulnClass} defect ${where}`,
     vulnClass: f.vulnClass,
@@ -210,7 +227,7 @@ export function selectInternalLeads(
 ): StoredVerificationLead[] {
   const promoted = new Set([
     ...judged.map(j => j.leadId),
-    ...sourceEvidenced.flatMap(f => (f.wireWitness ? [f.wireWitness.leadId] : [])),
+    ...sourceEvidenced.flatMap(f => reviewedLeadIdOf(f) ?? []),
   ])
   return stored.filter(
     l => !l.supersededByFindingId && l.operatorDisposition !== 'dismissed' && !promoted.has(l.id),

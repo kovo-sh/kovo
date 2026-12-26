@@ -264,7 +264,9 @@ describe('kovo-board lead --at', () => {
       assert.equal(out.exitCode, 0, out.text)
       assert.match(
         out.text,
-        new RegExp(`\\(${VIEW}:${line} verified\\); reviewed_as=access_control \\(no --oracle\\)$`),
+        new RegExp(
+          `\\(${VIEW}:${line} verified\\); reviewed_as=access_control and not_access_control \\(no --oracle\\)$`,
+        ),
       )
       assert.doesNotMatch(out.text, /cached/)
     }
@@ -275,7 +277,8 @@ describe('kovo-board lead --at', () => {
     assert.equal(h.run(['lead', '--route', 'GET /ok', 'x']).exitCode, 2)
     const out = h.run(['lead', 'app', '--route', 'GET /ok', 'x'])
     assert.equal(out.exitCode, 0)
-    assert.equal(out.text, 'posted lead #1 for area app; reviewed_as=access_control (no --oracle)')
+    const both = 'access_control and not_access_control'
+    assert.equal(out.text, `posted lead #1 for area app; reviewed_as=${both} (no --oracle)`)
   })
 
   it('a wire fact on a registered route reaches only the workers on its handler', t => {

@@ -20,6 +20,7 @@ import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-k
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 type Handler = (req: IncomingMessage, body: string, res: ServerResponse) => void
 interface Hooks {
@@ -55,9 +56,10 @@ async function runtimeOver(
     ),
     ...(login
       ? {
-          mintIsolatedSession: async (input: { personaHandle: string }) => ({
-            headers: { Authorization: `Bearer ${login(input.personaHandle)}` },
-          }),
+          mintIsolatedSession: async (input: { personaHandle: string }) =>
+            mintedLogin({
+              headers: { Authorization: `Bearer ${login(input.personaHandle)}` },
+            }),
         }
       : {}),
   })

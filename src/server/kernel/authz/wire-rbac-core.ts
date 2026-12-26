@@ -1,21 +1,23 @@
 /**
  * AuthZ kernel, wire RBAC core (M5; pure, sync, zero wordlists). A member and a superior ran on one closed round:
- *  1. `canonical_refusal`: the member's canonical read is a wire `403` on both sides of the probe, and the probe is that
- *     request with only its path spelled differently (RFC 3986), served the superior's exact marked answer. A `403` on
- *     another operation, or beside a query / header change, says nothing about the probe: the policy stays open.
- *  2. `role_defining_mutation`: the superior assigned the member's role, the member re-sent that request with only the
- *     role raised to the superior's attested one, and a capability refused with a wire `403` just before is served just
- *     after (also the member-alive guard).
+ *  1. `canonical_refusal`: the member's canonical read is a wire `403` on both sides of the probe, and the probe is a
+ *     non-canonical spelling (RFC 3986) of that request, served the superior's exact marked answer. A `403` on another
+ *     operation, beside a query / header change, or on a non-canonical spelling (a default-deny path policy refuses
+ *     those while it grants the canonical read) says nothing about the probe: the policy stays open.
+ *  2. `role_defining_mutation`: the superior assigned the member's role at a path that names the member, the member
+ *     re-sent that request with only the role raised to the superior's attested one, and a capability refused with a
+ *     wire `403` just before is served just after (also the member-alive guard).
  * Writes behind a refused canonical request have no claim here and refuse (`wire_rbac_arms_unbound`).
- * Residual: a policy that lets a member overwrite the role a superior assigned is wire-identical to claim 2.
+ * Residual: a policy that lets a member overwrite the role a superior assigned is wire-identical to claim 2. A subject
+ * named only in the body or query, or by an integer id, is never bound (a known miss).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { foldOutcome, outcomeIsAuthDenial, outcomeIsWholeOk } from '../../protocol/wire-outcome.ts'
 import type { HostCanary } from '../causal/db-row-diff-types.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
-import type { SightingExchange } from '../support/first-sight.ts'
-import { extractRequestAddressSurface } from '../support/object-address.ts'
+import type { PrincipalCustodyKey, SightingExchange } from '../support/first-sight.ts'
+import { extractRequestAddressSurface, requestPathSegments } from '../support/object-address.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
@@ -37,6 +39,11 @@ export type WireRbacClaim =
       readonly kind: 'role_defining_mutation'
       /** Role tokens of the two personas as the host's persona registry attests them, never a model claim. */
       readonly roles: { readonly member: string; readonly superior: string }
+      /**
+       * The account or membership id host custody attests for `principal` alone: never a model claim, a tenant /
+       * workspace id, or a value another principal shares.
+       */
+      readonly subject: { readonly principal: PrincipalCustodyKey; readonly id: string }
       readonly assigned: Ref
       readonly refused: Ref
       readonly unlocked: Ref
@@ -84,7 +91,9 @@ const open = (reason: OpenReason): WireRbacVerdict => ({ kind: 'effect_policy_op
 const UNRESERVED = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~'
 /**
  * RFC 3986 6.2.2 spelling: unreserved escapes decoded, `.` and empty segments dropped. `..` stays a segment of its own:
- * what it pops (`/share/<token>/../..`) may be a grant, so that probe never equals the refused request.
+ * what it pops (`/share/<token>/../..`) may be a grant, so that probe never equals the refused request. A trailing slash
+ * stays too: `/a` and `/a/` are two targets, since the wire never shows which one an app calls canonical. A longer tail
+ * (`/a/.`, `/a//`) equals neither and is never canonical: some cleaners read it as `/a`, others as `/a/`.
  */
 function canonicalTarget({ request: { target } }: SightingExchange): string {
   const [head = '', ...escapes] = target.split('%')
@@ -93,8 +102,19 @@ function canonicalTarget({ request: { target } }: SightingExchange): string {
     return (UNRESERVED.includes(char) ? char : `%${e.slice(0, 2).toUpperCase()}`) + e.slice(2)
   })
   const [path = '', ...query] = (head + decoded.join('')).split('?')
-  const segments = path.split('/').filter(s => s !== '' && s !== '.')
-  return [segments.join('/'), ...query].join('?')
+  const raw = path.split('/')
+  const segments = raw.filter(s => s !== '' && s !== '.')
+  const last = segments.at(-1)
+  const tail = last === undefined ? [] : raw.slice(raw.lastIndexOf(last) + 1)
+  const slash =
+    tail.length > 1 || tail[0] === '.' ? `/${tail.join('/')}/` : tail.map(() => '/').join('')
+  return [`/${segments.join('/')}${slash}`, ...query].join('?')
+}
+/** The path segments of a target sent in its canonical spelling with nothing to pop, else `null`. */
+function canonicalSegments(x: SightingExchange): readonly string[] | null {
+  const { target } = x.request
+  const segments = canonicalTarget(x) === target ? requestPathSegments(target) : null
+  return segments?.some(s => s.includes('..')) ? null : segments
 }
 
 /** The wire readings both claims share. */
@@ -189,7 +209,8 @@ function judgeRefusal(
     return refuse('wire_rbac_effect_unproven')
   if (!r.quiet(a.deniedBefore, a.deniedAfter, [probe.ref, superior, anon]))
     return refuse('wire_rbac_intervening_hop')
-  if (!r.wire403(a.deniedBefore) || canonicalTarget(a.deniedBefore) !== probed)
+  const canonical = canonicalSegments(a.deniedBefore) !== null
+  if (!canonical || !r.wire403(a.deniedBefore) || canonicalTarget(a.deniedBefore) !== probed)
     return open('missing_canonical_wire_403')
   if (!r.samePlane(a.deniedBefore, probe)) return open('semantic_delta_requires_policy')
   if (r.sameRequest(a.deniedBefore, probe)) return refuse('wire_rbac_framing_delta_absent')
@@ -215,16 +236,25 @@ function raisesRole(a: SightingExchange, b: SightingExchange, roles: Roles): boo
   return inBody && change[0].exact === roles.member && change[1].exact === roles.superior
 }
 
+type Subject = Claim<'role_defining_mutation'>['subject']
+/**
+ * The write's path names the member. A self-scoped route (`/me/mode`) changes its caller's own record, so the superior's
+ * write there assigned the member nothing. An integer id may be any row's (`/orgs/7/me/mode`).
+ */
+const namesMember = (write: SightingExchange, { id }: Subject): boolean =>
+  !Number.isInteger(Number(id)) && canonicalSegments(write)?.includes(id) === true
+
 function judgeMutation(
   { view, ledger, anon }: WireRbacInput,
   r: Reader,
   probe: SightingExchange,
-  { roles, assigned, refused, unlocked, superior }: Claim<'role_defining_mutation'>,
+  { roles, subject, assigned, refused, unlocked, superior }: Claim<'role_defining_mutation'>,
 ): WireRbacVerdict {
   const a = r.arms({ assigned, refused, unlocked, superior })
   if (!a || !r.ordered(a.assigned, a.refused, probe, a.unlocked) || r.reads(probe))
     return refuse('wire_rbac_arms_unbound')
-  if (!r.principals(probe, [a.refused, a.unlocked], [a.assigned, a.superior]))
+  const own = subject.principal === probe.principal
+  if (!own || !r.principals(probe, [a.refused, a.unlocked], [a.assigned, a.superior]))
     return refuse('wire_rbac_principal_unbound')
   // Any other write before the probe, or any hop since the assignment, may have delegated role management.
   const listed = [assigned, refused, probe.ref, superior, anon]
@@ -238,7 +268,7 @@ function judgeMutation(
   const plane = view.bind(probe.ref, assigned, ['origin', 'operation', 'requestPlane'], {
     baseline: null,
   })
-  if ('kind' in plane || !raisesRole(a.assigned, probe, roles))
+  if ('kind' in plane || !namesMember(a.assigned, subject) || !raisesRole(a.assigned, probe, roles))
     return refuse('wire_rbac_role_assignment_unbound')
   const sameCapability = [a.unlocked, a.superior].every(x => r.sameRequest(a.refused, x))
   if (!r.reads(a.refused) || !sameCapability || !r.wire403(a.refused) || !r.served(a.unlocked))

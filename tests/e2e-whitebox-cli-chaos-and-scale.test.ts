@@ -11,7 +11,8 @@
  *   2. A pooled read-only shell and a promoted workspace's shell are each SIGKILLed under a running command: both
  *      commands succeed in a fresh container and the run finishes.
  *   3. An app past the sealed-capture row ceiling, with unrelated writes and an unrelated authority flip before the
- *      lead: every round keeps its warm fork (the writing one reset), the lead is argued on its live effect, and the missing guard is a
+ *      lead: every round's fork goes cold (the app's data mount is cloned), the lead is argued on its live
+ *      effect, and the missing guard is a
  *      Tier 2 finding. The guarded twin, scanned the same way and argued too, has no finding on any tier.
  *
  * The scripted reviewer reads the guard from `/repos` with its own shell and decides from that line, so both twins run
@@ -617,12 +618,13 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       assert.match(report!, served[twin], s.report)
 
       // (a) Each read-only round attests the fork's whole database unchanged; the write round is caught by the same
-      // read, put back to `S_0` and its fork kept warm (explore-only: the lead is still proven on a clean heap).
+      // read. No fork is kept: each holds a writable clone of the app's data dir, which no DB reset restores.
       const fork = (name: string): number => s.counter(`coding_prove.fork.${name}`)
       assert.equal(fork('explore_db_attested_unchanged'), 2, s.report)
-      assert.ok(fork('explore_pod_reset') >= 1, `the attestation sees a real write\n${s.report}`)
-      assert.ok(fork('explore_reused') >= 1, s.report)
-      assert.equal(fork('explore_spent.db_rows_changed'), 0, s.report)
+      assert.equal(fork('explore_spent.db_rows_changed'), 1, 'the attestation sees a real write')
+      assert.equal(fork('explore_spent.writable_mounts'), 3, s.report)
+      assert.equal(fork('explore_pod_reset'), 0, s.report)
+      assert.equal(fork('explore_reused'), 0, s.report)
       assert.equal(fork('explore_reset_unverified'), 0, s.report)
       assert.equal(fork('explore_spent.db_unattested'), 0, s.report)
       assert.doesNotMatch(s.stderr, /DB unattested|row_ceiling|explore fork unavailable/)

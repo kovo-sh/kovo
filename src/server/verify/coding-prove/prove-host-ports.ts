@@ -431,10 +431,14 @@ export interface ProveForkUniverse {
   readonly servedFrom: ForkServedFrom
   /** The fork's host loopback forwarder origin (the physical dial; script URLs stay canonical). */
   readonly origin: string
-  /** Host dir bound at the lab's sentinel write path inside THIS fork only, or none (its primary mounts no sentinel). */
+  /** Host dir bound at the lab's sentinel write path inside THIS fork only, or why it has none. */
   readonly fsSentinel:
     | { readonly kind: 'private_write_dir'; readonly hostDir: string }
-    | { readonly kind: 'not_mounted' }
+    | { readonly kind: 'not_armed' }
+    | {
+        readonly kind: 'not_carried'
+        readonly why: 'pre_planted_read_only' | 'live_pair_incomplete' | 'target_occupied'
+      }
   /**
    * The snapshot port over THIS fork's own databases (`bindForkDbSnapshotPort`), never the live lab's: a probe-fork
    * round's DB brackets read it (`roundDbUniverseOf`); `unavailable` when the fork's DBs cannot be read.
@@ -442,7 +446,7 @@ export interface ProveForkUniverse {
   readonly dbSnapshots: ProveDbSnapshotPort
   /** Puts THIS fork's own databases back under its running app; `unbound` when nothing can (it then goes cold). */
   readonly warmReset: WarmPodResetPort
-  /** Where THIS fork's app container can persist a write: a writable mount not its own ends its reuse. */
+  /** Where THIS fork's app container can persist a write: a writable mount a reset may leave dirty ends its reuse. */
   readonly writeSurface: ForkWriteSurface
   /** Whether a round already dialed THIS fork: a proof round installs a {@link FreshForkUniverse} alone. */
   readonly heap: PodHeapIsolation

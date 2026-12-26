@@ -23,6 +23,7 @@ import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { evaluateReadOnlyPrivilegedGuard } from '../src/server/core/scope/policy.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -136,7 +137,7 @@ function lab(t: TestContext, apps: readonly App[], relogin: Relogin) {
       const sid = mintSid()
       apps.find(a => a.origin === origin)?.valid.add(sid)
       mints.push({ origin, sid })
-      return { headers: { Cookie: `sid=${sid}` } }
+      return mintedLogin({ headers: { Cookie: `sid=${sid}` } })
     },
   })
   t.after(() => {

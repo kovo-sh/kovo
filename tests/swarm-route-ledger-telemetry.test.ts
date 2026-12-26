@@ -44,6 +44,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { tapExchanges } from './helpers/route-hops.ts'
 import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://app-a.test'
@@ -249,7 +250,8 @@ describe('(e) browser coverage leads', () => {
     const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board, () => null)
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 
-    round('r2', [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)])
+    const split = [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)]
+    round('r2', tapExchanges(ledger, TARGET, split))
     assert.deepEqual(
       [leadsSeenBy('w1'), leadsSeenBy('w2')],
       [1, 1],

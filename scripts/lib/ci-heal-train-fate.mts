@@ -166,3 +166,35 @@ export function healHandoffFate({
   const live = tickets.find(inTrain)
   return live ? { kind: 'in_train', ticket: live } : { kind: 'rejected', tickets }
 }
+
+interface FailedJob {
+  readonly failedSteps: readonly string[]
+  readonly failingTests: readonly string[]
+}
+
+/** `tests/x.test.ts :: case` or a bare file -> its test file; null when the entry names no file. */
+const testFileOf = (entry: string): string | null =>
+  /^(tests\/\S+\.test\.tsx?)(?: :: |$)/.exec(entry)?.[1] ?? null
+
+/** The test files `jobs` failed on: what a heal dispatched for them fixes (stored as `runs[<id>].failingFiles`). */
+export const failingFilesOf = (jobs: readonly FailedJob[]): string[] =>
+  [...new Set(jobs.flatMap(j => j.failingTests.flatMap(t => testFileOf(t) ?? [])))].sort()
+
+/**
+ * The failed jobs no fix in the merge train covers yet. Two red runs of one breakage each got a worker, the second while
+ * the first one's fix was queued (2026-12-26). `queued` names the test files other runs' in-train heals fix; a job is
+ * covered when every test it names is in one of them, and an aggregator job (`aggregates`) when all others are. A job
+ * that names no test, or as many as the log reader keeps (`maxTests`: there may be more), is never covered.
+ */
+export function uncoveredJobs<J extends FailedJob>(
+  jobs: readonly J[],
+  queued: ReadonlySet<string>,
+  o: { readonly aggregates: (job: J) => boolean; readonly maxTests: number },
+): readonly J[] {
+  const covered = (j: J) =>
+    j.failingTests.length > 0 &&
+    j.failingTests.length < o.maxTests &&
+    j.failingTests.every(t => queued.has(testFileOf(t) ?? ''))
+  const open = jobs.filter(j => !covered(j))
+  return open.every(o.aggregates) && open.length < jobs.length ? [] : open
+}

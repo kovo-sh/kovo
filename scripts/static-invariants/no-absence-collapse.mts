@@ -10,7 +10,9 @@
  *   - `arity-one-to-null` (fact graph, evidence view): a one-element list never reads as `null` (none);
  *   - `host-order-stamp-dropped` (fact graph, evidence view): a fact's `hostOrder` is `null` for an unstamped and for a
  *     malformed arm, so code that tests or unpacks it, or rebuilds a fact with it, also reads or carries
- *     `hostOrderStamp`.
+ *     `hostOrderStamp`;
+ *   - `shape-mismatch-to-empty` (evidence liveness / retention readers): parsed JSON of an unexpected shape never reads as
+ *     `[]` ("cites nothing"), which would let GC delete what the reference protects.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -284,6 +286,29 @@ const hostOrderStampDropped: Rule = n => {
   return (unpacks || tests) && !readsStamp(n) ? message : null
 }
 
+const testsArray = (n: ts.Node): boolean =>
+  ts.isCallExpression(n) &&
+  ts.isPropertyAccessExpression(n.expression) &&
+  n.expression.name.text === 'isArray'
+const isEmptyArray = (e: ts.Expression): boolean => {
+  const x = unwrapExpression(e)
+  return ts.isArrayLiteralExpression(x) && x.elements.length === 0
+}
+const shapeMismatchToEmpty: Rule = n =>
+  ts.isConditionalExpression(n) &&
+  some(n.condition, testsArray) &&
+  (isEmptyArray(n.whenTrue) || isEmptyArray(n.whenFalse))
+    ? 'reads parsed JSON of an unexpected shape as `[]` (cites nothing); throw `corrupt_reference` so GC deletes nothing'
+    : null
+
+/** Readers whose answer decides which evidence GC may delete. */
+const RETENTION_READERS = [
+  'src/server/storage/repos/evidence-pins.ts',
+  'src/server/storage/repos/findings-queries.ts',
+  'src/server/storage/artifact-ttl.ts',
+  'src/server/storage/storage-maintenance.ts',
+  'src/server/storage/storage-maintenance-orphans.ts',
+]
 const PLANES = [FACT_GRAPH, EVIDENCE_VIEW]
 const RULES: readonly {
   readonly id: string
@@ -296,13 +321,16 @@ const RULES: readonly {
   { id: 'decode-error-as-wire-failure', roots: [KERNEL, PROTOCOL], rule: decodeErrorAsWireFailure },
   { id: 'arity-one-to-null', roots: PLANES, rule: arityOneToNull },
   { id: 'host-order-stamp-dropped', roots: PLANES, rule: hostOrderStampDropped },
+  { id: 'shape-mismatch-to-empty', roots: RETENTION_READERS, rule: shapeMismatchToEmpty },
 ]
 
 function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
   for (const rel of ctx.files('src/server')) {
     if (!rel.endsWith('.ts')) continue
-    const active = RULES.filter(r => r.roots.some(root => rel.startsWith(`${root}/`)))
+    const active = RULES.filter(r =>
+      r.roots.some(root => rel === root || rel.startsWith(`${root}/`)),
+    )
     if (active.length === 0) continue
     const sf = ctx.sourceFile(rel)
     const visit = (n: ts.Node): void => {
@@ -346,6 +374,12 @@ const CLEAN: Readonly<Record<string, string>> = {
   [`${KERNEL}/causal/premise.ts`]: [
     "export const row = (r: Row | null) => (r === null ? { kind: 'unobserved' } : { kind: 'present', r })",
     "export const cred = (atoms: string[]) => (atoms.length === 0 ? { kind: 'credential_absent' } : { kind: 'held' })",
+  ].join('\n'),
+  'src/server/storage/repos/findings-queries.ts': [
+    'export function ids(parsed: unknown) {',
+    "  if (!Array.isArray(parsed)) throw new StageError('corrupt_reference', 'not a list')",
+    '  return parsed.length === 0 ? [] : parsed',
+    '}',
   ].join('\n'),
   [`${PROTOCOL}/body.ts`]: [
     'export function read(c: Capture) {',
@@ -408,6 +442,8 @@ const VIOLATING: Readonly<Record<string, string>> = {
     'export const unstamped = (arms: Fact[]) => arms.every(c => c.hostOrder === null)',
   [`${FACT_GRAPH}/stamp-rebuilt.ts`]:
     'export const fact = (raw: Raw) => ({ exchangeId: raw.id, hostOrder: orderOf(raw) })',
+  'src/server/storage/repos/evidence-pins.ts':
+    'export const ids = (p: unknown) => (Array.isArray(p) ? p : isDoc(p) && Array.isArray(p.ids) ? p.ids : [])',
 }
 
 export const invariant: RepoInvariant = {

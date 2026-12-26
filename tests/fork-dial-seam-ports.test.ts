@@ -41,6 +41,7 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -105,7 +106,7 @@ async function harness(t: TestContext) {
         kind: 'forked',
         fork: {
           ...{ forkId: FORK_ID, origin: fork.origin, dbSnapshots: unavailable },
-          ...{ ...FRESH_FORK_POD, fsSentinel: { kind: 'not_mounted' } },
+          ...{ ...FRESH_FORK_POD, fsSentinel: { kind: 'not_armed' } },
           ...FORK_IDLE,
           dispose: async () => undefined,
         },
@@ -213,7 +214,9 @@ describe('a round vault login signs in to its own universe', () => {
     const minted: LoginUniverse[] = []
     broker.setMintIsolatedSession(async ({ universe }) => {
       minted.push(universe)
-      return { headers: { Authorization: `Bearer gen-${minted.length}-0123456789abcdef` } }
+      return mintedLogin({
+        headers: { Authorization: `Bearer gen-${minted.length}-0123456789abcdef` },
+      })
     })
     const dial: RuntimeForkDial = {
       ...{

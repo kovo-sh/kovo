@@ -25,6 +25,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 
 function telemetry(spendUsd = 0.25, elapsedSec = 12.5) {
   const counters: Record<string, number> = {}
@@ -61,7 +62,7 @@ describe('SwarmBoard', () => {
     assert.equal(first.cursor, 2)
     const firstBytes = JSON.stringify(first.events)
     board.postNote('w2', 'second note')
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
+    board.recordWorkerLifecycle('w1', { phase: 'stopped', cause: FINISHED })
     const second = board.readDeltaSince(first.cursor)
     assert.deepEqual(
       second.events.map(e => [e.seq, e.kind]),
@@ -180,7 +181,7 @@ describe('PassiveRunFactsLedger', () => {
       operationKey: null,
       origin: null,
     })
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
+    board.recordWorkerLifecycle('w1', { phase: 'stopped', cause: FINISHED })
     assert.deepEqual(calls, ['script', 'script'])
     const tel = telemetry(0.5, 3.25)
     const summary = facts.emitHostSummary(tel.port, {
@@ -227,7 +228,7 @@ describe('PassiveRunFactsLedger', () => {
       operationKey: null,
       origin: null,
     })
-    board.recordWorkerLifecycle('ghost', { phase: 'stopped', reason: 'finished' })
+    board.recordWorkerLifecycle('ghost', { phase: 'stopped', cause: FINISHED })
     const tel = telemetry()
     const summary = facts.emitHostSummary(tel.port, {
       distinct2xxOps: 0,
