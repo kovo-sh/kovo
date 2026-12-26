@@ -129,7 +129,7 @@ describe('kovo.ws round exchanges keep the sent upgrade headers', () => {
     const { core, state } = proofRound(req => {
       const res = echoResult(req)
       const { 'x-client-ref': _dropped, ...wire } = res.requestHeaders
-      return { ...res, requestHeaders: recordedWsHeaders({ ...wire, cookie: '[REDACTED]' }) }
+      return { ...res, requestHeaders: recordedWsHeaders({ ...wire, cookie: 'sid=broker-owned' }) }
     })
     await runProveWebsocket(
       core,
@@ -146,7 +146,7 @@ describe('kovo.ws round exchanges keep the sent upgrade headers', () => {
     assert.equal(probe.requestHeaders['x-client-ref'], undefined, 'never the planned request')
     assert.equal(
       probe.requestHeaders['cookie'],
-      '[REDACTED]',
+      '[redacted]',
       'the broker-injected persona credential',
     )
     assert.equal(probe.rawRequestHeaders['x-client-ref'], SENT_REF, 'the script view keeps it')

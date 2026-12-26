@@ -251,7 +251,10 @@ describe('live-egress kovo.ws hops bound by dispatch order', () => {
         return req.persona
           ? {
               ...res,
-              requestHeaders: recordedWsHeaders({ ...res.requestHeaders, cookie: '[REDACTED]' }),
+              requestHeaders: recordedWsHeaders({
+                ...res.requestHeaders,
+                cookie: 'sid=broker-owned',
+              }),
             }
           : res
       },
@@ -266,7 +269,7 @@ describe('live-egress kovo.ws hops bound by dispatch order', () => {
     const fact = log.getExchange('run-ws-sibling:ws:6')
     assert.equal(
       fact?.requestHeaders?.['cookie'],
-      '[REDACTED]',
+      '[redacted]',
       'the wire credential, not the planned one',
     )
     assert.equal(fact?.requestHeaders?.['x-ref'], 'r-wire')
