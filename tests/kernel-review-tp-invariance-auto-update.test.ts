@@ -3,39 +3,47 @@
  * (`scripts/kernel-review-loop.mjs` `refreshTpBaseline`): a branch that adds a `side: "tp"` parity corpus case is
  * preflighted at a host commit holding only `scripts/tp-invariance-baseline.json`.
  *
- * `runRedBlueLoop` runs over a real git worktree with real child processes; the reviewer session (an LLM) and the pool
- * preflight are injected, and the worktree's own fuzzer / review-gate scripts are small stand-ins.
+ * The real `scripts/kernel-review-loop.mjs` process over a real git worktree; the reviewer session (an LLM) and the pool
+ * scheduler are the usual stand-ins, and the worktree's own fuzzer / gate scripts are small stubs that log their call.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
 
-import {
-  runProcess,
-  type RunProcessOptions,
-} from '../scripts/lib/kernel-review-dispatch-process.mts'
-import { conclusive } from '../scripts/lib/merge-infra-verdict.mts'
-
-const { runRedBlueLoop } = (await import('../scripts/kernel-review-loop.mjs' as string)) as {
-  runRedBlueLoop: (
-    argv: readonly string[],
-    deps: Readonly<Record<string, unknown>>,
-  ) => Promise<{ readonly status: string; readonly exitCode: number }>
-}
-
+const ROOT = resolve(import.meta.dirname, '..')
+const LOOP = join(ROOT, 'scripts', 'kernel-review-loop.mjs')
+const FAKE_POOL = join(ROOT, 'tests', 'helpers', 'fake-pool-scheduler.mts')
 const BYPASS = 'k1-tp-baseline-refresh-fp'
 const BASELINE = 'scripts/tp-invariance-baseline.json'
-const REVIEWED = `test(parity): pin ${BYPASS}\n\nReviewed-by: claude-opus-5-6 ${BYPASS}\n`
+const UPDATE = 'tp-baseline --update-baseline'
+const logStep = (name: string) =>
+  `import { appendFileSync } from 'node:fs'\n` +
+  `appendFileSync(process.env.STEP_LOG, ['${name}', ...process.argv.slice(2)].join(' ') + '\\n')\n`
 /** Exit $TP_RC; a green run records `$TP_WRITES`. */
-const FUZZER = `
+const FUZZER = `${logStep('tp-baseline')}
 import { writeFileSync } from 'node:fs'
 const rc = Number(process.env.TP_RC)
 if (rc === 0) writeFileSync('${BASELINE}', process.env.TP_WRITES)
 else console.error('kernel-tp-invariance-fuzzer: baseline not written: stub refusal')
 process.exit(rc)
+`
+/** The reviewer stand-in: pins the FP case (and edits the baseline when $REVIEWER_EDITS), then writes APPROVED. */
+const DISPATCH = `
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+const wt = process.argv[process.argv.indexOf('--worktree') + 1]
+const put = (rel, doc) => writeFileSync(wt + '/' + rel, JSON.stringify(doc))
+mkdirSync(wt + '/tests/parity/pin-signatures', { recursive: true })
+put('tests/parity/corpus/${BYPASS}.json', { id: '${BYPASS}', side: 'fp', expected: { confirmed: false } })
+put('tests/parity/pin-signatures/${BYPASS}.json', { id: '${BYPASS}', signature: 'sig' })
+if (process.env.REVIEWER_EDITS) put('${BASELINE}', 'reviewer edit')
+execFileSync('git', ['-C', wt, 'add', '-A'])
+const msg = 'test(parity): pin ${BYPASS}\\n\\nReviewed-by: claude-opus-5-6 ${BYPASS}\\n'
+execFileSync('git', ['-C', wt, 'commit', '-q', '-m', msg])
+writeFileSync(process.env.KOVO_REDBLUE_VERDICT_FILE, JSON.stringify({ verdict: 'APPROVED', findings: [] }))
 `
 
 interface Scenario {
@@ -47,7 +55,7 @@ interface Scenario {
   readonly foreign?: boolean
 }
 
-async function review(t: TestContext, s: Scenario) {
+function review(t: TestContext, s: Scenario) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-tp-baseline-loop-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const env: NodeJS.ProcessEnv = {
@@ -60,6 +68,11 @@ async function review(t: TestContext, s: Scenario) {
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
     KOVO_CYBER_ENV_FILE: join(dir, 'absent-cyber.env'),
+    KOVO_REDBLUE_DISPATCH_BIN: join(dir, 'dispatch.mjs'),
+    KOVO_R305_POOL_SCHEDULER_BIN: FAKE_POOL,
+    KOVO_FAKE_POOL_LOG: join(dir, 'pool.jsonl'),
+    STEP_LOG: join(dir, 'steps.log'),
+    REVIEWER_EDITS: s.foreign ? '1' : '',
     TP_RC: String(s.fuzzerExit ?? 0),
     TP_WRITES: s.writes ?? 'refreshed\n',
   }
@@ -82,7 +95,8 @@ async function review(t: TestContext, s: Scenario) {
   git('init', '-q', '-b', 'main')
   const base = commit(
     {
-      'scripts/check-kernel-review.ts': '',
+      'scripts/check-kernel-review.ts': logStep('review-gate'),
+      'scripts/worker-gate.sh': 'exit 0\n',
       'scripts/kernel-tp-invariance-fuzzer.mts': FUZZER,
       [BASELINE]: 'recorded\n',
       'tests/kernel-property-fn-fp-fuzzer.test.ts': '',
@@ -96,60 +110,35 @@ async function review(t: TestContext, s: Scenario) {
     'kernel change',
   )
 
-  /** The gate steps in the order the loop started them. */
-  const steps: string[] = []
-  let reviewed = ''
-  let preflightHead: string | null = null
-  const out: string[] = []
-  const sink = { write: (text: string) => out.push(text) }
+  writeFileSync(join(dir, 'dispatch.mjs'), DISPATCH)
   const argv = ['--worktree', wt, '--base', base, '--bypass-id', BYPASS, '--max-rounds', '1']
   argv.push('--max-fuzz-fixes', '0', '--fuzz-attested', authored, '--log-dir', join(dir, 'logs'))
-  const result = await runRedBlueLoop(argv, {
-    env,
-    stdout: sink,
-    stderr: sink,
-    run: (command: string, args: readonly string[], opts: RunProcessOptions) => {
-      if (command === process.execPath) steps.push(args.join(' '))
-      else if (args[0] === 'diff' && args.includes(`${authored}..HEAD`)) steps.push('independence')
-      return runProcess(command, args, opts)
-    },
-    dispatch: async ({ doneFile }: { readonly doneFile: { readonly path: string } }) => {
-      const pin = { id: BYPASS, side: 'fp', expected: { confirmed: false } }
-      reviewed = commit(
-        {
-          [`tests/parity/corpus/${BYPASS}.json`]: JSON.stringify(pin),
-          [`tests/parity/pin-signatures/${BYPASS}.json`]: `{"id":"${BYPASS}","signature":"sig"}`,
-          ...(s.foreign ? { [BASELINE]: 'reviewer edit\n' } : {}),
-        },
-        REVIEWED,
-      )
-      writeFileSync(doneFile.path, JSON.stringify({ verdict: 'APPROVED', findings: [] }))
-      return { code: 0, output: '', timedOut: false }
-    },
-    preflight: async ({ head }: { readonly head: string }) => {
-      steps.push('preflight')
-      preflightHead = head
-      return { verdict: conclusive(0), node: 'node-a', output: '' }
-    },
-  })
+  const run = spawnSync(process.execPath, [LOOP, ...argv], { cwd: wt, encoding: 'utf8', env })
+  const lines = (file: string) =>
+    existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+  const preflight = lines(join(dir, 'pool.jsonl'))
+    .map(l => JSON.parse(l) as string[])
+    .find(a => a[0] === 'remote-exec')
   return {
-    result,
-    steps,
-    reviewed,
-    preflightHead,
+    status: / DONE status=(\S+)/.exec(run.stdout)?.[1],
+    exitCode: run.status,
+    out: run.stdout + run.stderr,
+    /** The worktree scripts the loop ran, in order. */
+    steps: lines(join(dir, 'steps.log')),
+    /** The reviewer's commit: the first one after the author's. */
+    reviewed: git('rev-list', '--reverse', `${authored}..HEAD`).split('\n')[0],
+    preflightHead: preflight ? preflight[preflight.indexOf('--base-ref') + 1] : null,
     git,
     baseline: readFileSync(join(wt, BASELINE), 'utf8'),
-    out: out.join(''),
   }
 }
 
-const UPDATE = 'scripts/kernel-tp-invariance-fuzzer.mts --update-baseline'
-
-test('a new TP corpus case: the baseline is refreshed after the independence check and preflighted at its commit', async t => {
-  const r = await review(t, { side: 'tp' })
-  assert.equal(r.result.status, 'approved', r.out)
-  const at = ['independence', UPDATE, 'preflight'].map(s => r.steps.indexOf(s))
-  assert.ok(at[0]! >= 0 && at[0]! < at[1]! && at[1]! < at[2]!, r.steps.join('\n'))
+test('a new TP corpus case: the baseline is refreshed after the review gate and preflighted at its commit', t => {
+  const r = review(t, { side: 'tp' })
+  assert.equal(r.status, 'approved', r.out)
+  assert.equal(r.steps.length, 2)
+  assert.match(r.steps[0]!, /^review-gate --base /)
+  assert.equal(r.steps[1], UPDATE)
   assert.equal(r.preflightHead, r.git('rev-parse', 'HEAD'))
   assert.equal(r.git('rev-parse', 'HEAD^'), r.reviewed)
   assert.equal(r.git('diff', '--name-only', 'HEAD^', 'HEAD'), BASELINE)
@@ -157,22 +146,22 @@ test('a new TP corpus case: the baseline is refreshed after the independence che
   assert.equal(r.git('status', '--porcelain'), '')
 })
 
-test('a no-op refresh makes no commit', async t => {
-  const r = await review(t, { side: 'tp', writes: 'recorded\n' })
-  assert.equal(r.result.status, 'approved', r.out)
+test('a no-op refresh makes no commit', t => {
+  const r = review(t, { side: 'tp', writes: 'recorded\n' })
+  assert.equal(r.status, 'approved', r.out)
   assert.ok(r.steps.includes(UPDATE))
   assert.equal(r.preflightHead, r.reviewed)
   assert.equal(r.git('rev-parse', 'HEAD'), r.reviewed)
 })
 
-test('a refused refresh fails the approval closed: no preflight, no commit, a clean tree', async t => {
+test('a refused refresh fails the approval closed: no preflight, no commit, a clean tree', t => {
   for (const [fuzzerExit, status] of [
     [1, 'exhausted'],
     [2, 'inconclusive'],
   ] as const) {
-    const r = await review(t, { side: 'tp', fuzzerExit })
-    assert.equal(r.result.status, status, r.out)
-    assert.notEqual(r.result.exitCode, 0)
+    const r = review(t, { side: 'tp', fuzzerExit })
+    assert.equal(r.status, status, r.out)
+    assert.notEqual(r.exitCode, 0)
     assert.match(r.out, /kernel-tp-invariance-fuzzer\.mts --update-baseline/)
     assert.ok(r.steps.includes(UPDATE))
     assert.equal(r.preflightHead, null)
@@ -181,16 +170,16 @@ test('a refused refresh fails the approval closed: no preflight, no commit, a cl
   }
 })
 
-test('without a new TP corpus case the fuzzer never runs', async t => {
-  const r = await review(t, { side: 'fp' })
-  assert.equal(r.result.status, 'approved', r.out)
+test('without a new TP corpus case the fuzzer never runs', t => {
+  const r = review(t, { side: 'fp' })
+  assert.equal(r.status, 'approved', r.out)
   assert.ok(!r.steps.includes(UPDATE), r.steps.join('\n'))
   assert.equal(r.preflightHead, r.reviewed)
 })
 
-test('a reviewer that edits the baseline itself is still an independence breach, and the host adds no commit', async t => {
-  const r = await review(t, { side: 'tp', foreign: true })
-  assert.notEqual(r.result.exitCode, 0)
+test('a reviewer that edits the baseline itself is still an independence breach, and the host adds no commit', t => {
+  const r = review(t, { side: 'tp', foreign: true })
+  assert.notEqual(r.exitCode, 0)
   assert.match(r.out, /independence breach/)
   assert.ok(!r.steps.includes(UPDATE), r.steps.join('\n'))
   assert.equal(r.git('rev-parse', 'HEAD'), r.reviewed)
