@@ -134,6 +134,8 @@ async function run(
     target: `${ORIGIN}/`,
     budgetUsd: 5,
     concurrencyTopology: { explicitOverride: 1 + maxChildren }, // the Root is agent #1
+    deadlineMs: undefined,
+    signal: undefined,
   })
   return { counters, requests, runScratchDir }
 }

@@ -24,3 +24,17 @@ test('safe baseline control strips every credential carrier and transport framin
   })
   assert.deepEqual(candidate?.headers, { 'x-tenant-id': 't-1' })
 })
+
+test('safe baseline control keeps a header named after an Object.prototype member as an own field', () => {
+  const headers = Object.fromEntries([
+    ['__proto__', 'p'],
+    ['constructor', 'c'],
+  ])
+  const candidate = buildSafeBaselineCandidate({
+    origin: 'http://127.0.0.1:9',
+    method: 'GET',
+    pathAndQuery: '/items',
+    headers,
+  })
+  assert.deepEqual(Object.entries(candidate?.headers ?? {}), Object.entries(headers))
+})

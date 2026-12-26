@@ -48,6 +48,7 @@ import { redact } from '../src/server/redact.ts'
 import { Store } from '../src/server/store.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
+import { inFormField } from './helpers/auth-browser-driver-fake.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 /** c60-dcb4c49ebf: production steps always carry their recorded target (`HostFactLog.toImpactStep`). */
@@ -215,7 +216,11 @@ describe('v6-auth', () => {
         settledWaitFor(() => svgSelectors(selector).count())(o),
       fill: async (value: string) => {
         filled.push({ selector, value })
-        if (selector.includes('one-time-code')) otpDone = true
+      },
+      evaluateAll: inFormField.evaluateAll,
+      pressSequentially: async (value: string) => {
+        filled.push({ selector, value })
+        otpDone = true
       },
       click: async () => {
         if (selector.includes('data-kovo-sso')) ssoClicked = true
@@ -479,7 +484,7 @@ describe('v6-auth', () => {
     assert.equal(mock.ssoClicked(), true, 'a page without credential inputs hands off through its SSO link')
 
     // TOTP was generated from the seed (allow adjacent windows for clock rollover).
-    const otpFill = mock.filled.find(entry => entry.selector.includes('one-time-code'))
+    const otpFill = mock.filled.find(entry => entry.selector.includes('one-time-code') && entry.value !== '')
     assert.ok(otpFill, 'OTP field must be filled from the TOTP seed')
     const now = Date.now()
     const validCodes = new Set([

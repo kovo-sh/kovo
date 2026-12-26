@@ -205,7 +205,7 @@ describe('Root session: same-turn reads and the live deadline', () => {
   it('[cat x5, finish_scan] then [finish_scan]: two turns, and turn 2 reads all five outputs', async () => {
     const files = [1, 2, 3, 4, 5].map(i => `cat src/h${i}.ts`)
     const { seen, counters } = await runEngine(
-      { target: `${ORIGIN}/`, budgetUsd: 1, deadlineMs: NOW + 108_000 },
+      { target: `${ORIGIN}/`, budgetUsd: 1, deadlineMs: NOW + 108_000, signal: undefined },
       n =>
         n === 0
           ? reply([
@@ -230,6 +230,7 @@ describe('Root session: same-turn reads and the live deadline', () => {
       get deadlineMs() {
         return deadlineMs
       },
+      signal: undefined,
     }
     const { seen } = await runEngine(cfg, n => {
       if (n === 1) deadlineMs += 60_000 // credited while the provider served turn 1

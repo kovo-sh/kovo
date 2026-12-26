@@ -21,8 +21,15 @@
  * A run that exits 0 with zero anomalies writes `{ verdict: "GREEN", babysitterInvocations: 0 }` and never
  * invokes an LLM.
  *
+ * Deterministic abort (still Layer 1, 0 s LLM wait): `twin_fp`, or a `[contract-trip] tag=.. nonce=.. run=.. sev=.. id=..`
+ * line (`contract_hard_abort`), aborts the run at once and exits 3 (`TWIN_FP_OVERRIDDEN` / `CONTRACT_HARD_ABORT`), also
+ * while a diagnosis of an earlier soft anomaly is in flight (it is cancelled). A trip line counts only at a line start
+ * with this attempt's `KOVO_RUN_TAG` and `KOVO_TRIP_NONCE`. The nonce goes to the wrapped host coordinator only: it is
+ * masked in the console tee, run log, brief and report, stripped from diagnosis / fix sessions, and a coordinator must
+ * never forward it into a target or sandbox. Only `--auto-fix` diagnoses such a run, after the abort.
+ *
  * Layer 2 (pinned dispatch model, default `sol` = local gpt-6.2-sol, so triage never hits an Opus turn-1 exit 42):
- * on the FIRST anomaly (cells still running) a read-only diagnostic session is dispatched (`node
+ * on the FIRST other anomaly (cells still running) a read-only diagnostic session is dispatched (`node
  * scripts/kovo-dispatch.mjs --stream babysit-<tag> --mode research --model sol --pool local --out <report>
  * --prompt-file <brief>`; `--babysit-cmd` replaces it in hermetic tests and gets
  * KOVO_BABYSIT_BRIEF / KOVO_BABYSIT_OUT / KOVO_BABYSIT_TAG / KOVO_BABYSIT_TRIGGER). The brief carries structured
@@ -30,10 +37,10 @@
  * to `$HOME` (scripts/check-worker-brief.mjs rejects host home paths). Its report must hold one JSON verdict:
  *   { "verdict": "CONTINUE|ABORT_SYSTEMIC|ABORT_TWIN_FP", "rootCause", "fileLine", "isKernelFile",
  *     "recommendedFixLease": [..], "fixSummary" }
- * ABORT_* -> surgical abort: when the run was launched in a `systemd-run --user --scope --unit=kovo-run-<tag>` unit
- * that does not contain the babysitter itself, `systemctl --user stop kovo-run-<tag>.scope` first; then SIGTERM (then SIGKILL after `--grace-ms`) to the wrapped child's process group only,
- * then a sweep that TERMs only processes whose environment carries this exact `KOVO_RUN_TAG` (or, with
- * `--run-dir`, an `arena-race.ts` cmdline naming that run dir) on this host and on every `--nodes` host (ssh).
+ * ABORT_* -> surgical abort (`scripts/lib/run-babysitter-abort.mts`): stop the run's `kovo-run-<tag>.scope` unit when the
+ * babysitter is not inside it, then SIGTERM (SIGKILL after `--grace-ms`) the wrapped child's process group and every
+ * process whose environment carries this exact `KOVO_RUN_TAG` (or, with `--run-dir`, an `arena-race.ts` cmdline naming
+ * that run dir), on this host and on every `--nodes` host (ssh). A process the OS refuses to signal is reported.
  * The sweep never touches `kovo-dispatch`, `dispatch-worker` or `claude` processes. Nothing on disk is deleted:
  * `kovo.sqlite`, JSON reports, cassettes and the run log stay for forensics.
  *
@@ -53,27 +60,29 @@
  * A skipped expected lab DB plant (`dbPlantSkipped`: `infra_db_plant_skipped`) likewise refuses GREEN
  * (`INFRA_DB_PLANT_SKIPPED`, exit 4).
  *
- * Deterministic signals outrank the LLM (`scripts/lib/run-babysitter-exit.mts`): any `twin_fp` anomaly the
- * diagnosis did not classify ABORT_* (CONTINUE, or no valid verdict) becomes `TWIN_FP_OVERRIDDEN` -> surgical abort +
- * exit 3. Operator SIGINT/SIGTERM forwards to the run, never wakes a diagnosis or auto-fix, and exits `INTERRUPTED`
+ * Operator SIGINT/SIGTERM forwards to the run, never wakes a diagnosis or auto-fix, and exits `INTERRUPTED`
  * with 128+signal (130 for Ctrl-C).
  *
  * The incident report JSON goes to `--out` (default `<scratch>/run-babysitter-<tag>.json`); stdout gets a <=8-line
- * summary. Exit: 0 green (or CONTINUE + child exit 0 + no twin FP), 3 aborted / twin FP, 4 infra error gate,
+ * summary. Exit: 0 green (or CONTINUE + child exit 0 + no twin FP), 3 aborted / twin FP / contract trip, 4 infra error gate,
  * 2 usage, 1 babysitter error, 128+signal interrupted, else child's code.
  */
 
-import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
   createWriteStream,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
-import { writeGeneratedBrief } from './lib/log-redact.mts'
-import { homedir } from 'node:os'
+import {
+  createSecretMask,
+  redactLine,
+  sanitizeHomePaths,
+  writeGeneratedBrief,
+} from './lib/log-redact.mts'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { formatWorkerBriefArgv } from './check-worker-brief.mjs'
@@ -82,8 +91,9 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { createInfraErrorTracker } from './lib/infra-error-counters.mts'
 import { CELL_TICK_THRESHOLDS, classifyLine } from './lib/run-babysitter-classify.mts'
 import { loadPoolConfig, sshExec } from './pool-scheduler.mjs'
-import { ProcessGroupSet, signalGroup } from './lib/process-group-reaper.mts'
+import { ProcessGroupSet, reapGroup } from './lib/process-group-reaper.mts'
 import { RUN_TAG_RE as TAG_RE, resolveSweepNodes } from './lib/pool-run-tag.mts'
+import { abortRun, SIGKILL_GRACE_MS } from './lib/run-babysitter-abort.mts'
 import { DISPATCH_STREAM_RE } from './lib/merge-train-stream-key.mts'
 import { generatedRawFactsLine } from './lib/raw-facts-justification.mts'
 import {
@@ -94,6 +104,7 @@ import {
   infraErrorGate,
   interruptedGate,
   isAbortVerdict,
+  isDeterministicAbort,
   parseVerdictReport,
   summarize,
   USAGE_EXIT_CODE,
@@ -101,13 +112,9 @@ import {
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const REPORT_SCHEMA = 'kovo.run-babysitter/v1'
-/** Layer-1 line classifier (`scripts/lib/run-babysitter-classify.mts`). */
-export {
-  CELL_TICK_THRESHOLDS,
-  classifyCellTick,
-  classifyLine,
-  STRUCTURAL_CODES,
-} from './lib/run-babysitter-classify.mts'
+/** Shared with scripts/velocity-watchdog.mjs. */
+export { redactLine } from './lib/log-redact.mts'
+export { CELL_TICK_THRESHOLDS, classifyCellTick } from './lib/run-babysitter-classify.mts'
 /** Verdict / exit-code authority (`scripts/lib/run-babysitter-exit.mts`). */
 export {
   ABORT_EXIT_CODE,
@@ -121,12 +128,6 @@ export {
   TWIN_FP_OVERRIDDEN,
   USAGE_EXIT_CODE,
 } from './lib/run-babysitter-exit.mts'
-/** SIGTERM -> SIGKILL escalation window for the wrapped process group (physical wall-clock guard). */
-export const SIGKILL_GRACE_MS = 10_000
-/** Processes the sweep never signals: coding workers and their dispatchers. */
-export const PROTECTED_PROCESS_RE = /kovo-dispatch|dispatch-worker|claude/
-/** Marker carried by the remote sweep script so the sweep never matches its own shell. */
-export const SWEEP_MARKER = 'kovo-babysit-sweep'
 /** kovo-dispatch's stream contract; derived babysit / fix stream names must satisfy it. */
 const KERNEL_DIR_PREFIX = 'src/server/kernel/'
 const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
@@ -140,30 +141,6 @@ export class BabysitterUsageError extends Error {}
 /** Diagnostic-session models (kovo-dispatch aliases); `sol` is the default, `--model` overrides it. */
 export const DIAG_MODELS = Object.freeze(['sol', 'opus'])
 export const DEFAULT_DIAG_MODEL = 'sol'
-
-const PATH_CHAR_RE = /[A-Za-z0-9._-]/
-
-/**
- * Rewrite the `home` prefix (default `os.homedir()`) to `$HOME` wherever it starts a path in a generated prompt:
- * worker nodes have different home directories and scripts/check-worker-brief.mjs rejects host home paths
- * (`hardcoded-home-repo-path`). Only whole path components match (`/home/u` never rewrites `/home/u2`).
- */
-export function sanitizeHomePaths(text, home = homedir()) {
-  const root = home.replace(/\/+$/, '')
-  if (!root) return text
-  let out = ''
-  let from = 0
-  for (let i = text.indexOf(root); i >= 0; i = text.indexOf(root, i + root.length)) {
-    const prev = text[i - 1]
-    const next = text[i + root.length]
-    const startsPath = prev === undefined || !(prev === '/' || PATH_CHAR_RE.test(prev))
-    const endsComponent = next === undefined || !PATH_CHAR_RE.test(next)
-    if (!startsPath || !endsComponent) continue
-    out += `${text.slice(from, i)}$HOME`
-    from = i + root.length
-  }
-  return out + text.slice(from)
-}
 
 /** @param {string[]} argv */
 export function parseArgs(argv) {
@@ -238,17 +215,6 @@ export const babysitStreamName = tag => `babysit-${tagCore(tag)}`
 export const fixStreamName = tag => `babysit-fix-${tagCore(tag)}`
 export const relaunchTag = tag => `${tag}-relaunch`
 
-/** Mask credential-shaped values before a line leaves the run log (brief / report). */
-export function redactLine(line) {
-  return line
-    .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 <redacted>')
-    .replace(
-      /\b([\w-]*(?:token|secret|password|passwd|api[-_]?key|authorization|cookie|session)[\w-]*)=\S+/gi,
-      '$1=<redacted>',
-    )
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, '<redacted>')
-}
-
 /** Lease paths that are confirmation-kernel files (manifest entries, the manifest itself, `src/server/kernel/**`). */
 export function kernelLeaseHits(lease, kernelFiles) {
   const hit = p =>
@@ -256,95 +222,27 @@ export function kernelLeaseHits(lease, kernelFiles) {
   return [...new Set(lease.filter(hit))].sort()
 }
 
-const shQuote = s => `'${String(s).replace(/'/g, `'\\''`)}'`
+/** Env var handing the wrapped host coordinator its `[contract-trip]` nonce. */
+const TRIP_NONCE_ENV = 'KOVO_TRIP_NONCE'
 
-/** POSIX-sh sweep for a remote node: TERM only processes tagged with this exact run tag (or arena-race.ts + run dir). */
-export function buildRemoteSweepScript(tag, runDir = '') {
-  if (!TAG_RE.test(tag)) throw new BabysitterUsageError(`invalid run tag ${tag}`)
-  return [
-    `# ${SWEEP_MARKER}`,
-    `tag=${shQuote(tag)}; rd=${shQuote(runDir)}; me=$$`,
-    `systemctl --user stop ${shQuote(runScopeUnit(tag))} >/dev/null 2>&1`,
-    'for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$me" ] && continue',
-    'c=$(tr "\\000" " " < "$d/cmdline" 2>/dev/null) || continue',
-    `case "$c" in *${SWEEP_MARKER}*|*kovo-dispatch*|*dispatch-worker*|*claude*) continue;; esac`,
-    'hit=0; tr "\\000" "\\n" < "$d/environ" 2>/dev/null | grep -qxF "KOVO_RUN_TAG=$tag" && hit=1',
-    'if [ "$hit" = 0 ] && [ -n "$rd" ]; then case "$c" in *arena-race.ts*"$rd"*|*"$rd"*arena-race.ts*) hit=1;; esac; fi',
-    '[ "$hit" = 1 ] && kill -TERM "$p" 2>/dev/null && echo "$p"; done; exit 0',
-  ].join('\n')
-}
-
-/** Transient `systemd-run --user --scope --unit=kovo-run-<tag>` unit a run may be launched in. */
-export const runScopeUnit = tag => `kovo-run-${tag}.scope`
-
-/**
- * Stop the run's `kovo-run-<tag>.scope` unit when it is active and does NOT contain this babysitter (stopping our
- * own scope would kill us before the incident report is written). Absent unit / no user bus / non-Linux ->
- * `{ stopped: false, reason }` and the caller falls back to the PGID + tag sweep.
- */
-export function stopRunScope(tag, deps = {}) {
-  const unit = runScopeUnit(tag)
-  const run =
-    deps.run ?? ((cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', timeout: 10_000 }))
-  const readSelfCgroup =
-    deps.readSelfCgroup ??
-    (() => (existsSync('/proc/self/cgroup') ? readFileSync('/proc/self/cgroup', 'utf8') : ''))
-  const active = run('systemctl', ['--user', 'is-active', '--quiet', unit])
-  if (active?.error || active?.status !== 0) return { unit, stopped: false, reason: 'not_active' }
-  if (
-    readSelfCgroup()
-      .split('\n')
-      .some(l => l.endsWith(`/${unit}`))
-  )
-    return { unit, stopped: false, reason: 'babysitter_inside_scope' }
-  const stop = run('systemctl', ['--user', 'stop', unit])
-  if (stop?.error || stop?.status !== 0)
-    return { unit, stopped: false, reason: `stop_failed:${stop?.error?.code ?? stop?.status}` }
-  return { unit, stopped: true, reason: 'stopped' }
-}
-
-/** Local twin of `buildRemoteSweepScript` over `/proc` (absent off Linux: no-op). Returns the TERMed pids. */
-export function sweepLocalTagged(tag, runDir = '', deps = {}) {
-  const procDir = deps.procDir ?? '/proc'
-  const kill = deps.kill ?? ((pid, sig) => process.kill(pid, sig))
-  if (!existsSync(procDir)) return []
-  const killed = []
-  for (const name of readdirSync(procDir)) {
-    const pid = Number(name)
-    if (!Number.isInteger(pid) || pid === process.pid) continue
-    let cmd
-    let env
-    try {
-      cmd = readFileSync(join(procDir, name, 'cmdline'), 'utf8').replace(/\0/g, ' ')
-      env = readFileSync(join(procDir, name, 'environ'), 'utf8').split('\0')
-    } catch {
-      continue // exited mid-scan or owned by another user: never ours to signal
-    }
-    if (PROTECTED_PROCESS_RE.test(cmd) || cmd.includes(SWEEP_MARKER)) continue
-    const tagged = env.includes(`KOVO_RUN_TAG=${tag}`)
-    const raceDir = Boolean(runDir) && cmd.includes('arena-race.ts') && cmd.includes(runDir)
-    if (!tagged && !raceDir) continue
-    try {
-      kill(pid, 'SIGTERM')
-      killed.push(pid)
-    } catch (err) {
-      if (err?.code !== 'ESRCH') throw err
-    }
-  }
-  return killed
+/** Environment of an aux (diagnosis / fix) session: never a trip nonce, not even an outer babysitter's. */
+function auxEnv(extra) {
+  const { [TRIP_NONCE_ENV]: _nonce, ...env } = ensureKovoTmpEnv(process.env)
+  return { ...env, ...extra }
 }
 
 /**
  * Spawn a shell command / argv (own process group, tracked in `ctx.groups` so operator signals escalate
  * SIGTERM -> SIGKILL to it) with inherited-to-stderr output; resolves its exit code (127 on spawn error).
  */
-function runAux(ctx, argv, env) {
+function runAux(ctx, argv, env, onSpawn = () => {}) {
   return new Promise(res => {
     const child = ctx.groups.spawn(argv[0], argv.slice(1), {
       cwd: REPO_ROOT,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
+    onSpawn(child)
     child.stdout.on('data', c => process.stderr.write(c))
     child.stderr.on('data', c => process.stderr.write(c))
     child.on('error', err => {
@@ -355,11 +253,15 @@ function runAux(ctx, argv, env) {
   })
 }
 
-export function buildBabysitBrief({ tag, command, nodes, logPath, event, model }) {
+export function buildBabysitBrief({ tag, command, nodes, logPath, event, model, aborted }) {
   return sanitizeHomePaths(`# Run babysitter diagnosis: ${tag}
 
 A babysat long-running verification run hit its first structural anomaly. Diagnose it (read-only) and decide
-whether the remaining cells are worth waiting for. The run is still LIVE unless the anomaly is a non-zero exit.
+whether the remaining cells are worth waiting for. ${
+    aborted
+      ? 'The run was already ABORTED on this deterministic anomaly.'
+      : 'The run is still LIVE unless the anomaly is a non-zero exit.'
+  }
 
 ## Structured metadata (secret-free)
 - KOVO_RUN_TAG: \`${tag}\`
@@ -445,27 +347,28 @@ export function babysitDispatchArgv({ tag, model, reportPath, briefPath }) {
 }
 
 /** Write the brief, run the diagnostic session, parse its verdict. Never throws. */
-async function consultBabysitter(ctx, attempt, event) {
+async function consultBabysitter(ctx, attempt, event, aborted) {
   const briefPath = join(attempt.workDir, 'babysit-brief.md')
   const reportPath = join(attempt.workDir, 'babysit-report.json')
+  rmSync(reportPath, { force: true }) // a cancelled earlier consult of this attempt may have left one
   writeGeneratedBrief(
     briefPath,
-    buildBabysitBrief({ ...ctx, tag: attempt.runTag, logPath: attempt.logPath, event }),
+    buildBabysitBrief({ ...ctx, tag: attempt.runTag, logPath: attempt.logPath, event, aborted }),
   )
-  const env = {
-    ...ensureKovoTmpEnv(process.env),
+  const env = auxEnv({
     KOVO_BABYSIT_BRIEF: briefPath,
     KOVO_BABYSIT_OUT: reportPath,
     KOVO_BABYSIT_TAG: attempt.runTag,
     KOVO_BABYSIT_TRIGGER: event.kind,
-  }
+  })
   const argv = ctx.babysitCmd
     ? ['bash', '-c', ctx.babysitCmd]
     : babysitDispatchArgv({ tag: attempt.runTag, model: ctx.model, reportPath, briefPath })
   process.stderr.write(
     `[run-babysitter] ANOMALY ${event.kind} (${event.code}) -> waking ${ctx.model} babysitter (${attempt.runTag})\n`,
   )
-  const exitCode = await runAux(ctx, argv, env)
+  const exitCode = await runAux(ctx, argv, env, child => (attempt.consultPid = child.pid))
+  attempt.consultPid = undefined
   const text = existsSync(reportPath) ? readFileSync(reportPath, 'utf8') : ''
   const verdict = text ? parseVerdictReport(text) : null
   const error = verdict
@@ -474,42 +377,13 @@ async function consultBabysitter(ctx, attempt, event) {
       ? `babysitter exited ${exitCode}`
       : `no valid verdict JSON in ${reportPath}`
   return {
-    trigger: { kind: event.kind, code: event.code, line: redactLine(event.line) },
+    trigger: { kind: event.kind, code: event.code, line: event.line },
     exitCode,
     briefPath,
     reportPath,
     verdict,
     error,
   }
-}
-
-/** Surgical abort: TERM -> KILL the wrapped group, then tag-scoped sweeps locally and on every `--nodes` host. */
-async function abortRun(ctx, attempt) {
-  const pid = attempt.child.pid
-  const scope = stopRunScope(attempt.runTag)
-  if (scope.stopped) process.stderr.write(`[run-babysitter] stopped ${scope.unit}\n`)
-  const groupSignals = []
-  if (!attempt.exited && pid && signalGroup(pid, 'SIGTERM')) groupSignals.push('SIGTERM')
-  if (!attempt.exited && pid) {
-    const exited = await Promise.race([
-      attempt.exitPromise.then(() => true),
-      delay(ctx.graceMs).then(() => false),
-    ])
-    if (!exited && signalGroup(pid, 'SIGKILL')) groupSignals.push('SIGKILL')
-  }
-  const localSwept = sweepLocalTagged(attempt.runTag, ctx.runDir)
-  const nodes = []
-  const script = buildRemoteSweepScript(attempt.runTag, ctx.runDir)
-  for (const { node, host } of ctx.sweepNodes) {
-    const r = await sshExec(host, script)
-    const killed = r.stdout
-      .split('\n')
-      .map(s => s.trim())
-      .filter(s => /^\d+$/.test(s))
-      .map(Number)
-    nodes.push({ node, host, exitCode: r.code, error: r.error ?? null, killed })
-  }
-  return { scope, groupSignals, localSwept, nodes, artifactsPreserved: true }
 }
 
 const delay = ms => new Promise(r => setTimeout(r, ms).unref())
@@ -527,7 +401,10 @@ function createAttemptWorkDir(scratchDir, runTag, startedMs) {
   return workDir
 }
 
-/** One babysat execution of the command under `runTag`: Layer 1 stream classification + Layer 2 on first anomaly. */
+/**
+ * One babysat execution of the command under `runTag`: Layer 1 stream classification, an immediate abort on a
+ * deterministic anomaly, and Layer 2 on the first other one.
+ */
 export async function superviseRun(ctx, runTag) {
   const started = Date.now()
   const workDir = createAttemptWorkDir(ctx.scratchDir, runTag, started)
@@ -540,10 +417,16 @@ export async function superviseRun(ctx, runTag) {
     exited: false,
     anomalies: [],
     consult: null,
+    consultPid: undefined,
     abort: null,
     infra: createInfraErrorTracker(),
   }
-  const env = { ...ensureKovoTmpEnv(process.env), KOVO_RUN_TAG: runTag }
+  const auth = { runTag, tripNonce: randomBytes(16).toString('hex') }
+  const env = {
+    ...ensureKovoTmpEnv(process.env),
+    KOVO_RUN_TAG: runTag,
+    [TRIP_NONCE_ENV]: auth.tripNonce,
+  }
   const child = ctx.groups.spawn(ctx.command[0], ctx.command.slice(1), {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -564,15 +447,31 @@ export async function superviseRun(ctx, runTag) {
 
   let consultPromise = null
   let abortPromise = null
-  const abortOnce = verdict => {
+  let fatalEvent = null
+  const aborted = Promise.withResolvers()
+  const abortOnce = (reason, beforeConsult) => {
     if (!abortPromise) {
-      process.stderr.write(`[run-babysitter] ${verdict}: surgical abort of ${runTag}\n`)
-      abortPromise = abortRun(ctx, attempt).then(r => (attempt.abort = r))
+      process.stderr.write(`[run-babysitter] ${reason}: surgical abort of ${runTag}\n`)
+      const groupPid = attempt.exited ? null : (child.pid ?? null)
+      abortPromise = abortRun({ ...ctx, runTag, groupPid, sshExec }).then(r => {
+        attempt.abort = { ...r, beforeConsult }
+      })
+      aborted.resolve(abortPromise)
     }
     return abortPromise
   }
+  /** Exit of the wrapped child once aborted: a survivor we may not signal never keeps the babysitter waiting. */
+  const exitAfterAbort = async () => {
+    await aborted.promise
+    const exit = await Promise.race([attempt.exitPromise, delay(ctx.graceMs)])
+    if (exit) return exit
+    child.stdout.destroy()
+    child.stderr.destroy()
+    return { code: child.exitCode, signal: child.signalCode }
+  }
   const seenTicks = new Set() // run-scoped: ticks repeat every period, record each (cell, rule) once
-  const onAnomaly = event => {
+  const onAnomaly = raw => {
+    const event = { ...raw, line: redactLine(raw.line) }
     if (event.cell) {
       const key = `${event.cell}\0${event.kind === 'twin_fp' ? event.kind : event.code}`
       if (seenTicks.has(key)) return
@@ -581,51 +480,59 @@ export async function superviseRun(ctx, runTag) {
     attempt.anomalies.push({
       kind: event.kind,
       code: event.code,
-      line: redactLine(event.line),
+      line: event.line,
       ...(event.cell ? { cell: event.cell } : {}),
       atMs: Date.now() - started,
     })
     if (ctx.interrupted) return // operator stop: never wake a diagnosis for the teardown it caused
-    if (consultPromise) {
-      // A twin FP after a CONTINUE verdict still dooms the run (deterministic; the LLM cannot downgrade it).
-      if (attempt.consult && isAbortVerdict(attemptVerdict(attempt)))
-        void abortOnce(attemptVerdict(attempt))
+    if (isDeterministicAbort(event.kind)) {
+      if (abortPromise) return
+      fatalEvent = event
+      void abortOnce(`${attemptVerdict(attempt)} ${event.code}`, true)
+      void reapGroup(attempt.consultPid, ctx.graceMs) // an in-flight soft-anomaly diagnosis is moot
       return
     }
-    consultPromise = consultBabysitter(ctx, attempt, event).then(async res => {
-      attempt.consult = res
+    if (consultPromise || abortPromise) return
+    consultPromise = consultBabysitter(ctx, attempt, event, false).then(async res => {
+      attempt.consult = fatalEvent ? { ...res, error: `cancelled by ${fatalEvent.kind}` } : res
       const verdict = attemptVerdict(attempt)
-      if (isAbortVerdict(verdict)) await abortOnce(verdict)
+      if (isAbortVerdict(verdict)) await abortOnce(verdict, false)
       else if (res.error)
         process.stderr.write(`[run-babysitter] BABYSITTER_ERROR: ${res.error} (run left running)\n`)
     })
   }
   const pump = (stream, sink) => {
     let buf = ''
+    const mask = createSecretMask(auth.tripNonce)
+    const tee = text => {
+      if (!text) return
+      sink.write(text)
+      log.write(text)
+    }
     stream.setEncoding('utf8')
     stream.on('data', chunk => {
-      sink.write(chunk)
-      log.write(chunk)
+      tee(mask.push(chunk))
       buf += chunk
       const lines = buf.split('\n')
       buf = lines.pop() ?? ''
       for (const line of lines) {
         attempt.infra.line(line)
-        const ev = classifyLine(line, ctx.tickThresholds)
+        const ev = classifyLine(line, ctx.tickThresholds, auth)
         if (ev) onAnomaly(ev)
       }
     })
     stream.on('end', () => {
+      tee(mask.end())
       if (buf) attempt.infra.line(buf)
-      const ev = buf ? classifyLine(buf, ctx.tickThresholds) : null
+      const ev = buf ? classifyLine(buf, ctx.tickThresholds, auth) : null
       if (ev) onAnomaly(ev)
     })
   }
   pump(child.stdout, process.stdout)
   pump(child.stderr, process.stderr)
 
-  const childExit = await attempt.exitPromise
-  if (childExit.code !== 0 && !attempt.abort && !consultPromise && !ctx.interrupted) {
+  const childExit = await Promise.race([attempt.exitPromise, exitAfterAbort()])
+  if (childExit.code !== 0 && !abortPromise && !consultPromise && !ctx.interrupted) {
     onAnomaly({
       kind: 'child_exit_nonzero',
       code: `exit=${childExit.code ?? childExit.signal}`,
@@ -634,6 +541,9 @@ export async function superviseRun(ctx, runTag) {
   }
   if (consultPromise) await consultPromise
   if (abortPromise) await abortPromise
+  // Only --auto-fix needs a root cause for a run that is already down; every other abort exits now.
+  if (fatalEvent && ctx.autoFix && !ctx.interrupted)
+    attempt.consult = await consultBabysitter(ctx, attempt, fatalEvent, true)
   await new Promise(r => log.end(r))
   const verdict = attemptVerdict(attempt)
   return {
@@ -697,11 +607,7 @@ export async function runAutoFix(ctx, attempt, deps = {}) {
   process.stderr.write(
     `[run-babysitter] AUTO-FIX: dispatching ${fixStreamName(attempt.runTag)} (lease ${v.recommendedFixLease.join(', ')})\n`,
   )
-  const env = {
-    ...ensureKovoTmpEnv(process.env),
-    KOVO_BABYSIT_FIX_BRIEF: fixBrief,
-    KOVO_BABYSIT_TAG: attempt.runTag,
-  }
+  const env = auxEnv({ KOVO_BABYSIT_FIX_BRIEF: fixBrief, KOVO_BABYSIT_TAG: attempt.runTag })
   const exitCode = await runAux(ctx, argv, env)
   return {
     autoFixStatus: exitCode === 0 ? 'fixed' : 'fix_failed',

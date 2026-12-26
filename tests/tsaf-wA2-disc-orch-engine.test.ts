@@ -1,6 +1,6 @@
 /**
  * tsaf-wA2: closed unions across discovery, orchestration and the engine are read exhaustively. Covers the shared
- * `BrokerDenied` classifier, the total replay-gate tables, the role-denial ledger's host-order / session custody arms
+ * `BrokerDenied` classifier, the role-denial ledger's host-order / session custody arms
  * (each vulnerable pair beside its clean twin), the repo-mount reading and the plugin that locks the class. No mocks.
  */
 import assert from 'node:assert/strict'
@@ -15,7 +15,6 @@ import {
   isBrokerDenied,
 } from '../src/server/boundary/transport/broker-denial.ts'
 import { BrokerCircuitOpen, BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
-import { closedKindGuard } from '../src/server/core/closed-kind-guard.ts'
 import {
   LiveRoleDenialLedger,
   type LedgerSession,
@@ -42,28 +41,6 @@ describe('shared BrokerDenied classification', () => {
     const lookalike = Object.assign(new Error('no'), { name: 'BrokerDenied' })
     for (const error of [new TypeError('fetch failed'), lookalike, null, 'BrokerDenied'])
       assert.deepEqual(classifyBrokerFailure(error), { kind: 'other', error })
-  })
-})
-
-describe('closedKindGuard', () => {
-  const guard = closedKindGuard<'key' | 'index'>('kind', {
-    key: v => typeof v.key === 'string',
-    index: v => Number.isSafeInteger(v.index),
-  })
-  it('judges a known arm by its own check', () => {
-    assert.equal(guard({ kind: 'key', key: 'id' }), true)
-    assert.equal(guard({ kind: 'key', index: 1 }), false)
-    assert.equal(guard({ kind: 'index', index: 1 }), true)
-  })
-  it('refuses unknown, inherited and non-string tags and non-records', () => {
-    for (const v of [{ kind: 'slot' }, { kind: 'constructor' }, { kind: ['key'], key: 'id' }, {}])
-      assert.equal(guard(v), false)
-    for (const v of [null, undefined, 'key', [{ kind: 'key', key: 'id' }]])
-      assert.equal(guard(v), false)
-  })
-  it('a table that misses an arm of the union does not compile', () => {
-    // @ts-expect-error the `index` arm is missing
-    closedKindGuard<'key' | 'index'>('kind', { key: () => true })
   })
 })
 
@@ -257,7 +234,7 @@ describe('closed-union-exhaustiveness plugin', () => {
         'src/server/verify/replay/old.ts':
           "export function f(v: any) { switch (v.kind) { case 'attach': return true\n default: return false } }\n",
       },
-      /replay decoder: use closedKindGuard/,
+      /replay decoder: use closedTagOf/,
     )
   })
   it('bans an aliased instanceof BrokerDenied and leaves an open-string switch alone', () => {

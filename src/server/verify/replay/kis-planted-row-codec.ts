@@ -17,10 +17,10 @@
  * `HostCanaryMintRecord.plantedRow` exactly as the live kernel saw it; custody is never re-attested from an untagged row.
  */
 import type { PlantedRowOwnerFkWalk } from '../../../domain.ts'
-import { closedKindGuard } from '../../core/closed-kind-guard.ts'
 import type { AddressCarrier } from '../../kernel/support/object-address-planes.ts'
 import type { PlantedRowRef, PlantedRowSlot } from '../coding-prove/prove-db-plant-binding.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { ADDRESS_PLANES, closedTagOf } from './kis-closed-tags.ts'
 
 /** The capsule canary's slot tag of a host-custody planted row (absent on legacy and row-less canaries). */
 export const KIS_PLANTED_ROW_CUSTODY_TAG = 'custody' as const
@@ -55,27 +55,42 @@ export type KisPlantedRowDecode =
 
 const isObj = (v: unknown): v is object => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const isText = (v: unknown): boolean => typeof v === 'string'
-const keysAre = (v: Record<string, unknown>, keys: string): boolean =>
-  Object.keys(v).sort().join(',') === keys
-
-const isAddressCarrierArm = closedKindGuard<AddressCarrier['plane']>('plane', {
-  path: v =>
-    keysAre(v, 'index,plane,terminal') &&
-    Number.isSafeInteger(v.index) &&
-    (v.index as number) >= 0 &&
-    typeof v.terminal === 'boolean',
-  form: v => keysAre(v, 'foldedKey,plane') && isText(v.foldedKey),
-  query: v =>
-    isText(v.foldedKey) &&
-    (keysAre(v, 'foldedKey,plane') ||
-      (keysAre(v, 'filterKey,foldedKey,plane') && isText(v.filterKey))),
-  body_json: v =>
-    keysAre(v, 'listed,plane,slotPath') && isText(v.slotPath) && typeof v.listed === 'boolean',
-  header: v => keysAre(v, 'name,plane') && isText(v.name),
-})
 /** `v` is exactly one {@link AddressCarrier} arm: its own keys and value types, nothing else (lossless, fail closed). */
-const isAddressCarrier = (v: unknown): v is AddressCarrier => isAddressCarrierArm(v)
+function isAddressCarrier(v: unknown): v is AddressCarrier {
+  if (!isObj(v)) return false
+  const at = (k: string): unknown => Reflect.get(v, k),
+    keys = Object.keys(v).sort().join(',')
+  const text = (k: string): boolean => typeof at(k) === 'string'
+  const tag = closedTagOf(ADDRESS_PLANES, at('plane'))
+  switch (tag) {
+    case 'path': {
+      const i = at('index')
+      return (
+        keys === 'index,plane,terminal' &&
+        Number.isSafeInteger(i) &&
+        (i as number) >= 0 &&
+        typeof at('terminal') === 'boolean'
+      )
+    }
+    case 'form':
+      return keys === 'foldedKey,plane' && text('foldedKey')
+    case 'query':
+      return (
+        text('foldedKey') &&
+        (keys === 'foldedKey,plane' || (keys === 'filterKey,foldedKey,plane' && text('filterKey')))
+      )
+    case 'body_json':
+      return (
+        keys === 'listed,plane,slotPath' && text('slotPath') && typeof at('listed') === 'boolean'
+      )
+    case 'header':
+      return keys === 'name,plane' && text('name')
+    case 'unrecognized':
+      return false
+    default:
+      return assertNever(tag, 'AddressCarrier')
+  }
+}
 
 /** The carrier a live / decoded custody row rides with (`null`: none recorded). */
 const rowCarrierOf = (row: PlantedRowRef): AddressCarrier | null => {

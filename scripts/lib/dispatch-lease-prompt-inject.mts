@@ -132,6 +132,11 @@ function findManualSections(lines: readonly string[]): ManualSection[] {
   return sections
 }
 
+/** Every path the brief's own lease section(s) list ([] without one): the lease of a job no DAG node leases. */
+export function briefLeasePaths(promptText: string): string[] {
+  return findManualSections(promptText.split('\n')).flatMap(section => section.paths)
+}
+
 function spliceSections(
   lines: readonly string[],
   sections: readonly ManualSection[],

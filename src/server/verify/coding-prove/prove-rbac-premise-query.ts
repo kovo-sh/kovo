@@ -372,8 +372,45 @@ export function dominancePairScopeOf(
     case 'sibling_path_not_prefix':
     case 'sibling_collection_missing_probe_id':
       return 'ancestor_prefix'
-    default:
+    // Every other check: a dominance pair is not what the probe lacks.
+    case null:
+    case 'missing_probe_tenant':
+    case 'missing_probe_actor':
+    case 'missing_member_active_exchange':
+    case 'missing_actor_subject':
+    case 'page_route_not_probe_route':
+    case 'page_owner_response_not_page':
+    case 'page_route_exclusivity_unverified':
+    case 'sibling_not_get':
+    case 'member_sibling_not_403_or_2xx':
+    case 'sibling_not_read_operation':
+    case 'sibling_same_operation_as_probe':
+    case 'sibling_entity_id_ineligible':
+    case 'sibling_response_lists_items':
+    case 'collection_gate_probe_not_delete':
+    case 'read_premise_no_same_handler_denial':
+    case 'read_premise_no_specificity_control':
+    case 'read_premise_no_post_probe_denial':
+    case 'read_premise_no_custody_residue':
+    case 'visibility_no_not_found_witness':
+    case 'visibility_no_specificity_control':
+    case 'visibility_no_post_probe_denial':
+    case 'visibility_no_collection_differential':
+    case 'soft_denial_candidate_ineligible':
+    case 'soft_denial_skeleton_undecodable':
+    case 'soft_denial_template_seen_by_owner':
+    case 'soft_denial_template_seen_anonymously':
+    case 'soft_denial_owner_replay_missing':
+    case 'soft_denial_single_operation':
+    case 'soft_denial_owner_structure_shared':
+    case 'soft_denial_shares_owner_content':
+    case 'soft_denial_session_unproven':
+    case 'soft_denial_corroboration_post_probe':
+    case 'soft_denial_replay_unbound':
+    case 'soft_denial_template_input_served':
       return null
+    default:
+      return assertNever(r, 'DynamicPremiseUnresolvedReason')
   }
 }
 

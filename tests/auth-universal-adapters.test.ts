@@ -7,7 +7,7 @@
  *   - `imported`: imported Cookie-header / JWT custody with JWT `exp`-scheduled refresh that fails closed on expiry.
  * Plus the deterministic migration of persisted legacy adapter ids onto the three universal adapters.
  */
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserPage,
@@ -224,6 +224,7 @@ test('browser_session: French login page logs in structurally; cookie provenance
         and: () => locator,
         filter: () => locator,
         isVisible: async () => Boolean(hit),
+        ...inFormField,
         async fill(value: string) {
           if (hit?.attrs.name) fields[hit.attrs.name] = value
         },

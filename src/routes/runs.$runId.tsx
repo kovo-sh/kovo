@@ -1,4 +1,4 @@
-import { createFileRoute, useRouterState } from '@tanstack/react-router'
+import { createFileRoute, Outlet, useRouterState } from '@tanstack/react-router'
 import { runData } from '../actions.ts'
 import { isViewId } from '../components/run/meta.ts'
 import type { ViewId } from '../components/run/meta.ts'
@@ -32,6 +32,10 @@ function RunPage() {
   const workerId = useRouterState({
     select: state => state.matches.find(match => match.routeId === '/runs/$runId/workers/$workerId')?.params.workerId,
   })
+  const isTimeline = useRouterState({
+    select: state => state.matches.some(match => match.routeId === '/runs/$runId/timeline'),
+  })
+  if (isTimeline) return <Outlet />
   // The worker sub-route maps to the Workflow view with that worker selected.
   const view: ViewId = workerId ? 'workflow' : search.view === 'trace' ? 'workflow' : search.view ?? landingView(detail)
   const sel = workerId ? { kind: 'worker', id: workerId } : parseSel(search.sel)

@@ -4,7 +4,8 @@
  * are flagged (AST, no baseline):
  *
  *  1. `default: return false` in the replay decoders (`src/server/verify/replay/`). They gate untrusted records against
- *     kernel unions: use `closedKindGuard<Union['kind']>` (`src/server/core/closed-kind-guard.ts`), total at compile time.
+ *     kernel unions: read the tag with `closedTagOf` (`kis-closed-tags.ts`), refuse `unrecognized` by name, end with
+ *     `assertNever`.
  *  2. A `switch` over a value declared as a closed kernel / replay / premise union (or its discriminant) that names only
  *     some arms, or whose `default` is no never-check: end it with `assertNever`. A switch naming every arm without a
  *     `default` passes. The declared type is resolved by syntax alone (an annotated parameter or variable, `T['kind']`,
@@ -237,7 +238,7 @@ function check(ctx: RepoInvariantContext): readonly string[] {
     const judgeSwitch = (n: ts.SwitchStatement): void => {
       const clause = n.caseBlock.clauses.find(ts.isDefaultClause)
       if (rel.startsWith(REPLAY) && clause !== undefined && returnsFalse(clause)) {
-        out.push(`${at(clause)} \`default: return false\` in a replay decoder: use closedKindGuard`)
+        out.push(`${at(clause)} \`default: return false\` in a replay decoder: use closedTagOf + assertNever`)
         return
       }
       const unions = switchedUnions(n.expression, names, index)
@@ -285,7 +286,7 @@ const UNIONS = {
 export const invariant: RepoInvariant = {
   id: 'closed-union-exhaustiveness',
   description:
-    'closed kernel / replay / premise unions are read exhaustively (assertNever or closedKindGuard, never a silent ' +
+    'closed kernel / replay / premise unions are read exhaustively (closedTagOf / assertNever, never a silent ' +
     'default), and a broker refusal is classified only by broker-denial.ts',
   check,
   fixtures: {
@@ -293,7 +294,10 @@ export const invariant: RepoInvariant = {
       ...UNIONS,
       'src/server/verify/replay/gate.ts':
         "import type { Move } from '../../kernel/move.ts'\n" +
-        "export const gate = closedKindGuard<Move['kind']>('kind', { attach: f, seize: f, birth: f })\n",
+        "const MOVES: Record<Move['kind'], true> = { attach: true, seize: true, birth: true }\n" +
+        'export function gate(v: any): boolean {\n  const tag = closedTagOf(MOVES, v.kind)\n' +
+        "  switch (tag) { case 'attach': case 'seize': case 'birth': return true\n" +
+        "    case 'unrecognized': return false\n default: return assertNever(tag) }\n}\n",
       'src/server/verify/reader.ts':
         "import type { Move, Verdict } from '../kernel/move.ts'\n" +
         'export function total(m: Move): number {\n' +

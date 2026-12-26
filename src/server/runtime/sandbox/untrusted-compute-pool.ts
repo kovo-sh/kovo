@@ -113,7 +113,7 @@ registerComputePoolPort({
  */
 export function parseComposeInWorker(
   yamlText: string,
-  opts: ParseComposeInWorkerOptions = {},
+  opts: ParseComposeInWorkerOptions,
 ): Promise<ParsedComposeDocument> {
   const suppliedEnv = opts.env && opts.env !== process.env ? Object.entries(opts.env) : []
   const safeEnv: Record<string, string | undefined> = Object.fromEntries(

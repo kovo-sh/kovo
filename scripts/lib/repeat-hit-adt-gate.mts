@@ -246,7 +246,7 @@ export function formatDiagnostic(report: RepeatHitReport, label = ''): string[] 
 
 // --- git readers -----------------------------------------------------------------------------------
 
-function git(root: string, args: readonly string[]): string {
+export function git(root: string, args: readonly string[]): string {
   return execFileSync('git', ['-C', root, ...args], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -298,6 +298,11 @@ function readCommits(root: string, logArgs: readonly string[]): Commit[] {
 
 export function readHistory(root: string, base: string, window: number): Commit[] {
   return readCommits(root, ['-n', String(window), base])
+}
+
+/** Non-merge commits reachable from HEAD since `since` (a git date) that touch `pathspec`; `files` lists only those. */
+export function readHistorySince(root: string, since: string, pathspec: string): Commit[] {
+  return readCommits(root, [`--since=${since}`, 'HEAD', '--', pathspec])
 }
 
 export function readCandidate(root: string, base: string, head: string): Candidate {

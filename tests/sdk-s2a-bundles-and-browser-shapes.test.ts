@@ -115,7 +115,7 @@ describe('browser grant result shape', () => {
         { kind: 'waitForXhr' },
         { kind: 'navigate', url: `${APP}/next` },
       ],
-      { requestGuard: UNGUARDED_REQUESTS },
+      { requestGuard: UNGUARDED_REQUESTS, signal: undefined },
     )
     assert.deepEqual(
       r.steps.map(s => s.kind),
@@ -126,6 +126,7 @@ describe('browser grant result shape', () => {
   test('domHtml aliases domText and truncation / omitted-exchange telemetry is surfaced', async () => {
     const full = await runtimeFor({}).visitPage('owner', `${APP}/`, {
       requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
     })
     assert.equal(full.domHtml, '<p>hi</p>')
     assert.equal(full.domText, full.domHtml)
@@ -136,7 +137,7 @@ describe('browser grant result shape', () => {
       domSnippetTruncated: true,
       xhrRequests: [xhr(APP), xhr('https://other.example')] as never,
       listTruncation: { xhrRequests: { shown: 2, total: 5, totalIsLowerBound: false } },
-    }).visitPage('owner', `${APP}/`, { requestGuard: UNGUARDED_REQUESTS })
+    }).visitPage('owner', `${APP}/`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
     assert.equal(clipped.domHtmlTruncated, true)
     assert.equal(clipped.exchanges.length, 1)
     // 1 off-scope record + 3 past the report window.

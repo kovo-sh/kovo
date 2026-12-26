@@ -36,6 +36,10 @@ export interface AuthBrowserLocator {
     timeout: number
   }): Promise<void>
   fill(value: string, options?: { timeout?: number }): Promise<void>
+  /** Playwright `locator.pressSequentially`: focuses the field, then types key by key into whatever holds the focus. */
+  pressSequentially(text: string, options?: { timeout?: number }): Promise<void>
+  /** Playwright `locator.evaluateAll`: runs in the page over the current matches, without waiting for one. */
+  evaluateAll<T>(fn: (elements: Element[]) => T): Promise<T>
   /** Playwright `locator.hover`: waits, like a click, until the control is there, still and uncovered. */
   hover?(options?: { timeout?: number }): Promise<void>
   click(options?: { timeout?: number }): Promise<void>

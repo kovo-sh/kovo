@@ -1,7 +1,7 @@
 /**
  * Exit-code + verdict authority for `scripts/run-babysitter.mjs` ($0 LLM, pure). The deterministic Layer-1 signals
- * outrank the LLM verdict: a clean-twin `twin_fp` anomaly can never be downgraded by a `CONTINUE` (or a missing)
- * diagnosis, and an operator interrupt keeps its `128 + signal` exit instead of the child's code.
+ * outrank the LLM verdict: a host contract trip or a clean-twin `twin_fp` anomaly aborts without a diagnosis and can never
+ * be downgraded by one, and an operator interrupt keeps its `128 + signal` exit instead of the child's code.
  */
 import { constants } from 'node:os'
 import { formatInfraErrors, type InfraErrorReport } from './infra-error-counters.mts'
@@ -12,8 +12,17 @@ export const BABYSIT_VERDICTS = Object.freeze([
   'ABORT_TWIN_FP',
 ] as const)
 export const ABORT_VERDICTS: readonly string[] = Object.freeze(['ABORT_SYSTEMIC', 'ABORT_TWIN_FP'])
-/** A deterministic clean-twin FP the LLM did not classify as ABORT_* (0-FP invariant broken regardless). */
+/** A deterministic clean-twin FP no diagnosis classified as ABORT_* (0-FP invariant broken regardless). */
 export const TWIN_FP_OVERRIDDEN = 'TWIN_FP_OVERRIDDEN'
+/** An authenticated `[contract-trip]` line: a host runtime contract broke, so the run's results are void. */
+const CONTRACT_HARD_ABORT = 'CONTRACT_HARD_ABORT'
+/** Final verdict of one babysat attempt. */
+type AttemptVerdict =
+  | 'GREEN'
+  | 'BABYSITTER_ERROR'
+  | typeof TWIN_FP_OVERRIDDEN
+  | typeof CONTRACT_HARD_ABORT
+  | (typeof BABYSIT_VERDICTS)[number]
 export const ABORT_EXIT_CODE = 3
 export const INFRA_ERROR_GATE_EXIT_CODE = 4
 export const USAGE_EXIT_CODE = 2
@@ -25,7 +34,7 @@ interface AttemptAnomaly {
 }
 
 interface AttemptConsult {
-  readonly verdict: { readonly verdict: string } | null
+  readonly verdict: Pick<BabysitVerdict, 'verdict'> | null
 }
 
 /** The run-scoped attempt fields the verdict / exit authority reads. */
@@ -93,8 +102,13 @@ function normalizeVerdict(obj: Record<string, unknown>): BabysitVerdict | null {
   }
 }
 
-/** Final per-attempt verdict: GREEN, the LLM verdict, BABYSITTER_ERROR, or TWIN_FP_OVERRIDDEN. */
-export function attemptVerdict(attempt: AttemptOutcomeInput): string {
+/** Anomaly kinds that abort the run at once: no diagnosis can downgrade them, so none is awaited. */
+export const isDeterministicAbort = (kind: string): boolean =>
+  kind === 'contract_hard_abort' || kind === 'twin_fp'
+
+/** Final per-attempt verdict; a contract trip outranks every diagnosis, a twin FP every non-abort one. */
+export function attemptVerdict(attempt: AttemptOutcomeInput): AttemptVerdict {
+  if (attempt.anomalies.some(a => a.kind === 'contract_hard_abort')) return CONTRACT_HARD_ABORT
   const llm = attempt.consult ? (attempt.consult.verdict?.verdict ?? 'BABYSITTER_ERROR') : 'GREEN'
   if (ABORT_VERDICTS.includes(llm)) return llm
   return attempt.anomalies.some(a => a.kind === 'twin_fp') ? TWIN_FP_OVERRIDDEN : llm
@@ -102,7 +116,9 @@ export function attemptVerdict(attempt: AttemptOutcomeInput): string {
 
 /** Verdicts that require the surgical abort of the wrapped run. */
 export const isAbortVerdict = (verdict: string): boolean =>
-  ABORT_VERDICTS.includes(verdict) || verdict === TWIN_FP_OVERRIDDEN
+  ABORT_VERDICTS.includes(verdict) ||
+  verdict === TWIN_FP_OVERRIDDEN ||
+  verdict === CONTRACT_HARD_ABORT
 
 export function exitCodeFor(attempt: Pick<AttemptExitInput, 'verdict' | 'childExit'>): number {
   if (isAbortVerdict(attempt.verdict)) return ABORT_EXIT_CODE
@@ -157,7 +173,7 @@ export function infraErrorGate(enabled: boolean, attempt: AttemptExitInput): Exi
 
 /**
  * Operator SIGINT/SIGTERM: report INTERRUPTED with the conventional `128 + signal` exit. An abort verdict (including
- * a deterministic twin FP) keeps exit 3 so the 0-FP signal is never masked by the interrupt.
+ * a deterministic twin FP or contract trip) keeps exit 3 so the 0-FP signal is never masked by the interrupt.
  */
 export function interruptedGate(gate: ExitGate, signal: NodeJS.Signals | null): ExitGate {
   if (!signal || gate.exitCode === ABORT_EXIT_CODE) return gate

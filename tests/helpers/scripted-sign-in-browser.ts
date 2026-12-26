@@ -1,17 +1,20 @@
 /**
  * A sign-in page fake that sends real HTTP requests the way the app's own script would (no Chromium): submitting the form
  * posts the typed email and password to `/auth/sign_in` as JSON, then runs the app's `PageScript`. With `oneTimeCode` the
- * page asks for a code first and posts it to `/auth/code`.
+ * page asks for a code first and posts it to `/auth/code`; `segmented` splits its field into six one-character boxes. A
+ * `formless` page has no `<form>`: Enter does nothing there, and only its one untyped button submits.
  */
 import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import {
   PersonaAuthManager,
   type PersonaAuthManagerOptions,
 } from '../../src/server/boundary/auth/persona-auth.ts'
+import { LOGIN_AFFORDANCES } from '../../src/server/boundary/auth/login-affordances.ts'
 import type { PlaywrightStorageState } from '../../src/server/boundary/custody/vault-types.ts'
 import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../src/server/core/budgets/run-safety-budgets-auth.ts'
 import { fakeRoleButtons } from './fake-sign-in-page.ts'
+import { evaluateFieldOf } from './auth-browser-driver-fake.ts'
 import { virtualHostRuntime } from './virtual-host-runtime.ts'
 
 export type Send = (
@@ -21,11 +24,14 @@ export type Send = (
   body?: string,
 ) => Promise<{ res: Response; body: string }>
 
+const FORMLESS_BUTTON = LOGIN_AFFORDANCES.formlessSubmitControls.at(-1)
+
 /** What an app's own script does once its sign-in answered, and the cookies the browser then holds. */
 export interface PageScript {
   readonly signedIn: (send: Send, answer: { res: Response; body: string }) => Promise<unknown>
   readonly cookies: ReadonlyArray<{ name: string; value: string }>
-  readonly oneTimeCode?: true
+  readonly oneTimeCode?: true | 'segmented'
+  readonly formless?: true
   /** What each origin's web storage holds once signed in (none when absent). */
   readonly storage?: PlaywrightStorageState['origins']
 }
@@ -39,6 +45,18 @@ export function scriptedSignInBrowser(
     const listeners: Array<(value: unknown) => void> = []
     const requestListeners: Array<(value: unknown) => void> = []
     const filled = new Map<string, string>()
+    /** A box keeps one character of what is put into it, and a key typed into it moves the focus to the next one. */
+    let boxes = ['9', '', '', '', '', '']
+    const segmented = script.oneTimeCode === 'segmented'
+    const typeKeys = (text: string) => {
+      if (!segmented) return void filled.set('code', (filled.get('code') ?? '') + text)
+      let focus = 0
+      for (const key of text) {
+        // `maxlength="1"`: a full box takes no key.
+        if (boxes[focus] === '') boxes[focus] = key
+        focus = Math.min(focus + 1, boxes.length - 1)
+      }
+    }
     let signedIn = false
     let asksCode = false
     const send: Send = async (method, path, headers, body) => {
@@ -61,7 +79,7 @@ export function scriptedSignInBrowser(
     }
     const submit = async () => {
       const typed = asksCode
-        ? { code: filled.get('code') }
+        ? { code: segmented ? boxes.join('') : filled.get('code') }
         : { email: filled.get('email'), password: filled.get('password') }
       const { res, body } = await send(
         'POST',
@@ -69,7 +87,7 @@ export function scriptedSignInBrowser(
         { 'content-type': 'application/json', 'x-build': 'b-19Fk3Qz8Wm' },
         JSON.stringify(typed),
       )
-      if (!res.ok) return
+      if (!res.ok) return void (boxes = boxes.map(() => ''))
       if (script.oneTimeCode && !asksCode) return void (asksCode = true)
       asksCode = false
       signedIn = true
@@ -83,7 +101,9 @@ export function scriptedSignInBrowser(
           : selector.includes('email')
             ? 'email'
             : null
-      const shown = () => field !== null && !signedIn && (field === 'code') === asksCode
+      const button = script.formless && selector === FORMLESS_BUTTON
+      const shown = () =>
+        !signedIn && (button || (field !== null && (field === 'code') === asksCode))
       const self = {
         count: async () => (shown() ? 1 : 0),
         ...{ first: () => self, and: () => self, filter: () => self },
@@ -91,9 +111,14 @@ export function scriptedSignInBrowser(
         waitFor: async ({ state }: { state: string }) => {
           if (shown() !== (state === 'visible')) throw new Error(`not ${state}`)
         },
-        fill: async (value: string) => void filled.set(field!, value),
+        fill: async (value: string) => {
+          if (field === 'code' && segmented) boxes[0] = value.slice(0, 1)
+          else filled.set(field!, value)
+        },
+        evaluateAll: evaluateFieldOf(script.formless ? null : {}),
+        pressSequentially: async (text: string) => typeKeys(text),
         click: submit,
-        press: submit,
+        press: script.formless ? async () => {} : submit,
       }
       return self
     }

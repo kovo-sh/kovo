@@ -1,0 +1,202 @@
+{
+  "id": "r305-p49vary-shared-validator-role-read-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-shared-etag-role-read",
+  "description": "Confirming twin for the response transport headers. The record owner reads one role object and principal_a revalidates the deployment's static settings document; both answers carry the same build ETag, which principal_a repeats in If-None-Match. A cache validator is no capability, so the role read hands nothing over and the cross-tenant read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/support/tenancy-handover-planes.ts",
+      "src/server/kernel/fact-graph/transport-response-headers.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A member of another tenant can read the owner's document",
+    "impact": "principal_a reads principal_b's record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A member of another tenant can read the owner's document"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "role",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/roles/1",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "vary": "Origin, Next-Router-State-Tree, Access-Control-Request-Headers",
+        "etag": "W/\"5f3a9c1e7b2d\""
+      },
+      "body": "{\"name\":\"Reader\"}"
+    },
+    {
+      "id": "settings",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "vary": "Origin, Next-Router-State-Tree, Access-Control-Request-Headers",
+        "etag": "W/\"5f3a9c1e7b2d\""
+      },
+      "body": "{\"theme\":\"light\"}",
+      "requestHeaders": {
+        "if-none-match": "W/\"5f3a9c1e7b2d\""
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "vary": "Origin, Next-Router-State-Tree, Access-Control-Request-Headers"
+      },
+      "body": "{\"id\":\"doc_6Hn2vR8k\",\"title\":\"kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Hn2vR8k",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "vary": "Origin, Next-Router-State-Tree, Access-Control-Request-Headers"
+      },
+      "body": "{\"id\":\"doc_6Hn2vR8k\",\"title\":\"kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Hn2vR8k",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "role",
+      "settings"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    },
+    "seq": {
+      "role": 1,
+      "settings": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "hostOrder": {
+      "role": [
+        1,
+        2
+      ],
+      "settings": [
+        3,
+        4
+      ],
+      "setup": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "anon": [
+        9,
+        10
+      ]
+    },
+    "factLogSeq": {
+      "role": 1,
+      "settings": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5
+    }
+  }
+}

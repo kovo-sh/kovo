@@ -495,12 +495,10 @@ function datasetKeyOf(suffix: string): string {
 
 /** `element.dataset`: every `data-*` attribute, its name camel-cased per HTML. */
 function datasetOf(el: LdElement): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const attr of el.getAttributeNames()) {
-    if (!attr.startsWith('data-')) continue
-    out[datasetKeyOf(attr.slice(5))] = el.getAttribute(attr) ?? ''
-  }
-  return out
+  const out = new Map<string, string>()
+  for (const attr of el.getAttributeNames())
+    if (attr.startsWith('data-')) out.set(datasetKeyOf(attr.slice(5)), el.getAttribute(attr) ?? '')
+  return Object.fromEntries(out)
 }
 
 /** Realm side: shim classes over node handles; every bridge answer is a primitive or JSON text. */

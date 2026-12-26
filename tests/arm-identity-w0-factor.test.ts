@@ -43,6 +43,7 @@ import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
+import { inFormField } from './helpers/auth-browser-driver-fake.ts'
 import { totpCodeAt } from './helpers/totp-code.ts'
 
 const SECRET = 'JBSWY3DPEHPK3PXP'
@@ -129,7 +130,9 @@ function otpSignInBrowser(origin: string, codes: string[]): AuthBrowserDriver {
     const self = {
       ...{ count, first: () => self, and: () => self, filter: () => self },
       waitFor: settledWaitFor(count),
-      fill: async (value: string) => void (kind === 'otp' && codes.push(value)),
+      ...inFormField,
+      fill: async () => undefined,
+      pressSequentially: async (value: string) => void codes.push(value),
       ...{ click: advance, press: advance },
     }
     return self

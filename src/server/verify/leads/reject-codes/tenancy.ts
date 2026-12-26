@@ -42,8 +42,9 @@ const OBJECT_BINDING_REFUTED = {
   baseline_object_in_attacker_collection: true,
 } as const satisfies Partial<Record<ObjectBindingRejectCode, RefutedReading>>
 const OBJECT_BINDING_KERNEL = {
-  // CC-W1D: also every host-planted row pk (never object custody): the recorded wire facts bind identically on an
-  // unchanged re-run, so it is a custody-seeding gap.
+  // CC-W1D / T1C: also a host-planted row pk whose sealed `planted_row_custody` fails any credit leg
+  // (`tenancy-db-planted-credit.ts`): the recorded wire facts bind identically on an unchanged re-run, so it is a
+  // custody-seeding gap.
   victim_object_binding_missing: 'unseedable_custody',
   victim_anchor_unverified: 'unseedable_custody',
   // A share/grant / owner-issued handle reached the caller in the proof window: the proof SETUP was contaminated

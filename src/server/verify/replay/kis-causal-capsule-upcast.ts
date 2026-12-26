@@ -13,9 +13,9 @@
  *    returned as the same object, so a current capsule replays byte-for-byte; an unknown bracket kind is left untouched
  *    and refused whole by the gate (never coerced).
  */
-import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
-import { closedKindGuard } from '../../core/closed-kind-guard.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
+import { closedTagOf, DB_BRACKETS, STATE_MINTS } from './kis-closed-tags.ts'
 
 /** The `causal_authz` capsule version (the only causal one written; every other KIS family stays `1`). */
 export const KIS_CAUSAL_SCHEMA_VERSION = 3 as const
@@ -30,15 +30,28 @@ const isPathSegment = (v: unknown): boolean =>
     (v.kind === 'index' && typeof v.index === 'number' && Number.isSafeInteger(v.index)))
 export const isCodecPath = (v: unknown): boolean => Array.isArray(v) && v.every(isPathSegment)
 
-const isMintArm = closedKindGuard<CrossTenantDeltaRequest['hostMints'][number]['kind']>('kind', {
-  integer: v => isStr(v.min) && isStr(v.max) && isStr(v.value),
-  date: v =>
-    typeof v.minDay === 'number' && typeof v.maxDay === 'number' && typeof v.value === 'number',
-  string: v => isStr(v.alphabet) && typeof v.length === 'number' && isStr(v.value),
-  boolean: v => typeof v.value === 'boolean',
-  enum: v => isStrList(v.members) && isStr(v.value),
-})
-export const isMint = (v: unknown): boolean => isRec(v) && isStr(v.mintId) && isMintArm(v)
+export function isMint(v: unknown): boolean {
+  if (!isRec(v) || !isStr(v.mintId)) return false
+  const tag = closedTagOf(STATE_MINTS, v.kind)
+  switch (tag) {
+    case 'integer':
+      return isStr(v.min) && isStr(v.max) && isStr(v.value)
+    case 'date':
+      return (
+        typeof v.minDay === 'number' && typeof v.maxDay === 'number' && typeof v.value === 'number'
+      )
+    case 'string':
+      return isStr(v.alphabet) && typeof v.length === 'number' && isStr(v.value)
+    case 'boolean':
+      return typeof v.value === 'boolean'
+    case 'enum':
+      return isStrList(v.members) && isStr(v.value)
+    case 'unrecognized':
+      return false
+    default:
+      return assertNever(tag, 'HostStateMint')
+  }
+}
 
 export const isLedgerFact = (v: unknown): boolean =>
   isRec(v) && isStr(v.exchangeId) && typeof v.seq === 'number' && isStr(v.method)
@@ -62,24 +75,28 @@ const isOriginQuiesce = (v: unknown): boolean =>
       v.foreignMutationsInWindow === 0 &&
       [v.ownMutatingExchanges, v.epochDelta, v.windowStartOrder, v.windowEndOrder].every(isCount)))
 
-const isDbBracketArm = closedKindGuard<NonNullable<CrossTenantDeltaRequest['dbRowDiff']>['kind']>(
-  'kind',
-  {
-    db_row_read: v => isStr(v.canary) && isRec(v.sPre) && isRec(v.sPost),
-    db_row_diff: v =>
-      isStr(v.targetTable) &&
-      isStr(v.targetPk) &&
-      [v.s0PreControl, v.s1PreProbe, v.s2PostProbe, v.s3Persist].every(isRec),
-  },
-)
-
 /**
  * Structural gate of a persisted (upcast) DB bracket: its tag, cited ids and quiescence. The snapshot facts and the
  * canary's entropy are the stages' own to judge (`verifyDbRowOwnership`, `uniformCanaryBits`), never pre-filtered here.
  */
 export function isDbBracket(v: unknown): boolean {
   if (!isRec(v) || !isStr(v.probeExchangeId) || !isStrList(v.controlsInPreWindow)) return false
-  return isOriginQuiesce(v.originQuiesce) && isRec(v.grantPremise) && isDbBracketArm(v)
+  if (!isOriginQuiesce(v.originQuiesce) || !isRec(v.grantPremise)) return false
+  const tag = closedTagOf(DB_BRACKETS, v.kind)
+  switch (tag) {
+    case 'db_row_read':
+      return isStr(v.canary) && isRec(v.sPre) && isRec(v.sPost)
+    case 'db_row_diff':
+      return (
+        isStr(v.targetTable) &&
+        isStr(v.targetPk) &&
+        [v.s0PreControl, v.s1PreProbe, v.s2PostProbe, v.s3Persist].every(isRec)
+      )
+    case 'unrecognized':
+      return false
+    default:
+      return assertNever(tag, 'DbBracket')
+  }
 }
 
 /** A recorded flat quiescence re-encoded to the discriminated form (`v` itself when already canonical). */

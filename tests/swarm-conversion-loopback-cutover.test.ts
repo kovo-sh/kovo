@@ -94,6 +94,8 @@ describe('coordinator engine cutover over the in-process seam (loopback)', () =>
         target: `${target}/`,
         budgetUsd: 50,
         concurrencyTopology: { explicitOverride: 1 },
+        deadlineMs: undefined,
+        signal: undefined,
       })
       const rootTurns = seen.filter(s => s.id === ROOT)
       assert.ok(rootTurns.length >= 2, `root turns=${rootTurns.length}`)

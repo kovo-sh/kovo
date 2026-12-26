@@ -416,6 +416,8 @@ describe('production wiring', () => {
       target: `${TARGET}/`,
       budgetUsd: 50,
       concurrencyTopology: { explicitOverride: 1 },
+      deadlineMs: undefined,
+      signal: undefined,
     })
     assert.equal(counters.get('coding_swarm.route_ledger.source_routes_registered'), 2)
     assert.ok(outputs.some(o => o.includes('registered 2 source-attested route(s)')))

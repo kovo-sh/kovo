@@ -135,6 +135,7 @@ function harness(hasDestructiveInput: (text: string) => boolean = () => false): 
     run: steps =>
       runtime.runSession('anonymous', `${ORIGIN}/upload`, steps, {
         requestGuard: UNGUARDED_REQUESTS,
+        signal: undefined,
       }),
   }
 }

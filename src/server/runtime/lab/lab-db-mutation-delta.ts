@@ -6,7 +6,10 @@
  * `sPost`, each already HMAC-verified by its reader) into a `HostDbMutationWitness`: every keyed row the probe inserted,
  * updated or deleted, each changed cell typed by the engine catalog (`valueClass`; `temporal` columns never enter a
  * delta), and the host's owner custody on each side of the row. No text canary is needed: a boolean, enum, counter or
- * `DELETE` is a typed cell / presence change like any other.
+ * `DELETE` is a typed cell / presence change like any other. The delta covers each read's bracket rows and its grant
+ * frontier (`links`: a child comment inserted under the row's project). A frontier is a walk, not a table scan: a link
+ * only one read holds was written by the probe (inserted, deleted, or its own FK moved into or out of the frontier)
+ * only when both reads walked the same ancestor chain; under two chains the delta is refused (`frontier_moved`).
  *
  * Fail closed, never partial: a side whose read is not whole, two reads under different catalogs or live ownership
  * planes, or a probe the delta is not bound to, carry NO rows (`truncated` / `refused`). Tables the reads could not cover
@@ -83,6 +86,42 @@ function changedCellsOf(
     .sort((a, b) => (a.column < b.column ? -1 : a.column > b.column ? 1 : 0))
 }
 
+type CompleteCapture = Extract<HostDbRowSnapshotFact['capture'], { kind: 'complete' }>
+
+/** Every row a whole read observed: its bracket rows and their grant frontier (disjoint). */
+const observedRowsOf = (c: CompleteCapture): DbRowObservation[] => [...c.rows, ...(c.links ?? [])]
+
+/**
+ * The present rows `at` walked its frontier around: the bracket rows and their declared-FK ancestors. A bracket row
+ * gone from `at` is walked from the cells `earlier` read it with, as the host's own walk does.
+ */
+function chainOf(at: CompleteCapture, earlier: CompleteCapture): Set<string> {
+  const [present, before] = [presentRowsOf(observedRowsOf(at)), presentRowsOf(earlier.rows)]
+  const chain = new Set<string>()
+  const walk = at.rows.flatMap(r => present.get(rowKeyOf(r)) ?? before.get(rowKeyOf(r)) ?? [])
+  for (const row of walk) {
+    const key = rowKeyOf(row)
+    if (chain.has(key)) continue
+    chain.add(key)
+    for (const { table, column, refTable } of at.fkEdges ?? []) {
+      if (table !== row.table) continue
+      const value = row.cells.find(c => c.column === column)?.value
+      if (value?.kind !== 'text') continue
+      const parent = present.get(rowKeyOf({ table: refTable, pk: value.spelling }))
+      if (parent !== undefined) walk.push(parent)
+    }
+  }
+  return chain
+}
+
+/** Whether a link only one of the reads holds may be a row the other never walked to (module doc). */
+function frontierMoved(pre: CompleteCapture, post: CompleteCapture): boolean {
+  const [before, after] = [presentRowsOf(pre.links ?? []), presentRowsOf(post.links ?? [])]
+  if (before.size === after.size && [...before.keys()].every(k => after.has(k))) return false
+  const [walkedPre, walkedPost] = [chainOf(pre, pre), chainOf(post, pre)]
+  return walkedPre.size !== walkedPost.size || [...walkedPre].some(k => !walkedPost.has(k))
+}
+
 /** The rows a whole read observed present, by `(table, pk)`. */
 function presentRowsOf(rows: readonly DbRowObservation[]): Map<string, DbRowObservation> {
   return new Map(rows.filter(r => r.presence === 'present').map(r => [rowKeyOf(r), r]))
@@ -117,14 +156,17 @@ function mutatedRowsOf(
 
 /**
  * The tables whose rows moved between two whole reads that no probe sat between (a bracket's control window): the
- * witness's `ambientTables`. `null`: a read is not whole, so no drift can be ruled out (seal nothing).
+ * witness's `ambientTables`, frontier rows included (a link only one read holds counts, whatever moved it).
+ * `null`: a read is not whole, so no drift can be ruled out (seal nothing).
  */
 export function changedTablesOf(
   before: HostDbRowSnapshotFact,
   after: HostDbRowSnapshotFact,
 ): readonly string[] | null {
   if (before.capture.kind !== 'complete' || after.capture.kind !== 'complete') return null
-  const moved = mutatedRowsOf(before.capture.rows, after.capture.rows).map(r => r.table)
+  const moved = mutatedRowsOf(observedRowsOf(before.capture), observedRowsOf(after.capture)).map(
+    r => r.table,
+  )
   return [...new Set(moved)].sort()
 }
 
@@ -140,27 +182,33 @@ function omittedTablesOf(
   return [...byKey.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, t]) => t)
 }
 
+/** The row-free delta of a read that is not whole. */
+function unwholeCaptureOf(
+  c: Exclude<HostDbRowSnapshotFact['capture'], CompleteCapture>,
+): DbMutationCapture {
+  if (c.kind === 'refused') return { kind: 'refused', reason: c.reason }
+  return c.cause === 'count_mismatch'
+    ? { kind: 'refused', reason: 'snapshot_count_mismatch' }
+    : { kind: 'truncated', cause: c.cause }
+}
+
 /** The delta capture of two reads: whole only when both are whole, under one catalog and one ownership plane. */
 function deltaCaptureOf(
   pre: HostDbRowSnapshotFact,
   post: HostDbRowSnapshotFact,
 ): DbMutationCapture {
-  for (const { capture } of [pre, post]) {
-    if (capture.kind === 'refused') return { kind: 'refused', reason: capture.reason }
-    if (capture.kind === 'truncated')
-      return capture.cause === 'count_mismatch'
-        ? { kind: 'refused', reason: 'snapshot_count_mismatch' }
-        : { kind: 'truncated', cause: capture.cause }
-  }
+  const [before, after] = [pre.capture, post.capture]
+  if (before.kind !== 'complete') return unwholeCaptureOf(before)
+  if (after.kind !== 'complete') return unwholeCaptureOf(after)
   if (pre.catalogDigest !== post.catalogDigest) return { kind: 'refused', reason: 'catalog_moved' }
   if (pre.ownershipDigest !== post.ownershipDigest)
     return { kind: 'refused', reason: 'ownership_plane_moved' }
   if (!(pre.span.endOrder < post.span.startOrder))
     return { kind: 'refused', reason: 'snapshot_order_reversed' }
-  const rows = (f: HostDbRowSnapshotFact) => (f.capture.kind === 'complete' ? f.capture.rows : [])
+  if (frontierMoved(before, after)) return { kind: 'refused', reason: 'frontier_moved' }
   return {
     kind: 'complete',
-    rows: mutatedRowsOf(rows(pre), rows(post)),
+    rows: mutatedRowsOf(observedRowsOf(before), observedRowsOf(after)),
     omittedTables: omittedTablesOf(pre, post),
   }
 }

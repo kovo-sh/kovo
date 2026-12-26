@@ -31,7 +31,7 @@ import type { DbPlant, DbSchemaGraph } from './db-plant.ts'
 import { unreadableTablesOf, walkableFksOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
 import { classifyLocated, type Located } from './lab-db-row-frontier-batch.ts'
-import { keyedRowSelect, readRowKey } from './lab-db-row-frontier.ts'
+import { keyedRowSelect, readRowKey, type ObservedRowTarget } from './lab-db-row-frontier.ts'
 import {
   observeRow,
   resolveLiveRowOwnership,
@@ -52,6 +52,17 @@ export interface DbRowTarget {
 export interface DbSnapshotOwnershipContext {
   readonly personas: readonly LabPlantPersona[]
 }
+
+/**
+ * A later read of one bracket: `lastPresent` holds each keyed row as the latest earlier read that found it present saw
+ * it, so a row gone by this read keeps its surviving grant frontier (`classifyDepartedFrontier`, read live).
+ */
+export interface DbBracketReadContext extends DbSnapshotOwnershipContext {
+  readonly lastPresent: readonly DbRowObservation[]
+}
+
+/** What a keyed capture is read under: a lone read, or a later read of a bracket. */
+export type DbReadContext = DbSnapshotOwnershipContext | DbBracketReadContext
 
 /**
  * A capture's rows as read (`complete`: every keyed row, sorted, plus their grant frontier `links`), or why none ride.
@@ -150,7 +161,7 @@ export type DbSnapshotPort =
       readonly kind: 'bound'
       readonly capture: (
         targets: readonly DbRowTarget[],
-        ownership: DbSnapshotOwnershipContext,
+        ownership: DbReadContext,
         signal: AbortSignal,
       ) => Promise<DbSnapshotReadOutcome>
       readonly locate: (
@@ -187,7 +198,7 @@ export type DbSnapshotPort =
       readonly capturePlant: (
         plantIndex: number,
         targets: readonly DbRowTarget[],
-        ownership: DbSnapshotOwnershipContext,
+        ownership: DbReadContext,
         signal: AbortSignal,
       ) => Promise<DbSnapshotReadOutcome>
       /** DB-BINDING S2: the owner-create span's pre-create read of every lab database (`captureCreatePreSnapshot`). */
@@ -257,10 +268,10 @@ const truncated = (cause: Extract<DbSnapshotCapture, { kind: 'truncated' }>['cau
 async function readTargets(
   plant: DbPlant,
   graph: DbSchemaGraph,
-  targets: readonly DbRowTarget[],
+  targets: readonly (DbRowTarget | ObservedRowTarget)[],
   signal: AbortSignal,
 ): Promise<Read> {
-  type Spec = { target: DbRowTarget; columns: [string, ...string[]] }
+  type Spec = { target: DbRowTarget | ObservedRowTarget; columns: [string, ...string[]] }
   const specs: (Spec & Extract<ReturnType<typeof keyedRowSelect>, { kind: 'select' }>)[] = []
   for (const target of targets) {
     const t = graph.tables.get(target.table)
@@ -314,6 +325,19 @@ function distinctTargets(targets: readonly DbRowTarget[]): DbRowTarget[] {
   return [...byKey.values()].sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
 }
 
+/** `targets`, each with the row its bracket last read present (`DbBracketReadContext`). */
+function observedTargets(
+  targets: readonly DbRowTarget[],
+  context: DbReadContext,
+): readonly (DbRowTarget | ObservedRowTarget)[] {
+  if (!('lastPresent' in context)) return targets
+  const seen = new Map(context.lastPresent.map(r => [JSON.stringify([r.table, r.pk]), r] as const))
+  return targets.map(t => {
+    const lastPresent = seen.get(JSON.stringify([t.table, t.pk]))
+    return lastPresent === undefined ? t : { ...t, lastPresent }
+  })
+}
+
 /**
  * Capture one keyed snapshot of `targets` (module doc) under `knownGraph` (the catalog the binding introspected once
  * for this plant: never re-introspected per capture). Never throws for a read or walk error (a `refused` capture
@@ -322,11 +346,11 @@ function distinctTargets(targets: readonly DbRowTarget[]): DbRowTarget[] {
 export async function captureDbRowSnapshot(
   plant: DbPlant,
   targets: readonly DbRowTarget[],
-  ownershipContext: DbSnapshotOwnershipContext,
+  ownershipContext: DbReadContext,
   signal: AbortSignal,
   knownGraph: DbSchemaGraph,
 ): Promise<DbSnapshotReadOutcome> {
-  const keyed = distinctTargets(targets)
+  const keyed = observedTargets(distinctTargets(targets), ownershipContext)
   const tables = [...new Set(keyed.map(t => t.table))].sort(byText)
   const none = new Map<string, LiveOwnershipProof>()
   const outcome = (

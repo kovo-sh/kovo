@@ -89,7 +89,7 @@ export function armRequestDocumentOf(
       : { carrier: 'query_input', document: doc, queryKeys: ['input'] }
   }
   if (transport !== 'graphql') return null
-  const envelope: Record<string, unknown> = {}
+  const envelope = wireKeyRecord<unknown>()
   for (const k of GRAPHQL_DOCUMENT_KEYS) {
     const raw = params.get(k)
     if (raw === null) continue

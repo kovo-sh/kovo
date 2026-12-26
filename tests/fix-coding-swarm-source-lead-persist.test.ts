@@ -168,6 +168,8 @@ describe('coding-swarm source leads persist at emission time', () => {
       target: `${ORIGIN}/`,
       budgetUsd: 50,
       concurrencyTopology: { explicitOverride: 2 },
+      deadlineMs: undefined,
+      signal: undefined,
     })
     assert.deepEqual(
       leads.map(l => ({ ...l })),

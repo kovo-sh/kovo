@@ -274,6 +274,7 @@ describe('scoped-browser grant projection', () => {
         bundles: openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined }),
         onCounter: (name, delta) => counters.push([name, delta]),
       },
+      signal: undefined,
     })
     assert.equal(r.c8Attestation?.callbacks.length, 1)
     assert.equal(r.c8Attestation?.callbacks[0]?.runtimeOrigin, APP)
@@ -300,6 +301,7 @@ describe('scoped-browser grant projection', () => {
         bundles: openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined }),
         onCounter: (name, delta) => counters.push([name, delta]),
       },
+      signal: undefined,
     })
     assert.equal(r.c8Attestation?.callbackCount, ceiling + 5)
     assert.equal(r.c8Attestation?.callbacks.length, ceiling)
@@ -325,6 +327,7 @@ describe('scoped-browser grant projection', () => {
         bundles: openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined }),
         onCounter: (name, delta) => counters.push([name, delta]),
       },
+      signal: undefined,
     })
     assert.deepEqual(
       counters.filter(([n]) => n === 'scoped_browser.attestation_sink_tags_truncated'),
@@ -411,7 +414,7 @@ describe('scoped-browser grant projection', () => {
         status: 200,
         hops: [{ url: secretUrl, status: 200, exchangeId: 'ex_42' }],
       },
-    }).visitPage('owner', `${APP}/doc/x`, { requestGuard: UNGUARDED_REQUESTS })
+    }).visitPage('owner', `${APP}/doc/x`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
     assert.deepEqual(r.documentLoad?.hops, [
       { url: `${APP}/doc/[tok]`, status: 200, exchangeId: 'ex_42' },
     ])
@@ -427,7 +430,10 @@ describe('scoped-browser grant projection', () => {
         hops: [{ url: secretUrl, status: 200 }],
       },
     })
-    const r = await runtime.visitPage('owner', `${APP}/doc/x`, { requestGuard: UNGUARDED_REQUESTS })
+    const r = await runtime.visitPage('owner', `${APP}/doc/x`, {
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     const scrubbed = `${APP}/doc/[tok]`
     assert.deepEqual(r.documentLoad, {
       url: scrubbed,
@@ -437,6 +443,7 @@ describe('scoped-browser grant projection', () => {
     })
     const none = await grantRuntime({ documentLoad: null }).visitPage('owner', `${APP}/a`, {
       requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
     })
     assert.equal(none.documentLoad, undefined)
   })

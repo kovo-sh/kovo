@@ -11,7 +11,6 @@
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import type { SentinelDropMount } from '../../../../kernel/causal/effects/oob-blind-exec-effect.ts'
-import type { RawFactExchangeInput } from '../../../../kernel/fact-graph/types.ts'
 import type { BlindExecCausalRequest } from '../../../../kernel/index.ts'
 import { assertNever } from '../../../../run-status.ts'
 import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
@@ -24,6 +23,7 @@ import {
   buildBlindExecCausalRequest,
   buildBlindExecObserverRequest,
   hostMsLedger,
+  type HostMsLedgerRow,
   type BlindExecCausalArming,
   type BlindExecCausalPair,
   type BlindExecObserverWatchClose,
@@ -68,7 +68,7 @@ export type BlindExecRound =
       readonly kind: 'bound'
       readonly path: string
       readonly custody: BlindExecCustody
-      readonly ledger: readonly RawFactExchangeInput[]
+      readonly ledger: readonly HostMsLedgerRow[]
       readonly literal: { readonly value: string; readonly exchangeId: string }
       readonly pairs: readonly [BlindExecCausalPair, BlindExecCausalPair]
     }

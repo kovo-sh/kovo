@@ -10,7 +10,7 @@
  * - a cookie test account whose protected page redirects to the project's recorded sign-in page reports `expired`
  *   (a real `RequestBroker` against a `127.0.0.1` loopback app).
  */
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserPage,
@@ -215,6 +215,7 @@ async function signInDroppingCookie(
       and: () => self,
       filter: () => self,
       isVisible: async () => present,
+      ...inFormField,
       fill: async () => {},
       click: submit,
       press: submit,

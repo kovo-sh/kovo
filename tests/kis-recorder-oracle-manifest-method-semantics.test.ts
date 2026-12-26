@@ -228,7 +228,7 @@ test('KernelCallRecorder: persisted capsules keep Map / Set request values, sani
   })
 
   const sink = liveKisSink(store, 'run_c')!
-  sink.onResult?.({ saved: true, oracle: 'access_control', snapshotId: 'kis_1' })
+  sink.onResult({ saved: true, oracle: 'access_control', snapshotId: 'kis_1' })
   assert.deepEqual(store.events, [
     { kind: 'v11.kis.telemetry_counter', detail: { counter: 'kis.generic_record.written' } },
   ])

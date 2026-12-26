@@ -25,6 +25,7 @@ import {
   sanitizeKernelInputSnapshot,
   type KisStoreLike,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import type { KernelInputSnapshotRow } from '../src/server/store.ts'
 
@@ -122,12 +123,13 @@ test('KIS persistence is best-effort: a throwing store or callback never throws 
   assert.doesNotThrow(() => tapRbac({ store: broken, runId: 'run_x', onResult: r => results.push(r) }))
   assert.deepEqual(results, [{ saved: false, oracle: 'intra_tenant_rbac_bfla', reason: 'persist_failed', errorName: 'TypeError' }])
 
-  // Without a callback (or with a throwing one) the failure surfaces as a structured process warning, never a throw.
+  // A live sink whose event log is down, or a throwing callback, surfaces as a structured process warning, never a throw.
   const warnings: string[] = []
   const onWarning = (w: Error & { code?: string }): void => { warnings.push(`${w.code}:${w.message}`) }
   process.on('warning', onWarning)
   try {
-    assert.doesNotThrow(() => tapRbac({ store: broken, runId: 'run_x' }))
+    const eventLogDown = { ...broken, event() { throw new TypeError('database is locked') } }
+    assert.doesNotThrow(() => tapRbac(liveKisSink(eventLogDown, 'run_x')))
     const store = memoryStore()
     assert.doesNotThrow(() => tapRbac({ store, runId: 'run_x', onResult: () => { throw new RangeError('callback bug') } }))
     assert.equal(store.rows.length, 1)
@@ -136,7 +138,7 @@ test('KIS persistence is best-effort: a throwing store or callback never throws 
   } finally {
     process.off('warning', onWarning)
   }
-  assert.ok(warnings.some(w => w.startsWith('KOVO_KIS_PERSIST:') && w.includes('persist_failed')), warnings.join('\n'))
+  assert.ok(warnings.some(w => w.startsWith('KOVO_KIS_PERSIST:') && w.includes('KIS persist event failed (TypeError)')), warnings.join('\n'))
   assert.ok(warnings.some(w => w.startsWith('KOVO_KIS_PERSIST:') && w.includes('RangeError')), warnings.join('\n'))
   assert.ok(warnings.every(w => !w.includes('database is locked')), 'raw error messages stay out of warnings')
 })
