@@ -6,6 +6,9 @@
 #
 # Steps over the worker's diff (merge-base(<base>, HEAD)...HEAD + working tree + untracked):
 #   1. oxfmt on changed canonical-tier files (`--fix` writes first, then the check always runs);
+#   1b. `--fix` only, and only when the diff adds a `side: "tp"` case under tests/parity/corpus/: refresh
+#      scripts/tp-invariance-baseline.json (scripts/kernel-tp-invariance-fuzzer.mts --update-baseline, ~40s); a refused
+#      update fails the step and leaves the baseline untouched;
 #   2. warm incremental `tsc --noEmit` (`.kovo/tsc.tsbuildinfo`);
 #   3. the directly changed / nearest impacted fast tests. scripts/lib/worker-self-check-select.mts, the pre-enqueue
 #      check's own selector, is the only source of tests and gives each its class; worker-self-check-run.mts runs them,
@@ -66,7 +69,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,58p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,61p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -167,6 +170,34 @@ echo "worker-self-check: base $BASE ($MB), ${#CHANGED[@]} changed file(s)"
 step "oxfmt (changed files)"
 if ((FIX)); then run node scripts/check-oxfmt-changed.mjs --base "$BASE" --working --write; fi
 run node scripts/check-oxfmt-changed.mjs --base "$BASE" --working
+
+TP_BASELINE=scripts/tp-invariance-baseline.json
+if ((FIX)); then
+  # --no-renames: a renamed case has a new id, so its baseline cells are new too.
+  mapfile -t ADDED_CORPUS < <({
+    git diff --name-only --no-renames --diff-filter=A "$MB" -- 'tests/parity/corpus/*.json'
+    git ls-files --others --exclude-standard -- 'tests/parity/corpus/*.json'
+  } | sort -u)
+  if ((${#ADDED_CORPUS[@]})); then
+    step "TP-invariance baseline (new TP corpus cases)"
+    if ! NEW_TP="$(node -e '
+      const fs = require("node:fs");
+      const isTp = f => JSON.parse(fs.readFileSync(f, "utf8")).side === "tp";
+      process.stdout.write(process.argv.slice(1).filter(isTp).join(" "));
+    ' "${ADDED_CORPUS[@]}")"; then
+      echo "worker-self-check: FAILED: cannot read the added parity corpus cases"; failed_step
+    elif [[ -n "$NEW_TP" ]]; then
+      echo "new TP corpus case(s): $NEW_TP"
+      run node scripts/kernel-tp-invariance-fuzzer.mts --update-baseline
+      if ! git diff --quiet HEAD -- "$TP_BASELINE"; then
+        echo "note: $TP_BASELINE is refreshed: commit it with the new case(s)"
+        [[ " ${SELECT_CHANGED[*]} " == *" $TP_BASELINE "* ]] || SELECT_CHANGED+=("$TP_BASELINE")
+      fi
+    else
+      echo "no new TP corpus case"
+    fi
+  fi
+fi
 
 # Step 7 runs in the background over the formatted tree; its output is printed in its own section at the end.
 # The ratchets compare two trees, so they get the fork point: against a newer main its own changes would read as ours.
