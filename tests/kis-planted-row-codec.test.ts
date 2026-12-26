@@ -25,7 +25,7 @@ const capsuleWith = (canary: object) =>
     schemaVersion: 1,
     oracle: 'tenancy_canary',
     facts: [],
-    claims: { probe: 'p' },
+    claims: { probe: 'p', anonControls: [], controls: [], transcript: null },
     canaries: [
       { value: 'v', purpose: 'victim_seed', ownerPersona: 'a', ownerTenant: 't', ...canary },
     ],
