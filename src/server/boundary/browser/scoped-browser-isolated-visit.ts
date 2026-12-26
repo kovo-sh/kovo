@@ -271,6 +271,8 @@ function visitOutcomeOf(
   switch (quiescence.kind) {
     case 'quiesced':
       return { ...facts, kind: quiescence.kind, hydration: { quiescence, csp } }
+    case 'dom_idle_network_unobserved':
+      return { ...facts, kind: quiescence.kind, hydration: { quiescence, csp } }
     case 'budget_exhausted':
       return { ...facts, kind: quiescence.kind, hydration: { quiescence, csp } }
     case 'unreadable':

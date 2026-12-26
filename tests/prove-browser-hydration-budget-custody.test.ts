@@ -47,7 +47,6 @@ const QUIESCED: BrowserHydrationQuiescence = {
   kind: 'quiesced',
   cycles: 2,
   revealedDetails: 0,
-  network: 'observed',
   elapsedMs: 120,
 }
 

@@ -249,11 +249,20 @@ describe('redirect hops and their ExtraInfo', () => {
     play([...RENDERER, ...NETWORK.filter(e => e[1]['statusCode'] !== 303)])
     const drained = watchDrain(recorder)
     assert.equal(await drained(), false)
-    await recorder.drain(AbortSignal.abort())
+    assert.deepEqual(await recorder.drain(AbortSignal.abort()), {
+      kind: 'deadline',
+      pending: ['wire'],
+    })
     assert.deepEqual(
       recorder.exchanges().map(e => [e.exchange.sealed, e.exchange.responseHeaders.kind]),
       Array(3).fill([false, 'truncated']),
     )
+  })
+
+  test('a settled wire drains as settled, even under a signal that already fired', async () => {
+    const { recorder, play } = await fakePage()
+    play([...RENDERER.slice(0, 3), FAILED, ...NETWORK.slice(0, 4)])
+    assert.deepEqual(await recorder.drain(AbortSignal.abort()), { kind: 'settled' })
   })
 
   test('a last hop blocked before dispatch leaves the earlier hops sealed', async () => {

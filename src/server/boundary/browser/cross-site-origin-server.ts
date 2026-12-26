@@ -50,7 +50,12 @@ import {
   type PlaywrightLivePage as Page,
 } from './launch.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
-import { requiredHostCdpSession, type HostCdpSession } from './browser-witness-cdp.ts'
+import {
+  mergeWitnessDrains,
+  requiredHostCdpSession,
+  type HostCdpSession,
+  type WitnessDrain,
+} from './browser-witness-cdp.ts'
 import {
   watchPopupTargets,
   type PopupAttachState,
@@ -465,8 +470,11 @@ export interface CrossSiteOriginPageSession {
    * locator click dispatches (`kovo.diff`'s pre-click stability readback).
    */
   setBeforeClickHook(hook: (() => Promise<void>) | null): void
-  /** Wait for started navigations and in-flight CDP wire records on this context to finish and seal. */
-  drain(signal?: AbortSignal): Promise<void>
+  /**
+   * Wait for started navigations and in-flight CDP wire records on this context to finish and seal, bounded by `signal`
+   * and the page drain budget: `deadline` names what had not settled.
+   */
+  drain(signal?: AbortSignal): Promise<WitnessDrain>
   close(): Promise<void>
 }
 
@@ -647,7 +655,7 @@ export async function openCrossSiteOriginPage(deps: {
     popupWatch = await watchPopupTargets(context, rootPage, instrumentPopup)
     combined.throwIfAborted()
 
-    const drain = async (drainSignal?: AbortSignal): Promise<void> => {
+    const drain = async (drainSignal?: AbortSignal): Promise<WitnessDrain> => {
       const deadline = AbortSignal.timeout(CROSS_SITE_PAGE_DRAIN_MS)
       const waitSignal =
         drainSignal !== undefined
@@ -670,18 +678,22 @@ export async function openCrossSiteOriginPage(deps: {
       }
       await popupWatch?.instrumented()
       await Promise.allSettled(recorderAttaches)
-      await Promise.allSettled([
-        ...recorders.map(r => r.drain(waitSignal)),
-        witness.drain(waitSignal),
-        ...popupWitnesses.map(w => w.drain(waitSignal)),
-      ])
+      const drains = [...recorders, witness, ...popupWitnesses].map(w => w.drain(waitSignal))
+      return mergeWitnessDrains(await Promise.all(drains))
+    }
+    /** Drain ahead of a step that runs either way: a cut drain is reported, never silent. */
+    const drainBefore = async (step: 'click' | 'close'): Promise<void> => {
+      const drained = await drain()
+      if (drained.kind === 'settled') return
+      const why = `cross-site ${step} ran before the page settled: ${drained.pending.join(', ')}`
+      process.emitWarning(why, { code: 'KOVO_CROSS_SITE_DRAIN_DEADLINE' })
     }
 
     let pageClosing: Promise<void> | null = null
     const closePage = (): Promise<void> =>
       (pageClosing ??= (async () => {
         deps.onClose(session)
-        await drain()
+        await drainBefore('close')
         witness.sealSurvival()
         // BrowserContext.close() is idempotent; only a browser torn down underneath it is expected.
         await context.close().catch((err: unknown) => {
@@ -703,7 +715,7 @@ export async function openCrossSiteOriginPage(deps: {
       await loc.scrollIntoViewIfNeeded(options)
       const box = await loc.boundingBox(options)
       if (box === null) throw new Error('cross_site_click_target_has_no_box')
-      await drain()
+      await drainBefore('click')
       if (beforeClick !== null) await beforeClick()
       await witness.dispatchClick(viewportPoint(box.x + box.width / 2, box.y + box.height / 2))
     }

@@ -110,8 +110,7 @@ export async function prepareTerminalRound({
     return { kind: 'temporal_same_surface' }
   }
   if (settlesCrossSite(input)) {
-    await drainCrossSiteRound(state, input)
-    return { kind: 'cross_site' }
+    return { kind: 'cross_site', drained: await drainCrossSiteRound(state, input) }
   }
   if (settlesLiveConservation(input, state)) return { kind: 'live_conservation' }
   const vulnClass = kernelVulnClassOf(core, input.oracle)

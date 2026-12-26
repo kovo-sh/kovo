@@ -15,6 +15,10 @@
  * rejects `browser_csrf_ambient_cookie_unattested`), with no attested cookie at all an empty custody
  * (`browser_csrf_custody_unsealed`). Records live per round and are dropped with the round's deferred cleanups.
  */
+import {
+  mergeWitnessDrains,
+  type WitnessDrain,
+} from '../../boundary/browser/browser-witness-cdp.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { spec as BROWSER_CLICKJACKING_ROUTE } from './oracles/browser_clickjacking.route.ts'
 import { spec as BROWSER_CSRF_ROUTE } from './oracles/browser_csrf.route.ts'
@@ -113,16 +117,21 @@ export function judgeCrossSiteCsrf(record: CrossSiteCsrfRecord): CrossSiteJudgem
   }
 }
 
+/** How the round's open pages stood when it was judged (`not_drained`: its route judges sealed recordings alone). */
+export type CrossSiteRoundDrain = { readonly kind: 'not_drained' } | WitnessDrain
+
 /** One cross-site route: what the host drains before the round settles, and its synchronous kernel settlement. */
 interface CrossSiteSettler {
-  readonly drain: (state: RoundState) => Promise<void>
+  readonly drain: (state: RoundState) => Promise<CrossSiteRoundDrain>
   readonly settle: (
     core: ProveHostCore,
     state: RoundState,
     input: ProofScriptInput,
+    drained: CrossSiteRoundDrain,
   ) => RoundExecutionResult
 }
-const NO_DRAIN = async (): Promise<void> => {}
+const NOT_DRAINED: CrossSiteRoundDrain = { kind: 'not_drained' }
+const NO_DRAIN = async (): Promise<CrossSiteRoundDrain> => NOT_DRAINED
 
 /** Canonical cross-site route -> its round handler (the one dispatch table; a route absent here never settles here). */
 const CROSS_SITE_SETTLERS: ReadonlyMap<string, CrossSiteSettler> = new Map<
@@ -147,8 +156,9 @@ export function settlesCrossSite(input: Pick<ProofScriptInput, 'oracle'>): boole
 export async function drainCrossSiteRound(
   state: RoundState,
   input: Pick<ProofScriptInput, 'oracle'>,
-): Promise<void> {
-  if (withheldPageWriteOf(state) === null) await settlerOf(input)?.drain(state)
+): Promise<CrossSiteRoundDrain> {
+  if (withheldPageWriteOf(state) !== null) return NOT_DRAINED
+  return (await settlerOf(input)?.drain(state)) ?? NOT_DRAINED
 }
 
 /** Settle a cross-site round through its route's kernel oracle (`CROSS_SITE_SETTLERS`; `browser_csrf` otherwise). */
@@ -156,6 +166,7 @@ export function settleCrossSiteRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
+  drained: CrossSiteRoundDrain,
 ): RoundExecutionResult {
   const refused = withheldPageWriteOf(state)
   if (refused !== null) {
@@ -167,7 +178,7 @@ export function settleCrossSiteRound(
       resolveOracleRoute(input.oracle)?.canonical ?? BROWSER_CSRF_ORACLE,
     )
   }
-  return (settlerOf(input)?.settle ?? settleCsrfRound)(core, state, input)
+  return (settlerOf(input)?.settle ?? settleCsrfRound)(core, state, input, drained)
 }
 
 /** `browser_cswsh`: the round's ONE cross-site diff -> its sockets -> `evaluateBrowserCswsh` (relayed unchanged). */
@@ -226,12 +237,11 @@ function settleCswshRound(
 }
 
 /** Drain the round's open cross-site pages (bounded): a late callback or redemption lands before the round is judged. */
-async function drainRoundPages(state: RoundState): Promise<void> {
-  await Promise.allSettled(
-    roundCrossSitePagesOf(state).map(p =>
-      p.session.drain(AbortSignal.timeout(CROSS_SITE_SSO_SETTLE_DRAIN_MS)),
-    ),
+async function drainRoundPages(state: RoundState): Promise<WitnessDrain> {
+  const drains = roundCrossSitePagesOf(state).map(p =>
+    p.session.drain(AbortSignal.timeout(CROSS_SITE_SSO_SETTLE_DRAIN_MS)),
   )
+  return mergeWitnessDrains(await Promise.all(drains))
 }
 
 /** `browser_sso`: judge the drained pages' recorded 3A / 3B facts through `evaluateBrowserSso`. */
@@ -239,9 +249,11 @@ function settleSsoRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
+  drained: CrossSiteRoundDrain,
 ): RoundExecutionResult {
   const stage = BROWSER_SSO_ORACLE
   const count = (name: string) => core.onCounter?.(`coding_prove.browser_sso.${name}`)
+  if (drained.kind === 'deadline') count('drain_deadline')
   const pages = roundCrossSitePagesOf(state)
   const requested = input.mode ?? (input.oracle === BROWSER_SSO_ORACLE ? undefined : input.oracle)
   const want3A = requested !== 'sso_login_csrf'
@@ -257,8 +269,20 @@ function settleSsoRound(
   }
   const settled = outcomes.find(o => o.judgement.confirmed) ?? outcomes[0] ?? null
   if (settled === null) {
-    count('rejected.cross_site_sso_missing_evidence')
     const path = inferPathTemplate(input, state)
+    // The host stopped waiting while a page was still loading: the evidence may be late, not absent.
+    if (drained.kind === 'deadline') {
+      count('rejected.cross_site_sso_drain_deadline')
+      return rejectedSettlement(
+        path,
+        'cross_site_sso_drain_deadline',
+        `The host's ${CROSS_SITE_SSO_SETTLE_DRAIN_MS} ms wait for the round's cross-site pages ended with ` +
+          `${drained.pending.join(', ')} still pending, before any SSO evidence was recorded. Wait for the callback ` +
+          `page in the script (e.g. page.waitForURL) before it returns.`,
+        stage,
+      )
+    }
+    count('rejected.cross_site_sso_missing_evidence')
     return rejectedSettlement(
       path,
       'cross_site_sso_missing_evidence',
