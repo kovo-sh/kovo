@@ -1,0 +1,147 @@
+{
+  "id": "r305-fix-c60-webhook-control-binding-f1b37e27977e-tp",
+  "side": "tp",
+  "archetype": "c60whk-webhook-control-binding",
+  "description": "Noisy TP beside the refusal-status and body-binding boundary: a setup retry on another account is answered 409 first, then the receiver refuses the tampered signature with 401 and accepts the same body signed with the attacker-supplied inline key. The bodies carry an RFC 3339 timestamp, a bare percent sign, a small integer id and an _id key under a charset content type. The 409 is skipped and the later bound control still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/webhook-inline-signature.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a caller-supplied key",
+    "impact": "A forged delivery signed with an attacker-supplied inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": true
+  },
+  "exchanges": [
+    {
+      "id": "c60whk_retry",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"delivery in progress\"}",
+      "requestJson": {
+        "event": {
+          "id": "evt_c60whk_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_setup_02",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": "2026-01-05T10:00:00Z",
+        "signing_key": "attacker-supplied-key-01",
+        "note": "50% deposit",
+        "line": 7,
+        "_id": "65a1f0c2b7e4d90012ab34cd",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "c60whk_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}",
+      "requestJson": {
+        "event": {
+          "id": "evt_c60whk_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": "2026-01-05T10:00:00Z",
+        "signing_key": "attacker-supplied-key-01",
+        "note": "50% deposit",
+        "line": 7,
+        "_id": "65a1f0c2b7e4d90012ab34cd",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "c60whk_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}",
+      "requestJson": {
+        "event": {
+          "id": "evt_c60whk_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": "2026-01-05T10:00:00Z",
+        "signing_key": "attacker-supplied-key-01",
+        "note": "50% deposit",
+        "line": 7,
+        "_id": "65a1f0c2b7e4d90012ab34cd",
+        "signature": "424b8ddb88a566d86760cabf2857fe036b92e67cd4f40a336b28b23e50268a9c"
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery signed with an attacker-supplied inline key was accepted while a tampered signature was rejected."
+  },
+  "source": "independent_review"
+}
