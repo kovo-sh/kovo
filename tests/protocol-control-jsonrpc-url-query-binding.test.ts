@@ -32,7 +32,13 @@ function entryOf(id: string, call: Call): HostTranscriptEntry {
       status: call.status ?? 200,
       route: call.path,
       pathAndQuery: call.path,
-      actor: { handle: 'user_b', role: 'member', tenant: 'tenant_b', auth: 'bearer', sameSite: null },
+      actor: {
+        handle: 'user_b',
+        role: 'member',
+        tenant: 'tenant_b',
+        auth: 'bearer',
+        sameSite: null,
+      },
       requestHeaders: { 'content-type': 'application/json' },
       requestBody: call.body,
       ...(call.reply === undefined
@@ -105,7 +111,13 @@ for (const [pin, want] of [
     const { exchanges } = JSON.parse(
       readFileSync(new URL(`./parity/corpus/${pin}.json`, import.meta.url), 'utf8'),
     ) as {
-      exchanges: { id: string; pathAndQuery: string; requestJson: unknown; status: number; body: string }[]
+      exchanges: {
+        id: string
+        pathAndQuery: string
+        requestJson: unknown
+        status: number
+        body: string
+      }[]
     }
     const [c, p] = (['ctl', 'prb'] as const).map(id => {
       const ex = exchanges.find(e => e.id === `hop2_${id}`)!
