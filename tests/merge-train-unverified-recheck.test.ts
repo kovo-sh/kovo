@@ -14,6 +14,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { recheckUnverifiedTickets } from '../scripts/lib/merge-train-unverified-recheck.mts'
+import { ORPHAN_REPAIR_STATUSES } from '../scripts/lib/merge-train-orphan-sweep.mts'
 import type { FlakeRecheckVerdict } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import {
@@ -54,7 +55,13 @@ const NO_FLAKE = (): FlakeRecheckVerdict => ({
   detail: 'not ok 1',
 })
 
-type Entry = { branch: string; sha: string; state: string; preEnqueue?: { kind: string } }
+type Entry = {
+  branch: string
+  sha: string
+  state: string
+  status?: string
+  preEnqueue?: { kind: string }
+}
 const shaOf = (i: number) => i.toString(16).padStart(40, '0')
 
 /** A queue whose tickets (enqueue order) carry the given latest check result each. */
@@ -350,3 +357,21 @@ test('a queuedOnly markFailed at the superseded sha never ends the live old-head
   assert.equal(superseded(), null)
   assert.deepEqual(claim(file), [a])
 })
+
+for (const [reason, status] of [
+  ['conflict', 'CONFLICT_DEFERRED'],
+  ['static', 'STATIC_COLLISION'],
+] as const)
+  test(`(h) a refused ticket settles where the orphan repair sweep finds it: ${reason} is ${status}`, t => {
+    const { file, branches } = queueOf(t, [NO_HOST])
+    recheckUnverifiedTickets({
+      file,
+      mainSha: MAIN,
+      say: () => {},
+      flake: NO_FLAKE,
+      check: () => ({ ...FAIL, reason }),
+    })
+    const e = entries(file).find(x => x.branch === branches[0])
+    assert.deepEqual([e?.state, e?.status], ['failed', status])
+    assert.ok(ORPHAN_REPAIR_STATUSES.includes(status))
+  })
