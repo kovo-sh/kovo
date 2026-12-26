@@ -10,6 +10,7 @@
  *   (b) two same-signature failures: exactly one POST_MERGE_P0_UNOWNED repeat-signature line, no further dispatch
  *   (c) a different signature on attempt 2 keeps retrying
  *   (d) a kernel-lane infra fault spends nothing
+ *   (e) a failed ticket under a live orphan repair is in hand: no second worker starts over beside it
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -27,6 +28,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { p0ClaimPaths, p0DispatchLogPath } from '../scripts/lib/post-merge-p0-dispatch.mts'
+import { p0TrainPresence } from '../scripts/lib/post-merge-p0-stall.mts'
 import { collectP0Status } from '../scripts/lib/post-merge-p0-status.mts'
 import {
   KERNEL_LANE_INFRA_FAULT_TOKEN,
@@ -47,6 +49,12 @@ import {
 import { DISPATCH_LOG_PREFIX, formatPreEnqueueLine } from '../scripts/lib/pre-enqueue-check.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 
+const { queuePath, readQueue } = (await import(
+  new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href
+)) as {
+  queuePath(env: NodeJS.ProcessEnv): string
+  readQueue(file: string): { schema: unknown }
+}
 const { RESULT_MARKER } = (await import(
   new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href
 )) as { RESULT_MARKER: string }
@@ -300,4 +308,21 @@ test('(d) a kernel-lane infra fault spends nothing', async () => {
   )
   const row = rowOf(f, Date.now())
   assert.equal(row?.schedule.attempt, 1, 'the streak did not advance')
+})
+
+test('(e) a failed ticket is in hand while its orphan repair runs, and absent once it exited', async () => {
+  const f = fixture()
+  const env = { ...ENV, KOVO_STATE_DIR: f.stateDir, KOVO_GATE_STATE_DIR: f.stateDir }
+  const sha = 'c'.repeat(40)
+  const presence = (repairPid: number | null) => {
+    const repair =
+      repairPid === null ? {} : { orphanRepairDispatch: { pid: repairPid, logOffset: 0 } }
+    const entry = { branch: `agents/${f.stream}`, sha, state: 'failed', ...repair }
+    const { schema } = readQueue(join(f.stateDir, 'absent.json'))
+    writeFileSync(queuePath(env), JSON.stringify({ schema, entries: [entry] }))
+    return p0TrainPresence(f.repo, f.stream, env)
+  }
+  assert.deepEqual(await presence(process.pid), { kind: 'repairing', sha, pid: process.pid })
+  const gone = spawnSync(process.execPath, ['-e', '']).pid
+  for (const pid of [gone, null]) assert.equal((await presence(pid)).kind, 'absent')
 })
