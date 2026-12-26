@@ -42,6 +42,7 @@ import {
   probeReachOf,
   responseLeavesOf,
   statusMayHaveLanded,
+  rankingReadsOf,
   wirePeerDenialsOf,
 } from './wire-facts.ts'
 
@@ -154,7 +155,10 @@ function grantCandidatesOf(snapshot: KernelInputSnapshotV1): KisFact[] {
   return facts.filter(pollutes)
 }
 
-/** What the round's claim rests on: its role-bearing exchanges and the peer denials it credits. */
+/**
+ * What the round's claim rests on: its role-bearing exchanges, the peer denials it credits and the reads that rank its
+ * principals. A rank read on a fork whose roles changed holds nothing where the probe ran.
+ */
 function restingReadsOf(snapshot: KernelInputSnapshotV1): KisFact[] {
   const { claims, facts } = snapshot
   const roles = new Set([
@@ -164,8 +168,12 @@ function restingReadsOf(snapshot: KernelInputSnapshotV1): KisFact[] {
     ...claims.anonControls,
   ])
   const probe = facts.find(f => f.exchangeId === claims.probe)
-  const denials = new Set(probe === undefined ? [] : wirePeerDenialsOf(snapshot, probe))
-  return facts.filter(f => roles.has(f.exchangeId) || denials.has(f))
+  const credited = new Set(
+    probe === undefined
+      ? []
+      : [...wirePeerDenialsOf(snapshot, probe), ...rankingReadsOf(snapshot, probe)],
+  )
+  return facts.filter(f => roles.has(f.exchangeId) || credited.has(f))
 }
 
 /** The grant candidates that may have reached the round: one on a lab fork its reads are all attested off did not. */

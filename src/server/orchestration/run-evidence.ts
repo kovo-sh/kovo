@@ -60,7 +60,7 @@ import {
   withRowUniverses,
   type RowUniverseReader,
 } from '../verify/policy-corroboration/fork-universe-scope.ts'
-import { isSameOperation } from '../verify/policy-corroboration/wire-facts.ts'
+import { isSameOperation, operationKeyOf } from '../verify/policy-corroboration/wire-facts.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -215,6 +215,12 @@ export function readRunEvidence(
       rows: wire.get(),
       readExchange,
       isFlipped: facts => flips.get()(facts).kind === 'flipped',
+      readAlone: read =>
+        exploreSnapshotOf(
+          operationKeyOf(read, null),
+          { kind: 'explore', probeExchangeId: read.exchangeId, denialExchangeIds: [] },
+          new Map(),
+        ),
     })
 
   function sealedSnapshotOf(kisSnapshotId: string): KernelInputSnapshotV1 | null {
