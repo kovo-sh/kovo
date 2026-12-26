@@ -40,6 +40,7 @@ import {
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { settleFuzzerRun, type FuzzerRun } from '../scripts/kernel-clean-twin-fuzzer.mts'
+import { classifySoak } from '../scripts/post-merge-kernel-fp-fuzz.mts'
 import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { capsuleVerdict } from '../scripts/lib/clean-twin-obligation.mts'
 import { noiseSeedOf } from '../scripts/lib/clean-twin-noise-lane.mts'
@@ -867,6 +868,15 @@ describe('persisted replay and the two polarities', () => {
     const lost = cell('tp', false)
     const regressed = { lane: { ...lane, cells: [lost] }, diff: { ...diff, regressions: [lost] } }
     assert.equal(settle({ noise: regressed }).status, 2)
+    // A drop outside the baseline (a soak or redrawn cell) is a lost true positive like any other, named by its line.
+    const unrecorded = settle({
+      noise: { lane: { ...lane, cells: [lost] }, diff: { ...diff, unbaselined: [lost] } },
+    })
+    assert.equal(unrecorded.status, 2)
+    assert.match(unrecorded.stderr, /^NOISE_RECALL_REGRESSION \{"cell":"noise\.m::tp".*\}$/m)
+    const soak = classifySoak({ kind: 'exited', code: unrecorded.status }, unrecorded.stderr)
+    assert.equal(soak.verdict, 'fail')
+    assert.equal(soak.failedNames.length, 1)
     assert.equal(
       settle({ noise: { lane: { ...lane, cells: [cell('fp', true)] }, diff } }).status,
       1,
