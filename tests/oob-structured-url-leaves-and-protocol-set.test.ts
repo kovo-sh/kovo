@@ -25,6 +25,7 @@ import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carr
 import { OOB_CONFIRMING_PROTOCOLS } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { virtualOobGrace } from './helpers/virtual-oob-grace.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 
 describe('OOB_CONFIRMING_PROTOCOLS: one canonical host set', () => {
@@ -144,6 +145,7 @@ describe('relayed-hex redaction floor (scrubRelayedHex) stays intact', () => {
     fetched = ''
     note = ''
     const runId = 'oob-structured-relay-twin'
+    const grace = virtualOobGrace(t)
     const factLog = createProveHostFactLog()
     const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId))
     const host = createCodingProveHost({
@@ -155,7 +157,7 @@ describe('relayed-hex redaction floor (scrubRelayedHex) stays intact', () => {
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
+      oobCustody: grace.over(bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET)),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: RELAY_SCRIPT })
     assert.ok(
@@ -168,5 +170,7 @@ describe('relayed-hex redaction floor (scrubRelayedHex) stays intact', () => {
       String(outcome.reasonCode),
     )
     assert.equal(factLog.listOobEvents().length, 0)
+    // The host-minted escalation carrier never calls back: only the full window settles it.
+    grace.assertWaitedOut()
   })
 })
