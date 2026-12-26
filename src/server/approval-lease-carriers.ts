@@ -300,14 +300,15 @@ export type JsonRpcCarrier =
 
 const JSON_RPC_MEDIA_TYPE = 'application/json-rpc'
 
-/** The quoted `jsonrpc` token in text no JSON reading exists for, `\uXXXX` spellings decoded (an escaped quote is prose). */
+/**
+ * True when text no JSON reading exists for still spells a quoted `jsonrpc` token: every span between two adjacent quotes
+ * is decoded as a JSON string (`\u0073` included; `\"jsonrpc\"` inside prose is none), so broken text never hides one.
+ */
 function spellsJsonRpcMarker(text: string): boolean {
-  const [head = '', ...escaped] = text.split('\\u')
-  const decoded = escaped.map(part => {
-    const unit = part.length < 4 ? Number.NaN : Number(`0x${part.slice(0, 4)}`)
-    return Number.isNaN(unit) ? `\\u${part}` : String.fromCharCode(unit) + part.slice(4)
+  return text.split('"').some(span => {
+    const token = parseWireJsonText(`"${span}"`)
+    return token.kind === 'unique' && token.value === 'jsonrpc'
   })
-  return (head + decoded.join('')).includes('"jsonrpc"')
 }
 
 /**
