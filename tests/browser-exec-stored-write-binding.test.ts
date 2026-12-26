@@ -78,6 +78,7 @@ function app(opts: { readonly writeStatus: number }) {
               callbackCount,
               rejectedAttempts: calls.length - callbackCount,
               shortAlias: { status: 'unattached' },
+              binding: { kind: 'attached' },
               priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
               frameOrigin: callbackCount > 0 ? ORIGIN : null,
               attestedAtMs: callbackCount > 0 ? now : null,

@@ -55,7 +55,7 @@ import { settleCanarylessCausalRead } from './prove-canaryless-read-settlement.t
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { completeTenancyCausalArms } from './choreography/refuters.ts'
 import { armPlannedAnonReplay } from './choreography/neg-controls.ts'
-import type { AnonControlCall } from './choreography/spine.ts'
+import type { AnonControlCall } from './choreography/arm-plan.ts'
 import {
   armCausalTenancyDelta,
   bodyKeyControlUncitable,

@@ -24,7 +24,7 @@ H1 and H3 run inline (`$0`, ~1s).
 
 2. **H2 — Single source of truth:**
    - `AGENTS.md`: universal worker one-liners + links (plus test-pinned R3-05 summary).
-   - `.agents/rules/*.md` (flat, globbed): auto-injected domain worker rules (`telemetry-privacy`, `ui-visual-qa`, `r3-05-kernel-review`, `context-and-slice-hygiene`, `test-ladder`, `default-on-flip-gate`, `script-tests-real-process`, `harness-design-laws`, `runtime-caps`, `seam-port-adts`).
+   - `.agents/rules/*.md` (flat, globbed): auto-injected domain worker rules (`telemetry-privacy`, `ui-visual-qa`, `r3-05-kernel-review`, `context-and-slice-hygiene`, `test-ladder`, `default-on-flip-gate`, `script-tests-real-process`, `harness-design-laws`, `runtime-caps`, `runtime-contracts`, `seam-port-adts`).
    - `room-manager/SKILL.md`: room identity, thin-orchestrator role, trivial-edit escape hatch, and concise links to `room-manager/rules/*.md`.
    - `room-manager/rules/*.md`: one canonical host/coordinator rule doc per topic (one file each).
    - `room-manager/recipes.md`: CLI, bridge/OOM, OpenCode recovery, and operational recipes.

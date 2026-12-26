@@ -130,6 +130,7 @@ test('browser visits feed the ledger only when wire-tap attested and fact-log st
       ...ex(credKey ?? 'anon', { credKey, status, pathAndQuery: '/settings' }),
       dispatchedAfter: ledger.dispatchOrder(),
     },
+    sessionExpired: false,
     credentialFingerprint: 'fp-1',
     factLogSeq: (n += 1),
     ...over,

@@ -8,7 +8,8 @@
  *   - a realm global no declaration file names (`Buffer`, a newer V8 intrinsic) declared `any`.
  */
 import { Script } from 'node:vm'
-import ts from 'typescript-v6'
+import type ts from 'typescript-v6'
+import { compiler } from './ts-compiler.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { buildProveSandboxGlobals } from './prove-sandbox-api.ts'
 import { ProveRoundClock } from './prove-realm-microtasks.ts'
@@ -27,6 +28,7 @@ function realmGlobalNames(): ReadonlySet<string> {
 
 /** The global value names one top-level statement declares (`[]`: a type-only statement). */
 function valueNamesOf(st: ts.Statement): readonly string[] {
+  const ts = compiler()
   if (ts.isVariableStatement(st))
     return st.declarationList.declarations.flatMap(d =>
       ts.isIdentifier(d.name) ? [d.name.text] : [],

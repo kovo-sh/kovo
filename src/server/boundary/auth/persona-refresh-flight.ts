@@ -135,10 +135,7 @@ export function joinRunRefreshFlight<T>(
     return attach<T>(existing, options)
   }
   if (existing) {
-    const settled = existing.promise.then(
-      () => undefined,
-      () => undefined,
-    )
+    const settled = Promise.allSettled([existing.promise]).then(() => undefined)
     return untilSettledOrDetached(settled, options.signal, () => undefined, abortReason).then(() =>
       joinRunRefreshFlight(key, task, options),
     )

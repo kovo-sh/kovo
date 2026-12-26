@@ -1,3 +1,4 @@
+import type { ParserCacheDiffCausalReject } from '../../../kernel/causal/adapters/parser-cache-diff-adapter.ts'
 import type { CausalRejectCode } from '../../../kernel/causal/evaluator.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
 
@@ -13,10 +14,36 @@ const KERNEL = {
   causal_premise_unmet: 'flash_suppliable',
 } as const satisfies Record<CausalRejectCode, NonRefutedRejectClass>
 
+/**
+ * LKD W0d `adaptParserCacheDiff`: every code names a missing or misordered arm the script can re-send, an arm on another
+ * persona's wire, or an answer that already served the secret (no cache crossed anything: never a refutation by itself).
+ */
+const PARSER_CACHE = {
+  cache_arm_other_persona: 'integrity',
+  framing_arm_other_persona: 'integrity',
+  cache_withheld_unanswered: 'flash_suppliable',
+  cache_withheld_before_plant: 'flash_suppliable',
+  cache_withheld_unbound: 'flash_suppliable',
+  cache_withheld_not_whole: 'inconclusive',
+  cache_secret_before_prime: 'inconclusive',
+  cache_prime_precedes_withheld: 'flash_suppliable',
+  cache_prime_other_target: 'flash_suppliable',
+  cache_prime_not_whole: 'inconclusive',
+  cache_prime_omits_secret: 'flash_suppliable',
+  cache_probe_precedes_prime: 'flash_suppliable',
+  framing_canonical_before_target: 'flash_suppliable',
+  framing_canonical_not_denied: 'inconclusive',
+  framing_canonical_unbound: 'flash_suppliable',
+  framing_contrast_unproven: 'flash_suppliable',
+  framing_probe_precedes_canonical: 'flash_suppliable',
+  framing_window_intruded: 'flash_suppliable',
+} as const satisfies Record<ParserCacheDiffCausalReject, NonRefutedRejectClass>
+
 export const CAUSAL_PROOF_REJECT_CODES: OracleRejectCodes = {
   registry: 'causal-proof',
   kernel: {
     ...KERNEL,
+    ...PARSER_CACHE,
     // Gap 2A W2 (Move 6) `causal_effect_unwitnessed` reason: the owner's calibration of the same action-button submitter
     // moved the field to another value than the owner's observed after value (a wrong-direction coincidental flip).
     // Not a refutation: the owner's flip is unexplained by the probe, and a fresh calibration window may re-witness.

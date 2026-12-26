@@ -55,6 +55,7 @@ import { provenSoftDenial } from '../src/server/verify/inline/live-dynamic-soft-
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createAttestedBrowserLedgerFeed } from '../src/server/engine/live-role-denial-alive.ts'
 import type { AttestedObjectId, AttestedTenantId } from '../src/shared/brands.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const TENANT = 'tenant-a'
@@ -600,7 +601,7 @@ function ledgerOf(
         ...(h.cut ? { 'x-kovo-truncated': '1' } : {}),
       },
       responseBody: h.body,
-      ...(h.backfill ? {} : { factLogSeq: (seq += 1) }),
+      ...custodyStamps(h.backfill ? {} : { factLogSeq: (seq += 1) }),
     }
     ledger.recordExchange(ex)
   })
@@ -807,7 +808,7 @@ async function drive(variant: Variant): Promise<Recorded> {
       ...(body !== undefined ? { requestBody: body } : {}),
       responseHeaders,
       responseBody,
-      factLogSeq: seq,
+      ...custodyStamps({ factLogSeq: seq }),
     })
     const json = responseHeaders['content-type']?.startsWith('application/json')
       ? (JSON.parse(responseBody) as unknown)
@@ -1116,6 +1117,7 @@ describe('G2: provenSoftDenial over the complete same-origin transcript (split p
         responseHeaders: HTML,
         responseBody: body,
       },
+      sessionExpired: false,
       credentialFingerprint: fp,
       factLogSeq: seq,
     })

@@ -9,6 +9,7 @@
  */
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /**
  * Typed lifecycle cancellation for unattended browser session refreshes.
@@ -105,7 +106,7 @@ export function createOrderedRefreshTeardown(handles: () => RefreshTeardownHandl
     if (!handle || closedHandles.has(handle)) return
     closedHandles.add(handle)
     // Already-closed / disconnected handles reject on close(); teardown is best-effort per handle.
-    await handle.close().catch(() => undefined)
+    await handle.close().catch(reportCustodyFailure('handle_close'))
   }
   return {
     close({ includeProxy }) {

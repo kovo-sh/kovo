@@ -18,7 +18,8 @@ import type {
   OutcomeFacts,
   ProtocolRequestView,
   ProtocolResponseView,
-  SemanticOutcome,
+  TargetOutcome,
+  TargetResponseDecode,
   WsFraming,
 } from '../operation-types.ts'
 import {
@@ -27,6 +28,7 @@ import {
   codeOutcomeOfSegments,
   frameTypeFacts,
   hitFacts,
+  hostCeilingDecode,
   httpPreamble,
   isRecord,
   outcomeFromHttpStatus,
@@ -150,6 +152,8 @@ function classifyJsonRpcReply(
   const base = outcomeFromHttpStatus(res.status)
   const redirect = authRedirectDecode(res)
   if (redirect) return redirect
+  const ceiling = hostCeilingDecode(res)
+  if (ceiling) return ceiling
   const notificationsOnly = req.calls.length > 0 && req.calls.every(c => c.rpcIdKey === '')
   if (
     notificationsOnly &&
@@ -165,7 +169,7 @@ function classifyJsonRpcReply(
   return { ...toCodecDecode(foldRpcReply(items, rpcBatchRefused(req))), dataPayload: res.json }
 }
 
-const toCodecDecode = (o: WsMemberOutcome): CodecResponseDecode => ({
+const toCodecDecode = (o: WsMemberOutcome): TargetResponseDecode => ({
   ...o.envelope,
   hasSubstantiveData: o.substantive,
 })
@@ -458,7 +462,7 @@ function decodeWsFrame(req: ProtocolRequestView): CodecRequestMatch<'ws'> {
 export function decodeWsResponse(
   wire: ProtocolResponseView,
   framing: WsFraming,
-): CodecResponseDecode {
+): TargetResponseDecode {
   const texts = wsTextFramesOf(wire.json)
   const joined = texts === null ? null : joinWsFrameTexts(texts)
   const res = joined === null ? wire : { ...wire, bodyText: joined, json: jsonValueOf(joined) }
@@ -474,7 +478,7 @@ function classifyWsReply(
   res: ProtocolResponseView,
   framing: WsFraming,
   frames: readonly unknown[] | null,
-): CodecResponseDecode {
+): TargetResponseDecode {
   const preamble = httpPreamble(res)
   if (preamble) return preamble
   const rpc = framing.kind === 'jsonrpc_ws' ? framing : null
@@ -500,7 +504,7 @@ function classifyWsReply(
  * Failure a frame type token spells: an auth-denial table key (`SESSION_EXPIRED`, `error:unauthorized`) is `denied`; a
  * generic failure token (`subscribe_failed`) is its code-table outcome or `error`; `null` when it spells neither.
  */
-function typeTokenFailure(type: string): SemanticOutcome | null {
+function typeTokenFailure(type: string): TargetOutcome | null {
   const coded = codeOutcomeOfSegments(type)
   if (coded === 'denied') return 'denied'
   return GENERIC_FAILURE_TOKEN_RE.test(camelToSnake(type)) ? (coded ?? 'error') : null

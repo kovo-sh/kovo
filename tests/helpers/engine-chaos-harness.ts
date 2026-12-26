@@ -37,9 +37,9 @@ import {
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import { releaseRoundFork } from '../../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { newRoundForkLedger } from '../../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
-import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './fork-db-ports.ts'
 import type {
-  ProveForkUniverse,
+  FreshForkUniverse,
   ProveForkUniversePort,
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { inertScanRuntimePorts } from './inert-scan-runtime-ports.ts'
@@ -308,11 +308,11 @@ export function labForkSource(
       const n = checkedOut.length + 1
       const forkId = `fork-${n}`
       checkedOut.push(forkId)
-      const fork: ProveForkUniverse = {
+      const fork: FreshForkUniverse = {
         forkId,
         origin,
         fsSentinel: { kind: 'not_mounted' },
-        warmReset: NO_WARM_RESET,
+        ...FRESH_FORK_POD,
         isAlive: FORK_ALIVE,
         dbSnapshots: NO_FORK_DB,
         async dispose() {

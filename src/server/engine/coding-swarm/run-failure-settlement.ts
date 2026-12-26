@@ -19,7 +19,7 @@
  *
  * Typed fields only, never error prose. The error message keeps every collected failure with its unwrapped causes
  * (`AggregateError.errors[]` + `cause` chains, never an empty `AggregateError: `), headed by a `[causes: ...]` block of
- * `Name[:code]` tokens that survives the seam's message ceiling (`failureCauseCodesOf` is its one reader).
+ * `Name[:code]` tokens that survives the seam's message ceiling (written and read by `failure-cause-codes.ts`).
  */
 import type { ProviderFailureKind } from '../../core/ports/llm-judge.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
@@ -27,6 +27,7 @@ import {
   type WorkerSandboxStartupCode,
   workerSandboxStartupFailureOf,
 } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
+import { failureCausesHead } from './failure-cause-codes.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
   type DeadShellReason,
@@ -77,10 +78,10 @@ export class SwarmRunFailedError extends AggregateError {
     engineId: string,
   ) {
     const reasons = failures.map(describeFailure).join('; ')
-    const codes = failures.flatMap(failureCausesOf).map(failureCauseCode).join(' ')
+    const codes = failures.flatMap(failureCausesOf).map(failureCauseCode)
     super(
       failures,
-      `${engineId}: ${settlementLabel(settlement)}${failures.length} failure(s) [causes: ${codes}]: ${reasons}`,
+      `${engineId}: ${settlementLabel(settlement)}${failureCausesHead(failures.length, codes)}: ${reasons}`,
     )
     this.name = 'SwarmRunFailedError'
     this.settlement = settlement
@@ -90,14 +91,6 @@ export class SwarmRunFailedError extends AggregateError {
 /** One cause as a code-shaped `Name[:code]` token (`[A-Za-z0-9_.:-]` only). */
 function failureCauseCode(c: FailureCause): string {
   return `${c.name}${c.code !== null ? `:${c.code}` : ''}`.replace(/[^A-Za-z0-9_.:-]+/g, '_')
-}
-
-const CAUSE_CODES_RE = / \d+ failure\(s\) \[causes: ([^\]\n]*)\]/
-
-/** The `Name[:code]` cause tokens a `SwarmRunFailedError` message heads with (`[]` for any other message). */
-export function failureCauseCodesOf(message: string): readonly string[] {
-  const m = CAUSE_CODES_RE.exec(message)
-  return m ? m[1].split(' ').filter(t => t.length > 0) : []
 }
 
 /**

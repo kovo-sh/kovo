@@ -3,6 +3,7 @@
  * witness selection, render-sweep twin capture and the untouched kernel; only the Chromium page and the attestor binding
  * are doubles (the external browser process edge).
  */
+import type { RuntimeBrowserBindingAttachment } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { PlaywrightLivePage } from '../../src/server/boundary/browser/launch.ts'
 import type { BrowserExecutionAttestation } from '../../src/server/boundary/browser/scoped-browser-types.ts'
@@ -162,6 +163,7 @@ function silentSweep(
           documentLoad: sealedLoad(served, `doc-${idPrefix}-${visits.length}`),
           rejectedAttempts: 0,
           shortAlias: { status: 'intact' },
+          binding: { kind: 'attached' },
           priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
         },
       }
@@ -210,6 +212,7 @@ export function attestorHelper(calls: number) {
             channel: 'isolated_binding' as const,
           })),
           shortAlias: { status: 'intact' },
+          binding: { kind: 'attached' },
           priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
         }
       }
@@ -217,8 +220,8 @@ export function attestorHelper(calls: number) {
         nonce: o.nonce ?? '',
         bindingName: '__kovoAttestExecution',
         shortBindingName: null,
-        attachToPage: async () => true,
-        attachToCdp: async () => true,
+        attachToPage: async () => ({ kind: 'attached' }),
+        attachToCdp: async () => ({ kind: 'attached' }),
         settleShortBinding: async () => undefined,
         snapshot,
         frameBoundCallbacks: () => [],
@@ -245,6 +248,8 @@ export interface ManualVisit {
   /** Verified callbacks the render reports (absent: silent). */
   readonly calls?: number
   readonly at?: RenderedAt
+  /** Install receipt of the visit's host binding (absent: attached). */
+  readonly binding?: RuntimeBrowserBindingAttachment
 }
 
 /** A script-recorded clean twin: who rendered `/feed`, on which side of the planting write, and under which nonce. */
@@ -259,7 +264,7 @@ async function recordManualVisit(
   state: RoundState,
   roleTag: 'control' | 'probe',
   attestationNonce: string,
-  { persona, calls, at }: ManualVisit,
+  { persona, calls, at, binding }: ManualVisit,
 ): Promise<void> {
   const priorExchangeCount = state.exchanges.length
   const { port } = silentSweep(ownCredential, calls ?? 0, undefined, at, roleTag)
@@ -267,6 +272,7 @@ async function recordManualVisit(
   if (visit.kind !== 'loaded') throw new Error(`manual ${roleTag} visit: ${visit.kind}`)
   recordBrowserAttestation(state, {
     ...visit.attestation,
+    ...(binding === undefined ? {} : { binding }),
     navigatedUrls: [FEED, visit.finalUrl],
     entry: 'visit',
     stepsCarryNonce: false,

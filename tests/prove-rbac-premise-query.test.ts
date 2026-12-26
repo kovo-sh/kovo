@@ -55,6 +55,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_5e2a9c7f1d3b4a6c8e0f2d4b6a8c0e1f'
@@ -144,7 +145,7 @@ function entityLedger(): ProveRoleWitnessPort {
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify(o.body ?? { id: 'prj-owner-77', name: 'roadmap' }),
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${who}`,
+      ...custodyStamps({ sessionGeneration: `gen-${who}` }),
     })
   live('w-own', 'owner', {})
   live('w-mem', 'member', { status: 403, body: { error: 'forbidden' } })

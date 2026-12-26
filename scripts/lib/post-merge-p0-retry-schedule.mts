@@ -6,7 +6,9 @@
  *             never wrote a worker RESULT: pool unavailable, timeout, OOM) and `p0_attempt_failed` (an attempt whose
  *             dispatcher exited non-zero after its RESULT: gate / merge failed, committed or not) rows since the P0's
  *             latest `p0_dispatched` of an attempt that neither faulted nor failed (such an attempt's own start row
- *             never resets the streak, so a failed dispatch is never `attempt=1 next_in=0s` again)
+ *             never resets the streak, so a failed dispatch is never `attempt=1 next_in=0s` again). One start counts
+ *             once: a dispatcher that exits before its worker starts leaves both the supervisor's `p0_attempt_fault`
+ *             and the starter's `p0_dispatch_error`
  *   anchor    ts of the latest owner row (`p0_claimed` / `p0_dispatched` / `p0_dispatch_error` / `p0_attempt_fault` /
  *             `p0_attempt_failed` / `p0_stalled`)
  *   repeat    the streak's last two rows are `p0_attempt_failed` with the same non-null failure signature (same
@@ -67,6 +69,16 @@ interface Streak {
   lastSignature: string | null
   /** The signature two consecutive `p0_attempt_failed` rows share (module doc `repeat`), else null. */
   repeat: string | null
+  /** The latest row is a supervisor's fault: a `p0_dispatch_error` right after it reports the same start. */
+  faultCounted: boolean
+}
+
+const NO_STREAK: Streak = {
+  failures: 0,
+  anchorMs: null,
+  lastSignature: null,
+  repeat: null,
+  faultCounted: false,
 }
 
 const attemptKey = (id: string, pid: number): string => `${id}:${pid}`
@@ -93,26 +105,33 @@ export function p0RetryStreaks(records: readonly LedgerRecord[]): Map<string, St
       r.kind !== 'p0_stalled'
     )
       continue
-    const prev = out.get(r.id) ?? { failures: 0, anchorMs: null, lastSignature: null, repeat: null }
+    const prev = out.get(r.id) ?? NO_STREAK
     const at = Date.parse(r.ts)
     const anchorMs = Number.isFinite(at) ? at : prev.anchorMs
     if (r.kind === 'p0_dispatched' && !faulted.has(attemptKey(r.id, r.pid))) {
-      out.set(r.id, { failures: 0, anchorMs, lastSignature: null, repeat: null })
+      out.set(r.id, { ...NO_STREAK, anchorMs })
       continue
     }
     if (r.kind === 'p0_attempt_failed') {
       const sig = r.signature
       const repeat = sig !== null && sig === prev.lastSignature ? sig : null
-      out.set(r.id, { failures: prev.failures + 1, anchorMs, lastSignature: sig, repeat })
+      const failures = prev.failures + 1
+      out.set(r.id, { failures, anchorMs, lastSignature: sig, repeat, faultCounted: false })
       continue
     }
     // A start failure or infra fault between two failed attempts breaks their run (no signature to compare).
     const failed = r.kind === 'p0_dispatch_error' || r.kind === 'p0_attempt_fault'
+    const sameStart = r.kind === 'p0_dispatch_error' && prev.faultCounted
     out.set(
       r.id,
       failed
-        ? { failures: prev.failures + 1, anchorMs, lastSignature: null, repeat: null }
-        : { ...prev, anchorMs },
+        ? {
+            ...NO_STREAK,
+            failures: prev.failures + (sameStart ? 0 : 1),
+            anchorMs,
+            faultCounted: r.kind === 'p0_attempt_fault',
+          }
+        : { ...prev, anchorMs, faultCounted: false },
     )
   }
   return out

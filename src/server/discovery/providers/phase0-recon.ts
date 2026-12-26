@@ -30,6 +30,7 @@ import { ingestDeclaredSurface } from './phase0/declared-surface.ts'
 import { phase0MountedRepos } from './phase0/repo-files.ts'
 import { isSdlSourcePath } from '../route-ir/graphql-sdl.ts'
 import { probeOriginLiveness, type Phase0ProbeLedger, type Phase0ProbeStopReason } from './phase0/root-probe.ts'
+import { recordSkippedStep, recordUnstartedProbe, traceOriginProbe, traceRepositoryRead } from './phase0/surface-map-trace.ts'
 import type {
   DeclaredSurfaceSummary, Phase0DeadHostRecord, Phase0ReconParams, Phase0ReconResult,
 } from './phase0/types.ts'
@@ -43,12 +44,16 @@ function normalizeOrigins(raw: readonly string[]): string[] {
 
 /** One StaticWorkspaceSnapshot per run (SDL routes + mounted repos); an unreadable repo mount is reported, not fatal. */
 function resolveStaticSnapshot(params: Phase0ReconParams): StaticWorkspaceSnapshot | undefined {
-  if (params.staticSnapshot) return params.staticSnapshot
-  if (!params.reposDir || !existsSync(params.reposDir)) return undefined
+  const { staticSnapshot, reposDir, timeline } = params
+  if (staticSnapshot) return traceRepositoryRead(timeline, () => staticSnapshot)
+  if (!reposDir || !existsSync(reposDir)) {
+    recordSkippedStep(timeline, 'mounted_repos_read', 'no_repository')
+    return undefined
+  }
   try {
-    return getOrBuildStaticWorkspaceSnapshot(params.reposDir, undefined, {
+    return traceRepositoryRead(timeline, () => getOrBuildStaticWorkspaceSnapshot(reposDir, undefined, {
       maxFiles: STATIC_SNAPSHOT_MAX_FILES, signal: params.signal, retainSource: isSdlSourcePath,
-    })
+    }))
   } catch (err) {
     if (params.signal.aborted || err instanceof UntrustedComputeAbortedError) throw err
     params.storage.event(params.runId, 'phase0.static_snapshot_failed', 'Phase-0 could not snapshot the mounted repositories.', {
@@ -83,7 +88,7 @@ function emitStage(params: Phase0ReconParams, stage: 'static_ast' | 'host_finger
 
 /** Run the Phase-0 primitive for `params.origins` (see module doc). */
 export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0ReconResult> {
-  const { storage, runId, signal } = params
+  const { storage, runId, signal, timeline } = params
   const origins = normalizeOrigins(params.origins)
   const staticSnapshot = resolveStaticSnapshot(params)
   const ledger: Phase0ProbeLedger = {
@@ -91,8 +96,20 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     ceiling: resolvePrepassRequestCeiling({ runBudgetRequests: params.budgetRequests })?.ceiling ?? Number.POSITIVE_INFINITY,
     truncations: [],
   }
-  const declared: DeclaredSurfaceSummary = await ingestDeclaredSurface({
-    storage, runId, scopeRevision: params.scopeRevision, origins, grant: params.grant, reposDir: params.reposDir, staticSnapshot, signal,
+  const declared: DeclaredSurfaceSummary = await timeline.attempt.trace({
+    atom: { kind: 'declared_surface_loaded' },
+    run: () => ingestDeclaredSurface({
+      storage, runId, scopeRevision: params.scopeRevision, origins, grant: params.grant, reposDir: params.reposDir, staticSnapshot, signal,
+    }),
+    succeeded: loaded => ({
+      kind: 'declared_surface_loaded',
+      result: {
+        kind: 'ran', specCount: loaded.specs, unparsedSpecCount: loaded.unparsedSpecs, endpointCount: loaded.endpoints,
+        parameterCount: loaded.params, graphqlRouteCount: loaded.sdlRoutes, warnings: [],
+      },
+    }),
+    failed: () => null,
+    scrub: timeline.scrub,
   })
   const counts = (): Phase0Counts => ({
     origins: origins.length, requestsUsed: ledger.requestsUsed,
@@ -113,7 +130,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     const timeoutMs = resolvePhase0RequestTimeoutMs(params.requestTimeoutMs)
     let hostsDone = 0
     await mapOriginsWithConcurrency(origins, async origin => {
-      const outcome = await probeOriginLiveness(params, origin, ledger, timeoutMs)
+      const outcome = await traceOriginProbe(timeline, origin, () => probeOriginLiveness(params, origin, ledger, timeoutMs))
       hostsDone += 1
       observedPathsByOrigin.set(origin, outcome.rootRedirectPaths.map(path => ({ kind: 'root_redirect', path })))
       rootServiceDescPathsByOrigin.set(origin, outcome.rootServiceDescPaths)
@@ -140,6 +157,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       }
       emitStage(params, 'host_fingerprint', `Probed origin liveness for ${origin}.`, counts(), { origin, hostsDone })
     }, { shouldStop: () => signal.aborted })
+    for (const origin of origins) if (!observedPathsByOrigin.has(origin)) await recordUnstartedProbe(timeline, origin)
   }
   if (ledger.truncations.length > 0) {
     const label = `Phase-0 hit ${ledger.truncations.length} finite ceiling(s).`
@@ -162,12 +180,27 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     rootServiceDescPathsByOrigin: Object.fromEntries(rootServiceDescPathsByOrigin),
   })
   if (signal.aborted) return { skippedDeadHosts, activeDiscovery: handoff({}) }
-  const surface = finalizePhase0DiscoverySurface({
-    storage, scopeRevision: params.scopeRevision,
-    mountedRepos: phase0MountedRepos(params.reposDir, staticSnapshot), runId, origins, grant: params.grant, signal,
-    // Every snapshot carries the root it walked, so each configuration feeds the one declared-spec root walk.
-    ...(repoRootOf(params.reposDir, staticSnapshot)),
+  const surface = timeline.attempt.trace({
+    atom: { kind: 'endpoint_map_saved' },
+    run: () => {
+      const saved = finalizePhase0DiscoverySurface({
+        storage, scopeRevision: params.scopeRevision,
+        mountedRepos: phase0MountedRepos(params.reposDir, staticSnapshot), runId, origins, grant: params.grant, signal,
+        // Every snapshot carries the root it walked, so each configuration feeds the one declared-spec root walk.
+        ...(repoRootOf(params.reposDir, staticSnapshot)),
+      })
+      if (!signal.aborted) storage.updateRunPhase0Completed(runId, Date.now())
+      return saved
+    },
+    succeeded: ({ ledger: observed, spi }) => ({
+      kind: 'endpoint_map_saved',
+      result: {
+        kind: 'ran', endpointCount: observed.endpoints + spi.endpoints, parameterCount: observed.params + spi.params,
+        warnings: observed.truncated ? ['the list of observed operations was cut at its size limit'] : [],
+      },
+    }),
+    failed: () => null,
+    scrub: timeline.scrub,
   })
-  if (!signal.aborted) storage.updateRunPhase0Completed(runId, Date.now())
   return { skippedDeadHosts, activeDiscovery: handoff(surface.spi.endpointsByOrigin) }
 }

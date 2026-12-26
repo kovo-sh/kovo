@@ -52,6 +52,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 import type { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 /** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
 const withBrokerAttestation = (
@@ -949,6 +950,7 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
     })
     opts.ledger?.recordExchange({
       dispatchedAfter: opts.ledger?.dispatchOrder() ?? 0,
+      ...custodyStamps({}),
       exchangeId,
       origin: req.origin,
       method: req.method,

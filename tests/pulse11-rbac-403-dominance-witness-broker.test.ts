@@ -20,6 +20,7 @@ import { completeRbacCausalArms } from '../src/server/verify/coding-prove/choreo
 import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const TENANT = 'tenant-a'
@@ -104,8 +105,7 @@ async function scenario(
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify(RECORD),
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${who}`,
-      factLogSeq: n,
+      ...custodyStamps({ sessionGeneration: `gen-${who}`, factLogSeq: n }),
       ...o,
     })
   }

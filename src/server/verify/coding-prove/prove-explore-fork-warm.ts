@@ -7,32 +7,36 @@
  *     concurrent round of the same worker finds the slot empty and checks out its own, and no other worker sees it.
  *   - Alive: a fork that idled is asked whether its containers still run before a round gets it. One that died, or whose
  *     engine gives no answer, is disposed and the round checks out a fresh one.
- *   - Fail closed: a round's fork is kept only when the round is proven read-only ({@link spentReasonOf} is `null`):
- *     it settled clean, every fork hop was answered, it drew no host mint (an FS sentinel, an OOB canary or an exec
+ *   - Fail closed: a fork whose container has any writable persistent mount serves one round (`ForkWriteSurface`): no
+ *     sensor attests what a mount holds, and a `GET` writes a file as well as a `POST`, so no method is ever asked.
+ *   - A round's fork is kept only when the round is proven read-only: it settled clean, every fork hop was answered, it drew no host mint (an FS sentinel, an OOB canary or an exec
  *     challenge can leave a side effect behind) and the fork's OWN database reads back byte-identical: the host reads
- *     the fork's whole DB scope through the fork's snapshot port when the round leases it and again when it drains
+ *     the fork's whole DB scope (rows, key counters, declared catalog) through the fork's snapshot port when the round leases it and again when it drains
  *     ({@link dbStateDigestOf}: a host-only digest of EVERY verified DB of the fork, never sealed, so no row ceiling),
  *     so a `GET` that writes is caught, never trusted by its verb. A round that only drifted the DB (a session touch) is
  *     put back through the fork's own reset port and the DB is read AGAIN: the fork is kept only when that digest is
  *     exactly the pre-round one, else it is discarded as `db_rows_changed`. A DB the host cannot read whole (no fork port, an
- *     unverified candidate, a failed read) attests nothing, under its typed reason, and the fork goes cold. No sensor attests the
- *     app's persistent mounts yet, so a round that sent any other method than `GET` / `HEAD` still leaves them
- *     `mutated` (cold). Anything else disposes the fork when the round drains, so no write reaches a later round.
+ *     unverified candidate, a failed read) attests nothing, under its typed reason, and the fork goes cold. Anything
+ *     else disposes the fork when the round drains, so no write reaches a later round.
  *   - Bounded: an idle fork is disposed when its worker stops or its session ends, and every one at run close.
  *     Callers without a session of their own (run session, host probe) never keep a fork.
- *   - Pod policy (`lab-fork-warm-pod.ts`): each kept fork counts the rounds its app heap served (`heapEpoch`); only an
- *     explore round ever checks a warm one out, and a spent round's fork is reused, reset to `S_0`, or torn down as
+ *   - Pod policy (`lab-fork-warm-pod.ts`): each kept fork counts the rounds its app heap served (`PodHeapIsolation`); a
+ *     proof round takes a `FreshForkUniverse` alone, so none is ever proven on, and a spent round's fork is reused, reset to `S_0`, or torn down as
  *     the pod decides (a drifted fork with no bound reset port, or a round spent for any other reason, goes cold).
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { DbScopeDigest, DbScopeDigestRefusal } from '../../runtime/lab/db-row-digest-stream.ts'
 import {
-  checkoutWarmPod,
+  mountsAttestable,
   resetOrReuseWarmPod,
   resetWarmPod,
 } from '../../runtime/lab/lab-fork-warm-pod.ts'
-import type { WarmPodResetOutcome, WarmPodResetPort } from '../../runtime/lab/lab-fork-warm-pod.ts'
+import type {
+  PodHeapIsolation,
+  WarmPodResetOutcome,
+  WarmPodResetPort,
+} from '../../runtime/lab/lab-fork-warm-pod.ts'
 import { activeDialOf, type RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveForkUniverse } from './prove-host-ports.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -62,8 +66,8 @@ async function dbStateDigestOf(
 }
 
 /**
- * `port`'s reset once `fork`'s own read sessions are gone: an open client could still hold a lock on a table the reset
- * drops. A session that outlives its kill refuses the reset.
+ * `port`'s reset once `fork`'s snapshot sessions are gone: an open transaction would hold a lock on a table the reset
+ * takes. The idle read client holds none and stays connected. A session that outlives its kill refuses the reset.
  */
 async function drainThenReset(
   { dbSnapshots }: Pick<ProveForkUniverse, 'dbSnapshots'>,
@@ -71,7 +75,7 @@ async function drainThenReset(
   signal: AbortSignal,
 ): Promise<WarmPodResetOutcome> {
   try {
-    if (dbSnapshots.kind === 'bound') await dbSnapshots.drainSessions()
+    if (dbSnapshots.kind === 'bound') await dbSnapshots.drainSessions('snapshots')
   } catch (error) {
     return { kind: 'cold_fork', reason: `db_sessions_undrained: ${forkErrorText(error)}` }
   }
@@ -82,22 +86,17 @@ async function drainThenReset(
 interface ExploreForkUse {
   /** Hops prepared on the fork's dial, answered or not. */
   prepared: number
-  /** A hop of another method than `GET` / `HEAD` was prepared: no sensor attests the app's persistent mounts after it. */
-  mountUnattested: boolean
   /** The round ended ok with every cleanup done; stays `false` on an error, abort or timeout. */
   settledClean: boolean
-  /** Rounds the fork's app heap served before this one (`0`: a fresh checkout). */
-  readonly heapEpoch: number
   /** The fork's DB as read before the round's first hop (a kept fork's: as read when its last round drained). */
   readonly dbBefore: DbStateDigest
 }
-
-const EXPLORE = { kind: 'explore' } as const
 
 type SpentReason =
   | 'round_failed'
   | 'host_mint'
   | 'unanswered_hop'
+  | 'writable_mounts'
   | { readonly kind: 'db_unattested'; readonly reason: DbUnattestedReason; readonly detail: string }
   | 'db_rows_changed'
 
@@ -145,23 +144,20 @@ function warmForkOwnerOf(caller: RuntimeRoundCaller): WarmForkOwner | null {
 }
 
 interface IdleFork {
+  /** Its `heap` already counts the round that just drained. */
   readonly fork: ProveForkUniverse
-  readonly heapEpoch: number
   /** The fork's DB as read when its last round drained (the next round's `dbBefore`). */
   readonly db: DbStateDigest
   readonly unwatch: () => void
 }
-
-/** What {@link WarmExploreForks.take} handed a round: the kept fork's heap epoch and its last DB read. */
-type TakenFork = Pick<IdleFork, 'heapEpoch' | 'db'>
 
 /** The run's idle explore forks, one slot per worker session. */
 export class WarmExploreForks {
   readonly #idle = new Map<string, IdleFork>()
   /** The use record of every fork a live round leases, by fork id (dropped when its lease settles). */
   readonly #leased = new Map<string, ExploreForkUse>()
-  /** The heap epoch and DB read of every fork {@link take} handed out, until its round leases it. */
-  readonly #taken = new Map<string, TakenFork>()
+  /** The last DB read of every fork {@link take} handed out, until its round leases it. */
+  readonly #taken = new Map<string, DbStateDigest>()
   /** Teardowns a worker's end started, awaited by {@link close}. */
   readonly #ending = new Set<Promise<void>>()
   readonly #onCounter: Counter
@@ -186,16 +182,10 @@ export class WarmExploreForks {
     if (owner === null) return null
     const idle = this.#idle.get(owner.workerId)
     if (idle === undefined) return null
-    const pod = {
-      heapEpoch: idle.heapEpoch,
-      reset: idle.fork.warmReset,
-      persistentMounts: 'unmutated',
-    } as const
-    if (checkoutWarmPod(EXPLORE, pod).kind !== 'warm') return null // stays idle: a fresh checkout serves the round
     this.#idle.delete(owner.workerId)
     idle.unwatch()
     if (!(await this.#tracked(this.#aliveOrDisposed(idle.fork, signal)))) return null
-    this.#taken.set(idle.fork.forkId, { heapEpoch: idle.heapEpoch, db: idle.db })
+    this.#taken.set(idle.fork.forkId, idle.db)
     this.#onCounter?.('coding_prove.fork.explore_reused')
     return idle.fork
   }
@@ -232,20 +222,8 @@ export class WarmExploreForks {
   ): Promise<ProveForkUniverse> {
     const taken = this.#taken.get(fork.forkId)
     this.#taken.delete(fork.forkId)
-    const keepable = warmForkOwnerOf(state.caller) !== null
-    const dbBefore: DbStateDigest =
-      taken?.db ??
-      (keepable
-        ? await dbStateDigestOf(fork, signal)
-        : { kind: 'unattested', reason: 'caller_keeps_no_fork', detail: state.caller.kind })
-    const heapEpoch = taken?.heapEpoch ?? 0
-    const use: ExploreForkUse = {
-      prepared: 0,
-      mountUnattested: false,
-      settledClean: false,
-      heapEpoch,
-      dbBefore,
-    }
+    const dbBefore = taken ?? (await this.#dbAtLease(state.caller, fork, signal))
+    const use: ExploreForkUse = { prepared: 0, settledClean: false, dbBefore }
     this.#leased.set(fork.forkId, use)
     const settle = async (): Promise<void> => {
       this.#leased.delete(fork.forkId)
@@ -257,13 +235,29 @@ export class WarmExploreForks {
     return { ...fork, dispose: () => (settled ??= this.#tracked(settle())) }
   }
 
+  /** A fresh fork's DB before its first hop; nothing is read for a fork no later round can get. */
+  async #dbAtLease(
+    caller: RuntimeRoundCaller,
+    fork: ProveForkUniverse,
+    signal: AbortSignal,
+  ): Promise<DbStateDigest> {
+    if (warmForkOwnerOf(caller) === null)
+      return { kind: 'unattested', reason: 'caller_keeps_no_fork', detail: caller.kind }
+    return this.#readDb(fork, signal)
+  }
+
+  /** {@link dbStateDigestOf}, counting a digest that proved the kept catalog instead of introspecting it again. */
+  async #readDb(fork: ProveForkUniverse, signal: AbortSignal): Promise<DbStateDigest> {
+    const read = await dbStateDigestOf(fork, signal)
+    if (read.kind === 'attested' && read.catalog === 'cached')
+      this.#onCounter?.('coding_prove.fork.explore_digest_cached_catalog')
+    return read
+  }
+
   /** Record one hop prepared on a leased explore fork, before it can reach the wire. */
-  noteHop(forkId: string, method: string): void {
+  noteHop(forkId: string): void {
     const use = this.#leased.get(forkId)
-    if (use === undefined) return // no live lease: this fork is never kept
-    use.prepared += 1
-    const verb = method.toUpperCase()
-    if (verb !== 'GET' && verb !== 'HEAD') use.mountUnattested = true
+    if (use !== undefined) use.prepared += 1 // no live lease: this fork is never kept
   }
 
   /** The round dialing `active` ended ok with every cleanup done (a round on no explore fork has no lease to mark). */
@@ -301,32 +295,31 @@ export class WarmExploreForks {
     const ended = AbortSignal.any([...owner.ends, this.#closing.signal])
     const pre = preReadSpentOf(use, state)
     // The fork's DB is read back only for a round that could still be read-only (a spent one goes cold anyway).
-    const dbAfter = pre === null ? await dbStateDigestOf(fork, ended) : null
+    const dbAfter = pre === null ? await this.#readDb(fork, ended) : null
     const spent = dbAfter === null ? pre : dbSpentOf(use.dbBefore, dbAfter)
     if (spent === null) this.#onCounter?.('coding_prove.fork.explore_db_attested_unchanged')
-    // Until a sensor attests the app's mounts, only a settled round whose DB was read whole twice and that sent no
-    // other method than `GET` / `HEAD` counts as leaving them untouched: only its DB drift can be reset.
-    const dbReadWhole = spent === null || spent === 'db_rows_changed'
-    const mountsKept = dbReadWhole && !use.mountUnattested
-    if (spent === null && use.mountUnattested)
-      this.#onCounter?.('coding_prove.fork.explore_spent.mount_unattested')
-    const pod = {
-      heapEpoch: use.heapEpoch,
-      reset: fork.warmReset,
-      persistentMounts: mountsKept ? 'unmutated' : 'mutated',
-    } as const
-    const effect =
-      spent === null
-        ? ({ kind: 'read_only' } as const)
-        : ({ kind: 'dirty', reason: spentCounterOf(spent) } as const)
-    const settled = resetOrReuseWarmPod(pod, EXPLORE, effect)
+    // Only a DB read whole twice can be put back: any other spent round leaves nothing to compare a reset with.
+    if (spent !== null && spent !== 'db_rows_changed') {
+      this.#noteSpent(spent)
+      return false
+    }
+    // The DB's own answer stands whatever the mounts are; a writable one ends reuse below all the same.
+    if (mountsAttestable(fork.writeSurface)) {
+      this.#onCounter?.('coding_prove.fork.explore_mounts_clean')
+      this.#onCounter?.(`coding_prove.fork.explore_mounts_clean.rootfs_${fork.writeSurface.rootfs}`)
+    } else this.#noteSpent('writable_mounts')
+    const pod = { heap: fork.heap, reset: fork.warmReset, writeSurface: fork.writeSurface }
+    const settled = resetOrReuseWarmPod(
+      pod,
+      spent === null ? { kind: 'read_only' } : { kind: 'dirty', reason: spent },
+    )
     if (spent !== null && settled.kind !== 'reset') this.#noteSpent(spent)
     switch (settled.kind) {
       case 'reuse':
-        return dbAfter !== null && this.#keep(owner, fork, settled.heapEpoch, dbAfter)
+        return dbAfter !== null && this.#keep(owner, fork, settled.heap, dbAfter)
       case 'reset': {
         const restored = await this.#restoredDb(fork, settled.port, use.dbBefore, ended)
-        if (restored !== null) return this.#keep(owner, fork, settled.heapEpoch, restored)
+        if (restored !== null) return this.#keep(owner, fork, settled.heap, restored)
         this.#noteSpent('db_rows_changed')
         return false
       }
@@ -357,12 +350,15 @@ export class WarmExploreForks {
       }
       return null
     }
-    const after = await dbStateDigestOf(fork, ended)
+    const after = await this.#readDb(fork, ended)
     if (dbSpentOf(before, after) !== null) {
       this.#onCounter?.('coding_prove.fork.explore_reset_unverified')
       return null
     }
     this.#onCounter?.('coding_prove.fork.explore_pod_reset')
+    for (const store of port.sidecars)
+      if (store.kind !== 'unresettable')
+        this.#onCounter?.(`coding_prove.fork.explore_pod_reset.${store.engine}`)
     return after
   }
 
@@ -386,7 +382,7 @@ export class WarmExploreForks {
   #keep(
     { workerId, ends }: WarmForkOwner,
     fork: ProveForkUniverse,
-    heapEpoch: number,
+    heap: PodHeapIsolation,
     db: DbStateDigest,
   ): boolean {
     if (this.#closing.signal.aborted || this.#idle.has(workerId) || ends.some(s => s.aborted))
@@ -396,7 +392,7 @@ export class WarmExploreForks {
     const unwatch = (): void => {
       for (const s of ends) s.removeEventListener('abort', onEnd)
     }
-    this.#idle.set(workerId, { fork, heapEpoch, db, unwatch })
+    this.#idle.set(workerId, { fork: { ...fork, heap }, db, unwatch })
     return true
   }
 

@@ -72,7 +72,10 @@ export const forkHopDialOf = (
  */
 export type ExploreForkState =
   | { readonly kind: 'shared_recon_readonly' }
-  | { readonly kind: 'fork_on_first_hop'; readonly checkout: Promise<ForkCheckout> | null }
+  | {
+      readonly kind: 'fork_on_first_hop'
+      readonly checkout: Promise<ForkCheckout<ProveForkUniverse>> | null
+    }
   | { readonly kind: 'fork_released' }
 
 /** The plan of a round that rides the live target: no hop of it ever checks a fork out. */

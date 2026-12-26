@@ -4,7 +4,8 @@
  * status fold: kernel code re-folds raw exchanges via `kernel/support/typed-outcome.ts` (`tests/typed-outcome.test.ts`).
  */
 import { isRecord } from './wire-error.ts'
-import type { OutcomeFacts, ProtocolRequestInput } from './operation-types.ts'
+import type { HostCeilingFacts, OutcomeFacts, ProtocolRequestInput } from './operation-types.ts'
+import { assertNever } from '../../shared/run-status.ts'
 
 /** A normalized `ctx.prove` arm (`{ origin?, method?, path, headers?, body? }`, wire-text body) as a request input. */
 export function protocolRequestOfArm(arm: Readonly<Record<string, unknown>>): ProtocolRequestInput {
@@ -22,10 +23,14 @@ export function protocolRequestOfArm(arm: Readonly<Record<string, unknown>>): Pr
 /**
  * NON-KERNEL investigator status view (engine hints / negative cache only): a decoded `2xx` reads `denied` -> `403`
  * (`401` when its denial kind is `unauthenticated`), `not_found` -> `404`, `invalid` -> `400`,
- * `error` -> `500`; else the wire status. Kernel code MUST NOT call this: it re-folds raw exchanges via `kernel/support/typed-outcome.ts`
+ * `error` -> `500`; else the wire status (a reply past a host read ceiling states no other). Kernel code MUST NOT call
+ * this: it re-folds raw exchanges via `kernel/support/typed-outcome.ts`
  * (`tests/typed-outcome.test.ts` guards it).
  */
-export function semanticHttpStatus(status: number, decoded: OutcomeFacts): number {
+export function semanticHttpStatus(
+  status: number,
+  decoded: OutcomeFacts | HostCeilingFacts,
+): number {
   if (status < 200 || status >= 300) return status
   switch (decoded.outcome) {
     case 'denied':
@@ -36,7 +41,10 @@ export function semanticHttpStatus(status: number, decoded: OutcomeFacts): numbe
       return 400
     case 'error':
       return 500
-    default:
+    case 'ok':
+    case 'host_ceiling':
       return status
+    default:
+      return assertNever(decoded)
   }
 }

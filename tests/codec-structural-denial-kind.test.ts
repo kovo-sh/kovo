@@ -25,7 +25,7 @@ import {
 } from '../src/server/protocol/wire-payload.ts'
 import { decodeSocketIoResponse } from '../src/server/protocol/codecs/socketio.ts'
 import { decodeProtocolResponse } from '../src/server/protocol/operation-ir.ts'
-import type { OutcomeFacts } from '../src/server/protocol/operation-types.ts'
+import type { HostCeilingFacts, OutcomeFacts } from '../src/server/protocol/operation-types.ts'
 import { frameTypeFacts } from '../src/server/protocol/wire-error.ts'
 import { foldOutcome, outcomeIsRefusalControl } from '../src/server/kernel/support/typed-outcome.ts'
 
@@ -34,7 +34,8 @@ const GENERIC = { kind: 'generic' } as const
 const READ = { isReadOperation: true } as const
 
 /** The minted 401 / 403 kind; `null` when the reply is no denial. */
-const kindOf = (f: OutcomeFacts | null) => (f?.outcome === 'denied' ? f.denial.kind : null)
+const kindOf = (f: OutcomeFacts | HostCeilingFacts | null) =>
+  f?.outcome === 'denied' ? f.denial.kind : null
 /** The kind a WebSocket frame type spells (the one place a compound token is read). */
 const typeKind = (type: string) => kindOf(frameTypeFacts(type))
 

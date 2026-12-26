@@ -29,8 +29,10 @@ import type {
   OutcomeFacts,
   ProtocolResponseView,
   ProtocolTransport,
-  SemanticOutcome,
+  TargetOutcome,
+  TargetResponseDecode,
 } from './operation-types.ts'
+import { parseBoundedWireJson } from './wire-payload.ts'
 
 const MAX_ERROR_JSON_DEPTH = 4
 
@@ -64,7 +66,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
  * here (a veto reader must still see it may have succeeded); kernel credit additionally requires the whole-request
  * `isWholeOkStatus` reading (c60-5f5dd12640), so this `ok` never credits a multi-status on its own.
  */
-export function outcomeFromHttpStatus(status: number): SemanticOutcome {
+export function outcomeFromHttpStatus(status: number): TargetOutcome {
   if (isHttpAuthDeniedStatus(status)) return 'denied'
   if (status === 404 || status === 410) return 'not_found'
   if (status === 400 || status === 422) return 'invalid'
@@ -73,7 +75,7 @@ export function outcomeFromHttpStatus(status: number): SemanticOutcome {
 }
 
 /** Map a structured error code (string like `FORBIDDEN`, or numeric 401/403/404/400/422) onto an outcome; `null` if unknown. */
-export function classifyErrorCode(code: unknown): SemanticOutcome | null {
+export function classifyErrorCode(code: unknown): TargetOutcome | null {
   if (typeof code === 'number' && Number.isFinite(code)) {
     if (isHttpAuthDeniedStatus(code)) return 'denied'
     if (code === 404 || code === 410) return 'not_found'
@@ -158,7 +160,7 @@ const OUTCOME_CODE_SEGMENT_SPAN = Math.max(
  * Outcome of a code a frame type spells as whole, adjacent segments: an auth-denial key reads `denied`, else a
  * not-found / invalid table code (`item:not_found`, `bad_request_error`); `null` when none (no prose rewrite).
  */
-export function codeOutcomeOfSegments(text: string): SemanticOutcome | null {
+export function codeOutcomeOfSegments(text: string): TargetOutcome | null {
   if (denialCodeOfSegments(text) !== null) return 'denied'
   const outcomes = [normalizeErrorCode(text), text.toUpperCase()].flatMap(t => {
     const segs = codeSegments(t)
@@ -168,7 +170,7 @@ export function codeOutcomeOfSegments(text: string): SemanticOutcome | null {
       ),
     )
   })
-  const hits = outcomes.filter((o): o is SemanticOutcome => o !== null)
+  const hits = outcomes.filter((o): o is TargetOutcome => o !== null)
   return hits.length > 0 ? worstOutcome(hits) : null
 }
 
@@ -217,7 +219,7 @@ const statusHintDenial = (kind: AuthDenialKind, canonicalCode: string): DenialEv
 const statusKind = (status: number): AuthDenialKind => httpAuthDenialKind(status) ?? 'forbidden'
 
 /** A failed outcome read off a structured code. */
-export function codeFacts(outcome: SemanticOutcome, code: string | number): OutcomeFacts {
+export function codeFacts(outcome: TargetOutcome, code: string | number): OutcomeFacts {
   switch (outcome) {
     case 'denied':
       return { outcome, denial: codeDenial(code) }
@@ -255,7 +257,7 @@ export function frameTypeFacts(type: string): OutcomeFacts | null {
  * Map an error message onto an outcome only when the whole message is a table code (`"Forbidden"`, `"Not found"`,
  * `"Validation failed"`, {@link classifyErrorCode}); `null` for prose (`"You must be logged in to continue"`).
  */
-export function classifyErrorText(text: unknown): SemanticOutcome | null {
+export function classifyErrorText(text: unknown): TargetOutcome | null {
   return typeof text === 'string' && text.length > 0 ? classifyErrorCode(text) : null
 }
 
@@ -270,7 +272,7 @@ export type EnvelopeHit =
       readonly basis: EnvelopeOutcomeBasis
     }
   | {
-      readonly outcome: Exclude<SemanticOutcome, 'denied'>
+      readonly outcome: Exclude<TargetOutcome, 'denied'>
       readonly basis: EnvelopeOutcomeBasis
     }
 
@@ -297,10 +299,10 @@ export function hitFacts(hit: EnvelopeHit): OutcomeFacts {
       return { outcome: hit.outcome }
   }
 }
-const OUTCOME_PRIORITY: readonly SemanticOutcome[] = ['denied', 'not_found', 'invalid', 'error']
+const OUTCOME_PRIORITY: readonly TargetOutcome[] = ['denied', 'not_found', 'invalid', 'error']
 
 /** Fail-closed batch aggregation: the worst sub-outcome wins (`denied` > `not_found` > `invalid` > `error` > `ok`). */
-export function worstOutcome(outcomes: readonly SemanticOutcome[]): SemanticOutcome {
+export function worstOutcome(outcomes: readonly TargetOutcome[]): TargetOutcome {
   if (outcomes.length === 0) return 'error'
   for (const o of OUTCOME_PRIORITY) if (outcomes.includes(o)) return o
   return 'ok'
@@ -394,7 +396,7 @@ export function worstFacts(facts: readonly OutcomeFacts[]): OutcomeFacts {
 }
 
 /** 3xx to a login / IdP page -> `denied` (`auth_redirect`); `null` for every other response. */
-export function authRedirectDecode(res: ProtocolResponseView): CodecResponseDecode | null {
+export function authRedirectDecode(res: ProtocolResponseView): TargetResponseDecode | null {
   if (res.status < 300 || res.status >= 400 || !isAuthRedirect(headerCI(res.headers, 'location')))
     return null
   return {
@@ -402,6 +404,18 @@ export function authRedirectDecode(res: ProtocolResponseView): CodecResponseDeco
     denial: { kind: 'unauthenticated', basis: 'auth_redirect' },
     hasSubstantiveData: false,
   }
+}
+
+/**
+ * L1-06: the decode of a `2xx` JSON reply the host refused to parse past its size ceiling; `null` for every reply the
+ * host did read (a non-`2xx` status states its outcome without the body).
+ */
+export function hostCeilingDecode(res: ProtocolResponseView): CodecResponseDecode | null {
+  if (!isHttp2xxStatus(res.status) || res.json !== undefined || res.bodyText === undefined)
+    return null
+  return parseBoundedWireJson(res.bodyText).kind === 'json_oversized'
+    ? { outcome: 'host_ceiling', ceiling: 'json_oversized', hasSubstantiveData: false }
+    : null
 }
 
 /** The outcome an HTTP status alone states (2xx / 3xx: `ok`). */
@@ -424,7 +438,7 @@ export const statusFailureFacts = (status: number): OutcomeFacts => {
   const facts = statusFacts(status)
   return facts.outcome === 'ok' ? { outcome: 'error' } : facts
 }
-export const statusFailureDecode = (status: number): CodecResponseDecode => ({
+export const statusFailureDecode = (status: number): TargetResponseDecode => ({
   ...statusFailureFacts(status),
   hasSubstantiveData: false,
 })
@@ -433,7 +447,7 @@ export const statusFailureDecode = (status: number): CodecResponseDecode => ({
  * Decode of a Flight denial: its own 401 / 403 kind is read off the rows, which its class label never names. An
  * ambiguous row fails closed to `unauthenticated` and keeps the ambiguity as `refusesLiveSession`.
  */
-export const flightDenialDecode = (cls: string, kind: RowDenialKind): CodecResponseDecode => ({
+export const flightDenialDecode = (cls: string, kind: RowDenialKind): TargetResponseDecode => ({
   outcome: 'denied',
   denial:
     cls === AUTH_REDIRECT_CLASS
@@ -453,7 +467,7 @@ const HTTP_SWITCHING_PROTOCOLS = 101
  * THE HTTP preamble of a frame transport (WebSocket, Socket.IO): an auth redirect, then any status that is neither
  * `2xx` nor an accepted upgrade; `null` when the response carries frames / a body to decode.
  */
-export function httpPreamble(res: ProtocolResponseView): CodecResponseDecode | null {
+export function httpPreamble(res: ProtocolResponseView): TargetResponseDecode | null {
   const redirect = authRedirectDecode(res)
   if (redirect) return redirect
   return isHttp2xxStatus(res.status) || res.status === HTTP_SWITCHING_PROTOCOLS

@@ -1,3 +1,4 @@
+import type { TemporalRevocationCausalReject } from '../../../kernel/causal/adapters/temporal-revocation-adapter.ts'
 import type { TemporalRevocationRejectCode } from '../../../kernel/oracles/family-5.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
@@ -45,8 +46,37 @@ const KERNEL = {
   fresh_login_denial_inconclusive: 'flash_suppliable',
   // The identical login still succeeds: this revocation never took effect (an unapplied reset is retried, never refuted).
   fresh_login_still_granted: 'flash_suppliable',
+  // LKD W0d: the `adaptTemporalRevocation` codes no table named. Each keeps the class an unregistered code already read
+  // as, so naming them admits no new lead; `satisfies` now fails `tsc` on the next unnamed one.
+  anon_control_straddles_revocation: 'inconclusive',
+  effect_baseline_after_revoke: 'inconclusive',
+  effect_precedes_revoke: 'inconclusive',
+  effect_witness_other_grant: 'inconclusive',
+  effect_witness_unbound: 'inconclusive',
+  fresh_login_after_baseline: 'inconclusive',
+  fresh_login_denied: 'inconclusive',
+  fresh_login_not_bound: 'inconclusive',
+  fresh_login_refusal_precedes_revoke: 'inconclusive',
+  grant_event_after_baseline: 'inconclusive',
+  host_order_partially_stamped: 'inconclusive',
+  login_repeat_precedes_revoke: 'inconclusive',
+  own_read_after_revoke: 'inconclusive',
+  pre_grant_control_after_grant: 'inconclusive',
+  replay_is_issuer_session: 'inconclusive',
+  replay_precedes_effect: 'inconclusive',
+  replay_precedes_fresh_login_refusal: 'inconclusive',
+  revocation_effect_authz_only: 'inconclusive',
+  revocation_effect_on_replayed_surface: 'inconclusive',
+  revocation_effect_redirect_not_login_challenge: 'inconclusive',
+  revocation_effect_redirect_unlike_anon: 'inconclusive',
+  sibling_grant_reissued: 'inconclusive',
+  sibling_grant_unserved: 'inconclusive',
 } as const satisfies Record<
-  Exclude<TemporalRevocationRejectCode, keyof typeof REFUTED>,
+  Exclude<
+    TemporalRevocationRejectCode | TemporalRevocationCausalReject,
+    // `reject-codes/shared.ts` owns this one for every anonymous control.
+    keyof typeof REFUTED | 'anon_control_inconclusive'
+  >,
   NonRefutedRejectClass
 > &
   Record<string, NonRefutedRejectClass>

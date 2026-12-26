@@ -10,6 +10,7 @@
  *  - `external_flow` `auth-handshake:<label>`: tenant = the handshake's IdP-attributed principal (else `null`,
  *    tenant-unattributed), authenticated by the run-HMAC fingerprint of the captured credential set.
  */
+import { AUTH_HANDSHAKE_PERSONA_PREFIX } from './persona-aliases.ts'
 import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import type {
@@ -181,9 +182,6 @@ interface VaultGenerationLogin {
   readonly minted: readonly string[]
 }
 
-/** Persona id namespace of every host-registered `external_flow` handshake persona (`auth-handshake:<label>`). */
-export const AUTH_HANDSHAKE_PERSONA_PREFIX = 'auth-handshake:'
-
 const externalPersonaOf = (label: string): string => `${AUTH_HANDSHAKE_PERSONA_PREFIX}${label}`
 
 /** Whether a handshake hop's response set any cookie on its jar (a carrier-isolated ride needs a cookie-less flow). */
@@ -241,7 +239,7 @@ export function openRoundAuthHandshake(
   ): Promise<{ readonly res: RuntimeHttpResponse; readonly ref: HandshakeLedgerRef }> => {
     const origin = new URL(req.url).origin
     // The hop's one dial: its quiesce lane, custody, socket and recorded fork scope all read it.
-    const dial = await hopDialOf(core, state, origin, ROUND_DIAL, req.method ?? 'GET')
+    const dial = await hopDialOf(core, state, origin, ROUND_DIAL)
     const quiesce = await roundHopQuiesceOf(
       core,
       state,
@@ -308,7 +306,7 @@ export function openRoundAuthHandshake(
         const own = await ledgerSend(generation, persona, { ...read, session: sessionKey }, minted)
         return { anonControl: anon.ref, minted: own.ref }
       }
-      const dial = await hopDialOf(core, state, core.targetOrigin, ROUND_DIAL, 'POST')
+      const dial = await hopDialOf(core, state, core.targetOrigin, ROUND_DIAL)
       const { forkDial = null } = forkDialWireOf(dial)
       const login = await vault.loginPersona(persona, sessionKey, state.caller, liveness, forkDial)
       // A session the wire denied is released here: it never registers, so round teardown never sees it.

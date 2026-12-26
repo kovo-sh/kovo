@@ -12,8 +12,9 @@
  *     and reset the slot, so no leftover byte ever reaches a later query; the next read spawns fresh;
  *   - a frame settles only whole: bytes past its sentinel, a raw NUL or invalid UTF-8 reject its query
  *     (`protocol_invalid`) and reset the slot, never a success first;
- *   - {@link drainReadSessions} ends every child and waits for its exit, so a warm reset (`DROP TABLE`) or a fork's
- *     removal never races an open client;
+ *   - {@link drainReadSessions} ends the children of its scope and waits for their exit: every one before a fork's
+ *     removal, the snapshot children alone before a warm reset (`DROP TABLE`, `TRUNCATE`). Only a transaction holds a
+ *     lock between statements, so the idle ordinary client stays connected across the reset;
  *   - the executor's `lifetimeSignal` (the run's lifetime) kills every session at once and refuses new ones, so warm
  *     snapshot restores (`DROP DATABASE`) never race a live client;
  *   - a read snapshot (`SqlClient.readSnapshot`) holds one read-only transaction open across its statements on a SECOND
@@ -396,19 +397,20 @@ async function turn(prior: Promise<void>, signal: AbortSignal): Promise<void> {
   await Promise.race([prior, aborted.promise])
 }
 
+type SessionUse = 'reads' | 'snapshots'
+
+/** Which sessions a drain ends: every one, or those that may hold a transaction open. */
+export type DrainScope = 'all' | 'snapshots'
+
 /** One spawner's sessions, and every child of theirs still being reaped. */
 interface SpawnerSessions {
-  readonly sessions: Map<string, ReadSession>
+  readonly sessions: Map<string, { readonly use: SessionUse; readonly session: ReadSession }>
   readonly reaping: Set<Promise<void>>
 }
 
 const sessionsBySpawner = new WeakMap<PersistentSpawner, SpawnerSessions>()
 
-function sessionFor(
-  wire: SessionWire,
-  spawner: PersistentSpawner,
-  use: 'reads' | 'snapshots',
-): ReadSession {
+function sessionFor(wire: SessionWire, spawner: PersistentSpawner, use: SessionUse): ReadSession {
   assertSandboxRuleArgv(wire.argv, 'lab')
   let owned = sessionsBySpawner.get(spawner)
   if (owned === undefined) {
@@ -417,25 +419,29 @@ function sessionFor(
     addAbortListener(spawner.lifetimeSignal, () => sessions.clear())
   }
   const key = [use, ...wire.argv].join('\0')
-  let session = owned.sessions.get(key)
-  if (session === undefined) {
-    session = new ReadSession(wire, spawner, owned.reaping)
-    if (!spawner.lifetimeSignal.aborted) owned.sessions.set(key, session)
-  }
+  const kept = owned.sessions.get(key)
+  if (kept !== undefined) return kept.session
+  const session = new ReadSession(wire, spawner, owned.reaping)
+  if (!spawner.lifetimeSignal.aborted) owned.sessions.set(key, { use, session })
   return session
 }
 
 /**
- * Ends every read session of `executor` and settles once each child is gone (rejects when one outlives its kill): call
- * it before resetting or removing the databases they read. A query still running is rejected; a later one spawns afresh.
+ * Ends the read sessions of `executor` in `scope` and settles once each child is gone (rejects when one outlives its
+ * kill): call it before resetting (`snapshots`) or removing (`all`) the databases they read. A query still running on
+ * one is rejected; a later one spawns afresh.
  */
-export async function drainReadSessions(executor: DbPlantExecutor): Promise<void> {
+export async function drainReadSessions(
+  executor: DbPlantExecutor,
+  scope: DrainScope,
+): Promise<void> {
   const spawner = executor.readSession
   if ('kind' in spawner) return
   const owned = sessionsBySpawner.get(spawner)
   if (owned === undefined) return
   const reason = new Error('DB read session: drained before its database is reset or removed')
-  for (const session of owned.sessions.values()) session.end(reason, 'eof')
+  for (const { use, session } of owned.sessions.values())
+    if (scope === 'all' || use === 'snapshots') session.end(reason, 'eof')
   const children = owned.reaping.size
   await Promise.all(owned.reaping)
   drainedBeforeReset.publish({ children })
@@ -482,7 +488,7 @@ function clientOver(
     runOnce(conn, await clientOf(signal), { kind: 'one_shot', access, sql }, executor, signal)
   const spawner = executor.readSession
   if ('kind' in spawner) return { run: oneShot, readSnapshot: oneShotSnapshot(spawner, oneShot) }
-  const session = async (use: 'reads' | 'snapshots', signal: AbortSignal): Promise<ReadSession> => {
+  const session = async (use: SessionUse, signal: AbortSignal): Promise<ReadSession> => {
     const { wire } = DRIVERS[conn.engine]
     const client = await clientOf(signal)
     const sessionWire: SessionWire = {

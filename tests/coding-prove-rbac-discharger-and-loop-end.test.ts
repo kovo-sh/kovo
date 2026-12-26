@@ -13,8 +13,8 @@
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
+import type { AutoArmerPlan } from '../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import {
-  type AutoArmerPlan,
   type GoalState,
   type TacticLoopEnd,
   goalStateOf,

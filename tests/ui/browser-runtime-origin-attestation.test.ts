@@ -101,7 +101,9 @@ async function visit(
     priorNonces: NO_PRIOR_NONCES,
   })
   const page = await browser.newPage()
-  assert.equal(await attestor.attachToPage(page as unknown as PlaywrightPage), true)
+  assert.deepEqual(await attestor.attachToPage(page as unknown as PlaywrightPage), {
+    kind: 'attached',
+  })
   const settled = page.waitForEvent('console', { predicate: m => m.text() === SETTLED })
   await page.goto(`${server.origin}${path}`)
   await settled

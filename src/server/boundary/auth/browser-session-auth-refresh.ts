@@ -5,7 +5,7 @@
  * the run's modified paths admitted its verify path. It loads the persisted `storageState` into a fresh headless context
  * (`auth-browser-session.ts`) and lets the app's own JS SDK rotate its short-lived session material.
  */
-import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { requireCanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   commitCapturedSession,
   captureSecrets,
@@ -16,7 +16,11 @@ import {
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { custodyScopeOf } from '../custody/session-snapshot-codec.ts'
 import { schemefulSite } from '../../public-suffix.ts'
-import { readContextStorageState, seedContextSessionStorage } from './context-storage-state.ts'
+import {
+  carryUnreadPlanes,
+  readContextStorageState,
+  seedContextSessionStorage,
+} from './context-storage-state.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -298,7 +302,7 @@ export async function refreshBrowserSession(
       },
     })
 
-    const rawFreshState = await readContextStorageState(context, page)
+    const freshRead = await readContextStorageState(context, page)
     throwIfRefreshAborted(signal, 'while reading storage state')
     // A post-liveness same-document history update on the verified origin + pathname (an SDK stripping handshake
     // query params via `replaceState`) keeps the verified document; any new document or route change refuses.
@@ -322,7 +326,9 @@ export async function refreshBrowserSession(
         }),
       )
     }
-    const freshJar = normalizePlaywrightStorageState(rawFreshState)
+    const freshJar = normalizePlaywrightStorageState(
+      carryUnreadPlanes(freshRead, inputStorageState, requireCanonicalOrigin(settledUrl)),
+    )
     const { exchanges } = await observer.settleCustody()
     throwIfRefreshAborted(signal, 'while settling the wire record')
     const normalizedFreshState = {

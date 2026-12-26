@@ -44,6 +44,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // 1 + 2: distinct-object witnesses and their ranked, intentionally-open-only fallback
@@ -292,7 +293,7 @@ async function collectionGateScenario(ownerReplayStatus: 200 | 403) {
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: h.responseBody ?? '',
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${h.actorPersona}`,
+      ...custodyStamps({ sessionGeneration: `gen-${h.actorPersona}` }),
     } satisfies LiveRoleDenialExchange)
   let round: RecordedProveExchange[] = []
   const push = (h: RecordedProveExchange, ledgerToo = false) => {

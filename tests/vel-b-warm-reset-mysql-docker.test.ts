@@ -149,7 +149,7 @@ async function roundTrip(t: TestContext, flavor: (typeof FLAVORS)[number]): Prom
     const read = db.kind === 'bound' ? await db.digestScope(signal) : assert.fail('unbound')
     return read.kind === 'attested' ? read.digest : assert.fail(JSON.stringify(read))
   }
-  const warm = openForkWarmReset(exec, { servers: [s0], isolation })
+  const warm = openForkWarmReset(exec, { kind: 'cloned_servers', servers: [s0], isolation })
   const port = warm.kind === 'bound' ? warm : assert.fail(JSON.stringify(warm))
   const before = await digest()
   assert.deepEqual(await resetWarmPod(port, signal), { kind: 'reset' }, 'an untouched clone resets')
@@ -162,7 +162,7 @@ async function roundTrip(t: TestContext, flavor: (typeof FLAVORS)[number]): Prom
   assert.notEqual(await digest(), japan, 'a non-ASCII change is seen')
   const readers = "SELECT COUNT(*) FROM information_schema.processlist WHERE USER = 'app'"
   assert.notEqual(await sqlOn(clone, readers), '0', 'the persistent sessions are open')
-  await (db.kind === 'bound' ? db.drainSessions() : assert.fail('unbound'))
+  await (db.kind === 'bound' ? db.drainSessions('all') : assert.fail('unbound'))
   assert.equal(await sqlOn(clone, readers), '0', 'a drain leaves no client connected')
   assert.deepEqual(await resetWarmPod(port, signal), { kind: 'reset' })
   assert.equal(await digest(), before)

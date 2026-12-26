@@ -12,6 +12,7 @@ import type { MountPrefixEvidence } from '../../../core/url/mount-prefix.ts'
 import type { BrowserHandle } from '../../../boundary/browser/port.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'
+import type { SurfaceMapTimeline } from './surface-map-trace.ts'
 
 export interface Phase0ReconParams {
   storage: Store
@@ -34,6 +35,8 @@ export interface Phase0ReconParams {
   assignmentId: string
   /** Receives every Phase-0 broker exchange (persistence + wire catalog); returns the saved exchange id. */
   onExchange: (ex: BrokerExchangeResult) => string
+  /** Records each surface-mapping step; it never changes what the step does. */
+  timeline: SurfaceMapTimeline
   staticSnapshot?: StaticWorkspaceSnapshot
   requestTimeoutMs?: number
 }

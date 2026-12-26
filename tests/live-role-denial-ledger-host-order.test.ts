@@ -13,6 +13,7 @@ import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:4311'
 const TENANT = 'acct-7'
@@ -37,7 +38,7 @@ const hop = (who: Who, o: Partial<Hop> = {}): Hop => ({
   requestHeaders: { accept: 'application/json', authorization: `Bearer ${who}-tok` },
   responseHeaders: { 'content-type': 'application/json' },
   responseBody: JSON.stringify({ id: 'b_owner_4', name: 'roadmap' }),
-  sessionGeneration: `gen-${who}-1`,
+  ...custodyStamps({ sessionGeneration: `gen-${who}-1` }),
   ...o,
 })
 const ownerRead = () => hop('owner')

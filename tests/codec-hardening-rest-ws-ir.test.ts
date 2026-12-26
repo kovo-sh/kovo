@@ -268,10 +268,10 @@ describe('REST codec: JSON scalars, substantive data, oversized and nested envel
     assert.equal(isSubstantive(deep), true)
   })
 
-  test('oversized 2xx JSON response fails closed to error', () => {
+  test('oversized 2xx JSON response is a host ceiling, never a target outcome', () => {
     const body = JSON.stringify({ items: 'x'.repeat(300_000) })
     const res = decodeProtocolResponse(REST_GET, { status: 200, body })
-    assert.equal(res.outcome, 'error')
+    assert.equal(res.outcome, 'host_ceiling')
     assert.equal(res.hasSubstantiveData, false)
   })
 

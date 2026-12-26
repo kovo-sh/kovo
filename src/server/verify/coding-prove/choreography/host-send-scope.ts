@@ -7,7 +7,7 @@
  * parent transcript afterwards (success, rejection or throw alike), so the parent's later settlements and diagnostics
  * see every wire fact the host produced; nothing is dropped.
  */
-import type { ArmerCounterSink } from './spine.ts'
+import type { ArmerCounterSink } from './arm-plan.ts'
 import { newProveRoundBindings } from '../prove-explicit-bindings.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { type RoundState, subRoundOf } from '../prove-round-state.ts'

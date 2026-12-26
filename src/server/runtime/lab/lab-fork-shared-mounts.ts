@@ -42,6 +42,8 @@ export type ForkFsSentinel =
  */
 export interface ForkSentinelWriteDir {
   readonly hostDir: string
+  /** Its in-container target. */
+  readonly writeDir: string
   readonly own: readonly ForkOwnMount[]
   readonly added: readonly string[]
 }
@@ -140,15 +142,16 @@ export function mintForkSentinelWriteDir(
       throw new Error(`lab fork: the FS sentinel bind at ${target} has no mount value`)
     return value
   }
+  const { writeDir } = spec
   const hostDir = mkdtempSync(join(spec.hostDir, 'fork-'))
   try {
     chmodSync(hostDir, 0o777)
     const writeValue = valueOf(spec.writeDir, false, hostDir)
     const readValue = (): string => valueOf(spec.readPath, true, join(spec.hostDir, 'read'))
-    if (live === undefined) return { hostDir, own: [], added: [writeValue, readValue()] }
+    if (live === undefined) return { hostDir, writeDir, own: [], added: [writeValue, readValue()] }
     const own: ForkOwnMount[] = [{ live, value: writeValue }]
     if (liveRead !== undefined) own.push({ live: liveRead, value: readValue() })
-    return { hostDir, own, added: [] }
+    return { hostDir, writeDir, own, added: [] }
   } catch (error) {
     rmSync(hostDir, { recursive: true, force: true })
     throw error

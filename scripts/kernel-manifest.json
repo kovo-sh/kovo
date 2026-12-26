@@ -56,6 +56,7 @@
     "src/server/kernel/causal/adapters/browser-message-parity.ts",
     "src/server/kernel/causal/adapters/browser-navigation-exec-adapter.ts",
     "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+    "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts",
     "src/server/kernel/causal/adapters/disclosure-grant-provenance.ts",
     "src/server/kernel/causal/adapters/exported-artifact-causal-adapter.ts",
     "src/server/kernel/causal/adapters/grant-window-hops.ts",
@@ -67,6 +68,7 @@
     "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
     "src/server/kernel/causal/adapters/off-wire-handle-hop.ts",
     "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
+    "src/server/kernel/causal/adapters/parser-cache-diff-adapter.ts",
     "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
     "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
@@ -181,6 +183,7 @@
     "src/server/kernel/invariants/victim-setup-idor-response.ts",
     "src/server/kernel/invariants/victim-setup-idor.ts",
     "src/server/kernel/ir/oracle-invariants-types.ts",
+    "src/server/kernel/ir/persona-privilege.ts",
     "src/server/kernel/ir/proof-receipt-types.ts",
     "src/server/kernel/ir/transcript-entry.ts",
     "src/server/kernel/ir/types-delta.ts",
@@ -1761,6 +1764,14 @@
       ]
     },
     {
+      "file": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/causal/adapters/disclosure-grant-provenance.ts",
       "reasons": [
         "kernel_directory"
@@ -1862,6 +1873,14 @@
       "reachableFrom": [
         "src/server/kernel/causal/effects/oob-blind-exec-effect.ts::re-export"
       ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/parser-cache-diff-adapter.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
@@ -3359,6 +3378,14 @@
       "reachableFrom": [
         "src/server/oracle-invariants.ts::re-export"
       ]
+    },
+    {
+      "file": "src/server/kernel/ir/persona-privilege.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/ir/proof-receipt-types.ts",

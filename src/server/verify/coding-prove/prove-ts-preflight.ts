@@ -25,7 +25,8 @@
  * `ts.createProgram`, so each call re-checks one small file.
  */
 import { dirname, join } from 'node:path'
-import ts from 'typescript-v6'
+import type ts from 'typescript-v6'
+import { compiler } from './ts-compiler.ts'
 import { renderKovoSdkBaseDts } from './kovo-sdk-dts.ts'
 import { renderProveRealmDts } from './prove-realm-dts.ts'
 import type { ScriptPoint } from './prove-ts-typecheck.ts'
@@ -74,15 +75,17 @@ const asRound = (script: string, form: ScriptForm): string =>
     : `void (async () => (\n${expressionSourceOf(script)}\n))()\n`
 
 const ES_LIB = 'lib.es2022.d.ts'
-const OPTIONS: ts.CompilerOptions = {
-  strict: true,
-  noEmit: true,
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ESNext,
-  lib: [ES_LIB],
-  skipLibCheck: true,
-  types: [],
-}
+let options: ts.CompilerOptions | undefined
+const optionsOf = (): ts.CompilerOptions =>
+  (options ??= {
+    strict: true,
+    noEmit: true,
+    target: compiler().ScriptTarget.ES2022,
+    module: compiler().ModuleKind.ESNext,
+    lib: [ES_LIB],
+    skipLibCheck: true,
+    types: [],
+  })
 
 /** Unknown member (`Property 'x' does not exist on type`, with or without a `Did you mean`). */
 const UNKNOWN_MEMBER_CODES: ReadonlySet<number> = new Set([2339, 2551])
@@ -108,7 +111,8 @@ let last: { readonly key: string; readonly result: TsPreflightResult } | null = 
 
 /** One bundled TypeScript lib file, parsed for its declarations only (never bound into a program). */
 function bundledLib(name: string): ts.SourceFile {
-  const path = join(dirname(ts.getDefaultLibFilePath(OPTIONS)), name)
+  const ts = compiler()
+  const path = join(dirname(ts.getDefaultLibFilePath(optionsOf())), name)
   const text = ts.sys.readFile(path)
   if (text === undefined) throw new Error(`TypeScript lib file missing: ${path}`)
   return ts.createSourceFile(name, text, ts.ScriptTarget.ES2022)
@@ -116,13 +120,14 @@ function bundledLib(name: string): ts.SourceFile {
 
 /** The SDK and realm declarations (both fixed for the process) and the lib files, each parsed once. */
 function openPreflightHost(): PreflightHost {
+  const ts = compiler()
   const sdk = ts.createSourceFile(SDK_FILE, renderKovoSdkBaseDts(), ts.ScriptTarget.ES2022)
   const realmText = renderProveRealmDts(ES_LIB, sdk, bundledLib)
   const files = new Map<string, ts.SourceFile | undefined>([
     [SDK_FILE, sdk],
     [REALM_FILE, ts.createSourceFile(REALM_FILE, realmText, ts.ScriptTarget.ES2022)],
   ])
-  const host = ts.createCompilerHost(OPTIONS)
+  const host = ts.createCompilerHost(optionsOf())
   const baseGet = host.getSourceFile.bind(host)
   const baseExists = host.fileExists.bind(host)
   host.getSourceFile = (name, lang, ...rest) => {
@@ -140,10 +145,11 @@ function openPreflightHost(): PreflightHost {
 }
 
 function programOf(personaDts: string, round: string): ts.Program {
+  const ts = compiler()
   const { host, load } = (shared ??= openPreflightHost())
   load(personaDts, round)
   const roots = [REALM_FILE, SDK_FILE, PERSONA_FILE, SCRIPT_FILE]
-  previous = ts.createProgram(roots, OPTIONS, host, previous)
+  previous = ts.createProgram(roots, optionsOf(), host, previous)
   return previous
 }
 
@@ -165,7 +171,7 @@ interface SdkMisuse {
 
 /** The name a call's callee resolves through (`kovo.http` -> `http`). */
 const calleeNameOf = (call: ts.CallExpression | ts.NewExpression): ts.Expression | ts.MemberName =>
-  ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression
+  compiler().isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression
 
 const declaredInSdk = (symbol: ts.Symbol | undefined): boolean =>
   symbol?.declarations?.some(d => d.getSourceFile().fileName === SDK_FILE) ?? false
@@ -175,6 +181,7 @@ const declaredInSdk = (symbol: ts.Symbol | undefined): boolean =>
  * chain link (`kovo.future?.()`, `kovo.experimental?.value`): a deliberate feature probe, never refused.
  */
 function isGuardedRead(n: ts.PropertyAccessExpression): boolean {
+  const ts = compiler()
   const p = n.parent
   if (ts.isTypeOfExpression(p)) return true
   return (
@@ -194,6 +201,7 @@ const sdkType = (t: ts.Type): boolean =>
 
 /** The constituents of `t` without `undefined` / `null` when the SDK declares every one of them; else `[]`. */
 function sdkConstituents(t: ts.Type): readonly ts.Type[] {
+  const ts = compiler()
   if (declaredInSdk(t.aliasSymbol) && !t.isUnion()) return [t]
   const nullish = ts.TypeFlags.Undefined | ts.TypeFlags.Null
   const parts = (t.isUnion() ? t.types : [t]).filter(p => (p.flags & nullish) === 0)
@@ -225,6 +233,7 @@ function sdkUnknownMember(
   pos: number,
   sf: ts.SourceFile,
 ): SdkMisuse | null {
+  const ts = compiler()
   const read = chain.find(
     (n): n is ts.PropertyAccessExpression =>
       ts.isPropertyAccessExpression(n) && n.name.getStart(sf) === pos && !isGuardedRead(n),
@@ -243,6 +252,7 @@ function sdkExcessKey(
   pos: number,
   sf: ts.SourceFile,
 ): SdkMisuse | null {
+  const ts = compiler()
   const literal = chain.findLast(
     (n): n is ts.ObjectLiteralExpression =>
       ts.isObjectLiteralExpression(n) && n.properties.some(p => p.name?.getStart(sf) === pos),
@@ -254,6 +264,7 @@ function sdkExcessKey(
 
 /** The string literals a parameter type admits, as TypeScript spells them (template patterns are not listed). */
 const stringValuesOf = (checker: ts.TypeChecker, t: ts.Type): readonly string[] => {
+  const ts = compiler()
   const base = checker.getBaseConstraintOfType(t) ?? t
   return (base.isUnion() ? base.types : [base])
     .filter(p => (p.flags & ts.TypeFlags.StringLiteral) !== 0)
@@ -267,6 +278,7 @@ function sdkRefusedLiteral(
   pos: number,
   sf: ts.SourceFile,
 ): SdkMisuse | null {
+  const ts = compiler()
   for (const arg of chain) {
     if (!ts.isStringLiteralLike(arg) || arg.getStart(sf) !== pos) continue
     const call = arg.parent
@@ -289,6 +301,7 @@ function sdkRefusedLiteral(
 
 /** Arguments a declared signature cannot run without (no `?`, no default, no rest); `null`: no declaration to read. */
 function requiredArgCountOf(sig: ts.Signature): number | null {
+  const ts = compiler()
   const decl = sig.getDeclaration() as ts.SignatureDeclaration | undefined
   if (decl === undefined) return null
   return decl.parameters.filter(
@@ -311,6 +324,7 @@ function sdkMissingArgument(
   pos: number,
   sf: ts.SourceFile,
 ): SdkMisuse | null {
+  const ts = compiler()
   const omits = chain.some(n => {
     if (!ts.isCallExpression(n) && !ts.isNewExpression(n)) return false
     const callee = calleeNameOf(n)
@@ -336,6 +350,7 @@ function undefinedValueAt(
   pos: number,
   sf: ts.SourceFile,
 ): ts.Identifier | null {
+  const ts = compiler()
   const id = chain.at(-1)
   if (id === undefined || !ts.isIdentifier(id) || id.getStart(sf) !== pos) return null
   const p = id.parent
@@ -346,6 +361,7 @@ function undefinedValueAt(
 
 /** `id` roots an unconditional call / `new` (`id()`, `new id()`, `id.member()`), no optional-chain link on the way. */
 function rootsCall(id: ts.Identifier): boolean {
+  const ts = compiler()
   let n: ts.Expression = id
   for (;;) {
     const p: ts.Node = n.parent
@@ -361,20 +377,24 @@ function rootsCall(id: ts.Identifier): boolean {
 }
 
 /** `&&` / `||` / `??` and their assignments evaluate the right operand only on some paths. */
-const SHORT_CIRCUIT: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.AmpersandAmpersandToken,
-  ts.SyntaxKind.BarBarToken,
-  ts.SyntaxKind.QuestionQuestionToken,
-  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
-  ts.SyntaxKind.BarBarEqualsToken,
-  ts.SyntaxKind.QuestionQuestionEqualsToken,
-])
+const shortCircuits = (kind: ts.SyntaxKind): boolean => {
+  const ts = compiler()
+  return (
+    kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+    kind === ts.SyntaxKind.BarBarToken ||
+    kind === ts.SyntaxKind.QuestionQuestionToken ||
+    kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken ||
+    kind === ts.SyntaxKind.BarBarEqualsToken ||
+    kind === ts.SyntaxKind.QuestionQuestionEqualsToken
+  )
+}
 
 /** `n` under `p` runs only on some paths (a branch, a short-circuit operand, a loop body, a handler), or a throw there lands in a `catch`. */
 function isConditionalOrCaught(p: ts.Node, n: ts.Node): boolean {
+  const ts = compiler()
   if (ts.isIfStatement(p)) return n !== p.expression
   if (ts.isConditionalExpression(p)) return n !== p.condition
-  if (ts.isBinaryExpression(p)) return n === p.right && SHORT_CIRCUIT.has(p.operatorToken.kind)
+  if (ts.isBinaryExpression(p)) return n === p.right && shortCircuits(p.operatorToken.kind)
   if (ts.isWhileStatement(p)) return n === p.statement
   if (ts.isForStatement(p)) return n === p.statement || n === p.incrementor
   if (ts.isForInStatement(p) || ts.isForOfStatement(p)) return n !== p.expression
@@ -388,6 +408,7 @@ function isConditionalOrCaught(p: ts.Node, n: ts.Node): boolean {
  * it, or a `throw` a `catch` inside that statement absorbs (an uncaught throw fails the round on that path anyway).
  */
 function exitsBefore(block: ts.Block, n: ts.Node): boolean {
+  const ts = compiler()
   const exits = (s: ts.Node, nested: boolean, caught: boolean): boolean => {
     if (ts.isFunctionLike(s) || ts.isClassLike(s)) return false
     if (ts.isReturnStatement(s)) return true
@@ -407,6 +428,7 @@ function exitsBefore(block: ts.Block, n: ts.Node): boolean {
 
 /** `e` with the parentheses wrapping it. */
 function outerOf(e: ts.Node): ts.Node {
+  const ts = compiler()
   let n = e
   while (ts.isParenthesizedExpression(n.parent)) n = n.parent
   return n
@@ -414,12 +436,14 @@ function outerOf(e: ts.Node): ts.Node {
 
 /** The `await` of promise `e` (parenthesized or not): the round sees its rejection there; `null` when nothing awaits it. */
 function awaitOf(e: ts.Expression): ts.AwaitExpression | null {
+  const ts = compiler()
   const p = outerOf(e).parent
   return ts.isAwaitExpression(p) ? p : null
 }
 
 /** The unconditional call of an SDK-declared function taking `arg` directly or as an object-literal argument property. */
 function sdkCallTaking(checker: ts.TypeChecker, arg: ts.Node): ts.CallExpression | null {
+  const ts = compiler()
   let a = arg
   if (ts.isPropertyAssignment(a.parent) && a.parent.initializer === a) a = outerOf(a.parent.parent)
   const call = a.parent
@@ -436,6 +460,7 @@ function sdkCallTaking(checker: ts.TypeChecker, arg: ts.Node): ts.CallExpression
  * proves `f` runs or its throw escapes (a non-SDK callback, a declared function, a promise left to `.then` / `.catch`).
  */
 function surfaceOf(checker: ts.TypeChecker, f: ts.SignatureDeclaration): ts.Expression | null {
+  const ts = compiler()
   if (!ts.isArrowFunction(f) && !ts.isFunctionExpression(f)) return null
   if (f.asteriskToken !== undefined) return null
   const isAsync = f.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false
@@ -459,6 +484,7 @@ function surfaceOf(checker: ts.TypeChecker, f: ts.SignatureDeclaration): ts.Expr
  * its throw surfacing in its caller (`surfaceOf`). Code that may never run, or a `.catch()`-swallowed callback, is not.
  */
 function failsRound(checker: ts.TypeChecker, node: ts.Node): boolean {
+  const ts = compiler()
   let n = node
   for (let p = n.parent; p !== undefined; p = n.parent) {
     if (ts.isFunctionLike(p)) {
@@ -475,15 +501,16 @@ function failsRound(checker: ts.TypeChecker, node: ts.Node): boolean {
 }
 
 const isAssignment = (n: ts.Node): n is ts.BinaryExpression =>
-  ts.isBinaryExpression(n) &&
-  n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-  n.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+  compiler().isBinaryExpression(n) &&
+  n.operatorToken.kind >= compiler().SyntaxKind.FirstAssignment &&
+  n.operatorToken.kind <= compiler().SyntaxKind.LastAssignment
 
 /**
  * The script itself tests for or creates global `name`: `typeof name`, any `globalThis.name` / `globalThis['name']` /
  * `'name' in ...` mention, or a bare assignment to it (sloppy mode creates the global). Its calls may then be reachable.
  */
 function scriptProbesOrDefines(sf: ts.SourceFile, name: string): boolean {
+  const ts = compiler()
   const names = (n: ts.Node): boolean =>
     (ts.isIdentifier(n) && n.text === name) || (ts.forEachChild(n, names) ?? false)
   const literal = (n: ts.Node): boolean => ts.isStringLiteralLike(n) && n.text === name
@@ -520,6 +547,7 @@ const headOf = (d: ts.Diagnostic): string =>
   typeof d.messageText === 'string' ? d.messageText : d.messageText.messageText
 
 function findingOf(sf: ts.SourceFile, d: ts.Diagnostic): TsPreflightFinding {
+  const ts = compiler()
   const { line, character } = sf.getLineAndCharacterOfPosition(d.start ?? 0)
   // Wrapper line 0 is the IIFE header: wrapper line N (0-based) is script line N (1-based), clamped onto the script.
   return {

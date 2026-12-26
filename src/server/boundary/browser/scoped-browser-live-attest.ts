@@ -20,7 +20,10 @@
  * The witness is read through the lease's host-only `LiveNavCustody.execWitness` (never handed to a script); a page no
  * live lease backs answers {@link NO_LIVE_LEASE} (fail closed: no witness, no confirmation).
  */
-import type { RuntimeBrowserAttestation } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeBrowserAttestation,
+  RuntimeBrowserBindingAttachment,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type { PlaywrightLivePage as Page } from './launch.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
 import {
@@ -35,6 +38,7 @@ import {
   type DocumentNavigationFact,
   type RootDocumentResponse,
 } from './browser-session-hydration.ts'
+import { custodyErrorDetail } from './browser-custody-failure.ts'
 
 /** One script-surface channel that carried (or could rewrite requests to carry) an armed nonce into the lease. */
 export type LiveScriptTaint =
@@ -105,7 +109,7 @@ export class LiveExecAttestation {
   /** Every window of the lease the binding was installed on (root + popups), with its install outcome. */
   readonly #windows = new Map<
     Page,
-    { done: Promise<boolean>; state: 'pending' | 'armed' | 'failed' }
+    { done: Promise<RuntimeBrowserBindingAttachment>; state: 'pending' | 'armed' | 'failed' }
   >()
   #sealed: Promise<LiveExecWitnessSnapshot> | null = null
   readonly #scrub: (text: string) => string
@@ -148,7 +152,7 @@ export class LiveExecAttestation {
   async attach(page: Page): Promise<void> {
     if (this.#attestor === null) return
     this.#page = page
-    if (!(await this.#install(this.#attestor, page))) {
+    if ((await this.#install(this.#attestor, page)).kind === 'failed') {
       this.#unarmed = 'binding_install_failed'
       return
     }
@@ -169,26 +173,25 @@ export class LiveExecAttestation {
     await Promise.all([...this.#windows.values()].map(w => w.done))
   }
 
-  #install(attestor: ShortAliasHostExecutionAttestor, page: Page): Promise<boolean> {
+  #install(
+    attestor: ShortAliasHostExecutionAttestor,
+    page: Page,
+  ): Promise<RuntimeBrowserBindingAttachment> {
     const known = this.#windows.get(page)
     if (known !== undefined) return known.done
-    const entry = {
-      done: Promise.resolve(false),
-      state: 'pending' as 'pending' | 'armed' | 'failed',
-    }
-    entry.done = attestor.attachToPage(page).then(
-      ok => {
-        entry.state = ok ? 'armed' : 'failed'
-        return ok
+    const settled = attestor.attachToPage(page).then(
+      receipt => {
+        entry.state = receipt.kind === 'attached' ? 'armed' : 'failed'
+        return receipt
       },
-      (err: unknown) => {
-        console.warn(
-          `C-8 live window binding install failed: ${err instanceof Error ? err.message : String(err)}`,
-        )
+      (err: unknown): RuntimeBrowserBindingAttachment => {
+        const detail = custodyErrorDetail(err)
+        console.warn(`C-8 live window binding install failed: ${detail}`)
         entry.state = 'failed'
-        return false
+        return { kind: 'failed', reason: 'install_rejected', detail }
       },
     )
+    const entry = { done: settled, state: 'pending' as 'pending' | 'armed' | 'failed' }
     this.#windows.set(page, entry)
     return entry.done
   }
@@ -305,6 +308,7 @@ export class LiveExecAttestation {
     return Object.freeze({
       nonce: a.nonce,
       attestation: Object.freeze({
+        binding: a.binding,
         verified: a.verified,
         callbackCount: a.callbackCount,
         rejectedAttempts: a.rejectedAttempts,

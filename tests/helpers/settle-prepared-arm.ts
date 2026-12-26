@@ -3,7 +3,7 @@
  * settlement, after the host's real preparation step.
  */
 import type { ProofScriptInput } from '../../src/server/core/ports/kovo-scan-runtime.ts'
-import { resolveAutoArmerPlan } from '../../src/server/verify/coding-prove/choreography/spine.ts'
+import { resolveAutoArmerPlan } from '../../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import { settlePreparedArm } from '../../src/server/verify/coding-prove/prepared-arm-settlement.ts'
 import type { ProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import type {

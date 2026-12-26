@@ -24,7 +24,7 @@ import {
   parseProveHeader,
   type ProveHeader,
 } from '../../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
-import { failureCauseCodesOf } from '../../src/server/engine/coding-swarm/run-failure-settlement.ts'
+import { failureCauseCodesOf } from '../../src/server/engine/coding-swarm/failure-cause-codes.ts'
 import type { HostReceiptSettlement } from '../../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import {
   type VerifySettlementSource,

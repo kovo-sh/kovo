@@ -1,9 +1,11 @@
 /**
- * REPEAT_PATCH_TRIPWIRE (AGENTS.md "Systemic fixes" rule 6, enforced before a worker spawns): an `implement` job that
+ * REPEAT_PATCH_TRIPWIRE (AGENTS.md "Systemic fixes" rule 6, enforced before a worker spawns): a bugfix-shaped
+ * (`isBugfixShapedJob`: feature, council, migration and net-deletion jobs pass) `implement` job that
  * leases a `src/server/**` file with >= 2 bugfix commits in the last 72 hours fails closed with
  * `REPEAT_PATCH_TRIPWIRE_TRIGGERED` (exit 2 at `--validate`, launch, `--dag` and `--append`, appender and runner pickup
  * alike: the one caller is `validateDispatchJobs`), unless the job names one of:
- *   - `--systemic-redesign <report>` / DAG `"systemicRedesign"`: an existing, non-empty audit / council report;
+ *   - `--systemic-redesign <report>` / DAG `"systemicRedesign"`: an existing, structured audit / council report
+ *     (`reportProblem`);
  *   - red main: `main-red.lock` on disk (state location `gate`), or `--emergency red-main` / DAG `"emergency"`;
  *   - `--emergency fp-p0` with a non-empty `--emergency-ref <ref>` / DAG `"emergencyRef"`;
  *   - `--emergency post-merge-p0` with a ref: the fix-forward of an open post-merge review P0. The automated P0
@@ -11,9 +13,10 @@
  *     worker would leave the P0 without an owner while its file stays hot.
  * A malformed exemption (missing report, a ref-bearing emergency without a ref) is rejected even when no leased file is hot.
  *
- * "Bugfix" is the shared `isFixCommit` (repeat-hit-adt-gate.mts), minus `style:` / `chore:` / `test:` / `docs:` subjects
- * and systemic redesigns (`Systemic-redesign: <report>` / `--systemic-redesign <report>` in the commit, or in the merge
- * that landed it). A merged branch counts through its own fix commits, so one landing is never counted twice.
+ * "Bugfix" is the shared `isFixCommit` (repeat-hit-adt-gate.mts), minus every other conventional-commit type (`feat:`,
+ * `refactor:`, `chore:`, ...), commits that only remove `src/server` lines, commits landed by a council / migration /
+ * deletion stream's merge, and systemic redesigns (`Systemic-redesign: <report>` / `--systemic-redesign <report>` in the
+ * commit, or in the merge that landed it). A merged branch counts through its own fix commits, never twice.
  *
  * Lease = the DAG node's `lease`, else (single job, lease-less node) the brief's own lease section.
  */
@@ -56,8 +59,27 @@ type RefEmergency = (typeof REF_EMERGENCIES)[number]
 const EMERGENCIES = ['red-main', ...REF_EMERGENCIES] as const
 type Emergency = (typeof EMERGENCIES)[number]
 /** Conventional-commit types that are never a bugfix, even with a `Fixes:` trailer or "regression" in the subject. */
-const NON_BUGFIX_SUBJECT_RE = /^(?:style|chore|test|docs)(?:\([^)]*\))?!?:/i
+const NON_BUGFIX_SUBJECT_RE =
+  /^(?:style|chore|test|docs|feat|refactor|perf|build|ci)(?:\([^)]*\))?!?:/i
 const SYSTEMIC_MARKER_RE = /^\s*Systemic-redesign:\s*\S|--systemic-redesign[ =]\S/im
+
+/** `Merge agents/<stream> ...`: the stream a merge lands (never the target of a `Merge main into agents/<stream>`). */
+const LANDED_STREAM_RE = /^Merge (?:branch ')?agents\/([\w.-]+)/
+
+/** Streams that are a council refactor, feature or migration whatever else their name says. */
+const PLANNED_STREAM_RE = /^(?:council|tsaf|tsfn|feat|feature)-|-wave-h(?:-|$)/
+/** `fix-*`, `bugfix-*`, `hotfix-*`, `sl-fix-*`, `p<n>*-fix*`, and a trailing `-fix`. */
+const FIX_STREAM_RE = /^(?:fix|bugfix|hotfix|sl-fix)-|^p\d.*-fix|-fix$/
+const DELETION_STREAM_RE = /(?:^|-)(?:delete|retire)-|-(?:cutover|cleanup)/
+/** Tracks whose rows are point patches unless the name says otherwise. */
+const PATCH_TRACK_RE = /^(?:recall|c60)-/
+/** An approved architecture decision, anywhere in the brief. */
+const COUNCIL_BRIEF_RE =
+  /\bcouncil\b[^\n]*\b(?:blueprint|architecture|refactor)|\bDECISION:[^\n]*\brefactor/i
+/** Non-bugfix scope stated by the title or goal; a prohibition ("do not refactor") states none. */
+const PLANNED_SCOPE_RE =
+  /(?<!\b(?:no|not|never|without|avoid)\s(?:an?\s|any\s)?)\b(?:refactor|migrat(?:e|ion)|feature|net[- ](?:code[- ])?deletion|dead[- ]code|cutover)/i
+const BUGFIX_SCOPE_RE = /\b(?:bug[- ]?fix|hotfix|point[- ]fix)|^(?:#\s+)?(?:[-*]\s+)?fix\b/im
 
 type Env = Readonly<Record<string, string | undefined>>
 type UsageErrorCtor = new (message: string) => Error
@@ -113,17 +135,103 @@ export function repeatPatchExemptionFields(
   }
 }
 
+/** What a stream's name alone says about its job. */
+function streamShape(stream: string): 'bugfix' | 'exempt' | 'unnamed' {
+  if (PLANNED_STREAM_RE.test(stream)) return 'exempt'
+  if (FIX_STREAM_RE.test(stream)) return 'bugfix'
+  if (DELETION_STREAM_RE.test(stream)) return 'exempt'
+  return PATCH_TRACK_RE.test(stream) ? 'bugfix' : 'unnamed'
+}
+
+/** Markdown lines outside fenced code. */
+function proseLines(text: string): string[] {
+  let fenced = false
+  return text.split('\n').filter(line => {
+    const fence = /^\s*(?:```|~~~)/.test(line)
+    if (fence) fenced = !fenced
+    return !fence && !fenced
+  })
+}
+
+/** The brief's title, preamble and goal: where it states its own scope (never its rules or verification boilerplate). */
+function briefScope(text: string): string {
+  let inScope = true
+  return proseLines(text)
+    .filter(line => {
+      if (/^##\s/.test(line)) inScope = /^##\s+(?:goal|objective|task|summary)\b/i.test(line)
+      return inScope
+    })
+    .join('\n')
+}
+
+/**
+ * The one job classifier of the dispatcher tripwire, the drainer and fleet-snapshot: only a point bugfix is gated. The
+ * stream name (a backlog row's id) decides; an uninformative name defers to the scope its brief states.
+ */
+export function isBugfixShapedJob(job: {
+  readonly stream: string
+  /** null: unreadable, so only the name can say (the unreadable brief is its own bounce). */
+  readonly briefText: string | null
+}): boolean {
+  const shape = streamShape(job.stream)
+  if (shape !== 'unnamed') return shape === 'bugfix'
+  if (job.briefText === null || COUNCIL_BRIEF_RE.test(job.briefText)) return false
+  const scope = briefScope(job.briefText)
+  return BUGFIX_SCOPE_RE.test(scope) && !PLANNED_SCOPE_RE.test(scope)
+}
+
 const isSystemic = (body: string): boolean => SYSTEMIC_MARKER_RE.test(body)
 
-/** Commits brought in by a merge that itself carries the systemic-redesign marker. */
-function systemicLandingShas(repoDir: string): Set<string> {
-  const grep = ['-i', '--grep=systemic-redesign', '--format=%H%x1f%B%x1e']
-  const out = git(repoDir, ['log', '--merges', `--since=${WINDOW}`, ...grep, 'HEAD'])
+/**
+ * Commits landed by a merge that carries the systemic-redesign marker or lands an exempt stream. A bugfix stream merged
+ * into an exempt integration branch keeps its own commits countable.
+ */
+function exemptLandingShas(repoDir: string): Set<string> {
+  const log = ['log', `--since=${WINDOW}`, '--format=%H%x1f%P%x1f%B%x1e', 'HEAD']
+  const commits = new Map<string, { parents: string[]; body: string }>()
+  for (const record of git(repoDir, log).split('\x1e')) {
+    const [sha = '', parents = '', body = ''] = record.trim().split('\x1f')
+    if (sha) commits.set(sha, { parents: parents.split(' ').filter(Boolean), body })
+  }
+  /** `from` and its ancestors in the window, minus `stop`. */
+  const reach = (from: string, stop: ReadonlySet<string>): Set<string> => {
+    const seen = new Set<string>()
+    const todo = [from]
+    for (let sha = todo.pop(); sha !== undefined; sha = todo.pop()) {
+      const commit = commits.get(sha)
+      if (!commit || seen.has(sha) || stop.has(sha)) continue
+      seen.add(sha)
+      todo.push(...commit.parents)
+    }
+    return seen
+  }
+  const exempt = new Set<string>()
+  const systemic = new Set<string>()
+  const bugfix = new Set<string>()
+  for (const [sha, { parents, body }] of commits) {
+    const stream = LANDED_STREAM_RE.exec(body)?.[1]
+    const shape = stream === undefined ? 'unnamed' : streamShape(stream)
+    const marked = parents.length > 1 && isSystemic(body)
+    if (!marked && shape === 'unnamed') continue
+    const into = marked ? systemic : shape === 'exempt' ? exempt : bugfix
+    const base = parents[0] === undefined ? new Set<string>() : reach(parents[0], new Set())
+    for (const landed of reach(sha, base)) into.add(landed)
+  }
+  for (const sha of bugfix) exempt.delete(sha)
+  for (const sha of systemic) exempt.add(sha)
+  return exempt
+}
+
+/** Commits that add no `src/server` line and remove at least one. */
+function pureDeletionShas(repoDir: string, top: string): Set<string> {
+  const log = ['log', '--no-merges', `--since=${WINDOW}`, '--numstat', '--format=%x1e%H', 'HEAD']
   const shas = new Set<string>()
-  for (const record of out.split('\x1e')) {
-    const [sha = '', body = ''] = record.trim().split('\x1f')
-    if (!sha || !isSystemic(body)) continue
-    for (const s of git(repoDir, ['rev-list', `${sha}^1..${sha}`]).split('\n')) shas.add(s)
+  for (const record of git(repoDir, [...log, '--', top]).split('\x1e')) {
+    const [sha = '', ...rows] = record.split('\n').filter(Boolean)
+    const stats = rows.map(row => row.split('\t'))
+    // A binary file's `-` count is never '0', so a commit touching one is not a pure deletion.
+    if (stats.every(([added]) => added === '0') && stats.some(([, gone]) => Number(gone) > 0))
+      shas.add(sha)
   }
   return shas
 }
@@ -131,12 +239,14 @@ function systemicLandingShas(repoDir: string): Set<string> {
 /** Every tracked `src/server/**` file of `repoDir`'s HEAD with >= 2 bugfix commits in the window. */
 export function readRepeatPatchedFiles(repoDir: string): RepeatPatchHit[] {
   const top = `:(top)${SERVER_DIR}`
-  const landed = systemicLandingShas(repoDir)
+  const landed = exemptLandingShas(repoDir)
+  const deletions = pureDeletionShas(repoDir, top)
   const isBugfix = (c: Commit) =>
     isFixCommit(c) &&
     !NON_BUGFIX_SUBJECT_RE.test(c.subject) &&
     !isSystemic(c.body) &&
-    !landed.has(c.sha)
+    !landed.has(c.sha) &&
+    !deletions.has(c.sha)
   const byFile = new Map<string, string[]>()
   for (const c of readHistorySince(repoDir, WINDOW, top).filter(isBugfix))
     for (const f of new Set(c.files)) byFile.set(f, [...(byFile.get(f) ?? []), c.sha.slice(0, 12)])
@@ -160,6 +270,26 @@ export const formatRepeatPatchHits = (hits: readonly RepeatPatchHit[]): string =
     .map(h => `${h.file} has ${h.shas.length} bugfixes in the last 72 hours (${h.shas.join(', ')})`)
     .join('; ')
 
+/** Why `text` is not a real audit / council report (null: it is one). Structure only, outside fenced code. */
+function reportProblem(text: string): string | null {
+  if (!text.trim()) return 'is empty'
+  const lines = proseLines(text)
+  if (!lines.some(line => /^#\s+\S.{3,}/.test(line))) return 'has no top-level `# <title>` heading'
+  const first = lines.findIndex(line => /^##\s+\S/.test(line))
+  if (first === -1) return 'has no `## <section>` heading'
+  const sections = lines.slice(first)
+  const prose = sections.filter(line => !/^\s*#/.test(line))
+  if (!prose.some(line => /[\p{L}\p{N}]\S*\s+\S*[\p{L}\p{N}]/u.test(line)))
+    return 'has headings but no body text'
+  const covers = /\b(?:verdict|summary|root cause|architecture|changes|redesign|rationale)\b/i
+  if (
+    sections.filter(line => /^##\s+\S/.test(line)).length < 2 &&
+    !covers.test(sections.join('\n'))
+  )
+    return 'needs a second `##` section, or one covering the verdict, root cause or redesign'
+  return null
+}
+
 /** The job's own named exemption; a malformed one fails closed through `fail`. */
 function namedExemption(job: TripwireJob, fail: (why: string) => never): Exemption {
   const refKind = REF_EMERGENCIES.find(e => e === job.emergency)
@@ -176,7 +306,9 @@ function namedExemption(job: TripwireJob, fail: (why: string) => never): Exempti
       const why = err instanceof Error ? err.message : String(err)
       fail(`job ${job.stream}: ${SYSTEMIC_REDESIGN_FLAG} report is unreadable: ${why}`)
     }
-    if (!text.trim()) fail(`job ${job.stream}: ${SYSTEMIC_REDESIGN_FLAG} report ${report} is empty`)
+    const problem = reportProblem(text)
+    if (problem !== null)
+      fail(`job ${job.stream}: ${SYSTEMIC_REDESIGN_FLAG} report ${report} ${problem}`)
     return { kind: 'systemic-redesign', report }
   }
   if (job.emergency === 'red-main') return { kind: 'red-main', source: 'flag' }
@@ -200,14 +332,12 @@ function describeExemption(e: Exclude<Exemption, { kind: 'none' }>): string {
   }
 }
 
-function briefLease(promptFile: string, readFile: (path: string) => string): string[] {
-  let text: string
+function readBrief(promptFile: string, readFile: (path: string) => string): string | null {
   try {
-    text = readFile(promptFile)
+    return readFile(promptFile)
   } catch {
-    return [] // PROMPT_FILE_UNREADABLE owns this bounce (kovo-dispatch-preflight.mts)
+    return null // PROMPT_FILE_UNREADABLE owns this bounce (kovo-dispatch-preflight.mts)
   }
-  return briefLeasePaths(text)
 }
 
 /** Throw REPEAT_PATCH_TRIPWIRE_TRIGGERED for the first malformed exemption, else for every unexempted hot lease. */
@@ -227,14 +357,19 @@ export function assertRepeatPatchTripwire(
   }
   const jobs = nodes
     .filter(n => n.job.mode === 'implement')
-    .map(n => ({
-      stream: n.job.stream,
-      named: namedExemption(n.job, fail),
-      lease: n.lease ?? briefLease(n.job.promptFile, o.readFile),
-    }))
+    .map(n => {
+      const { stream, promptFile } = n.job
+      const briefText = readBrief(promptFile, o.readFile)
+      return {
+        stream,
+        named: namedExemption(n.job, fail),
+        lease: n.lease ?? (briefText === null ? [] : briefLeasePaths(briefText)),
+        gated: isBugfixShapedJob({ stream, briefText }),
+      }
+    })
   let tripped: { stream: string; named: Exemption; hits: RepeatPatchHit[] }[] = []
   try {
-    const leased = jobs.filter(j => leasesServerFiles(j.lease))
+    const leased = jobs.filter(j => j.gated && leasesServerFiles(j.lease))
     if (!leased.length) return
     const hot = readRepeatPatchedFiles(o.repoDir)
     tripped = leased

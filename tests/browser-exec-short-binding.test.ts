@@ -70,7 +70,7 @@ describe('host-minted short alias name', () => {
   it('legacy attestors (no alias requested) register only the intact long binding', async () => {
     const attestor = attestorFor()
     const fake = fakePage()
-    assert.equal(await attestor.attachToPage(fake.page()), true)
+    assert.deepEqual(await attestor.attachToPage(fake.page()), { kind: 'attached' })
     assert.equal(globalType(fake, LONG), 'function')
     assert.equal(globalType(fake, ALIAS), 'undefined')
     assert.equal(attestor.shortBindingName, null)
@@ -322,6 +322,7 @@ function unattestedVisit(
     callbackCount: 0,
     rejectedAttempts: voided,
     shortAlias,
+    binding: { kind: 'attached' },
     priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
     startedAtMs,
     endedAtMs: startedAtMs + 1,

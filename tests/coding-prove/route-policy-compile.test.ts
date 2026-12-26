@@ -9,7 +9,7 @@ import {
   hostAnonControlGateOf,
   type AnonControlCall,
   type AnonControlGate,
-} from '../../src/server/verify/coding-prove/choreography/spine.ts'
+} from '../../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import {
   compileRoutePolicy,
   compileRouteRow,
