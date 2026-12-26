@@ -15,6 +15,7 @@ import {
   type ContractScope,
 } from '../src/server/core/contracts/index.ts'
 import { openParsePool, runWorker } from '../src/server/discovery/code-graph/builder.ts'
+import { routeTemplateOf } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
 import { buildStage1StructuralIndex } from '../src/server/discovery/stage1-structural-index.ts'
 import { stageCodeGraph } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
@@ -314,13 +315,14 @@ describe('discovery', () => {
     protocol: 'http',
     framework: 'openapi',
     method: 'GET',
-    pathTemplate: path,
+    pathTemplate: routeTemplateOf(path),
+    multiplex: { kind: 'none' },
     rawPath: path,
     mounts: [{ origin: null, basePrefix: '' }],
     sourceFile: 'spec.json',
     line,
     mountChain: [],
-    guardChain: [],
+    security: { kind: 'undeclared' },
     paramSlots: [],
     handler: undefined,
     provenance: 'proven',

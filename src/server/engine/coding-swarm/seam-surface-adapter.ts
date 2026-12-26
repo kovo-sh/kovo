@@ -50,6 +50,10 @@ import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { declaredTemplateOf } from '../../discovery/declared-spec-operation.ts'
+import {
+  declaredMultiplexOf,
+  multiplexSuffixOf,
+} from '../../discovery/route-ir/declared-spec-routes.ts'
 import { CodeGraphFrontier, type CodeGraphIndexRead } from './code-graph-frontier.ts'
 import { DeclaredGraphqlSurface, type DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
@@ -216,6 +220,10 @@ function spellingOf({ method, pathTemplate }: NamedRoute, target: string): Opera
     : { origin: pathTemplate.slice(0, slash), method, path: pathTemplate.slice(slash) }
 }
 
+/** A spec row's identity: the ledger key drops a query no wire request is keyed by, the row's own suffix keeps it. */
+const publishedSpecKeyOf = (key: ScopedOperationKey, { pathTemplate }: NamedRoute): string =>
+  `${key} ${multiplexSuffixOf(declaredMultiplexOf(pathTemplate))}`
+
 /** The operation a tapped hop was stamped with, on the origin it reached. */
 const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
   origin: hop.origin,
@@ -241,8 +249,8 @@ export class RunSurfaceAdapter {
   /** Last rendered fact per operation and kind: a fact resurfaces only when its sightings change. */
   private readonly surfaced = new Map<string, string>()
   private readonly settlement: RouteLedgerSettlement
-  /** Operations whose spec row this run's `openapi-routes.jsonl` already holds. */
-  private readonly publishedSpecOps = new Set<ScopedOperationKey>()
+  /** Declared operations (`publishedSpecKeyOf`) whose row this run's `openapi-routes.jsonl` already holds. */
+  private readonly publishedSpecOps = new Set<string>()
   private readonly servedSpecs: ServedSpecScan
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
@@ -286,7 +294,7 @@ export class RunSurfaceAdapter {
   seedDeclaredRoutes(rows: readonly NamedRoute[]): void {
     for (const r of rows) {
       const key = this.discover(spellingOf(r, this.target), 'declared_spec')
-      if (key !== null) this.publishedSpecOps.add(key)
+      if (key !== null) this.publishedSpecOps.add(publishedSpecKeyOf(key, r))
     }
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
@@ -356,8 +364,10 @@ export class RunSurfaceAdapter {
     const rows: OpenapiRouteRow[] = []
     for (const { row } of servedSpecOpsOf(f, this.servedSpecs)) {
       const key = this.discover(spellingOf(row, this.target), 'served_spec')
-      if (key === null || this.publishedSpecOps.has(key)) continue
-      this.publishedSpecOps.add(key)
+      if (key === null) continue
+      const published = publishedSpecKeyOf(key, row)
+      if (this.publishedSpecOps.has(published)) continue
+      this.publishedSpecOps.add(published)
       rows.push(row)
     }
     if (rows.length === 0) return

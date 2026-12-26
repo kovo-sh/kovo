@@ -5,12 +5,14 @@
  * body-only POST included). Untrusted spec bytes are parsed inside the bounded untrusted-compute worker pool.
  */
 import type { ParamLocation } from '../../../../domain.ts'
+import { assertNever } from '../../../../shared/run-status.ts'
 import type { Grant } from '../../../boundary/transport/broker.ts'
 import { UntrustedComputeAbortedError } from '../../../core/ports/runtime-discovery.ts'
 import { normalizeRouteTemplate } from '../../../core/url/route-template.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'
 import {
+  type DeclaredSecurity,
   declaredSpecDocumentOperations,
   isOpenApiDocument,
   placeDeclaredRoute,
@@ -43,6 +45,31 @@ function isAbort(err: unknown, signal: AbortSignal): boolean {
   return signal.aborted || err instanceof UntrustedComputeAbortedError
 }
 
+/**
+ * The endpoint row's `authRequirement` text: alternatives joined by `|`, schemes required together by `+`, scopes in
+ * brackets (`oauth[admin,read]+apiKey|anonymous`). `null`: the document declares nothing.
+ */
+function authRequirementOf(security: DeclaredSecurity): string | null {
+  switch (security.kind) {
+    case 'undeclared':
+      return null
+    case 'anonymous_only':
+      return 'anonymous'
+    case 'required': {
+      const alternatives = security.alternatives.map(uses =>
+        uses
+          .map(({ scheme, scopes }) =>
+            scopes.length === 0 ? scheme : `${scheme}[${scopes.join(',')}]`,
+          )
+          .join('+'),
+      )
+      return [...alternatives, ...(security.allowsAnonymous ? ['anonymous'] : [])].join('|')
+    }
+    default:
+      return assertNever(security, 'DeclaredSecurity')
+  }
+}
+
 /** Persist one parsed OpenAPI / Swagger document's operations within `scope`; returns (endpoints, params) upserted. */
 function persistDeclaredDocument(
   input: DeclaredSurfaceInput,
@@ -54,7 +81,7 @@ function persistDeclaredDocument(
   let endpoints = 0
   let params = 0
   for (const op of declaredSpecDocumentOperations(doc)) {
-    const authRequirement = op.securitySchemes.length > 0 ? op.securitySchemes.join('|') : null
+    const authRequirement = authRequirementOf(op.security)
     const slots: Array<{ name: string; location: ParamLocation }> = [
       ...op.params,
       ...op.bodyKeys.map(name => ({ name, location: op.bodyLocation })),

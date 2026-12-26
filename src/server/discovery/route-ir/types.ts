@@ -4,13 +4,28 @@
  * One record per reachable operation (HTTP route, Next server action, tRPC procedure, GraphQL root field, Socket.IO
  * event). The host no longer harvests routes with framework-specific AST extractors: production records come from the
  * repo's declared API documents (`declared-spec-routes.ts`: OpenAPI / Swagger); the agent navigates everything else
- * (`/repos` `rg` / `ast-grep`, WireTap HAR). Each record carries its path template, mount chain, guard chain (declared
- * labels as written, never classified by vocabulary), declared parameter slots, and a two-tier provenance:
+ * (`/repos` `rg` / `ast-grep`, WireTap HAR). Each record carries its path template, multiplex key, mount chain, declared
+ * security (as written, never classified by vocabulary), declared parameter slots, and a two-tier provenance:
  *   - `proven`   — the operation is declared verbatim by its source (a spec `paths` entry);
  *   - `inferred` — the record is a lead bound by structure (an SDL field resolved to a resolver member).
  */
 
-import type { OpenApiServerMount } from '../graph/world-graph-openapi.ts'
+import type { DeclaredSecurity, OpenApiServerMount } from '../graph/world-graph-openapi.ts'
+
+declare const declaredTemplateBrand: unique symbol
+
+/** The transport path of a declared `paths` key (`:name` placeholders, no `?` / `#` suffix); minted by `routeTemplateOf`. */
+export type DeclaredTransportTemplate = string & { readonly [declaredTemplateBrand]: true }
+
+/**
+ * What a declared `paths` key names beyond its transport path. Sibling keys (`/index.php?action=approve`,
+ * `/index.php?action=export`) share one {@link DeclaredTransportTemplate} and are still distinct operations. The suffix
+ * is verbatim from its first delimiter on.
+ */
+export type DeclaredMultiplex =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'dispatch_query'; readonly query: `?${string}` }
+  | { readonly kind: 'fragment'; readonly fragment: `#${string}` }
 
 export type RouteIRProtocol = 'http' | 'server_action' | 'trpc' | 'graphql' | 'socketio'
 
@@ -38,7 +53,7 @@ export interface RouteIRParamSlot {
 }
 
 export interface RouteGuardIRRecord {
-  /** Stable operation key: `<protocol>:<METHOD> <pathTemplate>` (server actions append `#action:<name>`). */
+  /** Stable operation key: `<protocol>:<METHOD> <pathTemplate>[multiplex suffix]` (server actions append `#action:<name>`). */
   readonly opKey: string
   readonly protocol: RouteIRProtocol
   readonly framework: RouteIRFramework
@@ -48,7 +63,8 @@ export interface RouteGuardIRRecord {
    * `/api/users/:id` for HTTP + server actions, `#trpc:<dotted.path>` for tRPC, `#gql:<field>` for GraphQL,
    * `/socket.io/#ns:<namespace>#event:<event>` for Socket.IO.
    */
-  readonly pathTemplate: string
+  readonly pathTemplate: DeclaredTransportTemplate
+  readonly multiplex: DeclaredMultiplex
   /** The `paths` key as declared, before any server prefix. */
   readonly rawPath: string
   /** Declared servers the operation is deployed on, default first (`pathTemplate` is under the default's prefix). */
@@ -58,8 +74,7 @@ export interface RouteGuardIRRecord {
   readonly line: number
   /** Mount prefixes applied outermost-first (`['/api', '/v1']`); empty for file-system routes. */
   readonly mountChain: readonly string[]
-  /** Ordered middleware / guard identifiers as written (outermost mount first, route-level last). */
-  readonly guardChain: readonly string[]
+  readonly security: DeclaredSecurity
   readonly paramSlots: readonly RouteIRParamSlot[]
   /**
    * Handler body location when it lives apart from the declaration (a Rails `routes.rb` verb -> the resolved

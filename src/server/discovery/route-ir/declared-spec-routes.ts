@@ -5,8 +5,9 @@
  * bounded `declared_spec` file set (JSON / YAML, gitignore-aware, symlinks never followed), a structural document test
  * (`openapi` / `swagger` version + `paths` object), and the shared catalog primitives for `$ref`, parameter, request-body
  * key, and security-requirement reads. Every `paths` operation becomes one `proven` HTTP record anchored at its
- * declaring spec line; guard chains are the declared security scheme names as written.
+ * declaring spec line, with its `?` / `#` multiplex key and its declared security (alternatives, scopes) kept.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import type { BodyParamLocation } from '../../core/http/body-media-location.ts'
 import {
   type DeclaredSpecParam,
@@ -15,6 +16,8 @@ import {
 } from '../graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../providers/phase0/surface-parsers.ts'
 import type {
+  DeclaredMultiplex,
+  DeclaredTransportTemplate,
   RouteGuardIRRecord,
   RouteIRParamLocation,
   RouteIRParamSlot,
@@ -45,9 +48,41 @@ export interface ExtractDeclaredRouteIROptions {
   readonly signal: AbortSignal | null
 }
 
-/** `/users/{id}` -> `/users/:id` (query / fragment suffixes of multiplexed keys are dropped). */
-export const routeTemplateOf = (routePath: string): string =>
-  (routePath.split(/[?#]/)[0] ?? routePath).replace(/\{([^}/]+)\}/g, ':$1')
+/** Where the `?` / `#` suffix of a route path starts (its length: no suffix). */
+function suffixStart(routePath: string): number {
+  const starts = [routePath.indexOf('?'), routePath.indexOf('#')].filter(at => at >= 0)
+  return Math.min(routePath.length, ...starts)
+}
+
+/** `/users/{id}` -> `/users/:id`: the transport path only ({@link declaredMultiplexOf} reads the suffix). */
+export function routeTemplateOf(routePath: string): DeclaredTransportTemplate {
+  const transport = routePath.slice(0, suffixStart(routePath))
+  return transport.replace(/\{([^}/]+)\}/g, ':$1') as DeclaredTransportTemplate
+}
+
+/** The `?` / `#` suffix of a declared route path; a bare trailing delimiter names nothing. */
+export function declaredMultiplexOf(routePath: string): DeclaredMultiplex {
+  const at = suffixStart(routePath)
+  const rest = routePath.slice(at + 1)
+  if (rest === '') return { kind: 'none' }
+  return routePath[at] === '?'
+    ? { kind: 'dispatch_query', query: `?${rest}` }
+    : { kind: 'fragment', fragment: `#${rest}` }
+}
+
+/** The suffix that keeps multiplexed siblings apart in an operation key (`''`: not multiplexed). */
+export function multiplexSuffixOf(multiplex: DeclaredMultiplex): string {
+  switch (multiplex.kind) {
+    case 'none':
+      return ''
+    case 'dispatch_query':
+      return multiplex.query
+    case 'fragment':
+      return multiplex.fragment
+    default:
+      return assertNever(multiplex, 'DeclaredMultiplex')
+  }
+}
 
 /** 1-based line of the first quoted or bare `rawPath:` key in `content` (1 when the key is not found verbatim). */
 function keyLine(content: string, rawPath: string): number {
@@ -81,6 +116,14 @@ function slotsOf(
   for (const p of params) add({ name: p.name, location: p.location })
   for (const k of body.keys) add({ name: k, location: BODY_SLOT_LOCATION[body.location] })
   return [...slots.values()]
+}
+
+/** The slots of two spellings of one operation (`/a` and `/a?`), each slot once. */
+function unionSlots(
+  held: readonly RouteIRParamSlot[],
+  more: readonly RouteIRParamSlot[],
+): RouteIRParamSlot[] {
+  return [...new Map([...held, ...more].map(s => [`${s.location}:${s.name}`, s])).values()]
 }
 
 function inputFiles(source: DeclaredSpecSource, signal: AbortSignal | null) {
@@ -133,10 +176,20 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
     unresolvedPathRefs += read.unresolvedPathRefs
     for (const op of read.operations) {
       const pathTemplate = routeTemplateOf(op.routePath)
-      const opKey = `http:${op.method} ${pathTemplate}`
+      const multiplex = declaredMultiplexOf(op.routePath)
+      const opKey = `http:${op.method} ${pathTemplate}${multiplexSuffixOf(multiplex)}`
       const line = keyLine(file.content, op.rawPath)
       const key = `${opKey}@${file.path}:${line}`
-      if (byKey.has(key)) continue
+      const paramSlots = slotsOf(pathTemplate, op.params, {
+        keys: op.bodyKeys,
+        location: op.bodyLocation,
+      })
+      const held = byKey.get(key)
+      if (held !== undefined) {
+        // Two keys spell one operation on one line: the first declaration stands, with the other's parameters added.
+        byKey.set(key, { ...held, paramSlots: unionSlots(held.paramSlots, paramSlots) })
+        continue
+      }
       if (byKey.size >= maxRecords) {
         dropped++
         continue
@@ -147,16 +200,14 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
         framework: 'openapi',
         method: op.method,
         pathTemplate,
+        multiplex,
         rawPath: op.rawPath,
         mounts: op.mounts,
         sourceFile: file.path,
         line,
         mountChain: [],
-        guardChain: op.securitySchemes,
-        paramSlots: slotsOf(pathTemplate, op.params, {
-          keys: op.bodyKeys,
-          location: op.bodyLocation,
-        }),
+        security: op.security,
+        paramSlots,
         provenance: 'proven',
         confidence: PROVEN_CONFIDENCE,
       })

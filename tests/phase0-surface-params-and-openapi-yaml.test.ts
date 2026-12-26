@@ -132,6 +132,22 @@ const OPENAPI_YAML = [
   '',
 ].join('\n')
 
+const BEARER = {
+  kind: 'required',
+  alternatives: [[{ scheme: 'bearerAuth', scopes: [] }]],
+  allowsAnonymous: false,
+}
+const API_KEY_AND_ADMIN = {
+  kind: 'required',
+  alternatives: [
+    [
+      { scheme: 'apiKey', scopes: [] },
+      { scheme: 'oauth', scopes: ['admin'] },
+    ],
+  ],
+  allowsAnonymous: false,
+}
+
 describe('OpenAPI YAML: declared security and bracket params preserved', () => {
   test('zero-indent sequences keep document + operation security and every path', () => {
     const doc = parseJsonOrYaml(OPENAPI_YAML)
@@ -145,9 +161,9 @@ describe('OpenAPI YAML: declared security and bracket params preserved', () => {
       'GET /public',
       'PATCH /admin/users/{id}',
     ])
-    assert.deepEqual(ops.get('GET /posts')?.securitySchemes, ['bearerAuth'])
-    assert.deepEqual(ops.get('PATCH /admin/users/{id}')?.securitySchemes, ['apiKey', 'oauth'])
-    assert.deepEqual(ops.get('GET /public')?.securitySchemes, [])
+    assert.deepEqual(ops.get('GET /posts')?.security, BEARER)
+    assert.deepEqual(ops.get('PATCH /admin/users/{id}')?.security, API_KEY_AND_ADMIN)
+    assert.deepEqual(ops.get('GET /public')?.security, { kind: 'anonymous_only' })
     const postsParams = ops.get('GET /posts')?.params ?? []
     assert.deepEqual(
       postsParams.map(p => p.name),
@@ -157,19 +173,20 @@ describe('OpenAPI YAML: declared security and bracket params preserved', () => {
     assert.deepEqual(ops.get('PATCH /admin/users/{id}')?.bodyKeys, ['user[role]'])
   })
 
-  test('route IR carries the declared security as the guard chain', () => {
+  test('route IR carries the declared security, scopes and AND groups included', () => {
     const ir = extractDeclaredRouteIR({
       source: { kind: 'files', files: [{ path: 'openapi.yaml', content: OPENAPI_YAML }] },
       signal: null,
     })
     assert.equal(ir.diagnostics.parseFailures, 0)
-    const guards = new Map(ir.records.map(r => [`${r.method} ${r.pathTemplate}`, r.guardChain]))
-    assert.equal(guards.size, 3)
-    assert.deepEqual([...guards.values()].map(g => [...g].sort()).sort(), [
-      [],
-      ['apiKey', 'oauth'],
-      ['bearerAuth'],
-    ])
+    assert.deepEqual(
+      new Map(ir.records.map(r => [`${r.method} ${r.pathTemplate}`, r.security])),
+      new Map<string, unknown>([
+        ['GET /posts', BEARER],
+        ['GET /public', { kind: 'anonymous_only' }],
+        ['PATCH /admin/users/:id', API_KEY_AND_ADMIN],
+      ]),
+    )
   })
 
   test('malformed YAML fails closed as null and is counted', () => {
