@@ -423,8 +423,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --systemic-redesign <report>  implement only (DAG "systemicRedesign"): an existing, non-empty audit / council report. Without
                          an exemption, leasing a src/server/** file with >= 2 bugfix commits in the last 72 hours exits
                          ${USAGE_EXIT_CODE} (REPEAT_PATCH_TRIPWIRE_TRIGGERED: file + SHAs). A present main-red.lock also exempts.
-  --emergency red-main|fp-p0  tripwire exemption (DAG "emergency"): a red-main fix, or a live clean-twin FP P0 soundness
-                         fix, which also needs --emergency-ref <audit-or-incident-ref> (DAG "emergencyRef").
+  --emergency red-main|fp-p0|post-merge-p0  tripwire exemption (DAG "emergency"): a red-main fix, a live clean-twin FP P0
+                         soundness fix, or the fix-forward of an open post-merge review P0. The last two also need
+                         --emergency-ref <audit-or-incident-ref> (DAG "emergencyRef").
   --allow-deep-dag <reason>  --dag / --append only: launch despite a DAG_PARALLELISM_VIOLATION (critical path > 3 hops, a > 5
                          src/scripts-file blocker with >= 2 waiters, or a CLI-wide --after-branch barrier); >= 8 chars,
                          logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
