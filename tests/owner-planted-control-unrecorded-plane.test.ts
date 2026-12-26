@@ -113,7 +113,7 @@ describe("an owner-planted control on another credential plane than the terminal
 
   it('rejects a selector cookie swapped, added or dropped, and a junk credential', () => {
     assert.equal(replayCase(COOKIE).confirmed, false)
-    const others = [
+    const others: readonly Headers[] = [
       { cookie: `${cookie}; team=t_other` },
       {},
       { cookie, authorization: 'Bearer junk' },
