@@ -87,6 +87,7 @@ function visitResult(url: string, executed: boolean): RuntimeBrowserVisitResult 
       ...{
         callbacks,
         shortAlias: { status: 'unattached' },
+        binding: { kind: 'attached' },
         priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
       },
     },

@@ -47,6 +47,7 @@ import {
   type SignInRequest,
   type SignInRequestBody,
 } from './sign-in-write-surface.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /** What `Fetch.requestPaused` tells of one hop, before it leaves and once its answer's head is here. */
 interface PausedHop {
@@ -295,7 +296,10 @@ export async function attachSignInCdpGate(
     const whole = session.send('Fetch.getResponseBody', { requestId }).then(
       ({ body, base64Encoded }) =>
         new TextDecoder().decode(Buffer.from(body, base64Encoded ? 'base64' : 'utf8')),
-      () => null,
+      (err: unknown) => {
+        reportCustodyFailure('response_body')(err)
+        return null
+      },
     )
     const text = await Promise.race([whole, late])
     clearTimeout(timer)

@@ -385,6 +385,10 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
       c8Attested: r.attestation?.verified === true,
       c8Attestation: r.attestation
         ? {
+            binding:
+              r.attestation.binding.kind === 'attached'
+                ? r.attestation.binding
+                : { ...r.attestation.binding, detail: scrub(r.attestation.binding.detail) },
             verified: r.attestation.verified === true,
             callbackCount: r.attestation.callbackCount,
             rejectedAttempts: r.attestation.rejectedAttempts,

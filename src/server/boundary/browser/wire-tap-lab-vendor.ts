@@ -20,6 +20,7 @@ import type { TappedBody } from './wire-tap-resource-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import type { WireTapContext, WireTapRoute, WireTapSite } from './wire-tap.ts'
+import { reportCustodyFailure } from './browser-custody-failure.ts'
 
 /** The request facts a vendor hop reads (structurally the WireTap's own tapped request). */
 export interface LabVendorTappedRequest {
@@ -80,7 +81,7 @@ export async function answerLabVendorRequest(
         code: 'request_guard_refused',
       }),
     )
-    await route.abort('blockedbyclient').catch(() => undefined)
+    await route.abort('blockedbyclient').catch(reportCustodyFailure('route_abort'))
     return true
   }
   const outcome = await answerLabVendorHop(

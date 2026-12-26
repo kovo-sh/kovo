@@ -68,6 +68,7 @@ function deliveryAfter(events: readonly Event[]) {
     snapshot: () => ({
       callbackCount: 1,
       rejectedAttempts: 0,
+      binding: { kind: 'attached' },
       priorNonceCalls: { settled: 0, unsettled: 0 },
     }),
   }

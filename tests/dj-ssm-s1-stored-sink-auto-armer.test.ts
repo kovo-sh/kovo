@@ -170,6 +170,7 @@ const loopbackRuntime: ScopedBrowserRuntime = {
                 callbacks,
               },
               shortAlias: { status: 'intact' },
+              binding: { kind: 'attached' },
               priorNonceCalls: {
                 ...{ settled: prior.length, unsettled: 0 },
                 latestSettledAtMs: prior.length === 0 ? null : Math.max(...prior),

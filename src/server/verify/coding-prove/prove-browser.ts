@@ -370,6 +370,7 @@ function plainExchange(x: RuntimeBrowserExchange): RuntimeBrowserExchange {
 function plainAttestation(a: RuntimeBrowserAttestation): RuntimeBrowserAttestation {
   return Object.freeze({
     ...a,
+    binding: Object.freeze({ ...a.binding }),
     callbacks: Object.freeze(a.callbacks.map(c => Object.freeze({ ...c }))),
     shortAlias: Object.freeze({ ...a.shortAlias }),
     priorNonceCalls: Object.freeze({ ...a.priorNonceCalls }),
@@ -494,6 +495,7 @@ function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
  */
 export type ArmedVisitFacts = Pick<
   BrowserAttestationRecord,
+  | 'binding'
   | 'renderedMarkupCarriesNonce'
   | 'callback'
   | 'callbackCount'
@@ -539,6 +541,11 @@ export function armedVisitFactsOf(
   if (verified && a.callbacks.length > 0)
     emitCounter('coding_prove.browser.frame_ancestry_attested')
   return {
+    binding: a?.binding ?? {
+      kind: 'failed',
+      reason: 'never_attached',
+      detail: 'the visit returned no attestor snapshot',
+    },
     // The armed nonce is plaintext here (handles resolved): the variant input it rides reached live rendered markup.
     renderedMarkupCarriesNonce: nonceInLiveMarkup(result.domHtml, nonce),
     callback,

@@ -130,8 +130,13 @@ function subresourceFacts(probe: BrowserAttestationRecord): string {
   )
 }
 
-/** Raw host facts of a `binding_not_invoked` probe page: raw reflection, voided alias calls, subresource metrics. */
+/**
+ * Raw host facts behind a kernel reason: the failed install of an absent probe binding, or a `binding_not_invoked`
+ * page's raw reflection, voided alias calls and subresource metrics.
+ */
 function kernelReasonFacts(reason: string, probe: BrowserAttestationRecord): string | null {
+  if (probe.binding.kind === 'failed')
+    return `bindingInstall=${probe.binding.reason} (${probe.binding.detail})`
   if (reason !== 'binding_not_invoked') return null
   const { shortAlias } = probe
   const facts = [
@@ -247,10 +252,10 @@ function attestedNavigationOf(
     navigationId: rec.navigationId,
     startedAtMs: rec.startedAtMs,
     endedAtMs: rec.endedAtMs,
-    // A recorded navigation armed the binding by construction (only armed visits are recorded).
-    bindingInstalled: true,
+    bindingInstalled: rec.binding.kind === 'attached',
     carriesNonce: carriesNonceOf(rec, mint),
     attestation: {
+      binding: rec.binding,
       nonce: rec.attestationNonce,
       bindingName: KOVO_EXECUTION_ATTESTATION_BINDING,
       verified: cb !== null,

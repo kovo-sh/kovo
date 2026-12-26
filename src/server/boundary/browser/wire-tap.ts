@@ -59,6 +59,7 @@ import {
 import { spendsPersonaRefresh } from './persona-refresh-custody.ts'
 import { affordanceFingerprint, documentRedirectTarget, requestPageUrl, requestStateParts } from './wire-tap-navigation.ts'
 import { deniedRequestOf, syntheticSchemeOf, type DeniedRequest, type DenyReason } from './wire-tap-nav-ledger.ts'
+import { reportCustodyFailure } from './browser-custody-failure.ts'
 
 export { affordanceFingerprint } from './wire-tap-navigation.ts'
 
@@ -340,8 +341,9 @@ async function mirrorJarCookies(
     const delta = site.broker.jarRotationDeltaForBrowser(scope, origin)
     admitVisitSecrets(site.secrets, jarMirrorSecrets(delta))
     await mirrorJarDelta(context, delta, requireCanonicalOrigin(origin))
-  } catch {
-    // Best-effort mirroring: a cookie that Playwright rejects must never fail a visit.
+  } catch (err) {
+    // Best-effort mirroring: a cookie that Playwright rejects must never fail a visit (its values stay scrubbed).
+    reportCustodyFailure('cookie_mirror', text => redact(text, site.secrets))(err)
   }
 }
 
@@ -403,8 +405,8 @@ function emitJsChunk(site: WireTapSite, req: TappedRequest, exchange: Pick<Broke
       url, origin: req.url.origin, status: exchange.status, body, truncated: body.length < redacted.length,
       pageUrl: requestPageUrl(site, req),
     })
-  } catch {
-    // Sink failures never break the page.
+  } catch (err) {
+    reportCustodyFailure('capture_sink')(err) // never breaks the page
   }
 }
 
@@ -470,6 +472,10 @@ function rememberStaticChunk(grant: Grant, key: StaticChunkKey, exchange: Broker
   })
 }
 
+/** A paused hop the host could not settle: Chromium never sends it, and the failure is reported. */
+const onAbortFailed = reportCustodyFailure('route_abort')
+const onFulfillFailed = reportCustodyFailure('route_fulfill')
+
 /** Serve a cached immutable chunk locally (chunk sink still sees it, stamped with this visit's page URL). */
 async function serveCachedStaticChunk(
   route: WireTapRoute, site: WireTapSite, req: TappedRequest, key: StaticChunkKey | null,
@@ -478,7 +484,7 @@ async function serveCachedStaticChunk(
   if (!hit) return false
   emitJsChunk(site, req, hit)
   admitVisitSecrets(site.secrets, hit.pageSecrets)
-  await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.contentType, body: hit.pageBody }).catch(() => undefined)
+  await route.fulfill({ status: hit.status, headers: hit.headers, contentType: hit.contentType, body: hit.pageBody }).catch(onFulfillFailed)
   return true
 }
 
@@ -669,7 +675,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       if (isStaticResourceType(resourceType)) emitJsChunk(site, req, exchange)
       else if (site.onCapturedFrame) {
         frame = buildCapturedFrame(site, req, forwardedHeaders, exchange, persona)
-        try { site.onCapturedFrame(frame) } catch { /* sink failures never break the page */ }
+        try { site.onCapturedFrame(frame) } catch (err) { reportCustodyFailure('capture_sink')(err) } // never breaks the page
       }
     }
     if (!assetHydration) hop.bind(exchange) // the recorder closes `hop`
@@ -682,7 +688,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     }, { url, exchange, assetHydration, hop: { ...facts, admission }, ...(frame ? { frame } : {}) }, assetHydration ? null : capture.raw)
     if (await redirectedWriteRefused(site.requestGuard, method, exchange.status, redirectTarget)) {
       site.onDenied(deniedRequestOf(redirectTarget!.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
-      await route.abort('blockedbyclient').catch(() => undefined)
+      await route.abort('blockedbyclient').catch(onAbortFailed)
       return
     }
     await route.fulfill({
@@ -690,7 +696,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       headers: safeFulfillHeaders(page.headers, redirectTarget),
       contentType: page.contentType,
       body: page.body,
-    }).catch(() => undefined)
+    }).catch(onFulfillFailed)
   } catch (err) {
     const failure = failureDisposition(err)
     tap?.(failure.disposition, persona, failure.reason)
@@ -698,13 +704,13 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, {
       url, exchange: null, assetHydration, error: err, hop: { ...facts, admission },
     }, null)
-    await route.abort('blockedbyclient').catch(() => undefined)
+    await route.abort('blockedbyclient').catch(onAbortFailed)
   } finally { hop.settle() } // EP-W0 pre-send span: unadmitted = no trace; admitted, never recorded = abandoned span
 }
 
 /** The single interception pipeline shared by every scoped-browser context (see module doc). */
 export async function interceptBrowserRequest(route: WireTapRoute, context: WireTapContext, deps: WireTapDeps, site: WireTapSite | null): Promise<void> {
-  if (!site) { await route.abort('blockedbyclient').catch(() => undefined); return }
+  if (!site) { await route.abort('blockedbyclient').catch(onAbortFailed); return }
   const request = route.request()
   const rawUrl = request.url()
   const method = request.method().toUpperCase()
@@ -714,17 +720,17 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   const scheme = syntheticSchemeOf(rawUrl)
   if (scheme !== null) {
     deny({ kind: 'synthetic_fulfill', scheme })
-    await route.fulfill({ status: 200, contentType: 'text/plain', body: '' }).catch(() => undefined)
+    await route.fulfill({ status: 200, contentType: 'text/plain', body: '' }).catch(onFulfillFailed)
     return
   }
   const url = URL.parse(rawUrl)
-  if (url === null) { deny({ kind: 'malformed_url' }); await route.abort('blockedbyclient').catch(() => undefined); return }
+  if (url === null) { deny({ kind: 'malformed_url' }); await route.abort('blockedbyclient').catch(onAbortFailed); return }
   const headers = request.headers()
   const wireBody = tappedBodyOf(method, asRawCallerHeaders(headers), request)
   if (wireBody.kind === 'unavailable') {
     // B5: a declared body Chromium neither exposes nor attests empty is never sent body-less (fail closed).
     deny({ kind: 'policy', code: 'request_body_unavailable', offGrant: false })
-    await route.abort('blockedbyclient').catch(() => undefined)
+    await route.abort('blockedbyclient').catch(onAbortFailed)
     return
   }
   const req: TappedRequest = {
@@ -741,7 +747,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   if (apq.kind === 'negotiate' && grant.canRead(url.origin)) {
     tap?.('negotiated', site.persona, 'apq_persisted_query_not_found')
     deny({ kind: 'apq_negotiated' })
-    await route.fulfill({ status: 200, contentType: 'application/json', body: APQ_NOT_FOUND_BODY }).catch(() => undefined)
+    await route.fulfill({ status: 200, contentType: 'application/json', body: APQ_NOT_FOUND_BODY }).catch(onFulfillFailed)
     return
   }
 
@@ -769,14 +775,14 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
     deny({ kind: 'policy', code: denyReason, offGrant: !grant.canRead(url.origin) })
     grant.audit('denied', url.origin)
     tap?.('denied_policy', persona ?? site.persona, denyReason)
-    await route.abort('blockedbyclient').catch(() => undefined)
+    await route.abort('blockedbyclient').catch(onAbortFailed)
     return
   }
   // Pre-send: a guarded visit's refused request never reaches the broker (nor the target).
   if (await wireGuardRefuses(site.requestGuard, { method: req.method, url: url.href })) {
     tap?.('denied_policy', persona ?? site.persona, 'request_guard_refused')
     deny({ kind: 'request_guard', code: 'request_guard_refused' })
-    await route.abort('blockedbyclient').catch(() => undefined)
+    await route.abort('blockedbyclient').catch(onAbortFailed)
     return
   }
   await sendThroughBroker(route, context, site, req, assetHydration, persona, assetHydration ? null : tap)

@@ -89,6 +89,7 @@ function factsOf(r: Render, atMs: number): ArmedVisitFacts {
     documentLoad: sealedLoad(frameUrl, `doc-${++loadSeq}`),
     rejectedAttempts: r.rejected ?? 0,
     shortAlias: { status: 'unattached' },
+    binding: { kind: 'attached' },
     priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
   }
 }

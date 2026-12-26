@@ -32,6 +32,7 @@ import type {
 } from './launch.ts'
 import { attestEmptyBody, tappedBodyOf } from './wire-tap-resource-types.ts'
 import type { WireTapRoute } from './wire-tap.ts'
+import { reportCustodyFailure } from './browser-custody-failure.ts'
 
 const LOCAL_NETWORK_ACCESS = 'local-network-access'
 
@@ -117,7 +118,7 @@ class NativeHopGate {
       this.#onPaused(paused).catch((err: unknown) => {
         console.warn(`page hop refused: ${err instanceof Error ? err.message : String(err)}`)
         // A page that is already gone has forgotten the hop, and nothing leaves for it.
-        this.#refuse(paused.requestId).catch(() => undefined)
+        this.#refuse(paused.requestId).catch(reportCustodyFailure('route_abort'))
       })
     })
     // Proxy credentials stay Playwright's.

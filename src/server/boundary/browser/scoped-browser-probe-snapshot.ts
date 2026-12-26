@@ -25,6 +25,7 @@ import type {
   BrowserXhrRecord,
   PlaywrightPage,
 } from './scoped-browser-types.ts'
+import { reportCustodyFailure } from './browser-custody-failure.ts'
 
 const maxDomSnippetChars = 16_384
 
@@ -152,6 +153,7 @@ export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSn
         sinks: (probe?.sinkTraces ?? []).filter(t => t.preview.includes(pmToken)).length,
       })
       const before = observeEffects()
+      let dispatched = true
       try {
         window.dispatchEvent(
           new MessageEvent('message', {
@@ -160,10 +162,11 @@ export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSn
           }),
         )
       } catch {
-        /* ignore */
+        dispatched = false
       }
       await new Promise(resolve => setTimeout(resolve, 40))
-      postMessageCanary = { origin: pmOrigin, before, after: observeEffects() }
+      // An undelivered message has no observed effect to report, in either direction.
+      if (dispatched) postMessageCanary = { origin: pmOrigin, before, after: observeEffects() }
     }
 
     let fetchResult: BrowserFetchResult | null = null
@@ -173,7 +176,11 @@ export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSn
           method: opts.sameSiteFetch.method,
           credentials: opts.sameSiteFetch.credentials,
         })
-        const text = await resp.text().catch(() => '')
+        let unread: string | null = null
+        const text = await resp.text().catch((err: unknown) => {
+          unread = `response body unread: ${err instanceof Error ? err.message : String(err)}`
+          return ''
+        })
         fetchResult = {
           url: opts.sameSiteFetch.url,
           origin: opts.sameSiteFetch.origin,
@@ -184,7 +191,7 @@ export function captureProbeSnapshot(page: PlaywrightPage, probeOptions: ProbeSn
           contentType: resp.headers.get('content-type'),
           bodyPreview: text.slice(0, 4096),
           bodyBytes: text.length,
-          error: null,
+          error: unread,
         }
       } catch (err) {
         fetchResult = {
@@ -373,19 +380,17 @@ export async function assembleProbeVisitResult(
   const finalUrl = egress.redactText(finalUrlRaw, 'browser_result')
   // kovo-cap: render:browser-result-title (bounded page title in the visit report)
   const title = egress
-    .redactText(await page.title().catch(() => ''), 'browser_result')
+    .redactText(
+      (await page.title().catch(reportCustodyFailure('page_title'))) ?? '',
+      'browser_result',
+    )
     .slice(0, 300)
   // Walked over the live WireTap exchanges: `sanitizeBrowserResult` copies every object, so the navigation facts bound
   // to exchange identity are unreachable from its output. The visit opens with `page.goto(initialHref)` (a GET).
   const documentLoad =
     documentLoadOf(exchanges, { method: 'GET', url: new URL(input.initialHref) }, s => s) ?? null
   const primaryExchange = exchanges[0]
-  let finalOrigin = origin
-  try {
-    finalOrigin = new URL(finalUrlRaw).origin
-  } catch {
-    /* keep the visit origin */
-  }
+  const finalOrigin = URL.parse(finalUrlRaw)?.origin ?? origin
   const redirectOrigins = primaryExchange?.redirectOrigins ?? [origin]
   const initialRedactedUrl = egress.redactText(input.initialHref, 'browser_result')
   const redirectSummary: BrowserRedirectSummary = {

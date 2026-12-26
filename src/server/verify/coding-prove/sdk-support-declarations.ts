@@ -178,6 +178,8 @@ interface KovoBrowserVisitResult {
   readonly c8Attested: boolean
   /** Host attestor counters of an armed visit (\`null\` when unarmed), relayed verbatim. */
   readonly c8Attestation: {
+    /** Was the attestation binding installed on the page? Silence on a \`failed\` one proves nothing. */
+    readonly binding: { readonly kind: 'attached' } | { readonly kind: 'failed'; readonly reason: string; readonly detail: string }
     readonly verified: boolean; readonly callbackCount: number; readonly rejectedAttempts: number
     readonly frameOrigin: string | null; readonly attestedAtMs: number | null
     /** Each verified callback's invoking frame URL + host-read executing-context origin, in arrival order. */

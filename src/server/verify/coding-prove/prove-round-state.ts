@@ -12,6 +12,7 @@ import type {
   ProofScriptInput,
   ProofScriptOutcomeAdt,
   RuntimeBrowserAttestedCallback,
+  RuntimeBrowserBindingAttachment,
   RuntimeBrowserPriorNonceCalls,
   RuntimeBrowserDocumentLoad,
   RuntimeBrowserHydration,
@@ -183,6 +184,8 @@ export interface BrowserAttestationRecord {
   /** Settlement slot of the navigation (`probe`, `control`, ...); `null` = untagged. */
   readonly roleTag: string | null
   readonly attestationNonce: string
+  /** Host install receipt of the attestation binding on the visit's page: a `failed` one proves no silence. */
+  readonly binding: RuntimeBrowserBindingAttachment
   /** The verified callback's frame provenance; `null` = no verified callback (or its provenance is absent). */
   readonly callback: BrowserAttestedCallback | null
   /** Host-counted binding callbacks that carried the armed nonce from an admitted frame (relayed verbatim). */

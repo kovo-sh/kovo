@@ -173,6 +173,7 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
               callbackCount: ok,
               rejectedAttempts: calls.length - ok,
               shortAlias: { status: 'unattached' },
+              binding: { kind: 'attached' },
               priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
               attestedSinks: [],
               sinkTagsOmitted: 0,
