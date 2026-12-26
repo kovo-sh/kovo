@@ -3,7 +3,7 @@
 /**
  * perf-telemetry-digest (SYSTEMATIC-PERF-CADENCE a): a `$0`, deterministic, local-file-only 5-layer performance digest
  * run every 3h by the `kovo-perf-telemetry-digest` guardian timer (scripts/host-control-plane.json, `kovo-ops.slice`).
- * It spawns no LLM and no heavy compute (only one bounded `git log` over the window), so it is safe on a devbox with
+ * It spawns no LLM and no heavy compute (only a few `git log` / `ls-tree` reads), so it is safe on a devbox with
  * `local.disabled=true`.
  *
  *   node scripts/perf-telemetry-digest.mts [--window-hours <n>] [--state-dir <dir>] [--runs-dir <dir>] [--repo <dir>]
@@ -27,13 +27,19 @@
  * use (scripts/lib/kovo-state-dir.mts `resolveKovoStateDir()` / `resolveKovoStatePath('gate')` /
  * `resolveMergeTrainQueueDir()`); an explicit `--state-dir` is all three.
  *   4 warmFarm    `<runs>/proof-gt-rep12-latest.json`, else `<runs>/proof-gt-latest.json`
- *   5 alert       `status: ok | alert` + `breaches[]` (PERF_THRESHOLDS) over valid metrics only: an invariant break
+ *   5 alert       `status: ok | alert | unknown` + `breaches[]` (PERF_THRESHOLDS) over valid metrics only: an invariant break
  *                 (lib/perf-telemetry-layers.mts `mergeTrainViolations`) names its inputs, and each metric built on one of
  *                 them is listed in its layer's `invalid` with the reason, never a breach; other metrics still alert;
  *                 one breach per conflict hotspot (CONFLICT_HOTSPOT_THRESHOLD)
+ *                 `cost`: worker self-check seconds, implement-worker CPU and pre-enqueue elapsed medians against the 7
+ *                 days before the window (lib/cost-regression.mts). An alert names the landings that touched the
+ *                 self-check, its selector, the dispatcher or the test runner since the last healthy window started, a
+ *                 time carried over from the previous `--out-json` file. A median with too little data is `unknown`;
+ *                 with no breach the digest is then `unknown`, not `ok`
  * Dispatch logs stay mtime-windowed: each is one run's log (dispatch-worker `resolveWorkerLogPath`), never a stream.
  * Writes `<runs>/perf-telemetry-latest.{md,json}` atomically (tmp + rename, mode 0600). Only counts, percentages and
- * metric names are emitted, plus the repo files and branches of `conflictHotspots`: no host paths, streams or log text. Exit: 0 written, 1 read/write failure, 2 usage.
+ * metric names are emitted, plus the repo files and branches of `conflictHotspots`
+ * and the commit subjects of cost suspects: no host paths, streams or log text. Exit: 0 written, 1 read/write failure, 2 usage.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -51,6 +57,20 @@ import {
   renderHotspotBreach,
   ticketConflicts,
 } from './lib/conflict-hotspots.mts'
+import {
+  BASELINE_DAYS,
+  COST_METRIC_NAMES,
+  type CostBreach,
+  type CostMetric,
+  type CostVerdict,
+  compareCost,
+  costBreach,
+  type Landing,
+  LANDINGS_LOG_ARGS,
+  parseLandings,
+  renderCostBreach,
+  renderCostVerdict,
+} from './lib/cost-regression.mts'
 import {
   resolveKovoStateDir,
   resolveKovoStatePath,
@@ -70,6 +90,7 @@ import {
   mergeTrainViolations,
   type PerfMetrics,
   type PreEnqueueHealth,
+  preEnqueueElapsedMs,
   type R305Health,
   reduceMergeTrain,
   reducePreEnqueue,
@@ -79,6 +100,7 @@ import {
   type WarmFarmHealth,
   validMetric,
   type WorkerEfficiency,
+  workerCostSamples,
 } from './lib/perf-telemetry-layers.mts'
 // run-fast-tests.mjs is untyped JS; import it through a typed dynamic import (no ambient .d.ts).
 const { isTimeoutFlakeRow } = (await import('./run-fast-tests.mjs' as string)) as {
@@ -95,8 +117,9 @@ export interface PerfTelemetryDigest {
   readonly schema: typeof PERF_TELEMETRY_SCHEMA
   readonly generatedAt: string
   readonly windowHours: number
-  readonly status: 'ok' | 'alert'
+  readonly status: 'ok' | 'alert' | 'unknown'
   readonly breaches: readonly Breach[]
+  readonly cost: CostReport
   readonly layers: {
     readonly worker: Layer<WorkerEfficiency>
     readonly r305: Layer<R305Health>
@@ -105,6 +128,16 @@ export interface PerfTelemetryDigest {
     readonly warmFarm: Layer<WarmFarmHealth>
   }
 }
+
+type CostReport = Readonly<
+  Record<
+    CostMetric,
+    CostVerdict & {
+      /** Window start of the last digest in which this metric was healthy (null: none on record). */
+      readonly lastHealthySince: string | null
+    }
+  >
+>
 
 interface Sources {
   readonly stateDir: string
@@ -116,23 +149,25 @@ interface Sources {
   readonly repo: string
   readonly windowHours: number
   readonly nowMs: number
+  /** The previous digest (parsed JSON), for its `cost.*.lastHealthySince`; null: none. */
+  readonly previous: unknown
 }
 
 const unavailable = (reason: string) => ({ status: 'unavailable', reason }) as const
 
-/** Name + text of `dir`'s regular files accepted by `keep` whose mtime is inside the window (null: dir missing). */
+/** Name, text and mtime of `dir`'s regular files accepted by `keep`, modified since `sinceMs` (null: dir missing). */
 function windowedFiles(
   dir: string,
   sinceMs: number,
   keep: (name: string) => boolean,
-): { name: string; text: string }[] | null {
+): { name: string; text: string; mtimeMs: number }[] | null {
   if (!existsSync(dir)) return null
-  const out: { name: string; text: string }[] = []
+  const out: { name: string; text: string; mtimeMs: number }[] = []
   for (const name of readdirSync(dir)) {
     if (!keep(name)) continue
     const st = statSync(join(dir, name), { throwIfNoEntry: false })
     if (st?.isFile() && st.mtimeMs >= sinceMs)
-      out.push({ name, text: readFileSync(join(dir, name), 'utf8') })
+      out.push({ name, text: readFileSync(join(dir, name), 'utf8'), mtimeMs: st.mtimeMs })
   }
   return out
 }
@@ -252,15 +287,78 @@ function conflictHotspots(s: Sources, mergeDir: string, windowSinceMs: number): 
   })
 }
 
+/** Commits that reached `main` in `sinceMs..untilMs`, by the landed chain's dates (null: no `main` / not a repo). */
+function mainLandings(repo: string, sinceMs: number, untilMs: number): Landing[] | null {
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', repo, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: Infinity,
+    })
+  const tipAt = (ms: number) =>
+    git('rev-list', '-1', '--first-parent', `--before=@${Math.floor(ms / 1000)}`, 'main').trim()
+  try {
+    const tip = tipAt(untilMs)
+    const before = tipAt(sinceMs)
+    if (!tip) return []
+    return parseLandings(git('log', ...LANDINGS_LOG_ARGS, before ? `${before}..${tip}` : tip, '--'))
+  } catch {
+    return null // the alert stands and says its suspects are unknown
+  }
+}
+
+/** Each cost median against its own last 7 days, and one breach per regression. */
+function costReport(
+  s: Sources,
+  windowSinceMs: number,
+  windowTexts: readonly string[],
+  baselineTexts: readonly string[],
+): { cost: CostReport; breaches: CostBreach[] } {
+  const samples = (texts: readonly string[]): Record<CostMetric, readonly number[]> => {
+    const worker = workerCostSamples(texts)
+    return {
+      selfCheckP50Sec: worker.selfCheckSec,
+      implementCpuP50Sec: worker.implementCpuSec,
+      p50ElapsedMs: preEnqueueElapsedMs(texts),
+    }
+  }
+  const window = samples(windowTexts)
+  const baseline = samples(baselineTexts)
+  const breaches: CostBreach[] = []
+  const report = (metric: CostMetric): CostReport[CostMetric] => {
+    const verdict = compareCost(metric, window[metric], baseline[metric])
+    const carried = rec(rec(rec(s.previous).cost)[metric]).lastHealthySince
+    const carriedMs = typeof carried === 'string' ? Date.parse(carried) : NaN
+    const sinceMs = Number.isFinite(carriedMs) ? Math.min(carriedMs, windowSinceMs) : null
+    breaches.push(
+      ...costBreach(metric, verdict, sinceMs ?? windowSinceMs, ms =>
+        mainLandings(s.repo, ms, s.nowMs),
+      ),
+    )
+    const healthyMs = verdict.status === 'healthy' ? windowSinceMs : sinceMs
+    return {
+      ...verdict,
+      lastHealthySince: healthyMs === null ? null : new Date(healthyMs).toISOString(),
+    }
+  }
+  const cost = Object.fromEntries(COST_METRIC_NAMES.map(m => [m, report(m)])) as CostReport
+  return { cost, breaches }
+}
+
 function readJsonFile(path: string): unknown {
   return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
 }
 
 export function computePerfTelemetry(s: Sources): PerfTelemetryDigest {
   const sinceMs = s.nowMs - s.windowHours * 3_600_000
-  const dispatch = windowedTexts(join(s.stateDir, 'worker-logs'), sinceMs, n =>
-    /^(kovo-dispatch|batch)-.*\.log$/.test(n),
+  const dispatchLogs = windowedFiles(
+    join(s.stateDir, 'worker-logs'),
+    sinceMs - BASELINE_DAYS * 24 * 3_600_000,
+    n => /^(kovo-dispatch|batch)-.*\.log$/.test(n),
   )
+  const textsOf = (inWindow: boolean) =>
+    (dispatchLogs ?? []).filter(f => f.mtimeMs >= sinceMs === inWindow).map(f => f.text)
+  const dispatch = textsOf(true)
   const mergeDir = join(s.trainStateDir, 'merge-logs')
   const r305Texts = windowedTexts(mergeDir, sinceMs, n => n.startsWith('r305-'))
   const mergeLines = windowedMergeLines(mergeDir, sinceMs)
@@ -280,17 +378,17 @@ export function computePerfTelemetry(s: Sources): PerfTelemetryDigest {
       .filter(isTimeoutFlakeRow)
       .map(r => String(r.sha)),
   )
-  const worker: Layer<WorkerEfficiency> = dispatch?.length
+  const worker: Layer<WorkerEfficiency> = dispatch.length
     ? measuredSingle(reduceWorkerLogs(dispatch))
     : unavailable('no dispatch logs in window')
   const r305: Layer<R305Health> = r305Texts?.length
     ? measuredSingle(reduceR305Logs(r305Texts))
     : unavailable('no r305 merge logs in window')
   const preEnqueue: Layer<PreEnqueueHealth> =
-    dispatch?.length || isRecord(timings)
+    dispatch.length || isRecord(timings)
       ? measuredSingle(
           reducePreEnqueue(
-            dispatch ?? [],
+            dispatch,
             isRecord(timings) ? numRecord(timings) : null,
             testFiles,
           ),
@@ -326,14 +424,19 @@ export function computePerfTelemetry(s: Sources): PerfTelemetryDigest {
   const warmFarm: Layer<WarmFarmHealth> = farm
     ? measuredSingle(farm)
     : unavailable('no warm-farm phase telemetry in proof-gt snapshots')
-  return assembleDigest(s, { worker, r305, preEnqueue, mergeTrain, warmFarm })
+  const cost = costReport(s, sinceMs, dispatch, textsOf(false))
+  return assembleDigest(s, { worker, r305, preEnqueue, mergeTrain, warmFarm }, cost)
 }
 
 const measuredMergeTrain = (h: MergeTrainHealth, firstParentCommits: number | null) =>
   measured(h, MERGE_TRAIN_INPUTS, mergeTrainViolations(h, firstParentCommits))
 
 /** Thresholds run over valid metrics only: an invalid metric or an `unavailable` layer contributes `null`. */
-function assembleDigest(s: Sources, layers: PerfTelemetryDigest['layers']): PerfTelemetryDigest {
+function assembleDigest(
+  s: Sources,
+  layers: PerfTelemetryDigest['layers'],
+  { cost, breaches: costBreaches }: ReturnType<typeof costReport>,
+): PerfTelemetryDigest {
   const { worker, r305, preEnqueue, mergeTrain, warmFarm } = layers
   const metrics: PerfMetrics = {
     implementRun1PassPct: validMetric(worker, 'implementRun1PassPct'),
@@ -343,13 +446,18 @@ function assembleDigest(s: Sources, layers: PerfTelemetryDigest['layers']): Perf
     regenCommitSharePct: validMetric(mergeTrain, 'regenCommitSharePct'),
     warmFarmReseedSharePct: validMetric(warmFarm, 'warmFarmReseedSharePct'),
   }
-  const breaches = evaluateBreaches(metrics, validMetric(mergeTrain, 'conflictHotspots'))
+  const breaches: Breach[] = [
+    ...evaluateBreaches(metrics, validMetric(mergeTrain, 'conflictHotspots')),
+    ...costBreaches,
+  ]
+  const unknown = COST_METRIC_NAMES.some(m => cost[m].status === 'unknown')
   return {
     schema: PERF_TELEMETRY_SCHEMA,
     generatedAt: new Date(s.nowMs).toISOString(),
     windowHours: s.windowHours,
-    status: breaches.length ? 'alert' : 'ok',
+    status: breaches.length ? 'alert' : unknown ? 'unknown' : 'ok',
     breaches,
+    cost,
     layers,
   }
 }
@@ -370,6 +478,12 @@ const LAYER_TITLES = {
   warmFarm: '4. Proof-GT warm-farm health',
 } as const
 
+/** The detail of a breach line beyond its threshold (none for a plain threshold breach). */
+function breachDetail(b: Breach): string {
+  if (b.metric === 'conflictHotspots') return ` ${renderHotspotBreach(b)}`
+  return 'suspects' in b ? ` ${renderCostBreach(b)}` : ''
+}
+
 const cell = (v: unknown) => (v === null ? 'n/a' : isRecord(v) ? JSON.stringify(v) : String(v))
 
 export function renderPerfTelemetryMarkdown(d: PerfTelemetryDigest): string {
@@ -382,7 +496,7 @@ export function renderPerfTelemetryMarkdown(d: PerfTelemetryDigest): string {
   for (const b of d.breaches)
     out.push(
       `- BREACH \`${b.metric}\` = ${b.value} (threshold ${b.op} ${b.threshold})` +
-        (b.metric === 'conflictHotspots' ? ` ${renderHotspotBreach(b)}` : ''),
+        breachDetail(b),
     )
   if (d.breaches.length) out.push('')
   for (const key of Object.keys(LAYER_TITLES) as (keyof typeof LAYER_TITLES)[]) {
@@ -406,7 +520,19 @@ export function renderPerfTelemetryMarkdown(d: PerfTelemetryDigest): string {
     out.push('')
   }
   out.push('## 5. Alert evaluator', '', `status: ${d.status}`, '')
+  for (const m of COST_METRIC_NAMES) out.push(`- ${m}: ${renderCostVerdict(d.cost[m])}`)
+  out.push('')
   return out.join('\n')
+}
+
+/** The digest this run replaces (null: none, or unreadable: suspects are then listed from the window start). */
+function previousDigest(path: string): unknown {
+  try {
+    return readJsonFile(path)
+  } catch (err) {
+    process.stderr.write(`perf-telemetry-digest: previous digest ignored: ${(err as Error).message}\n`)
+    return null
+  }
 }
 
 function main(argv: readonly string[]): number {
@@ -438,6 +564,7 @@ function main(argv: readonly string[]): number {
   }
   const runsDir = resolve(a['runs-dir'] ?? join(homedir(), 'runs'))
   const explicitState = a['state-dir'] === undefined ? null : resolve(a['state-dir'])
+  const outJson = resolve(a['out-json'] ?? join(runsDir, 'perf-telemetry-latest.json'))
   try {
     const digest = computePerfTelemetry({
       stateDir: explicitState ?? resolveKovoStateDir(),
@@ -447,6 +574,7 @@ function main(argv: readonly string[]): number {
       repo: resolve(a.repo ?? REPO_DIR),
       windowHours,
       nowMs: Date.now(),
+      previous: previousDigest(outJson),
     })
     const json = `${JSON.stringify(digest, null, 2)}\n`
     for (const [path, body] of [
@@ -454,7 +582,7 @@ function main(argv: readonly string[]): number {
         resolve(a['out-md'] ?? join(runsDir, 'perf-telemetry-latest.md')),
         renderPerfTelemetryMarkdown(digest),
       ],
-      [resolve(a['out-json'] ?? join(runsDir, 'perf-telemetry-latest.json')), json],
+      [outJson, json],
     ] as const) {
       mkdirSync(dirname(path), { recursive: true })
       writeFileAtomic(path, body, 0o600)

@@ -7,7 +7,7 @@
  * Every log-line matcher is built from the token its producer exports (never a copied literal), so a renamed producer
  * token moves the digest with it; tests/perf-telemetry-producer-contract.test.ts feeds real producer output through
  * every reducer, so a new producer format breaks that test instead of silently zeroing the digest:
- *   dispatch-worker.mjs formatDispatchSummary   `[dispatch-worker] DONE status=<s> exit=<n> ... mode=<m> ... dur=<d>`
+ *   dispatch-worker.mjs formatDispatchSummary   `[dispatch-worker] DONE status=<s> exit=<n> ... mode=<m> ... dur=<d>` + worker-cost.mts tokens
  *   pre-enqueue-check.mts formatPreEnqueueLine  `PRE_ENQUEUE_CHECK|PRE_ENQUEUE_FAIL <who> ... selected=<n> elapsed_ms=<ms> ... sharded=<n>`
  *   pre-enqueue-phase-ms.mts                    PRE_ENQUEUE_PHASE_FIELDS (`<phase>_ms=<n>`: phases + setup sub-phases)
  *   gate-batch-dispatch.mts                     PRE_ENQUEUE_SHARD_THRESHOLD (a selection of at least it is eligible to shard)
@@ -32,6 +32,7 @@ import {
   type ConflictHotspots,
   conflictHotspotBreaches,
 } from './conflict-hotspots.mts'
+import type { CostBreach } from './cost-regression.mts'
 import { DISPATCH_DONE_MARKER } from './dispatch-summary-marker.mts'
 import { ENQUEUE_AUTOFIX_SUBJECT } from './enqueue-autofix.mts'
 import { PRE_ENQUEUE_SHARD_THRESHOLD } from './gate-batch-dispatch.mts'
@@ -46,6 +47,7 @@ import {
 } from './merge-train-generated-reset.mts'
 import { DISPATCH_LOG_PREFIX, PRE_ENQUEUE_LINE_TAG } from './pre-enqueue-check.mts'
 import { PRE_ENQUEUE_PHASE_FIELDS } from './pre-enqueue-phase-ms.mts'
+import { parseWorkerCost, type WorkerCost } from './worker-cost.mts'
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** `head` at line start, optionally after the dispatcher's `[kovo-dispatch] ` prefix; `tail` is raw regex source. */
@@ -67,6 +69,19 @@ export interface WorkerEfficiency {
   readonly safetyStops: number
   readonly timeoutExit130: number
   readonly cliErrors: number
+  /** Workers whose DONE line records their cost (worker-cost.mts); the rest ran under an older dispatcher. */
+  readonly costedWorkers: number
+  /** Workers with >= 1 self-check: the sample of the self-check quantiles (one worker's runs summed). */
+  readonly selfCheckWorkers: number
+  readonly selfCheckRuns: number
+  /** Self-check runs that printed no cost line: in no CPU or test count. */
+  readonly selfCheckNoCostLine: number
+  readonly selfCheckP50Sec: number | null
+  readonly selfCheckP90Sec: number | null
+  readonly selfCheckCpuP50Sec: number | null
+  readonly selfCheckTestsRun: number | null
+  readonly selfCheckTestsDeferred: number | null
+  readonly implementCpuP50Sec: number | null
 }
 
 export interface R305Health {
@@ -271,6 +286,55 @@ const DONE_RE = atLineStart(
   ' status=(\\S+) exit=(\\d+)\\b.*? mode=(\\S+).*? dur=(?:(\\d+)m)?(\\d+)s\\b',
 )
 
+const lastDoneLine = (text: string): string | undefined =>
+  text
+    .split('\n')
+    .filter(l => DONE_HEAD_RE.test(l))
+    .at(-1)
+
+/** The recorded cost and mode of each finished worker (one per dispatch log). */
+function workerCosts(texts: readonly string[]): { mode: string | undefined; cost: WorkerCost }[] {
+  return texts.flatMap(text => {
+    const done = lastDoneLine(text)
+    const cost = done === undefined ? null : parseWorkerCost(done)
+    return done === undefined || cost === null ? [] : [{ mode: DONE_RE.exec(done)?.[3], cost }]
+  })
+}
+
+const known = (values: readonly (number | null)[]): number[] => values.filter(v => v !== null)
+const sumKnown = (values: readonly (number | null)[]): number | null =>
+  known(values).reduce<number | null>((a, b) => (a ?? 0) + b, null)
+
+/** The per-worker samples behind `selfCheckP50Sec` and `implementCpuP50Sec`. */
+export function workerCostSamples(texts: readonly string[]): {
+  readonly selfCheckSec: readonly number[]
+  readonly implementCpuSec: readonly number[]
+} {
+  const costs = workerCosts(texts)
+  return {
+    selfCheckSec: known(costs.map(c => c.cost.selfCheckSec)),
+    implementCpuSec: known(costs.map(c => (c.mode === 'implement' ? c.cost.cpuSec : null))),
+  }
+}
+
+function reduceWorkerCosts(texts: readonly string[]) {
+  const costs = workerCosts(texts).map(c => c.cost)
+  const { selfCheckSec, implementCpuSec } = workerCostSamples(texts)
+  const cpu = known(costs.map(c => c.selfCheckCpuSec))
+  return {
+    costedWorkers: costs.length,
+    selfCheckWorkers: selfCheckSec.length,
+    selfCheckRuns: costs.reduce((a, c) => a + c.selfChecks, 0),
+    selfCheckNoCostLine: costs.reduce((a, c) => a + c.selfCheckNoCostLine, 0),
+    selfCheckP50Sec: quantile(selfCheckSec, 0.5),
+    selfCheckP90Sec: quantile(selfCheckSec, 0.9),
+    selfCheckCpuP50Sec: quantile(cpu, 0.5),
+    selfCheckTestsRun: sumKnown(costs.map(c => c.selfCheckTests)),
+    selfCheckTestsDeferred: sumKnown(costs.map(c => c.selfCheckDeferred)),
+    implementCpuP50Sec: quantile(implementCpuSec, 0.5),
+  }
+}
+
 /** One dispatch log = one run-1 attempt; its last `[dispatch-worker] DONE` line is the outcome. */
 export function reduceWorkerLogs(texts: readonly string[]): WorkerEfficiency {
   const durations: number[] = []
@@ -283,10 +347,7 @@ export function reduceWorkerLogs(texts: readonly string[]): WorkerEfficiency {
   let timeoutExit130 = 0
   let cliErrors = 0
   for (const text of texts) {
-    const done = text
-      .split('\n')
-      .filter(l => DONE_HEAD_RE.test(l))
-      .at(-1)
+    const done = lastDoneLine(text)
     if (/safety_stops[:=] ?[1-9]/.test(text)) safetyStops++
     if (/\bcli_error\b/.test(text)) cliErrors++
     const m = done ? DONE_RE.exec(done) : null
@@ -311,6 +372,7 @@ export function reduceWorkerLogs(texts: readonly string[]): WorkerEfficiency {
     safetyStops,
     timeoutExit130,
     cliErrors,
+    ...reduceWorkerCosts(texts),
   }
 }
 
@@ -326,6 +388,13 @@ const PRE_RE = atLineStart(
   ' (.*)$',
 )
 
+/** `elapsed_ms` of every pre-enqueue summary line that carries it. */
+export const preEnqueueElapsedMs = (texts: readonly string[]): number[] =>
+  texts
+    .flatMap(t => t.split('\n'))
+    .flatMap(line => /\belapsed_ms=(\d+)/.exec(PRE_RE.exec(line)?.[2] ?? '')?.[1] ?? [])
+    .map(Number)
+
 /** One matcher per producer phase field (` setup_ms=` never matches inside ` setup_other_ms=`). */
 const PHASE_RES = PRE_ENQUEUE_PHASE_FIELDS.map(
   f => [f, new RegExp(`(?:^| )${esc(f)}_ms=(\\d+)\\b`)] as const,
@@ -336,7 +405,7 @@ export function reducePreEnqueue(
   timings: Readonly<Record<string, number>> | null,
   testFiles: readonly string[],
 ): PreEnqueueHealth {
-  const elapsed: number[] = []
+  const elapsed = preEnqueueElapsedMs(texts)
   const phases = new Map<PreEnqueuePhaseField, number[]>(PRE_ENQUEUE_PHASE_FIELDS.map(f => [f, []]))
   const guards: number[] = []
   let failures = 0
@@ -349,8 +418,6 @@ export function reducePreEnqueue(
     checks++
     if (m[1] === PRE_ENQUEUE_LINE_TAG.fail) failures++
     const rest = m[2] ?? ''
-    const ms = /\belapsed_ms=(\d+)/.exec(rest)
-    if (ms) elapsed.push(Number(ms[1]))
     for (const [f, re] of PHASE_RES) {
       const v = re.exec(rest)
       if (v) phases.get(f)?.push(Number(v[1]))
@@ -507,7 +574,7 @@ export function reduceWarmFarm(snapshot: unknown): WarmFarmHealth | null {
   return measured.some(v => v !== null) ? out : null
 }
 
-export type Breach = ThresholdBreach | ConflictHotspotBreach
+export type Breach = ThresholdBreach | ConflictHotspotBreach | CostBreach
 
 export interface ThresholdBreach {
   readonly metric: (typeof PERF_THRESHOLDS)[number]['metric']
@@ -533,8 +600,8 @@ export type PerfMetrics = Readonly<Record<(typeof PERF_THRESHOLDS)[number]['metr
 export function evaluateBreaches(
   metrics: PerfMetrics,
   hotspots: ConflictHotspots | null,
-): Breach[] {
-  const out: Breach[] = []
+): (ThresholdBreach | ConflictHotspotBreach)[] {
+  const out: ThresholdBreach[] = []
   for (const t of PERF_THRESHOLDS) {
     const value = metrics[t.metric]
     if (value === null) continue

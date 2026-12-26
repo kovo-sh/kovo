@@ -64,7 +64,7 @@
  *    under `kovo-workers.slice` with MemoryMax (default 18G on >= 56 GiB hosts, else 12G; `--mem-tier heavy`
  *    32G; slice total 48G local / 56G headless, worker-memcap SLICE_CAPS) and MemorySwapMax=0, so one runaway kills only its own scope — never the room pane's scope.
  *    A cap kill reports `status=oom exit=137` (no handoff/escalation; worktree preserved); every
- *    DONE line carries `mem_peak=<bytes|-> mem_cap=<size|off>`. No user bus -> warn once, run uncapped.
+ *    DONE line carries `mem_peak=<bytes|-> mem_cap=<size|off>` and the worker's CPU + self-check cost (lib/worker-cost.mts). No user bus -> warn once, run uncapped.
  *
  *  - Live status: real dispatches upsert `worker-registry.json` (running -> done |
  *    handoff | failed) and refresh the AUTO:LIVE block of `priorities.md` via
@@ -112,6 +112,7 @@ import { labelLogFields, normalizeLabels, resolveLabels } from './lib/dispatch-t
 import { appendSafetyStopLedger, buildSafetyStopEntry, withDefensiveQaBanner } from './check-worker-brief.mjs'
 import { createSubagentInvocationCounter } from './lib/dispatch-subagent-velocity.mts'
 import { DISPATCH_DONE_MARKER } from './lib/dispatch-summary-marker.mts'
+import { formatWorkerCost, workerCost } from './lib/worker-cost.mts'
 import {
   buildVelocityPreamble, CLAUDE_EFFORT_LEVELS, effortChoiceError, isKovoWorktree, WORKER_FAST_TEST_JOBS,
 } from './lib/dispatch-velocity-preamble.mts'
@@ -868,10 +869,10 @@ function formatDuration(ms) {
 
 /**
  * The compact stdout summary (<= SUMMARY_MAX_LINES lines). Line 1 is machine-readable:
- * `[dispatch-worker] DONE status=<clean|handoff|opencode|error> exit=<n> mode=<m> model=<..> branch=<b> head=<sha> dur=<d> subagents=<n> mem_peak=<..> mem_cap=<..> log=<path>`.
+ * `[dispatch-worker] DONE status=<clean|handoff|opencode|error> exit=<n> mode=<m> model=<..> branch=<b> head=<sha> dur=<d> subagents=<n> mem_peak=<..> mem_cap=<..> log=<path> <worker-cost.mts tokens>`.
  */
 export function formatDispatchSummary({
-  res, mode, models = [], branch, head, durationMs = 0, logPath, resultText, memCap = 'off', subagents = 0,
+  res, mode, models = [], branch, head, durationMs = 0, logPath, resultText, memCap = 'off', subagents = 0, cost = workerCost(null, []),
 }) {
   const one = (v) => String(v ?? '').replace(/\s+/g, '_') || '-'
   const memPeak = Number.isFinite(res.memPeak) ? String(res.memPeak) : '-'
@@ -882,7 +883,7 @@ export function formatDispatchSummary({
   const lines = [
     `${DISPATCH_DONE_MARKER} status=${summaryStatus(res)} exit=${res.exitCode}${fallbackToken} mode=${one(mode)}` +
       ` model=${models.length ? models.map(one).join(',') : 'none'} branch=${one(branch)} head=${one(head)}` +
-      ` dur=${formatDuration(durationMs)} subagents=${subagentCount} mem_peak=${memPeak} mem_cap=${one(memCap)} log=${logPath ?? '-'}`,
+      ` dur=${formatDuration(durationMs)} subagents=${subagentCount} mem_peak=${memPeak} mem_cap=${one(memCap)} log=${logPath ?? '-'} ${formatWorkerCost(cost)}`,
   ]
   if (res.oom) {
     lines.push(`oom: worker scope ${res.oomUnit ?? '-'} killed at MemoryMax=${one(memCap)} (${res.oomEvidence ?? 'oom'}); worktree preserved, no escalation — split the task or re-dispatch with --mem-tier heavy`)
@@ -1280,6 +1281,7 @@ async function runDispatchOnce(options, deps) {
   const opencodeResult = createOpencodeResultCollector()
   const captureOpencode = (chunk) => opencodeResult.push(chunk)
   let claudeState = null
+  const selfCheckRuns = [] // over every claude attempt of this dispatch
 
   const handoffBase = {
     tier: opts.tier,
@@ -1404,6 +1406,7 @@ async function runDispatchOnce(options, deps) {
         claudeBin, spawnImpl, stderr, rawOut, rawErr, killGraceMs, signal: deps.signal, role,
       })
       claudeState = r.state
+      selfCheckRuns.push(...r.state.selfCheckRuns)
       const m = memCap.finish(r.scope, { exitCode: r.exitCode, signal: r.signal })
       memPeak = maxPeak(memPeak, m.memPeak)
       return { ...r, mem: m }
@@ -1490,6 +1493,7 @@ async function runDispatchOnce(options, deps) {
     resultText,
     memCap: memCapToken(memCap),
     subagents,
+    cost: workerCost(memCap.cpuSec(), selfCheckRuns),
   })
   stdout.write(summary)
   const attempt = { mode: opts.mode, worktree, stream, memTier: memCap.config.memTier, memMax: memCap.config.memMax }
