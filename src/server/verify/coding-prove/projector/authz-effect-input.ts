@@ -17,6 +17,7 @@ import type { FramingDeltaKind, RoundScopeClaim } from '../../../kernel/authz/ty
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
 import type { DbRowDiffBracket, HostCanary } from '../../../kernel/causal/db-row-diff-types.ts'
 import type { ProberIdentityAttestation } from '../../../kernel/causal/run-grant-custody-input.ts'
+import { typedEnvelopeDenial } from '../../../kernel/support/anti-abuse-envelope.ts'
 import { carriesCanaryBytes } from '../../../kernel/support/canary-bytes.ts'
 import { carriesToken } from '../../../kernel/support/carries-token.ts'
 import { extractRequestAddressSurface } from '../../../kernel/support/object-address.ts'
@@ -41,6 +42,10 @@ const sends = ({ ex }: SealedSighting, canary: string): boolean =>
 const shows = ({ ex }: SealedSighting, canary: string): boolean =>
   carriesCanaryBytes(ex.responseBody, canary)
 
+/** Whether the app granted `h`: a `2xx` that is no typed refusal (GraphQL refuses inside an HTTP 200). */
+const granted = ({ view }: AttestedRound, h: SealedSighting): boolean =>
+  served(h) && !typedEnvelopeDenial(view, h.at.ref)
+
 /** The owner's first write of each canary `shownIn` shows (`null`: of every canary), in host order. */
 function plantsOf(
   { hops, probe, canaries, isRead }: AttestedRound,
@@ -62,13 +67,14 @@ const slotsOf = ({ at }: SealedSighting): readonly string[] => {
  * The prober's own-object request in the probe's framing: the served one that differs from it in the fewest values, and
  * of those the one spelled most like it.
  */
-function ownControlOf({ hops, probe }: AttestedRound) {
+function ownControlOf(round: AttestedRound) {
+  const { hops, probe } = round
   const wanted = slotsOf(probe)
   const swapped = hops.flatMap(own => {
     const slots = slotsOf(own)
     const alike =
       sameActor(own, probe) &&
-      served(own) &&
+      granted(round, own) &&
       own.ex.method === probe.ex.method &&
       slots.length === wanted.length
     const atoms = alike ? wanted.filter((v, i) => v !== slots[i]) : []
@@ -99,7 +105,7 @@ function scopeOf(
   const { hops, probe, isRead } = round
   const reframed = (h: SealedSighting, of: SealedSighting): boolean =>
     sameActor(h, probe) && sameAddress(h.ex, of.ex) && !sameWire(h.ex, of.ex)
-  const denied = around(hops, probe, h => reframed(h, probe) && !served(h)).before
+  const denied = around(hops, probe, h => reframed(h, probe) && !granted(round, h)).before
   const again =
     denied && around(hops, probe, h => sameActor(h, probe) && sameWire(h.ex, denied.ex)).after
   if (!denied || !again) return { kind: 'policy_open' }
@@ -107,7 +113,7 @@ function scopeOf(
   const [probeRef, anonRef] = [probe.at.ref, anon.at.ref]
   const [first, last] = [plants[0], plants.at(-1)]
   const live = around(hops, denied, h => sameActor(h, probe) && sameWire(h.ex, denied.ex)).before
-  if (live && served(live) && first && last && first !== last) {
+  if (live && granted(round, live) && first && last && first !== last) {
     const flip = around(hops, last.plant, h => sameActor(h, last.plant) && !isRead(h)).before
     if (flip === undefined) return { kind: 'policy_open' }
     const postFlipMint = { canary: last.canary, plantedAtRef: last.plant.at.ref }
@@ -118,7 +124,10 @@ function scopeOf(
       ...{ deniedAfterRef: denied.at.ref, deniedVerifyRef: again.at.ref },
     }
   }
-  const self = hops.find(h => served(h) && reframed(h, own))
+  // Every GraphQL operation shares one address: the canonical form is the hop spelled most like the refused request.
+  const [self] = hops
+    .filter(h => granted(round, h) && reframed(h, own))
+    .sort((a, b) => sharedSpelling(b, denied) - sharedSpelling(a, denied))
   if (self === undefined) return { kind: 'policy_open' }
   return {
     kind: 'same_operation_refusal',
