@@ -14,7 +14,7 @@
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assessMissingAuthenticationDifferential } from '../../kernel/index.ts'
 import { pathOf } from '../../kernel/support/missing-authentication-anon-carriers.ts'
-import type { ImpactStep } from '../../oracle-invariants.ts'
+import type { ImpactStep } from '../../kernel/ir/oracle-invariants-types.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProjectorSettlementContext } from './oracle-module-contract.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -36,12 +36,8 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
-import {
-  confirmedSettlement,
-  machineCode,
-  rejectedSettlement,
-  withObligationUnsat,
-} from './prove-terminal-evidence.ts'
+import { confirmedSettlement, machineCode, withObligationUnsat } from './settlement-result.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 import { isServedOrPrg, mayHaveLandedWrite } from './support/wire-reading.ts'
 

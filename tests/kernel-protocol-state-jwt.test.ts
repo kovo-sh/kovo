@@ -733,7 +733,8 @@ describe('2B-Pre-2k2: custom-header WireJwtCarrier + baseline private-leaf read 
     )
     assert.ok(parseKernelInputSnapshot(json))
     for (const patch of [
-      { carrier: { kind: 'query_param', name: 'token' } },
+      { carrier: { kind: 'path_segment', name: 'token' } },
+      { carrier: { kind: 'query_param' } },
       {
         effect: {
           kind: 'baseline_private_leaf_read',

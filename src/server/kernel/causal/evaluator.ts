@@ -68,12 +68,10 @@ import {
   primitiveMiss,
   type Fail,
 } from './evaluator-stage-kit.ts'
+import type { RequestSlotCarrier } from '../support/jwt-wire-carrier.ts'
+import { privateLeafStage, slotCustodyMiss, slotSpecMiss } from './private-leaf-stage.ts'
 import { smallDomainStage } from './state-transition-stage.ts'
-import {
-  credentialStandingArms,
-  judgeCredentialCustody,
-  probeCredentialCustodyOf,
-} from './credential-custody.ts'
+import { credentialStandingArms, judgeCredentialCustody } from './credential-custody.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import {
   dischargeNegControl,
@@ -83,13 +81,7 @@ import {
   type NegControlKind,
 } from './neg-control.ts'
 import { codecDocumentOf } from './sealed-owner-read.ts'
-import {
-  boundedCanonicalEqual,
-  collectJsonLeavesBounded,
-  walkJsonLeavesBounded,
-  type JsonLeaf,
-} from '../support/bounded-json-walk.ts'
-import { sealedBodyText } from '../wire-leaves.ts'
+import { boundedCanonicalEqual } from '../support/bounded-json-walk.ts'
 import { verifyConfirmedPremise, type PremiseHandoff } from './premise-chain.ts'
 import {
   isScopeTwinMiss,
@@ -204,17 +196,6 @@ const READ_REPLAY = all(
   need({ kind: 'whole', a: 'replay' }, 'replay_not_whole'),
   quiet('own', 'replay', 'otherWrites', 'replay_window_intruded'),
 )
-/** 2B-Pre-2k2: the forged probe re-sends the host-issued baseline's whole read after it, write-quiet. */
-const PRIVATE_LEAF_READ = all(
-  need({ kind: 'before', a: 'baseline', b: 'probe' }, 'probe_precedes_baseline'),
-  need(
-    { kind: 'same', a: 'baseline', b: 'probe', axis: ['origin', 'object', 'operation'] },
-    'probe_unbound_to_baseline',
-  ),
-  need({ kind: 'whole', a: 'baseline' }, 'baseline_not_whole'),
-  need({ kind: 'whole', a: 'probe' }, 'probe_not_whole'),
-  quiet('baseline', 'probe', 'otherWrites', 'leaf_window_intruded'),
-)
 
 const ANON_ROUND_WRITE_CREDENTIALED = primitiveMiss(
   'causal_effect_unwitnessed',
@@ -232,8 +213,9 @@ function boundaryStage<D extends BoundaryDimension>(
   p: FactEvidenceProjection,
   spec: CausalProofSpec<D, DimensionBoundedEffect>,
   acceptance: ProbeAcceptanceMode,
+  slot: RequestSlotCarrier | null,
 ): Fail | NegControlKind {
-  const r = dischargeNegControl(p, spec.claim, spec.control, acceptance)
+  const r = dischargeNegControl(p, spec.claim, spec.control, acceptance, slot)
   if (!r.ok) return boundaryMiss(r.reject)
   return controlOrderMiss(p, spec) ?? r.control
 }
@@ -278,10 +260,12 @@ function victimMiss(victim: CustodyArm, effect: DimensionBoundedEffect): Fail | 
 function entitlementStage<D extends BoundaryDimension>(
   p: FactEvidenceProjection,
   spec: CausalProofSpec<D, DimensionBoundedEffect>,
+  slot: RequestSlotCarrier | null,
 ): Fail | null {
   const e: ActorEntitlement<BoundaryDimension> = spec.entitlement
   switch (e.kind) {
     case 'credential_custody': {
+      if (slot !== null) return slotCustodyMiss(p, spec.claim.probe)
       const miss = judgeCredentialCustody(p, spec.claim.probe, e.standing)
       if (miss === null) return null
       return miss.kind === 'obligation'
@@ -428,11 +412,12 @@ function effectStage(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   effect: DimensionBoundedEffect,
+  slot: RequestSlotCarrier | null,
 ): Fail | { readonly entropyBits: number } {
   const probeId = probe.fact.exchangeId
   switch (effect.kind) {
     case 'typed_state_delta':
-      return typedStateStage(p, probeId, effect)
+      return typedStateStage(p, probeId, effect, slot === null ? 'principal' : 'credential_free')
     case 'small_domain_transition':
       return smallDomainStage(p, probe, effect)
     case 'twin_delete':
@@ -469,7 +454,7 @@ function effectStage(
     case 'read_replay_post_revoke':
       return readReplayStage(p, effect)
     case 'baseline_private_leaf_read':
-      return privateLeafStage(p, effect)
+      return privateLeafStage(p, effect, slot)
     default:
       return assertNeverEffect(effect)
   }
@@ -506,54 +491,12 @@ function readReplayStage(
     : miss('replay_document_diverged')
 }
 
-/** The arm's whole response never carries `v` (raw or JSON spelling, or a decoded JSON leaf); an unread body serves it. */
-function withholds(p: FactEvidenceProjection, arm: CustodyArm, v: JsonLeaf['value']): boolean {
-  const text = sealedBodyText(p.view, arm.ref, 'response')
-  if (text === null || text.includes(String(v)) || text.includes(JSON.stringify(v))) return false
-  const doc = codecDocumentOf(p, arm)
-  const seen = doc.kind === 'json' ? walkJsonLeavesBounded(doc.root, l => l.value === v) : null
-  return seen === null || (seen.kind === 'ok' && !seen.value)
-}
-
-/**
- * 2B-Pre-2k2: a forged credential's served read of the host-issued baseline's operation serves every baseline leaf path
- * (legacy `tampered_shape_mismatch`) and re-serves >= 1 baseline leaf no withheld (anonymous / invalid-credential) arm
- * carries (a public leaf is no disclosure). Stages 2 and 3 carry the boundary: the effect adds 0 bits.
- */
-function privateLeafStage(
-  p: FactEvidenceProjection,
-  e: Extract<DimensionBoundedEffect, { readonly kind: 'baseline_private_leaf_read' }>,
-): Fail | { readonly entropyBits: number } {
-  const miss = (reason: string) =>
-    primitiveMiss('causal_effect_unwitnessed', 'baseline_private_leaf_read', reason)
-  const arms = { baseline: e.baseline.fact.exchangeId, probe: e.probe.fact.exchangeId }
-  const ctx = { arms, groups: { otherWrites: e.otherWrites } }
-  const r = evaluateObligationTree(PRIVATE_LEAF_READ, p.view, ctx)
-  if (!r.ok) return fail('causal_effect_unwitnessed', r)
-  const op = p.view.decodedOperation(e.probe.ref)
-  if (!op.ok || !op.value.isReadOperation) return miss('probe_not_read_operation')
-  if (!outcomeAdmits(foldSealedOutcome(p.view, e.baseline.ref), 'ok', 'credit'))
-    return miss('baseline_unserved')
-  if (probeCredentialCustodyOf(p, e.baseline).kind !== 'host_issued')
-    return miss('baseline_not_host_issued')
-  const [base, probe] = [codecDocumentOf(p, e.baseline), codecDocumentOf(p, e.probe)]
-  const bl = base.kind === 'json' ? collectJsonLeavesBounded(base.root) : null
-  const pl = probe.kind === 'json' ? collectJsonLeavesBounded(probe.root) : null
-  if (bl?.kind !== 'ok' || pl?.kind !== 'ok') return miss('leaf_document_unread')
-  const served = new Map(pl.value.map(l => [l.path, l.value]))
-  if (bl.value.length === 0 || bl.value.some(l => !served.has(l.path)))
-    return miss('probe_shape_diverged')
-  const leak = bl.value.some(
-    l => served.get(l.path) === l.value && e.withheld.every(w => withholds(p, w, l.value)),
-  )
-  return leak ? { entropyBits: 0 } : miss('private_leaf_unwitnessed')
-}
-
 function typedStateStage(
   p: FactEvidenceProjection,
   probeId: string,
   effect: Extract<CausalEffect, { readonly kind: 'typed_state_delta' }>,
-  // A principal's write observed by another (`TYPED_ROUND`), or C101 M3's credential-free write read by its owner.
+  // A principal's write observed by another (`TYPED_ROUND`), or C101 M3's (C-44: a slot JWT's) header-anonymous write
+  // read by its owner.
   writer: 'principal' | 'credential_free' = 'principal',
 ): Fail | { readonly entropyBits: number } {
   for (const round of effect.rounds) {
@@ -669,21 +612,27 @@ function premiseStage(
 /**
  * Evaluates one causal proof on a sealed fact projection (see the module doc for every stage). Pure and synchronous:
  * the same spec over the same sealed projection always yields the same result. The verdict core is returned
- * unwitnessed: `kernel.evaluateCausalProof` (the sole facade) mints its `KernelConfirmedVerdict`.
+ * unwitnessed: `kernel.evaluateCausalProof` (the sole facade) mints its `KernelConfirmedVerdict`. `slot` (C-44): the
+ * probe's credential is a JWT in that one query / body slot; `null`: it rides the header plane.
  */
 export function evaluateCausalProof<D extends BoundaryDimension>(
   spec: CausalProofRequest<D>,
   p: FactEvidenceProjection,
+  slot: RequestSlotCarrier | null = null,
 ): CausalProofEvaluation {
   const kind: string = spec.effect.kind
   if (!Object.hasOwn(EFFECT_BOUNDARY, kind))
     return primitiveMiss('causal_spec_malformed', 'spec', 'unknown_effect')
-  return 'boundary' in spec ? evaluateEffectControlled(spec, p) : evaluateBounded(spec, p)
+  if (!('boundary' in spec)) return evaluateBounded(spec, p, slot)
+  return slot === null
+    ? evaluateEffectControlled(spec, p)
+    : primitiveMiss('causal_spec_malformed', 'spec', 'request_slot_unsupported')
 }
 
 function evaluateBounded<D extends BoundaryDimension>(
   spec: CausalProofSpec<D, DimensionBoundedEffect>,
   p: FactEvidenceProjection,
+  slot: RequestSlotCarrier | null,
 ): CausalProofEvaluation {
   const probe = spec.claim.probe
   if (EFFECT_BOUNDARY[spec.effect.kind] !== 'dimension')
@@ -735,21 +684,23 @@ function evaluateBounded<D extends BoundaryDimension>(
     return primitiveMiss('causal_spec_malformed', 'spec', 'arm_foreign')
   if (!namesProbe(spec.effect, probe.fact.exchangeId))
     return primitiveMiss('causal_spec_malformed', 'spec', 'effect_omits_probe')
+  const unslotted = slot === null ? null : slotSpecMiss(spec)
+  if (unslotted !== null) return unslotted
   // Gap 2A W1 (Move 5): a small-domain transition is effect-first; only its witnessed effect mints a PRG acceptance.
   const early =
     spec.effect.kind === 'small_domain_transition' && !anon
       ? (controlOrderMiss(p, spec) ?? smallDomainStage(p, probe, spec.effect))
       : null
   if (early !== null && 'rejectCode' in early) return early
-  const control = boundaryStage(p, spec, early?.acceptance ?? SERVED_2XX_ONLY)
+  const control = boundaryStage(p, spec, early?.acceptance ?? SERVED_2XX_ONLY, slot)
   if (typeof control !== 'string') return control
-  const unentitled = entitlementStage(p, spec)
+  const unentitled = entitlementStage(p, spec, slot)
   if (unentitled !== null) return unentitled
   const effect =
     early ??
     (anon
       ? anonEffectStage(p, probe, spec.effect, entitlement.ledger)
-      : effectStage(p, probe, spec.effect))
+      : effectStage(p, probe, spec.effect, slot))
   if ('rejectCode' in effect) return effect
   const twin =
     entitlement.kind === 'outranked_peer_denied' ? entitlement.actorScopeTwinDenial : null

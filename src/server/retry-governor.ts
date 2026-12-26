@@ -12,20 +12,8 @@
  */
 import { isHttp2xx, isHttpAuthDenied } from './kernel/fact-graph/predicates.ts'
 import { CRUD_MUTATION_METHODS } from './core/http/crud-methods.ts'
-
-/**
- * Typed non-confirmation / remediation failure codes emitted by proof oracles and consumed
- * by `retest-health.ts` (replacing regexes over English `verification.reason` prose).
- */
-export type OracleFailureCode =
-  | 'remediation_boolean_no_delta'
-  | 'remediation_timing_no_separation'
-  | 'remediation_mutation_idempotent'
-  | 'remediation_balance_conserved'
-  | 'remediation_access_denied'
-  | 'composite_stage_rejected'
-  | 'receipt_unbuildable'
-  | 'oracle_disagreement'
+import type { OracleFailureCode } from './core/receipts/receipt-records.ts'
+export type { OracleFailureCode } from './core/receipts/receipt-records.ts'
 
 /**
  * Derive host-owned `OracleFailureCode` from structured `assessBooleanDifferential` evidence.

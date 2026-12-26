@@ -13,12 +13,8 @@
  * confirmation path.
  */
 // Live re-export shim of the verbatim proof-receipt.ts split (liveShimUntil c63-w1z).
-export {
-  receiptIdSchema,
-  proofReceiptSchema,
-  HostMintedOracle,
-  defaultHostMintedOracle,
-} from './kernel/receipts/proof-receipt-1.ts'
+export { receiptIdSchema, proofReceiptSchema } from './kernel/receipts/proof-receipt-1.ts'
+export { HostMintedOracle, defaultHostMintedOracle } from './kernel/support/host-mint-oracle.ts'
 export type {
   ProofReceipt,
   ExpressionConstructFamily,
@@ -65,12 +61,12 @@ export { verifySignedUrlMintPair } from './kernel/receipts/proof-receipt-6.ts'
 export type { ScriptProofExchange } from './kernel/receipts/proof-receipt-6.ts'
 export { isUnverifiedTargetProbeStub } from './kernel/receipts/proof-receipt-7.ts'
 export { verifyReceipt } from './kernel/receipts/proof-receipt-8.ts'
+export { verifyHostEvidence } from './kernel/receipts/proof-receipt-9.ts'
 export {
-  verifyHostEvidence,
   proofReceiptMode,
   validateReplayAgentScriptEnvelope,
-} from './kernel/receipts/proof-receipt-9.ts'
-export type { ProofReceiptMode } from './kernel/receipts/proof-receipt-9.ts'
+} from './kernel/support/replay-envelope-guard.ts'
+export type { ProofReceiptMode } from './kernel/support/replay-envelope-guard.ts'
 export { normalizeRequestCarrier } from './proof-kernel/reflection.ts'
 export type { NormalizedRequestCarrier, RequestCarrierInput } from './proof-kernel/reflection.ts'
 export { kernelOriginSchema } from './kernel/support/conversion-guards.ts'

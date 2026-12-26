@@ -14,7 +14,7 @@ import {
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { stepRequestBody } from '../support/v8-family-evidence.ts'
+import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import {
   clockArmOf,
@@ -29,15 +29,15 @@ import {
 } from '../support/typed-outcome.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { bindEvidence, entryOperationRequirement } from '../support/evidence-binding.ts'
-import type { NonceBinding } from '../../nonce-ledger.ts'
+import type { NonceBinding } from '../../core/receipts/receipt-records.ts'
 import { hasVaultScrubbedRequestPlane, parseBodyFromCarrierText } from '../../host-fact-log.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
 import {
-  carrierReflectsExpressionOutput,
   normalizeRequestCarrier,
   type RequestCarrierInput,
-} from '../../proof-kernel/reflection.ts'
+} from '../support/wire-carrier-primitives.ts'
+import { carrierReflectsExpressionOutput } from '../../proof-kernel/reflection.ts'
 import {
   assertLegitimateControl,
   authBypassControlPrincipal,
@@ -47,17 +47,16 @@ import {
 } from '../../proof-kernel/control-legitimacy.ts'
 import { isJobOrHandleStub } from '../../v8-oracle-families.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
-import {
-  type TimingConstructFamily,
-  type ExpressionConstructFamily,
-  type HostMintedExpressionChallenge,
-  HostMintedOracle,
-  defaultHostMintedOracle,
-} from './proof-receipt-1.ts'
+import type {
+  TimingConstructFamily,
+  ExpressionConstructFamily,
+  HostMintedExpressionChallenge,
+} from '../../core/receipts/receipt-records.ts'
+import { HostMintedOracle, defaultHostMintedOracle } from '../support/host-mint-oracle.ts'
+import type { ReceiptVerification } from '../../core/receipts/receipt-records.ts'
 import {
   AUTH_BYPASS_BOILERPLATE_KEY_RE,
   type ReceiptTranscriptEntry,
-  type ReceiptVerification,
   reject,
   routeOf,
   normalizePath,
@@ -65,6 +64,8 @@ import {
   normalizedAuthHandle,
   queryPartOf,
 } from './proof-receipt-2.ts'
+
+export { exactPathnameOf } from '../support/origin-and-body-primitives.ts'
 
 /**
  * P0 8572f87539b4: a json-less probe body earns the `text_body` reading only as complete, genuinely non-JSON text.
@@ -507,11 +508,6 @@ export function entryHasVaultScrubbedRequestPlane(entry: ReceiptTranscriptEntry)
     rawRequestBody: [wire, folded].filter(t => t !== null).join('\n') || null,
     carrierText: entry.carrierText ?? null,
   })
-}
-
-export function exactPathnameOf(pathAndQuery: string | undefined): string {
-  const raw = (pathAndQuery ?? '/').split('?')[0]!.split('#')[0]!
-  return raw.length > 1 ? raw.replace(/\/+$/, '') : raw || '/'
 }
 
 /**
