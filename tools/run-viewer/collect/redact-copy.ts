@@ -17,11 +17,17 @@ import {
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
+  isRedactionPlaceholder,
+  REDACTED,
+  redactPemPrivateKeys,
+} from '../../../src/secret-redaction.ts'
+import {
   isSensitiveCredentialKey,
   type NamedSecret,
   redact,
   redactExactValues,
   redactJsonValue,
+  scrubSensitiveSubtree,
   splitForRedaction,
 } from '../../../src/server/redact.ts'
 
@@ -51,19 +57,64 @@ export function writeCleanedMarker(dir: string, runId: string, fromHost: string,
   })
 }
 
-/** Exact logins go first over the whole text, so none can hide across the pieces the general rules read. */
-function cleanPlainText(text: string, { secrets }: Cleaner): string {
-  return splitForRedaction(redactExactValues(text, secrets))
+// Credential shapes cleaned in copies only. Kovo's own redactor leaves them in saved exchanges, which its confirmation
+// checks read back.
+
+/**
+ * The password in `scheme://user:password@host`, also with JSON-escaped slashes. It starts at `://`, not at the scheme, so
+ * a long run of letters is read once.
+ */
+const URL_PASSWORD_RE =
+  /(?<=[A-Za-z0-9+.-])(:(?:\\?\/){2}[^\s/?#:@"'<>`\\]*:)([^\s/?#"'<>`\\]+)(?=@)/g
+/** A provider key with any number of hyphens, at a word start or right after an escape such as `\n` or `%3D`. */
+const PROVIDER_KEY_RE = /(?:(?<![A-Za-z0-9])|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))sk-[A-Za-z0-9_-]{20,}/g
+const PRIVATE_KEY_BEGIN_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/
+const HEADER_PAIR_NAME_RE = /^(?:(?:set-)?cookie|(?:proxy-)?authorization|x-api-key)$/i
+/**
+ * The same `{"name": "Cookie", "value": "…"}` pair inside text that is not JSON as a whole, such as a chat message or a cut
+ * tool output. Its quotes and the space between may be escaped; a value cut before its closing quote runs to the end of the text.
+ */
+const HEADER_PAIR_TEXT_RE =
+  /((?<!\\)(\\*)"name\2"[\s\\nrt]*:[\s\\nrt]*\2"(?:(?:set-)?cookie|(?:proxy-)?authorization|x-api-key)\2"[\s\\nrt]*,[\s\\nrt]*\2"value\2"[\s\\nrt]*:[\s\\nrt]*\2")[^]*?(?=(?<!\\)\2"|$)/gi
+
+/** Every private key block, including one cut off before its end marker: nothing after its start can be told apart. */
+function cleanPrivateKeys(text: string): string {
+  const cleaned = redactPemPrivateKeys(text)
+  const cut = cleaned.search(PRIVATE_KEY_BEGIN_RE)
+  return cut === -1 ? cleaned : cleaned.slice(0, cut) + REDACTED
+}
+
+function cleanKnownShapes(text: string): string {
+  return cleanPrivateKeys(text)
+    .replace(HEADER_PAIR_TEXT_RE, (_match, lead: string) => lead + REDACTED)
+    .replace(URL_PASSWORD_RE, (match, lead: string, password: string) =>
+      isRedactionPlaceholder(password) ? match : lead + REDACTED,
+    )
+    .replace(PROVIDER_KEY_RE, REDACTED)
+}
+
+/** Exact logins and known shapes go first over the whole text, so none can hide across the pieces the general rules read. */
+const cleanWholeText = (text: string, { secrets }: Cleaner): string =>
+  cleanKnownShapes(redactExactValues(text, secrets))
+
+function cleanPlainText(text: string, cleaner: Cleaner): string {
+  const { secrets } = cleaner
+  return splitForRedaction(cleanWholeText(text, cleaner))
     .map(piece => redact(piece, secrets))
     .join('')
 }
 
 function cleanJson(value: unknown, cleaner: Cleaner): unknown {
-  if (typeof value === 'string') return cleanPlainText(value, cleaner)
+  // A string may itself hold JSON, such as a saved tool output. A login that is JSON goes first, while it is whole.
+  if (typeof value === 'string')
+    return cleanText(redactExactValues(value, cleaner.secrets), cleaner)
   if (Array.isArray(value)) return value.map(item => cleanJson(item, cleaner))
   if (value === null || typeof value !== 'object') return redactJsonValue(value, cleaner.secrets)
+  const { name } = value as { name?: unknown }
+  const isHeaderPair = typeof name === 'string' && HEADER_PAIR_NAME_RE.test(name)
   return Object.fromEntries(
     Object.entries(value).flatMap(([key, item]): [string, unknown][] => {
+      if (isHeaderPair && key === 'value') return [[key, scrubSensitiveSubtree(item)]]
       const ownId = typeof item === 'string' && cleaner.isOwnId(item)
       return isSensitiveCredentialKey(key) && !ownId
         ? Object.entries(redactJsonValue({ [key]: item }, cleaner.secrets))
@@ -87,10 +138,9 @@ export function cleanText(text: string, cleaner: Cleaner): string {
   const parsed = parseJsonContainer(text)
   if (parsed === null) return cleanPlainText(text, cleaner)
   const cleaned = cleanJson(parsed, cleaner)
-  // A repeated key is dropped by the parser, so a login under it shows only in the original text.
+  // A repeated key is dropped by the parser, so a secret under it shows only in the original text.
   const unchanged =
-    JSON.stringify(cleaned) === JSON.stringify(parsed) &&
-    redactExactValues(text, cleaner.secrets) === text
+    JSON.stringify(cleaned) === JSON.stringify(parsed) && cleanWholeText(text, cleaner) === text
   return unchanged ? text : JSON.stringify(cleaned, null, text.includes('\n') ? 2 : undefined)
 }
 

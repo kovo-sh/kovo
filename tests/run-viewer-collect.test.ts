@@ -367,6 +367,156 @@ test('cleaning keeps JSON valid, transcript names readable, and untouched text b
   assert.equal(cleanFileText(`{"a":"${LOGIN}"}\n{"b":1}\n`, cleaner), '{"a":"[login]"}\n{"b":1}\n')
 })
 
+const PASSWORD = 'Pw0-planted-url'
+const PROVIDER_KEY = 'sk-svcacct-pLanted_0a1b-2c3d-4e5f6g7h'
+const KEY_BODY = 'MIIEplantedKeyBody0a1b2c3d'
+const HEADER_VALUE = 'planted.header.value'
+const CUT_KEY = `-----BEGIN RSA PRIVATE KEY-----\n${KEY_BODY}\n${KEY_BODY}`
+const HEADER_PAIRS = [
+  'Cookie',
+  'set-cookie',
+  'Authorization',
+  'Proxy-Authorization',
+  'X-Api-Key',
+].map(name => ({ name, value: HEADER_VALUE }))
+const PLANTED = [PASSWORD, PROVIDER_KEY, 'pLanted_0a1b', KEY_BODY, HEADER_VALUE]
+const NO_LOGINS = { secrets: [], isOwnId: () => false }
+
+/** Every shape in one text; the cut key is last, as nothing after it stays. */
+const plantedText = (): string =>
+  [
+    `db postgres://svc:${PASSWORD}@db.example.test:5432/app`,
+    `key ${PROVIDER_KEY} used`,
+    `headers ${JSON.stringify(HEADER_PAIRS)}`,
+    CUT_KEY,
+  ].join('\n')
+
+function assertClean(text: string): void {
+  for (const secret of PLANTED) assert.ok(!text.includes(secret), `${secret} in ${text}`)
+}
+
+test('known credential shapes are cleaned from chat, tool output, exchanges and working files', t => {
+  const f = fixture(t)
+  const text = plantedText()
+  const db = new DatabaseSync(join(f.data, 'kovo.sqlite'))
+  const assignment = db.prepare('SELECT id FROM assignments').get()!.id!
+  db.prepare(
+    `INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin, final_origin,
+       redirect_origins, method, path_and_query, status, media_type, req_headers, resp_headers,
+       body_preview, body_sha256, duration_ms, created_at)
+     VALUES (?, ?, ?, 1, ?, ?, '[]', 'GET', '/', 200, 'text/plain', ?, ?, ?, '', 1, 0)`,
+  ).run(
+    ...[randomUUID(), f.runId, assignment, ORIGIN, ORIGIN],
+    ...[JSON.stringify(HEADER_PAIRS), JSON.stringify({ location: text }), text],
+  )
+  db.close()
+  const transcript = join(f.data, 'agent-sessions', `${f.sessionId}.sqlite`)
+  const chat = new DatabaseSync(transcript)
+  const insert = chat.prepare('INSERT INTO entries (record) VALUES (?)')
+  insert.run(JSON.stringify({ role: 'assistant', content: text }))
+  insert.run(JSON.stringify({ role: 'tool', output: JSON.stringify({ stdout: text }) }))
+  chat.close()
+  const scratch = join(f.data, 'scratch', f.runId)
+  write(join(scratch, 'notes.txt'), text)
+  write(join(scratch, 'trace.json'), JSON.stringify({ headers: HEADER_PAIRS, text }))
+  write(
+    join(scratch, 'trace.jsonl'),
+    `${JSON.stringify({ text })}\n${JSON.stringify(HEADER_PAIRS)}\n`,
+  )
+  const before = snapshot(f.source)
+
+  assert.equal(collectRun(f.request).status, 'collected')
+  assert.deepEqual(snapshot(f.source), before)
+  const copy = join(f.dest, 'runs', f.runId)
+  for (const name of filesUnder(copy))
+    if (lstatSync(join(copy, name)).isFile()) assertClean(readFileSync(join(copy, name), 'latin1'))
+
+  const kept = 'postgres://svc:[redacted]@db.example.test:5432/app'
+  const copied = openReadOnlySqlite(join(copy, 'kovo.sqlite'))
+  const row = copied.prepare('SELECT * FROM broker_exchanges').get()!
+  copied.close()
+  assert.ok(String(row.body_preview).includes(kept))
+  assert.deepEqual(
+    JSON.parse(String(row.req_headers)),
+    HEADER_PAIRS.map(({ name }) => ({ name, value: '[redacted]' })),
+  )
+  const entries = openReadOnlySqlite(join(copy, 'agent-sessions', `${f.sessionId}.sqlite`))
+  const records = entries.prepare('SELECT record FROM entries ORDER BY id').all()
+  entries.close()
+  assert.ok(JSON.parse(String(records[1]!.record)).content.includes(kept))
+  assert.ok(JSON.parse(JSON.parse(String(records[2]!.record)).output).stdout.includes(kept))
+  assert.ok(readFileSync(join(copy, 'scratch', f.runId, 'notes.txt'), 'utf8').includes(kept))
+})
+
+test('known credential shapes are cleaned in every written form', () => {
+  const clean = (text: string) => cleanFileText(text, NO_LOGINS)
+  for (const [scheme, user] of [
+    ['mysql', 'svc'],
+    ['redis', ''],
+    ['mongodb+srv', 'svc'],
+    ['https', 'svc'],
+  ])
+    assert.equal(
+      clean(`at ${scheme}://${user}:${PASSWORD}@host.example.test/x`),
+      `at ${scheme}://${user}:[redacted]@host.example.test/x`,
+    )
+  // An unescaped `@` in the password, and slashes escaped by a JSON writer.
+  assert.equal(clean(`amqp://svc:a@${PASSWORD}@host/x`), 'amqp://svc:[redacted]@host/x')
+  assert.equal(clean(`amqp:\\/\\/svc:${PASSWORD}@host`), 'amqp:\\/\\/svc:[redacted]@host')
+  assert.equal(clean(`out\\n${PROVIDER_KEY}`), 'out\\n[redacted]')
+
+  assert.equal(clean(`a\n${CUT_KEY}`), 'a\n[redacted]')
+  assert.equal(clean(`a ${JSON.stringify(CUT_KEY)}`), 'a "[redacted]')
+  assert.deepEqual(JSON.parse(clean(JSON.stringify({ a: CUT_KEY, b: 'stays' }))), {
+    a: '[redacted]',
+    b: 'stays',
+  })
+  const whole = `${CUT_KEY}\n-----END RSA PRIVATE KEY-----`
+  assert.equal(clean(`${whole}\nstays`), '[redacted]\nstays')
+  assert.equal(clean(`${whole}\nstays\n${CUT_KEY}`), '[redacted]\nstays\n[redacted]')
+
+  // Inside text, escaped, spread over lines, cut short, or with the value first.
+  const [pair] = HEADER_PAIRS
+  const json = JSON.stringify(pair)
+  assert.equal(clean(`got ${json} ok`), 'got {"name":"Cookie","value":"[redacted]"} ok')
+  for (const text of [
+    `got ${JSON.stringify(json)} ok`,
+    `got ${JSON.stringify(JSON.stringify(pair, null, 2))} ok`,
+    `got ${JSON.stringify({ name: 'Cookie', value: `"a" ${HEADER_VALUE}` })} ok`,
+  ]) {
+    assertClean(clean(text))
+    assert.match(clean(text), /\}"? ok$/)
+  }
+  assertClean(clean(`got ${json.slice(0, -2)}`))
+  assertClean(clean(JSON.stringify({ out: `[{"value":"${HEADER_VALUE}","name":"COOKIE"}]` })))
+  assertClean(clean(`{"a":"${PROVIDER_KEY}","a":"x"}`))
+
+  const once = clean(plantedText())
+  assertClean(once)
+  assert.equal(clean(once), once)
+})
+
+test('text that only resembles a credential shape is kept byte for byte', () => {
+  for (const text of [
+    'see https://app-a.example.test:8443/@scope/pkg?to=a@b.test and http://localhost:3000/a',
+    'http://localhost:3000\\nmail bob@example.test, git@host.example.test:team/app.git',
+    'https://reader@host.example.test/x and postgres://svc:[login]@db/app',
+    'the risk-assessment-for-every-tenant and task-list-of-the-whole-team, sk-short',
+    '-----BEGIN CERTIFICATE-----\nMIIC\n',
+    'opaque q7Zk2mX9vB4nR8tL1wY6cD3fG5hJ0pSa',
+    'got {"name":"Content-Type","value":"text/html"} ok',
+    '[{"name": "Accept", "value": "*/*"}, {"name": "Cookie policy", "value": "strict"}]',
+    '{"out": "{ \\"name\\": \\"plan\\", \\"value\\": 1.0 }"}',
+  ])
+    assert.equal(cleanFileText(text, NO_LOGINS), text)
+})
+
+test('a login that is JSON itself is replaced inside a saved text', () => {
+  const login = '{"id":"planted-json","pin":"73915"}'
+  const cleaner = { ...NO_LOGINS, secrets: [{ value: login, placeholder: '[login]' }] }
+  assert.equal(cleanText(JSON.stringify({ said: login }), cleaner), '{"said":"[login]"}')
+})
+
 test('the command reports each outcome and its exit code', t => {
   const f = fixture(t)
   const run = (...args: string[]) =>
