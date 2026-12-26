@@ -419,9 +419,11 @@ export async function startTier2JudgedPass(
   /** The pass over the sealed intake (returns at once when no attorney binds: the skip or failure is recorded). */
   async function judgeOver(repo: PinnedRepo): Promise<void> {
     // Read before the bind: a store fault here leaves no bound reviewer to close.
-    const { budgetUsd, spentUsd } = session.graph.storage.run(session.run.id)
-    const remainingUsd = Math.max(0, budgetUsd - spentUsd)
-    const lanes = attorneyLanesOf({ caseCount, remainingUsd })
+    const beforeBind = session.graph.storage.run(session.run.id)
+    const lanes = attorneyLanesOf({
+      caseCount,
+      remainingUsd: beforeBind.budgetUsd - beforeBind.spentUsd,
+    })
     let binding: Tier2AttorneyBinding
     try {
       binding = binder({
@@ -461,10 +463,17 @@ export async function startTier2JudgedPass(
       lanes,
     })
     const { model: reviewerModel } = binding
-    timeline.reviewersReady(() => ({
-      ...{ model: reviewerModel, lanes, maxWallMs, deadlineMs },
-      budget: { limitUsd: budgetUsd, spentUsd, remainingUsd },
-    }))
+    timeline.reviewersReady(() => {
+      const { budgetUsd, spentUsd } = session.graph.storage.run(session.run.id)
+      return {
+        ...{ model: reviewerModel, lanes, maxWallMs, deadlineMs },
+        budget: {
+          limitUsd: budgetUsd,
+          spentUsd,
+          remainingUsd: Math.max(0, budgetUsd - spentUsd),
+        },
+      }
+    })
     const { storage } = session.graph
     timeline.leadOrigins(() => reviewLeadOriginsOf(storage, session.run.id, leads, plan.boardLeads))
     session.graph.trace.count('policy.blind_judge.offline_only')
