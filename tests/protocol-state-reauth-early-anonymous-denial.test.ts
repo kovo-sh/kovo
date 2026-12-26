@@ -56,3 +56,17 @@ test('FP: Family BN rejects on every confirming seed', () => {
   assert.deepEqual(report.counterexamples, [])
   assert.equal(report.appliedCount, seeds.length * Object.values(R305_BN_VARIANTS).flat().length)
 })
+
+const REPLAY = caseOf('r305-fsi-replay-wire-custody-e8ce9873c597-fp')
+test('TP twin: a live bystander replayed on the same sealed wire custody confirms', () => {
+  const pins = REPLAY.publicDataPins.filter(p => p.side === 'tp')
+  assert.equal(pins.length, 2)
+  for (const p of pins)
+    assert.deepEqual(judge(p.input), { confirmed: true, rejectedBy: null }, p.id)
+})
+test('FP: a replay on other wire custody than the read it repeats never confirms', () => {
+  const pins = REPLAY.publicDataPins.filter(p => p.side === 'fp')
+  assert.equal(pins.length, 5)
+  for (const p of pins)
+    assert.deepEqual(judge(p.input), { confirmed: false, rejectedBy: p.expectedRejectedBy }, p.id)
+})

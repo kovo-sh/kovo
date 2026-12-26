@@ -57,7 +57,7 @@ import {
   writeOutcomeCredits,
   type ReadArmDecode,
 } from '../support/protocol-state-arms-view.ts'
-import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
+import { armIdentitiesAdmit, armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
   armOperation,
@@ -655,15 +655,29 @@ const isAnonymousReplay = (read: ProtocolReadArm, x: ProtocolReadArm): boolean =
 /**
  * P0 c75c8bbae5: whether the credential-free replay of `read` drops only its session. The replay sends none of the read's
  * wire atoms, so beside any second one (an edge-check cookie) its denial may come from a gate that is not the session,
- * and the read may still be public. Exactly one attested atom isolates the session. A pre-W1 record carries no atoms and
- * reads legacy, as in every arm pairing; an unattested identity never binds a replay at all.
+ * and the read may still be public. Exactly one attested atom, from the persona's vault, isolates the session (a lone jar
+ * or caller cookie may be the gate's own). A pre-W1 record carries no atoms and reads legacy, as in every arm pairing; an
+ * unattested identity never binds a replay at all.
  */
 function replayDropsOnlySession(read: ProtocolReadArm): boolean {
   const identity = armIdentityOfRecord(read.armIdentity)
   return identity?.kind === 'attested'
-    ? identity.atoms.length === 1
+    ? identity.atoms.length === 1 && identity.atoms[0]!.source.kind === 'persona_vault'
     : identity?.kind === 'legacy_pre_w1'
 }
+
+/**
+ * R3-05: `replay` re-sends `read`'s request text on the same sealed wire custody. The host's header plane and persona
+ * fingerprint never show every credential the broker attached, so a replay that gained a gate cookie, or lost or swapped
+ * the session, shows neither a surviving nor an ended session.
+ */
+const isSealedReplay = (read: ProtocolReadArm, replay: ProtocolReadArm): boolean =>
+  H.requestText(replay) === H.requestText(read) &&
+  armIdentitiesAdmit(
+    armIdentityOfRecord(read.armIdentity),
+    armIdentityOfRecord(replay.armIdentity),
+    'same_principal',
+  )
 
 /** Floor of a session-held token (the host's exact-scrub persona-secret needle floor): shorter runs are vocabulary. */
 const MIN_HELD_TOKEN_CHARS = 8
@@ -876,11 +890,11 @@ export function evaluateForcedSessionInvalidation(
     readArmOf(ctrl, arms.controlAliveBefore),
   ]
   if (aliveRead.kind === 'not_a_read') return fail('victim_read_mutating')
-  if (H.requestText(after) !== H.requestText(alive)) return fail('victim_replay_mismatch')
+  if (!isSealedReplay(alive, after)) return fail('victim_replay_mismatch')
   const bystander = H.principal(ctrl)
   if (!bystander || !H.fingerprint(ctrl) || ctrlRead.kind === 'not_a_read')
     return fail('control_unattested')
-  if (H.requestText(ctrlAfter) !== H.requestText(ctrl)) return fail('control_replay_mismatch')
+  if (!isSealedReplay(ctrl, ctrlAfter)) return fail('control_replay_mismatch')
   const actor = H.principal(probe)
   const actorFp = H.fingerprint(probe)
   if (input.actorTier === 'credential_free' ? !credentialFree(probe) : !actor)

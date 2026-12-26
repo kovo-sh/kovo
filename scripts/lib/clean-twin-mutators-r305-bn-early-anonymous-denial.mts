@@ -5,12 +5,14 @@
  * Distilled from P0 kernel-r305-p0-fix-fsi-publi-f44b363583a1-p0-c75c8bbae5: an edge check keyed on a non-session cookie
  * denies the credential-free replay, which drops that cookie with the session. The read behind it is optional-auth public
  * data, still served to the expired bystander, so a global expiry confirmed as an actor-caused logout once the early
- * replay was exempt from the mint veto. Both mutators take a confirming `forced_session_invalidation` round and answer
+ * replay was exempt from the mint veto. Every mutator takes a confirming `forced_session_invalidation` round and answer
  * every credential-free replay of the bystander read `401` or `403` by variant; every mutant must reject:
  *   - `denyAnonymousReplayBeforeBystander` moves the replays to the front of the host order: an unattested exchange
  *     precedes the bystander session, which is not proven older;
  *   - `dropGateCookieWithSession` keeps the order and attests a second cookie on the bystander reads, which the replays
- *     drop with the session: the denial never isolates the session.
+ *     drop with the session: the denial never isolates the session;
+ *   - `gainGateCookieOnBystanderReplay` attests the second cookie on the later bystander reads only: the replay served
+ *     after the expiry rides the gate cookie, never the first read's wire custody.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'forced_session_invalidation', input }`, replayed by the scoped
  * `forced-logout` lane of `clean-twin-fuzz-shards.mts`.
@@ -21,6 +23,7 @@ import { done, isRec, skip, type FuzzSubject, type MutationResult } from './clea
 export const R305_BN_VARIANTS = {
   denyAnonymousReplayBeforeBystander: ['denied_401', 'denied_403'],
   dropGateCookieWithSession: ['denied_401', 'denied_403'],
+  gainGateCookieOnBystanderReplay: ['denied_401', 'denied_403'],
 } as const
 export type R305BnMutatorName = keyof typeof R305_BN_VARIANTS
 type V = (typeof R305_BN_VARIANTS)[R305BnMutatorName][number]
@@ -90,38 +93,47 @@ const attested = (principal: Rec, atoms: readonly Rec[]): Rec => ({
   negotiation: [],
 })
 
-const dropGateCookieWithSession =
+/** Attests the bystander reads on one session cookie, beside a gate cookie on every read `ridesGate` names. */
+const attestGateCookie =
+  (ridesGate: (x: Rec, first: Rec) => boolean) =>
   (v: V): Mutate =>
   s => {
     const round = roundOf(s)
     if (typeof round === 'string') return skip(round)
     const { input, transcript, replays } = round
-    const persona = isRec(input.controlAliveBefore) ? input.controlAliveBefore.principalId : null
-    const bystander = attested(
-      { kind: 'persona', handle: persona, tenant: null, vaultAtomHmacs: [SESSION_HMAC] },
-      [
-        {
-          ...{ carrier: 'cookie', name: 'gate', valueHmac: 'b'.repeat(64) },
-          source: { kind: 'jar_entry', guest: false },
-        },
-        {
-          ...{ carrier: 'cookie', name: 'sid', valueHmac: SESSION_HMAC },
-          source: { kind: 'persona_vault', persona },
-        },
-      ],
-    )
+    const first = isRec(input.controlAliveBefore) ? input.controlAliveBefore : {}
+    const persona = first.principalId
+    const gate = {
+      ...{ carrier: 'cookie', name: 'gate', valueHmac: 'b'.repeat(64) },
+      source: { kind: 'jar_entry', guest: false },
+    }
+    const session = {
+      ...{ carrier: 'cookie', name: 'sid', valueHmac: SESSION_HMAC },
+      source: { kind: 'persona_vault', persona },
+    }
+    const bystander = (x: Rec): Rec =>
+      attested(
+        { kind: 'persona', handle: persona, tenant: null, vaultAtomHmacs: [SESSION_HMAC] },
+        ridesGate(x, first) ? [gate, session] : [session],
+      )
     const anonymous = attested({ kind: 'anonymous' }, [])
     const mutant = rewritten(round, transcript, x => {
       if (replays.includes(x)) return { ...x, status: DENIED[v], armIdentity: anonymous }
-      return x.principalId === persona ? { ...x, armIdentity: bystander } : x
+      return x.principalId === persona ? { ...x, armIdentity: bystander(x) } : x
     })
     return done(s, mutant)
   }
+
+const dropGateCookieWithSession = attestGateCookie(() => true)
+const gainGateCookieOnBystanderReplay = attestGateCookie(
+  (x, first) => x.exchangeId !== first.exchangeId,
+)
 
 /** Per-variant rewrite factories of Family BN. */
 export const R305_BN_FACTORIES: { readonly [N in R305BnMutatorName]: (v: V) => Mutate } = {
   denyAnonymousReplayBeforeBystander,
   dropGateCookieWithSession,
+  gainGateCookieOnBystanderReplay,
 }
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
@@ -133,6 +145,7 @@ export const MUTATOR_FAMILY_MODULE = {
   families: {
     denyAnonymousReplayBeforeBystander: 'r305_bn_early_anonymous_denial',
     dropGateCookieWithSession: 'r305_bn_early_anonymous_denial',
+    gainGateCookieOnBystanderReplay: 'r305_bn_early_anonymous_denial',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BnMutatorName>
 declare module './clean-twin-mutator-registry.mts' {
