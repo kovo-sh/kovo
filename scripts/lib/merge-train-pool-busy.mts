@@ -1,7 +1,8 @@
 /**
- * Is the gate pool busy? (CPU-MELTDOWN a.) A merge gate's CPU cost is nearly fixed however many branches it holds, and
- * gates that overlap on a saturated pool slow each other. So while the pool is busy the train runs one gate at a time
- * (merge-train-speculative.mts `SPECULATIVE_DEFER reason=pool_busy`) and the waiting tickets join the next batch.
+ * Is the gate pool busy? A gate's shards slow each other on a saturated pool, so a blamed branch gates beside the retest
+ * of its batch only while the pool has room (merge-batch.mjs `roomBeside`); otherwise it gates after it. Nothing else
+ * reads this: the train's next batch gates beside the running one whatever the load. (One gate at a time on a busy pool
+ * was tried from 2026-12-26 01:36Z; perf-velocity's undo rule ended it.)
  *
  * The signal is the scheduler's own probe over the remotes a merge gate could take (pool-headroom `gateDemandRemotes`):
  * each node's free share is `1 - load1 / usable cores`, capped by its sustained CPU stall (`psi cpu` peak), and the
@@ -29,7 +30,7 @@ export type ProbedGateNode = {
 }
 
 /** `free`: the pool's free share in [0, 1], or null when no gate node could be read. */
-export type PoolLoad = { readonly kind: 'busy' | 'room'; readonly free: number | null }
+type PoolLoad = { readonly kind: 'busy' | 'room'; readonly free: number | null }
 export interface PoolBusy {
   /** The pool's state now; readings younger than one kernel load sample are shared. */
   readonly read: () => Promise<PoolLoad>
@@ -54,7 +55,7 @@ export function gatePoolFreeShare(nodes: readonly ProbedGateNode[]): number | nu
 }
 
 /** Below the scheduler's admission bar: the pool has no room for another gate. */
-export const enteringBusy = (free: number | null): boolean =>
+const enteringBusy = (free: number | null): boolean =>
   free !== null && free < headroom.STANDARD_ADMISSION_RATIO
 
 const nextKind = (last: PoolLoad['kind'], free: number | null): PoolLoad['kind'] => {
@@ -89,7 +90,7 @@ export function createPoolBusy(io: {
   }
 }
 
-/** The reader of a train that gates on no real pool (injected gates in tests). */
+/** The reader of a run that gates on no real pool (injected gates in tests). */
 export const POOL_HAS_ROOM: PoolBusy = {
   read: () => Promise.resolve({ kind: 'room', free: null }),
 }

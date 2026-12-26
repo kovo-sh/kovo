@@ -19,8 +19,7 @@
  *    (fail closed: a claim group that cannot be counted is never read as a busy slot), or
  *  - `queue_unreadable`: the queue file is missing or cannot be read or parsed (fail closed to the reserving
  *    behavior: an unknown train is never read as an empty one).
- * Otherwise (`idle`: `no_gate_waiting`, nothing claimable; `train_waits_pool_busy`, a gate runs on a busy pool, so the
- * train itself holds its next batch back (merge-train-pool-busy.mts); `train_slots_busy`, every pipeline slot holds a live claim
+ * Otherwise (`idle`: `no_gate_waiting`, nothing claimable; `train_slots_busy`, every pipeline slot holds a live claim
  * group, so the claimable tickets wait for a train slot, not for node cores) the pick sees every node's merge-gate
  * fold zeroed (pool-scheduler-priority `withoutGateCoreFold`, the P0 view): the running gate's live and decayed launch
  * load still counts as load, only the idle hold is dropped. Each borrowing pick logs which branch it took:
@@ -37,7 +36,6 @@ import { ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
 import { TRAIN_PIPELINE_DEPTH } from './merge-train-pipeline-depth.mts'
-import { enteringBusy, gatePoolFreeShare, type ProbedGateNode } from './merge-train-pool-busy.mts'
 import type { WorkloadClass } from './pool-admission-order.mts'
 import { respectsGateCores } from './pool-gate-core-reserve.mts'
 import type { GateDemand } from './pool-gate-demand.mts'
@@ -71,7 +69,7 @@ type GateReserveDemand =
     }
   | {
       readonly kind: 'idle'
-      readonly why: 'no_gate_waiting' | 'train_slots_busy' | 'train_waits_pool_busy'
+      readonly why: 'no_gate_waiting' | 'train_slots_busy'
     }
 
 type QueueEntry = {
@@ -126,17 +124,12 @@ function readTrainQueue(env: Readonly<Record<string, string | undefined>>): Trai
 }
 
 /** Could a claimable ticket of `train` claim a gate now? (`claimable > 0`; see the module doc.) */
-function claimsNow(
-  train: Extract<TrainQueueView, { kind: 'read' }>,
-  poolBusy: () => boolean,
-): GateReserveDemand {
+function claimsNow(train: Extract<TrainQueueView, { kind: 'read' }>): GateReserveDemand {
   if (train.emergency > 0) return { kind: 'reserve', why: 'train_queued' }
   switch (train.slots.kind) {
     case 'unknown':
       return { kind: 'reserve', why: 'slots_unknown' }
     case 'counted':
-      if (train.slots.liveGroups > 0 && poolBusy())
-        return { kind: 'idle', why: 'train_waits_pool_busy' }
       return train.slots.liveGroups < TRAIN_PIPELINE_DEPTH
         ? { kind: 'reserve', why: 'train_queued' }
         : { kind: 'idle', why: 'train_slots_busy' }
@@ -149,16 +142,13 @@ function claimsNow(
 function gateReserveDemand(
   gateDemand: GateDemand | null,
   train: TrainQueueView,
-  poolBusy: () => boolean,
 ): GateReserveDemand {
   if (gateDemand) return { kind: 'reserve', why: 'gate_demand' }
   switch (train.kind) {
     case 'unreadable':
       return { kind: 'reserve', why: 'queue_unreadable' }
     case 'read':
-      return train.claimable > 0
-        ? claimsNow(train, poolBusy)
-        : { kind: 'idle', why: 'no_gate_waiting' }
+      return train.claimable > 0 ? claimsNow(train) : { kind: 'idle', why: 'no_gate_waiting' }
     default:
       return assertNever(train)
   }
@@ -235,17 +225,13 @@ export function gateReserveInflight<T extends GateFold>(
     readonly workloadClass: WorkloadClass
     readonly yieldsGateNodes: boolean
     readonly gateDemand: GateDemand | null
-    /** Every probed pool node: a busy pool holds the train's next batch back while a gate runs. */
-    readonly nodes: readonly ProbedGateNode[]
     readonly env: Readonly<Record<string, string | undefined>>
   },
 ): { readonly inflight: Readonly<Record<string, T>>; readonly line: string | null } {
   const leased = leasedGateCores(inflightByNode)
   if (!borrowsIdleGateCores(o.workloadClass, o.yieldsGateNodes) || leased === 0)
     return { inflight: inflightByNode, line: null }
-  const demand = gateReserveDemand(o.gateDemand, readTrainQueue(o.env), () =>
-    enteringBusy(gatePoolFreeShare(o.nodes)),
-  )
+  const demand = gateReserveDemand(o.gateDemand, readTrainQueue(o.env))
   return {
     inflight: inflightForGateDemand(inflightByNode, demand),
     line: formatGateReserveDemand(o.job, demand, leased),

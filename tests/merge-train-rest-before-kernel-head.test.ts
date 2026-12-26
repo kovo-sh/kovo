@@ -18,7 +18,6 @@ import {
   selectPriorityBatch,
   type ClaimRole,
 } from '../scripts/lib/merge-train-priority.mts'
-import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -205,7 +204,6 @@ test('the real queue + pipeline: a kernel ticket stacks on the first rest head, 
       applyBatchResults: (claims, results, o) =>
         q.applyBatchResults(claims, results, { ...o, file }),
     },
-    poolBusy: POOL_HAS_ROOM,
     redLockPath: join(dir, 'main-red.lock'),
     recordCriticalLane: () => {},
     pollMs: 1,

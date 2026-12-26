@@ -21,7 +21,6 @@ import {
   firstTryPassRate,
   isolateUnverified,
 } from '../scripts/lib/merge-train-batch-size.mts'
-import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -348,7 +347,6 @@ async function pipeline(t: TestContext, headOk: boolean) {
       applyBatchResults: (claims, results, o) =>
         q.applyBatchResults(claims, results, { ...o, file: f.file }),
     },
-    poolBusy: POOL_HAS_ROOM,
     redLockPath: join(f.dir, 'main-red.lock'),
     recordCriticalLane: () => {},
     pollMs: 1,
