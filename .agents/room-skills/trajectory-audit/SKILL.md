@@ -35,9 +35,12 @@ Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md`: uncensored no
 
 All 5 seats across 4 model families (`Opus + Fable + Astra + Carbon + Neon`) receive the **byte-identical** Step 1 raw-facts brief, inspect `HEAD` + git history directly, and answer the single open strategic question in [`reference.md` §3](reference.md#3-step-2--open-strategic-question--5-seat-dispatch) (seats may challenge any assumption).
 
-## Step 3 — Triangulate & ONE data-driven human-gated card
+## Step 3 — Triangulate & ONE data-driven card
 
-Write `<artifactDir>/trajectory-audit-<slug>.md`, record `TA<N>` as `deliberating`, and emit ONE [human-only](../room-manager/rules/human-only-decisions.md) `TRAJECTORY-AUDIT-<N>` card (pivot options never carry `recommended`; `Stay the course / snooze 24h` does when it is the `lean=take` option, per that doc) built from what the seats actually converged or split on, plus `Stay the course / snooze 24h`, per [`reference.md` §4](reference.md#4-step-3--triangulation-artifact-ledger-commands--data-driven-card).
+Write `<artifactDir>/trajectory-audit-<slug>.md`, record `TA<N>` as `deliberating`, and emit ONE `TRAJECTORY-AUDIT-<N>` card built from what the seats actually converged or split on, plus `Stay the course / snooze 24h`, per [`reference.md` §4](reference.md#4-step-3--triangulation-artifact-ledger-commands--data-driven-card). Whether the `lean=take` option carries `recommended` follows [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md):
+
+- **May carry it:** `Stay the course`, or a pure-deletion or bugfix track that the seats converged on across model families, that keeps strict `0.0%` clean-twin FP and triggers none of items 1–5.
+- **Never carries it:** a clean-slate challenger, a major swarm or kernel architecture pivot, or anything else that triggers items 1–5. Give it a `Lean:` line that cites the exact item. When unsure whether a track is pure deletion or a pivot, treat it as a pivot.
 
 ## E2E Chain Mode (recall audit across the 7 links)
 

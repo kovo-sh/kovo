@@ -58,7 +58,7 @@ Write `<artifactDir>/trajectory-audit-<slug>.md` with:
 
 - **Convergence, splits & `HEAD`/history check:** summarize where seats converged across model families vs. where they split, flag any proposal already present on `HEAD` or previously rejected in `git log`, and state each viable bet's cheapest falsifier and `0.0%` clean-twin FP guardrail.
 
-Record the audit as open before emitting the card (unfenced in real message; `supersedes` any open `TRAJECTORY-AUDIT-*`; **no pivot option is `recommended`**):
+Record the audit as open before emitting the card (unfenced in real message; `supersedes` any open `TRAJECTORY-AUDIT-*`; `recommended` only as [SKILL.md Step 3](SKILL.md#step-3--triangulate--one-data-driven-card) allows, **never on a pivot**):
 
 ```bash
 node scripts/next-council-gate.mjs --record-proposal \
