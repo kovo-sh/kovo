@@ -42,6 +42,11 @@ export function hostBashSession(t: TestContext, options: WorkerSessionOptions): 
   const own = { '/tmp': 'tmp', '/dev/shm': 'shm', '/kovo-ipc': 'ipc', '/proc': 'proc' } as const
   const dirOf: HostBashSession['dirOf'] = path => join(root, own[path])
   for (const name of Object.values(own)) mkdirSync(join(root, name))
+  // The mounts a command can write, as the container's kernel lists them.
+  const writable = (['/tmp', '/dev/shm', '/kovo-ipc'] as const).map(
+    p => `tmpfs ${dirOf(p)} tmpfs rw 0 0\n`,
+  )
+  writeFileSync(join(dirOf('/proc'), 'mounts'), writable.join(''))
   const plane = join(root, 'p')
   symlinkSync(sharedDir, plane)
   const shims = join(root, 'bin')

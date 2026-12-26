@@ -27,6 +27,7 @@ import {
   bindLiveAttorney,
   TIER2_JUDGED_EVENT,
 } from '../src/server/orchestration/run-session-judged.ts'
+import type { WipeFailure } from '../src/server/orchestration/judged-attorney-sandbox.ts'
 import type { WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { ACQUITS, closeScan } from './helpers/close-scan.ts'
 import { hostBashSession, type HostBashSession } from './helpers/host-bash-session.ts'
@@ -49,6 +50,7 @@ interface Lab {
   readonly opened: HostBashSession[]
   readonly mounts: WorkerSessionOptions[]
   readonly counts: Map<string, number>
+  readonly wipeFailures: readonly WipeFailure[]
 }
 
 async function lab(
@@ -81,13 +83,17 @@ async function lab(
   })
   const graph = createPinnedCodeGraph(repo, liveHostRuntime, bump)
   const { signal } = new AbortController()
-  const shell = createAttorneyShell({ pool, runtime, signal, bump, seedGraph: graph.seed })
+  const wipeFailures: WipeFailure[] = []
+  const shell = createAttorneyShell({
+    ...{ pool, runtime, signal, bump, seedGraph: graph.seed },
+    onWipeFailed: failure => void wipeFailures.push(failure),
+  })
   t.after(async () => {
     await graph.drain()
     await shell.close()
     rmSync(repo, { recursive: true, force: true })
   })
-  return { shell, pool, opened, mounts, counts }
+  return { shell, pool, opened, mounts, counts, wipeFailures }
 }
 
 const { signal } = new AbortController()
@@ -198,7 +204,7 @@ test('(c) a spilled output stays readable to its own lead alone', async t => {
   assert.deepEqual({ dedicated, created }, { dedicated: 0, created: 1 })
 })
 
-for (const { name, spoil } of [
+for (const { name, spoil, failure } of [
   {
     name: 'a process that outlived its command',
     spoil: (c: HostBashSession): void => {
@@ -208,6 +214,11 @@ for (const { name, spoil } of [
         'Name:\tsleep\nState:\tS (sleeping)\n',
       )
     },
+    failure: {
+      kind: 'refused',
+      exitCode: 1,
+      stderr: 'process 4242 is still running (state S)\n',
+    },
   },
   {
     name: 'a wipe that cannot run',
@@ -216,16 +227,18 @@ for (const { name, spoil } of [
       c.session.shellExec = (req, s) =>
         req.command.includes('-delete') ? Promise.reject(new Error('gone')) : run(req, s)
     },
+    failure: { kind: 'not_run', errorName: 'Error', message: 'gone' },
   },
 ])
   test(`(c) ${name} breaks the lease: the next lead gets a fresh container`, async t => {
-    const { shell, pool, opened, counts } = await lab(t, 1)
+    const { shell, pool, opened, counts, wipeFailures } = await lab(t, 1)
     const [a, b] = [await shell.open([]), await shell.open([])]
     assert.equal(await a('echo one', signal), 'one\n')
     spoil(opened[0]!)
     assert.equal(await a('echo two', signal), 'two\n', 'the finished command keeps its result')
     assert.ok(opened[0]!.closed())
     assert.equal(counts.get('attorney_shell.wipe_failed'), 1)
+    assert.deepEqual(wipeFailures, [failure])
     assert.equal(await b('echo three', signal), 'three\n')
     assert.equal(pool.stats().created, 2)
     assert.ok(!opened[1]!.closed())
