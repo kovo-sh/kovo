@@ -86,7 +86,7 @@ async function killedMidRun(f: Fixture, downFiles: Record<string, string>) {
     setChecked: () => {},
   })
   assert.ok(opened.kind === 'run')
-  const { headSha } = opened.nodeStart.context({ headSha: f.base })
+  const { headSha } = opened.nodeStart.context({ headSha: f.base, landingSha: f.base })
   assert.equal(records(f), `${REFS}/${B}/base`, 'recorded before the worker runs')
   const wt = join(f.root, 'wt/down')
   f.git(f.repo, 'worktree', 'add', '-q', '-b', B, wt, headSha)
