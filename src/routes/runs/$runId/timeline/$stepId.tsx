@@ -25,6 +25,7 @@ function StepRoute() {
   const now = useTicker(state.kind === 'ready' && state.data.row.state.kind === 'running')
   return (
     <TimelineFrame
+      back={null}
       runId={run.id}
       runName={runLabel(run.goal, run.label)}
       trail={

@@ -26,6 +26,7 @@ import { plural, runLabel } from '../../../src/components/run/format.ts'
 import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
 import type { RunHeader, RunPage as RunAnswer } from '../shared.ts'
 import { FileView, RunFilesView } from './run-files.tsx'
+import { lastSeenFilters } from './runs-page.tsx'
 import { useJson } from './use-json.ts'
 
 /**
@@ -50,8 +51,10 @@ const stepHrefOf = (runId: string, stepId: string, search: RunSearch): string =>
 
 const Slash = () => <span className="flex-none text-fg-faint">/</span>
 const PLAIN_LINK = 'flex-none text-fg-subtle hover:text-fg'
+/** To the list as it was left. A link and not a step back in history, where the list may be far away or missing. */
 const RunsLink = () => (
-  <Link to="/" className={PLAIN_LINK}>
+  <Link to="/" search={lastSeenFilters()} className={PLAIN_LINK}>
+    <span aria-hidden="true">← </span>
     All runs
   </Link>
 )
@@ -119,6 +122,7 @@ export function RunPage(props: RunPageProps) {
     )
   return (
     <TimelineFrame
+      back={<RunsLink />}
       runId={run.runId}
       runName={runLabel(run.name)}
       trail={
@@ -128,7 +132,6 @@ export function RunPage(props: RunPageProps) {
           <span className="ml-auto flex-none text-fg-subtle">
             {[run.app, run.status].filter(Boolean).join(' · ')}
           </span>
-          <RunsLink />
         </>
       }
     >
@@ -253,6 +256,7 @@ export function StepPage({
   const [name, setName] = useState('Step')
   return (
     <TimelineFrame
+      back={<RunsLink />}
       runId={runId}
       runName={runLabel(run.name)}
       trail={

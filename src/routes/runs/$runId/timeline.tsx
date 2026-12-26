@@ -56,6 +56,7 @@ function TimelinePage(props: { activeId: string | null; onActivate: (id: string)
   const state = useLiveJson<RunTimeline>(run.id, `/api/runs/${run.id}/timeline`, cursor)
   return (
     <TimelineFrame
+      back={null}
       runId={run.id}
       runName={runLabel(run.goal, run.label)}
       trail={<span className="font-medium text-fg">Timeline</span>}
