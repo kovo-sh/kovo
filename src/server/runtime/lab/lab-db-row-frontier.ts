@@ -8,6 +8,8 @@
  *   - `classifyFrontierSiblings`: present same-table frontier siblings re-classified by the same live custody walk.
  * The frontier reads one inbound hop around the row and its ancestors (a 2-hop share through another container is not
  * observed here: the kernel's own share checks stay the guard). Never reads a table or column name.
+ *   - `classifyDepartedFrontier`: the same frontier around a row a read found gone, walked from the cells an earlier
+ *     read of the bracket saw it with; every frontier row is still read live, so a parent deleted with it stays out.
  * AUDIT20 PR3: a composite-primary-key row is keyed by its `compositeRowPk` (`keyedRowSelect`), and every declared FK
  * into or out of a walked row the walk cannot follow (`fk_unwalkable`) is named in the classification's `omitted`
  * tables, never silently skipped: the kernel fails closed on an absence claim over a table the read did not cover.
@@ -241,6 +243,15 @@ async function frontierOf(
   return [...out.values()]
 }
 
+/** A keyed row to read, with the row as the latest earlier read of its bracket that found it present saw it. */
+export interface ObservedRowTarget extends OwnedRowTarget {
+  readonly lastPresent: DbRowObservation
+}
+
+/** One read row's cells by column (SQL `NULL`: `null`). */
+const cellsOf = (row: DbRowObservation): Map<string, string | null> =>
+  new Map(row.cells.map(c => [c.column, c.value.kind === 'text' ? c.value.spelling : null]))
+
 /** The live custody walk a sibling is classified by: `liveCustodyOf`, or one capture's memo of it. */
 export type CustodyWalk = typeof liveCustodyOf
 
@@ -272,9 +283,7 @@ export async function classifyFrontierSiblings(
   // Every sibling walks at once, so a coalescing plant reads one ancestor level of all of them together.
   const classify = async (f: FrontierRow): Promise<FrontierRow> => {
     if (f.row.table !== target.table || f.row.presence !== 'present') return f
-    const cells = new Map(
-      f.row.cells.map(c => [c.column, c.value.kind === 'text' ? c.value.spelling : null]),
-    )
+    const cells = cellsOf(f.row)
     const sibling = { ...target, pk: f.row.pk }
     const { owner } = await custodyOf(plant, resolution, sibling, cells, signal)
     return { key: f.key, row: { ...f.row, owner } }
@@ -309,6 +318,34 @@ export async function classifyRowWithFrontier(
   if (values === undefined) return { kind: 'absent' }
   if (copies.length > 0) return { kind: 'ambiguous', cause: 'multiple_rows' }
   const cells = new Map(columns.map((c, i) => [c, values[i] ?? null] as const))
+  return classifyCells(plant, target, cells, resolution, signal, custodyOf)
+}
+
+/**
+ * The live grant frontier of a row the read found gone, walked from its `lastPresent` cells (module doc). The custody
+ * it carries only decides how same-table siblings are classified: a gone row is never reported as owned.
+ */
+export function classifyDepartedFrontier(
+  plant: DbPlant,
+  target: ObservedRowTarget,
+  resolution: LiveOwnershipResolution,
+  signal: AbortSignal,
+  custodyOf: CustodyWalk,
+): Promise<FrontierClassification> {
+  return classifyCells(plant, target, cellsOf(target.lastPresent), resolution, signal, custodyOf)
+}
+
+/** The live custody and grant frontier of the row `target` with `cells`. */
+async function classifyCells(
+  plant: DbPlant,
+  target: OwnedRowTarget,
+  cells: ReadonlyMap<string, string | null>,
+  resolution: LiveOwnershipResolution,
+  signal: AbortSignal,
+  custodyOf: CustodyWalk,
+): Promise<FrontierClassification> {
+  const graph = resolution.graph
+  const [columns, values] = [[...cells.keys()], [...cells.values()]]
   const custody = await custodyOf(plant, resolution, target, cells, signal)
   const ref = { table: target.table, pk: target.pk }
   const omitted: DbOmittedTable[] = []

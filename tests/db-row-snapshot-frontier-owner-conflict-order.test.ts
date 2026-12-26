@@ -4,7 +4,8 @@
  * the target walk order. Two same-tenant personas (alice, dave) share the tenant root `orgs:1`, so the sibling note
  * `notes:4` (FK only to that root) is live-`owned` under either claimed owner. Over a real SQLite file through the
  * production `createDbPlant` -> `captureDbRowSnapshot` (`node:sqlite` stands in for `docker exec <db> sqlite3`).
- * Synthetic names only.
+ * H2-5 / H2-8: a deleted target keeps its surviving FK ancestors and siblings in the next read's `links`, each read live,
+ * and the mutation delta covers `links`. Synthetic names only.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -15,8 +16,21 @@ import { after, describe, it } from 'node:test'
 import { createDbPlant, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import {
   captureDbRowSnapshot,
+  type DbReadTarget,
   type DbRowTarget,
 } from '../src/server/runtime/lab/db-row-snapshot.ts'
+import {
+  signHostDbRowSnapshotFact,
+  type DbRowObservation,
+  type HostDbRowSnapshotFact,
+} from '../src/server/host-db-snapshot-log.ts'
+import { frameStable } from '../src/server/kernel/causal/frame-stable.ts'
+import { indexSnapshot } from '../src/server/kernel/causal/db-row-ownership.ts'
+import {
+  captureDbMutationDelta,
+  changedTablesOf,
+} from '../src/server/runtime/lab/lab-db-mutation-delta.ts'
+import { sealedCapture } from '../src/server/verify/coding-prove/prove-db-bracket-seal.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
@@ -109,5 +123,153 @@ describe('captureDbRowSnapshot: a frontier sibling attested owned by two differe
       assert.deepEqual(await siblingOwner(order), U6, JSON.stringify(order))
     for (const order of perms([t('1', DAVE), t('2', DAVE), t('3', DAVE)]))
       assert.deepEqual(await siblingOwner(order), { kind: 'owned', ...DAVE }, JSON.stringify(order))
+  })
+})
+
+const KEY = 'k'.repeat(64)
+const TASK: DbRowTarget = { table: 'tasks', pk: '1', owner: ALICE }
+
+/** One task under a project no bracket row names, read before and after `sql` ran. */
+async function aroundWrite(sql: string, setup = '') {
+  const file = join(dir, `lab-${++seq}.sqlite`)
+  const exec = (text: string): void => {
+    const db = new DatabaseSync(file)
+    db.exec(text)
+    db.close()
+  }
+  exec(`
+    CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL);
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), title TEXT,
+      touched_at DATETIME);
+    CREATE TABLE tasks (id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES projects(id), title TEXT);
+    CREATE TABLE comments (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id),
+      task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE, body TEXT);
+    INSERT INTO users VALUES (101, 'alice'), (102, 'dave'), (103, 'bob');
+    INSERT INTO projects VALUES (7, 101, 'p7', '2026-12-01T00:00:00Z'), (8, 101, 'p8', NULL);
+    INSERT INTO tasks VALUES (1, 7, 't1'), (2, 7, 't2');
+    INSERT INTO comments VALUES (50, 7, 2, 'kept'); ${setup}`)
+  const plant = createDbPlant({ engine: 'sqlite', container: 'lab-db', file }, sqliteExecutor())
+  const signal = new AbortController().signal
+  const graph = await plant.introspect(signal)
+  const read = async (phase: 's1' | 's2', target: DbReadTarget): Promise<HostDbRowSnapshotFact> => {
+    const out = await captureDbRowSnapshot(plant, [target], { personas: PERSONAS }, signal, graph)
+    const at = phase === 's1' ? 1 : 3
+    return signHostDbRowSnapshotFact(
+      {
+        snapshotId: `epoch:${phase}`,
+        epochId: 'epoch',
+        phase,
+        ownershipDigest: out.ownershipDigest,
+        span: { startOrder: at, endOrder: at + 1 },
+        catalogDigest: out.catalogDigest,
+        tables: out.tables,
+        capture: sealedCapture(out.capture),
+      },
+      KEY,
+    )
+  }
+  const pre = await read('s1', TASK)
+  const lastPresent = rowsOf(pre, 'rows')[0]!
+  exec(`PRAGMA foreign_keys = ${sql.includes('projects WHERE') ? 'OFF' : 'ON'}; ${sql}`)
+  const post = await read('s2', { ...TASK, lastPresent })
+  return { pre, post, unhinted: await read('s2', TASK) }
+}
+
+function rowsOf(fact: HostDbRowSnapshotFact, part: 'rows' | 'links'): readonly DbRowObservation[] {
+  assert.equal(fact.capture.kind, 'complete', JSON.stringify(fact.capture))
+  return fact.capture.kind === 'complete' ? (fact.capture[part] ?? []) : []
+}
+const linkKeys = (fact: HostDbRowSnapshotFact): string[] =>
+  rowsOf(fact, 'links').map(r => `${r.table}:${r.pk}`)
+
+function frameOf(...facts: readonly HostDbRowSnapshotFact[]) {
+  return frameStable(
+    facts.map(f => {
+      const read = indexSnapshot(f, KEY)
+      if (typeof read === 'string') return assert.fail(read)
+      return read
+    }),
+  )
+}
+
+function deltaOf(pre: HostDbRowSnapshotFact, post: HostDbRowSnapshotFact) {
+  const input = {
+    probeExchangeId: 'ex-probe',
+    universe: { kind: 'canonical' },
+    stateIsolation: 'db_reset_dirty_heap',
+    attribution: 'quiesced_canonical',
+    ambientTables: [],
+  } as const
+  const { capture } = captureDbMutationDelta({ ...input, pre, post }, KEY)
+  if (capture.kind !== 'complete') return capture
+  return capture.rows.map(r => `${r.mutation} ${r.table}:${r.pk}`)
+}
+
+const MOVED = 'db_row_diff_grant_frontier_moved'
+
+describe('a deleted target keeps its surviving frontier (H2-5), and the delta covers it (H2-8)', () => {
+  it('delete alone: the parent and the sibling survive, the frame is stable, one row is deleted', async () => {
+    const { pre, post, unhinted } = await aroundWrite('DELETE FROM tasks WHERE id = 1;')
+    assert.equal(rowsOf(post, 'rows')[0]!.presence, 'absent')
+    assert.deepEqual(rowsOf(post, 'rows')[0]!.owner, { kind: 'no_owner_fk' })
+    for (const key of ['projects:7', 'tasks:2', 'comments:50'])
+      assert.ok(linkKeys(post).includes(key), key)
+    assert.deepEqual(rowsOf(post, 'links'), rowsOf(pre, 'links'))
+    assert.equal(frameOf(pre, post), null)
+    assert.deepEqual(deltaOf(pre, post), ['deleted tasks:1'])
+    // The same read without the earlier observation walks nothing around the gone row.
+    assert.equal(frameOf(pre, unhinted), MOVED)
+  })
+
+  it('delete plus an inserted child comment: both rows are in the delta, and the comment moves the frame', async () => {
+    const { pre, post } = await aroundWrite(
+      "DELETE FROM tasks WHERE id = 1; INSERT INTO comments VALUES (51, 7, NULL, 'bye');",
+    )
+    assert.ok(linkKeys(post).includes('projects:7'))
+    assert.ok(linkKeys(post).includes('comments:51'))
+    assert.deepEqual(deltaOf(pre, post), ['inserted comments:51', 'deleted tasks:1'])
+    assert.deepEqual(changedTablesOf(pre, post), ['comments', 'tasks'])
+    assert.equal(frameOf(pre, post), MOVED)
+  })
+
+  it('clean twin: a parent changed with the delete moves the frame', async () => {
+    const { pre, post } = await aroundWrite(
+      "DELETE FROM tasks WHERE id = 1; UPDATE projects SET title = 'x' WHERE id = 7;",
+    )
+    assert.equal(frameOf(pre, post), MOVED)
+    assert.deepEqual(deltaOf(pre, post), ['updated projects:7', 'deleted tasks:1'])
+  })
+
+  it('clean twin: a parent deleted with the target is never carried over from the earlier read', async () => {
+    const { pre, post } = await aroundWrite(
+      'DELETE FROM tasks WHERE id = 1; DELETE FROM projects WHERE id = 7;',
+    )
+    assert.ok(!linkKeys(post).includes('projects:7'))
+    assert.equal(frameOf(pre, post), MOVED)
+    // Its other children may still stand unread, so none is reported deleted.
+    assert.deepEqual(deltaOf(pre, post), { kind: 'refused', reason: 'frontier_moved' })
+  })
+
+  it('clean twin: a cascaded child moves the frame', async () => {
+    const { pre, post } = await aroundWrite(
+      'DELETE FROM tasks WHERE id = 1;',
+      "INSERT INTO comments VALUES (49, 7, 1, 'on the task');",
+    )
+    assert.equal(frameOf(pre, post), MOVED)
+    assert.deepEqual(deltaOf(pre, post), ['deleted comments:49', 'deleted tasks:1'])
+  })
+
+  it('a temporal cell of a frontier row never enters the delta', async () => {
+    const { pre, post } = await aroundWrite(
+      "UPDATE projects SET touched_at = '2026-12-02T00:00:00Z' WHERE id = 7;",
+    )
+    assert.deepEqual(deltaOf(pre, post), [])
+    assert.deepEqual(changedTablesOf(pre, post), [])
+  })
+
+  it('a re-parented target refuses the delta: the old parent was not deleted, nor the new one inserted', async () => {
+    const { pre, post } = await aroundWrite('UPDATE tasks SET project_id = NULL WHERE id = 1;')
+    assert.deepEqual(deltaOf(pre, post), { kind: 'refused', reason: 'frontier_moved' })
+    assert.ok(changedTablesOf(pre, post)!.includes('projects'))
   })
 })

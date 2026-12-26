@@ -19,6 +19,7 @@ import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import type {
   DbPlantChoice,
+  DbReadTarget,
   DbRowTarget,
   DbSnapshotOwnershipContext,
   DbSnapshotReadOutcome,
@@ -45,7 +46,7 @@ export const writeSlotOf = (values: ProbeRequestValues, pk: string): WriteAddres
 export function captureOn(
   port: NonNullable<ReturnType<typeof boundSnapshotPort>>,
   plant: DbPlantChoice,
-  targets: readonly DbRowTarget[],
+  targets: readonly DbReadTarget[],
   ownership: DbSnapshotOwnershipContext,
   signal: AbortSignal,
 ): Promise<DbSnapshotReadOutcome> {

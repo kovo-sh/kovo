@@ -8,7 +8,8 @@
  *     read (ancestor and inbound-FK levels of every target batched together), and a request already answered within
  *     the capture (a shared FK ancestor, a party identity row) is answered from that same read.
  * The view lives for ONE capture only: every later capture re-reads every row live, so a mid-bracket mutation is
- * always observed. Results are merged in located order exactly as the sequential walk did (the first thrown read error
+ * always observed. A row the capture found gone whose bracket read it present before (`ObservedRowTarget`) keeps its
+ * surviving frontier: the same walk from its last present cells, every link read live. Results are merged in located order exactly as the sequential walk did (the first thrown read error
  * or ceiling breach in located order wins), so the rows, links, custody and owner proofs are identical.
  */
 import type {
@@ -21,7 +22,9 @@ import { singlePkOf } from './db-plant-reads.ts'
 import {
   canonicalOmitted,
   capturedCustodyWalk,
+  classifyDepartedFrontier,
   classifyRowWithFrontier,
+  type ObservedRowTarget,
   type RowFrontierRead,
 } from './lab-db-row-frontier.ts'
 import type {
@@ -33,7 +36,7 @@ import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
 
 /** One keyed target row as a capture read it whole (`values`: `null` when the key matched no row). */
 export interface Located {
-  readonly target: OwnedRowTarget
+  readonly target: OwnedRowTarget | ObservedRowTarget
   readonly columns: readonly [string, ...string[]]
   readonly values: readonly (string | null)[] | null
 }
@@ -187,13 +190,13 @@ export async function classifyLocated(
 ): Promise<Classified> {
   const reads = coalescingPlant(plant, seedsOf(resolution.graph, located))
   const custodyOf = capturedCustodyWalk()
-  const settled = await Promise.allSettled(
-    located.map((l): Promise<RowFrontierRead | null> =>
-      l.values === null
-        ? Promise.resolve(null)
-        : classifyRowWithFrontier(reads, l.target, resolution, signal, custodyOf),
-    ),
-  )
+  const classify = async ({ target, values }: Located): Promise<RowFrontierRead | null> => {
+    if (values !== null)
+      return classifyRowWithFrontier(reads, target, resolution, signal, custodyOf)
+    if (!('lastPresent' in target)) return null
+    return classifyDepartedFrontier(reads, target, resolution, signal, custodyOf)
+  }
+  const settled = await Promise.allSettled(located.map(classify))
   const custody: (RowOwnerCustody | null)[] = located.map(() => null)
   const joins = new Map<string, LinkJoin>()
   const ownerProofs = new Map<string, LiveOwnershipProof>()
@@ -205,9 +208,12 @@ export async function classifyLocated(
     // The capture read this row present in the same snapshot: any other answer now is a host read breach.
     if (c.kind !== 'classified')
       throw new Error(`row ownership: ${located[at]!.target.table} located row re-read ${c.kind}`)
-    custody[at] = c.custody.owner
     omitted.push(...c.omitted)
-    if (c.custody.kind === 'owned') ownerProofs.set(rowKey(located[at]!.target), c.custody.proof)
+    // A gone row has a frontier but no custody and no owner proof of its own.
+    if (located[at]!.values !== null) {
+      custody[at] = c.custody.owner
+      if (c.custody.kind === 'owned') ownerProofs.set(rowKey(located[at]!.target), c.custody.proof)
+    }
     for (const r of c.links) joins.set(rowKey(r), joinLink(joins.get(rowKey(r)), r))
   }
   const links = new Map([...joins].map(([k, j]) => [k, settledLink(j)] as const))

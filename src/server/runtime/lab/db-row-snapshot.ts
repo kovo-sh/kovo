@@ -31,7 +31,7 @@ import type { DbPlant, DbSchemaGraph } from './db-plant.ts'
 import { unreadableTablesOf, walkableFksOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
 import { classifyLocated, type Located } from './lab-db-row-frontier-batch.ts'
-import { keyedRowSelect, readRowKey } from './lab-db-row-frontier.ts'
+import { keyedRowSelect, readRowKey, type ObservedRowTarget } from './lab-db-row-frontier.ts'
 import {
   observeRow,
   resolveLiveRowOwnership,
@@ -47,6 +47,9 @@ export interface DbRowTarget {
   readonly pk: string
   readonly owner: { readonly principal: string; readonly tenant: string } | null
 }
+
+/** A keyed row to read: plain, or with its last present observation (a gone row then keeps its surviving links). */
+export type DbReadTarget = DbRowTarget | ObservedRowTarget
 
 /** The round's personas (owners AND outsiders) whose live identities the capture resolves custody against. */
 export interface DbSnapshotOwnershipContext {
@@ -149,7 +152,7 @@ export type DbSnapshotPort =
   | {
       readonly kind: 'bound'
       readonly capture: (
-        targets: readonly DbRowTarget[],
+        targets: readonly DbReadTarget[],
         ownership: DbSnapshotOwnershipContext,
         signal: AbortSignal,
       ) => Promise<DbSnapshotReadOutcome>
@@ -186,7 +189,7 @@ export type DbSnapshotPort =
        */
       readonly capturePlant: (
         plantIndex: number,
-        targets: readonly DbRowTarget[],
+        targets: readonly DbReadTarget[],
         ownership: DbSnapshotOwnershipContext,
         signal: AbortSignal,
       ) => Promise<DbSnapshotReadOutcome>
@@ -257,10 +260,10 @@ const truncated = (cause: Extract<DbSnapshotCapture, { kind: 'truncated' }>['cau
 async function readTargets(
   plant: DbPlant,
   graph: DbSchemaGraph,
-  targets: readonly DbRowTarget[],
+  targets: readonly DbReadTarget[],
   signal: AbortSignal,
 ): Promise<Read> {
-  type Spec = { target: DbRowTarget; columns: [string, ...string[]] }
+  type Spec = { target: DbReadTarget; columns: [string, ...string[]] }
   const specs: (Spec & Extract<ReturnType<typeof keyedRowSelect>, { kind: 'select' }>)[] = []
   for (const target of targets) {
     const t = graph.tables.get(target.table)
@@ -308,8 +311,8 @@ function observationsOf(
 }
 
 /** Distinct targets in `(table, pk)` order: one read per key (a repeated key never reads twice). */
-function distinctTargets(targets: readonly DbRowTarget[]): DbRowTarget[] {
-  const byKey = new Map<string, DbRowTarget>()
+function distinctTargets(targets: readonly DbReadTarget[]): DbReadTarget[] {
+  const byKey = new Map<string, DbReadTarget>()
   for (const t of targets) byKey.set(JSON.stringify([t.table, t.pk]), t)
   return [...byKey.values()].sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
 }
@@ -321,7 +324,7 @@ function distinctTargets(targets: readonly DbRowTarget[]): DbRowTarget[] {
  */
 export async function captureDbRowSnapshot(
   plant: DbPlant,
-  targets: readonly DbRowTarget[],
+  targets: readonly DbReadTarget[],
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
   knownGraph: DbSchemaGraph,

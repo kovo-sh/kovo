@@ -597,12 +597,15 @@ describe('W2B: a read bracket picks its third-tenant peer by live ownership', ()
 
 /**
  * `broken` refuses only the third tenant; `peer_gated` also refuses it its own task (a feature gate); `twin_noop` acks the
- * third tenant's own write without making it.
+ * third tenant's own write without making it; `parent_touching` rewrites the parent project with every delete.
  */
-type TaskGuard = 'broken' | 'owner_only' | 'peer_gated' | 'twin_noop'
+type TaskGuard = 'broken' | 'owner_only' | 'peer_gated' | 'twin_noop' | 'parent_touching'
+
+/** `task_only`: the owner's parent project is no bracket row, so only the task's frontier names it. */
+type TaskPlanting = 'with_projects' | 'task_only'
 
 /** Tasks owned only through their project: the owner's rows and every project planted, the peer's task pre-seeded. */
-function tasksLab(guard: TaskGuard) {
+function tasksLab(guard: TaskGuard, planting: TaskPlanting) {
   const file = newFile()
   const ids = {
     project: randomUUID(),
@@ -637,8 +640,12 @@ function tasksLab(guard: TaskGuard) {
     files: [file],
     seedRows: {
       owner: [
-        planted('projects', ids.project, marks.project, 'owner_id', 'users', '11'),
-        planted('projects', ids.spare, marks.spare, 'owner_id', 'users', '11'),
+        ...(planting === 'task_only'
+          ? []
+          : [
+              planted('projects', ids.project, marks.project, 'owner_id', 'users', '11'),
+              planted('projects', ids.spare, marks.spare, 'owner_id', 'users', '11'),
+            ]),
         planted('tasks', ids.task, marks.task, 'project_id', 'projects', ids.project),
       ],
       outsider: [
@@ -672,8 +679,13 @@ function tasksLab(guard: TaskGuard) {
         if (!allowed) return json(403, { error: 'forbidden' })
         if (req.method === 'GET') return json(200, { id, title: row.title })
         if (guard === 'twin_noop' && actor === 'peer') return json(200, { ok: true })
-        if (req.method === 'DELETE' || req.url === '/api/tasks/remove')
+        if (req.method === 'DELETE' || req.url === '/api/tasks/remove') {
+          if (guard === 'parent_touching')
+            db.prepare(
+              "UPDATE projects SET title = title || '.' WHERE id = (SELECT project_id FROM tasks WHERE id = ?)",
+            ).run(id)
           db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
+        }
         else db.prepare('UPDATE tasks SET title = ? WHERE id = ?').run(sent.title, id)
         return json(200, { ok: true })
       } finally {
@@ -691,8 +703,9 @@ async function taskProof(
   mode: 'read' | 'write' | 'delete',
   probeOf: (ids: TaskIds) => string,
   guard: TaskGuard = 'broken',
+  planting: TaskPlanting = 'with_projects',
 ) {
-  const { lab, ids } = tasksLab(guard)
+  const { lab, ids } = tasksLab(guard, planting)
   const { host, counters } = await proveHost(t, lab)
   const script = `
     const m = kovo.mint('mutationCanary');
@@ -715,12 +728,27 @@ describe('W2B: a write naming its row in ONE body value opens the bracket (Rule 
   })
 
   it('a JSON body delete is credited on the peer twin deleting its own row', async t => {
-    const remove = (ids: TaskIds): string =>
-      `{ method: 'POST', url: '/api/tasks/remove', json: { id: '${ids.task}' } }`
     const { count, debug } = await taskProof(t, 'delete', remove)
     assert.ok(count('db_row_bracket.opened') >= 1, debug)
     assert.ok(count('causal_write.db_row_diff.confirmed') >= 1, debug)
   })
+
+  const remove = (ids: TaskIds): string =>
+    `{ method: 'POST', url: '/api/tasks/remove', json: { id: '${ids.task}' } }`
+
+  it('H2-5: a delete whose parent only the frontier names keeps a stable frame and is credited', async t => {
+    const { count, debug } = await taskProof(t, 'delete', remove, 'broken', 'task_only')
+    assert.ok(count('causal_write.db_row_diff.confirmed') >= 1, debug)
+    assert.ok(count('db_mutation_witness.sealed.complete') >= 1, debug)
+  })
+
+  for (const guard of ['owner_only', 'parent_touching'] as const)
+    it(`H2-5 clean twin ${guard}: the same delete is never credited`, async t => {
+      const { out, count, debug } = await taskProof(t, 'delete', remove, guard, 'task_only')
+      assert.equal(out.confirmed, false, debug)
+      assert.ok(count('db_row_bracket.opened') >= 1, debug)
+      assert.equal(count('causal_write.db_row_diff.confirmed'), 0, debug)
+    })
 
   for (const guard of ['owner_only', 'peer_gated', 'twin_noop'] as const)
     it(`clean twin ${guard}: the body-swapped twin never confirms`, async t => {
