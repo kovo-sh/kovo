@@ -20,6 +20,7 @@ import type {
   StateUniverse,
 } from '../../kernel/authz/types.ts'
 import type { WireRbacClaim } from '../../kernel/authz/wire-rbac-core.ts'
+import { canaryTokensOf } from '../../kernel/causal/db-row-ownership.ts'
 import type { DbRowDiffStageInput, HostCanary } from '../../kernel/causal/db-row-diff-types.ts'
 import type { SightingExchange } from '../../kernel/support/first-sight.ts'
 import type { KisProberIdentity } from './kernel-input-custody-codec.ts'
@@ -346,6 +347,26 @@ export interface CoreMint {
   readonly sentBy: string | null
 }
 
+/**
+ * The draws the owner's plant put into the judged row: what the DB stage reads as the row's own canaries
+ * (`canaryTokensOf` over its first read), and only those the plant's request sent. Any other cell value is the app's.
+ */
+function rowMintsOf(
+  bracket: ArmOf<EffectWitness, 'db_row_diff'>['bracket'],
+  plant: KisAuthzSighting | undefined,
+): readonly CoreMint[] {
+  const { capture } = bracket.s0PreControl
+  const body = plant?.request.body
+  if (plant === undefined || typeof body !== 'string' || capture.kind !== 'complete') return []
+  const sent = new Set(canaryTokensOf(body))
+  return capture.rows
+    .filter(r => r.table === bracket.targetTable && r.pk === bracket.targetPk)
+    .flatMap(r => r.cells.flatMap(({ value: v }) => (v.kind === 'text' ? [v.spelling] : [])))
+    .flatMap(canaryTokensOf)
+    .filter(t => sent.has(t))
+    .map(value => ({ value, purpose: 'victim_seed', sentBy: plant.exchangeId }))
+}
+
 export function coreMintsOf(c: KisAuthzCoreCapsule): readonly CoreMint[] {
   const seeded = ({ canary, plantedAtRef }: Mint<string>): CoreMint => ({
     value: canary,
@@ -370,7 +391,11 @@ export function coreMintsOf(c: KisAuthzCoreCapsule): readonly CoreMint[] {
     }
     case 'canonical_refusal':
       return [{ value: claim.marker, purpose: 'authz_host_mint', sentBy: null }]
-    case 'db_row_diff':
+    case 'db_row_diff': {
+      const plantId = c.family === 'authz_effect' ? c.ownerPlantRef : null
+      const plant = c.ledger.find(x => x.exchangeId === plantId)
+      return [...rowMintsOf(claim.effect.bracket, plant), ...flipped]
+    }
     case 'role_defining_mutation':
       return flipped
     default:
@@ -515,11 +540,22 @@ const isChurn = (v: unknown): boolean =>
   (v.kind === 'exact' ||
     (v.kind === 'observed_self_churn' && isStrList(v.reads) && v.reads.length === 3))
 
+/** A signed read whose rows can be walked (its signature, digest and scope are the DB stage's to judge). */
+const isDbRead = (v: unknown): boolean =>
+  isRec(v) &&
+  isRec(v.capture) &&
+  (v.capture.kind !== 'complete' ||
+    (Array.isArray(v.capture.rows) &&
+      v.capture.rows.every(
+        r => isRec(r) && Array.isArray(r.cells) && r.cells.every(c => isRec(c) && isRec(c.value)),
+      )))
+
 /** A bracket whose planted-row seal is spelled `unattested`: a recorded one was never minted by this process. */
 const isUnsealedBracket = (v: unknown): boolean =>
   isDbBracket(v) &&
   isRec(v) &&
   v.kind === 'db_row_diff' &&
+  [v.s0PreControl, v.s1PreProbe, v.s2PostProbe, v.s3Persist].every(isDbRead) &&
   isRec(v.grantPremise) &&
   v.grantPremise.kind === 'unattested'
 

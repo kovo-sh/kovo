@@ -12,17 +12,12 @@
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { AuthzEffectClaim, AuthzEffectInput } from '../../kernel/authz/authz-effect-witness.ts'
 import type { WireRbacInput } from '../../kernel/authz/wire-rbac-core.ts'
-import { sealLiveEvidenceView } from '../../kernel/evidence-view/seal.ts'
+import { sealLedger } from '../../kernel/causal/adapters/authz-causal-bridge.ts'
 import type { EvidenceView } from '../../kernel/evidence-view/types.ts'
-import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { WitnessedAuthzOutcome } from '../../kernel/index.ts'
 import type { SightingExchange } from '../../kernel/support/first-sight.ts'
-import {
-  projectFactEvidence,
-  type CustodyArm,
-  type FactEvidenceProjection,
-} from '../../kernel/support/typed-outcome.ts'
+import type { CustodyArm, FactEvidenceProjection } from '../../kernel/support/typed-outcome.ts'
 import type { KisProberIdentity } from './kernel-input-custody-codec.ts'
 import type {
   KernelInputSnapshotV1,
@@ -336,19 +331,11 @@ function resealed(s: KernelInputSnapshotV1): {
   const core = authzCoreOf(s)
   if (core === undefined || !authzCoreParses({ ...s })) return null
   const exchanges = s.facts.flatMap(f => (f.seq === null ? [] : [rawOf(f, f.seq)]))
-  const p = projectFactEvidence(
-    buildEvidenceFactGraph({ exchanges }).exchanges,
-    sealLiveEvidenceView,
-  )
-  if (p === null) return null
-  const refs = new Map<string, Ref>()
-  for (const { exchangeId } of exchanges) {
-    const ref = p.view.ref(exchangeId)
-    if ('kind' in ref) return null
-    refs.set(exchangeId, ref)
-  }
-  // The gate proved every cited id is a recorded fact, and every fact is sealed above.
-  const ref = (id: string): Ref => refs.get(id)!
+  const sealed = sealLedger(exchanges)
+  if (sealed === null) return null
+  const { p, arms } = sealed
+  // The gate proved every cited id is a recorded fact, and `sealLedger` seals every fact or none.
+  const ref = (id: string): Ref => arms.get(id)!.ref
   const ledger = core.ledger.map(({ exchangeId, principal, request }): SightingExchange => {
     const { headers: h } = request
     const headers =
