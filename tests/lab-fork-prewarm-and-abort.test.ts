@@ -634,6 +634,8 @@ function attachEngine(
           Cmd: ['node', 'server.js'],
           User: '1000:1000',
         },
+        // Sizes the two standbys: an unlimited primary is charged the 4 GiB ceiling each, too much for a 16 GiB host.
+        HostConfig: { Memory: 512 * 1024 ** 2 },
         Mounts: [{ Type: 'volume', Name: 'app-a_data', Destination: dataDir, RW: true }],
         NetworkSettings: {
           Ports: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] },
