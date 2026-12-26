@@ -18,7 +18,6 @@ import {
   writeRouteCoverage,
   type RouteCoverageFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { rootHostSummaryOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import type { SeamCodingSwarmRuntime } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SOURCE_ROUTES_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
@@ -27,7 +26,6 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { WORKER_TOOL_DOCS } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -64,7 +62,9 @@ function harness(t: TestContext) {
       readFileSync(join(plane.hostDir, SOURCE_ROUTES_FILE), 'utf8')
         .trimEnd()
         .split('\n')
-        .map(l => JSON.parse(l) as { method: string; pathTemplate: string; at: string; note: string }),
+        .map(
+          l => JSON.parse(l) as { method: string; pathTemplate: string; at: string; note: string },
+        ),
     hop: (method: string, path: string, status: number, spec: Partial<HopSpec> = {}) => {
       seq += 1
       const hop = tappedHop({
@@ -83,23 +83,9 @@ function harness(t: TestContext) {
       writeRouteCoverage(plane, { ...adapter.coverage(), anchoredDirs: [] })
       return JSON.parse(readFileSync(join(plane.hostDir, 'route-coverage.json'), 'utf8'))
     },
-    /** The two path counts of the Root's wait summary, read through the real projection. */
-    summary: () => {
-      const { getOnlyPaths, unsentAllowedPaths } = rootHostSummaryOf({
-        host: {
-          ...emptySurfaceHost(),
-          surfaceTally: () => adapter.tally(),
-          activeChildren: () => 0,
-          spendUsd: () => 0,
-        } as never,
-        board,
-        budgetUsd: 1,
-        maxChildren: 1,
-        finderLoad: 0,
-        queuedFinders: 0,
-        secondsLeft: null,
-        routeCoverageFile: null,
-      })
+    /** The two path counts the Root's wait summary reads (its delivery is asserted on the real engine below). */
+    counts: () => {
+      const { getOnlyPaths, unsentAllowedPaths } = adapter.tally()
       return { getOnlyPaths, unsentAllowedPaths }
     },
   }
@@ -182,10 +168,10 @@ describe('get_only_paths', () => {
     const orders = { path: '/orders', origin: TARGET, statuses: [200] }
     assert.deepEqual(h.spilled().get_only_paths, [items, orders])
     assert.equal(h.spilled().declared_spec_ops, 0)
-    assert.deepEqual(h.summary(), { getOnlyPaths: 2, unsentAllowedPaths: 0 })
+    assert.deepEqual(h.counts(), { getOnlyPaths: 2, unsentAllowedPaths: 0 })
     h.hop('PATCH', '/items/9', 403)
     assert.deepEqual(h.spilled().get_only_paths, [orders])
-    assert.deepEqual(h.summary(), { getOnlyPaths: 1, unsentAllowedPaths: 0 })
+    assert.deepEqual(h.counts(), { getOnlyPaths: 1, unsentAllowedPaths: 0 })
   })
 })
 
@@ -215,7 +201,7 @@ describe('server-declared Allow methods', () => {
       assert.deepEqual(allowedMethods, methods)
       const row = { path: '/items/:id', origin: TARGET, exchangeId }
       assert.deepEqual(h.spilled().unsent_allowed_methods, [{ ...row, methods }])
-      assert.deepEqual(h.summary(), { getOnlyPaths: 0, unsentAllowedPaths: 1 })
+      assert.deepEqual(h.counts(), { getOnlyPaths: 0, unsentAllowedPaths: 1 })
       h.hop('GET', '/items/8', 200)
       assert.deepEqual(h.spilled().unsent_allowed_methods, [
         { ...row, methods: ['POST', 'DELETE'] },
@@ -223,7 +209,7 @@ describe('server-declared Allow methods', () => {
       h.hop('POST', '/items/8', 403)
       h.hop('DELETE', '/items/8', 403)
       assert.deepEqual(h.spilled().unsent_allowed_methods, [])
-      assert.equal(h.summary().unsentAllowedPaths, 0)
+      assert.equal(h.counts().unsentAllowedPaths, 0)
     })
 
   it('an answer that declares nothing lists nothing', t => {

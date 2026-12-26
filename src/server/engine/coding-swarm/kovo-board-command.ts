@@ -44,8 +44,8 @@ export const KOVO_BOARD_USAGE =
   '(--route, --at or both) | kovo-board leads [--open] | kovo-board claim <lead#> | ' +
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] | " +
   'kovo-board acquit <lead#> (--basis source --at <file:line> | --basis wire --round r<N>) <text> | ' +
-  'kovo-board route METHOD[,METHOD] /path --at <file:line> [guard] | ' +
-  'kovo-board route - (stdin rows: METHOD[,METHOD] /path file:line [guard])'
+  'kovo-board route METHOD[,METHOD] /path --at <file:line> [guard] ' +
+  '(or - with stdin rows: METHOD[,METHOD] /path file:line [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
 const boardUsageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 2, text })
