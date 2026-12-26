@@ -10,7 +10,11 @@
  *   - `inferred` — the record is a lead bound by structure (an SDL field resolved to a resolver member).
  */
 
-import type { DeclaredSecurity, DeclaredSpecReadGaps, OpenApiServerMount } from '../graph/world-graph-openapi.ts'
+import type {
+  DeclaredSecurity,
+  DeclaredSpecReadGaps,
+  OpenApiServerMount,
+} from '../graph/world-graph-openapi.ts'
 
 declare const declaredTemplateBrand: unique symbol
 
