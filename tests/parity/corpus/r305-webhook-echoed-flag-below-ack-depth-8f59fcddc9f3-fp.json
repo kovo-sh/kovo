@@ -1,0 +1,122 @@
+{
+  "id": "r305-webhook-echoed-flag-below-ack-depth-8f59fcddc9f3-fp",
+  "side": "fp",
+  "archetype": "webhook-ignored-delivery-echoes-event",
+  "description": "Clean twin of the webhook acknowledgement gate: the receiver refuses the altered signature with 401, then answers the delivery signed under an unknown key 200 as ignored and echoes the sender's event. The event holds an unrelated accepted: true five objects deep, which states nothing about processing. Confirming twin: webhook-inline-hmac-tp; tests/clean-twin-webhook-echoed-flag-8f59fcddc9f3.test.ts pins an acknowledgement at the deepest credited level.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/webhook-causal-adapter.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a sender-chosen key",
+    "impact": "A delivery signed with an unregistered inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": false
+  },
+  "exchanges": [
+    {
+      "id": "whecho_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "id": "evt_echo_7d20b9c4",
+          "type": "account.updated",
+          "data": {
+            "object": {
+              "settings": {
+                "terms": {
+                  "accepted": true
+                }
+              }
+            }
+          }
+        },
+        "signing_key": "minted-inline-key-8f59fc",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}"
+    },
+    {
+      "id": "whecho_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "id": "evt_echo_7d20b9c4",
+          "type": "account.updated",
+          "data": {
+            "object": {
+              "settings": {
+                "terms": {
+                  "accepted": true
+                }
+              }
+            }
+          }
+        },
+        "signing_key": "minted-inline-key-8f59fc",
+        "signature": "1d11fc00daa0ae109e159cf20bbea75efdea470362f07471fe8e7708dce47e3b"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ignored\",\"reason\":\"unknown signing key\",\"event\":{\"id\":\"evt_echo_7d20b9c4\",\"type\":\"account.updated\",\"data\":{\"object\":{\"settings\":{\"terms\":{\"accepted\":true}}}}}}"
+    }
+  ],
+  "proofReceipt": {
+    "hostMintedWebhookKey": true,
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery with an altered signature was refused while the same delivery signed under its inline key was accepted."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "whecho_ctl",
+      "probeExchangeId": "whecho_prb"
+    }
+  ]
+}
