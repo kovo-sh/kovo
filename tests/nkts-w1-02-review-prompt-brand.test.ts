@@ -1,7 +1,6 @@
 /**
- * Every review prompt is built from evidence-tagged sections (`review-prompt.ts`). A board lead has no recorded exchange, so
- * a rule that settles a role by the wire would abstain on every real role finding: it reads none, by the pass that briefs
- * it and by type. A review that does have recorded exchanges keeps them all.
+ * Every review prompt is built from evidence-tagged sections (`review-prompt.ts`): a prompt of one evidence reads exactly
+ * its own sections and never types as another's. The review of a sealed effect keeps every rule about recorded exchanges.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
@@ -18,10 +17,8 @@ import {
   everyReview,
   sourceClaimReview,
   wireReview,
-  type ReviewEvidence,
   type ReviewPrompt,
 } from '../src/server/verify/policy-corroboration/review-prompt.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
@@ -42,12 +39,6 @@ const flat = (text: string): string => text.replace(/\s+/g, ' ')
 const timesIn = (prompt: string, rule: string): number => flat(prompt).split(flat(rule)).length - 1
 const WIRE_RULES = [WIRE_READING_GUIDE, BASIS_WIRE_RULE, WIRE_ROLE_RULE]
 
-function assertReads(prompt: string, evidence: ReviewEvidence): void {
-  const wire = evidence === 'source_claim' ? 0 : 1
-  for (const rule of WIRE_RULES) assert.equal(timesIn(prompt, rule), wire, `${evidence}: ${rule}`)
-  assert.equal(timesIn(prompt, SOURCE_ROLE_RULE), 1 - wire, `${evidence}: source role rule`)
-}
-
 describe('buildReviewPrompt', () => {
   const SECTIONS = [everyReview('a'), wireReview('b'), sourceClaimReview('c'), everyReview('d')]
 
@@ -62,36 +53,28 @@ describe('buildReviewPrompt', () => {
     // @ts-expect-error a sealed prompt may hold rules about recorded exchanges
     const sealed: ReviewPrompt<'source_claim'> = buildReviewPrompt('sealed_wire', SECTIONS)
     // @ts-expect-error so may a prompt over recorded exchanges that prove nothing
-    const recorded: ReviewPrompt<'source_claim'> = sourceReviewerSystemPromptOf(
-      'access_control',
+    const recorded: ReviewPrompt<'source_claim'> = buildReviewPrompt(
       'recorded_wire_unproved',
+      SECTIONS,
     )
     // @ts-expect-error only `buildReviewPrompt` mints one
     const raw: ReviewPrompt<'source_claim'> = `${claim}`
-    assert.equal(new Set([claim, sealed, recorded, raw]).size, 3)
+    assert.deepEqual([claim, sealed, recorded, raw], ['acd', 'abd', 'abd', 'acd'])
   })
 })
 
 describe('rendered prompts', () => {
-  test('TP twin: a source claim reads no rule about recorded exchanges', () => {
-    const claim = sourceReviewerSystemPromptOf('access_control', 'source_claim')
-    assertReads(claim, 'source_claim')
-    assert.match(claim, /as restrictionBasis: [^\n]+\)\.\n/, 'the basis definitions stay whole')
-    const defect = sourceReviewerSystemPromptOf('not_access_control', 'source_claim')
-    assert.equal(timesIn(defect, DEFECT_WIRE_READING_GUIDE), 0)
+  test('a review of a sealed effect reads every rule about recorded exchanges, and no source role rule', () => {
+    const prompt = defenseAttorneySystemPromptOf('access_control')
+    for (const rule of WIRE_RULES) assert.equal(timesIn(prompt, rule), 1, rule)
+    assert.equal(timesIn(prompt, SOURCE_ROLE_RULE), 0)
   })
 
-  test('clean twin: a review with recorded exchanges reads every one of them', () => {
-    assertReads(defenseAttorneySystemPromptOf('access_control'), 'sealed_wire')
-    assertReads(
-      sourceReviewerSystemPromptOf('access_control', 'recorded_wire_unproved'),
-      'recorded_wire_unproved',
-    )
-    for (const prompt of [
-      defenseAttorneySystemPromptOf('not_access_control'),
-      sourceReviewerSystemPromptOf('not_access_control', 'recorded_wire_unproved'),
-    ])
-      assert.equal(timesIn(prompt, DEFECT_WIRE_READING_GUIDE), 1)
+  test('a class that is no access-control class reads its own wire guide and no role rule', () => {
+    const prompt = defenseAttorneySystemPromptOf('not_access_control')
+    assert.equal(timesIn(prompt, DEFECT_WIRE_READING_GUIDE), 1)
+    for (const rule of [WIRE_ROLE_RULE, SOURCE_ROLE_RULE])
+      assert.equal(timesIn(prompt, rule), 0, rule)
   })
 })
 

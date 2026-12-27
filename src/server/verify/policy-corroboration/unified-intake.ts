@@ -49,7 +49,6 @@ import {
   type ThinWireSettlement,
   type WitnessSettlement,
 } from './thin-wire-effect.ts'
-import type { SourceEvidenceWireWitness } from './tier3-verdict-mint.ts'
 import {
   factScopeOf,
   settledQuestionOf,
@@ -74,63 +73,6 @@ export type SealedEffectCase = {
   readonly bearing: DbEffectBearing
   readonly premise: ReviewPremise
 } & WithholdsPriorJudgment
-
-/** One operation as an intake row names it. */
-export interface ReviewedOperationRef {
-  readonly origin: string
-  readonly operationKey: string
-}
-
-/** The reviewed operation and the intake row it started from (the persisted Tier 3 row's identity). */
-export interface SourceReviewSubject extends ReviewedOperationRef {
-  readonly sourceLeadRef: string
-  readonly method: string
-  readonly pathTemplate: string
-}
-
-/**
- * Whether the run itself changed a grant, a role or the state under test around the recorded probe. `events` are raw
- * redacted wire facts (`PollutionFact.events`), safe to show the reviewer: no reject code, no persona handle.
- */
-export type RunInterference =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'state_changed'; readonly events: readonly string[] }
-
-/** A lead's recorded wire, as every source-only case that has one shows it. */
-interface RecordedWire {
-  readonly lead: StoredVerificationLead
-  /** The lead under the declared route its probe names, and the sibling denials recorded on its origin. */
-  readonly caseLead: CaseLead
-  readonly observedDenials: readonly ObservedDenialFact[]
-  readonly snapshot: KernelInputSnapshotV1
-  readonly interference: RunInterference
-}
-
-/** Where a source-only case starts (the offline Tier 3 evals alone build one: the intake never does). */
-export type SourceOnlyOrigin =
-  | {
-      readonly kind: 'board_lead'
-      /** The repository area the first post came from. */
-      readonly area: string
-      /** The class the posts name (`unspecified`: none), whichever class the case is reviewed under. */
-      readonly statedClass: string
-      readonly claims: readonly string[]
-    }
-  | (RecordedWire & {
-      readonly kind: 'kernel_reject'
-      readonly witness: SourceEvidenceWireWitness
-    })
-
-/** A case the wire cannot tell from a silent no-op, or never showed at all: never Tier 2, whatever else is known. */
-export interface SourceOnlyCase {
-  readonly kind: 'source_only'
-  readonly subject: SourceReviewSubject
-  readonly vulnClass: string
-  readonly premise: ReviewPremise
-  /** The host's own statement of what the recorded wire lacks. */
-  readonly unproved: string
-  readonly origin: SourceOnlyOrigin
-}
 
 export type SourceReviewExclusion =
   /** The host sealed no live effect for it: a board post, or a lead whose recorded wire proves none. */

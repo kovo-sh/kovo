@@ -4,8 +4,8 @@
  * A Judged assessment is advisory corroboration, never wire proof: it never mints a Tier 1 Proven / `CONFIRMED`
  * finding, and its CI exit policy is the literal type `0` on every variant (a non-zero exit is a `tsc` error). The host
  * mints `judged` iff ALL of:
- *   - the shared conviction gate held (`reviewer-reply.ts#settleAdjudicatedConviction`, the same one Tier 3 mints
- *     behind): the convicting label and fact tuple, a non-blank case and steelman, >= 1 cited span with EVERY one
+ *   - the shared conviction gate held (`reviewer-reply.ts#settleAdjudicatedConviction`): the convicting label
+ *     and fact tuple, a non-blank case and steelman, >= 1 cited span with EVERY one
  *     resolved at the run's pinned intake commit onto executable source, a verified `restriction` span for an
  *     access-control class, and a `consistent` span-claim check;
  *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: a success status alone

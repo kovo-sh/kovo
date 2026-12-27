@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import { spanClaimSystemPromptOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   submitVerdictRejectionText,
@@ -161,8 +160,6 @@ const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
   const rejected = { labels: LABELS, scope }
   return {
     system: defenseAttorneySystemPromptOf(scope),
-    source: sourceReviewerSystemPromptOf(scope, 'recorded_wire_unproved'),
-    sourceClaim: sourceReviewerSystemPromptOf(scope, 'source_claim'),
     tool: JSON.stringify(submitVerdictTool(rejected)),
     span: spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope),
     spanSource: spanClaimSystemPromptOf({ kind: 'recorded_wire_unproved' }, scope),
@@ -189,22 +186,13 @@ const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
 }
 
 describe('scope-native reviewer contract', () => {
-  // The two source reviewer texts (recorded wire, then source claim) and the last one, the claim check of a source claim,
-  // changed after that measurement: their live FP is not re-measured yet. Nor is that of `system` (and `source` again) since
-  // `WIRE_READING_GUIDE` gained its unexecuted-scope and privileged-only-surface sentences. Since p55-2 no wire text is a
-  // measured one: the platform-global rule is stated once, and both readers are told of the new denial scopes and the
-  // actor identity reads. Since p57-1 `system`, `source` and `sourceClaim` also state the data-scope boundary inside one
-  // schema, not measured live either. Since ta3-w3 `WIRE_READING_GUIDE` (`system`, `source`) names that data scope too, and
-  // `span` and `spanSource` explain the probe's parties and exchange ids, also not measured live. Only `tool` is
-  // still the text 0% FP was measured on.
+  // Only `tool` is still the text 0% FP was measured on: `system` and the three claim checks changed since (the
+  // `WIRE_READING_GUIDE` data-scope and unexecuted-scope sentences, the probe's parties and exchange ids), not re-measured.
   test('the access_control texts are pinned byte for byte', () => {
-    const { system, source, sourceClaim, tool, span, spanSource, spanClaim } =
-      textsOf('access_control')
+    const { system, tool, span, spanSource, spanClaim } = textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
-    assert.deepEqual([system, source, sourceClaim, tool, span, spanSource, spanClaim].map(sha), [
+    assert.deepEqual([system, tool, span, spanSource, spanClaim].map(sha), [
       'b7da234efbf874936a5e03bce120302c0c36c01e69c6aeaebf5dea352346d2ac',
-      'eddb27515cc5a0569794b7f568ab03981421cde37672435db46c4019670ee7a1',
-      'c0d14ab5dc979d768a327236551ef8cb5f71cddece11ec708622502b870b8b2f',
       'b2a2c6627197f21f381ca36f86f4fe07d9427ff9f66047c178ffd4a6662e1b75',
       'a42003b3c84fc115d3828478b9b45da5531d06dca0635a85834051e0b9fee0a8',
       '03bc568a0231ed95e933ffac2ec497ad64f561f1c5292be46716388501c8f188',
@@ -235,7 +223,6 @@ describe('scope-native reviewer contract', () => {
       flat('system'),
       /carry untrusted input into the dangerous sink, or break the safety/,
     )
-    assert.match(flat('source'), /public or open to every caller is not thereby safe/)
     assert.match(flat('tool'), /cites at least one unguarded_path/)
     assert.match(flat('span'), /a cited line sanitizes, validates or parameterizes that input/)
   })

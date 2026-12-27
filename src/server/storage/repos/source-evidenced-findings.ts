@@ -1,9 +1,10 @@
 /**
  * Tier 3 **Source-Evidenced** store (`source_evidenced_findings`): one advisory row per reviewed question of
  * `(runId, origin, operationKey)` (the caller says which classes ask the same one) for a defect the blind Defense-Attorney argued over source spans the host
- * re-read at the run's pinned intake commit. Rows are written ONLY from a branded `SourceEvidencedVerdict` (minted by
- * `verify/policy-corroboration/tier3-verdict-mint.ts#settleSourceEvidencedVerdict`, so a structural literal, a Tier 2
- * `PolicyCorroboratedVerdict` or a Tier 1 `KernelConfirmedVerdict` is a `tsc` error), never touch `findings`,
+ * re-read at the run's pinned intake commit. The review that minted these verdicts is retired: the store stays so an older
+ * run's rows remain readable, exportable and dismissible. A row is written ONLY from a branded `SourceEvidencedVerdict`
+ * (a structural literal, a Tier 2 `PolicyCorroboratedVerdict` or a Tier 1 `KernelConfirmedVerdict` is a `tsc` error),
+ * and nothing in production mints one now. Rows never touch `findings`,
  * `verification_leads` or `policy_corroborated_assessments`, are never wire-proven, never count as confirmed, and never
  * change a CI exit code. Exposed on the `Store` facade.
  */
@@ -41,7 +42,7 @@ export interface StoredSourceEvidenceWireWitness {
   readonly rejectCode: string
 }
 
-/** The persisted facts of a settled verdict (a structural subset of `verify/policy-corroboration/tier3-verdict-mint.ts`). */
+/** The persisted facts of a settled verdict. */
 interface SourceEvidencedFindingFacts {
   readonly label: 'SOURCE_EVIDENCED_DEFECT'
   readonly vulnClass: string
@@ -54,7 +55,7 @@ interface SourceEvidencedFindingFacts {
   readonly citedSpans: readonly StoredSourceSpan[]
 }
 
-/** The verdict the Tier 3 host gate minted: only its brand (`tier: 'source_evidenced'`, CI exit `0`) is accepted. */
+/** The verdict the retired Tier 3 host gate minted: only its brand (`tier: 'source_evidenced'`, CI exit `0`) is accepted. */
 export type SourceEvidencedFindingRecord = SourceEvidencedVerdict<
   SourceEvidencedFindingFacts,
   StoredSourceEvidenceWireWitness

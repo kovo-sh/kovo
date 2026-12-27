@@ -26,7 +26,6 @@ import { bindPinnedRepoReviewer } from '../src/server/orchestration/pinned-repo-
 import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import {
   maskedSpanText,
   pinRepoIntake,
@@ -120,14 +119,6 @@ describe('span-claim prompt', () => {
     assert.ok(flat(spanClaimSystemPromptOf(RECORDED, 'not_access_control')).startsWith(sealed))
     for (const authz of ['restricted_or_bypassed', 'same_entity_', 'authority flag'])
       assert.ok(!sink.includes(authz), authz)
-  })
-
-  test('F-01: the source-only rules ask a sink class for the sink path, not for a guard', () => {
-    const of = (scope: FactScope) => flat(sourceReviewerSystemPromptOf(scope, 'source_claim'))
-    const guard = 'A handler without a guard is not a violation by itself'
-    assert.ok(of('access_control').includes(guard))
-    assert.ok(!of('not_access_control').includes(guard))
-    assert.match(of('not_access_control'), /nothing on the path sanitizes, validates, escapes/)
   })
 
   test('F-02: a refuted steelman is no contradiction; a factual concession still is', () => {

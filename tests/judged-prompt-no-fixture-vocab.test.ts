@@ -10,7 +10,6 @@ import { test } from 'node:test'
 import { offerOf } from './helpers/review-offer.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
 
 const APPS = join(import.meta.dirname, 'fixtures', 'c111-open-by-design', 'apps')
@@ -43,15 +42,7 @@ test('judged prompts carry no identifier declared by a fixture app', () => {
   for (const [name, text] of [
     ['attorney system prompt', defenseAttorneySystemPromptOf('access_control')],
     ['submit_verdict description', submitVerdictTool(offerOf(OFFERED)).description],
-    ...(['access_control', 'not_access_control'] as const).flatMap(scope =>
-      (['recorded_wire_unproved', 'source_claim'] as const).map(
-        evidence =>
-          [
-            `source reviewer system prompt (${scope}, ${evidence})`,
-            sourceReviewerSystemPromptOf(scope, evidence),
-          ] as const,
-      ),
-    ),
+    ['attorney system prompt (sink class)', defenseAttorneySystemPromptOf('not_access_control')],
   ] as const) {
     const leaked = [...compoundIdentifiers(text)].filter(id => fixture.has(id))
     assert.deepEqual(leaked, [], `${name} must not name fixture-app identifiers`)

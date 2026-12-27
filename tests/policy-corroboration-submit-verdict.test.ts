@@ -312,7 +312,7 @@ function oracleSpecificNamesIn(source: string, names = ORACLE_CLASS_NAMES): stri
     }
     ts.forEachChild(node, visit)
   }
-  visit(ts.createSourceFile('tier3.ts', source, ts.ScriptTarget.Latest, true))
+  visit(ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest, true))
   return found
 }
 
@@ -321,8 +321,8 @@ const CORROBORATION_DIR = new URL('../src/server/verify/policy-corroboration/', 
 const CORROBORATION_SOURCES = readdirSync(CORROBORATION_DIR)
   .filter(name => name.endsWith('.ts'))
   .map(name => ({ name, source: readFileSync(new URL(name, CORROBORATION_DIR), 'utf8') }))
-/** What the reviewer reads and what mints its verdict: held to every name, the homonyms below included. */
-const TIER3_FILES = ['case-file.ts', 'tier3-verdict-mint.ts']
+/** What the reviewer reads: held to every name, the homonyms below included. */
+const REVIEWER_TEXT_FILES = ['case-file.ts']
 
 /**
  * Registry names that are also the word of a host type or of the language: the declared persona pairings and terminal
@@ -337,7 +337,7 @@ const UNAMBIGUOUS_NAMES: ReadonlySet<string> = new Set(
   [...ORACLE_CLASS_NAMES].filter(name => !HOMONYMS.has(name)),
 )
 const namesGuardedIn = (file: string): ReadonlySet<string> =>
-  TIER3_FILES.includes(file) ? ORACLE_CLASS_NAMES : UNAMBIGUOUS_NAMES
+  REVIEWER_TEXT_FILES.includes(file) ? ORACLE_CLASS_NAMES : UNAMBIGUOUS_NAMES
 
 /** The one documented debt (`DefectContract`), until each sub-oracle has its own `oracles/*.route.ts` row. */
 const debtOf = (file: string): readonly string[] =>
@@ -346,7 +346,7 @@ const debtOf = (file: string): readonly string[] =>
 test('corroboration stays oracle-agnostic: no file of the directory names an oracle, class or HTTP method', () => {
   assert.deepEqual([...FACT_SCOPES].sort(), ['access_control', 'not_access_control'])
   const files = CORROBORATION_SOURCES.map(({ name }) => name)
-  for (const name of [...TIER3_FILES, 'thin-wire-effect.ts', 'wire-public-serving.ts'])
+  for (const name of [...REVIEWER_TEXT_FILES, 'thin-wire-effect.ts', 'wire-public-serving.ts'])
     assert.ok(files.includes(name), name)
   for (const { name, source } of CORROBORATION_SOURCES)
     assert.deepEqual(

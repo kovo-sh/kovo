@@ -54,27 +54,18 @@ import {
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
-import {
-  defenseCaseDocOf,
-  projectDefenseCaseFile,
-} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   verifyCitedSpans,
   type SpanCitation,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import {
-  projectSourceCase,
-  sourceReviewerSystemPromptOf,
-} from '../src/server/verify/policy-corroboration/source-only-case.ts'
-import { settleSourceEvidencedVerdict } from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
-import { reviewedOperationOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
+  settleAdjudicatedConviction,
   type DefenseAttorneyLabel,
   type LabelPermutation,
 } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
@@ -123,7 +114,6 @@ const FLASH = 'deepseek/deepseek-v4.1-flash-1017'
 const VERDICT = 'submit_verdict'
 const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
-const CLAIM_UNPROVED = 'No HTTP exchange was recorded for this claim.'
 
 const WEBHOOKS_JS = [
   "import { accounts } from './db.js'",
@@ -1050,7 +1040,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       })
     const brief = {
       leadId: 'lead',
-      system: sourceReviewerSystemPromptOf(WRITE_PREMISE.scope, 'source_claim'),
+      system: defenseAttorneySystemPromptOf(WRITE_PREMISE.scope),
       caseFile: '',
       priorBodies: [],
       verdictTool: submitVerdictTool({ labels: LABELS, ...WRITE_PREMISE }),
@@ -1103,62 +1093,17 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         const citations = [at(c.truthCitations[0]!, 'unguarded_path'), at(decoy, 'restriction')]
         const parsed = decode({ citations }, 'access_control')
         assert.ok(parsed.kind === 'parsed', c.id)
-        const settled = settleSourceEvidencedVerdict({
-          intake: { intakeSource: 'board_lead', wireWitness: null },
-          vulnClass: 'auth_bypass',
+        const settled = settleAdjudicatedConviction({
+          reply: parsed.reply,
+          checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, parsed.reply.citations),
           premise: WRITE_PREMISE,
-          unproved: CLAIM_UNPROVED,
           intakeCommitSha: repo.intakeHeadSha,
-          packetSha256: 'a'.repeat(64),
-          outcome: {
-            kind: 'replied',
-            reply: parsed.reply,
-            checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, parsed.reply.citations),
-            spanClaim: { kind: 'consistent' },
-          },
+          spanClaim: { kind: 'consistent' },
         })
-        assert.ok(settled.kind === 'abstain', c.id)
+        assert.ok(settled.kind === 'gap', c.id)
         assert.equal(settled.reason, 'no_restriction_span', c.id)
       }
     }
-  })
-
-  test('a recorded case with no proven effect shows the blinded wire projection, and its claim check the same probe', () => {
-    const item = loadG4Cases().find(c => c.expected === 'violation')!
-    const rows = [{ id: item.id, snapshot: g4SnapshotOf(item) }]
-    const lead = storedLeadOf('tier3-probe', selectWireLeads({ rows, confirmed: [] }).leads[0]!)
-    const snapshot = servedOnlyCapsule(g4SnapshotOf(item))
-    const seeded = () => hostDrawOf({ kind: 'seeded', seed: 7 })
-    const premise = { scope: 'access_control', operation: reviewedOperationOf(snapshot) } as const
-    const { caseFile, review } = projectSourceCase(
-      {
-        kind: 'source_only',
-        subject: { ...lead, sourceLeadRef: lead.id },
-        ...{ vulnClass: lead.vulnClass, premise, unproved: 'Only a status was recorded.' },
-        origin: {
-          kind: 'kernel_reject',
-          ...{ lead, caseLead: lead, observedDenials: [], snapshot },
-          interference: { kind: 'none' },
-          witness: {
-            leadId: lead.id,
-            kisSnapshotId: lead.kisSnapshotId!,
-            admitClass: 'premise_gap',
-            rejectCode: 'missing_role_restriction_premise',
-          },
-        },
-      },
-      { secrets: [], draw: seeded() },
-    )
-    const doc = defenseCaseDocOf({
-      ...{ lead, snapshot, secrets: [], draw: seeded(), observedDenials: [] },
-    })
-    assert.equal(caseFile, projectDefenseCaseFile(doc))
-    assert.deepEqual(review, {
-      kind: 'recorded_wire_unproved',
-      operation: `${lead.method} ${lead.pathTemplate}`,
-      probe: spanClaimProbeOf(doc),
-    })
-    assert.notEqual(spanClaimProbeOf(doc), null)
   })
 
   test('a served-only sibling of a live effect is never argued, whatever the effect settled', async t => {

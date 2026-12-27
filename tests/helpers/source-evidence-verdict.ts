@@ -1,56 +1,45 @@
-/** A Tier 3 verdict minted by the real host gate (`settleSourceEvidencedVerdict`) over one verified span. */
-import { repoPath } from './branded-seams.ts'
-import assert from 'node:assert/strict'
-import {
-  settleSourceEvidencedVerdict,
-  type SettledSourceEvidence,
-  type SourceEvidenceIntakeRef,
-} from '../../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
+/**
+ * A settled Tier 3 verdict as an older run stored it. The review that minted these is retired, so no production code builds
+ * one: this constructs the store's own input type directly, for the tests of reading, exporting and dismissing such rows.
+ */
+import type {
+  SourceEvidencedFindingRecord,
+  StoredSourceEvidenceWireWitness,
+} from '../../src/server/storage/repos/source-evidenced-findings.ts'
+import type { SourceEvidenceIntake } from '../../src/shared/brands.ts'
 
 export function mintSourceEvidence(
-  intake: SourceEvidenceIntakeRef,
+  intake: SourceEvidenceIntake<StoredSourceEvidenceWireWitness>,
   vulnerabilityCase: string,
-): SettledSourceEvidence {
-  const citation = { path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 }
+  over: Partial<Pick<SourceEvidencedFindingRecord, 'steelmanDefense' | 'citedSpans'>> = {},
+): SourceEvidencedFindingRecord {
   const commitSha = 'c'.repeat(40)
-  const settled = settleSourceEvidencedVerdict({
-    intake,
+  return Object.freeze({
+    ...intake,
+    tier: 'source_evidenced',
+    wireProven: false,
+    runtimeConfirmed: false,
+    countsTowardConfirmed: false,
+    ciExitPolicy: 0,
+    label: 'SOURCE_EVIDENCED_DEFECT',
     vulnClass: 'authz',
-    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'write' } },
-    unproved: 'No HTTP exchange was recorded for this claim.',
+    vulnerabilityCase,
+    steelmanDefense: 'A gateway could verify the signature upstream.',
+    guardCheckTrace: 'src/routes/webhooks.ts:42-68 (restriction)',
+    missingRuntimeProofReason: 'No HTTP exchange was recorded for this claim.',
     intakeCommitSha: commitSha,
     packetSha256: 'b'.repeat(64),
-    outcome: {
-      kind: 'replied',
-      reply: {
-        violationCase: vulnerabilityCase,
-        steelmanDefense: 'A gateway could verify the signature upstream.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        // One span shows both: a check on this path that is misapplied.
-        citations: [{ ...citation, role: 'restriction' }],
+    citedSpans: [
+      {
+        spanId: 'span-t3',
+        path: 'src/routes/webhooks.ts',
+        startLine: 42,
+        endLine: 68,
+        commitSha,
+        fileSha256: 'f'.repeat(64),
+        spanSha256: 'e'.repeat(64),
       },
-      checks: [
-        {
-          kind: 'verified',
-          span: {
-            ...citation,
-            path: repoPath(citation.path),
-            spanId: 'span-t3',
-            commitSha,
-            fileSha256: 'f'.repeat(64),
-            spanSha256: 'e'.repeat(64),
-            text: 'accounts.update(req.body.accountId)',
-          },
-        },
-      ],
-      spanClaim: { kind: 'consistent' },
-    },
-  })
-  if (settled.kind !== 'source_evidenced') assert.fail(`abstained: ${settled.reason}`)
-  return settled.verdict
+    ],
+    ...over,
+  }) as SourceEvidencedFindingRecord
 }
