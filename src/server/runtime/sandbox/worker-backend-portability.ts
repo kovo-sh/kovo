@@ -196,7 +196,7 @@ export function cachedWorkerPortabilityPlan(env: NodeJS.ProcessEnv): WorkerPorta
 }
 
 /** Absolute path of an executable `name` on `searchPath` (the restricted CLI env `PATH`), or null. */
-function executableOnPath(name: string, searchPath: string | undefined): string | null {
+export function executableOnPath(name: string, searchPath: string | undefined): string | null {
   for (const dir of (searchPath ?? '').split(delimiter)) {
     if (!isAbsolute(dir)) continue // relative / empty PATH entries never resolve engine binaries
     const candidate = join(dir, name)

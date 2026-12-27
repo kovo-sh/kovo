@@ -263,6 +263,7 @@ describe('a live peer the sensors descriptor attests', () => {
     const relays = await openCloneRelays({
       ...{ runId: 'run-peers', forkId: 'f1', socketBaseDir, overlayDir, env: {} },
       ...{ sinkholeIp: null, ext: null, peers, emit: () => {} },
+      peerTransport: { kind: 'host_bridge' },
     })
     t.after(() => relays.close())
     return relays
@@ -338,7 +339,8 @@ describe('a live peer the sensors descriptor attests', () => {
       socketBaseDir: base,
       overlayDir: '/var/tmp/o',
     }
-    const services = { sinkholeIp: null, ext: null, env: {}, emit: () => {} }
+    const peerTransport = { kind: 'host_bridge' } as const
+    const services = { sinkholeIp: null, ext: null, env: {}, peerTransport, emit: () => {} }
     await assert.rejects(openCloneRelays({ ...input, ...services, peers }), /no guest port is left/)
   })
 

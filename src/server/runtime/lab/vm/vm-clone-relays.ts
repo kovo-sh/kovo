@@ -12,6 +12,7 @@ import type { Socket } from 'node:net'
 import { posix } from 'node:path'
 import type { ConfigEnv } from '../../../core/config/index.ts'
 import { RunScope } from '../../../core/fx/run-scope.ts'
+import { assertNever } from '../../../../shared/run-status.ts'
 import { listenDisposableStream } from '../../disposable-handles.ts'
 import { bindVmCloneSinkholeHost } from '../lab-net-sinkhole-sidecar.ts'
 import {
@@ -27,6 +28,8 @@ import { createLabSocketDir } from '../lab-socket-dir.ts'
 import type { LabBridgeIpv4 } from '../sandbox-rule-dns.ts'
 import { assertVmHostPath } from '../sandbox-rule-vm.ts'
 import type { VmGuestForward } from './vm-machine-spec.ts'
+import { openPodmanPeerRelay } from './vm-podman-peer-relay.ts'
+import type { PodmanNetnsBridge } from './vm-podman-peer-relay.ts'
 
 /** Where every guest reaches its clone's host relays (inside slirp's own 10.0.2.0/24). */
 export const VM_GUEST_RELAY_IP = '10.0.2.100'
@@ -45,6 +48,16 @@ export interface ClonePeerTarget {
   readonly ip: string
   readonly port: number
 }
+
+/**
+ * How the host reaches the bridge of the live peers.
+ *
+ *   - `host_bridge`: it is an interface of this host, and this process dials the peers itself.
+ *   - `podman_rootless_netns`: it is in rootless Podman's network namespace, and a child of each clone dials them there.
+ */
+export type ClonePeerTransport =
+  | { readonly kind: 'host_bridge' }
+  | ({ readonly kind: 'podman_rootless_netns' } & PodmanNetnsBridge)
 
 /** A live peer as a guest's containers find it: its live names, and the clone's relay behind each of its ports. */
 export interface GuestPeer {
@@ -89,6 +102,8 @@ export interface VmCloneRelays {
   readonly socketDir: string
   /** The clone's `guestfwd` rows: one per stream the run has and per peer endpoint; egress only with a canary relay. */
   readonly guestForwards: readonly VmGuestForward[]
+  /** End the processes that serve some of the streams, before a teardown kills whatever names the VM. Idempotent. */
+  endHelpers(): Promise<void>
   /** Stop every listener and remove the socket directory. Idempotent. */
   close(): Promise<void>
 }
@@ -99,10 +114,14 @@ const contains = (parent: string, child: string): boolean =>
 /** The socket directory of a VM that reaches nothing on the host: QEMU's own sockets, and no `guestfwd` at all. */
 export async function openSealedVm(input: {
   readonly socketBaseDir: string
-}): Promise<Pick<VmCloneRelays, 'socketDir' | 'guestForwards' | 'close'>> {
+}): Promise<Pick<VmCloneRelays, 'socketDir' | 'guestForwards' | 'endHelpers' | 'close'>> {
   const { socketBaseDir: baseDir } = input
   const dir = createLabSocketDir({ baseDir, access: { kind: 'owner_only' } })
-  return { socketDir: dir.dir, guestForwards: [], close: async () => dir.remove() }
+  return {
+    ...{ socketDir: dir.dir, guestForwards: [] },
+    endHelpers: async () => undefined,
+    close: async () => dir.remove(),
+  }
 }
 
 /** What a run serves its clones: each arm is `null` (or empty) where the run has none (with none, {@link openSealedVm}). */
@@ -115,6 +134,34 @@ export interface CloneRelaySources {
   } | null
   /** Every endpoint of the live peers the operator's sensors descriptor attests: nothing else of the host is relayed. */
   readonly peers: readonly ClonePeerTarget[]
+  /** The way to all of {@link peers}. */
+  readonly peerTransport: ClonePeerTransport
+}
+
+/** Listen on each peer's socket for as long as `scope` lives, and answer what ends the processes that do. */
+async function servePeers(
+  scope: RunScope,
+  { peerTransport: transport, env }: Pick<CloneRelaySources, 'peerTransport'> & { env: ConfigEnv },
+  rows: readonly { readonly target: ClonePeerTarget; readonly socketPath: string }[],
+): Promise<() => Promise<void>> {
+  const noHelpers = async (): Promise<void> => undefined
+  if (rows.length === 0) return noHelpers
+  switch (transport.kind) {
+    case 'host_bridge':
+      for (const { target, socketPath } of rows) {
+        const onConnection = (client: Socket): void => splicePeer(client, target)
+        await listenDisposableStream(scope, onConnection, { socketPath, allowHalfOpen: true })
+        chmodSync(socketPath, 0o600)
+      }
+      return noHelpers
+    case 'podman_rootless_netns': {
+      const { kind: _, ...bridge } = transport
+      const peers = rows.map(({ socketPath, target: { ip, port } }) => ({ socketPath, ip, port }))
+      return openPodmanPeerRelay(scope, { bridge, peers, env })
+    }
+    default:
+      return assertNever(transport)
+  }
 }
 
 /** Bind every host stream the run has for one clone; a failure leaves nothing listening and no directory behind. */
@@ -185,17 +232,17 @@ export async function openCloneRelays(
       })
     }
 
-    for (const { target, guestPort } of peerRelayPorts(input.peers)) {
-      const socketPath = dir.socketPath(`peer-${guestPort}.sock`)
-      const onConnection = (client: Socket): void => splicePeer(client, target)
-      await listenDisposableStream(scope, onConnection, { socketPath, allowHalfOpen: true })
-      chmodSync(socketPath, 0o600)
+    const rows = peerRelayPorts(input.peers).map(({ target, guestPort }) => {
+      return { target, guestPort, socketPath: dir.socketPath(`peer-${guestPort}.sock`) }
+    })
+    const endHelpers = await servePeers(scope, input, rows)
+    for (const { guestPort, socketPath } of rows)
       forwards.push({ guestIp: VM_GUEST_RELAY_IP, guestPort, socketPath })
-    }
     return {
       clone,
       socketDir: dir.dir,
       guestForwards: forwards,
+      endHelpers,
       close: () => scope.dispose(),
     }
   } catch (err) {

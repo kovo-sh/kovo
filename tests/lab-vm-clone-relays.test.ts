@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { connect } from 'node:net'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -26,7 +26,10 @@ import {
   VM_GUEST_RELAY_PORTS,
   openCloneRelays,
 } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
-import type { VmCloneRelays } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
+import type {
+  ClonePeerTransport,
+  VmCloneRelays,
+} from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import {
   forwardVmGuestDockerSocket,
   readVmGuestClock,
@@ -36,6 +39,7 @@ import {
   vmGuestMac,
 } from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { BRIDGE_MAC, ipv4, podmanShim } from './helpers/podman-shim.ts'
 
 const RUN_ID = 'run-vm-clones'
 /** Every clone's app container woke with this address. */
@@ -127,6 +131,7 @@ async function openPair(t: TestContext) {
       sinkholeIp: sinkhole.ip,
       ext: { host: extHost, services: extServices },
       peers: [],
+      peerTransport: { kind: 'host_bridge' },
       env: { KOVO_CANARY_RELAY_SOCKET: canaryPath },
       emit: (kind, _message, detail) => seen.push({ kind, detail }),
     })
@@ -293,7 +298,13 @@ test('a clone gets the streams its run has and no other', async t => {
   ] as const) {
     const relays = await openCloneRelays({
       ...{ runId: RUN_ID, forkId, socketBaseDir, overlayDir: join(dir, forkId), env: {} },
-      ...{ sinkholeIp, ext: services, peers: [], emit: kind => void seen.push(kind) },
+      ...{
+        sinkholeIp,
+        ext: services,
+        peers: [],
+        peerTransport: { kind: 'host_bridge' },
+        emit: kind => void seen.push(kind),
+      },
     })
     scope.defer(() => relays.close())
     assert.deepEqual(
@@ -322,12 +333,147 @@ test('sockets inside the overlay directory, under /tmp or in a deep base are ref
       sinkholeIp: sinkhole.ip,
       ext: { host: extHost, services: extServices },
       peers: [],
+      peerTransport: { kind: 'host_bridge' },
       env: {},
       emit: () => {},
     })
   await assert.rejects(openAt(join(overlayDir, 's')), /outside the overlay dir/)
   await assert.rejects(openAt('/tmp/s'), /RAM-backed \/tmp/)
   await assert.rejects(openAt(`/var/tmp/${'d'.repeat(100)}`), /sun_path/)
+})
+
+/** The bridge of a scripted rootless namespace, on a loopback address of its own so that dialing from it is real. */
+const BRIDGE_IP = '127.0.0.2'
+const HELD = { interfaces: { podman7: [ipv4(BRIDGE_IP, 8)] }, routes: '' }
+
+/** Relays of one clone through a scripted rootless Podman to `ports` of 127.0.0.1. */
+async function podmanRelays(t: TestContext, ports: readonly number[]) {
+  const scope = testScope(t)
+  const [socketBaseDir, overlayDir] = [scratch(scope, '/var/tmp'), scratch(scope, '/var/tmp')]
+  const shim = podmanShim(t, () => null, HELD)
+  const bridge = { podmanBinary: shim.binary, bridgeIf: 'podman7', bridgeMac: BRIDGE_MAC }
+  const open = async (changed: Partial<typeof bridge & { gatewayIp: string }> = {}) => {
+    const peerTransport: ClonePeerTransport = {
+      ...{ kind: 'podman_rootless_netns', ...bridge, gatewayIp: BRIDGE_IP, ...changed },
+    }
+    const relays = await openCloneRelays({
+      ...{ runId: RUN_ID, forkId: 'f1', socketBaseDir, overlayDir },
+      ...{ sinkholeIp: null, ext: null, peerTransport, emit: () => {} },
+      env: { PATH: process.env.PATH, DOCKER_HOST: 'unix:///run/live.sock' },
+      peers: ports.map(port => ({ name: 'sidecar-mail', ip: '127.0.0.1', port })),
+    })
+    scope.defer(() => relays.close())
+    return relays
+  }
+  return { open, shim, scope, socketBaseDir }
+}
+
+/** What `path` answers to `payload` once this side has ended; an error reads as nothing. */
+const halfOpen = (path: string, payload: string): Promise<string> =>
+  new Promise(resolve => {
+    let got = ''
+    const client = connect({ path, allowHalfOpen: true }, () => client.end(payload))
+    client.on('data', data => (got += data.toString()))
+    client.on('error', () => {})
+    client.on('close', () => resolve(got))
+  })
+
+test('peers on a rootless Podman bridge are dialed by one child per clone, from the bridge address', async t => {
+  const tail = 'x'.repeat(1 << 20)
+  const from: (string | undefined)[] = []
+  const serve = (socket: Socket): void => {
+    from.push(socket.remoteAddress)
+    let asked = ''
+    socket.on('error', () => {}).on('data', chunk => (asked += chunk.toString()))
+    // Answers only after the asker's own side has ended.
+    socket.on('end', () => socket.end(`${asked}:${tail}`))
+  }
+  const servers = [
+    await listenDisposableStream(fromTest(t), serve, { allowHalfOpen: true }),
+    await listenDisposableStream(fromTest(t), serve, { allowHalfOpen: true }),
+  ]
+  const ports = servers.map(server => (server.kind === 'tcp' ? server.port : assert.fail()))
+  const { open, shim } = await podmanRelays(t, ports)
+  const relays = await open()
+  assert.deepEqual(
+    relays.guestForwards.map(({ guestPort }) => guestPort),
+    [8100, 8101],
+  )
+  for (const { socketPath } of relays.guestForwards) {
+    assert.equal(statSync(socketPath).mode & 0o777, 0o600)
+    assert.equal(await halfOpen(socketPath, 'hello'), `hello:${tail}`)
+  }
+  assert.deepEqual(from, [BRIDGE_IP, BRIDGE_IP])
+  const [start, ...others] = shim.logged()
+  assert.deepEqual([start?.verb, others], ['unshare', []])
+  assert.ok(!start?.env?.includes('DOCKER_HOST'), 'never sent to another engine')
+
+  await relays.endHelpers()
+  assert.deepEqual(shim.logged().slice(1), [{ exit: 0 }], 'podman ended by itself, by no signal')
+  for (const { socketPath } of relays.guestForwards)
+    assert.equal(await halfOpen(socketPath, 'hello'), '')
+  await relays.endHelpers()
+  await relays.close()
+  assert.equal(existsSync(relays.socketDir), false)
+})
+
+test('a relay on a rootless Podman bridge dials nothing once the bridge is another one', async t => {
+  let dialed = 0
+  const serve = (socket: Socket): void => {
+    dialed += 1
+    socket.on('error', () => {}).end('here')
+  }
+  const server = await listenDisposableStream(fromTest(t), serve, {})
+  const { open, shim } = await podmanRelays(t, [server.kind === 'tcp' ? server.port : 0])
+  const socketPath = (await open()).guestForwards[0]?.socketPath ?? assert.fail('no peer socket')
+  const become = (interfaces: Parameters<typeof shim.become>[0]['interfaces']): void =>
+    shim.become({ ...HELD, interfaces })
+  const others: Readonly<Record<string, Parameters<typeof become>[0]>> = {
+    'no bridge': {},
+    'another MAC': { podman7: [ipv4(BRIDGE_IP, 8, 'd6:5e:f2:e8:11:a5')] },
+    'another address': { podman7: [ipv4('127.0.0.3', 8)] },
+    'another name': { podman8: [ipv4(BRIDGE_IP, 8)] },
+  }
+  for (const [what, interfaces] of Object.entries(others)) {
+    become(interfaces)
+    assert.equal(await halfOpen(socketPath, ''), '', what)
+  }
+  assert.equal(dialed, 0)
+  become(HELD.interfaces)
+  assert.equal(await halfOpen(socketPath, ''), 'here', 'the relay itself never stopped')
+  assert.equal(dialed, 1)
+})
+
+test('a relay whose bridge address is not in its namespace reaches nothing (EADDRNOTAVAIL)', async t => {
+  let dialed = 0
+  const serve = (socket: Socket): void => {
+    dialed += 1
+    socket.on('error', () => {}).end('here')
+  }
+  const server = await listenDisposableStream(fromTest(t), serve, {})
+  const { open, shim } = await podmanRelays(t, [server.kind === 'tcp' ? server.port : 0])
+  // TEST-NET-1: the scripted interfaces claim it, the kernel does not have it.
+  shim.become({ ...HELD, interfaces: { podman7: [ipv4('192.0.2.1', 24)] } })
+  const relays = await open({ gatewayIp: '192.0.2.1' })
+  assert.equal(await halfOpen(relays.guestForwards[0]?.socketPath ?? '', ''), '')
+  assert.equal(dialed, 0)
+})
+
+test('a rootless relay that cannot start, or would be started wrongly, leaves nothing behind', async t => {
+  const { open, shim, socketBaseDir } = await podmanRelays(t, [9])
+  await assert.rejects(open({ podmanBinary: '/usr/bin/podman,x' }), /plain absolute host path/)
+  await assert.rejects(open({ podmanBinary: 'podman' }), /plain absolute host path/)
+  await assert.rejects(open({ bridgeIf: '../podman7' }), /Bad bridge name/)
+  await assert.rejects(open({ bridgeMac: '00:00:00:00:00:00' }), /Bad bridge MAC/)
+  await assert.rejects(open({ gatewayIp: 'localhost' }), /Bad bridge address/)
+  assert.deepEqual(shim.logged(), [], 'none of them ran')
+  const absent = join(socketBaseDir, 'absent')
+  await assert.rejects(open({ podmanBinary: absent }), /ENOENT/)
+  await assert.rejects(open({ podmanBinary: '/bin/false' }), /the peer relay ended with 1/)
+  assert.deepEqual(readdirSync(socketBaseDir), [])
+  const { open: openBadPort, shim: unused } = await podmanRelays(t, [0])
+  await assert.rejects(openBadPort(), /Bad peer port 0/)
+  assert.deepEqual(unused.logged(), [])
 })
 
 /** A guest agent on loopback holding `key`; `forge` breaks its reply MAC. */
