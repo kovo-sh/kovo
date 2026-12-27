@@ -18,6 +18,7 @@ import {
   type BatchOpts,
   type FaultRow,
   type LandingTiming,
+  type Made,
   type Member,
   type RawBatchOpts,
   type RunState,
@@ -59,7 +60,7 @@ export function createLandGroup(
     readonly state: RunState
     readonly lockFile: string
     readonly timing: LandingTiming
-    readonly publisher: ReturnType<typeof createLandingPublisher>
+    readonly publisher: Made<typeof createLandingPublisher>
     readonly buildCache: BuildCache
     readonly now: () => number
     readonly say: (line: string) => void

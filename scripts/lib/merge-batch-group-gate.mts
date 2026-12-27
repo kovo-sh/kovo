@@ -10,6 +10,7 @@ import {
   type FaultRow,
   type KernelReview,
   type LandingTiming,
+  type Made,
   type Member,
   type PhaseMs,
   type RawBatchOpts,
@@ -27,7 +28,7 @@ import { buildTipInChild } from './merge-train-compose-child.mts'
 import { queuePath, readQueue } from './merge-train-queue-store.mts'
 import type { GateRequest, GateResult } from './merge-train-speculative.mts'
 
-type Regate = ReturnType<typeof planRegate>
+type Regate = Made<typeof planRegate>
 type RegateReason = Parameters<typeof planRegate>[0]['reason']
 type GateReply = Omit<GateResult, 'checks'> & {
   readonly checks?: Promise<TipChecks | null>
@@ -64,7 +65,7 @@ export type TestGroup = (
   host?: string,
   regate?: Regate | null,
 ) => Promise<GroupGate>
-export type GroupGates = ReturnType<typeof createGroupGate>
+export type GroupGates = Made<typeof createGroupGate>
 
 export function createGroupGate(d: {
   readonly repo: string
@@ -73,7 +74,7 @@ export function createGroupGate(d: {
   /** Read at use: `base` moves while a group waits for its compose turn. */
   readonly state: RunState
   readonly gate: (req: GateRequest) => Promise<GateReply>
-  readonly health: ReturnType<typeof createGateHealthRecorder>
+  readonly health: Made<typeof createGateHealthRecorder>
   readonly timing: LandingTiming
   readonly landingChecks: TipCheckDeps['landingChecks']
   readonly kernelReview: KernelReview

@@ -21,6 +21,7 @@ const MERGE_BATCH_STEPS = [
   'scripts/lib/merge-batch-group-gate.mts',
   'scripts/lib/merge-batch-land-group.mts',
   'scripts/lib/merge-batch-settle-red.mts',
+  'scripts/lib/merge-batch-finish.mts',
 ]
 
 const NO_STATUS_AS_EXIT_1 = ['status ?? 1', 'status || 1']

@@ -53,13 +53,13 @@ import { spawnSync } from 'node:child_process'
 import { TRAIN_KERNEL_REVIEW_CLI, reviewRangeInChild } from './lib/merge-train-kernel-review-child.mts'
 import { buildTipInChild } from './lib/merge-train-compose-child.mts'
 import { infraFaultLine } from './lib/merge-infra-verdict.mts'
+import { finishBatch } from './lib/merge-batch-finish.mts'
 import { createSettleRed } from './lib/merge-batch-settle-red.mts'
 import { createLandGroup } from './lib/merge-batch-land-group.mts'
 import { createGroupGate } from './lib/merge-batch-group-gate.mts'
 import { createRunState, short } from './lib/merge-batch-run-state.mts'
 import { createPreflight } from './lib/merge-batch-preflight.mts'
 import { createRedWaiver } from './lib/merge-batch-red-waiver.mts'
-import { clearProvenRedLock } from './lib/main-red-lock-proof.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -73,18 +73,17 @@ import { rebaseConflictSiblings } from './lib/merge-train-sibling-rebase.mts'
 import { runSpeculativeBatches, speculatePollMsFromEnv } from './lib/merge-train-speculative.mts'
 import { memberSelector } from './lib/merge-train-speculative-member-union.mts'
 import { writeCriticalLaneRecord } from './lib/merge-train-critical-lane.mts'
-import { recordReviewSkipped, startPostMergeReview } from './lib/post-merge-review.mts'
+import { startPostMergeReview } from './lib/post-merge-review.mts'
 import { git } from './lib/merge-batch-git.mts'
 import { DEFAULT_GATE_CMD, fastForward, identityEnv, runLandingChecks }
   from './lib/merge-batch-landing.mts'
 import { createTipChecks, withSpecChecks } from './lib/merge-batch-spec-checks.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
 import { plannedShardedGate } from './lib/merge-tip-plan.mts'
-import { createMainRedClassifier, openFlakyTests, rerunTestsOnBase, lockRedBase,
+import { createMainRedClassifier, openFlakyTests, rerunTestsOnBase,
   rerunChecksAtCommits, rerunChecksOnBase } from './lib/merge-batch-main-red.mts'
 import { makeRemoteRerunOnBase } from './lib/merge-batch-remote-rerun.mts'
 import { probeBaseFiles, spawnGit } from './lib/merge-batch-base-rerun-io.mts'
-import { startDetachedProbe } from './lib/gate-worker-health.mts'
 import { createGateHealthRecorder } from './lib/gate-worker-health-evidence.mts'
 import { createFlakyTracker } from './lib/merge-batch-flaky.mts'
 import { defaultFlakyDispatchDeps } from './lib/flaky-test-dispatch.mts'
@@ -273,52 +272,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     set, fault, mainRed, flaky, ledger, statics, smartTriage, preflight, test, regateOf, land, isAncestor })
   await settle.solve(state.candidates, 1)
 
-  // --- Post-landing housekeeping ------------------------------------------------------------------
-  if (state.landings > 0 && !opts.dryRun) {
-    state.hooks = publisher.finish(landedBase(), opts, deps) // catch-up push / pool sync / warm-farm hooks
-    state.postMerge = startLandedReview({ opts, repo, startBase, headSha: landedBase(), candidates: state.candidates,
-      results: state.results, opusCleared, postMergeReview })
-    const proof = { repo, lockFile, rerunOnBase, rerunChecksOnBase: deps.rerunChecksOnBase || rerunChecksOnBase, say,
-      now: () => new Date(now()).toISOString() }
-    await clearProvenRedLock(proof, landedBase(), (cur) => (opts.clearRedLockIf // only the validated lock id, or
-      ? cur.token === opts.clearRedLockIf : cur.ino === waivedRedLock?.ino && cur.text === waivedRedLock.content)) // exact snapshot
-  }
-  // FLAKY ledger rows, fix-landing markers and the rule-b action per flaky test (fix worker / structural ticket line).
-  const landedNames = state.order.filter((n) => state.results.get(n)?.status === 'MERGED')
-  try { await flaky.finish({ branches: landedNames, sha: landedBase() }) } catch (err) {
-    say(`FLAKY_LEDGER_ERROR merge-batch: flaky ledger / fix dispatch failed: ${err?.message ?? err}`) // landings stand
-  }
-  // One clear signal: tests / gate checks red on the CURRENT base (no green landing since) lock main until a PASS landing
-  // clears it. redOn re-checks the FLAKY ledger after flaky.finish(): a test ledgered FLAKY this run never locks main.
-  const redBase = landedBase()
-  lockRedBase(mainRed.redOn(redBase),
-    { lockFile, base: opts.base, baseSha: redBase, at: new Date(now()).toISOString(), dryRun: opts.dryRun })
-  try { // a drained host is probed detached: its last host-specific file re-run on it at the current base
-    const drained = health.flush()
-    const logPath = join(opts.stateDir, 'merge-logs', 'gate-worker-health-probe.log')
-    if (drained.length) (deps.startHealthProbe || startDetachedProbe)({ repo, sha: redBase, logPath })
-  } catch (err) { say(`GATE_WORKER_HEALTH_ERROR merge-batch: ${err?.message ?? err}`) } // landings stand
-  return summary()
-}
-
-/**
- * Post-merge seam review of the whole landed range (pre-batch base..landed base), started fire-and-forget after
- * the landing (and push). Skipped with --no-opus-review or when every landed branch carries a bound premerge note.
- */
-function startLandedReview({ opts, repo, startBase, headSha, candidates, results, opusCleared, postMergeReview }) {
-  const landed = candidates.filter((b) => results.get(b.name)?.status === 'MERGED')
-  if (!landed.length) return null
-  const range = { base: startBase, head: headSha, landed: landed.map((b) => b.name) }
-  // Intentional skips are ledgered so `merge-queue --status` never reports them as silent review gaps. main already
-  // moved: a ledger / start failure is reported on the summary (+ stderr), never thrown out of the landed batch.
-  const skip = !opts.opusReview ? 'opus_disabled' : landed.every((b) => opusCleared.has(b.sha)) ? 'premerge_notes' : null
-  try {
-    if (skip) { recordReviewSkipped(opts.stateDir, range, skip); return { started: false, ...range, skipped: skip } }
-    return postMergeReview({ repo, baseSha: startBase, headSha, branches: landed, stateDir: opts.stateDir, queueFile: opts.queueFile })
-  } catch (err) {
-    process.stderr.write(`merge-batch: POST_MERGE_REVIEW_NOT_STARTED ${skip ?? 'review'}: ${err?.message ?? err}\n`)
-    return { started: false, ...range, ...(skip ? { skipped: skip } : {}), error: String(err?.message ?? err) }
-  }
+  return finishBatch({ repo, opts, deps, state, startBase, lockFile, waivedRedLock, publisher, rerunOnBase, flaky, mainRed, health, now, say,
+    landedBase, summary, opusCleared, postMergeReview })
 }
 
 /** Is there room for a culprit's gate beside the retest? One reader per process, so its hysteresis spans the cycles. */

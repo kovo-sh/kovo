@@ -16,6 +16,7 @@ import {
   type FaultRow,
   type KernelReview,
   type LandingTiming,
+  type Made,
   type Member,
   type RawBatchOpts,
   type SetRow,
@@ -32,7 +33,7 @@ import { resolveManifestConflictInChild } from './merge-train-compose-child.mts'
 import { findStaleReverts, formatStaleRevert } from './stale-revert-guard.mts'
 import { findUnlandedUpstreams, formatUnlandedUpstream } from './unlanded-upstream-guard.mts'
 
-export type Preflight = ReturnType<typeof createPreflight>
+export type Preflight = Made<typeof createPreflight>
 
 export function createPreflight(d: {
   readonly repo: string

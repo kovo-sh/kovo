@@ -15,6 +15,12 @@ import { type InfraFault, infraFaultLine, type MergeOutcome } from './merge-infr
 import type { TrainKernelReview } from './merge-train-kernel-review.mts'
 import { withQueue } from './merge-train-queue-store.mts'
 
+/**
+ * What factory `F` returns. Not `ReturnType`: check-merge-lock-no-child-wait.mts follows calls through these members in a
+ * program without lib types, where `ReturnType` is unresolved.
+ */
+export type Made<F> = F extends (d: never) => infer R ? R : never
+
 /** One batch member; `carry`: the synthetic `origin/<base>` member (origin's own landings riding first). */
 export interface Member {
   readonly name: string
@@ -50,7 +56,7 @@ export interface BatchOpts {
   readonly buildCache: BuildCache
 }
 
-export type LandingTiming = ReturnType<typeof createLandingTiming>
+export type LandingTiming = Made<typeof createLandingTiming>
 /** One group's LANDING_TIMING record. */
 export type PhaseMs = LandingTiming['shared']
 
@@ -115,7 +121,7 @@ export interface RunState {
   readonly order: string[]
   readonly results: Map<string, RunRow>
 }
-export type RunSummary = ReturnType<ReturnType<typeof createRunState>['summary']>
+export type RunSummary = Made<Made<typeof createRunState>['summary']>
 
 export function createRunState(d: {
   readonly rawOpts: RawBatchOpts

@@ -25,6 +25,7 @@ import type { Preflight } from './merge-batch-preflight.mts'
 import type {
   BatchOpts,
   FaultRow,
+  Made,
   Member,
   RawBatchOpts,
   RunState,
@@ -66,11 +67,11 @@ export function createSettleRed(d: {
   readonly say: (line: string) => void
   readonly set: SetRow
   readonly fault: FaultRow
-  readonly mainRed: ReturnType<typeof createMainRedClassifier>
-  readonly flaky: ReturnType<typeof createFlakyTracker>
-  readonly ledger: ReturnType<typeof createBatchDecisionLedger>
-  readonly statics: ReturnType<typeof createStaticAttribution<Member>>
-  readonly smartTriage: ReturnType<typeof createSmartTriage>
+  readonly mainRed: Made<typeof createMainRedClassifier>
+  readonly flaky: Made<typeof createFlakyTracker>
+  readonly ledger: Made<typeof createBatchDecisionLedger>
+  readonly statics: Made<typeof createStaticAttribution<Member>>
+  readonly smartTriage: Made<typeof createSmartTriage>
   readonly preflight: Preflight
   readonly test: TestGroup
   readonly regateOf: GroupGates['regateOf']
