@@ -144,7 +144,7 @@ function handleSwapsOf(s: SamePrincipalArmSwap): readonly HandleSwap[] {
 }
 
 /** The transport mode reproducing a recorded hop's broker-attested binding; `null` = unattested. */
-export const attestedCsrfModeOf = (src: RecordedRoundExchange): RuntimeCsrfMode | null => {
+const attestedCsrfModeOf = (src: RecordedRoundExchange): RuntimeCsrfMode | null => {
   const bound = src.wireRequest?.csrf
   switch (bound) {
     case undefined:
