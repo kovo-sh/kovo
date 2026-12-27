@@ -49,6 +49,7 @@ import { attestedShare } from './helpers/live-mount-share.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { labRunLabels } from './helpers/lab-run-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -145,7 +146,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   })
   const signal = AbortSignal.timeout(280_000)
   const hardened = ['--user', DB_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
-  const labels = ['--label', 'dev.kovo.lab=1', '--label', label]
+  const labels = labRunLabels(runId)
   const liveNet = `kovo-lab-livenet-${runId}`
   await docker(
     ['network', 'create', '--driver', 'bridge', '--internal', ...labels, liveNet],

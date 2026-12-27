@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import type { DockerRunner } from '../../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
+import { labRunLabels } from './lab-run-labels.ts'
 import { spawnAsync } from './spawn-async.ts'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
 
@@ -129,7 +130,7 @@ export function engineRun(t: TestContext, engine: EngineProbe) {
   const { bin } = requireReady(engine)
   const runId = `kcdc-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   const runLabel = `dev.kovo.run=${runId}`
-  const labels = ['--label', 'dev.kovo.lab=1', '--label', runLabel]
+  const labels = labRunLabels(runId)
   const calls: string[][] = []
   /** Every in-case engine call: a process-group child the test's `t.after` reaps, bound to the test's signal. */
   const raw = async (args: readonly string[], signal?: AbortSignal): Promise<EngineRun> => {

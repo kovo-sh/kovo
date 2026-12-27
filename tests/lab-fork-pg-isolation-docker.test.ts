@@ -56,6 +56,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { labRunLabels } from './helpers/lab-run-labels.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -250,7 +251,7 @@ test(
     })
     const signal = AbortSignal.timeout(170_000)
     const hardened = ['--user', PG_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
-    const labels = ['--label', 'dev.kovo.lab=1', '--label', label]
+    const labels = labRunLabels(runId)
     const liveNet = `kovo-lab-livenet-${runId}`
     await docker(
       ['network', 'create', '--driver', 'bridge', '--internal', ...labels, liveNet],
