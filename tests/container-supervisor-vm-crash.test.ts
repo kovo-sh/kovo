@@ -20,6 +20,10 @@ import type {
   VmProcessTable,
 } from '../src/server/runtime/sandbox/container-supervisor-contract.ts'
 import {
+  PROC_VM_PROCESSES,
+  killVmGroup,
+} from '../src/server/runtime/sandbox/container-supervisor-vm-reap.ts'
+import {
   ContainerSupervisor,
   labRunRecordPath,
   readLabRunRecord,
@@ -360,6 +364,42 @@ async function spawnVm(teardown: AsyncDisposableStack, marker: string) {
   await once(child.stdout, 'data')
   return { child, closed }
 }
+
+describe('killVmGroup', () => {
+  const token = 'ab'.repeat(16)
+
+  test('signals the group of a verified carrier and spares a process without the token', () => {
+    const { run, killed, table } = fakeTable()
+    run(70, `vm ${token}`, { pgid: 69 })
+    run(80, 'vm other')
+    assert.equal(killVmGroup(table, 80, token, NS), null)
+    assert.equal(killVmGroup(table, 90, token, NS), null)
+    assert.deepEqual(killed, [])
+    assert.equal(killVmGroup(table, 70, token, NS), 69)
+    assert.deepEqual(killed, [69])
+  })
+
+  test('throws, and signals nothing, for a carrier it may not signal', () => {
+    const { run, killed, table } = fakeTable()
+    run(process.pid, 'server', { pgid: 60 })
+    run(70, `vm ${token}`, { pidNs: 'pid:[8]' })
+    run(71, `vm ${token}`, { startTicks: null })
+    run(72, `vm ${token}`, { pgid: 1 })
+    run(73, `vm ${token}`, { pgid: 60 })
+    for (const pid of [70, 71]) assert.throws(() => killVmGroup(table, pid, token, NS), /identity/)
+    for (const pid of [72, 73])
+      assert.throws(() => killVmGroup(table, pid, token, NS), /shares process group/)
+    assert.deepEqual(killed, [])
+  })
+
+  test('the host table reads this process', () => {
+    assert.ok(PROC_VM_PROCESSES.pids().includes(process.pid))
+    assert.ok(PROC_VM_PROCESSES.cmdline(process.pid).includes(process.execPath))
+    const self = PROC_VM_PROCESSES.identity(process.pid)
+    assert.equal(self?.exited, false)
+    assert.ok(self.startTicks !== null && self.pgid > 0)
+  })
+})
 
 describe('real processes', () => {
   /** A server that claims `artifacts` before anything is spawned, ended by `signal`. */

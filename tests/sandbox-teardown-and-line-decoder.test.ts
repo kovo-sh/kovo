@@ -8,7 +8,11 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
 import type { SupervisedTargetState } from '../src/server/runtime/sandbox/container-supervisor-contract.ts'
-import { closeForwarderBounded } from '../src/server/runtime/sandbox/container-supervisor-reaper.ts'
+import {
+  closeForwarderBounded,
+  trackForwarderSockets,
+} from '../src/server/runtime/sandbox/container-supervisor-forwarders.ts'
+import * as reaper from '../src/server/runtime/sandbox/container-supervisor-reaper.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import {
   BoundedLineDecoder,
@@ -98,6 +102,19 @@ describe('lab teardown closes a forwarder held open by a streaming client', () =
   test('closeForwarderBounded reports a graceful close when no client lingers', async () => {
     const { server } = await startHeldOpenServer()
     assert.equal(await closeForwarderBounded(server, 200), 'closed')
+  })
+
+  test('a socket tracked through the reaper path is destroyed by a direct close', async t => {
+    assert.equal(reaper.trackForwarderSockets, trackForwarderSockets)
+    assert.equal(reaper.closeForwarderBounded, closeForwarderBounded)
+    const { server, port } = await startHeldOpenServer()
+    reaper.trackForwarderSockets(server)
+    const agent = new Agent({ keepAlive: true })
+    t.after(() => agent.destroy())
+    const stream = await openStream(port, agent)
+    const streamClosed = new Promise<void>(res => stream.socket.once('close', () => res()))
+    assert.equal(await closeForwarderBounded(server, 100), 'forced')
+    await streamClosed
   })
 
   test('closeForwarderBounded gives up on an untracked held socket after two grace windows', async t => {

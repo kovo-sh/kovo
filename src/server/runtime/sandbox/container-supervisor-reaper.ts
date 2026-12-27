@@ -1,12 +1,11 @@
 /**
  * Middle layer of the `ContainerSupervisor` class chain: Docker container/artifact removal with
  * registry-row reconciliation, signal-hook arming, synchronous crash reaping, and graceful stop.
- * Label scans and orphan recovery live in the `ContainerSupervisor` facade class.
+ * Label scans and orphan recovery live in the `ContainerSupervisor` facade class; the bounded forwarder close and the
+ * snapshot-VM kill pass live in `container-supervisor-forwarders.ts` and `container-supervisor-vm-reap.ts`.
  */
-import { channel } from 'node:diagnostics_channel'
-import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Server as TcpServer, Socket } from 'node:net'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS,
@@ -15,7 +14,7 @@ import {
 import { LAB_LABELS, LAB_PATHS, safeRemoveLabTempDir, spawnDockerSync } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
-import { LAB_DOCKER_ARGV_BATCH_SIZE, LAB_VM_DIR_PREFIX } from './container-supervisor-contract.ts'
+import { LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
 import type {
   DockerRemovalOutcome,
   LabArtifactCleanup,
@@ -26,8 +25,12 @@ import type {
   LedgerClaim,
   PersistedLabContainerRef,
   SupervisedTargetState,
-  VmProcessTable,
 } from './container-supervisor-contract.ts'
+import {
+  FORWARDER_CLOSE_GRACE_MS,
+  closeForwarderBounded,
+  trackForwarderSockets,
+} from './container-supervisor-forwarders.ts'
 import {
   detachRunNetworkEndpoints,
   isDockerProxyDeniedError,
@@ -39,7 +42,8 @@ import {
   errorText,
   readLabRunRecord,
 } from './container-supervisor-registry.ts'
-import { readProcStartTicks } from './worker-backend-owner.ts'
+import { VM_EXIT_POLL_MS, reapVms } from './container-supervisor-vm-reap.ts'
+import type { VmCustody, VmReap } from './container-supervisor-vm-reap.ts'
 import {
   dockerArgvBatches,
   exitReapDeadline,
@@ -48,6 +52,13 @@ import {
   removeContainersSync,
 } from './sandbox-exit-hooks.ts'
 
+export {
+  FORWARDER_CLOSE_GRACE_MS,
+  closeForwarderBounded,
+  trackForwarderSockets,
+} from './container-supervisor-forwarders.ts'
+export type { ForwarderCloseOutcome } from './container-supervisor-forwarders.ts'
+export { PROC_VM_PROCESSES, VM_EXIT_POLL_MS, killVmGroup } from './container-supervisor-vm-reap.ts'
 export { labContainerRmArgs } from './sandbox-exit-hooks.ts'
 
 /**
@@ -108,57 +119,6 @@ async function listRunLabel(
   }
 }
 
-/**
- * Grace window for in-flight forwarder traffic during teardown. `server.close()` alone waits for
- * every client socket, so a lingering keep-alive / SSE / WebSocket client would stall teardown
- * before `docker rm --force`; after the grace the tracked sockets are destroyed, and after a second
- * grace teardown proceeds regardless (removing the proxy container severs any untracked relay).
- */
-// kovo-cap: physical:LAB_TEARDOWN_LIVENESS_GUARD — bounded forwarder close before docker rm --force.
-export const FORWARDER_CLOSE_GRACE_MS = 1_000
-
-/** Live client sockets per forwarder; weakly keyed so a dropped server never pins its sockets. */
-const FORWARDER_SOCKETS = new WeakMap<TcpServer, Set<Socket>>()
-
-export function trackForwarderSockets(server: TcpServer): void {
-  if (FORWARDER_SOCKETS.has(server)) return
-  const sockets = new Set<Socket>()
-  FORWARDER_SOCKETS.set(server, sockets)
-  server.on('connection', (socket: Socket) => {
-    sockets.add(socket)
-    socket.once('close', () => sockets.delete(socket))
-  })
-}
-
-export type ForwarderCloseOutcome = 'closed' | 'forced' | 'abandoned'
-
-/**
- * Close a run's loopback forwarder within a bounded time: graceful close first, then destroy the
- * tracked client sockets, then give up waiting. Never hangs teardown on a client-held socket.
- */
-export async function closeForwarderBounded(
-  server: TcpServer,
-  graceMs: number = FORWARDER_CLOSE_GRACE_MS,
-): Promise<ForwarderCloseOutcome> {
-  // The close callback also fires with ERR_SERVER_NOT_RUNNING for an already-closed server.
-  const closed = new Promise<true>(res => server.close(() => res(true)))
-  const waitGrace = async (): Promise<boolean> => {
-    let timer: NodeJS.Timeout | undefined
-    const expired = new Promise<false>(res => {
-      timer = setTimeout(() => res(false), graceMs)
-      timer.unref()
-    })
-    try {
-      return await Promise.race([closed, expired])
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-  if (await waitGrace()) return 'closed'
-  for (const socket of FORWARDER_SOCKETS.get(server) ?? []) socket.destroy()
-  return (await waitGrace()) ? 'forced' : 'abandoned'
-}
-
 /** Claims by what removes them. */
 function claimedNames(claims: readonly LedgerClaim[]) {
   const containers: string[] = []
@@ -194,158 +154,6 @@ function claimedNames(claims: readonly LedgerClaim[]) {
     }
   }
   return { containers, volumes, forkNetworks, proxyDirs, vmTemplates, vmClones }
-}
-
-/** `read()`, or `fallback` when the process is gone or another user's (never one of our VMs). */
-function procRead<T>(read: () => T, fallback: T): T {
-  try {
-    return read()
-  } catch (err) {
-    switch ((err as NodeJS.ErrnoException).code) {
-      case 'ENOENT':
-      case 'ESRCH':
-      case 'EACCES':
-      case 'EPERM':
-        return fallback
-      default:
-        throw err
-    }
-  }
-}
-
-/** The host's `/proc`. */
-export const PROC_VM_PROCESSES: VmProcessTable = {
-  pids: () => readdirSync('/proc').map(Number).filter(Number.isSafeInteger),
-  cmdline: pid => procRead(() => readFileSync(`/proc/${pid}/cmdline`, 'utf8'), ''),
-  identity: pid => {
-    const pidNs = procRead(() => readlinkSync(`/proc/${pid}/ns/pid`), null)
-    const stat = procRead(() => readFileSync(`/proc/${pid}/stat`, 'utf8'), '')
-    // `pid (comm) state ppid pgrp ...`: comm may itself hold spaces and parentheses.
-    const [state = '', , pgrp = ''] = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-    if (pgrp === '') return null
-    const exited = state === 'Z' || state === 'X'
-    return { pidNs, startTicks: readProcStartTicks(pid), pgid: Number(pgrp), exited }
-  },
-  killGroup: pgid => {
-    try {
-      process.kill(-pgid, 'SIGKILL')
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-    }
-  },
-}
-
-const vmCloneReaped = channel('lab.supervisor.vm_clone_reaped')
-
-/** Pause between two looks at a killed VM that has not exited yet. */
-export const VM_EXIT_POLL_MS = 10
-
-type VmCustody = {
-  readonly vmTemplates: readonly LabVmTemplateRecord[]
-  readonly vmClones: readonly LabVmCloneRecord[]
-}
-/** `vmTemplates` / `vmClones`: what is left. */
-type VmReap = VmCustody & { readonly dirsRemoved: number }
-
-/**
- * SIGKILL the process group of `pid` if, read twice, it is still the same process of this pid namespace and still carries
- * `token`. Returns the signalled group, `null` for a pid that exited or was recycled (spared; the next scan decides), and
- * throws when a live carrier of the token may not be signalled.
- */
-export function killVmGroup(
-  table: VmProcessTable,
-  pid: number,
-  token: string,
-  pidNs: string,
-): number | null {
-  const first = table.identity(pid)
-  if (!first || !table.cmdline(pid).includes(token)) return null
-  const now = table.identity(pid)
-  if (!now || now.exited || now.startTicks !== first.startTicks || now.pidNs !== first.pidNs)
-    return null
-  if (now.pidNs !== pidNs || now.startTicks === null)
-    throw new Error(`pid ${pid} carries its token but has another or unreadable identity`)
-  if (now.pgid <= 1 || now.pgid === table.identity(process.pid)?.pgid)
-    throw new Error(`pid ${pid} shares process group ${now.pgid} with this process or init`)
-  table.killGroup(now.pgid)
-  return now.pgid
-}
-
-/**
- * Kill `vms`' processes and, only once a scan proves them gone, remove their dirs. Yields whenever it needs a pause, so
- * recovery awaits it and the exit pass blocks on it. Whatever stays unproven at `deadlineAtMs` is returned as left.
- */
-function* reapVms(
-  runId: string,
-  vms: VmCustody,
-  table: VmProcessTable,
-  ownPidNs: string | null,
-  deadlineAtMs: number,
-): Generator<void, VmReap> {
-  let dirsRemoved = 0
-  const removeDir = (dir: string): boolean => {
-    if (safeRemoveLabTempDir(dir, [LAB_VM_DIR_PREFIX])) dirsRemoved += 1
-    return !existsSync(dir)
-  }
-  const keep = (what: string, why: string): void =>
-    console.warn(`[container-supervisor] lab run ${runId}: ${what} retained: ${why}`)
-  const groups = new Map<string, Set<number>>()
-  /** Whether any process of the clone is left, after signalling all that are; throws when it cannot be reaped. */
-  const isLive = ({ vmToken, pidNs }: LabVmCloneRecord): boolean => {
-    if (pidNs !== ownPidNs) throw new Error(`claimed in pid namespace ${pidNs}`)
-    const signalled = groups.get(vmToken) ?? new Set<number>()
-    groups.set(vmToken, signalled)
-    let live = false
-    for (const pid of table.pids()) {
-      if (table.cmdline(pid).includes(vmToken)) {
-        live = true
-        const pgid = killVmGroup(table, pid, vmToken, pidNs)
-        if (pgid !== null) signalled.add(pgid)
-      } else if (signalled.size > 0) {
-        const member = table.identity(pid)
-        if (member && !member.exited && signalled.has(member.pgid)) live = true
-      }
-    }
-    return live
-  }
-  const vmClones: LabVmCloneRecord[] = []
-  let waiting = vms.vmClones
-  while (waiting.length > 0) {
-    const live: LabVmCloneRecord[] = []
-    for (const clone of waiting) {
-      try {
-        if (isLive(clone)) live.push(clone)
-        else if (removeDir(clone.overlayDir) && removeDir(clone.socketDir))
-          vmCloneReaped.publish({ runId })
-        else throw new Error('its dirs could not be removed')
-      } catch (err) {
-        vmClones.push(clone)
-        keep(`VM clone ${clone.vmToken}`, errorText(err))
-      }
-    }
-    waiting = live
-    if (waiting.length === 0) break
-    if (Date.now() >= deadlineAtMs) {
-      for (const clone of waiting) keep(`VM clone ${clone.vmToken}`, 'still running after SIGKILL')
-      vmClones.push(...waiting)
-      break
-    }
-    yield
-  }
-  const vmTemplates = vms.vmTemplates.filter(({ templateDir, pidNs }) => {
-    try {
-      if (vmClones.length > 0) throw new Error('a clone of the run is left')
-      if (pidNs !== ownPidNs) throw new Error(`claimed in pid namespace ${pidNs}`)
-      const user = table.pids().find(pid => table.cmdline(pid).includes(templateDir))
-      if (user !== undefined) throw new Error(`pid ${user} still names it`)
-      if (!removeDir(templateDir)) throw new Error('it could not be removed')
-      return false
-    } catch (err) {
-      keep(`VM template ${templateDir}`, errorText(err))
-      return true
-    }
-  })
-  return { vmTemplates, vmClones, dirsRemoved }
 }
 
 export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegistry {
