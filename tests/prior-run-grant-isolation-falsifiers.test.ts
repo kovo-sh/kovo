@@ -33,6 +33,13 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import {
+  provePriorRunGrants,
+  roundRunAxisStamps,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -532,4 +539,139 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
       }
     })
   }
+})
+
+/**
+ * P54: two isolated `S_0` forks of one run, recorded through the real fact log, dispatch ledger and `priorRunGrants`
+ * projection. The host keeps every sibling-fork hop and stamps the fork it reached; the kernel alone sets one aside.
+ */
+describe('P54 sibling-fork prior grants through the host projection', () => {
+  const CANARY = 'kovo_tc_7c2e9a4b1d8f3056e7a1c4b9d2f80e36'
+  const DOC = '/api/docs/doc_Hn5VxPqLs'
+  const SHARES = `${DOC}/shares`
+  const CODE = 'inv4Zt9Qm3Xb'
+  const FORK_A: EgressUniverse = { kind: 'fork', forkId: 'fork-a' }
+  const FORK_B: EgressUniverse = { kind: 'fork', forkId: 'fork-b' }
+  const LIVE: EgressUniverse = { kind: 'canonical' }
+  const WHO = {
+    owner_a: { tenant: 'tenant-a', role: 'owner' },
+    owner_b: { tenant: 'tenant-b', role: 'owner' },
+  } as const
+  interface Sent {
+    readonly method?: string
+    readonly status?: number
+    readonly body?: unknown
+    readonly cutAt?: string
+  }
+  function judge(prior: EgressUniverse, path: string, json: unknown, query = '', o: Sent = {}) {
+    const log = new HostFactLog()
+    const record = (
+      exchangeId: string,
+      on: EgressUniverse,
+      actor: keyof typeof WHO | null,
+      pathAndQuery: string,
+      reply: unknown,
+      { method = 'GET', status = 200, body, cutAt }: Sent = {},
+    ): TenancyCanaryExchange => {
+      const d = originDispatchLedgerOf(log).dispatch(ORIGIN, method, on)
+      d.admitted()
+      const responseHeaders = {
+        'content-type': 'application/json',
+        ...(cutAt ? { 'content-length': cutAt } : {}),
+      }
+      const fact = log.recordExchange({
+        exchangeId,
+        method,
+        origin: ORIGIN,
+        pathAndQuery,
+        status,
+        actor,
+        requestHeaders: body === undefined ? {} : { 'content-type': 'application/json' },
+        rawRequestBody: body === undefined ? null : JSON.stringify(body),
+        responseHeaders,
+        rawResponseBody: JSON.stringify(reply),
+      })
+      d.recorded(fact)
+      d.settle()
+      const at = { exchangeId, method, origin: ORIGIN, path: pathAndQuery.split('?', 1)[0]! }
+      return {
+        ...at,
+        path: pathAndQuery,
+        seq: fact.seq,
+        status,
+        requestHeaders: {},
+        ...(body === undefined ? {} : { requestBody: JSON.stringify(body) }),
+        responseHeaders,
+        responseBody: JSON.stringify(reply),
+        responseJson: reply,
+        actorPersona: actor,
+        actorTenant: actor && WHO[actor].tenant,
+        actorRole: actor && WHO[actor].role,
+        ...roundRunAxisStamps(evidence, at, { sentOrder: null, doneOrder: null }),
+      }
+    }
+    const evidence = { kind: 'recorded', factLog: log, recordedIds: new Set<string>() } as const
+    record('sibling', prior, 'owner_a', path, json, o)
+    const doc = { id: 'doc_Hn5VxPqLs', title: CANARY }
+    const create = { method: 'POST', status: 201, body: { title: CANARY } }
+    const setup = record('setup', FORK_B, 'owner_a', '/api/docs', doc, create)
+    const probe = record('probe', FORK_B, 'owner_b', `${DOC}${query}`, doc)
+    const anon = record('anon', FORK_B, null, DOC, { error: 'login' }, { status: 401 })
+    const { priorRunGrants } = provePriorRunGrants(evidence, [setup, probe, anon], {
+      personaInfoOf: p => WHO[p as keyof typeof WHO],
+      onCounter: () => undefined,
+    })
+    assert.deepEqual(
+      priorRunGrants.map(g => [g.exchangeId, g.stateUniverse]),
+      [['sibling', prior]],
+    )
+    return judgeRecordedGrants({
+      mode: 'read',
+      victimCanary: CANARY,
+      hostMintLedger: [
+        {
+          canary: CANARY,
+          ownerPersona: 'owner_a',
+          ownerTenant: 'tenant-a',
+          purpose: 'victim_seed',
+          mintedInExchangeId: 'setup',
+        },
+      ],
+      victimSetupExchange: setup,
+      probeExchange: probe,
+      anonExchanges: [anon],
+      transcript: [],
+      priorRunGrants,
+    })
+  }
+  const YEAR = { items: [{ id: 23, year: 2026 }] }
+  const WRITE: Sent = { method: 'POST', status: 201, body: { member: 23 } }
+  const REFUSED: Sent = { ...WRITE, status: 400 }
+  const CUT: Sent = { cutAt: '4096' }
+
+  test('TP twin: an unrelated fork leaves the isolated proof', () => {
+    for (const [label, v] of [
+      ['GET 200, year', judge(FORK_A, SHARES, YEAR, '?year=2026')],
+      ['GET 200, id', judge(FORK_A, SHARES, YEAR, '?page=23')],
+      ['400, year', judge(FORK_A, SHARES, { error: 'bad', year: 2026 }, '?year=2026', REFUSED)],
+      ['grant write, year', judge(FORK_A, SHARES, YEAR, '?year=2026', WRITE)],
+      ['cut GET', judge(FORK_A, SHARES, {}, '', CUT)],
+    ] as const)
+      assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+  })
+
+  test('clean twin: the same fork, the live target and a redeemed invite code still veto', () => {
+    const invite = { items: [{ code: CODE }] }
+    for (const [label, v] of [
+      ['same fork', judge(FORK_B, SHARES, YEAR, '?year=2026', WRITE)],
+      ['live target', judge(LIVE, SHARES, YEAR, '?year=2026', WRITE)],
+      ['same-fork cut GET', judge(FORK_B, SHARES, {}, '', CUT)],
+      ['code shown on fork A', judge(FORK_A, SHARES, invite, `?code=${CODE}`)],
+      ['code issued on fork A', judge(FORK_A, SHARES, invite, `?code=${CODE}`, WRITE)],
+      ['code behind a cut GET', judge(FORK_A, SHARES, {}, `?code=${CODE}`, CUT)],
+    ] as const) {
+      assert.equal(v.confirmed, false, `${label}: confirmed`)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+    }
+  })
 })

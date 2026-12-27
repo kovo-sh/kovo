@@ -86,7 +86,14 @@ import { inertOutsideHop, ownTenantContainerGrant } from './tenancy-own-tenant-g
 import { scopeBareGet } from './bare-object-action-get.ts'
 import { isRefusedExchange } from './canonical-refusal.ts'
 import * as TPR from './tenancy-third-party-reach.ts'
-import { onForeignFork } from './tenancy-foreign-fork.ts'
+import {
+  handsNoCredential,
+  onForeignFork,
+  proofObjectRuns,
+  roundPresentsNothing,
+} from './tenancy-foreign-fork.ts'
+import { innermostCanaryObjectId, responseLeaf } from './canary-object-custody.ts'
+import { stripErrorSubtrees } from './tenancy-response-leaf-primitives.ts'
 import { capabilityTokens } from './wire-capability-tokens.ts'
 import { isWireIdentityValue } from './wire-identity-floor.ts'
 import {
@@ -458,7 +465,8 @@ export function windowGrantVetoes(
       owner,
       i.probeExchange,
     )
-  if (foreignForkInert(ex, f, pool, ctx)) return false
+  if (foreignForkInert(ex, f, pool, ctx) || foreignForkUnpresented(i, ex, f, pool, ctx))
+    return false
   if (bare) return true
   // S1-RK4: a strictly in-window inert grant-object read (`inertGrantObjectRead` only) by a non-prober re-scopes no one.
   const inWindow = cv.before(w.anchor, ex) && !sameObject && !proberIssued(ex, i.probeExchange)
@@ -778,6 +786,63 @@ function foreignForkInert(
   return TPR.foreignForkStateOnly(ex, f, c) && !shownValueReachesOwner(ex, f, c)
 }
 
+/**
+ * P54: `ex` landed on a lab fork no other `pool` hop touched and the round presents nothing it could have handed over
+ * (`roundPresentsNothing`), so it granted this proof nothing: a year both sides name (`2026`) is no handover, nor is a
+ * read whose response the host cut. The owner side must not have addressed the record to a value `ex` displayed either;
+ * a cut response shows none to compare, so there only an owner-side plain read counts (it tells the owner nothing new),
+ * and only while no owner write of the round names a mailbox.
+ */
+function foreignForkUnpresented(
+  i: ScopeInput & { readonly victimCanary?: string },
+  ex: OracleExchangeLike,
+  f: FactExchange,
+  pool: readonly OracleExchangeLike[],
+  ctx: () => ScopeCtx,
+): boolean {
+  const others = pool.filter(x => x !== ex)
+  if (!onForeignFork(ex, others) || !isHttp2xx(f.status) || !handsNoCredential(f)) return false
+  const c = ctx(),
+    { cv } = c,
+    owner = normStr(c.owner),
+    anchor = i.victimSetupExchange ?? i.beforeReadExchange
+  if (!owner || !anchor || !i.victimCanary || sentTexts(ex, cv) === null) return false
+  const anchorF = cv.fact(anchor),
+    id = innermostCanaryObjectId(stripErrorSubtrees(responseLeaf(anchorF)), i.victimCanary)
+  if (id === null) return false
+  const own = proberOwnOf(c.probe),
+    ownerSide = (x: OracleExchangeLike): boolean =>
+      !own(x) && isNamedTenant(normStr(x.actorPersona)) && normStr(x.actorTenant) === owner,
+    round = [...new Set([c.probe, ...others, ...c.proof, ...c.run])].filter(x => x !== ex)
+  const presenting = round
+    .filter(x => !ownerSide(x))
+    .map(x => {
+      const body = cv.request(x)
+      return {
+        f: cv.fact(x),
+        path: x.path,
+        body: body.kind === 'wire' ? body.text : body.kind === 'none' ? '' : null,
+        foreign: onForeignFork(x, others),
+        settled: cv.before(x, ex),
+      }
+    })
+  if (!roundPresentsNothing(presenting, proofObjectRuns(anchorF, id))) return false
+  if (servedTexts(ex, cv) !== null) return !shownValueReachesOwner(ex, f, c)
+  const plainRead = (x: FactExchange): boolean =>
+    x.isReadOperation && isReplaySafeReadMethod(x.method) && !isMethodOverridden(x)
+  return (
+    ownerSide(ex) &&
+    ex.isShareOrGrantMutation !== true &&
+    plainRead(f) &&
+    round
+      .filter(x => ownerSide(x) && !plainRead(cv.fact(x)) && !onForeignFork(x, others))
+      .every(x => {
+        const sent = sentTexts(x, cv)
+        return sent?.every(t => !capabilityTokens(percentDecode(t)).some(mailbox)) ?? false
+      })
+  )
+}
+
 /** R305-GRANT-01: a run-wide effective grant (no proof copy, not `sentAfterProofWindow`) vetoes `v` per `outsideGrantVetoes`. */
 export function priorRunGrantVeto<
   V extends { confirmed: boolean; evidence: object; oracleId?: string; mode?: string },
@@ -796,6 +861,7 @@ export function priorRunGrantVeto<
     if (ids.has(k(ex)) || TPR.sentAfterProofWindow(cv, pool, ex)) continue
     // P48: this scan alone skips an inert foreign-fork hop; the causal scan below still reads every value it shows.
     if (foreignForkInert(ex, cv.fact(ex), pool, () => ctx)) continue
+    if (foreignForkUnpresented(i, ex, cv.fact(ex), pool, () => ctx)) continue
     if (scopeBareGet(i, ex, cv.fact(ex), owner, sealScope)) {
       hit = ex
       break
