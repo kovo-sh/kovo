@@ -13,7 +13,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -24,6 +23,7 @@ import {
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'falsify-host-isolation-kis.mts')
@@ -117,7 +117,7 @@ function snapshot(opts: {
     priorRunGrants: [...(opts.prior ?? [])],
   }
   return sanitizeKernelInputSnapshot(
-    captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input), { opId: `GET ${DOC_PATH}` }),
+    captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input), { opId: `GET ${DOC_PATH}` }),
   )
 }
 

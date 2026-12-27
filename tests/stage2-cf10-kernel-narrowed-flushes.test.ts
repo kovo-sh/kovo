@@ -25,16 +25,12 @@ import type {
   WireCredentialAtom,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import {
-  createKernel,
-  evaluateTenancyCanary,
-  type CausalProofRequest,
-  type CausalRejectCode,
-} from '../src/server/kernel/index.ts'
+import { createKernel, type CausalProofRequest, type CausalRejectCode } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const corpus = (id: string) =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'))
@@ -275,7 +271,7 @@ describe('S1-RK4: in-window inert grant-object read', () => {
       responseJson: { error: 'authentication_required' },
       factLogSeq: 21,
     })
-    return evaluateTenancyCanary({
+    return judgeRecordedTenancy({
       mode: 'read',
       victimCanary: CANARY,
       hostMintLedger: [

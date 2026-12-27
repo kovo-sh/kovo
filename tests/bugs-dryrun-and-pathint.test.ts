@@ -12,7 +12,6 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import { mintedLocationSegmentsOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { proofRegistryContractOf } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
-import { smallIntPathControlPremiseOf } from '../src/server/verify/coding-prove/prove-tenancy-path-int-control.ts'
 import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -120,16 +119,6 @@ describe('newly minted Location id', () => {
   const create = createAt('/lang/123/items', '/lang/123/items/42')
   const elsewhere = exchange({ path: '/lang/123/other/9' })
   const onObject = exchange({ path: '/lang/123/items/42' })
-
-  test('the control premise picks 42, never the mount segment 123', () => {
-    assert.deepEqual(smallIntPathControlPremiseOf('write', create, elsewhere, OWNER), {
-      kind: 'none',
-    })
-    assert.deepEqual(smallIntPathControlPremiseOf('write', create, onObject, OWNER), {
-      kind: 'small_int',
-      victimId: '42',
-    })
-  })
 
   test('the denied-read-pair witness names 42, never the mount segment 123', () => {
     assert.notEqual(witnessOf(create, elsewhere)?.kind, 'denied_read_pair_gap')

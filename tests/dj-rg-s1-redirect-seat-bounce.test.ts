@@ -24,8 +24,8 @@ import type {
   WireAuthCustodyPlane,
   WireBindingHmac,
 } from '../src/server/core/ports/kernel-host-ports.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4491'
 const CANARY = 'kovo_tc_8b3e1f7a2c9d4e6b0a5f3c8d1e7b2a94'
@@ -85,7 +85,7 @@ function verdict(prior: readonly TenancyCanaryExchange[], victimNote?: string) {
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

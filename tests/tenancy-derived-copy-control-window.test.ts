@@ -10,12 +10,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { stampHostOrderBySeq } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4452'
 const CANARY = 'kovo_tc_7c1e5a9f3b2d4806b1e3c5a7d9f02461'
@@ -105,7 +105,7 @@ function input(over: Partial<Slots> = {}, extra: TenancyCanaryExchange[] = []): 
   }
 }
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = assessDerivedCopy(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const ownerDelete = (seq: number, status = 204) =>
@@ -124,7 +124,7 @@ const ownerPrivatize = (seq: number) =>
 
 describe('derived_copy denial controls are bound to a mutation-free anchor -> control window @kernel', () => {
   it('a genuine derived-copy disclosure with no mutation across anchor -> afterRead -> controls confirms', () => {
-    const v = assessDerivedCopy(input())
+    const v = judgeRecordedTenancy(input())
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.evidence.controlExchangeId, 'direct')
   })
@@ -160,7 +160,7 @@ describe('derived_copy denial controls are bound to a mutation-free anchor -> co
 
   it('every control ahead of a later owner mutation keeps confirming (clean twin)', () => {
     // PGI W1.11-C1: stamped like a live round (the causal handle-flow cone orders its traced hop on host stamps only).
-    const v = assessDerivedCopy(
+    const v = judgeRecordedTenancy(
       stampHostOrderBySeq(
         input(
           {
@@ -193,7 +193,7 @@ describe('derived_copy denial controls are bound to a mutation-free anchor -> co
     const refused = ex('proberDelete', 45, PROBER, 'DELETE', `${T}/${SRC}`, 403, {
       error: 'forbidden',
     })
-    const v = assessDerivedCopy(input({}, [refused]))
+    const v = judgeRecordedTenancy(input({}, [refused]))
     assert.equal(v.confirmed, true, v.reason)
   })
 })
@@ -228,7 +228,7 @@ describe('QA c60-d504e1fe8f: a victim-side listing body the graph never decoded 
   })
   it('vulnerable twin: an HTML victim listing that never names the copy still confirms', () => {
     const page = html(`<li><a href="${T}/${SRC}">quarterly</a></li>`)
-    const v = assessDerivedCopy(input({}, [ownerListing(page, 'text/html')]))
+    const v = judgeRecordedTenancy(input({}, [ownerListing(page, 'text/html')]))
     assert.equal(v.confirmed, true, v.reason)
   })
 })

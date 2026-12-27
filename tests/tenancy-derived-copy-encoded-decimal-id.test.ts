@@ -13,12 +13,12 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
 const TP = 'r305-dj6-s3-peer-derived-copy-tp'
@@ -28,7 +28,7 @@ const seed = (): TenancyCanaryInput => {
   return structuredClone(input) as TenancyCanaryInput
 }
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 /** The seed with `original` respelled as `id`, and the prober's baseline served as the text page `body`. */

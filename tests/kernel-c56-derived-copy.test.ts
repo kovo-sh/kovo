@@ -26,13 +26,13 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import type { ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { hopCustody } from './helpers/prior-grant-custody.ts'
 import { stampHostOrderBySeq } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4452'
 const CANARY = 'kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468'
@@ -81,7 +81,7 @@ const seedLedger = (purpose: 'victim_seed' | 'victim_baseline_id' = 'victim_seed
   },
 ]
 const verdictOf = (i: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
@@ -251,7 +251,7 @@ function graphqlDerived(over: Slots = {}): TenancyCanaryInput {
 
 describe('derived_copy (template / clone / fork / import)', () => {
   it('cross-tenant clone of a private template confirms with the afterRead-twin direct control', () => {
-    const v = evaluateTenancyCanary(derived())
+    const v = judgeRecordedTenancy(derived())
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.mode, 'derived_copy')
     assert.equal(v.evidence.controlExchangeId, 'direct')
@@ -479,7 +479,7 @@ describe('derived_copy (template / clone / fork / import)', () => {
     // O_a's address. The same `template(id: O_b)` refusal confirms; a role-gated `adminTemplate(id: O_b)` refusal is
     // another operation (the shared `/graphql` URL and method match), so it never stands in for the prober twin.
     // PGI W1.11-C1: stamped like a live round (the causal handle-flow cone orders its traced hop on host stamps only).
-    const v = evaluateTenancyCanary(stampHostOrderBySeq(graphqlDerived()))
+    const v = judgeRecordedTenancy(stampHostOrderBySeq(graphqlDerived()))
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.evidence.controlExchangeId, 'direct')
     assert.equal(
@@ -740,13 +740,13 @@ describe('derived_copy settlement plan (role tags -> kernel input)', () => {
     const plan = planned()
     assert.ok('probe' in plan, JSON.stringify(plan))
     assert.equal(plan.probe.exchangeId, 'probe')
-    const v = evaluateTenancyCanary(plan.kernelInput([], SINGLE_WORKER))
+    const v = judgeRecordedTenancy(plan.kernelInput([], SINGLE_WORKER))
     assert.equal(v.confirmed, true, v.reason)
     const gallery = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 200, { id: SRC, body: CANARY })
     const g = planned({ direct: gallery })
     assert.ok('probe' in g)
     assert.equal(
-      evaluateTenancyCanary(g.kernelInput([], SINGLE_WORKER)).rejectedBy,
+      judgeRecordedTenancy(g.kernelInput([], SINGLE_WORKER)).rejectedBy,
       'victim_anchor_public_or_shared',
     )
   })

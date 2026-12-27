@@ -13,11 +13,8 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const BASELINE_ID = 'proj_9f3c2a1b'
@@ -90,7 +87,7 @@ const evaluate = (victim: TenancyCanaryExchange, probe: TenancyCanaryExchange) =
     anonExchanges: [anonDenied],
     transcript: [attackerList],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 
 test('baseline attribution: a shared created_at never attributes the prober-own record (okP)', () => {

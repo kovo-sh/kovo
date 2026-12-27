@@ -11,11 +11,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const CANARY = 'kovo_tc_4c7e1a9d3b6f48a2c0e5d8b1f7a3c962'
@@ -102,7 +102,7 @@ function readVerdict(r: ReadRound): string {
   const setup = ex(r.setup),
     controls = (r.controls ?? []).map(ex),
     baseline = r.baseline ? ex(r.baseline) : undefined
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -323,7 +323,7 @@ function writeVerdict(r: WriteRound): string {
     anonExchanges: [anon],
     transcript: [setup, ...(r.extra ?? []).map(ex), before, probe, after, anon],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const prgWrite = (o: Partial<WriteRound> = {}): WriteRound => ({
@@ -476,7 +476,7 @@ function corpusVerdict(c: {
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(
     JSON.stringify(c.exchanges.find(x => x.id === 'setup')!.requestJson),
   )![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,

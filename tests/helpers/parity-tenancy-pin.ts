@@ -222,7 +222,6 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   ownFkWitness: 'ownFkWitness',
   victimDraw: 'canaryFormat',
   mutationDraw: 'canaryFormat',
-  bindingLedger: 'bindingLedger',
   identities: 'identityRecord',
   absentAnonControls: 'absentControlsRecord',
 }

@@ -14,7 +14,6 @@ import { describe, it, type TestContext } from 'node:test'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { prgFlashDrainOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
@@ -240,52 +239,6 @@ const HTML = { 'content-type': 'text/html' }
 const echo = (seq: number, over: Partial<RecordedProveExchange> = {}) =>
   ex({ seq, responseHeaders: HTML, responseBody: `<h1>${CANARY}</h1>`, ...over })
 const DRAIN = { persona: 'org_a', url: 'http://o/items/abc123' }
-
-describe('prgFlashDrainOf: the pure drain plan', () => {
-  it('plans ONE bare owner GET of the echo URL while every echo sits in a kernel flash slot', () => {
-    assert.deepEqual(prgFlashDrainOf([prgSetup, echo(2)], [MINT], 'read'), DRAIN)
-    // A canary-free page never consumes the flash, nor does another page's echo that is not the PRG landing.
-    const bare = ex({ seq: 2, path: '/about', responseHeaders: HTML })
-    const other = echo(2, { path: '/items' })
-    const elsewhere = { ...prgSetup, responseHeaders: { location: '/home' } }
-    assert.deepEqual(prgFlashDrainOf([prgSetup, bare, echo(3)], [MINT], 'read'), DRAIN)
-    assert.deepEqual(prgFlashDrainOf([elsewhere, other, echo(3)], [MINT], 'read'), DRAIN)
-  })
-
-  it('a later owner mutation opens a new slot; the landing echo consumes it for every other page', () => {
-    const edit = ex({ seq: 3, method: 'POST', path: '/items/abc123', status: 200 })
-    assert.deepEqual(prgFlashDrainOf([prgSetup, echo(2), edit, echo(4)], [MINT], 'read'), DRAIN)
-    const list = echo(3, { path: '/items' })
-    assert.equal(prgFlashDrainOf([prgSetup, echo(2), list], [MINT], 'read'), undefined)
-  })
-
-  it('write / delete rounds never plan a drain', () => {
-    for (const mode of ['write', 'delete'] as const)
-      assert.equal(prgFlashDrainOf([prgSetup, echo(2)], [MINT], mode), undefined, mode)
-  })
-
-  it('plans nothing once the setup binds, once the URL was re-read, or for a reflected / foreign canary', () => {
-    assert.equal(prgFlashDrainOf([prgSetup, echo(2), echo(3)], [MINT], 'read'), undefined)
-    const reread = ex({ seq: 3 })
-    assert.equal(prgFlashDrainOf([prgSetup, echo(2), reread], [MINT], 'read'), undefined)
-    const reflected = ex({
-      seq: 2,
-      path: `/items/abc123?q=${CANARY}`,
-      pathAndQuery: `/items/abc123?q=${CANARY}`,
-      responseBody: CANARY,
-    })
-    assert.equal(prgFlashDrainOf([prgSetup, reflected], [MINT], 'read'), undefined)
-    const foreign = ex({
-      seq: 0,
-      method: 'POST',
-      actorPersona: 'org_b',
-      actorTenant: 'tenant-b',
-      credentialFingerprint: 'fp-b',
-      requestBody: CANARY,
-    })
-    assert.equal(prgFlashDrainOf([foreign, prgSetup, echo(2)], [MINT], 'read'), undefined)
-  })
-})
 
 describe('missingOwnerCanaryDiagnostic: a proven PRG create is never setup_rejected_non2xx', () => {
   const seed = [

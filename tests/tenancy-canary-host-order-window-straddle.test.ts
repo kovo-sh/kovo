@@ -15,11 +15,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const verdict = (v: { confirmed: boolean; rejectedBy: string | null }): string =>
   v.confirmed ? 'confirmed' : String(v.rejectedBy)
@@ -97,7 +97,7 @@ function readVerdict(joinOrder: { sentOrder: number; doneOrder: number }): strin
       }),
     ],
   }
-  return verdict(evaluateTenancyCanary(input))
+  return verdict(judgeRecordedTenancy(input))
 }
 
 test('tenancy host order (read): a prober self-join sent after the probe completed does not veto (clean twin)', () => {
@@ -209,7 +209,7 @@ function deleteVerdict(selfDeleteOrder: { sentOrder: number; doneOrder: number }
     anonExchanges: exs.filter(e => e.actorPersona === null),
     transcript: exs.filter(e => ![before, probe, after].includes(e)),
   }
-  return verdict(evaluateTenancyCanary(input))
+  return verdict(judgeRecordedTenancy(input))
 }
 
 test('tenancy host order (delete): a victim self-delete sent after the afterRead completed does not veto (clean twin)', () => {
@@ -259,7 +259,7 @@ function baselineVerdict(
   const get = (id: string) => exs.find(e => e.exchangeId === id)!
   const anchor = get('victim_list')
   return verdict(
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       mode: 'read',
       victimCanary: canary,
       priorRunGrants: [],

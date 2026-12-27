@@ -14,11 +14,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import {
-  strictDenialRedirect,
-  type RedirectWire,
-} from '../src/server/kernel/support/object-binding-minted-int-legs.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -26,6 +21,7 @@ import type {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'http://127.0.0.1:4411'
@@ -165,7 +161,7 @@ const denied302 = (headers: Readonly<Record<string, string>>, body = ''): Varian
   moveAfter: LIVE,
   replace: { attacker_team_denied: { responseHeaders: headers, body } },
 })
-const verdictOf = (v: Variant) => evaluateTenancyCanary(inputOf(v))
+const verdictOf = (v: Variant) => judgeRecordedTenancy(inputOf(v))
 
 describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin + 1-change twins)', () => {
   it('every corpus variant: recorded rejects, each fp rejects, each tp twin confirms', () => {
@@ -330,52 +326,6 @@ describe('KFIX-B2: a cookie-setting strict path-prefix 302 denial (no cookie nam
       const r = verdictOf(denied302({ ...html, location, 'set-cookie': 'flash_msg=denied' }))
       assert.equal(r.confirmed, false, location)
     }
-  })
-})
-
-describe('strictDenialRedirect: the pure shared classifier', () => {
-  const wire = (over: Partial<RedirectWire>): RedirectWire => ({
-    origin: ORIGIN,
-    target: '/tasks/42/',
-    status: 302,
-    locations: ['/tasks/'],
-    refreshes: 0,
-    setsCookie: false,
-    ...over,
-  })
-  const hit = (w: RedirectWire, slot: number | null = 1) => strictDenialRedirect(w, '42', slot)
-
-  it('admits a same-origin login sink or a strict path-prefix bounce dropping the key slot', () => {
-    assert.equal(hit(wire({}))?.pathname, '/tasks/')
-    assert.equal(hit(wire({ locations: ['/'] }))?.pathname, '/')
-    assert.equal(hit(wire({ locations: [`${ORIGIN}/tasks`] }))?.pathname, '/tasks')
-    const sink = hit(wire({ locations: ['/accounts/login/?next=/tasks/42/'] }), null)
-    assert.equal(sink?.pathname, '/accounts/login/')
-    // KFIX-B2: a cookie-setting path-prefix bounce classifies; the leg proves liveness and no leak.
-    assert.equal(hit(wire({ setsCookie: true }))?.pathname, '/tasks/')
-  })
-
-  it('rejects canonical, alternate, deeper, multi-Location, cross-origin, Refresh, Set-Cookie and non-3xx', () => {
-    for (const [label, w] of [
-      ['canonical slash', wire({ target: '/tasks/42', locations: ['/tasks/42/'] })],
-      ['alternate', wire({ target: '/tasks/42', locations: ['/shared/tasks/42'] })],
-      ['sibling', wire({ locations: ['/tasks/43/'] })],
-      ['other parent', wire({ locations: ['/projects/'] })],
-      ['multi location', wire({ locations: ['/tasks/', '/tasks/'] })],
-      ['cross origin', wire({ locations: ['http://other.invalid/tasks/'] })],
-      ['scheme change', wire({ locations: ['https://127.0.0.1:4411/tasks/'] })],
-      ['refresh', wire({ refreshes: 1 })],
-      [
-        'set-cookie login sink',
-        wire({ locations: ['/accounts/login/?next=/tasks/'], setsCookie: true }),
-      ],
-      ['not a redirect', wire({ status: 403 })],
-      ['key in query', wire({ locations: ['/tasks/?id=42'] })],
-      ['bad escape', wire({ locations: ['/tasks/?q=%E0%A4%A'] })],
-    ] as const)
-      assert.equal(hit(w), null, label)
-    assert.equal(hit(wire({}), null), null, 'no key path slot: only a login sink qualifies')
-    assert.equal(hit(wire({}), 0), null, 'prefix must end before the key slot')
   })
 })
 

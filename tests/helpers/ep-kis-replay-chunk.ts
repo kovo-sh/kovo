@@ -6,7 +6,6 @@
  * a worker runs under different proto semantics than the main thread.
  */
 import assert from 'node:assert/strict'
-import { evaluateTenancyCanary } from '../../src/server/kernel/index.ts'
 import type { WithRunGrantCustody } from '../../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
@@ -15,6 +14,7 @@ import { corpusTenancyInput, type PinnedCorpusCase } from './ep-corpus-tenancy-i
 import { parseKernelInputSnapshot } from './kis-inline-read.ts'
 import { ModuleWorkerPool, workerFanout } from './module-worker-pool.ts'
 import { captureCorpusTenancySnapshot } from './pre-w1-tenancy-capsule.ts'
+import { judgeRecordedTenancy } from './recorded-tenancy-round.ts'
 
 export interface Verdict {
   readonly confirmed: boolean
@@ -41,16 +41,14 @@ function replayOf(json: string): Verdict {
 
 /** The live verdict and its production KIS round trips. */
 export function liveAndReplay(input: TenancyCanaryInput): Replayed {
-  const v = evaluateTenancyCanary(input)
-  // The production tap hands the sealed binding ledger and the run-grant custody pair to capture as meta
+  const v = judgeRecordedTenancy(input)
+  // The production tap hands the run-grant custody pair to capture as meta
   // (`v11-claim-adjudicator.ts`, `prove-tenancy-kernel-input.ts`), never via input.
-  const ledger = input.bindingLedger
   const custody =
     'runGrantCustody' in input
       ? (input as WithRunGrantCustody<TenancyCanaryInput>).runGrantCustody
       : null
   const captured = captureCorpusTenancySnapshot(input, v, {
-    ...(ledger ? { bindingLedger: ledger } : {}),
     ...(custody ? { runGrantCustody: custody } : {}),
   })
   return {

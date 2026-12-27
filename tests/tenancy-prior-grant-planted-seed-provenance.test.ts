@@ -5,8 +5,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const MARKER = 'kovo_tc_9f3c1a7e5b2d8046c4e1a9f7b3d5c2e8'
@@ -48,7 +48,7 @@ function verdict(victim: string, linked: string, ledger: readonly (readonly [str
   const attackerList = tx('attacker_list', 3, '/api/docs', 'b', 200, [])
   const probe = tx('prb', 4, `/api/docs/${DOC}`, 'b', 200, { id: DOC, note: victim })
   const anon = tx('anon', 5, `/api/docs/${DOC}`, null, 401, { error: 'authentication_required' })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: victim,
     hostMintLedger: ledger.map(([canary, purpose]) => ({

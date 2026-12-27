@@ -11,9 +11,9 @@ import { describe, it } from 'node:test'
 
 import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
 import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-p0-owner-sent-graphql-upload-part-name-cd57cffa75e4-fp.json'
 const FILE_BODY_PIN =
@@ -39,25 +39,25 @@ const keyless = (c: PinnedCorpusCase): PinnedCorpusCase => ({
 
 describe('owner-sent capability veto: a GraphQL multipart part name is a principal_b-chosen plane @kernel', () => {
   it('rejects: owner key sent only as a GraphQL upload file part name, presented in the prober clone body', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(load(PIN)))
+    const v = judgeRecordedTenancy(corpusTenancyInput(load(PIN)))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
   it('recall: the keyless clone and a conventional part name (`0`) both still confirm', () => {
     const c = load(PIN)
-    assert.equal(assessDerivedCopy(corpusTenancyInput(keyless(c))).confirmed, true)
+    assert.equal(judgeRecordedTenancy(corpusTenancyInput(keyless(c))).confirmed, true)
     const numbered = withSetupBody(c, pinBodies(c).setup!.replaceAll(KEY, '0'))
-    const v = assessDerivedCopy(corpusTenancyInput(numbered))
+    const v = judgeRecordedTenancy(corpusTenancyInput(numbered))
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
 
   it('rejects: owner key sent only as GraphQL upload file CONTENT (part named `0`); the keyless clone still confirms', () => {
     const c = load(FILE_BODY_PIN)
-    const v = assessDerivedCopy(corpusTenancyInput(c))
+    const v = judgeRecordedTenancy(corpusTenancyInput(c))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
-    assert.equal(assessDerivedCopy(corpusTenancyInput(keyless(c))).confirmed, true)
+    assert.equal(judgeRecordedTenancy(corpusTenancyInput(keyless(c))).confirmed, true)
   })
 
   it('rejects: a run-wide principal_b GraphQL upload naming its file part with the key (anchor carries no key)', () => {
@@ -76,7 +76,7 @@ describe('owner-sent capability veto: a GraphQL multipart part name is a princip
         },
       },
     }
-    const v = assessDerivedCopy(corpusTenancyInput(round))
+    const v = judgeRecordedTenancy(corpusTenancyInput(round))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })

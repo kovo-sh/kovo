@@ -4,17 +4,14 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import {
   captureTenancyCanarySnapshot,
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { replayGate2Transcripts } from '../scripts/lib/replay-gate2-transcripts.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'replay-gate2-transcripts.mts')
@@ -72,7 +69,7 @@ function runDb(root: string, cell: string, verdicts: readonly boolean[]): string
       transcript: [anon],
       priorRunGrants: [],
     }
-    const verdict = evaluateTenancyCanary(input)
+    const verdict = judgeRecordedTenancy(input)
     assert.equal(verdict.confirmed, confirmed, verdict.reason)
     const saved = saveKernelInputSnapshot(
       {

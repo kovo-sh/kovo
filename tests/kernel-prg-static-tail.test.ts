@@ -10,8 +10,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const CANARY = 'kovo_tc_3b7e2d9a1f6c48e5b0d4a7c2e9f1b638'
@@ -110,7 +110,7 @@ function verdict(r: Round): string {
     status: 302,
     headers: { location: '/login/' },
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: CANARY,
@@ -231,7 +231,7 @@ describe('R3-05 FP corpus pin replays through tenancy_canary (write mode)', () =
     const [victim, mutation] = [canaries('setup'), canaries('prb')]
     const owner = by('setup'),
       prober = by('prb')
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'write',
       victimCanary: victim,

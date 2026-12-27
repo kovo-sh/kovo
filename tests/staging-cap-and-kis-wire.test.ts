@@ -10,7 +10,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { DEFAULT_MAX_PROJECT_DISK_BYTES, DEFAULT_MAX_REPO_DISK_BYTES } from '../src/server/remediation/github-repo-sync.ts'
 import { isSensitiveCredentialKey } from '../src/server/redact.ts'
 import { DEFAULT_MAX_STAGE_BYTES } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -22,7 +21,6 @@ import {
   type KernelInputSnapshotV1,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
@@ -30,6 +28,7 @@ import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/s
 import { tenancyInput } from './helpers/tenancy-kis-fixture.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
 import type { KisReadBackStore } from '../src/server/verify/replay/kis-live-parity.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const GiB = 1024 * 1024 * 1024
 /** Twcrm's observed staged size in Gate B #4 (4 KB over the old 256 MiB default). */
@@ -61,7 +60,7 @@ function rejectedEvaluation() {
   const recorded = tenancyInput({ probeTenant: null })
   const requestHeaders = { accept: 'application/json', authorization: `Bearer ${BEARER}` }
   const input = { ...recorded, probeExchange: { ...recorded.probeExchange, requestHeaders } }
-  return { input, verdict: evaluateTenancyCanary(input) }
+  return { input, verdict: judgeRecordedTenancy(input) }
 }
 
 function memoryStore(): KisReadBackStore & { rows: KernelInputSnapshotRow[] } {
@@ -75,11 +74,10 @@ function memoryStore(): KisReadBackStore & { rows: KernelInputSnapshotRow[] } {
     },
   })
 }
-const NO_LEDGER = sealHostBindingLedger({ kind: 'replay', recorded: { entries: [], refusals: [], principals: [] } })
 const NO_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 const tapRejected = (sink: V11KisSink | undefined): void => {
   const { input, verdict } = rejectedEvaluation()
-  liveKernelKisTaps(() => sink, PERSONAS).onTenancyCanaryEvaluated(input, verdict, NO_LEDGER, NO_CUSTODY)
+  liveKernelKisTaps(() => sink, PERSONAS).onTenancyCanaryEvaluated(input, verdict,NO_CUSTODY)
 }
 
 test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapshot', () => {
@@ -88,7 +86,7 @@ test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapsho
   const { input, verdict } = rejectedEvaluation()
   assert.equal(verdict.confirmed, false)
   liveKernelKisTaps(() => ({ store, runId: 'run_kis', opId: 'GET /api/items/:id', onResult: r => results.push(r) }), PERSONAS)
-    .onTenancyCanaryEvaluated(input, verdict, NO_LEDGER, NO_CUSTODY)
+    .onTenancyCanaryEvaluated(input, verdict,NO_CUSTODY)
 
   assert.equal(store.rows.length, 1)
   const row = store.rows[0]!
@@ -110,7 +108,7 @@ test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapsho
   assert.ok(snap)
   assert.equal(snap.claims.probe, 'prb')
   // Offline re-evaluation against the unchanged kernel reproduces the live verdict (kovo-why counterfactual base).
-  assert.equal(evaluateTenancyCanary(hydrateTenancyCanaryInput(snap)).rejectedBy, verdict.rejectedBy)
+  assert.equal(judgeRecordedTenancy(hydrateTenancyCanaryInput(snap)).rejectedBy, verdict.rejectedBy)
 })
 
 test('an absent KIS sink makes the live taps inert', () => {

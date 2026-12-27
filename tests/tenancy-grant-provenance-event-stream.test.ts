@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
@@ -17,6 +16,7 @@ import {
   loadInlineTenancyCorpus,
   type PinnedCorpusCase,
 } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-sse-streamed-create-access-redeem-2597912ef138-fp'
 const TOKEN = 'invoice-share@inbox.example.com'
@@ -27,7 +27,7 @@ const withExchanges = (edit: (x: Exchange) => Exchange): PinnedCorpusCase => ({
   ...pinned,
   exchanges: pinned.exchanges.map(edit),
 })
-const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
 
 describe('streamed grant provenance through the real tenancy oracle', () => {
   it('rejects the streamed create whose minted access value the reader redeemed, as its JSON twin does', () => {

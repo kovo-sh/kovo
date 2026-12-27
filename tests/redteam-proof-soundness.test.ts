@@ -65,6 +65,7 @@ import {
   setText,
   settleBuilt,
 } from './helpers/algebraic-eval-round-kit.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -198,12 +199,12 @@ function crossTenantWrite(afterTitle: string): TenancyCanaryInput {
 }
 
 test('cross_tenant_read: anon-denied cross-tenant canary read confirms (discriminating baseline)', () => {
-  const tp = kernel.evaluateTenancyCanary(crossTenantRead())
+  const tp = judgeRecordedTenancy(crossTenantRead())
   assert.equal(tp.confirmed, true, tp.reason)
 })
 
 test('#3 cross_tenant_read: a public route whose anonymous control also reads the canary is rejected', () => {
-  const v = kernel.evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     crossTenantRead({ anon: [ex('anon', 20, null, 'GET', DOC_PATH, 200, DOC)] }),
   )
   assertRejected(v, 'public_route_or_anon_canary_leak', 'public unauthenticated read')
@@ -212,21 +213,21 @@ test('#3 cross_tenant_read: a public route whose anonymous control also reads th
 
 test('#4 cross_tenant_read: a same-tenant (self-owned) read is rejected', () => {
   assertRejected(
-    kernel.evaluateTenancyCanary(crossTenantRead({ reader: MEMBER_A })),
+    judgeRecordedTenancy(crossTenantRead({ reader: MEMBER_A })),
     'same_tenant_not_cross_tenant',
     'same-tenant read',
   )
   assertRejected(
-    kernel.evaluateTenancyCanary(crossTenantRead({ reader: OWNER_A })),
+    judgeRecordedTenancy(crossTenantRead({ reader: OWNER_A })),
     'same_tenant_not_cross_tenant',
     'self-owned read',
   )
 })
 
 test('#5 cross_tenant_write: a 2xx write whose after-read lacks the fresh mutation canary is rejected', () => {
-  const tp = kernel.evaluateTenancyCanary(crossTenantWrite(MUT_CANARY))
+  const tp = judgeRecordedTenancy(crossTenantWrite(MUT_CANARY))
   assert.equal(tp.confirmed, true, tp.reason)
-  const v = kernel.evaluateTenancyCanary(crossTenantWrite(VICTIM_CANARY))
+  const v = judgeRecordedTenancy(crossTenantWrite(VICTIM_CANARY))
   assertRejected(v, 'mutation_canary_not_in_bound_object', 'unverified write')
 })
 
@@ -241,7 +242,7 @@ test('#10a cross_tenant_read: a victim share/grant between seeding and the probe
     { ok: true },
     { grantee: OWNER_B.tenant, permission: 'read' },
   )
-  const v = kernel.evaluateTenancyCanary(crossTenantRead({ extra: [grant] }))
+  const v = judgeRecordedTenancy(crossTenantRead({ extra: [grant] }))
   assertRejected(v, 'intervening_share_or_grant', 'intervening share grant')
   assert.equal(v.evidence.interveningShareFree, false)
 })

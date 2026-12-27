@@ -29,6 +29,7 @@ import {
   fakeBrokerPersonaAttestation,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -183,11 +184,11 @@ describe('absent-object controls of an anonymous soft error (loopback twin)', ()
     for (const { input } of tapped) {
       const soft = input.transcript!.filter(e => e.absentAnonControls !== undefined)
       assert.equal(soft.length, 1)
-      assert.equal(createKernel().evaluateTenancyCanary(input).confirmed, true)
+      assert.equal(judgeRecordedTenancy(input).confirmed, true)
       // Without the live controls the same round is undecided, and says so.
       const { absentAnonControls: _sent, ...bare } = soft[0]!
       const strip = (e: (typeof soft)[number]) => (e.exchangeId === bare.exchangeId ? bare : e)
-      const without = createKernel().evaluateTenancyCanary({
+      const without = judgeRecordedTenancy({
         ...input,
         transcript: input.transcript!.map(strip),
         anonExchanges: input.anonExchanges!.map(strip),

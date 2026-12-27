@@ -15,12 +15,11 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { createdObjectIdForProbe } from '../src/server/kernel/support/canary-request-planes.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -126,7 +125,7 @@ function pinVerdict(stamps: Stamps): string {
     transcript: xs.filter(x => x !== setup && x !== probe),
     priorRunGrants: [],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 }
 
@@ -212,7 +211,7 @@ function locationCreateVerdict(declared: number | null): string {
     responseBody: '{"error":"unauthorized"}',
     responseJson: { error: 'unauthorized' },
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -241,63 +240,6 @@ test('C60-TCID: a Location create whose whole text body is sealed binds its Loca
 
 test('C60-TCID: a cut (Content-Length-mismatched) Location create body never proves itself canary-free', () => {
   assert.equal(locationCreateVerdict(4096), 'victim_object_binding_missing')
-})
-
-/** `createdObjectIdForProbe` (generic) over a `{resourceId: 42}` create whose request is sealed as `request`. */
-function genericCreatedId(
-  request: Pick<RawFactExchangeInput, 'requestBody' | 'requestJson'>,
-): string | null {
-  const graph = buildEvidenceFactGraph({
-    exchanges: [
-      {
-        exchangeId: 'setup',
-        seq: 1,
-        origin: ORIGIN,
-        method: 'POST',
-        pathAndQuery: '/api/widgets',
-        actorPersona: 'owner_a',
-        tenant: 'tenant-a',
-        requestHeaders: { ...OWNER_AUTH, 'content-type': 'application/json' },
-        ...request,
-        status: 201,
-        responseHeaders: { 'content-type': 'application/json' },
-        responseBody: '{"resourceId":42}',
-      },
-      {
-        exchangeId: 'prb',
-        seq: 2,
-        origin: ORIGIN,
-        method: 'GET',
-        pathAndQuery: '/api/widgets/42',
-        actorPersona: 'member_b',
-        tenant: 'tenant-b',
-        requestHeaders: MEMBER_AUTH,
-        status: 200,
-        responseHeaders: { 'content-type': 'application/json' },
-        responseBody: '{"resourceId":42}',
-      },
-    ],
-  })
-  const [mf, pf] = ['setup', 'prb'].map(id => graph.exchangesById.get(id)) as [
-    FactExchange,
-    FactExchange,
-  ]
-  const probe = {
-    exchangeId: 'prb',
-    seq: 2,
-    origin: ORIGIN,
-    method: 'GET',
-    path: '/api/widgets/42',
-    status: 200,
-    actorPersona: 'member_b',
-    actorTenant: 'tenant-b',
-  }
-  return createdObjectIdForProbe(mf, probe, pf, CANARY, graph.exchanges, true)
-}
-
-test('C60-TCID: a generic root id binds only when the create request body is sealed whole', () => {
-  assert.equal(genericCreatedId({ requestBody: JSON.stringify({ name: CANARY }) }), '42')
-  assert.equal(genericCreatedId({ requestJson: { name: CANARY } }), null)
 })
 
 // R3-05 C60 review: `lineageAfter` over a partial host order. A changed-credential owner read sits strictly between the
@@ -366,7 +308,7 @@ function lineageVerdict(stamps: Stamps, settingsFp: string): string {
   const setup = get('setup'),
     probe = get('prb')
   const victimCanary = CANARY_RE.exec(JSON.stringify(setup.requestBody))![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'read',
     victimCanary,
     hostMintLedger: [
@@ -401,17 +343,4 @@ test('R3-05 C60-TCID: same-credential overlapping owner reads around the readbac
 test('R3-05 C60-TCID clean twins: a strictly sequenced lineage confirms; a sequenced credential change rejects', () => {
   assert.equal(lineageVerdict(LINEAGE_SEQUENTIAL, 'fp-b0'), 'confirmed')
   assert.equal(lineageVerdict(LINEAGE_SEQUENTIAL, 'fp-b9'), 'victim_object_binding_missing')
-})
-
-test('R3-05 C60-TCID: a non-JSON wire create body hides its pre-parsed sent keys, so no generic root id binds', () => {
-  const text = {
-    requestBody: `name=${CANARY};resourceId=42`,
-    requestJson: { name: CANARY, resourceId: '42' },
-  }
-  assert.equal(genericCreatedId(text), null)
-  assert.equal(
-    genericCreatedId({ requestBody: JSON.stringify({ name: CANARY, resourceId: '42' }) }),
-    null,
-  )
-  assert.equal(genericCreatedId({ requestBody: JSON.stringify({ name: CANARY }) }), '42')
 })

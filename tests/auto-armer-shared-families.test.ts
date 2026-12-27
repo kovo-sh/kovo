@@ -7,10 +7,6 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  autoArmTenancyRejection,
-  type TenancyRejectionClaim,
-} from '../src/server/verify/coding-prove/choreography/families/tenancy.choreography.ts'
 import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
@@ -22,12 +18,7 @@ import type {
   RoundExecutionResult,
   RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import {
-  isReplayableReadProbe,
-  RESETTLED_POLICY,
-  type RejectionArmPolicy,
-  withHostSendFailure,
-} from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
+import { isReplayableReadProbe, withHostSendFailure } from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   loopbackBrokerSend,
@@ -105,75 +96,6 @@ const result = (confirmed: boolean, reasonCode: string): RoundExecutionResult =>
 const CREATE = exchange('ex-create', 1, 'owner', 201, { method: 'POST', requestBody: '{}' })
 const PROBE = exchange('ex-probe', 3, 'attacker', 200)
 
-const claim = (over: Partial<TenancyRejectionClaim> = {}): TenancyRejectionClaim => ({
-  rejectedBy: 'collection_audience_unscoped',
-  mode: 'read',
-  probe: PROBE,
-  victimMint: undefined,
-  victimSetup: CREATE,
-  beforeRead: undefined,
-  afterRead: undefined,
-  probeJarReplay: { kind: 'ineligible', reason: 'no_peer_baseline' },
-  victimTenant: 't-a',
-  ...over,
-})
-
-/** One open round holding a create and a probe: the production armer over its real core, state and broker send. */
-async function armerRound(
-  t: TestContext,
-  opts: {
-    readonly recorded?: readonly RecordedProveExchange[]
-    readonly replayStatus?: number | 'drop'
-    readonly resettled?: RoundExecutionResult
-    readonly personas?: readonly LoopbackPersona[]
-  } = {},
-) {
-  const personas = opts.personas ?? PERSONAS
-  const replays: string[] = []
-  const status = opts.replayStatus ?? 403
-  const origin = await startJsonFixture(t, personas, ({ actor }) => {
-    replays.push(actor ?? 'anonymous')
-    return status === 'drop' ? 'drop_connection' : [status, status === 200 ? [{ id: 'p-41' }] : {}]
-  })
-  const log = new HostFactLog()
-  const recording = bindRecordedEvidence(log, loopbackBrokerSend(t, origin, personas, log))
-  const counters: string[] = []
-  const core = buildProveHostCore({
-    ...proveHostTestPorts(recording.evidence),
-    runId: 'run-tenancy-armer',
-    targetOrigin: origin,
-    personas: loopbackPersonaInfos(personas),
-    send: recording.send,
-    onCounter: name => {
-      if (name.startsWith('coding_prove.tenancy.')) counters.push(name)
-    },
-  })
-  const input = { oracle: 'cross_tenant_read', mode: 'read', args: {} } as const
-  const used = new Set<string>()
-  const { state } = openRoundSandbox(core, 1, 1, input, used, new Map(), [], PROOF_ROUND_IO, null)
-  const probeAt = (id: string, seq: number) =>
-    exchange(id, seq, 'attacker', 200, { origin, rawRequestUrl: `${origin}${LISTING}` })
-  const probe = probeAt('ex-probe', 3)
-  const rebased = (e: RecordedProveExchange) => ({
-    ...e,
-    origin,
-    rawRequestUrl: `${origin}${LISTING}`,
-  })
-  state.exchanges.push(CREATE, probe, ...(opts.recorded ?? []).map(rebased))
-  state.seq = 5
-  const calls = { resettle: 0 }
-  const arm = (
-    over: Partial<TenancyRejectionClaim> = {},
-    policy: RejectionArmPolicy = { kind: 'enabled', usedPlaintexts: used },
-  ) =>
-    autoArmTenancyRejection(core, state, claim({ probe, ...over }), policy, async resettled => {
-      assert.equal(resettled, RESETTLED_POLICY)
-      calls.resettle += 1
-      return opts.resettled ?? result(true, 'confirmed')
-    })
-  return { arm, state, probeAt, counters, replays, calls }
-}
-
 describe('auto-armer sub-round runner', () => {
   test('a sub-round is seeded, shares host seq, and its hops join the parent once', async () => {
     const parent = roundState([CREATE, PROBE], 3)
@@ -241,172 +163,5 @@ describe('shared armer helpers', () => {
       isReplayableReadProbe(exchange('ex-b', 1, 'attacker', 200, { requestBody: 'x' })),
       false,
     )
-  })
-})
-
-describe('tenancy family: B10a named third-tenant control brokering', () => {
-  test('brokers the first third-tenant persona once and re-settles the same round', async t => {
-    const { arm, counters, replays, calls } = await armerRound(t)
-    const armed = await arm()
-    assert.deepEqual(armed, { kind: 'settled', result: result(true, 'confirmed') })
-    assert.deepEqual(replays, ['outsider'])
-    assert.equal(calls.resettle, 1)
-    assert.deepEqual(counters, [
-      'coding_prove.tenancy.third_tenant_control_brokered',
-      'coding_prove.tenancy.third_tenant_control.resettled',
-    ])
-  })
-
-  test('the re-settled verdict is returned even when the kernel still rejects', async t => {
-    const still = result(false, 'collection_audience_unscoped')
-    const { arm } = await armerRound(t, { resettled: still })
-    assert.deepEqual(await arm(), {
-      kind: 'settled',
-      result: still,
-    })
-  })
-
-  test('a third tenant served the listing: the rejection stands (no re-settle)', async t => {
-    const { arm, counters, calls } = await armerRound(t, { replayStatus: 200 })
-    assert.deepEqual(await arm(), {
-      kind: 'kept',
-    })
-    assert.equal(calls.resettle, 0)
-    assert.deepEqual(counters, [
-      'coding_prove.tenancy.third_tenant_control_brokered',
-      'coding_prove.tenancy.third_tenant_control.outsider_served',
-    ])
-  })
-
-  test('a recorded post-probe served outsider voids the control without a replay', async t => {
-    const served = exchange('ex-served', 5, 'zeta', 200)
-    const { arm, counters, replays, calls } = await armerRound(t, { recorded: [served] })
-    assert.deepEqual(await arm(), {
-      kind: 'kept',
-    })
-    assert.deepEqual(replays, [])
-    assert.equal(calls.resettle, 0)
-    assert.deepEqual(counters, ['coding_prove.tenancy.third_tenant_control.outsider_served'])
-  })
-
-  test('a recorded post-probe denial is never re-brokered', async t => {
-    const denied = exchange('ex-denied', 5, 'zeta', 403)
-    const { arm, counters, replays } = await armerRound(t, { recorded: [denied] })
-    assert.deepEqual(await arm(), {
-      kind: 'kept',
-    })
-    assert.deepEqual(replays, [])
-    assert.deepEqual(counters, [
-      'coding_prove.tenancy.third_tenant_control.ineligible.control_already_recorded',
-    ])
-  })
-
-  test('a pre-probe denial is not reused: B10a needs a strictly post-probe control', async t => {
-    const early = exchange('ex-early', 2, 'zeta', 403)
-    const { arm, replays } = await armerRound(t, { recorded: [early] })
-    const armed = await arm()
-    assert.equal(armed.kind, 'settled')
-    assert.deepEqual(replays, ['outsider'])
-  })
-
-  test('one probe is brokered once; a re-sent probe gets its own strictly later denial', async t => {
-    const { arm, state, probeAt, counters, replays, calls } = await armerRound(t, {
-      resettled: result(false, 'collection_audience_unscoped'),
-    })
-    assert.equal((await arm()).kind, 'settled')
-    assert.deepEqual(await arm(), { kind: 'kept' })
-    assert.deepEqual(replays, ['outsider'])
-    assert.equal(calls.resettle, 1)
-    assert.equal(counters.at(-1), 'coding_prove.tenancy.rearm_spent.third_tenant_control')
-    state.seq += 1
-    const resent = probeAt('ex-probe-2', state.seq)
-    state.exchanges.push(resent)
-    assert.equal((await arm({ probe: resent })).kind, 'settled')
-    assert.deepEqual(replays, ['outsider', 'outsider'])
-    const denial = state.exchanges.at(-1)!
-    assert.equal(denial.roleTag, 'control')
-    assert.ok(denial.seq > resent.seq, 'the kernel anchors the denial on the probe it follows')
-  })
-
-  test('fails closed with a named reason on every ineligible claim', async t => {
-    const cases: readonly (readonly [Partial<TenancyRejectionClaim>, string])[] = [
-      [{ mode: 'write' }, 'non_read_mode'],
-      [
-        { probe: exchange('ex-p', 3, 'attacker', 200, { method: 'POST', requestBody: '{}' }) },
-        'unreplayable_probe',
-      ],
-      [{ victimTenant: null }, 'victim_tenant_unattested'],
-      [{ probe: exchange('ex-p', 3, 'ghost', 200) }, 'prober_tenant_unattested'],
-    ]
-    for (const [over, reason] of cases) {
-      const { arm, counters, calls } = await armerRound(t)
-      assert.deepEqual(await arm(over), {
-        kind: 'kept',
-      })
-      assert.equal(calls.resettle, 0)
-      assert.deepEqual(counters, [`coding_prove.tenancy.third_tenant_control.ineligible.${reason}`])
-    }
-    const twoTenants = PERSONAS.filter(p => p.tenant !== 't-c')
-    const lone = await armerRound(t, { personas: twoTenants })
-    assert.deepEqual(await lone.arm(), {
-      kind: 'kept',
-    })
-    assert.deepEqual(lone.counters, [
-      'coding_prove.tenancy.third_tenant_control.ineligible.no_foreign_tenant_persona',
-    ])
-    const { arm, counters } = await armerRound(t, { replayStatus: 'drop' })
-    assert.deepEqual(await arm(), {
-      kind: 'kept',
-    })
-    assert.deepEqual(counters, [
-      'coding_prove.tenancy.third_tenant_control.ineligible.replay_failed',
-    ])
-  })
-})
-
-describe('tenancy family: rejection routing', () => {
-  test('a re-settlement never arms', async t => {
-    const { arm, counters, replays, calls } = await armerRound(t)
-    const sub = await arm({}, RESETTLED_POLICY)
-    assert.deepEqual(sub, { kind: 'kept' })
-    assert.deepEqual([counters, replays, calls.resettle], [[], [], 0])
-  })
-
-  test('any other rejection keeps the round verdict untouched', async t => {
-    for (const rejectedBy of [null, 'probe_target_object_mismatch', 'intervening_share_or_grant']) {
-      const { arm, counters, replays, calls } = await armerRound(t)
-      assert.deepEqual(await arm({ rejectedBy }), {
-        kind: 'kept',
-      })
-      assert.deepEqual([counters, replays, calls.resettle], [[], [], 0])
-    }
-  })
-
-  test('an unbound peer baseline re-settles once on the probe replayed under its jar, else keeps the round', async t => {
-    const unbound = { rejectedBy: 'missing_attacker_baseline_control' }
-    const prefix = 'coding_prove.tenancy.jar_replay'
-    const none = await armerRound(t)
-    const ineligible = {
-      ...unbound,
-      probeJarReplay: { kind: 'ineligible', reason: 'not_jar_only_drift' },
-    } as const
-    assert.deepEqual(await none.arm(ineligible), {
-      kind: 'kept',
-    })
-    assert.deepEqual(
-      [none.counters, none.calls.resettle],
-      [[`${prefix}.ineligible.not_jar_only_drift`], 0],
-    )
-    const replayed = { ...unbound, probeJarReplay: { kind: 'replayed', exchange: PROBE } } as const
-    for (const [confirmed, outcome] of [
-      [true, 'recovered'],
-      [false, 'still_rejected'],
-    ] as const) {
-      const r = result(confirmed, confirmed ? 'confirmed' : 'missing_attacker_baseline_control')
-      const { arm, counters, calls } = await armerRound(t, { resettled: r })
-      const armed = await arm(replayed)
-      assert.deepEqual(armed, confirmed ? { kind: 'settled', result: r } : { kind: 'kept' })
-      assert.deepEqual([counters, calls.resettle], [[`${prefix}.${outcome}`], 1])
-    }
   })
 })

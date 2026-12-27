@@ -14,14 +14,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { createdObjectIdForProbe } from '../src/server/kernel/support/canary-request-planes.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4431'
 const CANARY = 'kovo_tc_3b7e1d9a5c2f48e6a0d4c8b1f7e3a925'
@@ -90,7 +89,7 @@ const attackerMutation = {
   mintedInExchangeId: 'prb',
 }
 const verdictOf = (i: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const page = (body: string): string => `<html><body><h1>Account</h1><p>${body}</p></body></html>`
@@ -266,24 +265,6 @@ function jsonInput(r: JsonRound): TenancyCanaryInput {
 const CONTEXT = { officeId: 3, clientId: 1, entityId: 1, resourceId: 8 }
 
 describe('2. a disagreeing bare create binds the ONE unsent generic id', () => {
-  it('TP: {entityId: 1 (sent as clientId), resourceId: 8} extracts 8 and confirms through the owner readback', () => {
-    const i = jsonInput({ created: CONTEXT })
-    const g = buildOracleFactGraph([i.victimSetupExchange!, i.probeExchange])
-    const mf = g.exchangesById.get(oracleFactId(i.victimSetupExchange!))!
-    const pf = g.exchangesById.get(oracleFactId(i.probeExchange))!
-    assert.equal(createdObjectIdForProbe(mf, i.probeExchange, pf, CANARY, g.exchanges, true), '8')
-    assert.equal(verdictOf(i), 'confirmed')
-    // The parent id sent in the request path is not fresh either.
-    assert.equal(
-      verdictOf(
-        jsonInput({
-          created: { entityId: 3, resourceId: 8 },
-          createReq: { officeId: 3, externalId: CANARY },
-        }),
-      ),
-      'confirmed',
-    )
-  })
   it('FP: a request-echoed resourceId, or two unsent ids, still reject', () => {
     const echoed = { clientId: 1, productId: 8, externalId: CANARY }
     assert.equal(verdictOf(jsonInput({ created: CONTEXT, createReq: echoed })), UNBOUND)
@@ -448,7 +429,7 @@ function replay(c: CorpusCase, mintedIn: string): string {
   const canary = (k: string) => /kovo_tc_[0-9a-f]{32}/.exec(JSON.stringify(by(k).requestBody))![0]
   const owner = by('before'), // the parity harness: the anchor's principal owns the victim seed
     prober = by('prb')
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: canary(mintedIn),

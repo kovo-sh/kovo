@@ -12,13 +12,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_7c1e5a9d3b2f4e6a8c0d2b4f6e8a1c3d'
 const GRANT_SEED = 'kovo_tc_Q8m2Xr7Kp4Lw9Zt3Vn6Bh1Jd5Fs0Gc'
@@ -136,10 +136,10 @@ function deleteInput(
   }
 }
 const verdict = (input: TenancyCanaryInput) => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
 }
-const code = (input: TenancyCanaryInput) => evaluateTenancyCanary(input).rejectedBy
+const code = (input: TenancyCanaryInput) => judgeRecordedTenancy(input).rejectedBy
 
 test('baseline: the plain cross-tenant delete confirms; the clean twins reject', () => {
   assert.equal(verdict(deleteInput()), 'confirmed')
@@ -249,7 +249,7 @@ describe('collateral own-object delete', () => {
 
   it('an own-object-only delete (probe on the attacker object) still rejects', () => {
     const own = deleteInput({ probe: probe({ path: `/api/notes/${NOTE_B}` }) })
-    assert.equal(evaluateTenancyCanary(own).confirmed, false)
+    assert.equal(judgeRecordedTenancy(own).confirmed, false)
   })
 })
 

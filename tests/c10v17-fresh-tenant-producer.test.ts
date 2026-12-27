@@ -23,7 +23,6 @@ import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -43,17 +42,12 @@ import {
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
-/** A tenancy evaluation with no binding claims (the tap still carries a sealed, empty ledger). */
-const NO_BINDING_LEDGER = sealHostBindingLedger({
-  kind: 'replay',
-  recorded: { entries: [], refusals: [], principals: [] },
-})
 
 const ORIGIN = 'http://127.0.0.1:4481'
 const CANARY = 'kovo_tc_5e2a9c7d1b4f8e3a6c0d9b2f7a1e4c86'
@@ -144,7 +138,7 @@ function input(
     priorRunGrants: o.prior ?? [],
   }
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 const confirms = (label: string, v: Verdict) =>
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: Verdict, from: string) => {
@@ -302,10 +296,10 @@ describe('live settlement: no host env flag waives the H2 pre-run link veto', ()
 
 describe('C10V14-P0-2 kernel: the I2 / I3 / I8 wire-grant vetoes hold on an unattested run', () => {
   it('unattested: the pre-run cross-tenant link vetoes (0 FP)', () => {
-    vetoes('omitted', evaluateTenancyCanary(input()), H2)
+    vetoes('omitted', judgeRecordedTenancy(input()), H2)
     vetoes(
       'explicit unattested',
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         ...input(),
         freshTenantAttestation: { kind: 'unattested' },
       }),
@@ -319,7 +313,7 @@ describe('C10V14-P0-2 kernel: the I2 / I3 / I8 wire-grant vetoes hold on an unat
     const setup = { ...i.victimSetupExchange!, requestBody: { title: CANARY, reviewer: PROBER_ID } }
     vetoes(
       'anchor identity',
-      evaluateTenancyCanary({ ...i, victimSetupExchange: setup }),
+      judgeRecordedTenancy({ ...i, victimSetupExchange: setup }),
       'causal grant provenance prober_identity_in_anchor',
     )
   })
@@ -336,7 +330,7 @@ describe('C10V14-P0-2 kernel: the I2 / I3 / I8 wire-grant vetoes hold on an unat
         responseJson: { ok: true },
       }),
     ]
-    const v = evaluateTenancyCanary(input({ transcript }))
+    const v = judgeRecordedTenancy(input({ transcript }))
     assert.equal(v.confirmed, false, v.reason)
     // The in-window owner write is refused before provenance runs (window mutation or causal grant), never confirmed.
     assert.ok(
@@ -355,7 +349,7 @@ describe('C10V14-P0-2 kernel: the I2 / I3 / I8 wire-grant vetoes hold on an unat
       responseJson: { ok: true },
       factLogSeq: 2,
     })
-    vetoes('run-wide invite', evaluateTenancyCanary(input({ prior: [invite] })), 'run_invite')
+    vetoes('run-wide invite', judgeRecordedTenancy(input({ prior: [invite] })), 'run_invite')
   })
 
   it('I2: a principal_b-issued handle the prober redeemed still vetoes', () => {
@@ -374,7 +368,7 @@ describe('C10V14-P0-2 kernel: the I2 / I3 / I8 wire-grant vetoes hold on an unat
     })
     vetoes(
       'redeemed handle',
-      evaluateTenancyCanary(input({ prior: [issued, redeem], transcript: [] })),
+      judgeRecordedTenancy(input({ prior: [issued, redeem], transcript: [] })),
       'owner_inv',
     )
   })
@@ -395,7 +389,7 @@ describe('C10V17 R3-05: an in-run owner grant always vetoes', () => {
     })
     const i = input({ transcript: [own, me(3)] })
     const setup = { ...i.victimSetupExchange!, requestBody: { title: CANARY, assignee: PROBER_ID } }
-    refused('unattested', evaluateTenancyCanary({ ...i, victimSetupExchange: setup }))
+    refused('unattested', judgeRecordedTenancy({ ...i, victimSetupExchange: setup }))
   })
   it('owner directory read then an in-window neutral-key write naming the prober id vetoes', () => {
     const watch = ex('owner_watch', 5, 'owner_b', {
@@ -406,7 +400,7 @@ describe('C10V17 R3-05: an in-run owner grant always vetoes', () => {
       requestBody: { ref: PROBER_ID },
       responseJson: { ok: true },
     })
-    const v = evaluateTenancyCanary(input({ transcript: [dir, me(3), watch] }))
+    const v = judgeRecordedTenancy(input({ transcript: [dir, me(3), watch] }))
     assert.equal(v.confirmed, false, v.reason)
     assert.ok(
       ['intervening_victim_mutation', 'intervening_share_or_grant'].includes(v.rejectedBy ?? ''),
@@ -422,7 +416,7 @@ describe('C10V17 R3-05: an in-run owner grant always vetoes', () => {
       requestBody: { ref: PROBER_ID },
       responseJson: { ok: true },
     })
-    refused('unattested', evaluateTenancyCanary(input({ transcript: [seat, dir, ...LINK, me(6)] })))
+    refused('unattested', judgeRecordedTenancy(input({ transcript: [seat, dir, ...LINK, me(6)] })))
   })
   it('write-mode read-only beforeReadExchange anchor naming the prober id after dir still vetoes', () => {
     const MUT = 'kovo_tc_8b1e4d6a2f9c3e7b5a0d8f2c4e6a9b17'
@@ -485,7 +479,7 @@ describe('C10V17 R3-05: an in-run owner grant always vetoes', () => {
       transcript: [setup, dir, me(3), anon],
       priorRunGrants: [],
     }
-    refused('unattested write anchor', evaluateTenancyCanary(wInput))
+    refused('unattested write anchor', judgeRecordedTenancy(wInput))
   })
   it('baseline read-only anchor whose id is volunteered in priorRunGrants bookmarks still vetoes', () => {
     const sharedDoc = 'doc_Shared8291'
@@ -541,7 +535,7 @@ describe('C10V17 R3-05: an in-run owner grant always vetoes', () => {
     }
     vetoes(
       'unattested baseline bookmarks',
-      evaluateTenancyCanary(bInput),
+      judgeRecordedTenancy(bInput),
       'causal grant provenance unattested_cross_tenant_link bookmarks',
     )
   })
@@ -620,7 +614,7 @@ describe('C10V17 R3-05: an in-run owner grant always vetoes', () => {
       transcript: [byId.get('dir')!, byId.get('me')!, byId.get('anon')!],
       priorRunGrants: [],
     }
-    refused('unattested cut anchor (corpus pin)', evaluateTenancyCanary(cutInput))
+    refused('unattested cut anchor (corpus pin)', judgeRecordedTenancy(cutInput))
     // Also rejects when a third-tenant outsider directory read precedes `me` alongside an owner read.
     const outsiderDir: TenancyCanaryExchange = {
       ...byId.get('dir')!,
@@ -633,7 +627,7 @@ describe('C10V17 R3-05: an in-run owner grant always vetoes', () => {
     }
     refused(
       'unattested cut anchor with outsider dir',
-      evaluateTenancyCanary({ ...cutInput, transcript: [outsiderDir, ...cutInput.transcript!] }),
+      judgeRecordedTenancy({ ...cutInput, transcript: [outsiderDir, ...cutInput.transcript!] }),
     )
   })
 })
@@ -646,7 +640,7 @@ describe('C10V14-P0-2 forgery: an attestation outside the host boundary is ignor
     noPreRunCrossTenantLinks: true,
   } as const)
   const forged = (a: unknown) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       ...input(),
       freshTenantAttestation: a,
     } as unknown as TenancyCanaryInput)
@@ -690,8 +684,8 @@ function persistLive(i: TenancyCanaryInput) {
     () => liveKisSink(withKisReadBack(store), 'qa-run'),
     new Map<string, ResolvedPersona>(),
   )
-  const verdict = evaluateTenancyCanary(i)
-  taps.onTenancyCanaryEvaluated(i, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
+  const verdict = judgeRecordedTenancy(i)
+  taps.onTenancyCanaryEvaluated(i, verdict,NO_RUN_GRANT_CUSTODY)
   assert.equal(rows.length, 1)
   const parsed = parseKernelInputSnapshot(rows[0]!)
   assert.ok(parsed, 'persisted tenancy capsule must parse')

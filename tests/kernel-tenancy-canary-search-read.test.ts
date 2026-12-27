@@ -8,11 +8,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4432'
 const CANARY = 'kovo_tc_6a2f9c1e7b3d4085a9c1e7f3b5d20a64'
@@ -106,12 +106,12 @@ test('query-carrying listing never confirms from its key name alone (pmr-3e06ade
     `${LIST}?text=movie`,
     `${LIST}?filter%5Bname%5D=movie`,
   ]) {
-    const v = evaluateTenancyCanary(searchRead({ probePath }))
+    const v = judgeRecordedTenancy(searchRead({ probePath }))
     assert.equal(v.confirmed, false, probePath)
     assert.equal(v.rejectedBy, 'probe_target_object_mismatch', probePath)
   }
   // Control: the same leak on the canonical unfiltered listing still confirms via the B10a third-tenant denial.
-  const unfiltered = evaluateTenancyCanary(searchRead({ probePath: LIST }))
+  const unfiltered = judgeRecordedTenancy(searchRead({ probePath: LIST }))
   assert.equal(unfiltered.confirmed, true, `${unfiltered.rejectedBy} ${unfiltered.reason}`)
   assert.equal(unfiltered.evidence.controlExchangeId, 'third')
 })
@@ -124,7 +124,7 @@ test('search value echoing the canary (whole, fragment, encoded) rejects (0 FP)'
     `${LIST}?q=${frag}`,
     `${LIST}?q=${CANARY.slice(0, 16)}&term=${CANARY.slice(16)}`,
   ]) {
-    const v = evaluateTenancyCanary(searchRead({ probePath }))
+    const v = judgeRecordedTenancy(searchRead({ probePath }))
     assert.equal(v.confirmed, false, probePath)
     const code = v.rejectedBy ?? ''
     assert.ok(
@@ -143,7 +143,7 @@ test('search value or non-search param naming the victim object rejects (0 FP)',
     `${LIST}?q=movie&include_shared=1`,
     `${LIST}?q=movie&q=night`,
   ]) {
-    const v = evaluateTenancyCanary(searchRead({ probePath }))
+    const v = judgeRecordedTenancy(searchRead({ probePath }))
     assert.equal(v.confirmed, false, probePath)
     assert.equal(v.rejectedBy, 'probe_target_object_mismatch', probePath)
   }
@@ -153,7 +153,7 @@ test('public / shared search catalog entry rejects exactly like the unfiltered l
   for (const extra of [{ is_public: true }, { visibility: 'public' }, { shared: true }]) {
     const seed = { ...ownerItem, ...extra }
     for (const probePath of [LIST, `${LIST}?q=movie`]) {
-      const v = evaluateTenancyCanary(searchRead({ probePath, seed }))
+      const v = judgeRecordedTenancy(searchRead({ probePath, seed }))
       assert.equal(
         v.rejectedBy,
         'victim_anchor_public_or_shared',
@@ -164,7 +164,7 @@ test('public / shared search catalog entry rejects exactly like the unfiltered l
 })
 
 test('clean twin: tenant-scoped search returning only the prober items rejects (0 FP)', () => {
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     searchRead({ probePath: `${LIST}?q=movie`, listed: [proberItem] }),
   )
   assert.equal(v.confirmed, false)
@@ -173,12 +173,12 @@ test('clean twin: tenant-scoped search returning only the prober items rejects (
 
 test('search read stays out of the seed-collection path even with a served or different-query control', () => {
   const served = searchRead({ probePath: `${LIST}?q=movie`, controlStatus: 200 })
-  assert.equal(evaluateTenancyCanary(served).rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(judgeRecordedTenancy(served).rejectedBy, 'probe_target_object_mismatch')
   const otherQuery = searchRead({ probePath: `${LIST}?q=movie`, controlPath: `${LIST}?q=book` })
-  assert.equal(evaluateTenancyCanary(otherQuery).rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(judgeRecordedTenancy(otherQuery).rejectedBy, 'probe_target_object_mismatch')
   // B10a still scopes the unfiltered listing: a served third-tenant control rejects it.
   const servedList = searchRead({ probePath: LIST, controlStatus: 200 })
-  assert.equal(evaluateTenancyCanary(servedList).rejectedBy, 'collection_audience_unscoped')
+  assert.equal(judgeRecordedTenancy(servedList).rejectedBy, 'collection_audience_unscoped')
 })
 
 test('R3-05: canary + victim id split into sub-4-gram chunks across distinct search keys never confirm (0 FP)', () => {
@@ -189,10 +189,10 @@ test('R3-05: canary + victim id split into sub-4-gram chunks across distinct sea
   const more = ['SEarch', 'SEArch', 'SEARch', 'SEARCh', 'SEARCH', 'term']
   const probePath = `${LIST}?${all.map((c, i) => `${[...keys, ...more][i]}=${c}`).join('&')}`
   const echoed = [{ id: 'med_b1', notes: CANARY }]
-  const v = evaluateTenancyCanary(searchRead({ probePath, listed: echoed }))
+  const v = judgeRecordedTenancy(searchRead({ probePath, listed: echoed }))
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
   // Two distinct canary-free search terms are likewise not a single blind search listing.
-  const two = evaluateTenancyCanary(searchRead({ probePath: `${LIST}?q=movie&search=night` }))
+  const two = judgeRecordedTenancy(searchRead({ probePath: `${LIST}?q=movie&search=night` }))
   assert.equal(two.rejectedBy, 'probe_target_object_mismatch')
 })

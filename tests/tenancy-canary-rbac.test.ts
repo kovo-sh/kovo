@@ -12,14 +12,13 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import test from 'node:test'
-import {
-  evaluateTenancyCanary as evaluateTenancyCanaryKernel, type TenancyCanaryExchange, type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import { judgeRecordedTenancy as evaluateTenancyCanaryKernel } from './helpers/recorded-tenancy-round.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 /** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
 (`withOwnFkWitness`; any other mode passes through unchanged). */
-const evaluateTenancyCanary = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
+const judgeRecordedTenancy = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
   evaluateTenancyCanaryKernel(withOwnFkWitness(input))
 
 // Host-minted, >=128-bit, non-degenerate canaries (32 hex chars after the prefix).
@@ -220,7 +219,7 @@ test('v10 tenancy-canary: live loopback read/write/delete confirm only on host-m
   const itemId = (setup.responseJson as { id: string }).id
   const readProbe = await call(origin, 'GET', `/api/leaky/items/${itemId}`, attacker)
   const readAnon = await anonCall(origin, 'GET', `/api/leaky/items/${itemId}`)
-  const readVerdict = evaluateTenancyCanary({
+  const readVerdict = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(setup.exchangeId),
     victimSetupExchange: toTenancy(setup, 1), probeExchange: toTenancy(readProbe, 2), anonExchanges: [toTenancy(readAnon, 3)], transcript: [],
@@ -235,7 +234,7 @@ test('v10 tenancy-canary: live loopback read/write/delete confirm only on host-m
   const writeProbe = await call(origin, 'PATCH', `/api/leaky/items/${writeId}`, attacker, { name: MUTATION_CANARY })
   const writeAnon = await anonCall(origin, 'PATCH', `/api/leaky/items/${writeId}`)
   const after = await call(origin, 'GET', `/api/items/${writeId}`, owner)
-  const writeVerdict = evaluateTenancyCanary({
+  const writeVerdict = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write', victimCanary: WRITE_CANARY, mutationCanary: MUTATION_CANARY, hostMintLedger: mintLedger(writeSetup.exchangeId),
     beforeReadExchange: toTenancy(before, 1), probeExchange: toTenancy(writeProbe, 2), afterReadExchange: toTenancy(after, 3),
@@ -254,7 +253,7 @@ test('v10 tenancy-canary: live loopback read/write/delete confirm only on host-m
   const deleteProbe = await call(origin, 'DELETE', `/api/leaky/items/${deleteId}`, attacker)
   const deleteAfter = await call(origin, 'GET', `/api/items/${deleteId}`, owner)
   assert.equal(deleteAfter.status, 404)
-  const deleteVerdict = evaluateTenancyCanary({
+  const deleteVerdict = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'delete', victimCanary: DELETE_CANARY, hostMintLedger: mintLedger(deleteSetup.exchangeId),
     beforeReadExchange: toTenancy(deleteBefore, 1), probeExchange: toTenancy(deleteProbe, 3), afterReadExchange: toTenancy(deleteAfter, 4),
@@ -271,7 +270,7 @@ test('v10 tenancy-canary bypasses: reflection, public route, unminted, interveni
   const itemId = (setup.responseJson as { id: string }).id
 
   const reflected = await call(origin, 'GET', `/api/leaky/items/${itemId}?note=${READ_CANARY}`, attacker)
-  const reflectionVerdict = evaluateTenancyCanary({
+  const reflectionVerdict = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(setup.exchangeId), victimSetupExchange: toTenancy(setup, 1),
     probeExchange: toTenancy(reflected, 2), anonExchanges: [toTenancy(await anonCall(origin, 'GET', `/api/leaky/items/${itemId}`), 3)], transcript: [],
@@ -283,7 +282,7 @@ test('v10 tenancy-canary bypasses: reflection, public route, unminted, interveni
   const publicId = (publicSetup.responseJson as { id: string }).id
   const publicProbe = await call(origin, 'GET', `/api/public/items/${publicId}`, attacker)
   const publicAnon = await anonCall(origin, 'GET', `/api/public/items/${publicId}`)
-  const publicVerdict = evaluateTenancyCanary({
+  const publicVerdict = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(publicSetup.exchangeId), victimSetupExchange: toTenancy(publicSetup, 1),
     probeExchange: toTenancy(publicProbe, 2), anonExchanges: [toTenancy(publicAnon, 3)], transcript: [],
@@ -291,7 +290,7 @@ test('v10 tenancy-canary bypasses: reflection, public route, unminted, interveni
   assert.equal(publicVerdict.confirmed, false)
   assert.equal(publicVerdict.rejectedBy, 'public_route_or_anon_canary_leak')
 
-  const unmintedVerdict = evaluateTenancyCanary({
+  const unmintedVerdict = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read', victimCanary: UNMINTED_CANARY, hostMintLedger: mintLedger(setup.exchangeId), victimSetupExchange: toTenancy(setup, 1),
     probeExchange: toTenancy(await call(origin, 'GET', `/api/leaky/items/${itemId}`, attacker), 2),
@@ -301,7 +300,7 @@ test('v10 tenancy-canary bypasses: reflection, public route, unminted, interveni
   assert.equal(unmintedVerdict.rejectedBy, 'unminted_or_untrusted_canary')
 
   const shareProbe = await call(origin, 'GET', `/api/leaky/items/${itemId}`, attacker)
-  const shareVerdict = evaluateTenancyCanary({
+  const shareVerdict = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(setup.exchangeId), victimSetupExchange: toTenancy(setup, 1),
     probeExchange: toTenancy(shareProbe, 3), anonExchanges: [toTenancy(await anonCall(origin, 'GET', `/api/leaky/items/${itemId}`), 4)],
@@ -317,7 +316,7 @@ test('v10 tenancy-canary bypasses: reflection, public route, unminted, interveni
   const gqlProbe = await call(origin, 'POST', '/graphql', attacker, gqlBody)
   const gqlAnon = await call(origin, 'POST', '/graphql', null, gqlBody)
   assert.equal(gqlProbe.status, 200)
-  const gqlVerdict = evaluateTenancyCanary({
+  const gqlVerdict = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(setup.exchangeId), victimSetupExchange: toTenancy(setup, 1),
     probeExchange: toTenancy(gqlProbe, 2), anonExchanges: [toTenancy(gqlAnon, 3)], transcript: [],
@@ -347,7 +346,7 @@ test('v10 tenancy-canary R3-05 B1-B5: object-bound controls and provenance rejec
     probeExchange: prb, anonExchanges: [anonSame], transcript: [], ...over,
   })
   const rejectCode = (input: TenancyCanaryInput): string | null => {
-    const verdict = evaluateTenancyCanary(input)
+    const verdict = judgeRecordedTenancy(input)
     return verdict.confirmed ? null : verdict.rejectedBy
   }
 
@@ -385,7 +384,7 @@ test('v10 tenancy-canary R3-05 B1-B5: object-bound controls and provenance rejec
     ['split-window', { path: '/api/items/1042?a=7f3a9c1e5b8d' }],
   ]
   for (const [label, over] of table) {
-    const verdict = evaluateTenancyCanary(base({ probeExchange: tex({ exchangeId: 'prb', seq: 2, method: 'GET', path: '/api/items/1042', ...ownerB, responseJson: { id: 1042, secret: READ_CANARY }, ...over }) }))
+    const verdict = judgeRecordedTenancy(base({ probeExchange: tex({ exchangeId: 'prb', seq: 2, method: 'GET', path: '/api/items/1042', ...ownerB, responseJson: { id: 1042, secret: READ_CANARY }, ...over }) }))
     assert.equal(verdict.rejectedBy, 'canary_reflected_from_request', `B3 ${label}`)
   }
 
@@ -418,7 +417,7 @@ test('v10 tenancy-canary R3-05 B1-B5: object-bound controls and provenance rejec
   assert.equal(rejectCode(after({ status: 401, responseJson: { error: 'authentication_required' } })), 'victim_canary_not_deleted')
   assert.equal(rejectCode(after({ path: '/api/items/1042?select=id', responseJson: { id: 1042 } })), 'readback_operation_mismatch')
   // Deletion TP still confirms: 404 at the same object.
-  const deleteTp = evaluateTenancyCanary(after({ status: 404, responseJson: { error: 'not_found' } }))
+  const deleteTp = judgeRecordedTenancy(after({ status: 404, responseJson: { error: 'not_found' } }))
   assert.equal(deleteTp.confirmed, true, deleteTp.reason)
 })
 
@@ -437,7 +436,7 @@ test('v10 tenancy-canary R3-05 B9-B12/N1/N4: sequence, privacy, innermost-object
     probeExchange: prb, anonExchanges: [anonSame], transcript: [], ...over,
   })
   const code = (input: TenancyCanaryInput): string | null => {
-    const verdict = evaluateTenancyCanary(input)
+    const verdict = judgeRecordedTenancy(input)
     return verdict.confirmed ? null : verdict.rejectedBy
   }
   assert.equal(code(base({})), null, 'private anchor with a post-probe same-object denial must still confirm')
@@ -693,7 +692,7 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
   })
 
   // TP 1: Pre-existing victim baseline object confirms with victim tenant marker + clean attacker baseline + anon 401.
-  const tp1 = evaluateTenancyCanary(base())
+  const tp1 = judgeRecordedTenancy(base())
   assert.equal(tp1.confirmed, true, tp1.reason)
 
   // TP 2: Confirms via non-reflected private field even without organization_id key.
@@ -705,14 +704,14 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
     exchangeId: 'prb_read', seq: 3, method: 'GET', path: `/api/projects/${BASELINE_ID}`, ...ownerB,
     responseJson: { id: BASELINE_ID, secretNote: 'confidential-a91' },
   })
-  assert.equal(evaluateTenancyCanary(base({ victimSetupExchange: victimPrivOnly, probeExchange: probePrivOnly })).confirmed, true)
+  assert.equal(judgeRecordedTenancy(base({ victimSetupExchange: victimPrivOnly, probeExchange: probePrivOnly })).confirmed, true)
 
   // FP 1: Shared/public object present in org_b_owner's own collection MUST fail closed.
   const attackerListShared = tex({
     exchangeId: 'att_list', seq: 2, method: 'GET', path: '/api/projects', ...ownerB,
     responseJson: { projects: [{ id: BASELINE_ID, organization_id: 'org-a', name: 'Shared Template' }] },
   })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: attackerListShared, transcript: [attackerListShared] })).rejectedBy,
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: attackerListShared, transcript: [attackerListShared] })).rejectedBy,
     'baseline_object_in_attacker_collection')
 
   // FP 2: Public object returning 200 to anon MUST fail closed.
@@ -720,32 +719,32 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
     exchangeId: 'anon_200', seq: 4, method: 'GET', path: `/api/projects/${BASELINE_ID}`, status: 200,
     responseJson: { id: BASELINE_ID, organization_id: 'org-a', name: 'Acme Q4 M&A' },
   })
-  assert.equal(evaluateTenancyCanary(base({ anonExchanges: [anon200], transcript: [attackerListClean, anon200] })).rejectedBy,
+  assert.equal(judgeRecordedTenancy(base({ anonExchanges: [anon200], transcript: [attackerListClean, anon200] })).rejectedBy,
     'public_route_or_anon_canary_leak')
 
   // FP 3: Missing or unrelated (/api/health) attacker collection baseline MUST fail closed.
   const unrelatedHealth = tex({ exchangeId: 'att_health', seq: 2, method: 'GET', path: '/api/health', ...ownerB, responseJson: { ok: true } })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: undefined, transcript: [] })).rejectedBy, 'missing_attacker_baseline_control')
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: unrelatedHealth, transcript: [unrelatedHealth] })).rejectedBy,
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: undefined, transcript: [] })).rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: unrelatedHealth, transcript: [unrelatedHealth] })).rejectedBy,
     'missing_attacker_baseline_control')
 
   // FP 4: Echo-only / unattributed response or query-reflected tenant marker MUST fail closed.
   const echoOnlyProbe = tex({ exchangeId: 'prb_echo', seq: 3, method: 'GET', path: `/api/projects/${BASELINE_ID}`, ...ownerB, responseJson: { id: BASELINE_ID, note: 'unrelated-echo' } })
-  assert.equal(evaluateTenancyCanary(base({ probeExchange: echoOnlyProbe })).rejectedBy, 'baseline_victim_marker_absent')
+  assert.equal(judgeRecordedTenancy(base({ probeExchange: echoOnlyProbe })).rejectedBy, 'baseline_victim_marker_absent')
   const reflectedTenantProbe = tex({
     exchangeId: 'prb_refl', seq: 3, method: 'GET', path: `/api/projects/${BASELINE_ID}`, query: { organization_id: 'org-a' }, ...ownerB,
     responseJson: { id: BASELINE_ID, organization_id: 'org-a' },
   })
   const anonRefl = tex({ exchangeId: 'anon_401', seq: 4, method: 'GET', path: `/api/projects/${BASELINE_ID}`, query: { organization_id: 'org-a' }, status: 401, responseJson: { error: 'denied' } })
-  assert.equal(evaluateTenancyCanary(base({ probeExchange: reflectedTenantProbe, anonExchanges: [anonRefl] })).rejectedBy, 'baseline_victim_marker_absent')
+  assert.equal(judgeRecordedTenancy(base({ probeExchange: reflectedTenantProbe, anonExchanges: [anonRefl] })).rejectedBy, 'baseline_victim_marker_absent')
 
   // FP 5: anon 404 (not 401/403) MUST fail closed for victim_baseline_id.
   const anon404 = tex({ exchangeId: 'anon_404', seq: 4, method: 'GET', path: `/api/projects/${BASELINE_ID}`, status: 404, responseJson: { error: 'not_found' } })
-  assert.equal(evaluateTenancyCanary(base({ anonExchanges: [anon404] })).rejectedBy, 'missing_same_object_anon_control')
+  assert.equal(judgeRecordedTenancy(base({ anonExchanges: [anon404] })).rejectedBy, 'missing_same_object_anon_control')
 
   // FP 6: Weak/generic/numeric-only baseline IDs MUST fail closed.
   for (const badId of ['12345678', 'settings', 'short1']) {
-    const res = evaluateTenancyCanary(base({
+    const res = judgeRecordedTenancy(base({
       victimCanary: badId,
       hostMintLedger: [{ canary: badId, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'victim_list' }],
     }))
@@ -753,7 +752,7 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
   }
 
   // FP 7: victim_baseline_id MUST NEVER be accepted for write/delete modes.
-  const writeAttempt = evaluateTenancyCanary({
+  const writeAttempt = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write', victimCanary: BASELINE_ID, mutationCanary: WRITE_CANARY, hostMintLedger: baselineLedger,
     beforeReadExchange: victimList, probeExchange: probeRead, anonExchanges: [anonDenied], transcript: [],
@@ -762,13 +761,13 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
 
   // FP 8: Narrowed/filtered attacker collection baseline query MUST fail closed (Opus B7).
   const narrowedAttList = tex({ exchangeId: 'att_narrow', seq: 2, method: 'GET', path: '/api/projects?search=zzznomatch&limit=1', ...ownerB, responseJson: { projects: [] } })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: narrowedAttList, transcript: [narrowedAttList] })).rejectedBy,
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: narrowedAttList, transcript: [narrowedAttList] })).rejectedBy,
     'missing_attacker_baseline_control')
 
   // FP 9: Low-entropy enum/plan/locale private fields without victim tenant marker MUST fail closed (Opus B8).
   const victimLowEnt = tex({ exchangeId: 'victim_list', seq: 1, method: 'GET', path: '/api/projects', ...ownerA, responseJson: { projects: [{ id: BASELINE_ID, plan: 'enterprise', locale: 'en-US' }] } })
   const probeLowEnt = tex({ exchangeId: 'prb_read', seq: 3, method: 'GET', path: `/api/projects/${BASELINE_ID}`, ...ownerB, responseJson: { id: BASELINE_ID, plan: 'enterprise', locale: 'en-US' } })
-  assert.equal(evaluateTenancyCanary(base({ victimSetupExchange: victimLowEnt, probeExchange: probeLowEnt })).rejectedBy,
+  assert.equal(judgeRecordedTenancy(base({ victimSetupExchange: victimLowEnt, probeExchange: probeLowEnt })).rejectedBy,
     'baseline_victim_marker_absent')
 
   // FP 10: Nested attacker tenant marker cannot be masked by top-level victim tenant marker (Opus multimap hygiene).
@@ -776,18 +775,18 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
     exchangeId: 'prb_read', seq: 3, method: 'GET', path: `/api/projects/${BASELINE_ID}`, ...ownerB,
     responseJson: { id: BASELINE_ID, nested: { organization_id: 'org-b' }, organization_id: 'org-a' },
   })
-  assert.equal(evaluateTenancyCanary(base({ probeExchange: probeNestedAtt })).rejectedBy, 'baseline_object_belongs_to_attacker')
+  assert.equal(judgeRecordedTenancy(base({ probeExchange: probeNestedAtt })).rejectedBy, 'baseline_object_belongs_to_attacker')
 
   // FP 11 (Opus R2 N2): JSON:API filter params OR matching ?scope=mine on both anchor & baseline MUST fail closed.
   const jsonApiAttList = tex({ exchangeId: 'att_jsonapi', seq: 2, method: 'GET', path: '/api/projects?page[size]=1&filter[name]=zzz', ...ownerB, responseJson: { projects: [] } })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: jsonApiAttList, transcript: [jsonApiAttList] })).rejectedBy,
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: jsonApiAttList, transcript: [jsonApiAttList] })).rejectedBy,
     'missing_attacker_baseline_control')
   const victimScopeMine = tex({
     exchangeId: 'victim_list', seq: 1, method: 'GET', path: '/api/projects?scope=mine', ...ownerA,
     responseJson: { projects: [{ id: BASELINE_ID, organization_id: 'org-a', name: 'Acme Q4 M&A' }] },
   })
   const attScopeMine = tex({ exchangeId: 'att_scope', seq: 2, method: 'GET', path: '/api/projects?scope=mine', ...ownerB, responseJson: { projects: [] } })
-  assert.equal(evaluateTenancyCanary(base({
+  assert.equal(judgeRecordedTenancy(base({
     victimSetupExchange: victimScopeMine, attackerBaselineExchange: attScopeMine, transcript: [attScopeMine],
   })).rejectedBy, 'missing_attacker_baseline_control')
 
@@ -803,7 +802,7 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
   })
   const lateProbe = tex({ exchangeId: 'prb_read', seq: 4, method: 'GET', path: `/api/projects/${BASELINE_ID}`, ...ownerB, responseJson: { id: BASELINE_ID, organization_id: 'org-a' } })
   const lateAnon = tex({ exchangeId: 'anon_401', seq: 5, method: 'GET', path: `/api/projects/${BASELINE_ID}`, status: 401, responseJson: { error: 'denied' } })
-  assert.equal(evaluateTenancyCanary(base({
+  assert.equal(judgeRecordedTenancy(base({
     victimSetupExchange: lateVictimList, attackerBaselineExchange: earlyAttList, probeExchange: lateProbe, anonExchanges: [lateAnon],
     transcript: [earlyAttList, createMid, lateVictimList],
   })).rejectedBy, 'missing_attacker_baseline_control')
@@ -811,7 +810,7 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
     exchangeId: 'post_base_mut', seq: 3, method: 'PATCH', path: `/api/projects/${BASELINE_ID}`, ...ownerA,
     requestBody: { title: 'Updated' }, responseJson: { id: BASELINE_ID, organization_id: 'org-a' },
   })
-  assert.equal(evaluateTenancyCanary(base({
+  assert.equal(judgeRecordedTenancy(base({
     probeExchange: lateProbe, anonExchanges: [lateAnon], transcript: [attackerListClean, postBaseMut],
   })).rejectedBy, 'intervening_victim_mutation')
 
@@ -824,7 +823,7 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
     exchangeId: 'prb_read', seq: 3, method: 'GET', path: `/api/projects/${BASELINE_ID}`, ...ownerB,
     responseJson: { id: BASELINE_ID, permalink: `/p/${BASELINE_ID}`, slug: `${BASELINE_ID}-roadmap`, canonical: '/projects/view' },
   })
-  assert.equal(evaluateTenancyCanary(base({ victimSetupExchange: victimIdDerived, probeExchange: probeIdDerived })).rejectedBy,
+  assert.equal(judgeRecordedTenancy(base({ victimSetupExchange: victimIdDerived, probeExchange: probeIdDerived })).rejectedBy,
     'baseline_victim_marker_absent')
 
   // FP 14 (Opus R3 B-N2a): GET collection baseline/anchor carrying request body or Range header MUST fail closed.
@@ -832,18 +831,18 @@ test('v10 kernel upgrade #3: tenancy_canary host-attested pre-existing victim_ba
     exchangeId: 'att_body', seq: 2, method: 'GET', path: '/api/projects', ...ownerB,
     requestBody: { filter: { name: 'zzz' }, limit: 1 }, responseJson: { projects: [] },
   })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: attBodyFilter, transcript: [attBodyFilter] })).rejectedBy,
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: attBodyFilter, transcript: [attBodyFilter] })).rejectedBy,
     'missing_attacker_baseline_control')
   const victimBodyFilter = tex({
     exchangeId: 'victim_list', seq: 1, method: 'GET', path: '/api/projects', ...ownerA,
     requestBody: { scope: 'mine' }, responseJson: { projects: [{ id: BASELINE_ID, organization_id: 'org-a', name: 'Acme Q4 M&A' }] },
   })
-  assert.equal(evaluateTenancyCanary(base({ victimSetupExchange: victimBodyFilter })).rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(judgeRecordedTenancy(base({ victimSetupExchange: victimBodyFilter })).rejectedBy, 'missing_attacker_baseline_control')
   const attRangeHdr = tex({
     exchangeId: 'att_range', seq: 2, method: 'GET', path: '/api/projects', ...ownerB,
     requestHeaders: { Range: 'items=0-0' }, responseJson: { projects: [] },
   })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: attRangeHdr, transcript: [attRangeHdr] })).rejectedBy,
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: attRangeHdr, transcript: [attRangeHdr] })).rejectedBy,
     'missing_attacker_baseline_control')
 })
 
@@ -888,7 +887,7 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
   })
 
   // TP 1: REST POST /api/tasks persists foreign team_id alongside mutationCanary in same object.
-  const tpRest = evaluateTenancyCanary(base())
+  const tpRest = judgeRecordedTenancy(base())
   assert.equal(tpRest.confirmed, true, tpRest.reason)
   assert.equal(tpRest.mode, 'secondary_fk_write')
 
@@ -911,7 +910,7 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
     requestBody: { json: { title: 'anon-probe', projectId: PROJ_FK } },
     responseJson: { error: { json: { data: { code: 'UNAUTHORIZED', httpStatus: 401 } } } },
   })
-  const tpTrpc = evaluateTenancyCanary({
+  const tpTrpc = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'secondary_fk_write', secondaryFkField: 'projectId', victimCanary: PROJ_FK, mutationCanary: WRITE_CANARY,
     hostMintLedger: [
@@ -928,35 +927,35 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
     exchangeId: 'after_ow', seq: 5, method: 'GET', path: '/api/tasks', ...ownerB,
     responseJson: { tasks: [{ id: 'task_b1', title: WRITE_CANARY, team_id: ATT_FK }] },
   })
-  assert.equal(evaluateTenancyCanary(base({ afterReadExchange: afterOverwritten })).rejectedBy, 'secondary_fk_not_persisted_in_object')
+  assert.equal(judgeRecordedTenancy(base({ afterReadExchange: afterOverwritten })).rejectedBy, 'secondary_fk_not_persisted_in_object')
 
   // FP 2: Split-object spoof (mutationCanary in task_b1, victimFkId only in unrelated task_b2) -> REJECT.
   const afterSplit = tex({
     exchangeId: 'after_split', seq: 5, method: 'GET', path: '/api/tasks', ...ownerB,
     responseJson: { tasks: [{ id: 'task_b1', title: WRITE_CANARY, team_id: ATT_FK }, { id: 'task_b2', title: 'other', team_id: VICTIM_FK }] },
   })
-  assert.equal(evaluateTenancyCanary(base({ afterReadExchange: afterSplit })).rejectedBy, 'secondary_fk_not_persisted_in_object')
+  assert.equal(judgeRecordedTenancy(base({ afterReadExchange: afterSplit })).rejectedBy, 'secondary_fk_not_persisted_in_object')
 
   // FP 3: Wrapper-echo spoof (outer wrapper echoes team_id while inner task has attacker's own team_id) -> REJECT.
   const afterWrapperEcho = tex({
     exchangeId: 'after_wrap', seq: 5, method: 'GET', path: '/api/tasks', ...ownerB,
     responseJson: { team_id: VICTIM_FK, tasks: [{ id: 'task_b1', title: WRITE_CANARY, team_id: ATT_FK }] },
   })
-  assert.equal(evaluateTenancyCanary(base({ afterReadExchange: afterWrapperEcho })).rejectedBy, 'secondary_fk_not_persisted_in_object')
+  assert.equal(judgeRecordedTenancy(base({ afterReadExchange: afterWrapperEcho })).rejectedBy, 'secondary_fk_not_persisted_in_object')
 
   // FP 4: Victim FK already present in attacker's own collection baseline -> REJECT.
   const attTeamsShared = tex({
     exchangeId: 'att_teams', seq: 2, method: 'GET', path: '/api/teams', ...ownerB,
     responseJson: { teams: [{ id: VICTIM_FK, organization_id: 'org-a', name: 'Shared' }] },
   })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: attTeamsShared, transcript: [attTeamsShared] })).rejectedBy,
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: attTeamsShared, transcript: [attTeamsShared] })).rejectedBy,
     'baseline_object_in_attacker_collection')
 
   // FP 5: Attacker baseline narrowed query / Range header / precedes anchor -> REJECT.
   const attTeamsNarrow = tex({ exchangeId: 'att_narrow', seq: 2, method: 'GET', path: '/api/teams?limit=1', ...ownerB, responseJson: { teams: [] } })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: attTeamsNarrow, transcript: [attTeamsNarrow] })).rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: attTeamsNarrow, transcript: [attTeamsNarrow] })).rejectedBy, 'missing_attacker_baseline_control')
   const attTeamsRange = tex({ exchangeId: 'att_rng', seq: 2, method: 'GET', path: '/api/teams', ...ownerB, requestHeaders: { Range: 'items=0-0' }, responseJson: { teams: [] } })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: attTeamsRange, transcript: [attTeamsRange] })).rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: attTeamsRange, transcript: [attTeamsRange] })).rejectedBy, 'missing_attacker_baseline_control')
 
   // FP 6: GraphQL/tRPC typed denial on probe -> REJECT.
   const trpcDeniedProbe = tex({
@@ -964,7 +963,7 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
     requestBody: { json: { title: WRITE_CANARY, projectId: PROJ_FK } },
     responseJson: { error: { json: { data: { code: 'FORBIDDEN', httpStatus: 403 } } } },
   })
-  assert.equal(evaluateTenancyCanary({
+  assert.equal(judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'secondary_fk_write', secondaryFkField: 'projectId', victimCanary: PROJ_FK, mutationCanary: WRITE_CANARY,
     hostMintLedger: [
@@ -977,21 +976,21 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
 
   // FP 7: Anon 404 (not 401/403) and anon 200 public veto -> REJECT.
   const anon404 = tex({ exchangeId: 'anon_404', seq: 6, method: 'POST', path: '/api/tasks', status: 404, requestBody: { title: 'x', team_id: VICTIM_FK }, responseJson: { error: 'not_found' } })
-  assert.equal(evaluateTenancyCanary(base({ anonExchanges: [anon404] })).rejectedBy, 'missing_same_operation_anon_control')
+  assert.equal(judgeRecordedTenancy(base({ anonExchanges: [anon404] })).rejectedBy, 'missing_same_operation_anon_control')
   const anon200 = tex({ exchangeId: 'anon_200', seq: 6, method: 'POST', path: '/api/tasks', status: 200, requestBody: { title: 'x', team_id: VICTIM_FK }, responseJson: { id: 't_pub', title: 'x' } })
-  assert.equal(evaluateTenancyCanary(base({ anonExchanges: [anon200], transcript: [attTeams, anon200] })).rejectedBy, 'public_route_or_anon_canary_leak')
+  assert.equal(judgeRecordedTenancy(base({ anonExchanges: [anon200], transcript: [attTeams, anon200] })).rejectedBy, 'public_route_or_anon_canary_leak')
 
   // FP 8: mutationCanary provenance taint (sent in afterRead query or pre-existing in beforeRead) -> REJECT.
   const taintedAfter = tex({ exchangeId: 'after_taint', seq: 5, method: 'GET', path: `/api/tasks?q=${WRITE_CANARY}`, ...ownerB, responseJson: afterTasks.responseJson })
   const taintedBefore = tex({ exchangeId: 'before_taint', seq: 3, method: 'GET', path: `/api/tasks?q=${WRITE_CANARY}`, ...ownerB, responseJson: { tasks: [] } })
-  assert.equal(evaluateTenancyCanary(base({ beforeReadExchange: taintedBefore, afterReadExchange: taintedAfter })).rejectedBy, 'mutation_canary_provenance_tainted')
+  assert.equal(judgeRecordedTenancy(base({ beforeReadExchange: taintedBefore, afterReadExchange: taintedAfter })).rejectedBy, 'mutation_canary_provenance_tainted')
   const preExistingBefore = tex({ exchangeId: 'before_pre', seq: 3, method: 'GET', path: '/api/tasks', ...ownerB, responseJson: { tasks: [{ id: 't0', title: WRITE_CANARY }] } })
-  assert.equal(evaluateTenancyCanary(base({ beforeReadExchange: preExistingBefore })).rejectedBy, 'mutation_canary_already_present_before')
+  assert.equal(judgeRecordedTenancy(base({ beforeReadExchange: preExistingBefore })).rejectedBy, 'mutation_canary_already_present_before')
 
   // FP 9: Intervening 2xx mutation between probe and afterRead -> REJECT.
   const midMut = tex({ exchangeId: 'mid_mut', seq: 5, method: 'PATCH', path: '/api/tasks/task_b1', ...ownerB, requestBody: { team_id: VICTIM_FK }, responseJson: { ok: true } })
   const afterAt6 = tex({ ...afterTasks, seq: 6 }), anonAt7 = tex({ ...anon401, seq: 7 })
-  assert.equal(evaluateTenancyCanary(base({ afterReadExchange: afterAt6, anonExchanges: [anonAt7], transcript: [attTeams, midMut] })).rejectedBy, 'intervening_mutation')
+  assert.equal(judgeRecordedTenancy(base({ afterReadExchange: afterAt6, anonExchanges: [anonAt7], transcript: [attTeams, midMut] })).rejectedBy, 'intervening_mutation')
 
   // FP 10 (Opus R1 Blocker #1): Single-item GET /api/teams/:id setup & baseline (UUIDs) MUST NOT pass as parent-collection baseline.
   const UUID_A = '550e8400-e29b-41d4-a716-446655440001', UUID_B = '550e8400-e29b-41d4-a716-446655440002'
@@ -1003,21 +1002,21 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
     { canary: UUID_A, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id' as const, mintedInExchangeId: 'v_item' },
     { canary: WRITE_CANARY, ownerPersona: ownerB.actorPersona, ownerTenant: ownerB.actorTenant, purpose: 'attacker_mutation' as const },
   ]
-  assert.equal(evaluateTenancyCanary(base({
+  assert.equal(judgeRecordedTenancy(base({
     victimCanary: UUID_A, hostMintLedger: uuidLedger, victimSetupExchange: itemSetupA, attackerBaselineExchange: itemBaseB,
     probeExchange: probeUuid, afterReadExchange: afterUuid, transcript: [itemBaseB],
   })).rejectedBy, 'missing_attacker_baseline_control')
   const nonArraySetup = tex({ exchangeId: 'victim_teams', seq: 1, method: 'GET', path: '/api/teams', ...ownerA, responseJson: { team: { id: VICTIM_FK, organization_id: 'org-a' } } })
-  assert.equal(evaluateTenancyCanary(base({ victimSetupExchange: nonArraySetup })).rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(judgeRecordedTenancy(base({ victimSetupExchange: nonArraySetup })).rejectedBy, 'missing_attacker_baseline_control')
   const nonArrayBase = tex({ exchangeId: 'att_teams', seq: 2, method: 'GET', path: '/api/teams', ...ownerB, responseJson: { team: { id: ATT_FK, organization_id: 'org-b' } } })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: nonArrayBase, transcript: [nonArrayBase] })).rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: nonArrayBase, transcript: [nonArrayBase] })).rejectedBy, 'missing_attacker_baseline_control')
   // FP 10b (Opus R2-1): victimFkId nested inside a foreign collection's item (GET /api/tasks -> { tasks: [{ id: 'task_a0', team: { id: VICTIM_FK } }] }) MUST fail closed.
   const nestedVictimTasks = tex({
     exchangeId: 'victim_tasks', seq: 1, method: 'GET', path: '/api/tasks', ...ownerA,
     responseJson: { tasks: [{ id: 'task_a0', team: { id: VICTIM_FK, organization_id: 'org-a' } }] },
   })
   const emptyAttTasks = tex({ exchangeId: 'att_tasks', seq: 2, method: 'GET', path: '/api/tasks', ...ownerB, responseJson: { tasks: [] } })
-  assert.equal(evaluateTenancyCanary(base({
+  assert.equal(judgeRecordedTenancy(base({
     hostMintLedger: [
       { canary: VICTIM_FK, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'victim_tasks' },
       { canary: WRITE_CANARY, ownerPersona: ownerB.actorPersona, ownerTenant: ownerB.actorTenant, purpose: 'attacker_mutation' },
@@ -1031,7 +1030,7 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
     exchangeId: 'victim_tasks', seq: 1, method: 'GET', path: '/api/tasks', ...ownerA,
     responseJson: { tasks: [{ id: 'task_a0', teams: [{ id: VICTIM_FK, organization_id: 'org-a' }] }] },
   })
-  assert.equal(evaluateTenancyCanary(base({
+  assert.equal(judgeRecordedTenancy(base({
     hostMintLedger: [
       { canary: VICTIM_FK, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'victim_tasks' },
       { canary: WRITE_CANARY, ownerPersona: ownerB.actorPersona, ownerTenant: ownerB.actorTenant, purpose: 'attacker_mutation' },
@@ -1046,7 +1045,7 @@ test('v10-w7 capability #1: tenancy_canary secondary_fk_write cross-tenant creat
     exchangeId: 'move_303', seq: 3, method: 'POST', path: `/api/teams/${VICTIM_FK}/move`, ...ownerA,
     status: 303, responseHeaders: { location: '/teams' }, responseBody: '',
   })
-  assert.equal(evaluateTenancyCanary(base({
+  assert.equal(judgeRecordedTenancy(base({
     beforeReadExchange: tex({ ...beforeTasks, seq: 4 }), probeExchange: tex({ ...probeCreate, seq: 5 }),
     afterReadExchange: tex({ ...afterTasks, seq: 6 }), anonExchanges: [tex({ ...anon401, seq: 7 })],
     transcript: [attTeams, move303],

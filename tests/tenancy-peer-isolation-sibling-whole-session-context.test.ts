@@ -26,6 +26,7 @@ import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-por
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-sibling-whole-session-context-11f57fe1cb58-fp'
 /** Independent R3-05 review near-miss: shared context atoms, but a prober principal the kernel cannot tell apart. */
@@ -96,7 +97,7 @@ function attestedInput(pin: ArmPin, c: Case = CASE): TenancyCanaryInput {
   return { ...armed, hostMintLedger: [...armed.hostMintLedger, ...mints] }
 }
 const signature = (input: TenancyCanaryInput): string => {
-  const v = kernel.evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 const want = (p: ArmPin): string =>

@@ -27,6 +27,7 @@ import { deleteHeld } from '../src/server/kernel/support/delete-held.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'sentOrder' | 'doneOrder'>
 type Custody = RawFactExchangeInput['wireAuthCustody']
@@ -160,7 +161,7 @@ describe('Family AO: a null-seal later denial beside sealed window custody (R3-0
     return input
   }
   const signature = (input: TenancyCanaryInput): string => {
-    const v = kernel.evaluateTenancyCanary(input)
+    const v = judgeRecordedTenancy(input)
     return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
   }
   const subject = (input: TenancyCanaryInput): FuzzSubject => ({

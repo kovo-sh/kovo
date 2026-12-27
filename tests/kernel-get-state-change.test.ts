@@ -8,11 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const VC = 'kovo_tc_9e4b2d7f1a6c3e8b5d0f2a9c7e1b4d6a'
@@ -114,7 +111,7 @@ function run(a: Arms) {
     transcript: [...a.anon, ...a.transcript],
     priorRunGrants: [],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 
 // --- delete ---------------------------------------------------------------------------------------------------------

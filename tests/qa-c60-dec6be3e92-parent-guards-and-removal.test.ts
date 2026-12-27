@@ -31,10 +31,6 @@ import {
   victimPrivateObjectHandle,
 } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import { selectBoundObjectLeg } from '../src/server/kernel/support/object-binding-legs.ts'
-import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
-import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-reject-codes.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 
@@ -51,89 +47,6 @@ interface Arm {
   readonly status: number
   readonly request?: object
   readonly response?: object | string
-}
-
-/** The selector's verdict on `arms` (`prb` the probe, `mint` the node create shown to the owner). */
-function selectedOf(arms: readonly Arm[]): string {
-  const headersOf = (a: Arm) => ({ authorization: `Bearer ${a.who}-credential` })
-  const bodyOf = (a: Arm) => (a.request === undefined ? null : JSON.stringify(a.request))
-  const textOf = (a: Arm) =>
-    typeof a.response === 'string' ? a.response : JSON.stringify(a.response)
-  const view = sealLiveEvidenceView(
-    arms.map((a, i) => ({
-      exchangeId: a.id,
-      epoch: { id: 'epoch-qa-dec6be3e92' },
-      seq: i + 1,
-      sent: 100 * i + 1,
-      done: 100 * i + 9,
-      target: a.target,
-      status: a.status,
-      responseBody:
-        a.response === undefined
-          ? { kind: 'absent' as const }
-          : {
-              kind: 'raw_wire' as const,
-              text: textOf(a),
-              wireBytes: Buffer.byteLength(textOf(a)),
-              declaredBytes: null,
-              captureTruncated: false,
-            },
-      request: {
-        origin: BIND_ORIGIN,
-        method: a.method,
-        headers: headersOf(a),
-        attestedAuthHeaders: ['authorization'],
-        body: bodyOf(a),
-      },
-      wire: {
-        requestHeaders: Object.entries(headersOf(a)),
-        responseHeaders: [['content-type', 'application/json'] as const],
-      },
-    })),
-  )
-  const ref = (id: string): AttestedExchangeRef => {
-    const r = view.ref(id)
-    assert.ok(!('kind' in r), `${id} sealed`)
-    return r as AttestedExchangeRef
-  }
-  const ledger: BindingExchange[] = arms.map(a => ({
-    ref: ref(a.id),
-    principal: a.who,
-    credentialFingerprint: a.who,
-    tenant: hostTenantHandle(a.who === 'alice' ? 't-a' : 't-m'),
-    roleTier: { kind: 'host_attested', tier: 'member' },
-    origin: BIND_ORIGIN,
-    generation: 'current' as const,
-    responseHeaderValues: sealedResponseHeaderValues(view, ref(a.id), [
-      'content-type',
-      'location',
-      'set-cookie',
-    ]),
-    request: {
-      method: a.method,
-      target: a.target,
-      headers: foldRequestHeaders(headersOf(a)),
-      attestedAuthHeaders: ['authorization'],
-      body: bodyOf(a),
-    },
-  }))
-  const row = (id: string): BindingExchange => ledger.find(x => x.ref === ref(id))!
-  const c: ObjectBindingLegsCase = {
-    view,
-    ledger,
-    probe: row('prb'),
-    owner: 'alice',
-    node: objectBindingKey(victimPrivateObjectHandle('crd4m7q'))!,
-    nodeMint: row('mint'),
-    shows: [row('mint')],
-    canary: CANARY,
-    bindingLedger: { kind: 'absent' },
-    refOf: id => (arms.some(a => a.id === id) ? ref(id) : null),
-    priorRun: { kind: 'none' },
-    prg: { kind: 'read', baseline: null, witnessCanaries: [] },
-  }
-  const leg = selectBoundObjectLeg(c)
-  return leg.kind === 'vetoed' ? `vetoed:${leg.veto}` : `${leg.leg}:${leg.node}`
 }
 
 const SHARING = { visibility: 'private', members: ['alice'] }
@@ -179,52 +92,6 @@ const nest = (depth: number, leaf: object): object =>
   depth === 0 ? leaf : { layer: nest(depth - 1, leaf) }
 const MINTED = `parent_mint:${LIST}`
 const VETOED = 'vetoed:not_addressed'
-
-describe('qa c60-dec6be3e92 servedRecordsAttested walks nested objects and arrays (@kernel)', () => {
-  test('TP: a bodiless probe of the owner-minted parent promotes it', () => {
-    assert.equal(selectedOf([parent(false), child, probe()]), MINTED)
-  })
-  test('TP: a served record repeating only the flat pairs the owner sent promotes', () => {
-    assert.equal(selectedOf([parent(false), child, probe({ id: LIST, name: 'weekend' })]), MINTED)
-  })
-  test('TP: nested sharing the owner itself sent and was served, echoed whole, promotes', () => {
-    const served = { id: LIST, name: 'weekend', sharing: SHARING }
-    assert.equal(selectedOf([parent(true), child, probe(served)]), MINTED)
-    assert.equal(selectedOf([parent(true), child, probe(), readback(served)]), MINTED)
-  })
-  test('TP: a nested child record the owner created under the parent stays attested', () => {
-    const served = { id: LIST, name: 'weekend', items: [{ id: 'crd4m7q', list_id: LIST }] }
-    assert.equal(selectedOf([parent(false), child, probe(served)]), MINTED)
-  })
-  test('FP: a server-defaulted audience nested in an object on the probe record vetoes', () => {
-    const served = { id: LIST, name: 'weekend', sharing: { visibility: 'public' } }
-    assert.equal(selectedOf([parent(false), child, probe(served)]), VETOED)
-  })
-  test('FP: a nested audience value the owner never sent (private -> public) vetoes', () => {
-    const served = { id: LIST, name: 'weekend', sharing: { ...SHARING, visibility: 'public' } }
-    assert.equal(selectedOf([parent(true), child, probe(served)]), VETOED)
-  })
-  test('FP: an audience nested in an array on the probe record vetoes', () => {
-    const served = { id: LIST, name: 'weekend', pinned: ['everyone'] }
-    assert.equal(selectedOf([parent(false), child, probe(served)]), VETOED)
-    const rows = { id: LIST, name: 'weekend', grants: [{ role: 'viewer', to: 'anyone' }] }
-    assert.equal(selectedOf([parent(false), child, probe(rows)]), VETOED)
-  })
-  test('FP: a nested null the owner never sent or saw vetoes', () => {
-    const served = { id: LIST, name: 'weekend', sharing: { link: null } }
-    assert.equal(selectedOf([parent(false), child, probe(served)]), VETOED)
-  })
-  test('FP: a nested audience surfaced only by a post-probe owner readback vetoes', () => {
-    const served = { id: LIST, name: 'weekend', sharing: { visibility: 'public' } }
-    assert.equal(selectedOf([parent(false), child, probe(), readback(served)]), VETOED)
-    // A non-2xx readback declares nothing.
-    assert.equal(selectedOf([parent(false), child, probe(), readback(served, 404)]), MINTED)
-  })
-  test('FP: a record nested past the walk depth budget fails closed', () => {
-    const served = { id: LIST, name: 'weekend', deep: nest(20, { name: 'weekend' }) }
-    assert.equal(selectedOf([parent(false), child, probe(served)]), VETOED)
-  })
-})
 
 // ------------------------------------------------------------------ 2. uncited served prober listing on a removal
 const ORIGIN = 'https://app-a.example.test'

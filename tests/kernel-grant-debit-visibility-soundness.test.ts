@@ -14,7 +14,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   priorRunGrantVeto,
@@ -36,6 +35,7 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:49433'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -339,7 +339,7 @@ function visVerdict(c: CorpusCase, drop: readonly string[] = []) {
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(anchor.responseBody ?? '')![0]
   const rest = all.filter(e => e !== anchor && e !== prb)
   const controls = rest.filter(e => /^(?:pre|post)_/.test(e.exchangeId))
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,
@@ -386,7 +386,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       const canary = /kovo_tc_[0-9a-f]{32}/.exec(anchor.responseBody ?? '')![0]
       const rest = all.filter(e => e !== anchor && e !== prb)
       const controls = rest.filter(e => /^(?:pre|post)_/.test(e.exchangeId))
-      return evaluateTenancyCanary({
+      return judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: canary,
@@ -518,7 +518,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       }
       const postAnon: TenancyCanaryExchange = { ...preAnon, exchangeId: 'post_anon', seq: 6 }
       const postSelf: TenancyCanaryExchange = { ...preSelf, exchangeId: 'post_self', seq: 7 }
-      return evaluateTenancyCanary({
+      return judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: canary,
@@ -577,7 +577,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       const canary = /kovo_tc_[0-9a-f]{32}/.exec(anchor.responseBody ?? '')![0]
       const rest = all.filter(e => e !== anchor && e !== prb)
       const controls = rest.filter(e => /^(?:pre|post)_/.test(e.exchangeId))
-      return evaluateTenancyCanary({
+      return judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: canary,
@@ -726,7 +726,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       }
       const postAnon: TenancyCanaryExchange = { ...preAnon, exchangeId: 'post_anon', seq: 6 }
       const postSelf: TenancyCanaryExchange = { ...preSelf, exchangeId: 'post_self', seq: 7 }
-      return evaluateTenancyCanary({
+      return judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: canary,

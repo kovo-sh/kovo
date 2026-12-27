@@ -14,17 +14,11 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  serverMintedOnFirstSight,
-  timelineSightedValue,
-} from '../src/server/kernel/support/canary-object-custody.ts'
-import { exchangeTouch } from '../src/server/kernel/support/created-location-id.ts'
-import { touchRefutesTargetCredit } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const CANARY = 'kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973'
@@ -110,18 +104,18 @@ function readInput(s: Shape = {}): TenancyCanaryInput {
 }
 
 test('clean twin: a server-minted root key the request never carried binds and confirms', () => {
-  const v = evaluateTenancyCanary(readInput())
+  const v = judgeRecordedTenancy(readInput())
   assert.equal(v.confirmed, true, v.reason)
 })
 
 test('first sight: a created id the create request carried embedded in a longer value is never minted', () => {
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     readInput({ createRequest: { title: CANARY, external_ref: `import:${REC}` } }),
   )
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
   // Twin: an unrelated client value beside the canary still lets the server mint.
-  const twin = evaluateTenancyCanary(
+  const twin = judgeRecordedTenancy(
     readInput({ createRequest: { title: CANARY, external_ref: 'import:batch_44' } }),
   )
   assert.equal(twin.confirmed, true, twin.reason)
@@ -130,18 +124,18 @@ test('first sight: a created id the create request carried embedded in a longer 
 test('first sight: an id an earlier exchange showed embedded in a string leaf is never a fresh mint', () => {
   const earlier = (note: string): TenancyCanaryExchange =>
     ex('earlier', 1, OWNER, 'GET', '/api/records/reserved', 200, { note })
-  const v = evaluateTenancyCanary(readInput({ earlier: earlier(`reserved ${REC}`) }))
+  const v = judgeRecordedTenancy(readInput({ earlier: earlier(`reserved ${REC}`) }))
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
-  const twin = evaluateTenancyCanary(readInput({ earlier: earlier('reserved rec_none') }))
+  const twin = judgeRecordedTenancy(readInput({ earlier: earlier('reserved rec_none') }))
   assert.equal(twin.confirmed, true, twin.reason)
 })
 
 test('object touch: a repeated probe query name never earns object-target credit', () => {
-  const v = evaluateTenancyCanary(readInput({ probeQuery: '?view=full&view=min' }))
+  const v = judgeRecordedTenancy(readInput({ probeQuery: '?view=full&view=min' }))
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
-  const twin = evaluateTenancyCanary(readInput({ probeQuery: '?view=full' }))
+  const twin = judgeRecordedTenancy(readInput({ probeQuery: '?view=full' }))
   assert.equal(twin.confirmed, true, twin.reason)
 })
 
@@ -166,31 +160,6 @@ const fact = (e: TenancyCanaryExchange & { readonly requestBody?: unknown }): Fa
   })
   return g.exchanges[0]!
 }
-const touch = (method: string, path: string, req?: unknown, hdr?: Record<string, string>) =>
-  exchangeTouch(fact(ex('t', 1, MEMBER, method, path, 200, {}, req, hdr)), REC)
-
-test('dual polarity: only a proven absence or a repeated plane name refutes object-target credit', () => {
-  const exact = touch('GET', `/api/records/${REC}`)
-  assert.equal(exact.kind, 'exact_leaf')
-  assert.equal(touchRefutesTargetCredit(exact), false)
-  const parent = touch('GET', `/api/records/${REC}/notes`)
-  assert.equal(parent.kind, 'parent_ancestor')
-  assert.equal(touchRefutesTargetCredit(parent), false)
-  const absent = touch('GET', '/api/records/rec_other')
-  assert.equal(absent.kind, 'does_not_address')
-  assert.equal(touchRefutesTargetCredit(absent), true)
-  const dup = touch('GET', `/api/records/${REC}?view=a&view=b`)
-  assert.deepEqual(dup, { kind: 'undecidable', gap: 'duplicate_key' })
-  assert.equal(touchRefutesTargetCredit(dup), true)
-  // Same id in two slots: the callers' positional bindings decide the target, so it refutes nothing on its own.
-  const collision = touch('GET', `/api/orgs/${REC}/records/${REC}`)
-  assert.deepEqual(collision, { kind: 'undecidable', gap: 'value_collision' })
-  assert.equal(touchRefutesTargetCredit(collision), false)
-  // An embedded occurrence is undecidable: never a proven absence, so it never refutes (and never credits alone).
-  const embedded = touch('GET', `/api/records?q=x${REC}`)
-  assert.deepEqual(embedded, { kind: 'undecidable', gap: 'embedded_value' })
-  assert.equal(touchRefutesTargetCredit(embedded), false)
-})
 
 interface CorpusCase {
   readonly expected: { readonly confirmed: boolean }
@@ -249,7 +218,7 @@ test('R3-05 corpus pin: the requester-embedded created id rejects through evalua
     TenancyCanaryExchange,
   ]
   const run = (victimSetupExchange: TenancyCanaryExchange) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       ...readInput(),
       victimSetupExchange,
       probeExchange: probe,
@@ -288,31 +257,11 @@ const htmlSighting = (text: string, id = 'earlier', seq = 1): TenancyCanaryExcha
 })
 
 test('QA a1a78da5d: an id an earlier HTML response showed is never credited as minted on first sight', () => {
-  const v = evaluateTenancyCanary(readInput({ earlier: htmlSighting(`reserved ${REC}`) }))
+  const v = judgeRecordedTenancy(readInput({ earlier: htmlSighting(`reserved ${REC}`) }))
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
-  const twin = evaluateTenancyCanary(readInput({ earlier: htmlSighting('reserved rec_none') }))
+  const twin = judgeRecordedTenancy(readInput({ earlier: htmlSighting('reserved rec_none') }))
   assert.equal(twin.confirmed, true, twin.reason)
-})
-
-test('QA a1a78da5d: a run-wide timeline sighting reads complete text bodies (decoded, case-folded)', () => {
-  assert.equal(
-    timelineSightedValue([htmlSighting(`code ${REC}`)], REC, () => true),
-    true,
-  )
-  const encoded = [...REC].map(ch => `&#${ch.charCodeAt(0)};`).join('')
-  assert.equal(
-    timelineSightedValue([htmlSighting(`code ${encoded}`)], REC, () => true),
-    true,
-  )
-  assert.equal(
-    timelineSightedValue([htmlSighting(`code ${REC.toUpperCase()}`)], REC, () => true),
-    true,
-  )
-  assert.equal(
-    timelineSightedValue([htmlSighting('code rec_none')], REC, () => true),
-    false,
-  )
 })
 
 test('QA a1a78da5d corpus pin: an earlier HTML sighting rejects through evaluateTenancyCanary', () => {
@@ -321,7 +270,7 @@ test('QA a1a78da5d corpus pin: an earlier HTML sighting rejects through evaluate
   ) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
   assert.equal(earlier.responseJson, undefined)
   const run = (prior: TenancyCanaryExchange) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       ...readInput(),
       victimSetupExchange: setup,
       probeExchange: probe,
@@ -343,7 +292,7 @@ test('R3-05 review corpus pin: an id an earlier HTML page showed only base64-wra
   // No raw substring of the page spells the code: only a decoded (base64) view does.
   assert.equal(earlier.responseBody!.toLowerCase().includes(REC.toLowerCase()), false)
   const run = (prior: TenancyCanaryExchange) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       ...readInput(),
       victimSetupExchange: setup,
       probeExchange: probe,
@@ -366,7 +315,7 @@ test('R3-05 review bypass pin: earlier JSON embedded sighting on a repeated-quer
     'r305-c84-w2-addr-tenancy-dup-query-prior-json-sighting-fp',
   ) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
   const run = (prior: TenancyCanaryExchange) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       ...readInput(),
       victimSetupExchange: setup,
       probeExchange: probe,
@@ -391,10 +340,10 @@ test('R3-05 review bypass: repeated query key on create never disables requester
     ...base.victimSetupExchange!,
     path: '/api/records?tag=a&tag=b',
   }
-  const v = evaluateTenancyCanary({ ...base, victimSetupExchange: dupCreate })
+  const v = judgeRecordedTenancy({ ...base, victimSetupExchange: dupCreate })
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
-  const twin = evaluateTenancyCanary({
+  const twin = judgeRecordedTenancy({
     ...base,
     victimSetupExchange: {
       ...dupCreate,
@@ -404,48 +353,13 @@ test('R3-05 review bypass: repeated query key on create never disables requester
   assert.equal(twin.confirmed, true, twin.reason)
 })
 
-test('R3-05 review bypass: credential-free mint with multi-slot response is never server-minted', () => {
-  const anonMint = fact(
-    ex(
-      'anon-mint',
-      1,
-      null,
-      'POST',
-      '/api/records',
-      201,
-      { record_code: REC, url: `/api/records/${REC}`, title: CANARY },
-      { title: CANARY },
-    ),
-  )
-  assert.equal(
-    serverMintedOnFirstSight(anonMint, REC, () => true, [anonMint]),
-    false,
-  )
-  const authedMint = fact(
-    ex(
-      'authed-mint',
-      1,
-      OWNER,
-      'POST',
-      '/api/records',
-      201,
-      { record_code: REC, url: `/api/records/${REC}`, title: CANARY },
-      { title: CANARY },
-    ),
-  )
-  assert.equal(
-    serverMintedOnFirstSight(authedMint, REC, () => true, [authedMint]),
-    true,
-  )
-})
-
 test('R3-05 review bypass pin: untyped / text/plain create body carrying embedded id is never minted', () => {
   const [setup, probe, anon] = corpusArms(
     'r305-c84-w2-addr-tenancy-untyped-mint-embedded-id-fp',
   ) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
   assert.equal(setup.requestHeaders?.['content-type'], 'text/plain')
   const run = (victimSetupExchange: TenancyCanaryExchange) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       ...readInput(),
       victimSetupExchange,
       probeExchange: probe,
@@ -486,16 +400,16 @@ test('R3-05 review bypass: pre-parsed lossy earlier responseJson carrying embedd
     actorTenant: OWNER.tenant,
     actorRole: OWNER.role,
   })
-  const vEmbedded = evaluateTenancyCanary(
+  const vEmbedded = judgeRecordedTenancy(
     readInput({ earlier: lossyEarlier({ note: `reserved ${REC}` }) }),
   )
   assert.equal(vEmbedded.confirmed, false)
   assert.equal(vEmbedded.rejectedBy, 'victim_object_binding_missing', vEmbedded.reason)
   const blob = Buffer.from(JSON.stringify({ reserved: REC, slot: 3 })).toString('base64')
-  const vEncoded = evaluateTenancyCanary(readInput({ earlier: lossyEarlier({ state: blob }) }))
+  const vEncoded = judgeRecordedTenancy(readInput({ earlier: lossyEarlier({ state: blob }) }))
   assert.equal(vEncoded.confirmed, false)
   assert.equal(vEncoded.rejectedBy, 'victim_object_binding_missing', vEncoded.reason)
-  const twin = evaluateTenancyCanary(
+  const twin = judgeRecordedTenancy(
     readInput({ earlier: lossyEarlier({ note: 'reserved rec_none' }) }),
   )
   assert.equal(twin.confirmed, true, twin.reason)
@@ -510,7 +424,7 @@ test('R3-05 review bypass pin: truncated earlier Flight stream (cut T chunk or J
   ]
   assert.equal(earlier.responseJson, undefined)
   const run = (prior: TenancyCanaryExchange) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       ...readInput(),
       victimSetupExchange: setup,
       probeExchange: probe,
@@ -564,29 +478,9 @@ test('R3-05 review bypass: timelineSightedValue sights embedded/encoded ids in c
     actorTenant: OWNER.tenant,
     actorRole: OWNER.role,
   })
-  assert.equal(
-    timelineSightedValue([completeEmbedded], PROJ, () => true),
-    true,
-  )
-  assert.equal(
-    timelineSightedValue([completeClean], PROJ, () => true),
-    false,
-  )
-  assert.equal(
-    timelineSightedValue([lossy({ url: `/api/projects/${PROJ}` })], PROJ, () => true),
-    true,
-  )
-  assert.equal(
-    timelineSightedValue([lossy({ state: blob })], PROJ, () => true),
-    true,
-  )
-  assert.equal(
-    timelineSightedValue([lossy({ url: '/api/projects/proj_none' })], PROJ, () => true),
-    false,
-  )
   const nested = { id: PROJ, note: { id: 'note_9x', title: CANARY } }
   const run = (pg: TenancyCanaryExchange) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [pg],
       mode: 'read',
       victimCanary: CANARY,

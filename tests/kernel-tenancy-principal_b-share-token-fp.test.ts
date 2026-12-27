@@ -11,11 +11,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface CorpusEx {
   id: string
@@ -139,7 +139,7 @@ function input(s: Shape): TenancyCanaryInput {
     priorRunGrants: s.prior ?? [],
   }
 }
-const verdict = (s: Shape) => evaluateTenancyCanary(input(s))
+const verdict = (s: Shape) => judgeRecordedTenancy(input(s))
 const assertRejects = (s: Shape, label: string): void => {
   const v = verdict(s)
   assert.equal(v.confirmed, false, `${label}: confirmed a victim-issued handle`)

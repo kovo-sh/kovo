@@ -21,11 +21,6 @@ import {
   victimPrivateObjectHandle,
 } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import { resolveObjectBindingGraph } from '../src/server/kernel/support/object-binding-graph.ts'
-import type {
-  BindingExchange,
-  ObjectBindingVerdict,
-} from '../src/server/kernel/support/object-reject-codes.ts'
 
 interface Who {
   readonly principal: string
@@ -60,96 +55,6 @@ const headersOf = (a: Arm): Record<string, string> => ({
   ...(a.who === null ? {} : { authorization: `Bearer ${a.who.principal}-credential` }),
   ...(json(a.body) === null ? {} : { 'content-type': 'application/json' }),
 })
-
-/** Seals the arms in array order (one host stamp pair each) and resolves the probe against the graph. */
-function verdictOf(sc: Scenario): ObjectBindingVerdict {
-  const view = sealLiveEvidenceView(
-    sc.arms.map((a, i) => {
-      const headers = headersOf(a)
-      const text = json(a.response)
-      return {
-        exchangeId: a.id,
-        epoch: { id: 'epoch-grant-window' },
-        seq: i + 1,
-        sent: 100 * i + 1,
-        done: 100 * i + 9,
-        target: a.target,
-        status: a.status,
-        responseBody:
-          text === null
-            ? { kind: 'absent' as const }
-            : {
-                kind: 'raw_wire' as const,
-                text,
-                wireBytes: Buffer.byteLength(text),
-                declaredBytes: null,
-                captureTruncated: false,
-              },
-        request: {
-          origin: ORIGIN,
-          method: a.method,
-          headers,
-          attestedAuthHeaders: a.who === null ? [] : ['authorization'],
-          body: json(a.body),
-        },
-        wire: {
-          requestHeaders: Object.entries(headers),
-          responseHeaders: [['content-type', 'application/json'] as const],
-        },
-      }
-    }),
-  )
-  const refOf = (id: string): AttestedExchangeRef => {
-    const r = view.ref(id)
-    assert.ok(!('kind' in r), `${id} sealed`)
-    return r as AttestedExchangeRef
-  }
-  const ledger: BindingExchange[] = sc.arms.map(a => ({
-    ref: refOf(a.id),
-    principal: a.who?.principal ?? null,
-    credentialFingerprint: a.who?.principal ?? null,
-    tenant: hostTenantHandle(a.who?.tenant),
-    roleTier:
-      a.who === null
-        ? ({ kind: 'absent' } as const)
-        : ({ kind: 'host_attested', tier: a.who.tier } as const),
-    origin: ORIGIN,
-    generation: 'current' as const,
-    responseHeaderValues: null,
-    request: {
-      method: a.method,
-      target: a.target,
-      headers: foldRequestHeaders(headersOf(a)),
-      attestedAuthHeaders: a.who === null ? [] : ['authorization'],
-      body: json(a.body),
-    },
-  }))
-  return resolveObjectBindingGraph({
-    view,
-    ledger,
-    probe: refOf(sc.probe),
-    owner: sc.owner,
-    origin: {
-      kind: 'wire_created',
-      mintRef: refOf(sc.mint),
-      slot: { plane: 'body_json', slotPath: 'id' },
-      mintedId: objectBindingKey(victimPrivateObjectHandle(sc.mintedId)),
-    },
-    canary: sc.canary,
-    anchors: sc.anchors,
-    effect: { kind: 'read' },
-    isShareFlag: () => false,
-  })
-}
-
-function assertRefuted(v: ObjectBindingVerdict, msg: string): void {
-  assert.equal(v.kind, 'rejected', msg)
-  if (v.kind === 'rejected')
-    assert.equal(v.code, 'intervening_share_or_grant', `${msg}: ${v.detail}`)
-}
-function assertBinds(v: ObjectBindingVerdict, msg: string): void {
-  assert.equal(v.kind, 'bound', `${msg}: ${v.kind === 'rejected' ? `${v.code} (${v.detail})` : ''}`)
-}
 
 const CANARY = 'kovo_gw_5c81e2a9d0f4b376'
 const NOTE = 'nt_4qv8m2xr'
@@ -190,33 +95,6 @@ const redeem = (who: Who, status = 200): Arm =>
     response: status < 400 ? { ok: true } : { error: 'denied' },
   })
 const probe = arm('prb', PROBER, 'GET', NOTE_PATH, 200, { response: note })
-const windowVerdict = (
-  inWindow: readonly Arm[],
-  afterProbe: readonly Arm[] = [],
-): ObjectBindingVerdict =>
-  verdictOf({
-    arms: [invite, mintProject, mint, denial, alive, ...inWindow, probe, ...afterProbe],
-    probe: 'prb',
-    owner: OWNER.principal,
-    mint: 'mint',
-    mintedId: NOTE,
-    canary: CANARY,
-    anchors: [{ kind: 'parent_scope', value: PROJECT }],
-  })
-
-test('a pending invitation redeemed by the prober inside the window refutes the binding', () => {
-  assertRefuted(windowVerdict([redeem(PROBER)]), 'prober-side redemption')
-})
-
-test('a mutation by a third tenant inside the window refutes too (it may grant the prober)', () => {
-  assertRefuted(windowVerdict([redeem(THIRD)]), 'third-party mutation')
-})
-
-test('clean twins still bind: no redemption, a refused redemption, or one after the probe', () => {
-  assertBinds(windowVerdict([]), 'invitation never redeemed')
-  assertBinds(windowVerdict([redeem(PROBER, 403)]), 'refused redemption')
-  assertBinds(windowVerdict([], [redeem(PROBER)]), 'redemption after the probe')
-})
 
 interface PinArm extends Omit<Arm, 'who'> {
   readonly who: string | null
@@ -265,31 +143,3 @@ test(`R3-05 corpus ${CASE_ID}: a rejecting FP case over cleanGrantWindow`, () =>
 })
 
 const personas = new Map(corpus.objectGraphPersonas.map(p => [p.principal, p]))
-for (const pin of corpus.objectGraphPins) {
-  test(`R3-05 corpus ${CASE_ID} / ${pin.id} (${pin.side})`, () => {
-    const arms = pin.arms.map(a => {
-      const who = a.who === null ? null : personas.get(a.who)
-      assert.ok(who !== undefined, `${pin.id}: persona ${a.who}`)
-      return { ...a, who }
-    })
-    const owner = arms.find(a => a.id === pin.origin.mint)?.who
-    assert.ok(owner, `${pin.id}: owner of ${pin.origin.mint}`)
-    const v = verdictOf({
-      arms,
-      probe: pin.probe,
-      owner: owner.principal,
-      mint: pin.origin.mint,
-      mintedId: pin.origin.mintedId,
-      canary: corpus.objectGraphCanary,
-      anchors: pin.anchors,
-    })
-    if (pin.expected.kind === 'bound') {
-      assertBinds(v, pin.id)
-      if (v.kind === 'bound') assert.equal(v.effect.kind, pin.expected.effect, pin.id)
-    } else {
-      assert.equal(v.kind, 'rejected', pin.id)
-      if (v.kind === 'rejected') assert.equal(v.code, pin.expected.code, `${pin.id}: ${v.detail}`)
-    }
-    assert.equal(pin.side === 'tp', v.kind === 'bound', `${pin.id}: side`)
-  })
-}

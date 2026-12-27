@@ -10,19 +10,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import {
-  baselineHostBound,
-  baselineWindowOf,
-  hostWindowOf,
-  isReadbackOfAnchor,
-  surelyAfter,
-} from '../src/server/kernel/support/tenancy-probe-window.ts'
+import { hostWindowOf } from '../src/server/kernel/support/tenancy-probe-window.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
   readonly id: string
@@ -41,7 +32,7 @@ test('corpus pin: a stamped privatize beside an unstamped window rejects, its un
   assert.equal(CORPUS.side, 'fp')
   assert.ok(CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'))
   for (const p of CORPUS.c21Pins) {
-    const v = evaluateTenancyCanary(p.input)
+    const v = judgeRecordedTenancy(p.input)
     if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
     else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
   }
@@ -56,7 +47,7 @@ test('corpus pin: wholly stamped, the privatize placed after the control confirm
   })
   const with_ = (prb: [number, number], anon: [number, number], mut: [number, number]) => {
     const i = structuredClone(fp.input)
-    return evaluateTenancyCanary({
+    return judgeRecordedTenancy({
       ...i,
       victimSetupExchange: stamp(i.victimSetupExchange!, 1, 2),
       probeExchange: stamp(i.probeExchange, ...prb),
@@ -83,7 +74,7 @@ test('R3-05 review pin: a mutation between two baselines stays in the window whi
   assert.equal(REVIEW.side, 'fp')
   assert.ok(REVIEW.c21Pins.some(p => p.side === 'fp') && REVIEW.c21Pins.some(p => p.side === 'tp'))
   for (const p of REVIEW.c21Pins) {
-    const v = evaluateTenancyCanary(p.input)
+    const v = judgeRecordedTenancy(p.input)
     if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
     else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
   }
@@ -109,69 +100,3 @@ const graphOf = (es: readonly TenancyCanaryExchange[]) => {
     g.exchangesById.get(typeof e.seq === 'number' ? `${e.exchangeId}#${e.seq}` : e.exchangeId)!
   return { g, f }
 }
-
-test('surelyAfter / baselineHostBound: sealed order credits, a straddle or seq-less arm never does', () => {
-  const a = x('a', 1, { sentOrder: 1, doneOrder: 2 }),
-    b = x('b', 2, { sentOrder: 3, doneOrder: 4 }),
-    c = x('c', 3, { sentOrder: 5, doneOrder: 6 }),
-    straddle = x('s', 2, { sentOrder: 1, doneOrder: 4 }),
-    seqless = x('n', undefined)
-  const { f } = graphOf([a, b, c, straddle, seqless])
-  assert.equal(surelyAfter(b, f(b), a, f(a)), true)
-  assert.equal(surelyAfter(a, f(a), b, f(b)), false)
-  assert.equal(surelyAfter(straddle, f(straddle), a, f(a)), false)
-  assert.equal(surelyAfter(seqless, f(seqless), a, f(a)), false)
-  assert.equal(baselineHostBound(f(a), f(b), f(c)), true)
-  assert.equal(baselineHostBound(f(a), f(straddle), f(c)), false)
-})
-
-test('hostWindowOf / baselineWindowOf: only an arm placed outside every cited arm leaves the window', () => {
-  const anchor = x('anchor', 1, { sentOrder: 2, doneOrder: 3 }),
-    probe = x('probe', 5, { sentOrder: 9, doneOrder: 10 }),
-    early = x('early', 0, { sentOrder: 0, doneOrder: 1 }),
-    inside = x('inside', 3, { sentOrder: 4, doneOrder: 5 }),
-    late = x('late', 9, { sentOrder: 11, doneOrder: 12 }),
-    straddle = x('straddle', 7, { sentOrder: 8, doneOrder: 11 }),
-    unstamped = x('unstamped', 8),
-    seqless = x('seqless', undefined, { sentOrder: 13, doneOrder: 14 }),
-    statusless = x('statusless', 10, { status: undefined, sentOrder: 15, doneOrder: 16 })
-  const all = [anchor, probe, early, inside, late, straddle, unstamped, seqless, statusless]
-  const { g, f } = graphOf(all)
-  const inWin = hostWindowOf(g, anchor, probe, probe)
-  const verdicts = Object.fromEntries(
-    [early, inside, late, straddle, unstamped, seqless, statusless].map(e => [
-      e.exchangeId,
-      inWin(e),
-    ]),
-  )
-  assert.deepEqual(verdicts, {
-    early: false,
-    inside: true,
-    late: false,
-    straddle: true, // completion seq lists it after the probe, but it was sent before the probe completed
-    unstamped: true, // mixed stamps: unplaced (fail closed)
-    seqless: true,
-    statusless: false, // the order view seals a statusless fact (status 0): placed after the probe
-  })
-  // Two baselines: the window opens at the earliest; an arm between the baselines stays inside.
-  const b1 = x('b1', 2, { sentOrder: 2, doneOrder: 3 }),
-    b2 = x('b2', 4, { sentOrder: 6, doneOrder: 7 })
-  const { g: g2, f: f2 } = graphOf([...all, b1, b2])
-  const inBase = baselineWindowOf(g2, [b2, b1], f2(probe))
-  assert.equal(inBase(f2(inside)), true)
-  assert.equal(inBase(f2(early)), false)
-  assert.equal(inBase(f2(late)), false)
-  assert.equal(baselineWindowOf(g2, [], f2(probe))(f2(early)), true)
-  void f
-})
-
-test('isReadbackOfAnchor: request bodies compare only as the sealed view reads them', () => {
-  const read = (id: string, seq: number, body: unknown) =>
-    x(id, seq, { method: 'POST', path: '/api/items/query', requestBody: body })
-  const a = read('a', 1, '{"id": 4101}'),
-    same = read('b', 2, { id: 4101 }),
-    other = read('c', 3, '{"id":4102}')
-  const { f } = graphOf([a, same, other])
-  assert.equal(isReadbackOfAnchor(a, same, f(a), f(same)), true)
-  assert.equal(isReadbackOfAnchor(a, other, f(a), f(other)), false)
-})

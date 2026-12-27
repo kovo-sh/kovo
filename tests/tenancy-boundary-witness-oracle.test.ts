@@ -13,11 +13,12 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { evaluateBoundaryWitness, sharedCredentialExchange } from '../src/server/kernel/support/boundary-witness.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -83,7 +84,7 @@ function buildInput(c: CorpusCase, withFp = true): TenancyCanaryInput {
     transcript: exchanges.filter(e => !skip.has(e.exchangeId)),
   }
 }
-const run = (c: CorpusCase, withFp = true): TenancyCanaryVerdict => evaluateTenancyCanary(buildInput(c, withFp))
+const run = (c: CorpusCase, withFp = true): TenancyCanaryVerdict => judgeRecordedTenancy(buildInput(c, withFp))
 const sig = (v: TenancyCanaryVerdict): string => (v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`)
 
 const exOf = (c: CorpusCase, id: string): CorpusEx => c.exchanges.find(e => e.id === id)!
@@ -206,7 +207,7 @@ test('custody: one exchange record replayed with a conflicting credential finger
   const input = buildInput(byId('c10-tp-tenancy-classic-missing-guard-write'))
   const probe = input.probeExchange
   const forged = { ...probe, credentialFingerprint: 'f'.repeat(64) }
-  const v = evaluateTenancyCanary({ ...input, transcript: [...input.transcript!, forged] })
+  const v = judgeRecordedTenancy({ ...input, transcript: [...input.transcript!, forged] })
   assert.equal(v.confirmed, false, v.reason)
 })
 

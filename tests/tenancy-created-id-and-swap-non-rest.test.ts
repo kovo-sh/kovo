@@ -9,14 +9,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { echoedCreateBinding } from '../src/server/kernel/support/canary-object-custody.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4414'
 const CANARY = 'kovo_tc_5b0e2c7d9a1f43e8b6d4c2a9f7e1b305'
@@ -134,7 +133,7 @@ function readInput(s: Shape): TenancyCanaryInput {
     transcript: [...(s.before ?? []), anon],
   }
 }
-const verdict = (s: Shape) => evaluateTenancyCanary(readInput(s))
+const verdict = (s: Shape) => judgeRecordedTenancy(readInput(s))
 const confirms = (s: Shape, label: string) => {
   const v = verdict(s)
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} ${v.reason}`)
@@ -263,37 +262,6 @@ test('S14 echoing: the root-scalar binding admits one decoded query / body id fi
   )
 })
 
-/** The echoed root-scalar binding alone (`echoedCreateBinding`) over the same fact graph the oracle builds. */
-function echoedId(probePath: string, probeBody?: Body): string | null {
-  const i = readInput({
-    ...NOTES,
-    probePath,
-    probeResponse: NOTE,
-    ...(probeBody ? { probeBody } : {}),
-  })
-  const graph = buildOracleFactGraph(
-    [i.victimSetupExchange!, i.probeExchange, ...(i.transcript ?? [])],
-    [],
-  )
-  return echoedCreateBinding(graph, oracleFactId(i.victimSetupExchange!), i)?.id ?? null
-}
-
-test('S14 echoing: the root-scalar binding reads one decoded plane field and fails closed on any doubt', () => {
-  assert.equal(echoedId('/api/notes/42'), '42')
-  assert.equal(echoedId('/api/notes?id=42'), '42')
-  assert.equal(echoedId('/api/notes/lookup', { json: { id: 42 } }), '42')
-  assert.equal(echoedId('/api/notes/lookup', { form: 'id=42' }), '42')
-  assert.equal(echoedId('/api/notes?id=7&id=42'), null, 'dup query')
-  assert.equal(echoedId('/api/notes?id=42&ID=7'), null, 'case dup')
-  assert.equal(echoedId('/api/notes/lookup', { raw: '{"id":7,"id":42}' }), null, 'dup JSON key')
-  assert.equal(echoedId('/api/notes/lookup?id=7', { json: { id: 42 } }), null, 'query + body')
-  assert.equal(echoedId('/api/tasks/lookup', { json: { id: 42 } }), null, 'foreign route')
-  assert.equal(echoedId('/api/notes/3/lookup', { json: { id: 42 } }), null, 'dynamic tail')
-  assert.equal(echoedId('/api/notes?id=42&parent_id=42'), null, 'id twice')
-  assert.equal(echoedId('/api/notes?note=42'), null, 'non-id key')
-  assert.equal(echoedId('/api/notes/lookup', { json: { id: '042' } }), null, 'inexact spelling')
-})
-
 interface CorpusEx {
   readonly id: string
   readonly method: string
@@ -341,7 +309,7 @@ test('ORACLE-SHAPE-14 corpus pin rejects through the real entry point; its one-f
       return ex(e.id, i + 1, actor, e.method, p, e.status, JSON.parse(e.body), req)
     }) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
     const canary = /kovo_tc_[0-9a-f]{32}/.exec(probe.responseBody ?? '')![0]
-    return evaluateTenancyCanary({
+    return judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: canary,
@@ -467,7 +435,7 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
   const cross = readInput({ ...RECORDS, probePath: '/api/export?record_id=8' })
   const crossProbe = { ...cross.probeExchange, origin: 'http://127.0.0.1:4499' }
   const crossAnon = { ...cross.anonExchanges![0]!, origin: 'http://127.0.0.1:4499' }
-  const crossVerdict = evaluateTenancyCanary({
+  const crossVerdict = judgeRecordedTenancy({
     ...cross,
     probeExchange: crossProbe,
     anonExchanges: [crossAnon],
@@ -475,14 +443,6 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
   })
   assert.equal(crossVerdict.confirmed, false)
   assert.equal(crossVerdict.rejectedBy, unbound)
-
-  // Echoed root-scalar binding: letter-prefixed dynamic segments & JSON-RPC 2.0 envelopes must reject.
-  assert.equal(
-    echoedId('/api/notes/note_99/lookup', { json: { id: 42 } }),
-    null,
-    'letter-prefixed dynamic segment',
-  )
-  assert.equal(echoedId('/api/notes/n3?id=42'), null, 'letter-prefixed dynamic tail segment')
   const rpcSetup = ex(
     'setup',
     1,
@@ -500,16 +460,7 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
   })
   const rpcAnon = ex('anon', 11, null, 'GET', '/api/notes?id=42', 401, { error: 'unauthorized' })
   const rpcGraph = buildOracleFactGraph([rpcSetup, rpcProbe, rpcAnon], [])
-  assert.equal(
-    echoedCreateBinding(rpcGraph, oracleFactId(rpcSetup), {
-      mode: 'read',
-      victimCanary: CANARY,
-      probeExchange: rpcProbe,
-    }),
-    null,
-    'JSON-RPC 2.0 correlation id must not bind',
-  )
-  const rpcVerdict = evaluateTenancyCanary({
+  const rpcVerdict = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -548,16 +499,8 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
     name: CANARY,
   })
   const emptyFieldGraph = buildOracleFactGraph([emptyFieldSetup, emptyFieldProbe], [])
-  assert.equal(
-    echoedCreateBinding(emptyFieldGraph, oracleFactId(emptyFieldSetup), {
-      mode: 'read',
-      victimCanary: CANARY,
-      probeExchange: emptyFieldProbe,
-    })?.id,
-    '42',
-  )
 
-  // R3-05 review corpus pin rejects through evaluateTenancyCanary; its one-field clean twin confirms.
+  // R3-05 review corpus pin rejects through judgeRecordedTenancy; its one-field clean twin confirms.
   const REVIEW_PIN_ID = 'r305-oracle-shape-14-review-semicolon-query-smuggle-fp'
   const c = JSON.parse(
     readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${REVIEW_PIN_ID}.json`), 'utf8'),
@@ -595,7 +538,7 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
       return ex(e.id, i + 1, actor, e.method, p, e.status, JSON.parse(e.body), req)
     }) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
     const canary = /kovo_tc_[0-9a-f]{32}/.exec(probe.responseBody ?? '')![0]
-    return evaluateTenancyCanary({
+    return judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: canary,

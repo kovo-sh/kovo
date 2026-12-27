@@ -11,8 +11,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4492'
 const CANARY = 'kovo_tc_5e1b9c3a7d2f4e8b6a0c9d3f1e7b5a28'
@@ -76,7 +76,7 @@ function verdict(prior: readonly TenancyCanaryExchange[]) {
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   }
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

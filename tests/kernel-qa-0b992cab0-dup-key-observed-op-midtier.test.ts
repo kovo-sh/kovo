@@ -16,8 +16,8 @@ import {
   sameRecordOperation,
   type RecordedStepEntry,
 } from '../src/server/kernel/support/observed-operation.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const q = encodeURIComponent
@@ -202,7 +202,7 @@ function peerWrite(
   )
   const after = ex('after', 11, 'a', 'GET', { id: 7713, text: MUT })
   const anon = ex('anon', 12, null, 'PUT', 'Unauthorized', { status: 401, req })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: VC,

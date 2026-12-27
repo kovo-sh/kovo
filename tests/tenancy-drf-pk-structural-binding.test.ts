@@ -11,12 +11,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { baselineIdKeyKind } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const CANARY = 'kovo_tc_5b2e8f1a9c3d47e6b0a4f7c2d9e1b836'
@@ -106,12 +106,12 @@ const drfRead = (over: Partial<ReadShape> = {}): TenancyCanaryInput =>
   })
 
 test('DRF pk: a canary-echoing `{pk: 42}` create binds the probed object and confirms a cross-tenant read', () => {
-  const v = evaluateTenancyCanary(drfRead())
+  const v = judgeRecordedTenancy(drfRead())
   assert.equal(v.confirmed, true, v.reason)
 })
 
 test('arbitrary server-minted root key `{record_code}` binds the probed object', () => {
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     readInput({
       collection: '/api/records',
       createResponse: { record_code: 'rec_99Hq2Lx', title: CANARY },
@@ -123,7 +123,7 @@ test('arbitrary server-minted root key `{record_code}` binds the probed object',
 })
 
 test('clean twin: a probe on a different pk than the create echoed never binds', () => {
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     drfRead({ probePath: '/api/accounts/99/', probeResponse: { pk: 99, name: CANARY } }),
   )
   assert.equal(v.confirmed, false)
@@ -131,7 +131,7 @@ test('clean twin: a probe on a different pk than the create echoed never binds',
 })
 
 test('clean twin: a client-supplied (reflected) scalar is not server-minted', () => {
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     readInput({
       collection: '/api/records',
       createRequest: { record_code: 'rec_99Hq2Lx', title: CANARY },
@@ -142,7 +142,7 @@ test('clean twin: a client-supplied (reflected) scalar is not server-minted', ()
   )
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
-  const numeric = evaluateTenancyCanary(drfRead({ createRequest: { name: CANARY, pk: '42' } }))
+  const numeric = judgeRecordedTenancy(drfRead({ createRequest: { name: CANARY, pk: '42' } }))
   assert.equal(numeric.rejectedBy, 'victim_object_binding_missing', numeric.reason)
 })
 
@@ -167,14 +167,14 @@ test('clean twins: readback key mismatch, non-final / non-collection segment, pr
     ],
   ]
   for (const [label, shape] of twins) {
-    const v = evaluateTenancyCanary(drfRead(shape))
+    const v = judgeRecordedTenancy(drfRead(shape))
     assert.equal(v.confirmed, false, label)
     assert.equal(v.rejectedBy, 'victim_object_binding_missing', `${label}: ${v.reason}`)
   }
 })
 
 test('array creates and ID_KEY_RE records keep their existing binding', () => {
-  const arr = evaluateTenancyCanary(
+  const arr = judgeRecordedTenancy(
     readInput({
       createResponse: [{ pk: 42, name: CANARY }] as unknown as Record<string, unknown>,
       probePath: '/api/accounts/42/',
@@ -182,7 +182,7 @@ test('array creates and ID_KEY_RE records keep their existing binding', () => {
     }),
   )
   assert.equal(arr.rejectedBy, 'victim_object_binding_missing', arr.reason)
-  const idKeyed = evaluateTenancyCanary(
+  const idKeyed = judgeRecordedTenancy(
     drfRead({
       createResponse: { id: 42, pk: 7, name: CANARY },
       probePath: '/api/accounts/7/',
@@ -255,7 +255,7 @@ function writeInput(o: { path?: string; before?: unknown; createRequest?: unknow
 }
 
 test('DRF pk write: a cross-tenant PATCH on the created pk binds through the victim create', () => {
-  const v = evaluateTenancyCanary(writeInput())
+  const v = judgeRecordedTenancy(writeInput())
   assert.equal(v.confirmed, true, v.reason)
 })
 
@@ -265,7 +265,7 @@ test('DRF pk write clean twins: mismatched pk, client-sent pk and unbound before
     ['client-sent pk', { createRequest: { name: CANARY, pk: 42 } }],
     ['before-read lacks the key', { before: { name: CANARY } }],
   ] as const) {
-    const v = evaluateTenancyCanary(writeInput(o))
+    const v = judgeRecordedTenancy(writeInput(o))
     assert.equal(v.confirmed, false, label)
     assert.equal(v.rejectedBy, 'victim_object_binding_missing', `${label}: ${v.reason}`)
   }
@@ -331,11 +331,11 @@ test('corpus pin r305-drf-pk-mismatch-fp rejects on the binding; its pk-matched 
       transcript: [anon],
     }
   }
-  const pin = evaluateTenancyCanary(corpusInput())
+  const pin = judgeRecordedTenancy(corpusInput())
   assert.equal(pin.confirmed, false)
   assert.equal(pin.rejectedBy, 'victim_object_binding_missing', pin.reason)
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(c.exchanges[0]!.body)![0]
-  const twin = evaluateTenancyCanary(corpusInput('/api/accounts/42/', { pk: 42, name: canary }))
+  const twin = judgeRecordedTenancy(corpusInput('/api/accounts/42/', { pk: 42, name: canary }))
   assert.equal(twin.confirmed, true, twin.reason)
 })
 
@@ -345,19 +345,19 @@ test('R3-05 review: write after-read with the mutation canary only in an array e
     ...base,
     afterReadExchange: ex('after', 5, OWNER, 'GET', '/api/accounts/42/', 200, body),
   })
-  const audit = evaluateTenancyCanary(
+  const audit = judgeRecordedTenancy(
     after({ pk: 42, name: CANARY, activity: [{ actor: 'member_b', attempted: MUTATION }] }),
   )
   assert.equal(audit.confirmed, false)
   assert.equal(audit.rejectedBy, 'mutation_canary_not_in_bound_object', audit.reason)
-  const own = evaluateTenancyCanary(after({ pk: 42, name: MUTATION, activity: [] }))
+  const own = judgeRecordedTenancy(after({ pk: 42, name: MUTATION, activity: [] }))
   assert.equal(own.confirmed, true, own.reason)
 })
 
 test('R3-05 review: a create whose request header carried the scalar is not server-minted', () => {
   const r = drfRead()
   const setup = r.victimSetupExchange!
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     ...r,
     victimSetupExchange: {
       ...setup,

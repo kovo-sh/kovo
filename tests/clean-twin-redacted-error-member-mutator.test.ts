@@ -13,9 +13,9 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SEED = 'tests/parity/corpus/v10-tenancy-canary-sanitized-subset-full-object-read-tp.json'
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
@@ -28,7 +28,7 @@ function seed(): FuzzSubject {
 }
 const verdict = (s: FuzzSubject) => {
   assert.ok(s.kind === 'oracle_input')
-  return evaluateTenancyCanary(s.input as TenancyCanaryInput)
+  return judgeRecordedTenancy(s.input as TenancyCanaryInput)
 }
 
 test('Family BB: the seed confirms and every error member withheld from the prober rejects', () => {

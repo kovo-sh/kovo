@@ -10,7 +10,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
@@ -20,6 +19,7 @@ import {
   type PreRegistrationInput,
   type SequentialPredictionInput,
 } from '../src/server/kernel/oracles/tenancy-handle-squat.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -653,7 +653,7 @@ describe('tenancy_handle_squat non-interference with tenancy_canary', () => {
     it(`${name}: confirmed here, still rejected by evaluateTenancyCanary`, () => {
       const hs = evaluateTenancyHandleSquat(i)
       assert.equal(hs.confirmed, true, hs.reason)
-      const tc = evaluateTenancyCanary(asCanaryInput(i))
+      const tc = judgeRecordedTenancy(asCanaryInput(i))
       assert.equal(tc.confirmed, false, tc.reason)
     })
 })

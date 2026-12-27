@@ -19,13 +19,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { armIdentitiesAdmit } from '../src/server/kernel/support/arm-identity-relation.ts'
 import {
   freezeHostArmIdentity,
   type HostArmIdentity,
 } from '../src/server/core/ports/arm-identity-port.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-recall-659010daa3-guest-control-caller-cred-fp'
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -134,7 +134,7 @@ function verdict(v: Variant = {}): string {
     assert.ok(x, id)
     return x
   }
-  const r = evaluateTenancyCanary({
+  const r = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: VC,

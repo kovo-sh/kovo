@@ -5,12 +5,12 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { evaluateTenancyCanary } from '../../src/server/kernel/index.ts'
 import {
   corpusTenancyInput,
   loadInlineTenancyCorpus,
   type PinnedCorpusCase,
 } from './ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './recorded-tenancy-round.ts'
 
 type CorpusExchange = PinnedCorpusCase['exchanges'][number]
 interface PinShape {
@@ -50,7 +50,7 @@ export function variantOf(
 }
 
 /** The kernel verdict of a pinned case (the exact input `tests/kernel-parity-pin.test.ts` feeds). */
-export const pinnedVerdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+export const pinnedVerdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
 
 /** The committed `tests/parity/pin-signatures/<id>.json` signature. */
 export function pinSignature(id: string): { readonly id: string; readonly signature: string } {

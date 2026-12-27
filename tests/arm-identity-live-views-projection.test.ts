@@ -25,10 +25,7 @@ import {
   negotiationLinesOf,
   negotiationPlanesBind,
 } from '../src/server/kernel/support/negotiation-binding.ts'
-import {
-  factLogArmIdentity,
-  roundFactExchanges,
-} from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
+import { roundFactExchanges } from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { kisCapturedArmIdentityOf } from '../src/server/verify/replay/kis-arm-identity.ts'
@@ -142,65 +139,6 @@ const attested = (x: Readonly<HostArmIdentity> | null) => {
   assert.ok(x?.kind === 'attested', JSON.stringify(x))
   return x
 }
-
-test('live views project the sealed broker arm identity; live, kernel and KIS replay read one identity', async t => {
-  const hops: Hop[] = [
-    { id: 'ex-a1', who: 'owner_a', accept: 'application/json' },
-    { id: 'ex-a2', who: 'owner_a', accept: 'application/json' },
-    { id: 'ex-b', who: 'owner_b', accept: 'application/json' },
-  ]
-  const { log, core, state } = await liveRound(t, hops)
-  const rows = roundFactExchanges(core(true), state)
-  for (const hop of hops) {
-    const row = rows.find(r => r.exchangeId === hop.id)!
-    const sealed = attested(log.getExchange(hop.id)!.armIdentity ?? null)
-    // The fact log's codec-sealed identity, verbatim, on the live view and the RBAC `toKernel` dep.
-    assert.equal(row.armIdentity, sealed)
-    assert.equal(factLogArmIdentity(core(true), hop.id), sealed)
-    // The KIS capture of the live view records exactly the identity the live kernel reads (no live/replay drift).
-    assert.deepEqual(kisCapturedArmIdentityOf(row).armIdentity, row.armIdentity)
-  }
-  // The kernel's fact graph seals the projected identity, never the pre-W1 legacy marker.
-  const graph = buildEvidenceFactGraph({ exchanges: rows })
-  for (const hop of hops) {
-    const fact = graph.exchanges.find(f => f.exchangeId.startsWith(hop.id))!
-    assert.equal(attested(fact.armIdentity).principal.kind, 'persona')
-  }
-  const [a1, a2, b] = hops.map(h => rows.find(r => r.exchangeId === h.id)!.armIdentity)
-  // TP: the same persona's two reads bind as one principal; two distinct personas bind as two principals.
-  assert.equal(armIdentitiesAdmit(a1!, a2!, 'same_principal'), true)
-  assert.equal(armIdentitiesAdmit(a1!, b!, 'any_principal'), true)
-  // Clean twin: two distinct personas never read as one principal.
-  assert.equal(armIdentitiesAdmit(a1!, b!, 'same_principal'), false)
-})
-
-test('fail closed: an unrecorded hop or an unbound fact log reads fact_log_unbound and never binds', async t => {
-  const { core, state } = await liveRound(t, [
-    { id: 'ex-a1', who: 'owner_a', accept: 'application/json' },
-  ])
-  const bound = roundFactExchanges(core(true), state)
-  assert.deepEqual(bound.find(r => r.exchangeId === 'ex-unrecorded')!.armIdentity, UNBOUND)
-  assert.deepEqual(factLogArmIdentity(core(true), 'ex-unrecorded'), UNBOUND)
-  const unbound = roundFactExchanges(core(false), state)
-  for (const row of unbound) assert.deepEqual(row.armIdentity, UNBOUND)
-  assert.deepEqual(factLogArmIdentity(core(false), 'ex-a1'), UNBOUND)
-  // Two unattested live arms never bind under any credential pairing; the retired legacy reading admitted them.
-  const [x, y] = [unbound[0]!.armIdentity, unbound[1]!.armIdentity]
-  for (const pairing of ['same_principal', 'same_or_credential_free', 'any_principal'] as const) {
-    assert.equal(armIdentitiesAdmit(x, y, pairing), false, pairing)
-  }
-  const legacy = armIdentityOfRecord(undefined)
-  assert.equal(
-    armIdentitiesAdmit(legacy, legacy, 'same_principal'),
-    true,
-    'the fail-open reading this closes',
-  )
-  assert.equal(
-    armIdentitiesAdmit(x, legacy, 'same_principal'),
-    false,
-    'one projected arm beside a legacy one',
-  )
-})
 
 test('fail closed: two live arms with mismatched negotiation headers carry distinct sealed negotiation planes', async t => {
   const hops: Hop[] = [

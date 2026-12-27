@@ -12,13 +12,13 @@ import { randomUUID } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
 import { test, type TestContext } from 'node:test'
 
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const CANARY = 'kovo_tc_3d9e1f7a5b2c4086b1d9e3f5a7c20b91'
@@ -99,7 +99,7 @@ const galleryRead = (description: string) =>
 
 test('clean twin: the prober source read already serves the copied canary -> attacker_already_entitled', () => {
   for (const read of [itemRead(CANARY), itemRead(CANARY, 5), galleryRead(CANARY)]) {
-    const v = evaluateTenancyCanary(derivedRead(false, [read]))
+    const v = judgeRecordedTenancy(derivedRead(false, [read]))
     assert.equal(v.confirmed, false, read.path)
     assert.equal(v.rejectedBy, 'attacker_already_entitled', `${read.path}: ${v.reason}`)
   }
@@ -107,14 +107,14 @@ test('clean twin: the prober source read already serves the copied canary -> att
 
 test('vulnerable twin: the source read serves no canary, the derived secret leak still confirms', () => {
   for (const reads of [[], [itemRead('public')], [galleryRead('public')]]) {
-    const v = evaluateTenancyCanary(derivedRead(true, reads))
+    const v = judgeRecordedTenancy(derivedRead(true, reads))
     assert.equal(v.confirmed, true, v.reason)
   }
 })
 
 test('a source read whose request carries the canary is reflection, never entitlement', () => {
   const reflected = ex('src', 2, PROBER, 'GET', `${ITEM}?q=${CANARY}`, 200, card(CANARY))
-  const v = evaluateTenancyCanary(derivedRead(true, [reflected]))
+  const v = judgeRecordedTenancy(derivedRead(true, [reflected]))
   assert.notEqual(v.rejectedBy, 'attacker_already_entitled', v.reason)
 })
 
@@ -123,7 +123,7 @@ test('a direct exact-object GET probe keeps the skip: an earlier prober read of 
   const earlier = ex('earlier', 2, PROBER, 'GET', `${ITEM}?v=1`, 200, card(CANARY))
   const probe = ex('probe', 4, PROBER, 'GET', ITEM, 200, card(CANARY))
   const anon = ex('anon', 6, null, 'GET', ITEM, 401, { error: 'auth' })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     ...derivedRead(false, []),
     probeExchange: probe,
     anonExchanges: [anon],

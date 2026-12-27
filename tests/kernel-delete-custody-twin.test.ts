@@ -10,11 +10,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_4d9a2f7c1e8b3a6d0c5f9e2b7a4d1c8f'
 const ORIGIN = 'http://127.0.0.1'
@@ -130,14 +130,14 @@ function deleteInput(
   }
 }
 const verdict = (input: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
 }
-const code = (input: TenancyCanaryInput) => evaluateTenancyCanary(input).rejectedBy
+const code = (input: TenancyCanaryInput) => judgeRecordedTenancy(input).rejectedBy
 
 describe('delete custody twin: the owner readback proves the delete', () => {
   it('an empty 204 foreign delete + owner 404 confirms without any canary echo', () => {
-    const v = evaluateTenancyCanary(deleteInput())
+    const v = judgeRecordedTenancy(deleteInput())
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.mode, 'delete')
   })

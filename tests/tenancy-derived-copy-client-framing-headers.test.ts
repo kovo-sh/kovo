@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const BODY_KEY_PIN = 'tests/parity/corpus/r305-pgi-optc-owner-sent-clone-key-cad31cdcf42c-fp.json'
 const HEADER_KEY_PIN =
@@ -38,18 +38,18 @@ const withClient = (c: PinnedCorpusCase, keyless: boolean): PinnedCorpusCase => 
 
 describe('P0 04b780a33b66: client framing headers never feed the derived_copy owner-sent veto @kernel', () => {
   it('a keyless cross-tenant clone over one shared Chromium client confirms (recall kept)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(withClient(load(BODY_KEY_PIN), true)))
+    const v = judgeRecordedTenancy(corpusTenancyInput(withClient(load(BODY_KEY_PIN), true)))
     assert.equal(v.confirmed, true, v.reason)
   })
 
   it('the owner-sent body clone key still vetoes over the shared client (cad31cdcf42c path)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(withClient(load(BODY_KEY_PIN), false)))
+    const v = judgeRecordedTenancy(corpusTenancyInput(withClient(load(BODY_KEY_PIN), false)))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
   it('an owner-sent clone-key header both tenants sent still vetoes on the setup exchange (0 FP)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(load(HEADER_KEY_PIN)))
+    const v = judgeRecordedTenancy(corpusTenancyInput(load(HEADER_KEY_PIN)))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
     assert.deepEqual(
@@ -60,7 +60,7 @@ describe('P0 04b780a33b66: client framing headers never feed the derived_copy ow
 
   it('the same round without the clone-key header confirms (the pin isolates the header plane)', () => {
     const c = load(HEADER_KEY_PIN)
-    const v = assessDerivedCopy(
+    const v = judgeRecordedTenancy(
       corpusTenancyInput({
         ...c,
         exchanges: c.exchanges.map(e => {
@@ -73,11 +73,11 @@ describe('P0 04b780a33b66: client framing headers never feed the derived_copy ow
   })
 
   it('an owner-sent key under an app-defined Sec-* name still vetoes; only Sec-CH-* / Sec-Fetch-* are framing', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(load(SEC_KEY_PIN)))
+    const v = judgeRecordedTenancy(corpusTenancyInput(load(SEC_KEY_PIN)))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
     const c = load(SEC_KEY_PIN)
-    const keyless = assessDerivedCopy(
+    const keyless = judgeRecordedTenancy(
       corpusTenancyInput({
         ...c,
         exchanges: c.exchanges.map(e => {

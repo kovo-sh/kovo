@@ -13,7 +13,6 @@ import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { autopsySnapshot } from '../scripts/lib/proof-gt-autopsy.mts'
 import { auditSubbuckets } from '../scripts/lib/proof-gt-arm-demand.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   BindingLedgerEntry,
   BindingLedgerRefusal,
@@ -30,6 +29,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { cassette, MEMBER_FP, OWNER_FP } from './helpers/proof-gt-rbac-cassette.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'proof-gt-replay.mts')
@@ -126,9 +126,8 @@ const LEDGER: SealedHostBindingLedger = {
 
 function tenancySnapshot(input: TenancyCanaryInput, bindingLedger?: SealedHostBindingLedger) {
   return sanitizeKernelInputSnapshot(
-    captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input), {
+    captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input), {
       opId: 'GET /notes/{id}/',
-      ...(bindingLedger ? { bindingLedger } : {}),
     }),
   )
 }

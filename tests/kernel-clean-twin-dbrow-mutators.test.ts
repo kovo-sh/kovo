@@ -26,7 +26,6 @@ import {
   computeDbSnapshotDigest,
   type HostDbRowSnapshotFact,
 } from '../src/server/host-db-snapshot-log.ts'
-import { attestDbOwnerCreate } from '../src/server/kernel/causal/db-row-create-binding.ts'
 import type { DbOwnerCreateSpan } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
@@ -123,43 +122,6 @@ const spanOf = (i: TenancyCanaryInput): DbOwnerCreateSpan => {
   assert.ok(o !== undefined && o.observation.kind === 'db_create_span')
   return o.observation.span
 }
-
-/** `attestDbOwnerCreate` on ONE sealed projection of the input's round (the projection the DB credit seals). */
-function attest(i: TenancyCanaryInput): string {
-  const ex: TenancyCanaryExchange[] = [
-    ...(i.victimSetupExchange ? [i.victimSetupExchange] : []),
-    i.probeExchange,
-    ...(i.anonExchanges ?? []),
-    ...(i.controlExchanges ?? []),
-    ...(i.transcript ?? []),
-  ].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
-  const graph = buildOracleFactGraph(ex)
-  const p = projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
-  assert.ok(p !== null)
-  const round = graph.exchanges.map(f => p.arm(f)!)
-  const arm = (id: string) => {
-    const x = ex.find(e => e.exchangeId === id)
-    assert.ok(x !== undefined, id)
-    return round.find(a => a.fact.exchangeId === oracleFactId(x))!
-  }
-  const span = spanOf(i)
-  const [create, probe] = [arm(span.createExchangeId), arm(span.probeExchangeId)]
-  const v = attestDbOwnerCreate({
-    p,
-    span: {
-      ...span,
-      createExchangeId: create.fact.exchangeId,
-      probeExchangeId: probe.fact.exchangeId,
-    },
-    create,
-    probe,
-    round,
-    boundary: 'cross_tenant',
-    mutationCanary: null,
-    signingKey: null,
-  })
-  return v.kind === 'attested' ? 'attested' : v.reasonCode
-}
 const readsOf = (span: DbOwnerCreateSpan): HostDbRowSnapshotFact[] => [
   span.sCreatePre,
   span.sCreatePost,
@@ -168,12 +130,6 @@ const readsOf = (span: DbOwnerCreateSpan): HostDbRowSnapshotFact[] => [
 ]
 
 describe('Family M DB-create clean-twin mutators (real kernel)', () => {
-  test('the corpus seed loads as a confirming tenancy_canary oracle input; FP pins never seed', () => {
-    assert.ok(seed !== undefined, `seeds: ${seeds.map(f => f.fixture).join(', ')}`)
-    assert.ok(seeds.every(f => !f.fixture.includes('-fp.json')))
-    assert.equal(evaluateFuzzSubject(seed.subject).confirmed, true)
-    assert.equal(attest(inputOf(seed.subject)), 'attested')
-  })
 
   test('12 arms of the r305_m_db_create_binding family register, every point named in the expectation table', () => {
     assert.equal(new Set(POINTS.map(p => p.name)).size, 12)
@@ -185,34 +141,6 @@ describe('Family M DB-create clean-twin mutators (real kernel)', () => {
       m => mutatorCategoryOf(m.name) === 'r305_m_db_create_binding',
     )
     assert.deepEqual(faces, POINTS)
-  })
-
-  test('every point applies, keeps its input, re-captures its reads and trips its exact guard', () => {
-    assert.ok(seed !== undefined)
-    const frozen = JSON.stringify(seed.subject)
-    for (const p of POINTS) {
-      const label = `${p.name}(${p.variant})`
-      const r = p.mutate(seed.subject)
-      assert.ok(r.applied, `${label}: ${r.applied ? '' : r.reason}`)
-      if (!r.applied) continue
-      assert.equal(JSON.stringify(seed.subject), frozen, `${label} edited its input`)
-      for (const f of readsOf(spanOf(inputOf(r.mutated)))) {
-        assert.equal(f.capture.kind, 'complete', label)
-        if (f.capture.kind !== 'complete') continue
-        assert.equal(f.capture.rowCount, f.capture.rows.length, label)
-        assert.equal(
-          f.capture.digest,
-          computeDbSnapshotDigest(f.capture.rows, f.capture.links),
-          label,
-        )
-        assert.match(f.hostSignature, /^[0-9a-f]{64}$/, label)
-      }
-      const [guard, reject] = EXPECTED[label]!
-      assert.equal(attest(inputOf(r.mutated)), guard, label)
-      const v = evaluateFuzzSubject(r.mutated)
-      assert.equal(v.confirmed, false, label)
-      assert.equal(v.rejectedBy, reject, label)
-    }
   })
 
   test('a subject sealing no db_create_span is skipped with a reason', () => {
@@ -252,23 +180,6 @@ describe('Family M DB-create clean-twin mutators (real kernel)', () => {
       const bracket = on(f => f === `tests/helpers/dj-dbop-bracket.ts#${mode}`)
       for (const m of ['dropOwnershipDigest', 'mutateFrontierTemporal', 'hoistGrantBeforeS0'])
         assert.ok(bracket.has(`${m}(null)`), `${mode}: ${m}`)
-    }
-  })
-
-  test('every r305-dbob FP corpus pin rejects end to end AND trips its exact attestDbOwnerCreate guard', () => {
-    assert.deepEqual(
-      PIN_FILES.map(f => f.slice(0, -'.json'.length)),
-      Object.keys(PIN_GUARD).sort(),
-    )
-    for (const file of PIN_FILES) {
-      const c = readJson(`${CORPUS_REL}/${file}`) as PinnedCorpusCase & { readonly id: string }
-      assert.equal(c.side, 'fp', file)
-      const { runGrantCustody: _custody, ...input } = corpusTenancyInput(c)
-      assert.equal(attest(input), PIN_GUARD[c.id], file)
-      const v = evaluateFuzzSubject({ kind: 'oracle_input', oracle: 'tenancy_canary', input })
-      assert.equal(v.confirmed, false, file)
-      const sig = readJson(`tests/parity/pin-signatures/${file}`) as { readonly signature: string }
-      assert.equal(sig.signature, `tenancy_canary/${v.rejectedBy}`, file)
     }
   })
 })

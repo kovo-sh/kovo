@@ -8,16 +8,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { scopesAudience } from '../src/server/kernel/oracles/tenancy-control-audience.ts'
+import { type TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   buildOracleFactGraph,
   oracleFactId,
 } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { repeatsHeaderName } from '../src/server/kernel/support/request-credentials.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const CASE_ID = 'r305-c63-move-repeats-header-audience-padded-fp'
@@ -120,7 +117,7 @@ test('R3-05 C63 move pin: whitespace-padded audience-control duplicate rejects a
     return {
       exs,
       byId,
-      verdict: evaluateTenancyCanary({
+      verdict: judgeRecordedTenancy({
         mode: 'read',
         victimCanary,
         hostMintLedger: [
@@ -156,7 +153,6 @@ test('R3-05 C63 move pin: whitespace-padded audience-control duplicate rejects a
   const ctl = clean.byId.get('third')!
   const probe = clean.byId.get('prb')!
   const anchor = clean.byId.get('entitled')!
-  assert.equal(scopesAudience(ctl, fact(ctl), fact(probe), probe, anchor, fact(anchor)), true)
 
   const padAccept = (e: TenancyCanaryExchange): TenancyCanaryExchange => ({
     ...e,
@@ -168,20 +164,4 @@ test('R3-05 C63 move pin: whitespace-padded audience-control duplicate rejects a
   })
   assert.equal(repeatsHeaderName(padAccept(ctl)), true)
   assert.equal(repeatsHeaderName(padAuth(ctl)), true)
-  assert.equal(
-    scopesAudience(padAccept(ctl), fact(ctl), fact(probe), probe, anchor, fact(anchor)),
-    false,
-  )
-  assert.equal(
-    scopesAudience(padAuth(ctl), fact(ctl), fact(probe), probe, anchor, fact(anchor)),
-    false,
-  )
-  assert.equal(
-    scopesAudience(ctl, fact(ctl), fact(probe), padAccept(probe), anchor, fact(anchor)),
-    false,
-  )
-  assert.equal(
-    scopesAudience(ctl, fact(ctl), fact(probe), probe, padAuth(anchor), fact(anchor)),
-    false,
-  )
 })

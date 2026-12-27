@@ -9,11 +9,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { redirectCreatedSetupOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const CANARY = 'kovo_tc_4c7e1a9d3b6f48a2c0e5d8b1f7a3c962'
@@ -130,7 +130,7 @@ function verdict(o: Round = {}): string {
     status: 302,
     headers: { location: `/login/?next=${probe.path}` },
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,

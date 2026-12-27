@@ -14,13 +14,8 @@ import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import {
-  createKernel,
-  evaluateTenancyCanary,
-  type CausalProofFacadeResult,
-  type CausalProofRequest,
-} from '../src/server/kernel/index.ts'
-import { deleteHeld, transcriptDeleteHeld } from '../src/server/kernel/support/delete-held.ts'
+import { createKernel, type CausalProofFacadeResult, type CausalProofRequest } from '../src/server/kernel/index.ts'
+import { deleteHeld } from '../src/server/kernel/support/delete-held.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -32,6 +27,7 @@ import {
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/delete-held-one-predicate.mts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const JSON_HDR = { 'content-type': 'application/json' }
 const NOT_FOUND = '{"error":"not_found"}'
@@ -125,18 +121,6 @@ describe('deleteHeld: the one predicate (unit)', () => {
     const { readback } = round([])
     const other = round([]).p
     assert.equal(deleteHeld(other, readback, readback), false)
-  })
-  test('transcriptDeleteHeld: the fact-graph entry seals the transcript and judges the same way', () => {
-    const raws = [
-      { tag: 'readback', raw: get('owner', 404, NOT_FOUND) },
-      { tag: 'later', raw: get('owner', 200, { id: '42' }) },
-    ]
-    const facts = buildEvidenceFactGraph({ exchanges: ordered(ORIGIN, raws) }).exchanges
-    const wireOnly = { kind: 'wire_not_found_only' } as const
-    assert.equal(transcriptDeleteHeld(facts, facts[0]!, wireOnly), false)
-    assert.equal(transcriptDeleteHeld(facts.slice(0, 1), facts[0]!, wireOnly), true)
-    // A readback outside the sealed transcript fails closed.
-    assert.equal(transcriptDeleteHeld(facts.slice(1), facts[0]!, wireOnly), false)
   })
   // recall-66fc7a5ad3: a caller whose credit reads a whole `2xx` as gone states that reading as its polarity.
   const goneList = { items: [], page: 1 }
@@ -369,7 +353,7 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
     later: readonly TenancyCanaryExchange[],
     after?: TenancyCanaryExchange,
   ): string => {
-    const v = evaluateTenancyCanary(input(later, after))
+    const v = judgeRecordedTenancy(input(later, after))
     return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
   }
 

@@ -16,8 +16,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3'
 const UNBOUND = 'victim_object_binding_missing'
@@ -126,7 +126,7 @@ function capsule(s: Spec): PinnedCorpusCase {
 }
 
 const verdict = (c: PinnedCorpusCase): string => {
-  const v = evaluateTenancyCanary(corpusTenancyInput(c))
+  const v = judgeRecordedTenancy(corpusTenancyInput(c))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const pinned = (name: string): PinnedCorpusCase =>

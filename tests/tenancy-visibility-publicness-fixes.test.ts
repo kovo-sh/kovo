@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   buildOracleFactGraph,
@@ -20,6 +19,7 @@ import {
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const flagged = (node: unknown): boolean =>
   objectHasShareKey(node) || objectHasPublicShareIntent(node)
@@ -160,14 +160,14 @@ function toEx(ex: CorpusEx, seq: number, rewrite: (b: string) => string): Tenanc
     actorRole: p?.role ?? null,
   }
 }
-function readVerdict(rewrite: (b: string) => string): ReturnType<typeof evaluateTenancyCanary> {
+function readVerdict(rewrite: (b: string) => string): ReturnType<typeof judgeRecordedTenancy> {
   const [setup, prb, anon] = CASE.exchanges.map((ex, i) => toEx(ex, i + 1, rewrite)) as [
     TenancyCanaryExchange,
     TenancyCanaryExchange,
     TenancyCanaryExchange,
   ]
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,
@@ -229,7 +229,7 @@ test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes
   ]
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
   const run = (s: TenancyCanaryExchange) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: canary,

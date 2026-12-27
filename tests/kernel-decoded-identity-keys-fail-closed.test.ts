@@ -20,7 +20,6 @@ import {
   buildEvidenceFactGraph,
   type RawFactExchangeInput,
 } from '../src/server/kernel/fact-graph/index.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   assessCapabilityDominance,
@@ -30,6 +29,7 @@ import {
 } from '../src/server/kernel/support/capability-lattice.ts'
 import { main } from '../scripts/check-lossless-binding-firewall.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -64,7 +64,7 @@ describe('bh-proof-d3b9c4fcf-5: tenancy_canary denial control under a repeated q
   it('corpus pin: the repeated-key control rejects, its single-reading clean twin confirms', () => {
     assert.equal(CORPUS.side, 'fp')
     for (const p of CORPUS.c21Pins) {
-      const v = evaluateTenancyCanary(p.input)
+      const v = judgeRecordedTenancy(p.input)
       if (p.side === 'tp') {
         assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
         assert.equal(v.evidence.controlExchangeId, 'third')
@@ -77,19 +77,19 @@ describe('bh-proof-d3b9c4fcf-5: tenancy_canary denial control under a repeated q
 
   it('a percent-encoded repeat and a malformed escape fail closed; a byte-identical query still binds', () => {
     for (const q of ['?view=private&%76iew=full', '?%76iew=private&view=full']) {
-      const v = evaluateTenancyCanary(controlsAt(q))
+      const v = judgeRecordedTenancy(controlsAt(q))
       assert.equal(v.confirmed, false, `${q} confirmed`)
       assert.equal(v.rejectedBy, 'missing_same_operation_denied_control', `${q}: ${v.reason}`)
     }
     assert.equal(
-      evaluateTenancyCanary(controlsAt('?view=full&view=%ZZ')).confirmed,
+      judgeRecordedTenancy(controlsAt('?view=full&view=%ZZ')).confirmed,
       false,
       'malformed escape',
     )
     const probeQ = pin('fp').input.probeExchange.path!.slice(
       pin('fp').input.probeExchange.path!.indexOf('?'),
     )
-    const twin = evaluateTenancyCanary(controlsAt(probeQ))
+    const twin = judgeRecordedTenancy(controlsAt(probeQ))
     assert.equal(twin.confirmed, true, `${twin.rejectedBy} ${twin.reason}`)
   })
 })

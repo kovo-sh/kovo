@@ -28,6 +28,7 @@ import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-por
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-anchor-minted-jar-readback-9ac6787f96f2-fp'
 const MISMATCH = 'readback_operation_mismatch'
@@ -117,7 +118,7 @@ function attestedInput(pin: ArmPin): TenancyCanaryInput {
   }) as TenancyCanaryInput
 }
 const signature = (input: TenancyCanaryInput): string => {
-  const v = kernel.evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 const want = (p: ArmPin): string =>

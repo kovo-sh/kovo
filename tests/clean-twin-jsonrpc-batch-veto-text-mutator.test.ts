@@ -21,8 +21,9 @@ import {
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { R305_AG_ANON_ID } from '../scripts/lib/clean-twin-mutators-r305-ag-jsonrpc-batch-veto-text.mts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import type { TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
+import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SEED = 'tests/parity/corpus/r305-dbob-create-binding-tp.json'
 const kernel = createKernel()
@@ -34,7 +35,7 @@ function seed(): FuzzSubject {
 }
 const verdict = (s: FuzzSubject) => {
   assert.equal(s.kind, 'oracle_input')
-  return kernel.evaluateTenancyCanary((s as { input: unknown }).input as TenancyCanaryInput)
+  return judgeRecordedTenancy((s as { input: unknown }).input as TenancyCanaryInput)
 }
 const points = () =>
   PARAMETERIZED_MUTATOR_VARIANTS.filter(

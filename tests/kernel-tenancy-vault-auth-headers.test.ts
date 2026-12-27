@@ -12,7 +12,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { sameRequestPlane } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { searchDecodedPlane } from '../src/server/kernel/support/plane-decode.ts'
@@ -28,6 +27,7 @@ import {
   roundCredentialStampOf,
 } from '../src/server/verify/coding-prove/prove-round-credential-custody.ts'
 import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://app.test'
 const CANARY = 'kovo_tc_5c0e8a2b7d14f9a63e0b2d8c4f7a1e95'
@@ -354,7 +354,7 @@ function createdIdRound(readback: Pick<Hop, 'headers' | 'hostAdded'>) {
     ReturnType<typeof toTenancyExchange>,
     ReturnType<typeof toTenancyExchange>,
   ]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

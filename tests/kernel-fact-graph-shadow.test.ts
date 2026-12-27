@@ -22,30 +22,14 @@ import { fileURLToPath } from 'node:url'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { HostWireAuthCustody, WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
-import {
-  buildEvidenceFactGraph,
-  evaluateTenancyCanary,
-  hasPublicAccessVeto,
-  isAuthDenied,
-  isFactExchangeArm,
-  isHttp2xx,
-  isHttpAuthDenied,
-  isHttpDeniedOrNotFound,
-  isSubstantiveSuccess,
-  type FactExchangeArm,
-  type IntraTenantRbacExchange,
-  type MintedCanaryInput,
-  type PublicAccessVetoQuery,
-  type RawFactExchangeInput,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { buildEvidenceFactGraph, hasPublicAccessVeto, isAuthDenied, isFactExchangeArm, isHttp2xx, isHttpAuthDenied, isHttpDeniedOrNotFound, isSubstantiveSuccess, type FactExchangeArm, type IntraTenantRbacExchange, type MintedCanaryInput, type PublicAccessVetoQuery, type RawFactExchangeInput, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ProofReceipt, type ReceiptOobEvent, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import { runKernelGuards } from '../scripts/check-kernel-guards.ts'
 import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -497,7 +481,7 @@ test('C3b AND-shadowing: tenancy-canary corpus (0 TP losses, 0 FP flips, targete
         ? [{ canary: mutationCanary, ownerPersona: probe.actorPersona ?? '', ownerTenant: probe.actorTenant ?? '', purpose: 'attacker_mutation' as const }]
         : []),
     ]
-    const legacy = evaluateTenancyCanary({
+    const legacy = judgeRecordedTenancy({
       mode: spec?.mode ?? 'read', victimCanary, hostMintLedger: ledger, priorRunGrants: [],
       ...(spec?.mode === 'write' && mutationCanary ? { mutationCanary } : {}),
       ...(spec?.mode === 'read' || !spec ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),

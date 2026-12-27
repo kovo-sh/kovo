@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   rejectedProofOutcome,
@@ -25,6 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import { tenancyVerdictResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_FILE = join(
   import.meta.dirname,
@@ -98,7 +99,7 @@ function verdictOf(xs: readonly TenancyCanaryExchange[]): TenancyCanaryVerdict {
     probe = get('prb')
   const mutation = MUTATION_RE.exec(JSON.stringify(probe.requestBody))![0]
   const cited = new Set(['victim_teams', 'prb', 'before_tasks', 'after_tasks'])
-  return evaluateTenancyCanary(
+  return judgeRecordedTenancy(
     withOwnFkWitness({
       mode: 'secondary_fk_write',
       victimCanary: VICTIM_FK,

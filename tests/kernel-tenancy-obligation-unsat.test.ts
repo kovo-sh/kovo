@@ -14,12 +14,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Span = readonly [number, number] | null
 type Over = Partial<TenancyCanaryExchange>
@@ -101,7 +102,7 @@ function readVerdict(
     responseJson: { error: 'authentication_required' },
     ...stamp(spans.anon),
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -254,7 +255,7 @@ function sfkVerdict(
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  return evaluateTenancyCanary(withOwnFkWitness(input))
+  return judgeRecordedTenancy(withOwnFkWitness(input))
 }
 
 describe('C85-W1-K1 secondary_fk_write (collection anchor): order rejects carry their UNSAT diffs', () => {

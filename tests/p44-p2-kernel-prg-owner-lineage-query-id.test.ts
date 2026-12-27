@@ -12,12 +12,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4452'
 const CANARY = 'kovo_tc_6c1e8a3d5b9f42e7a0d4c6b2f8e1a937'
@@ -169,7 +169,7 @@ function input(r: Round = {}): WithRunGrantCustody<TenancyCanaryInput> {
   }
 }
 const verdictOf = (r: Round): string => {
-  const v = evaluateTenancyCanary(input(r))
+  const v = judgeRecordedTenancy(input(r))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 

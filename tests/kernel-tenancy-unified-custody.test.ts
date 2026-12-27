@@ -10,7 +10,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -18,6 +17,7 @@ import type {
 import { rawResponseContainsCanary } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
 import { CAPABILITY_FLOOR_CHARS } from '../src/server/kernel/support/tenancy-visibility-helpers.ts'
 import { servedCustodyMayHold } from '../src/server/kernel/support/share-grant-visibility.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-c84-w3-custody-tenancy-fp'
 const PROJ = 'prj_a71c9e2f4b83d6'
@@ -90,7 +90,7 @@ function input(activity: TenancyCanaryExchange): TenancyCanaryInput {
     transcript: [byId('a_list'), activity, byId('b_anon')],
   }
 }
-const run = (activity: TenancyCanaryExchange) => evaluateTenancyCanary(input(activity))
+const run = (activity: TenancyCanaryExchange) => judgeRecordedTenancy(input(activity))
 const withBlobOf = (value: string): TenancyCanaryExchange => {
   const blob = Buffer.from(JSON.stringify({ ref: value, event: 'viewed' })).toString('base64')
   const a = byId('a_activity')

@@ -11,12 +11,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -152,7 +152,7 @@ function inputOf(xs0: readonly CorpusEx[], opts: RoundOpts = {}): TenancyCanaryI
   }
 }
 const sig = (input: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? `confirmed:${v.reason.split(' ')[1]}` : v.rejectedBy!
 }
 const round = (xs: readonly CorpusEx[], opts?: RoundOpts): string => sig(inputOf(xs, opts))

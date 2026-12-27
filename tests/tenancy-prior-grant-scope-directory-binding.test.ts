@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
@@ -18,6 +17,7 @@ import {
   variantOf,
 } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROW_PIN = 'r305-p50dib-directory-row-binds-assignee-02a1fd0e5132-fp'
 const KEYED_PIN = 'r305-p50dib-directory-id-keyed-map-02a1fd0e5132-fp'
@@ -62,7 +62,7 @@ const inputOf = (pin: string, s: Shape = {}) => {
     }),
   )
 }
-const verdict = (pin: string, s: Shape = {}) => evaluateTenancyCanary(inputOf(pin, s))
+const verdict = (pin: string, s: Shape = {}) => judgeRecordedTenancy(inputOf(pin, s))
 const vetoes = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant')

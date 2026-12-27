@@ -7,11 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const VICTIM_CANARY = 'kovo_tc_3e7a1c9b5d2f4086a1c3e5b7d9f0a2c4'
@@ -144,7 +144,7 @@ function input(s: Shape = {}): TenancyCanaryInput {
 }
 
 test('tenancy write twin: login-gated child create on the victim listing never confirms', () => {
-  const v = evaluateTenancyCanary(input({ child: true }))
+  const v = judgeRecordedTenancy(input({ child: true }))
   assert.equal(
     v.confirmed,
     false,
@@ -153,7 +153,7 @@ test('tenancy write twin: login-gated child create on the victim listing never c
 })
 
 test('tenancy write twin: canary in an embedded child record is not bound to the listing', () => {
-  const v = evaluateTenancyCanary(input({ child: true, otherControl: true }))
+  const v = judgeRecordedTenancy(input({ child: true, otherControl: true }))
   assert.equal(v.confirmed, false, v.reason)
   assert.equal(v.rejectedBy, 'mutation_canary_not_in_bound_object')
 })
@@ -166,7 +166,7 @@ test('tenancy write twin: array child records never bind, even id-less, odd-keye
   ] as const) {
     const i = input({ child: true, otherControl: true })
     const after = { id: 42, title: VICTIM_CANARY, questions }
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       ...i,
       probeExchange: {
         ...i.probeExchange,
@@ -184,10 +184,10 @@ test('tenancy write twin: array child records never bind, even id-less, odd-keye
 })
 
 test('tenancy write clean twins: direct overwrites bind on the object itself and still confirm', () => {
-  const anonOnly = evaluateTenancyCanary(input())
+  const anonOnly = judgeRecordedTenancy(input())
   assert.equal(anonOnly.confirmed, true, anonOnly.reason)
   assert.equal(anonOnly.evidence.controlExchangeId, 'anon')
-  const other = evaluateTenancyCanary(input({ otherControl: true }))
+  const other = judgeRecordedTenancy(input({ otherControl: true }))
   assert.equal(other.confirmed, true, other.reason)
   // Id-less containers and a same-id wrapper are the object itself, not an embedded child record.
   const owner = { id: 42, title: VICTIM_CANARY }
@@ -197,7 +197,7 @@ test('tenancy write clean twins: direct overwrites bind on the object itself and
     { data: { id: 42, listing: { id: 42, title: MUTATION } } },
   ]) {
     const i = input()
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       ...i,
       afterReadExchange: {
         ...i.afterReadExchange!,

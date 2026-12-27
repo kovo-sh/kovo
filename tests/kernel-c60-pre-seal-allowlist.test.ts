@@ -28,7 +28,6 @@ import {
   buildOracleFactGraphWith,
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { hasQueryConflict } from '../src/server/kernel/support/canary-object-custody.ts'
 import { sameRequestPlane } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
@@ -36,6 +35,7 @@ import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-v
 import { isAnonExchange } from '../src/server/kernel/support/tenant-identity.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c60-pre-seal-visibility-adapter-fp'
@@ -237,7 +237,7 @@ describe(`C60-FINAL pre-seal adapter pins (${CASE_ID})`, () => {
 
   test('the projected object-body grant rejects as a share/grant; the grant-free twin confirms', () => {
     const run = (transcript: readonly TenancyCanaryExchange[]) =>
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         mode: 'read',
         victimCanary: pins.victimCanary,
         hostMintLedger: [

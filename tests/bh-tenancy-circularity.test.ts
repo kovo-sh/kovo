@@ -17,7 +17,6 @@ import {
   type FlowCanaryFact,
   type FlowCanaryInput,
 } from '../src/server/kernel/oracles/flow-canary.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
@@ -29,6 +28,7 @@ import {
   isShareOrGrantFact,
 } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
@@ -114,7 +114,7 @@ function seedRead(o: SeedOpts = {}): TenancyCanaryInput {
   }
 }
 const verdict = (input: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}`
 }
 

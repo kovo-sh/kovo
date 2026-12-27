@@ -15,11 +15,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_4d9a2e7c1f8b3a6d0e5c9f2a7b4e1d86'
 const MUTATION = 'kovo_tc_8b1e6a3d9f2c7e4a0d5b8f1c6e3a9d27'
@@ -43,7 +43,7 @@ const THREAD = {
     message_type: 'outgoing',
   },
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 type Mode = 'read' | 'write' | 'delete'
 interface Ex {
   readonly id: string
@@ -198,7 +198,7 @@ function runSelf(s: SelfScenario = {}): Verdict {
         ]
       : []),
   ]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode,
     ...(s.peer ? { peerIsolation: true } : {}),
@@ -254,7 +254,7 @@ function runOutsider(s: OutsiderScenario): Verdict {
   )
   const probe = ex({ id: 'prb', persona: 'member_b', status: 200, body: obj }, seq++)
   const postAnon = ex({ id: 'post_anon', persona: null, status: 401, body: {} }, seq++)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,

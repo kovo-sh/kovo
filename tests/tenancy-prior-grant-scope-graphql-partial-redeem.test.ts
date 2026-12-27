@@ -8,8 +8,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
   readonly id: string
@@ -31,7 +32,7 @@ test('@kernel c60 corpus: a GraphQL partial-data redeem vetoes on the grant; the
   assert.equal(CASE.side, 'fp')
   assert.deepEqual(CASE.canonicalRefusalPins.map(p => p.side).sort(), ['fp', 'tp'])
   for (const p of CASE.canonicalRefusalPins) {
-    const v = evaluateTenancyCanary(p.input)
+    const v = judgeRecordedTenancy(p.input)
     const scoped = priorRunGrantVeto(p.input, { confirmed: true, evidence: {} }, 'org-a')
     if (p.side === 'tp') {
       assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)

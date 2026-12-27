@@ -17,6 +17,7 @@ import {
 import { evaluateSnapshot } from '../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { MEMBER_FP, OWNER_FP, roleCapsule } from './helpers/proof-gt-rbac-cassette.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CORPUS_DIR = join(ROOT, 'tests/parity/corpus')
@@ -67,8 +68,8 @@ function recordedCapsules(): Map<string, KernelInputSnapshotV1> {
     const key = `tenancy:${c.expected.confirmed ? 'confirmed' : 'rejected'}`
     if (c.tenancyPin !== undefined && !out.has(key)) {
       const input = corpusTenancyInput(c as unknown as PinnedCorpusCase)
-      const meta = input.bindingLedger ? { bindingLedger: input.bindingLedger } : {}
-      out.set(key, captureTenancyCanarySnapshot(input, kernel.evaluateTenancyCanary(input), meta))
+      const meta = input.bindingLedger ? { } : {}
+      out.set(key, captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input), meta))
     }
     if (out.size === 4) break
   }

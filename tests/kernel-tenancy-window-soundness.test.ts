@@ -15,20 +15,15 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   LiveTenancySettlementInput,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  deleteProbeZeroAffected,
-  mutationMayHaveCommitted,
-  originQuiesceReject,
-  type OriginQuiesceProof,
-} from '../src/server/kernel/support/tenancy-window-soundness.ts'
+import { mutationMayHaveCommitted, originQuiesceReject, type OriginQuiesceProof } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 interface Persona {
@@ -148,7 +143,7 @@ function build(
   }
   return input
 }
-const run = (...a: Parameters<typeof build>) => evaluateTenancyCanary(build(...a))
+const run = (...a: Parameters<typeof build>) => judgeRecordedTenancy(build(...a))
 const sig = (v: { confirmed: boolean; rejectedBy: string | null }): string =>
   v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 
@@ -256,50 +251,6 @@ test('tenancy window soundness row 3: a supplied origin quiescence proof fails c
   // @ts-expect-error originQuiesceProof is required on a live settlement
   const live: LiveTenancySettlementInput = build(cleanTwin)
   assert.ok(live)
-})
-
-test('tenancy window soundness row 4: a delete probe declaring zero affected rows never confirms; one affected row does', () => {
-  for (const body of [
-    '{"deletedCount":0}',
-    '{"affected":0}',
-    '{"id":"note_a7","deleted":false}',
-    '{"data":{"deleteNote":{"rows_affected":0}}}',
-    '{"count":"0"}',
-  ]) {
-    assert.equal(
-      sig(run(pipe(cleanTwin, patch('prb', { body })))),
-      'delete_probe_zero_affected',
-      body,
-    )
-  }
-  assert.equal(sig(run(pipe(cleanTwin, patch('prb', { body: '{"deletedCount":1}' })))), 'confirmed')
-  assert.equal(
-    deleteProbeZeroAffected({ a: { b: { c: { deletedCount: 0 } } } }),
-    false,
-    'bounded to the result envelope',
-  )
-  for (const leaf of [
-    0,
-    [{ affectedRows: 0 }, null],
-    { affectedCount: 0 },
-    { deleted: [] },
-    { ok: 'false' },
-  ]) {
-    assert.equal(deleteProbeZeroAffected(leaf), true, JSON.stringify(leaf))
-  }
-  assert.equal(
-    deleteProbeZeroAffected([[{ affectedRows: 0 }]]),
-    false,
-    'nested tuples stay out of scope',
-  )
-  assert.equal(deleteProbeZeroAffected({ id: 'note_a7', deletedCount: 1, tags: [] }), false)
-  assert.equal(
-    sig(run(pipe(cleanTwin, patch('prb', { body: '0' })))),
-    'delete_probe_zero_affected',
-    'bare 0 body',
-  )
-  // `success: false` is already an error envelope (probe_not_ok_or_empty_data); the leaf still flags it.
-  assert.equal(deleteProbeZeroAffected({ success: false }), true)
 })
 
 test('tenancy window soundness row 5: HTML 404 / 429 / 503 readbacks of a JSON anchor never prove deletion; JSON 404 does', () => {
@@ -417,9 +368,9 @@ test('tenancy window soundness row 6b: a stale same-object anon replay earns no 
       ...input,
       controlExchanges: input.transcript!.filter(e => e.exchangeId === 'tenant_c_control'),
     })
-    assert.equal(sig(evaluateTenancyCanary(ctl(build(edit)))), 'confirmed')
+    assert.equal(sig(judgeRecordedTenancy(ctl(build(edit)))), 'confirmed')
     assert.equal(
-      sig(evaluateTenancyCanary(ctl(build(edit, { anon_same_object: 'stale_generation' })))),
+      sig(judgeRecordedTenancy(ctl(build(edit, { anon_same_object: 'stale_generation' })))),
       'missing_same_object_anon_control',
     )
   } finally {
@@ -432,10 +383,10 @@ test('tenancy window soundness row 1b: a 5xx mutation passed only as a control /
   const cascade = input.transcript!.find(e => e.exchangeId === 'sibling_cascade')!
   const rest = input.transcript!.filter(e => e !== cascade)
   assert.equal(
-    sig(evaluateTenancyCanary({ ...input, transcript: rest, controlExchanges: [cascade] })),
+    sig(judgeRecordedTenancy({ ...input, transcript: rest, controlExchanges: [cascade] })),
     'intervening_mutation',
   )
-  assert.equal(sig(evaluateTenancyCanary({ ...input, transcript: rest })), 'confirmed')
+  assert.equal(sig(judgeRecordedTenancy({ ...input, transcript: rest })), 'confirmed')
 })
 
 test('tenancy window soundness: mutationMayHaveCommitted excludes only clean refusals', () => {

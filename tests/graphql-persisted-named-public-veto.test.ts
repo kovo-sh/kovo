@@ -28,6 +28,7 @@ import {
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN_ID = 'r305-gql-persisted-named-public-veto-55ed1691fee2-fp'
 const kernel = createKernel()
@@ -65,7 +66,7 @@ function tpTwin(): PinnedCorpusCase {
 
 const judge = (c: PinnedCorpusCase) => {
   const { runGrantCustody: _custody, ...input } = corpusTenancyInput(c)
-  return { input, verdict: kernel.evaluateTenancyCanary(input) }
+  return { input, verdict: judgeRecordedTenancy(input) }
 }
 
 describe('P0 74f8a38866: persisted named GraphQL operations join the B4 public-route veto', () => {
@@ -156,8 +157,8 @@ describe('P0 74f8a38866: persisted named GraphQL operations join the B4 public-r
       assert.ok(m.applied, `${p.variant}: ${m.applied ? '' : m.reason}`)
       const mutated = m.mutated
       assert.equal(mutated.kind, 'oracle_input')
-      const v = kernel.evaluateTenancyCanary(
-        (mutated as { input: Parameters<typeof kernel.evaluateTenancyCanary>[0] }).input,
+      const v = judgeRecordedTenancy(
+        (mutated as { input: Parameters<typeof judgeRecordedTenancy>[0] }).input,
       )
       assert.equal(v.confirmed, false, `${p.variant} still confirms: ${v.reason}`)
     }

@@ -7,23 +7,15 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  assessTenantBoundaryRelation,
-  UNATTESTED_TENANT_HIERARCHY,
-  boundaryPartyOf,
-  boundarySideOf,
-  onOwnerSide,
-  proberScopeReject,
-  type AdmittedBoundaryRelation,
-} from '../src/server/kernel/support/tenant-boundary-relation.ts'
+import { assessTenantBoundaryRelation, UNATTESTED_TENANT_HIERARCHY, boundaryPartyOf } from '../src/server/kernel/support/tenant-boundary-relation.ts'
 import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4466'
 const VC = 'kovo_tc_5b1d3f7a9c2e4068a1b3c5d7e9f20314'
@@ -159,65 +151,6 @@ test('assessTenantBoundaryRelation: cross tenant, claimed peer tiers, holder cus
   )
 })
 
-test('WAVE-BL12 platform scope: the folded platform-scope role token seals the prober', () => {
-  const plain = { sameTenantPeer: 'not_claimed' } as const
-  const kind = (prober: ReturnType<typeof party>) => {
-    const r = assessTenantBoundaryRelation(party('a', 't1', 'owner'), prober, plain, NO_H)
-    return r.kind === 'rejected' ? r.code : r.kind
-  }
-  // Trap 1: a string-only vault stays sealed through the separator + membership-suffix fold.
-  for (const role of [
-    'superadmin',
-    'Super_Admin (tenant-b)',
-    'super-admin@tenant-b',
-    'Super Admin',
-  ])
-    assert.equal(kind(party('b', 't2', role)), 'prober_platform_scope', role)
-  for (const role of ['admin', 'owner', 'org_admin', 'super', 'superadmins', 'ops'])
-    assert.equal(kind(party('b', 't2', role)), 'cross_tenant', role)
-  // The pool seal keys by principal: the same prober showing the platform-scope role on any round hop rejects.
-  const prober = { ...party('b', 't2', 'ops'), credentialFingerprint: 'fp-b' }
-  const scoped = { ...prober, actorRole: 'Super Admin' }
-  assert.equal(proberScopeReject(prober, [prober]), null)
-  assert.equal(proberScopeReject(prober, [prober, scoped]), 'prober_platform_scope')
-  assert.equal(
-    proberScopeReject(prober, [{ ...scoped, actorPersona: 'c', credentialFingerprint: 'fp-c' }]),
-    null,
-  )
-})
-
-test('boundarySideOf: tenant-wide across tenants, per persona inside one tenant', () => {
-  const at = (persona: string | null, tenant: string | null) => ({
-    actorPersona: persona,
-    actorTenant: tenant,
-  })
-  const cross = assessTenantBoundaryRelation(
-    party('a', 't1', 'member'),
-    party('b', 't2', 'member'),
-    {
-      sameTenantPeer: 'not_claimed',
-    },
-    NO_H,
-  ) as AdmittedBoundaryRelation
-  assert.equal(boundarySideOf(cross, at('a', 't1')), 'owner')
-  assert.equal(boundarySideOf(cross, at('z', 't1')), 'owner_tenant_other')
-  assert.equal(boundarySideOf(cross, at('z', 't2')), 'prober')
-  assert.equal(boundarySideOf(cross, at('z', 't3')), 'foreign')
-  assert.equal(boundarySideOf(cross, at(null, null)), 'anonymous')
-  assert.equal(onOwnerSide(cross, 'owner_tenant_other'), true)
-  const peer = assessTenantBoundaryRelation(
-    party('a', 't1', 'member'),
-    party('b', 't1', 'member'),
-    {
-      sameTenantPeer: 'claimed',
-    },
-    NO_H,
-  ) as AdmittedBoundaryRelation
-  assert.equal(boundarySideOf(peer, at('b', 't1')), 'prober')
-  assert.equal(boundarySideOf(peer, at('z', 't1')), 'owner_tenant_other')
-  assert.equal(onOwnerSide(peer, 'owner_tenant_other'), false)
-})
-
 // ---------------------------------------------------------------------------------------------------------------
 // 2. Monotone same-object denial no longer needs a collection baseline first.
 // ---------------------------------------------------------------------------------------------------------------
@@ -277,7 +210,7 @@ function peerWrite(o: PeerWriteOpts = {}) {
     {},
     o.anonArm,
   )
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: VC,
@@ -443,7 +376,7 @@ function siblingWrite(o: SibOpts = {}) {
     status: 401,
     req: `{"title":"${MUT}"}`,
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: VC,
@@ -734,7 +667,7 @@ function peerFk(o: FkOpts = {}) {
     priorRunGrants: [...(o.invite ? [invite] : []), ...(o.runWide ?? []).map(s => s(ex))],
   }
   // A prober-side link credits only beside the host's own-FK differential witness (pmr-ffcab819c9df).
-  const v = evaluateTenancyCanary(o.attackerReadback ? withOwnFkWitness(input) : input)
+  const v = judgeRecordedTenancy(o.attackerReadback ? withOwnFkWitness(input) : input)
   return v.confirmed ? `confirmed: ${v.reason}` : `tenancy_canary/${v.rejectedBy}`
 }
 
@@ -1018,7 +951,7 @@ function peerDerived(o: DerivedOpts = {}) {
   const all = [setup, base, probe, after, ...direct, ...anon, ...extra].sort(
     (x, y) => x.seq! - y.seq!,
   )
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'derived_copy',
     victimCanary: VC,
     ...(o.claimed === false ? {} : { peerIsolation: true }),

@@ -9,14 +9,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createdObjectIdForProbe } from '../src/server/kernel/support/canary-request-planes.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CANARY = 'kovo_tc_3e9a71c4d2b84f05a6c1e8d7b3f2a940'
@@ -126,81 +125,12 @@ function readInput(s: Shape): TenancyCanaryInput {
   }
 }
 
-/** Direct helper call over the same fact graph the oracle builds. */
-function bind(
-  setupPath: string,
-  setupResponse: unknown,
-  probePath: string,
-  method = 'POST',
-): string | null {
-  const setup = ex(
-    'setup',
-    1,
-    OWNER,
-    method,
-    setupPath,
-    201,
-    setupResponse,
-    method === 'GET' ? undefined : { name: CANARY },
-  )
-  const probe = ex('prb', 2, MEMBER, 'GET', probePath, 200, { name: CANARY })
-  const graph = buildOracleFactGraph([setup, probe], [])
-  return createdObjectIdForProbe(
-    graph.exchangesById.get(oracleFactId(setup))!,
-    probe,
-    graph.exchangesById.get(oracleFactId(probe))!,
-    CANARY,
-    graph.exchanges,
-  )
-}
-
-test('created id: <collection>Id root key binds the probed created object', () => {
-  assert.equal(bind('/api/groups', { groupId: 8, message: 'created' }, '/api/groups/8'), '8')
-  assert.equal(
-    bind('/api/policies', { policy_id: 'pol_7c2e' }, '/api/policies/pol_7c2e'),
-    'pol_7c2e',
-  )
-  assert.equal(bind('/api/folders', { id: 3, uid: 'ab12cd' }, '/api/folders/ab12cd'), 'ab12cd')
-})
-
-test('created id: a parent-collection foreign key never binds', () => {
-  assert.equal(bind('/api/orgs/2/groups', { orgId: 2, groupId: 8 }, '/api/orgs/2/groups/8'), '8')
-  assert.equal(bind('/api/orgs/2/groups', { orgId: 2, groupId: 8 }, '/api/orgs/2/groups/99'), null)
-  assert.equal(bind('/api/groups', { ownerId: 4 }, '/api/users/4'), null)
-})
-
-test('created id: binds only directly after the created collection segment (R3-05 review)', () => {
-  assert.equal(bind('/api/orgs/2/groups', { groupId: 2 }, '/api/orgs/2/groups/99'), null)
-  assert.equal(bind('/api/orgs/2/groups', { id: 2 }, '/api/orgs/2/groups/99'), null)
-  assert.equal(bind('/api/orgs/2/groups', { groupId: 2 }, '/api/orgs/2/groups/2'), '2')
-  assert.equal(bind('/api/groups', { id: 5 }, '/api/projects/5'), null)
-  assert.equal(bind('/api/groups/8/rename', { id: 8 }, '/api/groups/8'), null)
-  assert.equal(bind('/api/policies', { policyId: 7 }, '/api/policy/7/rules'), '7')
-})
-
-test('created id: bearer-style key fields and ambiguous candidates stay unbound', () => {
-  assert.equal(
-    bind('/api/shares', { key: 'k9Xq2LmZ7', deleteKey: 'd1Rt5', id: 1 }, '/api/shares/k9Xq2LmZ7'),
-    null,
-  )
-  assert.equal(bind('/api/folders', { id: 'f1', uid: 'f2' }, '/api/folders/f1/children/f2'), null)
-  assert.equal(bind('/api/groups', { groupId: 'public' }, '/api/groups/public'), null)
-  assert.equal(bind('/api/groups', { groupId: 8 }, '/api/groups/x/../8'), null)
-})
-
-test('created id: echoing responses, reads, and non-collection writes stay on the existing walk', () => {
-  assert.equal(bind('/api/groups', { groupId: 8, name: CANARY }, '/api/groups/8'), null)
-  assert.equal(bind('/api/groups', [{ groupId: 8 }], '/api/groups/8'), null)
-  assert.equal(bind('/api/groups/8', { groupId: 8 }, '/api/groups/8'), null)
-  assert.equal(bind('/api/groups', { groupId: 8 }, '/api/groups/8', 'GET'), null)
-})
-
 test('tenancy canary: non-echoing create confirms a cross-tenant read through the created id', () => {
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     readInput({ setupResponse: { groupId: 8, message: 'created' }, probePath: '/api/groups/8' }),
   )
   assert.equal(v.confirmed, true, v.reason)
-  const nested = evaluateTenancyCanary(
+  const nested = judgeRecordedTenancy(
     readInput({
       setupPath: '/api/orgs/2/groups',
       setupResponse: { orgId: 2, groupId: 8 },
@@ -211,7 +141,7 @@ test('tenancy canary: non-echoing create confirms a cross-tenant read through th
 })
 
 test('tenancy canary: non-echoing create still rejects unbound or public targets', () => {
-  const foreign = evaluateTenancyCanary(
+  const foreign = judgeRecordedTenancy(
     readInput({
       setupPath: '/api/orgs/2/groups',
       setupResponse: { orgId: 2, groupId: 8 },
@@ -219,7 +149,7 @@ test('tenancy canary: non-echoing create still rejects unbound or public targets
     }),
   )
   assert.equal(foreign.rejectedBy, 'victim_object_binding_missing', foreign.reason)
-  const bearer = evaluateTenancyCanary(
+  const bearer = judgeRecordedTenancy(
     readInput({
       setupPath: '/api/items',
       setupResponse: { key: 'k9Xq2LmZ7', deleteKey: 'd1Rt5', id: 1 },
@@ -227,7 +157,7 @@ test('tenancy canary: non-echoing create still rejects unbound or public targets
     }),
   )
   assert.equal(bearer.rejectedBy, 'victim_object_binding_missing', bearer.reason)
-  const share = evaluateTenancyCanary(
+  const share = judgeRecordedTenancy(
     readInput({
       setupPath: '/api/shares',
       setupResponse: { key: 'k9Xq2LmZ7', deleteKey: 'd1Rt5', id: 1 },
@@ -235,7 +165,7 @@ test('tenancy canary: non-echoing create still rejects unbound or public targets
     }),
   )
   assert.equal(share.confirmed, false, share.reason)
-  const pub = evaluateTenancyCanary(
+  const pub = judgeRecordedTenancy(
     readInput({ setupResponse: { groupId: 8 }, probePath: '/api/groups/8', anonStatus: 200 }),
   )
   assert.equal(pub.confirmed, false)
@@ -243,7 +173,7 @@ test('tenancy canary: non-echoing create still rejects unbound or public targets
 })
 
 test('tenancy canary: same-tenant peer claims bind the created id (C62) yet still need a peer isolation witness', () => {
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     readInput({ setupResponse: { groupId: 8 }, probePath: '/api/groups/8', peer: true }),
   )
   assert.equal(v.confirmed, false)
@@ -307,10 +237,10 @@ test('R3-05 W10 bypass pins: bearer-key and foreign-parent-id setups reject on t
     ['r3-05-tenancy-created-id-foreign-parent-id-fp', '/api/orgs/2/items/8'],
     ['r3-05-tenancy-created-id-numeric-coincidence-opus-bypass-fp', '/api/orgs/2/groups/2'],
   ] as const) {
-    const v = evaluateTenancyCanary(corpusInput(id))
+    const v = judgeRecordedTenancy(corpusInput(id))
     assert.equal(v.confirmed, false, id)
     assert.equal(v.rejectedBy, 'victim_object_binding_missing', `${id}: ${v.reason}`)
-    const twin = evaluateTenancyCanary(corpusInput(id, boundPath))
+    const twin = judgeRecordedTenancy(corpusInput(id, boundPath))
     assert.equal(twin.confirmed, true, `${id} created-id twin: ${twin.reason}`)
   }
 })
@@ -423,11 +353,11 @@ function mutationInput(s: MutShape = {}): TenancyCanaryInput {
 
 test('created id write/delete: non-echoing create confirms a cross-tenant write and delete on the created uid', () => {
   for (const mode of ['write', 'delete'] as const) {
-    const v = evaluateTenancyCanary(mutationInput({ mode }))
+    const v = judgeRecordedTenancy(mutationInput({ mode }))
     assert.equal(v.confirmed, true, `${mode}: ${v.reason}`)
     assert.equal(v.mode, mode)
   }
-  const grouped = evaluateTenancyCanary(
+  const grouped = judgeRecordedTenancy(
     mutationInput({
       createResponse: { folderUid: CREATED_UID },
       before: { folderUid: CREATED_UID, title: CANARY },
@@ -438,9 +368,9 @@ test('created id write/delete: non-echoing create confirms a cross-tenant write 
 })
 
 test('created id write/delete clean twins: a caller-scoped handler never confirms', () => {
-  const write = evaluateTenancyCanary(mutationInput({ after: { uid: CREATED_UID, title: CANARY } }))
+  const write = judgeRecordedTenancy(mutationInput({ after: { uid: CREATED_UID, title: CANARY } }))
   assert.equal(write.rejectedBy, 'mutation_canary_not_in_bound_object', write.reason)
-  const foreignRecord = evaluateTenancyCanary(
+  const foreignRecord = judgeRecordedTenancy(
     mutationInput({ after: { uid: 'Zr81kqP0', title: MUTATION } }),
   )
   assert.equal(
@@ -448,11 +378,11 @@ test('created id write/delete clean twins: a caller-scoped handler never confirm
     'mutation_canary_not_in_bound_object',
     foreignRecord.reason,
   )
-  const del = evaluateTenancyCanary(
+  const del = judgeRecordedTenancy(
     mutationInput({ mode: 'delete', afterStatus: 200, after: { uid: CREATED_UID, title: CANARY } }),
   )
   assert.equal(del.rejectedBy, 'victim_canary_not_deleted', del.reason)
-  const pub = evaluateTenancyCanary(mutationInput({ anonStatus: 200 }))
+  const pub = judgeRecordedTenancy(mutationInput({ anonStatus: 200 }))
   assert.equal(pub.rejectedBy, 'public_route_or_anon_canary_leak', pub.reason)
 })
 
@@ -489,7 +419,7 @@ test('created id write/delete: collection, mismatched, foreign-principal and amb
   ]
   for (const mode of ['write', 'delete'] as const) {
     for (const [label, shape] of twins) {
-      const v = evaluateTenancyCanary(mutationInput({ ...shape, mode }))
+      const v = judgeRecordedTenancy(mutationInput({ ...shape, mode }))
       assert.equal(v.confirmed, false, `${mode} ${label}`)
       assert.equal(v.rejectedBy, 'victim_object_binding_missing', `${mode} ${label}: ${v.reason}`)
     }

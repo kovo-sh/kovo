@@ -12,13 +12,10 @@ import {
 } from '../scripts/lib/clean-twin-mutators-r305-be-anon-record-rendering.mts'
 import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import type {
-  TenancyCanaryExchange,
-  TenancyCanaryInput,
-  TenancyCanaryVerdict,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import type { TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import type { TenancyCanaryVerdict } from '../src/server/kernel/support/tenancy-verdict.ts'
 import { stampHostOrderBySeq } from './helpers/tenancy-exchange-map.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -120,7 +117,7 @@ const judge = (
   assert.ok(out.applied)
   assert.ok(out.mutated.kind === 'oracle_input')
   const input = out.mutated.input as unknown as TenancyCanaryInput
-  return evaluateTenancyCanary(withAbsentControls(input, absentReply))
+  return judgeRecordedTenancy(withAbsentControls(input, absentReply))
 }
 const vetoed = (mutate: Mutate, label: string): void => {
   const v = judge(mutate)

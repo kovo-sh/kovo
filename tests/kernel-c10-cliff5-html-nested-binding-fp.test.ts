@@ -12,11 +12,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const CANARY = 'kovo_tc_6d2a9f1c4e8b3a7d5f0c2e9b4a6d8f13'
@@ -90,7 +90,7 @@ function listedRead(
   const setup = jsonEx('setup', n + 1, OWNER, 'POST', '/api/items', 201, mine, { title: CANARY })
   const probe = jsonEx('prb', n + 2, PROBER, 'GET', path, 200, body)
   const anon = jsonEx('anon', n + 3, null, 'GET', path, 401, { error: 'unauthorized' })
-  const v = evaluateTenancyCanary(readInput(setup, probe, anon, prior))
+  const v = judgeRecordedTenancy(readInput(setup, probe, anon, prior))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
@@ -199,7 +199,7 @@ describe('R3-05 corpus clean twin r305-c10-cliff5-nested-id-wrong-object-fp', ()
       return jsonEx(e.id, i + 1, actor, e.method, e.pathAndQuery, e.status, body, e.requestJson)
     })
     const at = (k: string) => xs.find(x => x.exchangeId === k)!
-    return evaluateTenancyCanary(readInput(at('setup'), at('prb'), at('denied')))
+    return judgeRecordedTenancy(readInput(at('setup'), at('prb'), at('denied')))
   }
   it('the corpus exchanges reject in the kernel; moving the canary onto the targeted element confirms', () => {
     assert.equal(corpus.side, 'fp')
@@ -278,7 +278,7 @@ function htmlRead(probePath: string, location = '/dashboard/'): string {
   const anon = htmlEx('anon', 21, null, 'GET', probePath, 302, {
     headers: { location: `/login/?next=${probePath}` },
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,

@@ -16,7 +16,6 @@ import {
   sealRoundEnvelope,
 } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 import { newRoundExecLedgers } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { LEDGER_WIRE_BODY_SCANNED } from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
 import {
   boundRoleWitnessTestPort,
   NO_SMALL_DOMAIN_K6,
@@ -133,18 +132,3 @@ async function proveFolderNoteRead(t: TestContext, twin: 'vulnerable' | 'clean')
   })
   return { out, counters }
 }
-
-describe('live tenancy round with a byte-body owner create', () => {
-  test('vulnerable: confirmed, sealed once per input, the ledger scans the byte body', async t => {
-    const { out, counters } = await proveFolderNoteRead(t, 'vulnerable')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.ok((counters.get(ROUND_ENVELOPE_SEALED) ?? 0) > 0)
-    assert.ok((counters.get(LEDGER_WIRE_BODY_SCANNED) ?? 0) > 0, JSON.stringify([...counters]))
-  })
-
-  test('clean twin: rejected (0 FP) over the same scanned round', async t => {
-    const { out, counters } = await proveFolderNoteRead(t, 'clean')
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.ok((counters.get(LEDGER_WIRE_BODY_SCANNED) ?? 0) > 0)
-  })
-})

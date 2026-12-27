@@ -9,11 +9,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4412'
 const CANARY = 'kovo_tc_3f8a61d92b7e4c05a1d6e9b2c47f8013'
@@ -96,7 +96,7 @@ test('a value served earlier under a non-created-id key never binds as a freshly
   ]
   for (const [shape, create] of SHAPES)
     for (const [label, body] of earlier) {
-      const v = evaluateTenancyCanary(readInput(body, create))
+      const v = judgeRecordedTenancy(readInput(body, create))
       assert.equal(v.confirmed, false, `${shape} / ${label}`)
       assert.equal(v.rejectedBy, UNBOUND, `${shape} / ${label}: ${v.reason}`)
     }
@@ -104,7 +104,7 @@ test('a value served earlier under a non-created-id key never binds as a freshly
 
 test('clean twin: an earlier read serving a different value leaves the minted pk bound', () => {
   for (const [shape, create] of SHAPES) {
-    const v = evaluateTenancyCanary(readInput({ username: 'owner-a', account: 43 }, create))
+    const v = judgeRecordedTenancy(readInput({ username: 'owner-a', account: 43 }, create))
     assert.equal(v.confirmed, true, `${shape}: ${v.reason}`)
   }
 })
@@ -251,14 +251,14 @@ test('R3-05 review: repeated-key JSON, truncated/malformed JSON, object keys, ca
     ],
   ]
   for (const [label, opts] of cases) {
-    const v = evaluateTenancyCanary(wireReadInput(opts))
+    const v = judgeRecordedTenancy(wireReadInput(opts))
     assert.equal(v.confirmed, false, label)
     assert.equal(v.rejectedBy, UNBOUND, `${label}: ${v.reason}`)
   }
   // A repeated key in the create request body leaves the setup request undecodable
   // (`json_duplicate_key`), so the victim anchor cannot be proven private: it fails
   // closed at the earlier anchor gate instead of the freshness gate.
-  const dupReq = evaluateTenancyCanary(
+  const dupReq = judgeRecordedTenancy(
     wireReadInput({
       createResponse: { pk: 42 },
       createReq: `{"account":42,"account":99,"name":"${CANARY}"}`,
@@ -314,7 +314,7 @@ test('R3-05 review clean twins: distinct object key, distinct Location and disti
     ],
   ]
   for (const [label, opts] of twins) {
-    const v = evaluateTenancyCanary(wireReadInput(opts))
+    const v = judgeRecordedTenancy(wireReadInput(opts))
     assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
   }
 })

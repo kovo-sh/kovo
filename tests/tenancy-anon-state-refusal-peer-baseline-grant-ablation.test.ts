@@ -21,7 +21,6 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -31,6 +30,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { listenDisposable } from './helpers/disposable.ts'
 import { custodySeedRowsOf } from './helpers/planted-seed-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -148,7 +148,7 @@ function verdict(c: CorpusCase) {
     transcript: xs.filter(x => !excluded.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 
 /** A copy of `c` with exchange `id` patched (and optionally re-ordered to `at`). */

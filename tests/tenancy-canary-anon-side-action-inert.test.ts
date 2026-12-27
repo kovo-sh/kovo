@@ -13,7 +13,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -23,6 +22,7 @@ import {
   loadInlineTenancyCorpus,
   spreadHostOrder,
 } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const TP = 'r305-gen10-p1-anon-soft200-delete-state-refused-tp'
 const ANON = 'anon_same_object'
@@ -60,12 +60,12 @@ const accepted202 = {
 
 describe('GEN10 P1 anon state witness binds the probe operation (P0 a5dea92d78)', () => {
   it('recall twin: the soft-200 same-operation anon DELETE stays inert and the delete confirms', () => {
-    const v = evaluateTenancyCanary(base())
+    const v = judgeRecordedTenancy(base())
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
 
   it('a second same-operation soft-200 anon DELETE is still inert (recall kept)', () => {
-    const v = evaluateTenancyCanary(withSideAction({}))
+    const v = judgeRecordedTenancy(withSideAction({}))
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
 
@@ -81,7 +81,7 @@ describe('GEN10 P1 anon state witness binds the probe operation (P0 a5dea92d78)'
   ]
   for (const [label, side] of twins)
     it(`clean twin: ${label} vetoes as an intervening mutation`, () => {
-      const v = evaluateTenancyCanary(withSideAction(side))
+      const v = judgeRecordedTenancy(withSideAction(side))
       assert.equal(v.confirmed, false, label)
       assert.equal(v.rejectedBy, 'intervening_mutation', `${label}: ${v.reason}`)
     })

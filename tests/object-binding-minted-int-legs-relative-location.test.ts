@@ -10,16 +10,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import {
-  strictDenialRedirect,
-  type RedirectWire,
-} from '../src/server/kernel/support/object-binding-minted-int-legs.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 // The authored pin plus the independent reviewer's pin (a relative parent bounce that still names the key).
@@ -155,7 +151,7 @@ describe('strictDenialRedirect resolves a relative Location against the request 
       assert.ok(pins.some(p => p.side === 'tp') && pins.some(p => p.side === 'fp' && !p.replace))
       for (const p of pins) {
         const label = JSON.stringify(p.replace ?? 'as recorded')
-        const v = evaluateTenancyCanary(inputOf(CASE, p))
+        const v = judgeRecordedTenancy(inputOf(CASE, p))
         if (p.side === 'tp') {
           assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
           continue
@@ -167,38 +163,4 @@ describe('strictDenialRedirect resolves a relative Location against the request 
           assert.equal(v.subReason, p.expectedSubReason, `${label}: ${v.reason}`)
       }
     })
-})
-
-describe('strictDenialRedirect: relative references are spelling-invariant', () => {
-  const wire = (target: string, location: string): RedirectWire => ({
-    origin: ORIGIN,
-    target,
-    status: 302,
-    locations: [location],
-    refreshes: 0,
-    setsCookie: false,
-  })
-  const hit = (target: string, location: string) =>
-    strictDenialRedirect(wire(target, location), '42', 1)
-
-  it('a same-path query / fragment / self / sub-route-sibling reference never qualifies', () => {
-    for (const [target, location] of [
-      ['/tasks/42', '?view=readonly'],
-      ['/tasks/42', '#readonly'],
-      ['/tasks/42', '?view=readonly#ro'],
-      ['/tasks/42', '42?view=readonly'],
-      ['/tasks/42/edit', '.'],
-      ['/tasks/42/edit', './'],
-      ['/tasks/42/edit', 'view'],
-      ['/tasks/42/edit?x=1', '?'],
-    ] as const)
-      assert.equal(hit(target, location), null, `${target} -> ${location}`)
-  })
-
-  it('a relative reference resolving to a genuine key-free parent still qualifies, at the resolved path', () => {
-    assert.equal(hit('/tasks/42', '.')?.pathname, '/tasks/')
-    assert.equal(hit('/tasks/42/edit', '..')?.pathname, '/tasks/')
-    assert.equal(hit('/tasks/42', '../tasks')?.pathname, '/tasks')
-    assert.equal(hit('/tasks/42', '/tasks')?.pathname, '/tasks')
-  })
 })

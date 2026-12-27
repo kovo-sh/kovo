@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Ex = PinnedCorpusCase['exchanges'][number]
 type Case = PinnedCorpusCase & { readonly tenancyPin: { anon: string[] } }
@@ -22,7 +23,7 @@ const readCase = (id: string): Case =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as Case
 const kernel = createKernel()
 const verdict = (c: Case): string => {
-  const v = kernel.evaluateTenancyCanary(corpusTenancyInput(c))
+  const v = judgeRecordedTenancy(corpusTenancyInput(c))
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 const patch = (c: Case, id: string, over: Partial<Ex>): Case => {

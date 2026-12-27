@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import {
   evaluateTenancyHandleSquat,
   type SequentialPredictionInput,
@@ -25,6 +25,7 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Over = Partial<TenancyCanaryExchange>
 type Order = readonly [sent: number, done: number]
@@ -252,7 +253,7 @@ function sfkVerdict(stamps: Stamps, extra: readonly CorpusExchange[]): TenancyCa
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  return evaluateTenancyCanary(withOwnFkWitness(input))
+  return judgeRecordedTenancy(withOwnFkWitness(input))
 }
 const sfkBare = (action: string, o: Partial<CorpusExchange> = {}): CorpusExchange => ({
   id: 'bare',

@@ -11,15 +11,12 @@ import {
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { servedBesideRefusal } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { stripErrorSubtrees } from '../src/server/kernel/support/tenancy-response-leaf-primitives.ts'
-import type {
-  TenancyCanaryExchange,
-  TenancyCanaryInput,
-  TenancyCanaryVerdict,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import type { TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import type { TenancyCanaryVerdict } from '../src/server/kernel/support/tenancy-verdict.ts'
 import { dataBesideError } from '../src/server/protocol/operation-ir.ts'
 import { writeAccepted } from '../src/server/protocol/wire-outcome.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
@@ -98,7 +95,7 @@ const readInput = (
   }
 }
 const read = (...args: Parameters<typeof readInput>): TenancyCanaryVerdict =>
-  evaluateTenancyCanary(readInput(...args))
+  judgeRecordedTenancy(readInput(...args))
 
 test('@kernel wcc05 TP: a victim record served beside an error member confirms', () => {
   for (const body of [
@@ -209,7 +206,7 @@ test('@kernel wcc05 TP: an owner text member served verbatim beside an error con
 
 test('r305-bd: the mutator turns a confirming record into rejecting refusal prose', () => {
   const input = readInput({ ...RECORD, error: 'Preview rendering failed' })
-  assert.equal(evaluateTenancyCanary(input).confirmed, true)
+  assert.equal(judgeRecordedTenancy(input).confirmed, true)
   for (const variant of R305_BD_VARIANTS.refuseInProseMember) {
     const m = R305_BD_FACTORIES.refuseInProseMember(variant)({
       kind: 'oracle_input',
@@ -218,7 +215,7 @@ test('r305-bd: the mutator turns a confirming record into rejecting refusal pros
     })
     assert.ok(m.applied, variant)
     assert.ok(m.mutated.kind === 'oracle_input')
-    const v = evaluateTenancyCanary(m.mutated.input as TenancyCanaryInput)
+    const v = judgeRecordedTenancy(m.mutated.input as TenancyCanaryInput)
     assert.equal(v.confirmed, false, variant)
   }
 })

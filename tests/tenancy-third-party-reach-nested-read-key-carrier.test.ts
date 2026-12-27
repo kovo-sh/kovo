@@ -11,8 +11,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4492'
 const CANARY = 'kovo_tc_7c1e5a9b3d2f4e6a8c0b1d3f5a7e9c24'
@@ -79,7 +79,7 @@ function verdict(prior: readonly TenancyCanaryExchange[], proof: ProofOver = {})
     factLogSeq: 21,
     ...proof.anon,
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

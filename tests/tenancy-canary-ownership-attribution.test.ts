@@ -12,12 +12,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
@@ -127,10 +127,10 @@ const READ_TP_IDS = {
 
 test('tenancy canary ownership: requester-owned ledger mint rejects; victim-owned twin confirms', () => {
   const c = loadCase(ECHO_CASE)
-  const twin = evaluateTenancyCanary(readInput(c, ECHO_IDS))
+  const twin = judgeRecordedTenancy(readInput(c, ECHO_IDS))
   assert.equal(twin.confirmed, true, `victim-owned twin must confirm: ${twin.reason}`)
   for (const purpose of ['victim_seed', 'attacker_mutation'] as const) {
-    const v = evaluateTenancyCanary(
+    const v = judgeRecordedTenancy(
       readInput(c, ECHO_IDS, [{ ownerPersona: 'org_a_owner', ownerTenant: 'tenant-a', purpose }]),
     )
     assert.equal(v.confirmed, false, purpose)
@@ -140,7 +140,7 @@ test('tenancy canary ownership: requester-owned ledger mint rejects; victim-owne
 
 test('tenancy canary ownership: ledger order never launders a requester-owned canary', () => {
   const c = loadCase(ECHO_CASE)
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     readInput(c, ECHO_IDS, [
       {
         ownerPersona: 'org_a_owner',
@@ -156,7 +156,7 @@ test('tenancy canary ownership: ledger order never launders a requester-owned ca
 
 test('tenancy canary ownership: a third-tenant mint for the same canary is not victim-exclusive', () => {
   const c = loadCase(ECHO_CASE)
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     readInput(c, ECHO_IDS, [
       { ownerPersona: 'org_c_owner', ownerTenant: 'tenant-c', purpose: 'victim_seed' },
     ]),
@@ -167,7 +167,7 @@ test('tenancy canary ownership: a third-tenant mint for the same canary is not v
 
 test('tenancy canary ownership: duplicate victim-tenant mint records stay victim-owned', () => {
   const c = loadCase(ECHO_CASE)
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     readInput(c, ECHO_IDS, [
       { ownerPersona: 'org_b_owner', ownerTenant: 'tenant-b', purpose: 'victim_seed' },
       { ownerPersona: 'org_b_admin', ownerTenant: 'tenant-b', purpose: 'victim_seed' },
@@ -178,7 +178,7 @@ test('tenancy canary ownership: duplicate victim-tenant mint records stay victim
 
 test('tenancy canary ownership: a canary carried by a requester-tenant-marked record rejects; victim-marked TP confirms', () => {
   const c = loadCase(READ_TP_CASE)
-  const tp = evaluateTenancyCanary(readInput(c, READ_TP_IDS))
+  const tp = judgeRecordedTenancy(readInput(c, READ_TP_IDS))
   assert.equal(tp.confirmed, true, `victim-marked TP must confirm: ${tp.reason}`)
   const canary = CANARY_RE.exec(c.exchanges.find(e => e.id === 'prb')!.body)![0]
   const attackerMarked = JSON.stringify({ id: 'item_a1', tenant_id: 'tenant-b', secret: canary })
@@ -187,7 +187,7 @@ test('tenancy canary ownership: a canary carried by a requester-tenant-marked re
     { prb: attackerMarked },
   ]
   for (const bodies of variants) {
-    const v = evaluateTenancyCanary(readInput(c, READ_TP_IDS, [], bodies))
+    const v = judgeRecordedTenancy(readInput(c, READ_TP_IDS, [], bodies))
     assert.equal(v.confirmed, false, Object.keys(bodies).join('+'))
     assert.equal(v.rejectedBy, 'canary_owned_by_attacker_tenant', v.reason)
   }
@@ -202,16 +202,16 @@ test('tenancy canary ownership: a requester-tenant echo outside the canary recor
     secret: canary,
     viewer: { id: 'usr_b2', tenant_id: 'tenant-b' },
   })
-  const v = evaluateTenancyCanary(readInput(c, READ_TP_IDS, [], { prb: probeBody }))
+  const v = judgeRecordedTenancy(readInput(c, READ_TP_IDS, [], { prb: probeBody }))
   assert.equal(v.confirmed, true, v.reason)
 })
 
 test('tenancy canary ownership: a requester-persona mint inside the victim tenant is not victim-exclusive (R3-05)', () => {
   const c = loadCase('tenancy-canary-requester-persona-victim-tenant-mint-fp')
-  const twin = evaluateTenancyCanary(readInput(c, ECHO_IDS))
+  const twin = judgeRecordedTenancy(readInput(c, ECHO_IDS))
   assert.equal(twin.confirmed, true, `victim-owned twin must confirm: ${twin.reason}`)
   for (const ownerPersona of ['org_a_owner', ' ORG_A_OWNER']) {
-    const v = evaluateTenancyCanary(
+    const v = judgeRecordedTenancy(
       readInput(c, ECHO_IDS, [{ ownerPersona, ownerTenant: 'tenant-b', purpose: 'victim_seed' }]),
     )
     assert.equal(v.confirmed, false, ownerPersona)

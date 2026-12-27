@@ -12,9 +12,9 @@ import { describe, it } from 'node:test'
 
 import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
 import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-p0-owner-sent-multipart-filename-6d8a517d38b4-fp.json'
 const pinned = (): PinnedCorpusCase => JSON.parse(readFileSync(PIN, 'utf8')) as PinnedCorpusCase
@@ -30,7 +30,7 @@ function vulnerableTwin(c: PinnedCorpusCase = pinned()): PinnedCorpusCase {
 
 describe('P0 6d8a517d38b4: an owner key carried only in a multipart filename vetoes derived_copy @kernel', () => {
   it('the clone presenting the filename-carried owner key rejects on the setup exchange (0 FP)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(pinned()))
+    const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
     assert.deepEqual(
@@ -40,7 +40,7 @@ describe('P0 6d8a517d38b4: an owner key carried only in a multipart filename vet
   })
 
   it('the keyless cross-tenant clone of the multipart-created template still confirms (recall kept)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(vulnerableTwin()))
+    const v = judgeRecordedTenancy(corpusTenancyInput(vulnerableTwin()))
     assert.equal(v.confirmed, true, v.reason)
   })
 

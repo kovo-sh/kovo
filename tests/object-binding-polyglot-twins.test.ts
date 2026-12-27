@@ -14,8 +14,8 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Variant = 'vulnerable' | 'patched' | 'own_row'
 type Carrier = 'bearer' | 'cookie'
@@ -424,7 +424,7 @@ async function round(
   const p = f.probe(createdId, variant === 'own_row' ? PROBER.tenant : OWNER.tenant)
   const probe = await send(f, 'prb', PROBER, p)
   const anon = await send(f, 'anon', null, p)
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: canary,
     priorRunGrants: [],

@@ -18,7 +18,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
@@ -27,6 +26,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { listenDisposable } from './helpers/disposable.ts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const DOCS = '/api/v1/docs'
 const HANDLE = 'shrQx7Lm2KpT9vWz'
@@ -264,7 +264,7 @@ describe('P28-K1 corpus pin', () => {
   const c = loadInlineTenancyCorpus().find(x => x.id === FP)!
   it('the rejecting pin vetoes and its prober-tie-free twin confirms', () => {
     assert.equal(c.side, 'fp')
-    const v = evaluateTenancyCanary(corpusTenancyInput(c))
+    const v = judgeRecordedTenancy(corpusTenancyInput(c))
     assert.equal(v.confirmed, false, `${v.rejectedBy}: ${v.reason}`)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     const input = corpusTenancyInput(c)
@@ -272,7 +272,7 @@ describe('P28-K1 corpus pin', () => {
       ...input,
       priorRunGrants: input.priorRunGrants?.filter(x => x.exchangeId !== 'a_me'),
     }
-    const tv = evaluateTenancyCanary(twin)
+    const tv = judgeRecordedTenancy(twin)
     assert.equal(tv.confirmed, true, `twin: ${tv.rejectedBy}: ${tv.reason}`)
     const sig = JSON.parse(
       readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${FP}.json`), 'utf8'),
@@ -295,11 +295,11 @@ describe('P28-K1 corpus pin', () => {
         responseBody: JSON.stringify(json),
       },
     }
-    const pv = evaluateTenancyCanary(personalized)
+    const pv = judgeRecordedTenancy(personalized)
     assert.equal(pv.confirmed, false, 'personalized probe body')
     assert.equal(pv.rejectedBy, 'intervening_share_or_grant', `${pv.reason}`)
     const headers = { ...twin.probeExchange.responseHeaders, 'x-viewer-id': '1' }
-    const hv = evaluateTenancyCanary({
+    const hv = judgeRecordedTenancy({
       ...twin,
       probeExchange: { ...twin.probeExchange, responseHeaders: headers },
     })
@@ -357,11 +357,11 @@ describe('JSON key order of a parsed response reading never flips a tenancy verd
       priorRunGrants: input.priorRunGrants?.filter(x => x.exchangeId !== 'a_me'),
     }
     for (const [k, x] of eachReversal(twin).entries()) {
-      const v = evaluateTenancyCanary(x)
+      const v = judgeRecordedTenancy(x)
       assert.equal(v.confirmed, true, `reading ${k} reversed, twin: ${v.rejectedBy}: ${v.reason}`)
     }
     for (const [k, x] of eachReversal(input).entries()) {
-      const fp = evaluateTenancyCanary(x)
+      const fp = judgeRecordedTenancy(x)
       assert.equal(fp.confirmed, false, `reading ${k} reversed, rejecting pin`)
       assert.equal(fp.rejectedBy, 'intervening_share_or_grant', `${fp.reason}`)
     }
@@ -369,9 +369,9 @@ describe('JSON key order of a parsed response reading never flips a tenancy verd
 
   it('two same-op sibling mints (`slotCustody`) keep one slot shape under reversed reading keys', () => {
     const input = corpusTenancyInput(pin('tenancy-sibling-write-slot-round1-same-op-tp'))
-    assert.equal(evaluateTenancyCanary(input).confirmed, true, 'recorded order')
+    assert.equal(judgeRecordedTenancy(input).confirmed, true, 'recorded order')
     for (const [k, x] of eachReversal(input).entries()) {
-      const v = evaluateTenancyCanary(x)
+      const v = judgeRecordedTenancy(x)
       assert.equal(v.confirmed, true, `reading ${k} reversed: ${v.rejectedBy}: ${v.reason}`)
     }
   })

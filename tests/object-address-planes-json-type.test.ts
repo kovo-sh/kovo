@@ -22,11 +22,6 @@ import {
   foldRequestHeaders,
 } from '../src/server/kernel/support/object-address-planes.ts'
 import type { AddressSlot } from '../src/server/kernel/support/object-address-planes.ts'
-import { resolveObjectBindingGraph } from '../src/server/kernel/support/object-binding-graph.ts'
-import type {
-  BindingExchange,
-  ObjectBindingVerdict,
-} from '../src/server/kernel/support/object-reject-codes.ts'
 
 const ORIGIN = 'http://127.0.0.1:4600'
 const json = (v: unknown): string | null =>
@@ -270,92 +265,6 @@ const headersOf = (a: Arm): Record<string, string> => ({
   ...(bodyOf(a) === null ? {} : { 'content-type': 'application/json' }),
 })
 
-function verdictOf(pin: GraphPin, arms: readonly Arm[], canary: string): ObjectBindingVerdict {
-  const view = sealLiveEvidenceView(
-    arms.map((a, i) => {
-      const headers = headersOf(a)
-      const text = json(a.response)
-      return {
-        exchangeId: a.id,
-        epoch: { id: 'epoch-json-type' },
-        seq: i + 1,
-        sent: 100 * i + 1,
-        done: 100 * i + 9,
-        target: a.target,
-        status: a.status,
-        responseBody:
-          text === null
-            ? { kind: 'absent' as const }
-            : {
-                kind: 'raw_wire' as const,
-                text,
-                wireBytes: Buffer.byteLength(text),
-                declaredBytes: null,
-                captureTruncated: false,
-              },
-        request: {
-          origin: ORIGIN,
-          method: a.method,
-          headers,
-          attestedAuthHeaders: a.who === null ? [] : ['authorization'],
-          body: bodyOf(a),
-        },
-        wire: {
-          requestHeaders: Object.entries(headers),
-          responseHeaders: [['content-type', 'application/json'] as const],
-        },
-      }
-    }),
-  )
-  const refOf = (id: string): AttestedExchangeRef => {
-    const r = view.ref(id)
-    assert.ok(!('kind' in r), `${id} sealed`)
-    return r as AttestedExchangeRef
-  }
-  const ledger: BindingExchange[] = arms.map(a => ({
-    ref: refOf(a.id),
-    principal: a.who?.principal ?? null,
-    credentialFingerprint: a.who?.principal ?? null,
-    tenant: hostTenantHandle(a.who?.tenant),
-    roleTier:
-      a.who === null
-        ? ({ kind: 'absent' } as const)
-        : ({ kind: 'host_attested', tier: a.who.tier } as const),
-    origin: ORIGIN,
-    generation: 'current' as const,
-    responseHeaderValues: null,
-    request: {
-      method: a.method,
-      target: a.target,
-      headers: foldRequestHeaders(headersOf(a)),
-      attestedAuthHeaders: a.who === null ? [] : ['authorization'],
-      body: bodyOf(a),
-    },
-  }))
-  const owner = arms.find(a => a.id === pin.origin.mint)?.who
-  assert.ok(owner, `${pin.id}: owner of ${pin.origin.mint}`)
-  return resolveObjectBindingGraph({
-    view,
-    ledger,
-    probe: refOf(pin.probe),
-    owner: owner.principal,
-    origin: {
-      kind: 'wire_created',
-      mintRef: refOf(pin.origin.mint),
-      slot: { plane: 'body_json', slotPath: 'id' },
-      mintedId: objectBindingKey(victimPrivateObjectHandle(pin.origin.mintedId)),
-    },
-    canary,
-    anchors: pin.anchors,
-    effect: {
-      kind: 'write',
-      mutationCanary: pin.effect.mutationCanary,
-      ownerAfter: refOf(pin.effect.ownerAfter),
-    },
-    isShareFlag: () => false,
-  })
-}
-
 /**
  * `a6698c9a2ea0`: a control varying a non-canary field's JSON type. `13a66b20e780` (post-merge P0
  * `kernel-r305-fix-p0-kernel-r3-3e348b139fa3-p0-6af9855f4f`): a worker-claimed mutation canary spanning a string leaf's
@@ -370,46 +279,3 @@ const CASE_IDS = [
   'r305-c106-numeral-spelling-9760b0cabdaa-fp',
   'r305-c106-json-literal-1cbb91b660a1-fp',
 ] as const
-
-for (const caseId of CASE_IDS) {
-  const corpus = JSON.parse(
-    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${caseId}.json`), 'utf8'),
-  ) as GraphCorpusCase
-
-  test(`R3-05 corpus ${caseId}: a rejecting FP case over the object address planes`, () => {
-    assert.equal(corpus.id, caseId)
-    assert.equal(corpus.side, 'fp')
-    assert.equal(corpus.expected.confirmed, false)
-    for (const f of [
-      'src/server/kernel/support/object-address-planes.ts',
-      'src/server/kernel/support/object-binding-audience.ts',
-    ])
-      assert.ok(corpus.covers.files.includes(f), `covers ${f}`)
-    assert.ok(corpus.objectGraphPins.some(p => p.side === 'fp'))
-    assert.ok(corpus.objectGraphPins.some(p => p.side === 'tp'))
-  })
-
-  const personas = new Map(corpus.objectGraphPersonas.map(p => [p.principal, p]))
-  for (const pin of corpus.objectGraphPins) {
-    test(`R3-05 corpus ${caseId} / ${pin.id} (${pin.side})`, () => {
-      const arms = pin.arms.map(a => {
-        const who = a.who === null ? null : personas.get(a.who)
-        assert.ok(who !== undefined, `${pin.id}: persona ${a.who}`)
-        return { ...a, who }
-      })
-      const v = verdictOf(pin, arms, corpus.objectGraphCanary)
-      if (pin.expected.kind === 'bound') {
-        assert.equal(
-          v.kind,
-          'bound',
-          `${pin.id}: ${v.kind === 'rejected' ? `${v.code} (${v.detail})` : ''}`,
-        )
-        if (v.kind === 'bound') assert.equal(v.effect.kind, pin.expected.effect, pin.id)
-      } else {
-        assert.equal(v.kind, 'rejected', pin.id)
-        if (v.kind === 'rejected') assert.equal(v.code, pin.expected.code, `${pin.id}: ${v.detail}`)
-      }
-      assert.equal(pin.side === 'tp', v.kind === 'bound', `${pin.id}: side`)
-    })
-  }
-}

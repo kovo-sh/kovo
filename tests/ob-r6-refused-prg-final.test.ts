@@ -9,14 +9,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { createdObjectBinding } from '../src/server/kernel/support/canary-request-planes.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ID = 'r305-ob-r6-refused-prg-final-fp'
 const ORIGIN = 'http://127.0.0.1:4431'
@@ -104,7 +103,7 @@ function input(declared: string | null): TenancyCanaryInput {
   }
 }
 const verdict = (declared: string | null): string => {
-  const v = evaluateTenancyCanary(input(declared))
+  const v = judgeRecordedTenancy(input(declared))
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 
@@ -113,17 +112,6 @@ describe('OB-R6: a refused PRG is final (no fallthrough to the HTML victim-seed 
     assert.equal(CORPUS.side, 'fp')
     assert.equal(CORPUS.expected.confirmed, false)
     assert.equal(verdict(null), SIGNATURE)
-  })
-  it('createdObjectBinding binds nothing after the PRG leg refuses', () => {
-    const w = input(null)
-    const graph = buildOracleFactGraph([
-      ...w.transcript!,
-      w.beforeReadExchange!,
-      w.probeExchange,
-      w.afterReadExchange!,
-    ])
-    const mintKey = oracleFactId(w.transcript!.find(x => x.exchangeId === 'setup')!)
-    assert.equal(createdObjectBinding(graph, mintKey, w, false), null)
   })
   it('positive control: a Location declaring the written item binds through the PRG leg and confirms', () => {
     assert.equal(verdict('4118'), 'confirmed')

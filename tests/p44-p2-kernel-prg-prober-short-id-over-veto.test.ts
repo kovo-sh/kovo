@@ -15,7 +15,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
@@ -27,6 +26,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4452'
 const CANARY = 'kovo_tc_6c1e8a3d5b9f42e7a0d4c6b2f8e1a937'
@@ -163,7 +163,7 @@ function input(r: Round = {}): WithRunGrantCustody<TenancyCanaryInput> {
   }
 }
 const verdictOf = (r: Round): string => {
-  const v = evaluateTenancyCanary(input(r))
+  const v = judgeRecordedTenancy(input(r))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
@@ -217,14 +217,14 @@ describe('Family AU clean-twin mutants of the confirming P44-P2 TP all keep the 
   it('registers all four P0 carriers', () => assert.equal(points.length, 4))
   it(`${TP}: the unmutated seed confirms`, () => {
     const s = seed(TP) as { readonly input: TenancyCanaryInput }
-    assert.equal(evaluateTenancyCanary(s.input).confirmed, true)
+    assert.equal(judgeRecordedTenancy(s.input).confirmed, true)
   })
   for (const p of points)
     it(`${TP}: ${p.variant} rejects`, () => {
       const r = p.mutate(seed(TP))
       assert.equal(r.applied, true, r.applied ? '' : r.reason)
       const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
-      const v = evaluateTenancyCanary(input)
+      const v = judgeRecordedTenancy(input)
       assert.equal(v.confirmed, false, `${p.variant}: confirmed`)
       assert.equal(v.rejectedBy, UNBOUND, v.reason)
       assert.equal(p.mutate(r.mutated).applied, false, 'idempotent: a mutant is never re-mutated')

@@ -9,11 +9,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Persona {
   handle: string
@@ -108,7 +109,7 @@ function run(c: CorpusCase, controls: readonly string[] = []): TenancyCanaryVerd
     controlExchanges: controls.map(get),
     transcript: xs.filter(x => !['setup', 'prb'].includes(x.exchangeId)),
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 const sig = (v: TenancyCanaryVerdict): string =>
   v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`

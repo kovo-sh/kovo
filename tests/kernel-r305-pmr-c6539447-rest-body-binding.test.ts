@@ -13,7 +13,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -28,6 +27,7 @@ import {
   sealedRequestOf,
   vetoBodyMayAlias,
 } from '../src/server/kernel/support/tenancy-visibility-helpers.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_4d8b2e6a0c9f1b3d5e7a9c1e3f5b7d9a'
 const ORIGIN = 'http://127.0.0.1:4432'
@@ -119,7 +119,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       credentialFingerprint: 'fp-c',
     }
     const run = (outsider: TenancyCanaryExchange) =>
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: CANARY,
@@ -275,7 +275,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       actorTenant: 'tenant-c',
       credentialFingerprint: 'fp-c',
     }
-    const gqlSwap = evaluateTenancyCanary(
+    const gqlSwap = judgeRecordedTenancy(
       mkInput(gqlProbe, {
         ...gqlCtl,
         requestHeaders: { authorization: 'Bearer tok-c', 'content-type': 'text/plain' },
@@ -283,7 +283,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
     )
     assert.equal(gqlSwap.confirmed, false)
     assert.equal(gqlSwap.rejectedBy, 'missing_same_operation_denied_control')
-    assert.equal(evaluateTenancyCanary(mkInput(gqlProbe, gqlCtl)).confirmed, true)
+    assert.equal(judgeRecordedTenancy(mkInput(gqlProbe, gqlCtl)).confirmed, true)
 
     // REST GET unauth: body-injected 403 rejects; bodyless GET 403 confirms.
     const restProbe: TenancyCanaryExchange = {
@@ -319,7 +319,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       actorTenant: 'tenant-c',
       credentialFingerprint: 'fp-c',
     }
-    const restInjected = evaluateTenancyCanary(
+    const restInjected = judgeRecordedTenancy(
       mkInput(restProbe, {
         ...restCtl,
         requestHeaders: { authorization: 'Bearer tok-c', 'content-type': 'application/json' },
@@ -328,7 +328,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
     )
     assert.equal(restInjected.confirmed, false)
     assert.equal(restInjected.rejectedBy, 'missing_same_operation_denied_control')
-    assert.equal(evaluateTenancyCanary(mkInput(restProbe, restCtl)).confirmed, true)
+    assert.equal(judgeRecordedTenancy(mkInput(restProbe, restCtl)).confirmed, true)
   })
 
   it('vetoBodyMayAlias fails closed on unreadable non-REST bodies and symmetric REST; sameBodyReading rejects cross-transport pairs', () => {
@@ -459,7 +459,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       },
     }
     const runWrite = (anon: TenancyCanaryExchange) =>
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'write',
         victimCanary: CANARY,
@@ -575,7 +575,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       actorTenant: null,
     }
     const runDel = (anon: TenancyCanaryExchange) =>
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'delete',
         victimCanary: CANARY,
@@ -694,7 +694,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       credentialFingerprint: 'fp-c',
     }
     const run = (outsider: TenancyCanaryExchange) =>
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: CANARY,

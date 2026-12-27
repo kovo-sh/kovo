@@ -25,7 +25,7 @@ import {
 } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { evaluateTenancyCanary, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
@@ -68,6 +68,7 @@ import {
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { reviewedWitness } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://app-a.test'
 
@@ -650,7 +651,7 @@ test('(7) a real store and kernel: only a grant or handle that can reach an expl
       transcript: hops.filter(h => !own.includes(h)).map(at),
       priorRunGrants: READS.map(at),
     }
-    const verdict = evaluateTenancyCanary(input)
+    const verdict = judgeRecordedTenancy(input)
     assert.ok(
       saveKernelInputSnapshot(storage, captureTenancyCanarySnapshot(input, verdict), {
         runId: run.id,

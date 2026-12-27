@@ -28,23 +28,15 @@ import {
   type Grant,
 } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  createKernel,
-  evaluateTenancyCanary,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { createKernel, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import { ownerRecordHolds } from '../src/server/kernel/support/object-binding-id-plane.ts'
-import type {
-  BindingExchange,
-  ColumnName,
-} from '../src/server/kernel/support/object-reject-codes.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -54,77 +46,6 @@ const MISSING = 'tenancy_canary/victim_object_binding_missing'
 
 // ---- ownerRecordHolds: HTML record custody of a host-planted row ----
 const MARK = 'kovo_tc_4c8e2a6f1b9d3e5072a4c6e8f0b2d4a6'
-const col = (name: string): ColumnName => name as ColumnName
-const COLUMNS = { pkCol: col('id'), markerCol: col('bio') }
-const LEGACY = { pkCol: col(''), markerCol: col('') }
-
-function holds(target: string, inner: string, columns: typeof COLUMNS | null) {
-  const headers = { authorization: 'Bearer owner-credential' }
-  const text = `<!doctype html><html><head><title>t</title></head><body>${inner}</body></html>`
-  const view = sealLiveEvidenceView([
-    {
-      exchangeId: 'k0',
-      epoch: { id: 'epoch-s3' },
-      seq: 1,
-      sent: 1,
-      done: 9,
-      target,
-      status: 200,
-      responseBody: {
-        kind: 'raw_wire' as const,
-        text,
-        wireBytes: Buffer.byteLength(text),
-        declaredBytes: null,
-        captureTruncated: false,
-      },
-      request: {
-        origin: ORIGIN,
-        method: 'GET',
-        headers,
-        attestedAuthHeaders: ['authorization'],
-        body: null,
-      },
-      wire: {
-        requestHeaders: Object.entries(headers),
-        responseHeaders: [['content-type', HTML]],
-        responseSetCookieTruncated: false,
-      },
-    },
-  ])
-  const ref = view.ref('k0')
-  assert.ok(!('kind' in ref), 'k0 sealed')
-  const readback: BindingExchange = {
-    ref: ref as AttestedExchangeRef,
-    principal: 'owner',
-    credentialFingerprint: 'owner',
-    tenant: hostTenantHandle('tenant-a'),
-    roleTier: { kind: 'host_attested', tier: 'member' },
-    origin: ORIGIN,
-    generation: 'current',
-    responseHeaderValues: [HTML],
-    request: {
-      method: 'GET',
-      target,
-      headers: foldRequestHeaders(headers),
-      attestedAuthHeaders: ['authorization'],
-      body: null,
-    },
-  }
-  return ownerRecordHolds(view, readback, '5' as AttestedObjectId, MARK, columns)
-}
-
-test('ownerRecordHolds: an HTML readback of a host-attested planted row holds; legacy and listing-bleed twins are ambiguous', () => {
-  const record = `<article><h1>Record 5</h1><p>${MARK}</p></article>`
-  assert.equal(holds('/records/5', record, COLUMNS), 'held')
-  // Clean twin (CC-W1D, r305-ob-w1b-03): a legacy handle names no pk / marker column, so the HTML record never binds.
-  assert.equal(holds('/records/5', record, LEGACY), 'ambiguous')
-  // Clean twin: the marker sits in a listing beside another record's link (`/records/6`): no ONE record holds it.
-  const bleed = `<ul><li><a href="/records/5">5</a> <a href="/records/6">6</a> ${MARK}</li></ul>`
-  assert.equal(holds('/records/5', bleed, COLUMNS), 'ambiguous')
-  assert.equal(holds('/records/5', `<p><a href="/records/5">open</a></p>`, COLUMNS), 'absent')
-  // The unplanted reading is unchanged.
-  assert.equal(holds('/records/5', record, null), 'held')
-})
 
 // ---- tenancy_canary replay of a corpus-shaped case (the `kernel-parity-pin.test.ts` tenancy replay subset) ----
 interface CorpusEx {
@@ -194,7 +115,7 @@ function verdict(c: CorpusCase): string {
   const probe = xs[c.exchanges.findIndex(e => e.arm === 'probe')]!
   const anchor = get(pin.anchor)
   const vc = CANARY_RE.exec(pin.rawRequestBodies[pin.anchor] ?? '')![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: pin.mode,
     priorRunGrants: [],
     victimCanary: vc,
@@ -427,7 +348,7 @@ async function liveRound(t: Pick<TestContext, 'after'>, page: 'record' | 'bleed'
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     kernel: {
       ...kernel,
-      evaluateTenancyCanary: input => (inputs.push(input), kernel.evaluateTenancyCanary(input)),
+      judgeRecordedTenancy: input => (inputs.push(input), judgeRecordedTenancy(input)),
     },
     runId: 'run-dj-wire-anchor-f3b',
     targetOrigin: origin,
@@ -481,7 +402,7 @@ const sealedPks = (i: TenancyCanaryInput): string[] =>
     o.kind === 'planted_row_custody' && o.row.plaintext === LIVE ? [o.row.pk] : [],
   )
 const rejection = (i: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 

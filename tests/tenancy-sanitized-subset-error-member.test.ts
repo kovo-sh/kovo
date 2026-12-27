@@ -6,11 +6,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
 const PATH = '/api/v1/templates/tpl_a1'
@@ -78,12 +78,12 @@ const readInput = (ownerBody: unknown, probeBody: unknown): TenancyCanaryInput =
   inputOf(ex('entitled', 1, OWNER, 200, ownerBody), ex('prb', 5, MEMBER, 200, probeBody))
 
 const rejected = (input: TenancyCanaryInput, why: string): void => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   assert.equal(v.confirmed, false, `${why}: ${v.reason}`)
   assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset', why)
 }
 const confirmed = (input: TenancyCanaryInput, why: string): void => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   assert.equal(v.confirmed, true, `${why}: ${v.reason}`)
 }
 
@@ -143,7 +143,7 @@ test('refusal prose in place of an error-bearing record the owner is served neve
         { error: 'Access denied', [slot]: prose },
         wrap({ id: 'tpl_a1', [key]: LOG, [slot]: prose }),
       ]) {
-        const v = evaluateTenancyCanary(readInput(wrap({ ...shared, [key]: LOG }), refusal))
+        const v = judgeRecordedTenancy(readInput(wrap({ ...shared, [key]: LOG }), refusal))
         assert.equal(v.confirmed, false, `${why} ${slot}: ${JSON.stringify(refusal)}`)
       }
 })

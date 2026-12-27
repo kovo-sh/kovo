@@ -10,7 +10,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -24,18 +23,13 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
-/** A tenancy evaluation with no binding claims (the tap still carries a sealed, empty ledger). */
-const NO_BINDING_LEDGER = sealHostBindingLedger({
-  kind: 'replay',
-  recorded: { entries: [], refusals: [], principals: [] },
-})
 
 const CORPUS = join(
   import.meta.dirname,
@@ -174,8 +168,8 @@ function persistLive(input: TenancyCanaryInput) {
     () => liveKisSink(withKisReadBack(store), 'qa-run'),
     new Map<string, ResolvedPersona>(),
   )
-  const verdict = evaluateTenancyCanary(input)
-  taps.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
+  const verdict = judgeRecordedTenancy(input)
+  taps.onTenancyCanaryEvaluated(input, verdict,NO_RUN_GRANT_CUSTODY)
   assert.equal(rows.length, 1, 'every tenancy evaluation persists exactly one capsule')
   const parsed = parseKernelInputSnapshot(rows[0]!)
   assert.ok(parsed, 'persisted tenancy capsule must parse')

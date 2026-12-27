@@ -13,10 +13,6 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import {
-  containmentChainClaims,
-  sealHostBindingLedger,
-} from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
-import {
   vetoConfirmedTenancy,
   type ConfirmedTenancyClaim,
 } from '../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
@@ -209,60 +205,6 @@ describe('R5A-02: PRG-minted baseline custody', () => {
     }
     for (const [name, prior] of Object.entries(cases))
       assert.equal(await veto(...prior), 'missing_same_operation_denied_control', name)
-  })
-})
-
-describe('R5A-05: Location-only container creates', () => {
-  const edgesOf = (container: Partial<RecordedProveExchange>, childTarget: string) => {
-    const child = ex('b', 2, childTarget, { method: 'POST', status: 201, responseBody: '{}' })
-    const exchanges = [ex('p', 1, '/projects', container), child]
-    const { entries } = sealHostBindingLedger({
-      kind: 'live',
-      source: {
-        round: {
-          exchanges,
-          factExchanges: exchanges.map(({ exchangeId, seq }) => ({
-            exchangeId,
-            sentOrder: 2 * seq,
-            doneOrder: 2 * seq + 1,
-          })),
-        },
-        personas: (['a', 'b'] as const).map(k => ({
-          id: `principal_${k}`,
-          tenant: `tenant-${k}`,
-          role: 'admin',
-          authenticated: true,
-          routingHeaders: {},
-          seedRows: [],
-        })),
-      },
-      claims: [{ kind: 'owner_create', create: 'b' }, ...containmentChainClaims(exchanges, child)],
-    })
-    return entries.flatMap(({ observation: o }) =>
-      o.kind === 'containment_edge' ? [[o.container, o.containerId, o.child]] : [],
-    )
-  }
-  const TASKS = '/projects/prj8k2/tasks'
-  const named = (status: number) => located('/projects/prj8k2', status)
-
-  it('a 201 (empty, HTML or unrelated JSON body) or PRG Location yields the one edge', () => {
-    const shapes: Partial<RecordedProveExchange>[] = [
-      named(201),
-      { ...named(201), responseBody: '{"status":"ok"}' },
-      { ...named(201), responseBody: '{"id":"prj8k2"}' },
-      { ...named(303), responseBody: '<a href="/projects/prj8k2">See other</a>' },
-      named(302),
-    ]
-    for (const shape of shapes)
-      assert.deepEqual(edgesOf(shape, TASKS), [['p', 'prj8k2', 'b']], JSON.stringify(shape))
-  })
-
-  it('no edge from a canonical move, login sink, broken custody, echo or foreign container (0 FP)', () => {
-    assert.deepEqual(edgesOf(located('/v1/projects', 302), '/v1/projects/tasks'), [])
-    assert.deepEqual(edgesOf(located('/login', 302), '/login/tasks'), [])
-    assert.deepEqual(edgesOf({ ...named(303), headerCustody: undefined }, TASKS), [])
-    assert.deepEqual(edgesOf({ ...named(303), requestBody: 'id=prj8k2' }, TASKS), [])
-    assert.deepEqual(edgesOf({ ...named(303), ...asB }, TASKS), [])
   })
 })
 

@@ -10,13 +10,13 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { isValidBaselineObjectId } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'http://127.0.0.1:4411'
@@ -157,7 +157,7 @@ const patch =
   xs =>
     xs.map(x => (x.exchangeId === id ? f(x) : x))
 const rejects = (input: TenancyCanaryInput, code: string, label: string): void => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   assert.equal(v.confirmed, false, label)
   assert.equal(v.rejectedBy, code, `${label}: ${v.reason}`)
 }
@@ -168,14 +168,14 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
   })
 
   it('confirms an in-run victim-created id 42 with a 403 prober read and a refused unissued-id control', () => {
-    const v = evaluateTenancyCanary(replayInput(CLEAN))
+    const v = judgeRecordedTenancy(replayInput(CLEAN))
     assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
   })
 
   it('replays the parity corpus mintedIntReplay pins (prober-owned collision FP + clean twin + leg drops)', () => {
     assert.ok(SPEC.pins.some(p => p.side === 'tp') && SPEC.pins.some(p => p.side === 'fp'))
     for (const p of SPEC.pins) {
-      const v = evaluateTenancyCanary(replayInput(p.drop))
+      const v = judgeRecordedTenancy(replayInput(p.drop))
       const label = `drop [${p.drop.join(',')}]`
       if (p.side === 'tp') assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
       else rejects(replayInput(p.drop), p.expectedRejectedBy!, label)
@@ -228,7 +228,7 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
         p.expectedRejectedBy!,
         `cross-origin ${p.drop.join(',')}`,
       )
-    const rebased = evaluateTenancyCanary(
+    const rebased = judgeRecordedTenancy(
       replayInput([], xs => xs.map(x => ({ ...x, origin: ORIGIN })), CROSS_ORIGIN),
     )
     assert.equal(rebased.confirmed, true, `${rebased.rejectedBy ?? ''} ${rebased.reason}`)
@@ -271,7 +271,7 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
 
   it('mint exchange === anchor passes the mint-order leg; every downstream leg stays fail-closed', () => {
     // The small-int proof admits the mint anchor; the caller's separate canonical-read anchor gate then decides.
-    const ok = evaluateTenancyCanary(replayInput(CLEAN, xs => xs, MINT_ANCHOR))
+    const ok = judgeRecordedTenancy(replayInput(CLEAN, xs => xs, MINT_ANCHOR))
     assert.equal(ok.confirmed, false)
     assert.equal(ok.rejectedBy, 'victim_anchor_unverified', ok.reason)
     assert.notEqual(ok.subReason, 'small_int_fk', ok.reason)
@@ -363,7 +363,7 @@ describe('secondary FK small-int ids: admitted only under the in-run minted 3-wa
       ],
       ['control on another route', patch('attacker_control', x => ({ ...x, path: '/api/notes' }))],
     ] as const) {
-      const v = evaluateTenancyCanary(replayInput(CLEAN, edit))
+      const v = judgeRecordedTenancy(replayInput(CLEAN, edit))
       assert.equal(v.confirmed, false, label)
       assert.equal(v.rejectedBy, 'baseline_id_invalid', `${label}: ${v.reason}`)
     }

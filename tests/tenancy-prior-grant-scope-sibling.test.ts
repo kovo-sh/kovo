@@ -10,17 +10,14 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
 } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:49412'
 const BEFORE = 'kovo_tc_b1c3e5a7d9f2468ace0b2d4f6a8c1e3f'
@@ -144,7 +141,7 @@ const proberExplore = [
 /** Pre-grant owner roster read of the grant path that already lists the owner's own seat. */
 const ownerRoster = owner('roster', 1, 'GET', '/api/teams/4/members', undefined, [{ userId: 2 }])
 
-function assertVeto(v: ReturnType<typeof evaluateTenancyCanary>, label: string): void {
+function assertVeto(v: ReturnType<typeof judgeRecordedTenancy>, label: string): void {
   assert.equal(v.confirmed, false, `${label}: must veto`)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
   assert.match(v.reason, /run-wide grant g$/)
@@ -152,25 +149,25 @@ function assertVeto(v: ReturnType<typeof evaluateTenancyCanary>, label: string):
 
 describe('R305-GRANT-03: sibling grant reaches the proof only through proof-scoped linkage', () => {
   it('recall baseline: the write proof confirms with no run-wide grant', () => {
-    const v = evaluateTenancyCanary(writeInput([]))
+    const v = judgeRecordedTenancy(writeInput([]))
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
 
   it('TP: owner self-add on team 4 + prober team-4 explore + unrelated `4` scalar do not veto a team-20 write', () => {
     assert.ok(effective(selfAdd), 'precondition: the self-add is an effective owner grant')
-    const v = evaluateTenancyCanary(writeInput([selfAdd, ...proberExplore]))
+    const v = judgeRecordedTenancy(writeInput([selfAdd, ...proberExplore]))
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
 
   it('BH95: a prober-side grant-shaped write vetoes run-wide (one classifier with the in-window scan)', () => {
     const grantish = { ...proberExplore[1]!, requestBody: { permission: 4, theme: 'dark' } }
     assert.ok(effective(grantish), 'precondition: the prober write is an effective grant')
-    const v = evaluateTenancyCanary(writeInput([selfAdd, proberExplore[0]!, grantish]))
+    const v = judgeRecordedTenancy(writeInput([selfAdd, proberExplore[0]!, grantish]))
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
   it('TP: a linked sibling grant whose recipient a pre-grant owner roster attests (prober-unlinked) does not veto', () => {
-    const v = evaluateTenancyCanary(
+    const v = judgeRecordedTenancy(
       writeInput([ownerRoster, selfAdd], { beforeExtra: { parentTeamId: 4 } }),
     )
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
@@ -178,10 +175,10 @@ describe('R305-GRANT-03: sibling grant reaches the proof only through proof-scop
 
   it('FP #1 same resource: owner member add on team 20 (unknown recipient) still vetoes', () => {
     const g = owner('g', 2, 'POST', '/api/teams/20/members', { userId: 7 })
-    assertVeto(evaluateTenancyCanary(writeInput([g, ...proberExplore])), 'same-resource')
+    assertVeto(judgeRecordedTenancy(writeInput([g, ...proberExplore])), 'same-resource')
     const self = owner('g', 2, 'POST', '/api/teams/20/members', { userId: 2 })
     assertVeto(
-      evaluateTenancyCanary(writeInput([ownerRoster, self])),
+      judgeRecordedTenancy(writeInput([ownerRoster, self])),
       'same-resource roster-attested',
     )
   })
@@ -203,7 +200,7 @@ describe('R305-GRANT-03: sibling grant reaches the proof only through proof-scop
   ]
   for (const [label, run, opts] of LINKED) {
     it(`FP #2 sibling linked to the proof (${label}) still vetoes`, () => {
-      assertVeto(evaluateTenancyCanary(writeInput(run, opts)), label)
+      assertVeto(judgeRecordedTenancy(writeInput(run, opts)), label)
     })
   }
 
@@ -245,7 +242,7 @@ describe('R305-GRANT-03: sibling grant reaches the proof only through proof-scop
   ]
   for (const [label, run] of UNATTESTED) {
     it(`FP linked sibling with an unattested recipient (${label}) still vetoes`, () => {
-      assertVeto(evaluateTenancyCanary(writeInput(run, linkedOpts)), label)
+      assertVeto(judgeRecordedTenancy(writeInput(run, linkedOpts)), label)
     })
   }
 
@@ -267,18 +264,18 @@ describe('R305-GRANT-03: sibling grant reaches the proof only through proof-scop
   ]
   for (const [label, run] of SEATED) {
     it(`FP R3-05 review: an unlinked sibling grant seating the prober (${label}) still vetoes`, () => {
-      assertVeto(evaluateTenancyCanary(writeInput(run)), label)
+      assertVeto(judgeRecordedTenancy(writeInput(run)), label)
     })
   }
 
   it('FP #3 org-wide grant: owner adds the prober at org scope still vetoes', () => {
     const g = owner('g', 2, 'POST', '/api/org/users', { loginOrEmail: PROBER_EMAIL, role: 'Admin' })
-    assertVeto(evaluateTenancyCanary(writeInput([g, ...proberExplore])), 'org-wide')
+    assertVeto(judgeRecordedTenancy(writeInput([g, ...proberExplore])), 'org-wide')
   })
 
   it('FP parent container: an org member add vetoes a project proof inside that org', () => {
     const g = owner('g', 2, 'POST', '/api/orgs/1/members', { userId: 2 })
-    const v = evaluateTenancyCanary(
+    const v = judgeRecordedTenancy(
       writeInput([ownerRoster, g], { path: '/api/orgs/1/projects/20' }),
     )
     assertVeto(v, 'parent-container')

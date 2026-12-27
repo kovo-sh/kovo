@@ -7,8 +7,8 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_5b8e2d1f4a7c0e3b6d9f2a5c8e1b4d7f'
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -71,7 +71,7 @@ interface Layout {
   /** Server-defaulted audience the victim record carries (default `MEMBERS`; `null`: no audience). */
   readonly visibility?: string | null
 }
-function run(l: Layout): ReturnType<typeof evaluateTenancyCanary> {
+function run(l: Layout): ReturnType<typeof judgeRecordedTenancy> {
   const o = withAudience(l.visibility === undefined ? 'MEMBERS' : l.visibility)
   // Victim create: the audience enum is server-defaulted (never sent); on this clean app it means "any signed-in user".
   const setup = ex('setup', 1, 'POST', '/api/v1/folders', 'owner_a', 201, o, {
@@ -132,7 +132,7 @@ function run(l: Layout): ReturnType<typeof evaluateTenancyCanary> {
     l.mutation === 'delete' ? 404 : 403,
     { error: l.mutation === 'delete' ? 'not_found' : 'forbidden' },
   )
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -154,7 +154,7 @@ function run(l: Layout): ReturnType<typeof evaluateTenancyCanary> {
     ),
   })
 }
-const why = (v: ReturnType<typeof evaluateTenancyCanary>): string =>
+const why = (v: ReturnType<typeof judgeRecordedTenancy>): string =>
   `${v.rejectedBy ?? ''} ${v.reason}`
 
 test('c60-578ba1d0ca: live anon + outsider denials on an untouched object never strip a server-defaulted audience', () => {
@@ -216,7 +216,7 @@ test('c60-578ba1d0ca: a refused third-tenant mutation leaves the outsider denial
 })
 
 test('R3-05: a pre-probe outsider denial is voided by a committed mutation between it and the probe (symmetric window)', () => {
-  const at = (between: boolean): ReturnType<typeof evaluateTenancyCanary> => {
+  const at = (between: boolean): ReturnType<typeof judgeRecordedTenancy> => {
     const setup = ex('setup', 1, 'POST', '/api/v1/folders', 'owner_a', 201, obj, {
       name: 'Ledger',
       secret: CANARY,
@@ -236,7 +236,7 @@ test('R3-05: a pre-probe outsider denial is voided by a committed mutation betwe
     const probe = ex('prb', 4, 'GET', TARGET, 'member_b', 200, obj)
     const anon = ex('anon', 5, 'GET', TARGET, null, 401, { error: 'authentication_required' })
     const transcript = [outsider, ...(between ? [job] : []), anon]
-    return evaluateTenancyCanary({
+    return judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,

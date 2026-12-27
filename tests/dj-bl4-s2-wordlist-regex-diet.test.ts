@@ -250,7 +250,3 @@ test('@kernel family-1 stub classification stays structural: epoch timestamps an
   for (const [json, status, method] of stubs)
     assert.equal(isJobOrHandleStub(json, undefined, status, method), true, JSON.stringify(json))
 })
-
-test('@kernel tenancy-peer-midtier no longer re-exports peerTierOf', () => {
-  assert.equal('peerTierOf' in midtier, false)
-})

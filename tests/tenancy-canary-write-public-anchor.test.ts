@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -20,6 +19,7 @@ import {
   oracleFactId,
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4418'
 const VICTIM_CANARY = 'kovo_tc_5c1e3a7b9d0f2468ace13579bdf02468'
@@ -136,7 +136,7 @@ test('hollow write-mode option is gone: a stray write probe argument still vetoe
 })
 
 test('write probe: clean twin confirms; read publicness on the anchor still vetoes (fail closed)', () => {
-  const clean = evaluateTenancyCanary(writeInput({}))
+  const clean = judgeRecordedTenancy(writeInput({}))
   assert.equal(
     clean.confirmed,
     true,
@@ -155,7 +155,7 @@ test('write probe: clean twin confirms; read publicness on the anchor still veto
     { sharedWith: ['member_b'] },
     { acl: { publish: 'everyone' } },
   ]) {
-    const v = evaluateTenancyCanary(writeInput(marker))
+    const v = judgeRecordedTenancy(writeInput(marker))
     assert.equal(v.confirmed, false, JSON.stringify(marker))
     assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', JSON.stringify(marker))
   }

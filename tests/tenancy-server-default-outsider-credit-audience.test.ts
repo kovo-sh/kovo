@@ -12,8 +12,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-c60-578ba1d0ca-server-default-partner-audience-fp'
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -42,7 +42,7 @@ const signature = JSON.parse(
 ) as { id: string; signature: string }
 
 /** Replays the pinned transcript; `audience` rewrites the record's server-defaulted visibility (anchor + probe). */
-function run(audience: string | null | undefined): ReturnType<typeof evaluateTenancyCanary> {
+function run(audience: string | null | undefined): ReturnType<typeof judgeRecordedTenancy> {
   const toEx = (e: CorpusExchange, seq: number): TenancyCanaryExchange => {
     const p = pin.personas.find(x => x.handle === e.persona)
     const json = JSON.parse(e.body) as Record<string, unknown>
@@ -71,7 +71,7 @@ function run(audience: string | null | undefined): ReturnType<typeof evaluateTen
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
   const anon = get('anon_same_object'),
     outsider = get('outsider_same_object')
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,
@@ -91,7 +91,7 @@ function run(audience: string | null | undefined): ReturnType<typeof evaluateTen
     transcript: [anon, outsider],
   })
 }
-const why = (v: ReturnType<typeof evaluateTenancyCanary>): string =>
+const why = (v: ReturnType<typeof judgeRecordedTenancy>): string =>
   `${v.rejectedBy ?? ''} ${v.reason}`
 
 test('corpus pin: the case is a rejecting FP pin with the anchor-veto signature', () => {

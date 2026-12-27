@@ -21,7 +21,7 @@ import { isPlatformScopeToken } from '../src/server/core/auth/declared-role-rank
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
-import type { HostTenancySettlementInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
+import type { HostTenancySettlementInput } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   buildTenantHierarchyAttestation,
   isAncestorTenant,
@@ -39,6 +39,7 @@ import { decodeKisTenantHierarchy } from '../src/server/verify/replay/kis-tenant
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -131,8 +132,8 @@ function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
     tapped,
     port: {
       kind: 'bound',
-      onTenancyCanaryEvaluated: (input, verdict, bindingLedger, runGrantCustody) =>
-        void tapped.push({ input, verdict, capsuleMeta: { bindingLedger, runGrantCustody } }),
+      onTenancyCanaryEvaluated: (input, verdict, runGrantCustody) =>
+        void tapped.push({ input, verdict, capsuleMeta: { runGrantCustody } }),
       onProjectorSettled: unexpected('projector'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: unexpected('scenario'),
@@ -189,7 +190,7 @@ function kisReplay(tap: Tapped): { input: TenancyCanaryInput; verdict: TenancyCa
   const read = readKernelInputSnapshot(JSON.stringify(snapshot), KIS_INLINE_ONLY)
   assert.ok(read.ok, 'the capsule reads back')
   const input = hydrateTenancyCanaryInput(read.snapshot)
-  return { input, verdict: createKernel().evaluateTenancyCanary(input) }
+  return { input, verdict: judgeRecordedTenancy(input) }
 }
 
 /** Every tapped verdict, its fresh-kernel replay and its KIS replay agree on `expected`. */
@@ -200,7 +201,7 @@ function assertSettled(
   for (const tap of tapped) {
     const settled = { confirmed: tap.verdict.confirmed, rejectedBy: tap.verdict.rejectedBy }
     assert.deepEqual(settled, expected, tap.verdict.reason)
-    const fresh = createKernel().evaluateTenancyCanary(tap.input)
+    const fresh = judgeRecordedTenancy(tap.input)
     assert.deepEqual({ confirmed: fresh.confirmed, rejectedBy: fresh.rejectedBy }, expected)
     const kis = kisReplay(tap).verdict
     assert.deepEqual({ confirmed: kis.confirmed, rejectedBy: kis.rejectedBy }, expected)
@@ -303,13 +304,13 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_platform_scope', () => {
     ]) {
       assert.equal(isPlatformScopeToken(role), true, role)
       const direct = { ...base, probeExchange: { ...base.probeExchange, actorRole: role } }
-      const v = createKernel().evaluateTenancyCanary(direct)
+      const v = judgeRecordedTenancy(direct)
       assert.equal(v.confirmed, false, role)
       assert.equal(v.rejectedBy, 'prober_platform_scope', role)
       // The prober's own baseline read carrying the role (same persona) rejects too: keyed by principal, not hop.
       const baseline = base.attackerBaselineExchange!
       const pooled = { ...base, attackerBaselineExchange: { ...baseline, actorRole: role } }
-      assert.equal(createKernel().evaluateTenancyCanary(pooled).rejectedBy, 'prober_platform_scope')
+      assert.equal(judgeRecordedTenancy(pooled).rejectedBy, 'prober_platform_scope')
     }
   })
 })

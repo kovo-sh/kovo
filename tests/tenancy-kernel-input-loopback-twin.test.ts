@@ -17,7 +17,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import type { HostTenancySettlementInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
+import type { HostTenancySettlementInput } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
@@ -30,6 +30,7 @@ import {
   bearerArmIdentityStamp,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -188,7 +189,7 @@ function assertBoundInput(tapped: Tapped, reader: Handle): void {
   assert.ok(transcriptIds.includes(input.victimSetupExchange!.exchangeId))
   for (const anon of input.anonExchanges) assert.equal(anon.actorPersona, 'anonymous')
   // Replay parity: the tapped input alone reproduces the live verdict on a fresh kernel.
-  const replay = createKernel().evaluateTenancyCanary(input)
+  const replay = judgeRecordedTenancy(input)
   assert.deepEqual(
     { confirmed: replay.confirmed, rejectedBy: replay.rejectedBy },
     { confirmed: tapped.verdict.confirmed, rejectedBy: tapped.verdict.rejectedBy },

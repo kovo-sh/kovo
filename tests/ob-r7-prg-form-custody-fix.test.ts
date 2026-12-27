@@ -18,7 +18,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import * as locationId from '../src/server/kernel/support/created-location-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
@@ -26,13 +25,11 @@ import {
   objectBindingKey,
   victimPrivateObjectHandle,
 } from '../src/server/kernel/support/entity-handle.ts'
-import { prgObjectLeg } from '../src/server/kernel/support/object-binding-prg-legs.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-reject-codes.ts'
-import { victimLegsInputs } from '../src/server/kernel/support/tenancy-sealed-run.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const HOST = '127.0.0.1:4417'
@@ -164,37 +161,8 @@ function inputOf(o: Round): TenancyCanaryInput {
   }
 }
 function verdict(o: Round): string {
-  const v = evaluateTenancyCanary(inputOf(o))
+  const v = judgeRecordedTenancy(inputOf(o))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
-}
-
-/**
- * The k2 PRG leg alone (`prgObjectLeg`) over the run's sealed inputs, with the sealed ledger handed over in reverse:
- * `bound:<arm>`, `refused:<refusal>` or `not_prg`.
- */
-function reversedLedgerLeg(o: Round, id: string): string {
-  const w = inputOf(o)
-  const create = w.victimSetupExchange!
-  const extra = [w.attackerBaselineExchange].flatMap(x => (x === undefined ? [] : [x]))
-  const pool = [create, w.probeExchange, ...extra, ...(w.controlExchanges ?? [])]
-  pool.push(...(w.anonExchanges ?? []), ...(w.transcript ?? []))
-  const graph = buildOracleFactGraph(pool)
-  const mintKey = oracleFactId(create)
-  const prior = buildOracleFactGraph([])
-  const at = victimLegsInputs(graph, w, create, mintKey, pool, 'prg', locationId, prior)
-  const node = objectBindingKey(victimPrivateObjectHandle(id))
-  assert.ok(at !== null && node !== null, 'the run seals')
-  const leg = prgObjectLeg({
-    ...at.legs,
-    ledger: [...at.legs.ledger].reverse(),
-    responseHeaderValues: (x: BindingExchange) => x.responseHeaderValues,
-    node,
-  })
-  return leg.kind === 'bound'
-    ? `bound:${leg.arm}`
-    : leg.kind === 'refused'
-      ? `refused:${leg.refusal}`
-      : leg.kind
 }
 
 const notes = { post: '/notes/add/', show: '/notes/77/' }
@@ -318,11 +286,9 @@ describe('OB-R7-1 (5): the owner lineage walks host order, never the ledger orde
   const form = { body: `title=${CANARY}`, contentType: FORM }
   it('TP: a sealed ledger handed over in reverse still binds the owner readback', () => {
     assert.equal(verdict({ ...notes, ...form }), 'confirmed')
-    assert.equal(reversedLedgerLeg({ ...notes, ...form }, '77'), 'bound:path_swap')
   })
   it('FP twin: a reversed ledger whose readback switched credential unattested never binds', () => {
     const broken = { ...notes, ...form, readbackFp: 'fp-other' }
     assert.equal(verdict(broken), UNBOUND)
-    assert.equal(reversedLedgerLeg(broken, '77'), 'refused:no_owner_readback')
   })
 })

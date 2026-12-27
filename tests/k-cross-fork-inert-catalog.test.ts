@@ -12,7 +12,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-third-party-reach.ts'
 import type {
   TenancyCanaryExchange,
@@ -28,6 +27,7 @@ import {
   hydrateTenancyCanaryInput,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const FP = 'r305-p46-cross-fork-seeded-invite-redeemed-fp'
 const TP = 'r305-p46-inert-catalog-pre-held-tokens-tp'
@@ -106,11 +106,11 @@ function inputOf(prior: readonly Hop[], proofOn?: EgressUniverse): TenancyCanary
   }
 }
 const confirms = (label: string, i: TenancyCanaryInput): void => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
 }
 const vetoes = (label: string, i: TenancyCanaryInput): void => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }
@@ -205,7 +205,7 @@ describe('P46 fork-universe isolation (onForeignFork)', () => {
   })
   it('a KIS capsule replays the isolation through JSON', () => {
     const input = inputOf([me, nested(FORK_A)], FORK_B)
-    const snap = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input))
+    const snap = captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input))
     confirms('replay', hydrateTenancyCanaryInput(JSON.parse(JSON.stringify(snap))))
   })
 })

@@ -13,10 +13,10 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { isRec, patchExchanges, type FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { isShareOrGrantFact } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SEED = 'tests/parity/corpus/r305-wcc03-sse-result-read-tp.json'
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
@@ -29,7 +29,7 @@ function seed(): FuzzSubject {
 }
 const verdict = (s: FuzzSubject) => {
   assert.ok(s.kind === 'oracle_input')
-  return evaluateTenancyCanary(s.input as TenancyCanaryInput)
+  return judgeRecordedTenancy(s.input as TenancyCanaryInput)
 }
 /** The same exchanges with every streamed reply served as the plain JSON body it stands for. */
 function plainJsonTwin(s: FuzzSubject): FuzzSubject {
@@ -129,7 +129,7 @@ function replay(id: string, edit: (body: string) => string = b => b) {
   const c = pinned(id)
   const exchanges = c.exchanges.map(x => ({ ...x, body: edit(x.body) }))
   const { runGrantCustody: _custody, ...input } = corpusTenancyInput({ ...c, exchanges })
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 
 test('@kernel R3-05 review: an audience pushed beside the streamed reply vetoes; an unrelated push does not', () => {

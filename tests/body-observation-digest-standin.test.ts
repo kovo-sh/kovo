@@ -22,16 +22,10 @@ import { describe, it } from 'node:test'
 import { decodeRecordedBody, renderRecordedBody } from '../src/server/core/http/body-observation.ts'
 import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
-import {
-  bodyPresence,
-  observedBodyText,
-  requestTextPlanes,
-} from '../src/server/kernel/support/body-presence.ts'
+import { observedBodyText } from '../src/server/kernel/support/body-presence.ts'
 import { binaryUploadPlants } from '../src/server/kernel/support/missing-authentication-binary-upload.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import { requestCarries } from '../src/server/kernel/support/object-reject-codes.ts'
 import { exchangeMentions } from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import type {
   TenancyCanaryExchange,
@@ -41,6 +35,7 @@ import {
   proveWireBodyRequestText,
   proveWireBodyTranscript,
 } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 /** Non-UTF-8 upload bytes (a PNG signature) carrying the id `77` inside the file. */
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x37, 0x37, 0x00])
@@ -81,16 +76,6 @@ describe('BodyObservation codec: one spelling out, every spelling back in', () =
     const obs = { kind: 'digest', sha256: HEX, bytes: 12 } as const
     assert.deepEqual(decodeRecordedBody(renderRecordedBody(obs)), obs)
   })
-  it('every recorded upload spelling decodes with an unobserved leaf (observed text: none)', () => {
-    for (const [label, text] of SPELLINGS) {
-      assert.equal(observedBodyText(decodeRecordedBody(text)), null, label)
-      assert.equal(
-        bodyPresence(decodeRecordedBody(text), '77', (t, n) => t.includes(n)),
-        'unreadable',
-        label,
-      )
-    }
-  })
   it('the prove multipart transcript keeps its text part heads beside the digest leaf', () => {
     const obs = decodeRecordedBody(SPELLINGS[1]![1])
     assert.equal(obs.kind, 'parts')
@@ -105,23 +90,6 @@ describe('BodyObservation codec: one spelling out, every spelling back in', () =
       reason: 'transfer_encoded',
     })
   })
-  it('clean twins: text-only bodies stay observed text, byte for byte', () => {
-    const textParts = proveWireBodyTranscript({
-      multipartParts: [{ name: 'msg', value: '77 boxes' }],
-    })
-    const utf8 = proveWireBodyRequestText({ bodyBase64: Buffer.from('id=77').toString('base64') })
-    for (const text of [textParts, utf8, 'title=77', '{"id":77}']) {
-      assert.equal(observedBodyText(decodeRecordedBody(text)), text)
-      assert.equal(
-        bodyPresence(decodeRecordedBody(text), '77', (t, n) => t.includes(n)),
-        'mentioned',
-      )
-    }
-    assert.equal(
-      bodyPresence(decodeRecordedBody('title=x'), '77', (t, n) => t.includes(n)),
-      'absent',
-    )
-  })
 })
 
 describe('request planes: an upload body is unreadable, never absent', () => {
@@ -131,17 +99,6 @@ describe('request planes: an upload body is unreadable, never absent', () => {
     headers: foldRequestHeaders({ 'content-type': 'application/octet-stream' }),
     attestedAuthHeaders: [],
     body,
-  })
-  it('requestCarries / requestTextPlanes fail closed on every upload spelling', () => {
-    for (const [label, text] of SPELLINGS) {
-      assert.equal(requestCarries(req(text), '77'), 'unreadable', label)
-      assert.equal(requestTextPlanes(req(text)), null, label)
-    }
-  })
-  it('clean twins: a text body reads present / absent; no body adds no plane', () => {
-    assert.equal(requestCarries(req('ref=77'), '77'), 'present')
-    assert.equal(requestCarries(req('ref=78'), '77'), 'absent')
-    assert.deepEqual(requestTextPlanes(req(null)), ['/notes/add/', 'application/octet-stream'])
   })
   it('binaryUploadPlants: an unattested upload in any spelling may have planted the canary', () => {
     for (const [label, text] of SPELLINGS)
@@ -243,7 +200,7 @@ function verdict(
     controlExchanges: [],
     transcript: [...earlier.map(ex), create, read('follow', 11), read('readback', 12), anon],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const CONTENT_TYPES = [
@@ -400,7 +357,7 @@ function pinVerdict(
   const of = (id: string) => kept.find(x => x.exchangeId === id)!
   const [anchor, probe] = [of('setup'), of(c.exchanges.find(e => e.arm === 'probe')!.id)]
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(JSON.stringify(c.exchanges))![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [

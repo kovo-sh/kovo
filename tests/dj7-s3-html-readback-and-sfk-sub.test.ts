@@ -14,12 +14,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { ownFkWitnessOf, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 interface CorpusExchange {
@@ -158,7 +158,7 @@ function sfkVerdict(c: CorpusCase, patch: Patch = {}) {
     transcript: xs.filter(x => !roles.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 
 describe('DJ7-S3: SV05 embedded-JSON markup readback for intra-tenant RBAC write markers', () => {

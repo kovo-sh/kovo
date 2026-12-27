@@ -8,7 +8,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   handleUniverseOf,
   type HostUniverseStamp,
@@ -24,6 +23,7 @@ import {
   hydrateTenancyCanaryInput,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Universe = HostUniverseStamp['stateUniverse']
 type Hop = TenancyCanaryExchange & HostUniverseStamp
@@ -120,11 +120,11 @@ function inputOf(
   }
 }
 const confirms = (label: string, i: TenancyCanaryInput): void => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
 }
 const vetoes = (label: string, i: TenancyCanaryInput, kind: 'token' | 'blind_redeemer'): void => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
   assert.equal(v.handleCollision?.kind, kind, label)
@@ -207,7 +207,7 @@ describe('TSFN-3A producers and replay', () => {
   })
   it('a legacy capsule hydrates `unattested` and fails closed; a stamped one replays its isolation', () => {
     const input = inputOf([listing(FORK_A), upload(FORK_A)], FORK_B)
-    const snap = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input))
+    const snap = captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input))
     const stamped = JSON.parse(JSON.stringify(snap)) as typeof snap
     confirms('stamped', hydrateTenancyCanaryInput(stamped))
     const legacy = {

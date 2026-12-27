@@ -9,13 +9,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   correlateJsonRpcBatch,
   readJsonRpcCalls,
   sortedKeyJsonText,
 } from '../src/server/protocol/codecs/jsonrpc.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PARITY = join(import.meta.dirname, 'parity')
 const loadCase = (id: string): PinnedCorpusCase =>
@@ -27,7 +27,7 @@ const pinnedSignature = (id: string): string =>
     }
   ).signature
 const verdictOf = (id: string): string => {
-  const v = evaluateTenancyCanary(corpusTenancyInput(loadCase(id)))
+  const v = judgeRecordedTenancy(corpusTenancyInput(loadCase(id)))
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy ?? 'unknown'}`
 }
 

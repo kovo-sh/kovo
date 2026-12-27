@@ -10,14 +10,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { conservationWitness } from '../src/server/kernel/support/boundary-witness.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { isStaleGenerationEvidence } from '../src/server/kernel/support/tenancy-window-soundness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_9c3e6a1f4b7d0e2a5c8f1b4d7e0a3c6f'
 const ORIGIN = 'http://127.0.0.1:4412'
@@ -102,67 +101,11 @@ function witnessQuery(src: readonly Ex[]) {
     isStale: isStaleGenerationEvidence,
   }
 }
-const witness = (extra: readonly Ex[]) => conservationWitness(witnessQuery([...POOL, ...extra]))
 const anonLeak = (exchangeId: string) => ({
   kind: 'refuted',
   code: 'public_route_or_anon_canary_leak',
   exchangeId,
   leak: true,
-})
-
-describe('boundary-witness conservation: a pre-parsed-only answer never reads as canary-free', () => {
-  it('clean twin: the full wire bracket conserves, and a canary-free wire anon answer never refutes', () => {
-    assert.equal(witness([]).kind, 'conserved')
-    const clean: Ex = { id: 'anon_clean', seq: 13, persona: null, status: 200, json: SHADOW_JSON }
-    assert.equal(witness([clean]).kind, 'conserved')
-  })
-
-  it('a pre-parsed-only anon answer refutes (unobservable), whatever its record shows', () => {
-    const lossy: Ex = {
-      id: 'anon_lossy',
-      seq: 13,
-      persona: null,
-      status: 200,
-      json: SHADOW_JSON,
-      wire: null,
-    }
-    assert.deepEqual(witness([lossy]), anonLeak('anon_lossy'))
-  })
-
-  it('the wire twin of the same answer refutes on the shadowed duplicate key the record loses', () => {
-    const wire: Ex = {
-      id: 'anon_wire',
-      seq: 13,
-      persona: null,
-      status: 200,
-      json: SHADOW_JSON,
-      wire: SHADOW_WIRE,
-    }
-    assert.deepEqual(witness([wire]), anonLeak('anon_wire'))
-  })
-
-  it('a pre-parsed-only answer that is no refusal refutes whatever its status (5xx, 429, ambiguous)', () => {
-    for (const status of [500, 429, 302]) {
-      const lossy: Ex = {
-        id: `anon_${status}`,
-        seq: 13,
-        persona: null,
-        status,
-        json: SHADOW_JSON,
-        wire: null,
-      }
-      assert.deepEqual(witness([lossy]), anonLeak(`anon_${status}`), String(status))
-    }
-  })
-
-  it('residual: a pre-parsed-only refusal is read through its parsed record, never as an empty body', () => {
-    const named = { error: 'x', detail: CANARY }
-    const leaky = POOL.map(e => (e.id === 'anon_post' ? { ...e, json: named, wire: null } : e))
-    assert.deepEqual(conservationWitness(witnessQuery(leaky)), anonLeak('anon_post'))
-    // Same reading E1 (`sameObjectAnonControl`) gives the refusal: its record carries no canary.
-    const quiet = POOL.map(e => (e.id === 'anon_post' ? { ...e, wire: null } : e))
-    assert.equal(conservationWitness(witnessQuery(quiet)).kind, 'conserved')
-  })
 })
 
 interface Pin {
@@ -182,7 +125,7 @@ it('R3-05 corpus c21Pins: a pre-parsed-only 5xx anon first-wins alias refutes vi
   assert.equal(REVIEW_CASE.side, 'fp')
   assert.deepEqual(REVIEW_CASE.c21Pins.map(p => p.side).sort(), ['fp', 'tp'])
   for (const p of REVIEW_CASE.c21Pins) {
-    const v = evaluateTenancyCanary(p.input)
+    const v = judgeRecordedTenancy(p.input)
     if (p.side === 'tp') {
       assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
       continue

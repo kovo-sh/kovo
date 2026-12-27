@@ -20,7 +20,7 @@ import { evaluateHeaderContract } from '../../../src/server/kernel/oracles/heade
 import type { IntraTenantRbacExchange as RbEx } from '../../../src/server/kernel/index.ts'
 import * as PS from '../../../src/server/kernel/oracles/protocol-state.ts'
 import { createHostVerifiedExchangeWitness } from '../../../src/server/kernel/support/host-exchange-witness.ts'
-import * as TC from '../../../src/server/kernel/oracles/tenancy-canary.ts'
+import * as TC from '../../../src/server/kernel/index.ts'
 import { evaluateTimingDose } from '../../../src/server/kernel/oracles/timing-dose.ts'
 import {
   sealWitnessedWireExchange,
@@ -44,6 +44,7 @@ import {
   type QueryDiffInput,
 } from '../query-diff-canaries.ts'
 import { PRE_W1_ARM_IDENTITY } from '../pre-w1-arm-identity.ts'
+import { judgeRecordedTenancy } from '../recorded-tenancy-round.ts'
 
 /** Normalized kernel outcome: `reasonCode` is the oracle's own rejection / confirmation code. */
 export interface KernelOutcome {
@@ -598,7 +599,7 @@ const tenancy = (path: string, o: Partial<TIn> = {}): TIn => {
   }
 }
 const tenant = (path: string, o: Partial<TIn> = {}): Thunk =>
-  k(TC.evaluateTenancyCanary, () => tenancy(path, o))
+  k(judgeRecordedTenancy, () => tenancy(path, o))
 const VICTIM_READ = tx('vread', 2, 'GET', DOC, {
   ...OA,
   responseJson: { ...SEEDED, shareUrl: SHARE },

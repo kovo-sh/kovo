@@ -10,12 +10,12 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'http://127.0.0.1:4411'
@@ -139,11 +139,11 @@ function input(s: Shape): TenancyCanaryInput {
 }
 
 const confirms = (s: Shape): void => {
-  const v = evaluateTenancyCanary(input(s))
+  const v = judgeRecordedTenancy(input(s))
   assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
 }
 const rejects = (s: Shape, code?: string): void => {
-  const v = evaluateTenancyCanary(input(s))
+  const v = judgeRecordedTenancy(input(s))
   assert.equal(v.confirmed, false, JSON.stringify(s.victimRows))
   if (code) assert.equal(v.rejectedBy, code, v.reason)
 }

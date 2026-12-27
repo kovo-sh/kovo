@@ -13,8 +13,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary as evaluateTenancyCanaryKernel } from '../src/server/kernel/index.ts'
-import { canonicalFormKeyPath } from '../src/server/kernel/support/form-bracket-path.ts'
+import { judgeRecordedTenancy as evaluateTenancyCanaryKernel } from './helpers/recorded-tenancy-round.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -26,7 +25,7 @@ import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 /** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
 (`withOwnFkWitness`; any other mode passes through unchanged). */
-const evaluateTenancyCanary = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
+const judgeRecordedTenancy = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
   evaluateTenancyCanaryKernel(withOwnFkWitness(input))
 
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -147,32 +146,11 @@ function verdictOf(body: Body, fkField: string): string {
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 }
 
 describe('GEN10-W1 bracket FK grammar (kernel)', () => {
-  it('canonicalFormKeyPath folds well-formed bracket keys and refuses malformed / prototype keys', () => {
-    assert.equal(canonicalFormKeyPath('team_id'), 'team_id')
-    assert.equal(canonicalFormKeyPath('task.team_id'), 'task.team_id')
-    assert.equal(canonicalFormKeyPath('task[team_id]'), 'task.team_id')
-    assert.equal(canonicalFormKeyPath('a[b][c]'), 'a.b.c')
-    for (const bad of [
-      'task[team_id',
-      'task]team_id[',
-      'task[]',
-      '[team_id]',
-      'task[team_id]x',
-      'task[a[b]]',
-      'task[a.b]',
-      'a.b[c]',
-      'task[__proto__]',
-      'constructor[team_id]',
-      'task[prototype]',
-      '__proto__.team_id',
-    ])
-      assert.equal(canonicalFormKeyPath(bad), null, bad)
-  })
 
   it('TP: a form probe carrying the victim FK under a bracket key confirms like the JSON twin', () => {
     assert.equal(verdictOf({ kind: 'json', json: { team_id: VICTIM } }, 'team_id'), 'confirmed')

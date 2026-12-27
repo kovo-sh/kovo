@@ -7,8 +7,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4497'
 const CANARY = 'kovo_tc_8c1e4a7f2b9d5e3a6c0f7b2d4e8a1c39'
@@ -62,7 +62,7 @@ function verdict(payload: string) {
   const obj = { id: 1, parentId: 7, note: CANARY }
   const path = '/api/parents/7/children/1'
   const setup = ex('setup', 20, 'principal_b', { path, responseJson: obj })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

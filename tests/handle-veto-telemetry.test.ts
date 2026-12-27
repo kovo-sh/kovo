@@ -7,12 +7,11 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import { tenancyVerdictResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const GRANT = 'intervening_share_or_grant'
 const CANARY = 'kovo_tc_3b8e1d6a9c2f5e0b7d4a1c8e3f6b9d25'
@@ -51,7 +50,7 @@ function ex(
 /** The probe presents `KEY` in its query; `prior` is what principal_b did earlier in the run. */
 function verdict(prior: readonly TenancyCanaryExchange[]) {
   const doc = { id: DOC_ID, description: CANARY }
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -157,13 +156,13 @@ describe('P48 handle-veto telemetry @kernel', () => {
     const pin = JSON.parse(
       readFileSync('tests/parity/corpus/r305-pgi-w111-derived-copy-fp.json', 'utf8'),
     ) as PinnedCorpusCase
-    const clean = assessDerivedCopy(corpusTenancyInput(pin))
+    const clean = judgeRecordedTenancy(corpusTenancyInput(pin))
     assert.equal(clean.rejectedBy, GRANT, clean.reason)
     const handle = clean.handleCollision
     assert.ok(handle?.kind === 'token', clean.reason)
     assert.equal(bare(handle.issuerExchangeId), 'invite')
     assert.equal(bare(handle.redeemerExchangeId), 'probe')
-    const vulnerable = assessDerivedCopy(
+    const vulnerable = judgeRecordedTenancy(
       corpusTenancyInput({
         ...pin,
         exchanges: pin.exchanges.map(e =>

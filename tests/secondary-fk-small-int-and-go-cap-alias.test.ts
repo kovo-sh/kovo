@@ -7,10 +7,10 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { planSecondaryFkSettlement } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
 import { hopCustody } from './helpers/prior-grant-custody.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const OWNER = { actorPersona: 'org_a', actorTenant: 'tenant-a', credentialFingerprint: 'fp-a' }
 const PROBER = { actorPersona: 'org_b', actorTenant: 'tenant-b', credentialFingerprint: 'fp-b' }
@@ -79,7 +79,7 @@ describe('secondary_fk_write: small-int FK ids reach the kernel proof', () => {
       assert.ok('probe' in r, JSON.stringify(r))
       const input = r.kernelInput([], { kind: 'single_worker_transcript', reason: 'unit' })
       assert.equal(input.victimCanary, String(id))
-      const verdict = evaluateTenancyCanary(input)
+      const verdict = judgeRecordedTenancy(input)
       assert.equal(verdict.confirmed, false, JSON.stringify(verdict))
       // The kernel's small-int leg ran: its own id-shape gate never refused the id.
       assert.notEqual(verdict.rejectedBy, 'baseline_id_invalid', JSON.stringify(verdict))

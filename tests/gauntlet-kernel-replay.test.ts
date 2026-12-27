@@ -23,12 +23,12 @@ import { generateNoisyRepo, writeNoisyRepo } from '../scripts/lib/flash-gauntlet
 import { DEFAULT_CASES_DIR, discoverCases } from '../scripts/lib/flash-gauntlet/runner.mts'
 import type { GauntletPrincipal, GauntletVariant } from '../scripts/lib/flash-gauntlet/types.mts'
 import { mintPrincipals, serveRepoApp } from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 /** A 128-bit host canary in the `kovo_tc_` grammar. */
 const canary = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
@@ -118,7 +118,7 @@ async function withLiveCase(
       return x
     }
     try {
-      const v = evaluateTenancyCanary(await run({ p, call, transcript }))
+      const v = judgeRecordedTenancy(await run({ p, call, transcript }))
       return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
     } finally {
       await server.close()

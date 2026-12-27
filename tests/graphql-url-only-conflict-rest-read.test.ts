@@ -26,6 +26,7 @@ import { createKernel } from '../src/server/kernel/index.ts'
 import { toRequestView } from '../src/server/protocol/operation-args.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN_ID = 'r305-p0-2aa44d85ac-rest-search-facet-public-read-96896e80acb1-fp'
 const SEARCH_PLANE = 'query=quarterly&facet=title&facet=owner'
@@ -53,7 +54,7 @@ function tpTwin(): PinnedCorpusCase {
 
 const judge = (c: PinnedCorpusCase) => {
   const { runGrantCustody: _custody, ...input } = corpusTenancyInput(c)
-  return { input, verdict: kernel.evaluateTenancyCanary(input) }
+  return { input, verdict: judgeRecordedTenancy(input) }
 }
 
 describe('P0 2aa44d85ac: a URL-only conflict needs a repeated GraphQL envelope key and a document', () => {
@@ -139,8 +140,8 @@ describe('P0 2aa44d85ac: a URL-only conflict needs a repeated GraphQL envelope k
     for (const p of points) {
       const m = p.mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input })
       assert.ok(m.applied, `${p.variant}: ${m.applied ? '' : m.reason}`)
-      const mutated = m.mutated as { input: Parameters<typeof kernel.evaluateTenancyCanary>[0] }
-      const v = kernel.evaluateTenancyCanary(mutated.input)
+      const mutated = m.mutated as { input: Parameters<typeof judgeRecordedTenancy>[0] }
+      const v = judgeRecordedTenancy(mutated.input)
       assert.equal(v.confirmed, false, `${p.variant} still confirms: ${v.reason}`)
     }
   })

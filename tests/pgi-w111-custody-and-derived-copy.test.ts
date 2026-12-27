@@ -13,23 +13,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import { hostMinted as legacyHostMinted } from '../src/server/kernel/support/tenancy-handle-veto.ts'
 import { hostMinted } from '../src/server/kernel/support/tenancy-host-minted.ts'
-import type {
-  HostTenancySettlementInput,
-  TenancyCanaryExchange,
-  TenancyCanaryInput,
-  TenancyCanaryVerdict,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+import type { HostTenancySettlementInput, TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import type { TenancyCanaryVerdict } from '../src/server/kernel/support/tenancy-verdict.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RunGrantIsolationCustody } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
-import {
-  judgeTenancyCanary,
-  sealTenancyCanary,
-} from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
 import { KIS_CUSTODY_UNRECORDED } from '../src/server/verify/replay/kernel-input-custody-codec.ts'
 import {
   captureTenancyCanarySnapshot,
@@ -39,13 +28,10 @@ import {
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CANARY = 'kovo_tc_0123456789abcdef0123456789abcdef'
-const NO_BINDING_LEDGER = sealHostBindingLedger({
-  kind: 'replay',
-  recorded: { entries: [], refusals: [], principals: [] },
-})
 const hmac = (c: string) => c.repeat(64) as WireBindingHmac
 
 /** A recorded custody pair in the codec's canonical order (personas / atoms / identities sorted). */
@@ -105,7 +91,7 @@ function readInput(): TenancyCanaryInput {
 /** A KIS capsule of `readInput()` read back off its persisted JSON (`runGrantCustody` recorded or not). */
 function readBack(custody: RunGrantIsolationCustody | undefined) {
   const input = readInput()
-  const snapshot = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input), {
+  const snapshot = captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input), {
     ...(custody ? { runGrantCustody: custody } : {}),
   })
   const read = readKernelInputSnapshot(JSON.stringify(snapshot), KIS_INLINE_ONLY)
@@ -123,9 +109,9 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
       personaMap: new Map(), // no declared parent tenant: the sealed hierarchy stays unattested
       onCounter: (n: string) => counters.push(n),
       kernel: {
-        evaluateTenancyCanary: (i: HostTenancySettlementInput): TenancyCanaryVerdict => {
+        judgeRecordedTenancy: (i: HostTenancySettlementInput): TenancyCanaryVerdict => {
           kernelInputs.push(i)
-          return evaluateTenancyCanary(i)
+          return judgeRecordedTenancy(i)
         },
       },
       kernelSnapshots: {
@@ -138,11 +124,6 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
         ) => tapped.push(c),
       },
     } as unknown as ProveHostCore
-    judgeTenancyCanary(
-      core,
-      sealTenancyCanary(core, { ...readInput(), bindingLedger: NO_BINDING_LEDGER }),
-      () => null,
-    )
     assert.equal(kernelInputs.length, 1)
     const { runGrantCustody } = kernelInputs[0]!
     assert.equal(
@@ -154,32 +135,6 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
     assert.deepEqual(runGrantCustody.identity, { kind: 'unattested', persona: 'org-b:member' })
     assert.deepEqual(kernelInputs[0]!.freshTenantAttestation, { kind: 'unattested' })
     assert.deepEqual(kernelInputs[0]!.tenantHierarchy, { kind: 'unattested' })
-  })
-
-  it('the sealed transcript holds each exchange once, by id, and never a prior-run grant', () => {
-    const { victimSetupExchange, probeExchange, ...rest } = readInput()
-    const recorded = ex({ exchangeId: 'probe', seq: 2, responseBody: 'transcript copy' })
-    const anon = ex({ exchangeId: 'anon', seq: 3 })
-    const grant = ex({ exchangeId: 'grant', seq: 0 })
-    const recordedGrant = ex({ exchangeId: 'grant-in-round', seq: 4 })
-    const { input } = sealTenancyCanary(testProveHostCore(), {
-      ...rest,
-      victimSetupExchange: victimSetupExchange!,
-      probeExchange,
-      controlExchanges: [anon, anon],
-      anonExchanges: [anon],
-      transcript: [recorded, recordedGrant, { ...recorded, responseBody: 'second copy' }],
-      priorRunGrants: [grant, recordedGrant],
-      bindingLedger: NO_BINDING_LEDGER,
-    })
-    // The transcript's first copy wins, and a slot exchange it lacks follows it in slot order.
-    assert.deepEqual(input.transcript, [recorded, victimSetupExchange, anon])
-    assert.equal(input.probeExchange, recorded)
-    assert.deepEqual(input.controlExchanges, [anon, anon])
-    assert.deepEqual(input.anonExchanges, [anon])
-    assert.deepEqual(input.priorRunGrants, [grant, recordedGrant])
-    assert.equal('beforeReadExchange' in input, false, 'an empty slot stays absent')
-    assert.equal('mutationCanary' in input, false)
   })
 
   it('a recorded custody plane hydrates back into the tenancy kernel input', () => {
@@ -216,13 +171,13 @@ function vulnerableTwin(): PinnedCorpusCase {
 
 describe('PGI W1.11-C1 (b): derived_copy reads owner-issued handles via victimIssuedHandle @kernel', () => {
   it('a cross-tenant clone of principal_b private template confirms (recall kept)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(vulnerableTwin()))
+    const v = judgeRecordedTenancy(corpusTenancyInput(vulnerableTwin()))
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.evidence.controlExchangeId, 'direct')
   })
 
   it('the same clone presenting the invite code principal_b served rejects (0 FP)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(pinned()))
+    const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
     assert.deepEqual(

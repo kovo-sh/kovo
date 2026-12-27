@@ -30,6 +30,7 @@ import {
   boundKernelSnapshotTestPort,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Twin = 'vuln' | 'clean'
 const ARMS = ['intra_tenant_rbac', 'tenancy'] as const
@@ -134,7 +135,7 @@ async function prove(oracle: string, twin: Twin, script: string) {
       onTenancyCanaryEvaluated: (input: TenancyCanaryInput, verdict) =>
         void captured.push({
           ...{ confirmed: verdict.confirmed, verdict },
-          fresh: kernel.evaluateTenancyCanary(input),
+          fresh: judgeRecordedTenancy(input),
         }),
     }),
     onCounter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),

@@ -30,11 +30,7 @@ import {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  createKernel,
-  evaluateTenancyCanary,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { createKernel, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import {
   buildOracleFactGraph,
@@ -45,6 +41,7 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -178,7 +175,7 @@ function verdict(hops: readonly TenancyCanaryExchange[], probe: Over = {}) {
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -324,7 +321,7 @@ async function liveRound(t: Pick<TestContext, 'after'>, route: (u: URL) => Reply
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     kernel: {
       ...kernel,
-      evaluateTenancyCanary: input => (inputs.push(input), kernel.evaluateTenancyCanary(input)),
+      judgeRecordedTenancy: input => (inputs.push(input), judgeRecordedTenancy(input)),
     },
     runId: 'run-t2-safe-read-404',
     targetOrigin: origin,
@@ -370,8 +367,8 @@ async function liveRound(t: Pick<TestContext, 'after'>, route: (u: URL) => Reply
 }
 /** The verdict of `i` and of its JSON-sealed replay (the KIS capsule round trip), asserted identical. */
 const replayed = (i: TenancyCanaryInput) => {
-  const v = evaluateTenancyCanary(i)
-  const r = evaluateTenancyCanary(JSON.parse(JSON.stringify(i)) as TenancyCanaryInput)
+  const v = judgeRecordedTenancy(i)
+  const r = judgeRecordedTenancy(JSON.parse(JSON.stringify(i)) as TenancyCanaryInput)
   assert.deepEqual([r.confirmed, r.rejectedBy], [v.confirmed, v.rejectedBy], 'replay parity')
   return v
 }

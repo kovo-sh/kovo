@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-p0-owner-sent-multipart-filename-6d8a517d38b4-fp.json'
 const pinned = (): PinnedCorpusCase => JSON.parse(readFileSync(PIN, 'utf8')) as PinnedCorpusCase
@@ -48,17 +48,17 @@ function fieldNameRound(setupKind: 'multipart' | 'json'): PinnedCorpusCase {
 
 describe('owner-sent capability veto: a shared multipart form field name is schema, not a capability @kernel', () => {
   it('control: JSON owner create with a `folderId` key + prober `{"folderId": own}` clone confirms', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(fieldNameRound('json')))
+    const v = judgeRecordedTenancy(corpusTenancyInput(fieldNameRound('json')))
     assert.equal(v.confirmed, true, v.reason)
   })
 
   it('multipart owner create with a `name="folderId"` part + prober `{"folderId": own}` clone confirms (no veto on a field name)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(fieldNameRound('multipart')))
+    const v = judgeRecordedTenancy(corpusTenancyInput(fieldNameRound('multipart')))
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
 
   it('clean twin: the owner key carried in a multipart filename still rejects (0 FP)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(pinned()))
+    const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })

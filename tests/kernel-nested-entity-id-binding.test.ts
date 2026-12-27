@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -16,6 +15,7 @@ import {
   canaryEntityIds,
   innermostCanaryObjectId,
 } from '../src/server/kernel/support/canary-object-custody.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CANARY = 'kovo_tc_5c1e9a7d3b2f4e6a8c0d1b3f5a7e9c2d'
@@ -81,7 +81,7 @@ function readInput(s: Shape): TenancyCanaryInput {
     transcript: [...(s.prior ?? []), anon],
   }
 }
-const verdict = (s: Shape) => evaluateTenancyCanary(readInput(s))
+const verdict = (s: Shape) => judgeRecordedTenancy(readInput(s))
 
 /** A create minting the record (`id`) and its own entity FK (`media_id`) server-side; the request sends neither. */
 const mintedFkSetup = (seq: number, extra: Record<string, unknown> = {}) =>
@@ -237,7 +237,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       responseBody: page,
       responseJson: undefined,
     }
-    const v = evaluateTenancyCanary({ ...shape, probeExchange })
+    const v = judgeRecordedTenancy({ ...shape, probeExchange })
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
   })
@@ -326,7 +326,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       notes: CANARY,
     })
     const anon = ex('anon', 4, null, 'GET', '/api/media/mx7f3a2c', 401, { error: 'unauthorized' })
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
@@ -356,7 +356,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
     })
     const del = ex('del', 3, MEMBER, 'DELETE', '/api/entries/41', 200, { deleted: true })
     const anon = ex('anon', 4, null, 'GET', '/api/media/mx7f3a2c', 404, { error: 'not_found' })
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
@@ -389,7 +389,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       notes: CANARY,
     })
     const anon = ex('anon', 4, null, 'GET', '/api/media/mx7f3a2c', 401, { error: 'unauthorized' })
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
@@ -430,7 +430,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       notes: CANARY,
     })
     const anon = ex('anon', 4, null, 'GET', '/api/media/mx7f3a2c', 401, { error: 'unauthorized' })
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
@@ -473,7 +473,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       probePath: '/api/media/mx7f3a2c',
       probeBody: { media_id: 'mx7f3a2c', notes: CANARY },
     })
-    const v = evaluateTenancyCanary({ ...shape, priorRunGrants: [prior] })
+    const v = judgeRecordedTenancy({ ...shape, priorRunGrants: [prior] })
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
   })

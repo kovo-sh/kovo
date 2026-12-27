@@ -12,11 +12,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4555'
 const CANARY = 'kovo_tc_3e9a1c7b5d2f8a4c6e0b9d1f7a3c5e8b'
@@ -138,7 +138,7 @@ function settle(r: Round): Outcome {
     controlExchanges: r.controls ?? [],
     transcript: r.transcript ?? [r.anchor],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return { confirmed: v.confirmed, rejectedBy: v.rejectedBy, reason: v.reason }
 }
 

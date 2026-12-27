@@ -11,11 +11,12 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'r305-fp-peer-truncated-baseline'
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -112,7 +113,7 @@ function run(c: CorpusCase): TenancyCanaryVerdict {
     anonExchanges: exchanges.filter(e => e.actorPersona === null),
     transcript: exchanges.filter(e => !skip.has(e.exchangeId)),
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 const sig = (v: TenancyCanaryVerdict): string =>
   v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`

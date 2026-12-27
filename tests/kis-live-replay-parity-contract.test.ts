@@ -15,14 +15,8 @@ import {
   withContractScope,
 } from '../src/server/core/contracts/index.ts'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-  type TenancyCanaryVerdict,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import { Store } from '../src/server/store.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { promiseHooksActive } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import {
@@ -37,14 +31,11 @@ import {
 } from '../src/server/verify/replay/kis-live-parity.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { captureKernelDirectSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PARITY = 'verify.kis.live_replay_parity'
 const NEVER_GAINS = 'verify.kis.rejected_never_flips_confirmed_on_sanitize'
 const CANARY = 'kovo_tc_4d2b8e6a0c9f1e3b5a7d9c2e4f6a8b0d'
-const NO_LEDGER = sealHostBindingLedger({
-  kind: 'replay',
-  recorded: { entries: [], refusals: [], principals: [] },
-})
 const NO_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
 const enforce = () => createContractScope({ kind: 'enforce', expectDiagnostics: [] })
@@ -153,8 +144,8 @@ function seamOver(
     rows: () => store.listKernelInputSnapshots(runId),
     settle: (
       input: TenancyCanaryInput,
-      verdict: TenancyCanaryVerdict = evaluateTenancyCanary(input),
-    ) => port.onTenancyCanaryEvaluated(input, verdict, NO_LEDGER, NO_CUSTODY),
+      verdict: TenancyCanaryVerdict = judgeRecordedTenancy(input),
+    ) => port.onTenancyCanaryEvaluated(input, verdict,NO_CUSTODY),
   }
 }
 
@@ -210,7 +201,7 @@ describe('live KIS replay parity', () => {
     const scope = enforce()
     const s = seamOver(t)
     const input = tenancyInput('leak', true)
-    const denied = evaluateTenancyCanary(tenancyInput('denied', false))
+    const denied = judgeRecordedTenancy(tenancyInput('denied', false))
     assert.equal(denied.confirmed, false)
     withContractScope(scope, () =>
       assert.throws(
@@ -227,7 +218,7 @@ describe('live KIS replay parity', () => {
 
 describe('kisParityOf', () => {
   const capture = (input: TenancyCanaryInput): KernelInputSnapshotV1 =>
-    captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input))
+    captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input))
   const read = (snapshot: KernelInputSnapshotV1) =>
     ({ ok: true, snapshot, storage: 'v3_content_addressed' }) as const
   const lost = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 =>

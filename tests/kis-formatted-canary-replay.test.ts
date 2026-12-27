@@ -8,7 +8,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
@@ -40,6 +39,7 @@ import {
   encodeKisMintDraw,
 } from '../src/server/verify/replay/kis-mint-custody-codec.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const HEX34 = '0123456789abcdef0123456789abcdef01'
 const SEED = 'kovo_tc_7c1e9a3b5d2f4086b1a3c5e7d9f01357'
@@ -200,7 +200,7 @@ describe('KIS capture -> sanitize -> read keeps purpose + draw and every canary 
   }
 
   it('the captured canary carries its formatted draw, and the sanitized + persisted capsule reads it back', () => {
-    const captured = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input))
+    const captured = captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input))
     assert.deepEqual(captured.canaries[0]?.draw, { kind: 'formatted_mint', format: 'httpsUrl' })
     const parsed = parseKernelInputSnapshot(JSON.stringify(sanitizeKernelInputSnapshot(captured)))
     assert.ok(parsed, 'the sanitized capsule parses')
@@ -214,7 +214,7 @@ describe('KIS capture -> sanitize -> read keeps purpose + draw and every canary 
   })
 
   it('the form-urlencoded `%3A%2F%2F` spelling of the canary survives redaction byte-exact', () => {
-    const captured = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input))
+    const captured = captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input))
     const clean = sanitizeKernelInputSnapshot(captured)
     const body = clean.facts.find(f => f.exchangeId === 'setup')?.requestBody
     assert.equal(typeof body, 'string')
@@ -236,7 +236,7 @@ describe('KIS capture -> sanitize -> read keeps purpose + draw and every canary 
         },
       ],
     }
-    const captured = captureTenancyCanarySnapshot(slugInput, evaluateTenancyCanary(slugInput))
+    const captured = captureTenancyCanarySnapshot(slugInput, judgeRecordedTenancy(slugInput))
     assert.deepEqual(captured.canaries[0]?.draw, { kind: 'formatted_mint', format: 'slug' })
     const parsed = parseKernelInputSnapshot(JSON.stringify(sanitizeKernelInputSnapshot(captured)))
     assert.ok(parsed, 'the sanitized capsule parses')
@@ -245,7 +245,7 @@ describe('KIS capture -> sanitize -> read keeps purpose + draw and every canary 
       format: 'slug',
     })
     const bare = { ...slugInput, hostMintLedger: [{ ...input.hostMintLedger[0]!, canary: HEX34 }] }
-    const bareCaptured = captureTenancyCanarySnapshot(bare, evaluateTenancyCanary(bare))
+    const bareCaptured = captureTenancyCanarySnapshot(bare, judgeRecordedTenancy(bare))
     assert.equal(
       bareCaptured.canaries[0]?.draw,
       undefined,
@@ -254,7 +254,7 @@ describe('KIS capture -> sanitize -> read keeps purpose + draw and every canary 
   })
 
   it('a tampered draw (seed claimed on the URL mint) refuses the whole capsule', () => {
-    const captured = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input))
+    const captured = captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input))
     const tampered = {
       ...captured,
       canaries: captured.canaries.map(c => ({ ...c, draw: { kind: 'prefixed_seed' } })),

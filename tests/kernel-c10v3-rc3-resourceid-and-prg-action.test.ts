@@ -14,14 +14,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { createdObjectIdForProbe } from '../src/server/kernel/support/canary-request-planes.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4421'
 const CANARY = 'kovo_tc_5d2a9e7c1b3f48a6e0c4d8b2f7a1e396'
@@ -93,7 +92,7 @@ function ledger(mintedIn: string): TenancyCanaryInput['hostMintLedger'] {
   ]
 }
 const verdictOf = (i: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
@@ -152,16 +151,6 @@ function jsonInput(r: JsonRound = {}): TenancyCanaryInput {
 }
 
 describe('seam A: nested REST create resourceId (non-regression on the C-ANCHOR-TAG generic path)', () => {
-  it('TP 1: {officeId, clientId, savingsId, resourceId: 8, gsimId} extracts the minted id 8', () => {
-    const i = jsonInput()
-    const setup = i.victimSetupExchange!
-    const g = buildOracleFactGraph([setup, i.probeExchange])
-    const mf = g.exchangesById.get(oracleFactId(setup))!
-    const pf = g.exchangesById.get(oracleFactId(i.probeExchange))!
-    assert.equal(createdObjectIdForProbe(mf, i.probeExchange, pf, CANARY, g.exchanges, true), '8')
-    // Parent foreign keys are never candidates; the generic key needs the owner readback witness.
-    assert.equal(createdObjectIdForProbe(mf, i.probeExchange, pf, CANARY, g.exchanges), null)
-  })
   it('TP 1: the cross-tenant read of /savingsaccounts/8 confirms through the owner readback', () => {
     assert.equal(verdictOf(jsonInput()), 'confirmed')
   })
@@ -340,7 +329,7 @@ function replay(c: CorpusCase, mode: 'read' | 'write'): string {
     mintedInExchangeId: 'setup',
   }
   const anonExchanges = all.filter(x => x.actorPersona === null)
-  const v = evaluateTenancyCanary(
+  const v = judgeRecordedTenancy(
     mode === 'read'
       ? {
           priorRunGrants: [],

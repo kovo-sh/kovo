@@ -7,11 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const CANARY = 'kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f'
@@ -102,7 +102,7 @@ function readInput(s: Shape): TenancyCanaryInput {
     transcript: [...s.before, ...extra, anon],
   }
 }
-const verdict = (s: Shape) => evaluateTenancyCanary(readInput(s))
+const verdict = (s: Shape) => judgeRecordedTenancy(readInput(s))
 const assertRejected = (s: Shape): void => {
   const v = verdict(s)
   assert.equal(v.confirmed, false, v.reason)
@@ -129,7 +129,7 @@ function gqlProbeVerdict(query: string) {
   )
   const prb = ex('prb', 4, MEMBER, 'POST', '/graphql', 200, { data: { list: probeBody } }, gqlReq)
   const anon = ex('anon', 5, null, 'POST', '/graphql', 401, { error: 'unauthorized' }, gqlReq)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -654,7 +654,7 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
       { error: 'unauthorized' },
       { zq8x7w6v5u: true },
     )
-    const v2 = evaluateTenancyCanary({
+    const v2 = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,

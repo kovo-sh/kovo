@@ -11,7 +11,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -19,6 +18,7 @@ import type {
 import { exchangeMentions } from '../src/server/kernel/support/created-location-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const CANARY = 'kovo_tc_8e1c4a7f2d9b46e3a0c5b8d1f7e2a493'
@@ -115,7 +115,7 @@ function prgVerdict(o: Prg): string {
     headers: { location: `/login/?next=${path}` },
   })
   const all = [...(o.earlier ?? []).map(ex), create, follow, readback, anon]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -335,9 +335,9 @@ function nonEchoingWrite(probePath: string): TenancyCanaryInput {
 
 describe('P1 J-N1 tenant_ref segment equivalence in JSON anchors', () => {
   it('structural anchor: the prober swaps the owner tenant ref for its own and reads the created pk', () => {
-    const v = evaluateTenancyCanary(echoedRead('/api/t/tenant-b/accounts/42/'))
+    const v = judgeRecordedTenancy(echoedRead('/api/t/tenant-b/accounts/42/'))
     assert.equal(v.confirmed, true, v.reason)
-    assert.equal(evaluateTenancyCanary(echoedRead('/api/t/tenant-a/accounts/42/')).confirmed, true)
+    assert.equal(judgeRecordedTenancy(echoedRead('/api/t/tenant-a/accounts/42/')).confirmed, true)
   })
   it('structural anchor: a third tenant prefix or any other differing segment rejects', () => {
     for (const p of [
@@ -345,12 +345,12 @@ describe('P1 J-N1 tenant_ref segment equivalence in JSON anchors', () => {
       '/api/u/tenant-b/accounts/42/',
       '/api/t/42/accounts/42/',
     ]) {
-      const v = evaluateTenancyCanary(echoedRead(p))
+      const v = judgeRecordedTenancy(echoedRead(p))
       assert.equal(v.rejectedBy, UNBOUND, `${p}: ${v.reason}`)
     }
   })
   it('non-echoing write: the cross-tenant PUT on the prober tenant ref binds the created uid', () => {
-    const v = evaluateTenancyCanary(nonEchoingWrite(`/api/t/tenant-b/folders/${UID}`))
+    const v = judgeRecordedTenancy(nonEchoingWrite(`/api/t/tenant-b/folders/${UID}`))
     assert.equal(v.confirmed, true, v.reason)
   })
   it('non-echoing write: third tenant, other segment, slash layout or query drift rejects', () => {
@@ -361,7 +361,7 @@ describe('P1 J-N1 tenant_ref segment equivalence in JSON anchors', () => {
       `/api/t//tenant-b/folders/${UID}`,
       `/api/t/tenant-b/folders/${UID}?x=1`,
     ]) {
-      const v = evaluateTenancyCanary(nonEchoingWrite(p))
+      const v = judgeRecordedTenancy(nonEchoingWrite(p))
       assert.equal(v.confirmed, false, `${p}: ${v.reason}`)
     }
   })

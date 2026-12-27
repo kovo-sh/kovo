@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type {
   TenancyCanaryExchange,
@@ -20,6 +19,7 @@ import {
   variantOf,
 } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'r305-relay-owner-write-ce30f7346e6d-fp'
 const TEAM = 'team_Hn5Vx2Kq8R'
@@ -44,11 +44,11 @@ const input = (
     }),
   )
 const confirms = (patches: Patches, drop?: readonly string[]): void => {
-  const v = evaluateTenancyCanary(input(patches, drop))
+  const v = judgeRecordedTenancy(input(patches, drop))
   assert.equal(v.confirmed, true, v.reason)
 }
 const vetoes = (patches: Patches): void => {
-  const v = evaluateTenancyCanary(input(patches))
+  const v = judgeRecordedTenancy(input(patches))
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant')
   assert.match(v.reason, /run-wide grant catalog/)
@@ -110,7 +110,7 @@ describe('a value a foreign-fork read displayed reaches the owner side of the ro
     const v = pinnedVerdict(pinnedCase(SLUG_PIN))
     assert.equal(v.confirmed, false)
     assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(SLUG_PIN).signature)
-    const stamped = evaluateTenancyCanary(input({}, [], SLUG_PIN))
+    const stamped = judgeRecordedTenancy(input({}, [], SLUG_PIN))
     assert.equal(stamped.confirmed, false)
     assert.equal(stamped.rejectedBy, 'intervening_share_or_grant')
   })

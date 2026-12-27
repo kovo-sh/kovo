@@ -13,11 +13,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4466'
 const MARKER = 'kovo_tc_6a1f3c9e0b7d2e5a8c4f1b9d3e7a0c52'
@@ -76,7 +76,7 @@ function swapRead(own: string, prb: string, shape: Shape = {}): string {
     purpose: 'victim_seed',
     mintedInExchangeId: setup.exchangeId,
   }
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: MARKER,

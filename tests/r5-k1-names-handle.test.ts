@@ -18,8 +18,6 @@ import {
   oracleFactId,
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { serverMintedOnFirstSight } from '../src/server/kernel/support/canary-object-custody.ts'
 import { extractServerMintedLocationId } from '../src/server/kernel/support/created-location-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { namesHandle } from '../src/server/kernel/support/first-sight.ts'
@@ -27,6 +25,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4493'
 /** A host-minted canary whose hex run carries `42` and `7731` as substrings (`...7a42cf...`, `...57731b...`). */
@@ -170,41 +169,6 @@ describe('R5B-01 extractServerMintedLocationId: handle custody on a Location-nam
   })
 })
 
-describe('R5B-02 serverMintedOnFirstSight: handle sighting over raw planes', () => {
-  const minted = (mintSpec: Spec, id: string, earlier: readonly Spec[] = []): boolean => {
-    const m = ex(mintSpec)
-    const g = factsOf([...earlier.map(ex), m])
-    return serverMintedOnFirstSight(g.of(m), id, () => true, g.all)
-  }
-  const MINT: Spec = {
-    id: 'mint',
-    seq: 5,
-    path: '/api/records',
-    status: 201,
-    responseJson: { pk: '42', name: HEX_CANARY },
-  }
-  const FORM_MINT: Spec = {
-    ...MINT,
-    contentType: 'application/x-www-form-urlencoded',
-    requestBody: `name=${HEX_CANARY}`,
-  }
-  const EARLIER: Spec = { id: 'earlier', seq: 1, method: 'GET', path: '/api/records', status: 200 }
-  it('TP twin: an earlier `{"total":1420}` and a form canary holding `42` never sight the minted `42`', () => {
-    assert.equal(minted(MINT, '42'), true)
-    assert.equal(minted(MINT, '42', [{ ...EARLIER, responseJson: { total: 1420 } }]), true)
-    assert.equal(minted(FORM_MINT, '42'), true)
-  })
-  it('clean twin: an embedded `recordId`, a form `ref=INV42` or `id=42.5` still sights `42`', () => {
-    assert.equal(
-      minted(MINT, '42', [{ ...EARLIER, responseJson: { state: '{"recordId":42}' } }]),
-      false,
-    )
-    assert.equal(minted(MINT, '42', [{ ...EARLIER, responseJson: { ref: 'INV42' } }]), false)
-    assert.equal(minted({ ...FORM_MINT, requestBody: `name=${HEX_CANARY}&ref=INV42` }, '42'), false)
-    assert.equal(minted({ ...FORM_MINT, requestBody: `name=${HEX_CANARY}&id=42.5` }, '42'), false)
-  })
-})
-
 // ---- derived_copy (R5B-11 PRG clone, R5B-12 decimal copy id on a text body) -------------------------------------
 const CANARY = 'kovo_tc_3f8a1c5e9b7d4206a1e3c5b7d9f02468'
 const VICTIM = { persona: 'principal_b', tenant: 'tenant-b', role: 'member', auth: 'Bearer r5k1-b' }
@@ -311,7 +275,7 @@ function derived(over: Slots = {}, extra: TenancyCanaryExchange[] = []): string 
     transcript: extra,
     priorRunGrants: [],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 

@@ -22,7 +22,6 @@ import type { RuntimeHttpResponse } from '../src/server/core/ports/kovo-scan-run
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
@@ -33,6 +32,7 @@ import { sendablePersonasOf } from '../src/server/verify/coding-prove/prove-host
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_9a4e2c7f1b3d8e6a0c5f2b9d4e1a7c38'
 const DOC_ID = 'ln_7Qx2mV9t'
@@ -214,7 +214,7 @@ async function settle(priorRunGrants: readonly TenancyCanaryExchange[]) {
   const probe = await hop('probe', 'prove_p1', 'GET', DOC_PATH)
   const anon = await hop('anon', null, 'GET', DOC_PATH)
   assert.equal(probe.status, 200)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

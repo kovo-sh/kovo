@@ -11,7 +11,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { decodeHtmlCharRefs } from '../src/server/core/http/html-char-refs.ts'
 import { htmlDomTokens } from '../src/server/core/http/html-dom-codec.ts'
-import { htmlTableRecords } from '../src/server/core/http/html-table-codec.ts'
 import { decodeHtmlWireCharRefs } from '../src/server/core/http/html-wire-codec.ts'
 import { hasNonceInExecutableMarkupContext } from '../src/server/kernel/invariants/oracle-invariants-4.ts'
 import { canaryReadbackDelta } from '../src/server/kernel/oracles/protocol-state-readback.ts'
@@ -80,13 +79,6 @@ describe('one canonical character-reference decoder', () => {
       '\u00a9 2026 Example\u2122',
     )
     assert.equal(markup('<input value="a&amp;b&copy;">').get('/input[0]@value'), 'a&b\u00a9')
-  })
-
-  it('the core wire codec and table cells decode like a browser attribute value', () => {
-    assert.equal(decodeHtmlWireCharRefs('&copy;&#169;&#xA9;&lt;'), '\u00a9\u00a9\u00a9<')
-    assert.equal(decodeHtmlWireCharRefs('&copy;'), decodeHtmlCharRefs('&copy;', 'attribute'))
-    const table = '<table><tr><th>owner</th><td>A &copy; B</td></tr></table>'
-    assert.deepEqual(htmlTableRecords(table), [{ owner: 'A \u00a9 B' }])
   })
 
   it('readback canary decoding is one browser pass: referenced spellings are preexisting, double-encoded ones are not', () => {

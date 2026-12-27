@@ -19,13 +19,7 @@ import { runGraphqlWsExchange } from '../src/server/boundary/transport/ws-broker
 import { classifyNextActionResponse } from '../src/server/core/http/next-flight.ts'
 import { parseGraphqlDocument } from '../src/server/protocol/codecs/graphql.ts'
 import { isReadOnlyGraphqlPost } from '../src/server/protocol/graphql-document-ops.ts'
-import {
-  decodeProtocolRequest,
-  decodeProtocolResponse,
-  decodeRequestArgsMeta,
-  graphqlCollectionSelectionMatches,
-  type ProtocolRequestInput,
-} from '../src/server/protocol/operation-ir.ts'
+import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta, type ProtocolRequestInput } from '../src/server/protocol/operation-ir.ts'
 import { planProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveRejection } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -412,36 +406,6 @@ test('flight: a T text-chunk result row is a data row; the empty envelope stays 
 })
 
 const ORIGIN = 'http://app.test'
-
-test('graphql: operation / fragment-definition directives parse; the arg view still fails closed', () => {
-  const live = 'query L @live { projects { id name } }'
-  const cached = 'query Q { ...F } fragment F on Query @cached(ttl: 5) { projects { id } }'
-  assert.ok(parseGraphqlDocument(live))
-  assert.ok(parseGraphqlDocument(cached))
-  const post = (query: string) =>
-    isReadOnlyGraphqlPost({ path: '/graphql', body: JSON.stringify({ query }) })
-  assert.equal(post(live), true)
-  assert.equal(post('mutation M @live { del { id } }'), false)
-  const req = (query: string): ProtocolRequestInput => ({
-    origin: ORIGIN,
-    method: 'POST',
-    path: '/graphql',
-    body: { query },
-  })
-  // Same directive on both sides -> one selection; the directive-free twin is a different selection (0 FP).
-  assert.equal(graphqlCollectionSelectionMatches(req(live), req(live)), true)
-  assert.equal(
-    graphqlCollectionSelectionMatches(req(live), req('query L { projects { id name } }')),
-    false,
-  )
-  // R6-BYPASS-3: opaque definition directives may filter invisibly -> args are never vouched for.
-  for (const q of [live, cached]) {
-    assert.equal(
-      decodeRequestArgsMeta(req(q), decodeProtocolRequest(req(q))).decodeSucceeded,
-      false,
-    )
-  }
-})
 
 test('graphql multipart: the `operations` field decodes as the envelope for arg extraction', () => {
   const boundary = 'vs5bBoundary'

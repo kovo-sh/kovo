@@ -17,11 +17,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_3d8a1f6c9e2b7d4a0f5c8e1b6d3a9f27'
 const MUTATION = 'kovo_tc_7b2e9d4a1c6f8b3e0a5d9c2f7e4b1a86'
@@ -39,7 +39,7 @@ const PERSONAS: Record<string, { tenant: string; role: string }> = {
 }
 const DENIED = { detail: 'forbidden' }
 const MISSING = { detail: 'not found' }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 interface Ex {
   readonly id: string
   readonly method?: string
@@ -159,7 +159,7 @@ function runRead(s: ReadScenario = {}): Verdict {
   const prober = s.credFreeProbe ? null : s.peer ? 'peer_a2' : 'member_b'
   const probe = ex({ id: 'prb', persona: prober, status: 200, body: obj }, seq++)
   const postAnon = ex({ id: 'post_anon', persona: null, status: 401, body: {} }, seq++)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     ...(s.peer ? { peerIsolation: true } : {}),
@@ -223,7 +223,7 @@ function runBaseline(
   ]
   const all = steps.map((e, i) => ex(e, i + 1))
   const byId = new Map(all.map(e => [e.exchangeId, e]))
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     priorRunGrants: [],
     victimCanary: BASE_ID,
@@ -329,7 +329,7 @@ function runWrite(
         ]
       : []),
   ]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode,
     victimCanary: CANARY,
@@ -498,7 +498,7 @@ function replayCorpus(c: CorpusCase, over: Record<string, Partial<CorpusExchange
   const byId = new Map(arms.map(a => [a.exchangeId, a]))
   const setup = byId.get('setup')!
   const canary = (JSON.parse(setup.responseBody!) as { title: string }).title
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,

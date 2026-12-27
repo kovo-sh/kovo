@@ -45,6 +45,7 @@ import {
   type PlantedRowSeamFixture,
   type PlantedRowTwin,
 } from './helpers/seam-planted-row-factory.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -277,7 +278,7 @@ describe('the vault-read planted row never binds in a fresh createKernel()', () 
     const probe = await wireRead(origin, 'probe', 2, fx.prober, fx.probePath)
     const anon = await wireRead(origin, 'anon', 3, null, fx.probePath)
     const judge = (mint: HostCanaryMintRecord) =>
-      createKernel().evaluateTenancyCanary({
+      judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: handle.plaintext,

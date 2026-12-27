@@ -10,7 +10,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type {
   BindingLedgerEntry,
   SealedHostBindingLedger,
@@ -19,6 +18,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4453'
 const CANARY = 'kovo_tc_3b9d1f7a5c2e4086a4c6e8f0b2d41357'
@@ -150,17 +150,16 @@ function input(
     anonExchanges: all.filter(x => x.actorPersona === null),
     transcript: [...all].sort((a, b) => a.seq! - b.seq!),
     priorRunGrants: [],
-    ...(ledger === null ? {} : { bindingLedger: ledger }),
   }
 }
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = assessDerivedCopy(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
 describe('OB R5: a derivation of a ledger-attested enclosing parent binds O_b @kernel', () => {
   it('cloning P_b, the sealed container of O_b, then reading the seed off O_a confirms', () => {
-    const v = assessDerivedCopy(input())
+    const v = judgeRecordedTenancy(input())
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.evidence.controlExchangeId, 'direct')
   })
@@ -201,7 +200,7 @@ describe('OB R5: a derivation of a ledger-attested enclosing parent binds O_b @k
       { error: 'auth' },
       {},
     )
-    const v = assessDerivedCopy(
+    const v = judgeRecordedTenancy(
       input({ over: { folder, probe, parentRead, anonDerive }, extra: [ws], ledger }),
     )
     assert.equal(v.confirmed, true, v.reason)

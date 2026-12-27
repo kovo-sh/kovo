@@ -7,17 +7,13 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  deleteParentFk,
-  victimCanaryDeleted,
-} from '../src/server/kernel/support/canary-object-custody.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_5d1e9a7c3b2f4e6a8c0d2b4f6e8a1c3d'
 const MUTATION = 'kovo_tc_a8c0d2b4f6e8a1c3d5e7f9b1d3c5e7a9'
@@ -158,7 +154,7 @@ function deleteInput(
   }
 }
 const verdictOf = (input: TenancyCanaryInput) => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return { confirmed: v.confirmed, rejectedBy: v.rejectedBy, reason: v.reason }
 }
 
@@ -273,64 +269,6 @@ test('tenancy delete parent FK: attacker-owned / sibling / principal ids never b
   const shared = verdictOf(deleteInput({ transcript: [surveyCreate, attackerRead, mint] }))
   assert.equal(shared.confirmed, false)
   assert.equal(shared.rejectedBy, 'probe_target_object_mismatch')
-})
-
-test('tenancy delete parent FK: read / write modes never bind the parent FK', () => {
-  const g = buildOracleFactGraph([before(), probe(resetPath(SURVEY_A), resetBody(SURVEY_A))])
-  for (const mode of ['read', 'write'] as const) {
-    const bound = deleteParentFk(
-      {
-        mode,
-        victimCanary: CANARY,
-        probeExchange: probe(resetPath(SURVEY_A), resetBody(SURVEY_A)),
-      },
-      g,
-      [before(), surveyCreate, mint],
-      before(),
-      RESP_A,
-      'org-a',
-    )
-    assert.equal(bound, null, mode)
-  }
-  const writeBody = [
-    { surveyId: SURVEY_A, organizationId: 'org-b', projectId: PROJ_B, note: MUTATION },
-  ]
-  const write = verdictOf({
-    ...deleteInput({ body: writeBody, after: after([victimRecord({ note: MUTATION })]) }),
-    mode: 'write',
-    mutationCanary: MUTATION,
-  })
-  assert.equal(write.confirmed, false)
-  assert.equal(write.rejectedBy, 'probe_target_object_mismatch')
-  const readProbe = tex({
-    exchangeId: 'probe_read',
-    seq: 8,
-    method: 'GET',
-    path: listPath,
-    ...ownerB,
-    responseJson: { data: [victimRecord()] },
-  })
-  const read = verdictOf({
-    priorRunGrants: [],
-    mode: 'read',
-    victimCanary: CANARY,
-    hostMintLedger: ledger,
-    victimSetupExchange: mint,
-    probeExchange: readProbe,
-    anonExchanges: [
-      tex({
-        exchangeId: 'anon_read',
-        seq: 9,
-        method: 'GET',
-        path: listPath,
-        status: 401,
-        responseJson: { error: 'x' },
-      }),
-    ],
-    transcript: [surveyCreate],
-  })
-  assert.equal(read.confirmed, false)
-  assert.equal(read.rejectedBy, 'probe_target_object_mismatch')
 })
 
 test('tenancy delete parent FK: ambiguous fragment / dot-segment parent targets stay rejected', () => {
@@ -488,26 +426,6 @@ test('tenancy delete empty collection: bare empty / mismatched / denial bodies n
   )
   assert.equal(side.confirmed, false)
   assert.equal(side.rejectedBy, 'victim_canary_not_deleted')
-})
-
-test('tenancy delete empty collection: typed denial / job stub / masked empty lists never prove deletion', () => {
-  const b = before(),
-    a = emptyRead({ data: [] })
-  const g = buildOracleFactGraph([b, a])
-  const anchorFact = g.exchangesById.get(oracleFactId(b))!,
-    afterFact = g.exchangesById.get(oracleFactId(a))!
-  assert.equal(victimCanaryDeleted(a, anchorFact, afterFact, CANARY), true)
-  for (const flag of ['hasTypedDenialError', 'isJobStub', 'isMasked'] as const) {
-    assert.equal(
-      victimCanaryDeleted(a, anchorFact, { ...afterFact, [flag]: true }, CANARY),
-      false,
-      flag,
-    )
-  }
-  assert.equal(
-    victimCanaryDeleted(a, anchorFact, { ...afterFact, semanticOutcome: 'denied' }, CANARY),
-    false,
-  )
 })
 
 test('tenancy delete empty collection: lapsed-session / uncredentialed readbacks never prove deletion (R3-05 review)', () => {

@@ -16,7 +16,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   causalGrantProvenanceVeto,
@@ -25,6 +24,7 @@ import {
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { isValidBaselineObjectId } from '../src/server/kernel/support/value-provenance.ts'
 import { citedIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'
 const CANARY = 'kovo_tc_7c3e9b6d0a2f8c1e4b7d365e2b8d1f4a'
@@ -89,7 +89,7 @@ function verdict(
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

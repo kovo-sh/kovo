@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { objectHasPublicShareIntent, objectHasShareKey } from '../src/server/kernel/support/share-grant-visibility.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const flagged = (node: unknown): boolean => objectHasShareKey(node) || objectHasPublicShareIntent(node)
 
@@ -62,10 +62,10 @@ function toEx(ex: CorpusEx, seq: number, rewrite: (b: string) => string): Tenanc
     actorPersona: p?.handle ?? null, actorTenant: p?.tenant ?? null, actorRole: p?.role ?? null,
   }
 }
-function verdict(rewrite: (b: string) => string): ReturnType<typeof evaluateTenancyCanary> {
+function verdict(rewrite: (b: string) => string): ReturnType<typeof judgeRecordedTenancy> {
   const [setup, prb, anon] = CASE.exchanges.map((ex, i) => toEx(ex, i + 1, rewrite)) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read', victimCanary: canary,
     hostMintLedger: [{ canary, ownerPersona: 'owner_a', ownerTenant: 'tenant-a', purpose: 'victim_seed', mintedInExchangeId: 'setup' }],

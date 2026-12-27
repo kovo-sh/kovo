@@ -21,7 +21,7 @@ import {
   type MissingControlArm,
 } from '../src/server/kernel/primitives/missing-control-unsat.ts'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
 import type { AutoArmerPlan } from '../src/server/verify/coding-prove/choreography/arm-plan.ts'
@@ -35,6 +35,7 @@ import {
   type PinnedCorpusCase,
 } from './helpers/ep-corpus-tenancy-input.ts'
 import { asJson, repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 /** Mirrors the host projection: a JSON response body decodes to `json` unless a key repeats (no single reading). */
 const hostJson = (body: string): { json?: unknown } => {
@@ -47,7 +48,7 @@ const corpusCase = (id: string): PinnedCorpusCase & Record<string, unknown> =>
   JSON.parse(readFileSync(join(CORPUS, `${id}.json`), 'utf8')) as PinnedCorpusCase &
     Record<string, unknown>
 const tenancy = (c: PinnedCorpusCase): TenancyCanaryVerdict =>
-  evaluateTenancyCanary(corpusTenancyInput(c))
+  judgeRecordedTenancy(corpusTenancyInput(c))
 
 /** A missing-control diff's shape: code, cause arm, re-witness arms, cited exchanges. */
 function missingOf(u: TenancyCanaryVerdict['obligationUnsat']) {
@@ -126,7 +127,7 @@ describe('W0C tenancy: missing controls and the lifted E1 window UNSAT', () => {
       actorTenant: null,
       actorRole: null,
     }
-    const v = evaluateTenancyCanary({ ...input, anonExchanges: [anon] })
+    const v = judgeRecordedTenancy({ ...input, anonExchanges: [anon] })
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant')
   })

@@ -17,13 +17,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const HOST = '127.0.0.1:4417'
@@ -137,7 +137,7 @@ function verdict(o: Round): string {
     controlExchanges: [],
     transcript: [create, read('follow', 11), read('readback', 12), anon, ...o.later.map(ex)],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
@@ -323,7 +323,7 @@ function pinVerdict(c: Pin, drop: readonly string[] = []): string {
   const [anchor, probe] = [of('setup'), of(c.exchanges.find(e => e.arm === 'probe')!.id)]
   const prior = new Set(cfg.priorRunGrants ?? [])
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(JSON.stringify(c.exchanges))![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [
@@ -342,7 +342,7 @@ function pinVerdict(c: Pin, drop: readonly string[] = []): string {
     transcript: ex.filter(x => x !== anchor && x !== probe && !prior.has(x.exchangeId)),
     priorRunGrants: ex.filter(x => prior.has(x.exchangeId)),
     ...(cfg.bindingLedger
-      ? { bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded: cfg.bindingLedger }) }
+      ? { }
       : {}),
   })
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`

@@ -8,7 +8,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   classifyOwnCredOnly,
@@ -19,6 +18,7 @@ import {
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Hop = TenancyCanaryExchange & HostUniverseStamp
 const CANARY = 'kovo_tc_5e1c9a7d3b8f2064c7a1e5d9b3f70826'
@@ -71,7 +71,7 @@ const redeemer = (o: Partial<Hop>): Hop =>
 
 /** principal_b lists an invite code, `r` runs, then principal_a reads principal_b's record. */
 const verdictAfter = (r: Hop) =>
-  evaluateTenancyCanary({
+  judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

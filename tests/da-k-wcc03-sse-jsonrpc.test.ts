@@ -7,20 +7,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { BROKER_CUT_MARK_HEADER } from '../src/server/core/http/stream-horizon.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryVerdict,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
-import {
-  deleteResultMayDeclareZero,
-  responseLeaf,
-} from '../src/server/kernel/support/canary-object-custody.ts'
+import { type TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/support/tenancy-verdict.ts'
+import { responseLeaf } from '../src/server/kernel/support/canary-object-custody.ts'
 import { isShareOrGrantFact } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   decodeProtocolResponse,
   protocolOperationsOverlapForPublicVeto,
 } from '../src/server/protocol/operation-ir.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4412'
 const CANARY = 'kovo_tc_5e1c7a9d3b2f4e6a8c0d1b3f5a7e9c2d'
@@ -105,7 +100,7 @@ const read = (
     request,
     headers,
   )
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -251,17 +246,6 @@ test('@kernel wcc03 FP 3: a masked or queued streamed result stays withheld', ()
     assert.equal(factOf(body).isSubstantive, false)
     assert.equal(read(body).confirmed, false, body)
   }
-})
-
-test('@kernel wcc03 FP 4: a repeated key, foreign id or trailing fragment decodes as error', () => {
-  for (const [name, body] of Object.entries(FLAWED)) {
-    assert.equal(decode(body).outcome, 'error', name)
-    assert.equal(read(body).confirmed, false, name)
-    assert.equal(deleteResultMayDeclareZero(factOf(body)), true, name)
-  }
-  const batch = [call(7), call(8)]
-  assert.equal(decode(stream(reply(INVOICE)), batch).outcome, 'error')
-  assert.equal(decode(stream(push(INVOICE))).outcome, 'error')
 })
 
 test('@kernel wcc03 FP 5: a streamed record its owner reads as public or shared vetoes as in plain JSON', () => {

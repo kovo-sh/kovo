@@ -9,12 +9,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:49413'
 const CANARY = 'kovo_tc_3c9e2b7d4a8c0e5f1b3d7a9c2e4f6a1f'
@@ -74,7 +71,7 @@ function verdict(transcript: TenancyCanaryExchange[], prior: TenancyCanaryExchan
     ],
     transcript,
   }
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : String(v.rejectedBy)
 }
 

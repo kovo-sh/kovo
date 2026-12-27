@@ -15,14 +15,8 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import { isBoundPeerDenial } from '../src/server/evidence-provenance.ts'
-import {
-  evaluateMixedOpRace,
-  evaluateProtocolStateOracle,
-  type MixedOpRaceInput,
-  type MixedRaceRun,
-  type ProtocolExchange,
-  type ProtocolStateVerdict,
-} from '../src/server/kernel/oracles/protocol-state.ts'
+import { evaluateMixedOpRace, evaluateProtocolStateOracle, type MixedOpRaceInput, type ProtocolExchange, type ProtocolStateVerdict } from '../src/server/kernel/oracles/protocol-state.ts'
+import { type MixedRaceRun } from '../src/server/kernel/oracles/protocol-state-mixed-race.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 
 const ORIGIN = 'https://app.example.test'

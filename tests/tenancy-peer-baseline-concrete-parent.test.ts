@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Persona {
   handle: string
@@ -64,7 +64,7 @@ function run(c: CorpusCase): string {
   })
   const get = (id: string): TenancyCanaryExchange => xs.find(x => x.exchangeId === id)!
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(get('setup').responseBody ?? '')![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     peerIsolation: true,

@@ -21,13 +21,10 @@ import {
   type ResourceRestrictionPremise,
   type ResourceScopedRbacInput,
 } from '../src/server/kernel/oracles/resource-scoped-rbac.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 // ---- resource-scoped RBAC: canonical no-read-state premise over a typed read denial ----
@@ -410,7 +407,7 @@ function sfkVerdict(anon: {
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  const v = evaluateTenancyCanary(withOwnFkWitness(input))
+  const v = judgeRecordedTenancy(withOwnFkWitness(input))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 }
 const NO_ANON = 'missing_same_operation_anon_control'

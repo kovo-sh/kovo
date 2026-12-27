@@ -5,11 +5,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4472'
 const PERSONAS = {
@@ -114,11 +114,11 @@ function input(
     transcript: [mint('mint_vid', 10, V_CANARY, mintVidJson)],
     priorRunGrants: [mintX, ...extra, hop],
   }
-  return evaluateTenancyCanary(i)
+  return judgeRecordedTenancy(i)
 }
-const confirms = (v: ReturnType<typeof evaluateTenancyCanary>, label: string) =>
+const confirms = (v: ReturnType<typeof judgeRecordedTenancy>, label: string) =>
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
-const vetoes = (v: ReturnType<typeof evaluateTenancyCanary>, label: string) => {
+const vetoes = (v: ReturnType<typeof judgeRecordedTenancy>, label: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }

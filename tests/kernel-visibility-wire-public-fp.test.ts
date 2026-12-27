@@ -8,8 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_9a4e2c7f1b8d3e6a0c5f2b9d4e1a7c38'
 const ORIGIN = 'http://127.0.0.1:4471'
@@ -67,7 +67,7 @@ interface Round {
   readonly outsider?: Partial<Call> | null
   readonly peer?: boolean
 }
-function evaluate(r: Round): ReturnType<typeof evaluateTenancyCanary> {
+function evaluate(r: Round): ReturnType<typeof judgeRecordedTenancy> {
   const owner = r.peer ? 'member_a' : 'owner_a'
   const obj = { id: OBJ, title: CANARY, ...r.victimSends, ...r.record }
   const calls: Call[] = []
@@ -99,7 +99,7 @@ function evaluate(r: Round): ReturnType<typeof evaluateTenancyCanary> {
     calls.length + 2,
   )
   transcript.push(toExchange({ id: 'post_anon', persona: null, status: 401 }, calls.length + 3))
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     ...(r.peer ? { peerIsolation: true } : {}),

@@ -12,12 +12,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { CORPUS_WITNESS_ARM_IDS, withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -153,7 +153,7 @@ function inputOf(c: CorpusCase, arms: Arms, stamps: Stamps): TenancyCanaryInput 
   })
 }
 const verdictOf = (id: string, arms: Arms, stamps: Stamps): string => {
-  const v = evaluateTenancyCanary(inputOf(load(id), arms, stamps))
+  const v = judgeRecordedTenancy(inputOf(load(id), arms, stamps))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 }
 

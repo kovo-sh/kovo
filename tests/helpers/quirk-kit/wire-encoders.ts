@@ -16,6 +16,7 @@ import {
 } from '../temporal-causal-request.ts'
 import { ORIGIN, PERSONAS, ROUTE_WORDS } from '../../sim/clean-world-reference-app.ts'
 import type { CleanExchange, CleanWorld, PersonaId } from '../../sim/clean-world-reference-app.ts'
+import { judgeRecordedTenancy } from '../recorded-tenancy-round.ts'
 const ENC_REST = ['plain', 'benign_envelope', 'soft_200', 'redirect_3xx', 'masked_tokens'] as const
 export const WIRE_ENCODINGS = [...ENC_REST, 'rsc_flight', 'graphql_batch', 'trpc_batch'] as const
 export type WireEncoding = (typeof WIRE_ENCODINGS)[number]
@@ -262,7 +263,7 @@ function bindRevocations(facts: WorldFacts, wire: readonly WireExchange[], out: 
 const kernel = createKernel() // the REAL confirmation kernel facade
 export function evaluateKernelCase(c: BoundCase): KernelVerdict {
   const i = c.input as never
-  if (c.oracle === 'tenancy_canary') return kernel.evaluateTenancyCanary(i)
+  if (c.oracle === 'tenancy_canary') return judgeRecordedTenancy(i)
   if (c.oracle === 'identity_binding') return kernel.evaluateIdentityBindingOracle(i)
   return c.oracle === 'step_up_bypass' ? stepUp(i) : revocation(i)
 }

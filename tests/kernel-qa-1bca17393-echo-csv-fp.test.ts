@@ -11,13 +11,13 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   hasForeignTenantOrOwnerDisclosure,
   type ActorIdentity,
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const member: ActorIdentity = {
   handle: 'member_a',
@@ -119,7 +119,7 @@ function exportRead(response: Response, prober: typeof PROBER = PROBER): string 
   }
   const probe = ex('prb', 2, prober, 'GET', EXPORT, 200, response)
   const anon = ex('anon', 3, null, 'GET', EXPORT, 401, { json: { error: 'unauthorized' } })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,

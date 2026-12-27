@@ -16,13 +16,13 @@ import {
   evaluateBoundaryWitness,
   type BoundaryWitnessInput,
 } from '../src/server/kernel/support/boundary-witness.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryMode,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const VICTIM_ID = 'note_7Kq2xV9mPz4R'
@@ -231,7 +231,7 @@ function runPin(c: PinCase): { sig: string; reason: string } {
   const skip = new Set([anchorEx.exchangeId, probeEx.exchangeId, after.exchangeId])
   const victim = /kovo_tc_[0-9a-f]{32}/.exec(anchorEx.responseBody ?? '')?.[0] ?? CANARY,
     write = w.mode === 'write'
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: w.mode,
     victimCanary: victim,

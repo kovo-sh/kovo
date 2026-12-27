@@ -7,12 +7,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE = join(import.meta.dirname, 'parity/corpus/r305-dj6-s3-peer-derived-copy-tp.json')
 const COPY = '580613'
@@ -29,7 +29,7 @@ const asPage = (x: TenancyCanaryExchange, body: string): TenancyCanaryExchange =
   return { ...wire, responseHeaders: { 'content-type': 'text/html' }, responseBody: body }
 }
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 /** The verdict when the prober's own baseline is the page `body`. */

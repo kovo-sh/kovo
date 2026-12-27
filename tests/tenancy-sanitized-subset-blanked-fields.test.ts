@@ -8,11 +8,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
@@ -94,12 +94,12 @@ const owner = {
 }
 
 const rejected = (input: TenancyCanaryInput): void => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   assert.equal(v.confirmed, false, v.reason)
   assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
 }
 const confirmed = (input: TenancyCanaryInput): void => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   assert.equal(v.confirmed, true, v.reason)
 }
 

@@ -24,7 +24,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { MAX_WIRE_BODY_CHARS } from '../src/server/kernel/wire-leaves.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
@@ -35,6 +34,7 @@ import {
   reachViaOf,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4482'
 const CANARY = 'kovo_tc_5d1a8e3f7b2c9e4a6f0d3b7c1e8a5f29'
@@ -123,7 +123,7 @@ function verdict(prior: readonly TenancyCanaryExchange[], probe: Over = {}) {
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

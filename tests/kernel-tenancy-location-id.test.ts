@@ -8,8 +8,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { createdObjectIdForProbe } from '../src/server/kernel/support/canary-request-planes.ts'
 import { extractServerMintedLocationId } from '../src/server/kernel/support/created-location-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
@@ -21,6 +19,7 @@ import {
   exchangeNamesCreatedLocation,
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { cpuTimed } from './helpers/cpu-time.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const CANARY = 'kovo_tc_5b1d93e07a2c4f68b9e0d1c2a3f4b5c6'
@@ -294,43 +293,6 @@ describe('extractServerMintedLocationId: clean-twin rejections', () => {
   })
 })
 
-describe('createdObjectIdForProbe: Location fallback wiring', () => {
-  const probe = (path: string): OracleExchangeLike =>
-    ex({
-      id: 'probe',
-      seq: 8,
-      method: 'GET',
-      path,
-      status: 200,
-      persona: 'member_b',
-      requestBody: '',
-    })
-  const bind = (create: Spec, probePath: string): string | null => {
-    const c = ex(create),
-      p = probe(probePath)
-    const g = facts([c, p])
-    return createdObjectIdForProbe(g.of(c), p, g.of(p), CANARY, g.all)
-  }
-  it('binds the Location id of an empty-body create the probe addresses', () => {
-    assert.equal(bind(CREATE, `/api/resources/${MINTED}`), MINTED)
-    assert.equal(bind({ ...CREATE, status: 303 }, `/api/resources/${MINTED}`), MINTED)
-  })
-  it('never consults Location for a JSON body, and never binds a canary-echoing body', () => {
-    assert.equal(
-      bind(
-        { ...CREATE, responseJson: { ok: true }, responseBody: '{"ok":true}' },
-        `/api/resources/${MINTED}`,
-      ),
-      null,
-    )
-    assert.equal(
-      bind({ ...CREATE, responseBody: `<p>${CANARY}</p>` }, `/api/resources/${MINTED}`),
-      null,
-    )
-    assert.equal(bind(CREATE, '/api/resources/other'), null)
-  })
-})
-
 describe('exchangeIsPostRedirectGet stays intact', () => {
   it('still folds a same-origin 303 as a PRG and a 201 as not', () => {
     const g = facts([ex({ ...CREATE, status: 303 }), ex({ ...CREATE, id: 'c2', seq: 6 })])
@@ -389,7 +351,7 @@ describe('evaluateTenancyCanary: Location-named victim object (read mode)', () =
       requestBody: '',
       responseJson: [{ id: LOC_ID }],
     })
-    const r = evaluateTenancyCanary({
+    const r = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,

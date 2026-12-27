@@ -16,6 +16,7 @@ import {
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const input = (id: string): TenancyCanaryInput =>
   corpusTenancyInput(
@@ -28,7 +29,7 @@ const FP = 'r305-r5k2-html-anchor-any-plane-45f7d7a75165-fp'
 const UNBOUND = 'victim_object_binding_missing'
 const kernel = createKernel()
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = kernel.evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : String(v.rejectedBy)
 }
 /** The TP round whose anonymous login landing serves `body` / `headers` instead. */

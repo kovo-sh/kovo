@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-qa-caab-b-owner-sent-query-plane-fp.json'
 const TOKEN = 'ck_9Zp3Wq7Lm2Xv'
@@ -25,7 +25,7 @@ const edit = (c: PinnedCorpusCase, ids: readonly string[], f: (e: Exchange) => E
 })
 const at = (c: PinnedCorpusCase, ids: readonly string[], pathAndQuery: string) =>
   edit(c, ids, e => ({ ...e, pathAndQuery }))
-const verdict = (c: PinnedCorpusCase) => assessDerivedCopy(corpusTenancyInput(c))
+const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
 const rejectsOnOwnerLink = (c: PinnedCorpusCase): void => {
   const v = verdict(c)
   assert.equal(v.confirmed, false)

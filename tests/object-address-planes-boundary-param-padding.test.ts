@@ -12,10 +12,10 @@ import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { strictHeaderValue } from '../src/server/kernel/support/object-address-planes.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'r305-boundary-param-nbsp-repeat-6761c9e52f4d-fp'
 const PADDED_CT = 'multipart/form-data; boundary=Outer; boundary\u00a0=Inner'
@@ -32,7 +32,7 @@ function pinnedInput(contentType: string): TenancyCanaryInput {
   return corpusTenancyInput({ ...c, exchanges })
 }
 const verdict = (input: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 

@@ -8,10 +8,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { HostCanaryFormat } from '../src/server/kernel/support/formatted-canary-custody.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const pinned = (id: string): PinnedCorpusCase =>
   JSON.parse(
@@ -58,7 +58,7 @@ function denied(input: TenancyCanaryInput): TenancyCanaryInput {
 describe('formatted victim seeds stay under the conservation audience leak sweep (P0 19c6dba1dc)', () => {
   it('the prefixed corpus pin rejects through the sweep', () => {
     assert.equal(CASE.side, 'fp')
-    const v = evaluateTenancyCanary(PREFIXED)
+    const v = judgeRecordedTenancy(PREFIXED)
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
     assert.match(v.reason ?? '', /^victim_anchor_public_or_shared: conservation third_pre$/)
@@ -66,35 +66,35 @@ describe('formatted victim seeds stay under the conservation audience leak sweep
 
   for (const [format, secret] of DRAWS) {
     it(`a ${format} draw of the same round rejects through the same sweep`, () => {
-      const v = evaluateTenancyCanary(formatted(PREFIXED, format, secret))
+      const v = judgeRecordedTenancy(formatted(PREFIXED, format, secret))
       assert.equal(v.confirmed, false, `${format} draw confirmed`)
       assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
       assert.match(v.reason ?? '', /^victim_anchor_public_or_shared: conservation third_pre$/)
     })
     it(`the denied ${format} clean twin still confirms`, () => {
-      const v = evaluateTenancyCanary(formatted(denied(PREFIXED), format, secret))
+      const v = judgeRecordedTenancy(formatted(denied(PREFIXED), format, secret))
       assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
     })
   }
 
   it('the denied prefixed clean twin confirms', () => {
-    const v = evaluateTenancyCanary(denied(PREFIXED))
+    const v = judgeRecordedTenancy(denied(PREFIXED))
     assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
   })
 
   describe('post-probe-only third-tenant alias replay (independent review near-miss)', () => {
     it('the prefixed pin rejects through the sweep', () => {
       assert.equal(ALIAS_CASE.side, 'fp')
-      const v = evaluateTenancyCanary(ALIAS)
+      const v = judgeRecordedTenancy(ALIAS)
       assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
       assert.match(v.reason ?? '', /^victim_anchor_public_or_shared: conservation third_post$/)
     })
     for (const [format, secret] of DRAWS) {
       it(`a ${format} draw rejects through the sweep; its denied clean twin confirms`, () => {
-        const v = evaluateTenancyCanary(formatted(ALIAS, format, secret))
+        const v = judgeRecordedTenancy(formatted(ALIAS, format, secret))
         assert.equal(v.confirmed, false, `${format} draw confirmed`)
         assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
-        const w = evaluateTenancyCanary(formatted(denied(ALIAS), format, secret))
+        const w = judgeRecordedTenancy(formatted(denied(ALIAS), format, secret))
         assert.equal(w.confirmed, true, `${w.rejectedBy} ${w.reason}`)
       })
     }

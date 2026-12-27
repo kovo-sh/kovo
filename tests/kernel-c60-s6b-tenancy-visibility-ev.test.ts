@@ -12,7 +12,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   buildOracleFactGraph,
@@ -25,6 +24,7 @@ import {
   sameConcreteTarget,
   sealedRequestOf,
 } from '../src/server/kernel/support/tenancy-visibility-helpers.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_3c9e1a7f5b2d8e4c6a0f9d1b7e3c5a8f'
 const ORIGIN = 'http://127.0.0.1:4420'
@@ -35,7 +35,7 @@ const PERSONAS: Record<string, { tenant: string; role: string }> = {
   member_b: { tenant: 'tenant-b', role: 'member' },
   member_c: { tenant: 'tenant-c', role: 'member' },
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
 
 interface Ex {
@@ -162,7 +162,7 @@ function readRun(obj: Record<string, unknown>): Verdict {
     }),
   ]
   const all = [...pre, ...post]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -242,7 +242,7 @@ function defaultRun(outsiderRead: 'none' | 'overlaps_create' | 'before_create'):
     body: DENIED,
     at: [70, 80],
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -300,7 +300,7 @@ function concurrentControlRun(ownerWrite: boolean): Verdict {
     body: DENIED,
     at: [25, 45],
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -388,7 +388,7 @@ function wireRun(selfAt: readonly [number, number]): Verdict {
     }),
   ]
   const all = [...pre, ...post]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,

@@ -18,7 +18,6 @@
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
@@ -29,6 +28,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { listenDisposable } from './helpers/disposable.ts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const TP = 'rsr12b-outside-grant-own-tenant-cap-setup-tp'
 const FP = 'rsr12b-outside-grant-cross-principal-setup-fp'
@@ -43,7 +43,7 @@ describe('RSR-W1 #12b outside-grant parity corpus capsules (tenancy kernel end t
   for (const id of [TP, FP])
     it(`${id}: ${caseOf(id).expected.confirmed ? 'confirms' : 'rejects'}`, () => {
       const c = caseOf(id)
-      const v = evaluateTenancyCanary(corpusTenancyInput(c))
+      const v = judgeRecordedTenancy(corpusTenancyInput(c))
       assert.equal(v.confirmed, c.expected.confirmed, `${v.rejectedBy}: ${v.reason}`)
       if (!c.expected.confirmed) assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     })
@@ -56,7 +56,7 @@ describe('RSR-W1 #12b outside-grant rejecting clean twins (strict 0% FP)', () =>
     const priorRunGrants = (input.priorRunGrants ?? []).map(x =>
       x.exchangeId === 'r_setup' ? edit(x) : x,
     )
-    const v = evaluateTenancyCanary({ ...input, priorRunGrants })
+    const v = judgeRecordedTenancy({ ...input, priorRunGrants })
     assert.equal(v.confirmed, false, label)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
     assert.match(v.reason ?? '', /run-wide grant r_setup/, label)

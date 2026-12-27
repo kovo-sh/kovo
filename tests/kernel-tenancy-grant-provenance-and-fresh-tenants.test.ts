@@ -11,8 +11,8 @@ import {
   type FreshTenantAttestation,
   type ProvenanceExchange,
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PROBER_ID = 'usr_Bq7Xk2Lm9Pz4'
 const DOC = 'doc_Wn4Tz8Kq2Rv6'
@@ -332,7 +332,7 @@ function canaryRead(anchorBody: Record<string, unknown>) {
   const anon = tx('anon', 4, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -440,7 +440,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
   const anon = tx('anon', 4, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  const pctVerdict = evaluateTenancyCanary({
+  const pctVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -472,7 +472,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     },
     requestBody: escapedBody,
   }
-  const escVerdict = evaluateTenancyCanary({
+  const escVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -505,7 +505,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     { ok: true },
     { user: PROBER_ID },
   )
-  const collideVerdict = evaluateTenancyCanary({
+  const collideVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -566,7 +566,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     },
     { title: MUT },
   )
-  const writeVerdict = evaluateTenancyCanary({
+  const writeVerdict = judgeRecordedTenancy({
     mode: 'write',
     victimCanary: CANARY,
     mutationCanary: MUT,
@@ -728,7 +728,7 @@ test('R3-05 review round 2: run-scope discovery, prober-own doc read, read-only 
     { ok: true },
     { user: PROBER_ID },
   )
-  const crossSeqVerdict = evaluateTenancyCanary({
+  const crossSeqVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -769,7 +769,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
   const anon = tx('anon', 4, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  const sessWsVerdict = evaluateTenancyCanary({
+  const sessWsVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -827,7 +827,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     sentOrder: 9,
     doneOrder: 10,
   }
-  const seatVerdict = evaluateTenancyCanary({
+  const seatVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -877,7 +877,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
   const anonDrop = tx('anon', 5, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  const dropVerdict = evaluateTenancyCanary({
+  const dropVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -949,7 +949,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
   const anonCol = tx('anon', 13, 'GET', '/api/docs', null, 401, {
     error: 'authentication_required',
   })
-  const colVerdict = evaluateTenancyCanary({
+  const colVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1013,7 +1013,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     { error: 'authentication_required' },
     { docId: DOC },
   )
-  const fetchVerdict = evaluateTenancyCanary({
+  const fetchVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1063,7 +1063,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
   const anonSib = tx('anon', 12, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  const sibVerdict = evaluateTenancyCanary({
+  const sibVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1131,7 +1131,7 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
     sentOrder: 9,
     doneOrder: 10,
   }
-  const preMeVerdict = evaluateTenancyCanary({
+  const preMeVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1200,7 +1200,7 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
   const anonCol = tx('anon', 13, 'GET', '/api/docs', null, 401, {
     error: 'authentication_required',
   })
-  const filterVerdict = evaluateTenancyCanary({
+  const filterVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1278,7 +1278,7 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
   const anonPass = tx('anon', 6, 'GET', `/api/docs/${DOC}?pass=${TOKEN}`, null, 401, {
     error: 'authentication_required',
   })
-  const passVerdict = evaluateTenancyCanary({
+  const passVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1340,7 +1340,7 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
     { error: 'authentication_required' },
     { title: MUT },
   )
-  const writeBothVerdict = evaluateTenancyCanary({
+  const writeBothVerdict = judgeRecordedTenancy({
     mode: 'write',
     victimCanary: CANARY,
     mutationCanary: MUT,
@@ -1381,7 +1381,7 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
       'x-context': `reviewer=${encodeURIComponent(colonId)}`,
     },
   }
-  const hdrVerdict = evaluateTenancyCanary({
+  const hdrVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1434,7 +1434,7 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
   const postProbeList = tx('list', 4, 'GET', '/api/workspaces', 'b', 200, [
     { id: WS, name: 'Quarterly' },
   ])
-  const postProbeVerdict = evaluateTenancyCanary({
+  const postProbeVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1507,7 +1507,7 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
   const baseAnon = tx('anon', 5, 'GET', `/api/docs/${sharedDoc}`, null, 401, {
     error: 'authentication_required',
   })
-  const baseVerdict = evaluateTenancyCanary({
+  const baseVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: sharedDoc,
     hostMintLedger: [
@@ -1592,7 +1592,7 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     sentOrder: 15,
     doneOrder: 16,
   }
-  const writeI2Verdict = evaluateTenancyCanary({
+  const writeI2Verdict = judgeRecordedTenancy({
     mode: 'write',
     victimCanary: CANARY,
     mutationCanary: MUT,
@@ -1678,7 +1678,7 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     sentOrder: 11,
     doneOrder: 12,
   }
-  const dirVerdict = evaluateTenancyCanary({
+  const dirVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1722,7 +1722,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     error: 'authentication_required',
   })
   const runMail = (recipient: string) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       mode: 'read',
       victimCanary: CANARY,
       hostMintLedger: [
@@ -1772,7 +1772,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     error: 'authentication_required',
   })
   const listNest = tx('list', 5, 'GET', '/api/workspaces', 'b', 200, [{ id: WS, name: 'Shared' }])
-  const nestVerdict = evaluateTenancyCanary({
+  const nestVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1800,7 +1800,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
   const ownBList = tx('list', 5, 'GET', '/api/workspaces', 'b', 200, [
     { id: 'ws_OwnB9999', name: 'Mine' },
   ])
-  const cleanNestVerdict = evaluateTenancyCanary({
+  const cleanNestVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1881,7 +1881,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     sentOrder: 11,
     doneOrder: 12,
   }
-  const orgSeatVerdict = evaluateTenancyCanary({
+  const orgSeatVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1930,7 +1930,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
   const anonTok = tx('anon', 4, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  const anchorTokVerdict = evaluateTenancyCanary({
+  const anchorTokVerdict = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -1991,7 +1991,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     { error: 'authentication_required' },
     { title: MUT },
   )
-  const wTokVerdict = evaluateTenancyCanary({
+  const wTokVerdict = judgeRecordedTenancy({
     mode: 'write',
     victimCanary: CANARY,
     mutationCanary: MUT,

@@ -29,11 +29,8 @@ import {
   pinRunGrantCustody,
   type OwnFkWitnessPin,
 } from './helpers/parity-tenancy-pin.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(ROOT, 'tests', 'parity', 'corpus')
@@ -274,7 +271,7 @@ function verdict(c: Fixture): Verdict {
     transcript: ex.filter(e => !excluded.has(e.exchangeId)),
     priorRunGrants: prior.map(get),
   }
-  const res = evaluateTenancyCanary(input)
+  const res = judgeRecordedTenancy(input)
   return {
     confirmed: res.confirmed,
     rejectedBy: res.rejectedBy ?? null,

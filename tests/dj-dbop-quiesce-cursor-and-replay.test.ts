@@ -33,6 +33,7 @@ import {
   tapSettlement,
   tappedSettlementKernel,
 } from '../src/server/verify/coding-prove/prove-settlement-tenancy-tap.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SESSION = 'round-1'
@@ -283,7 +284,7 @@ const OTHER_RESULT = {
 
 function fakeKernel(): BoundKernel {
   return {
-    evaluateTenancyCanary: () => ({ confirmed: false }),
+    judgeRecordedTenancy: () => ({ confirmed: false }),
     evaluateCausalProof: (r: { readonly tag: string }) =>
       r.tag.startsWith('race') ? RACE_RESULT : OTHER_RESULT,
   } as unknown as BoundKernel

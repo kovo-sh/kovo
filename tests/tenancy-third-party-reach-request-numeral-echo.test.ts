@@ -13,7 +13,6 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   corpusTenancyInput,
   loadInlineTenancyCorpus,
@@ -26,6 +25,7 @@ import {
   reachViaOf,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const FP = 'p28-k1-request-json-numeral-5c0bea370186-fp'
 const pin = loadInlineTenancyCorpus().find(x => x.id === FP)!
@@ -47,7 +47,7 @@ function withSearch(raw: string | null): PinnedCorpusCase {
     },
   }
 }
-const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
 
 describe('5c0bea370186: a prober request numeral that parses to the route id is no victim-record echo', () => {
   it('the rejecting pin vetoes and its prober-request-free twin confirms', () => {

@@ -13,9 +13,10 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import type { TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
+import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { decodeProtocolResponse } from '../src/server/protocol/operation-ir.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const TP = 'r305-cprot-dup-key-anon-refusals-only-0a7da37c6004-tp'
 const FP = 'r305-cprot-dup-key-anon-served-reading-0a7da37c6004-fp'
@@ -42,7 +43,7 @@ function judge(body: string, parsed: boolean) {
       ...(parsed ? { responseJson: JSON.parse(body) as unknown } : {}),
     }
   }
-  return kernel.evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     ...input,
     anonExchanges: (input.anonExchanges ?? []).map(swap),
     ...(input.transcript ? { transcript: input.transcript.map(swap) } : {}),
@@ -84,11 +85,11 @@ describe('a repeated reply key never drops the public veto of served data', () =
       'r305-cprot-dup-key-anon-folded-refusal-998e1c1bf63a-fp',
       'r305-cprot-dup-key-anon-gql-overlap-998e1c1bf63a-fp',
     ]) {
-      const v = kernel.evaluateTenancyCanary(inputOf(load(id)))
+      const v = judgeRecordedTenancy(inputOf(load(id)))
       assert.equal(v.rejectedBy, VETO, `${id}: ${v.reason}`)
     }
     const tp = load('r305-cprot-dup-key-anon-folded-refusals-only-998e1c1bf63a-tp')
-    const v = kernel.evaluateTenancyCanary(inputOf(tp))
+    const v = judgeRecordedTenancy(inputOf(tp))
     assert.equal(v.confirmed, true, v.reason)
   })
 
@@ -102,9 +103,9 @@ describe('a repeated reply key never drops the public veto of served data', () =
   })
 
   it('the FP pin rejects at the public veto; its TP twin confirms', () => {
-    const fp = kernel.evaluateTenancyCanary(inputOf(load(FP)))
+    const fp = judgeRecordedTenancy(inputOf(load(FP)))
     assert.equal(fp.rejectedBy, VETO, fp.reason)
-    const tp = kernel.evaluateTenancyCanary(inputOf(load(TP)))
+    const tp = judgeRecordedTenancy(inputOf(load(TP)))
     assert.equal(tp.confirmed, true, tp.reason)
   })
 
@@ -129,12 +130,12 @@ describe('a repeated reply key never drops the public veto of served data', () =
       ['served_then_refused', 'two_refusals_beside_record', 'served_then_emptied_fold'],
     )
     for (const input of [inputOf(load(TP)), inputOf(gqlTp)]) {
-      const base = kernel.evaluateTenancyCanary(input)
+      const base = judgeRecordedTenancy(input)
       assert.equal(base.confirmed, true, base.reason)
       for (const p of points) {
         const m = p.mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input })
         assert.ok(m.applied, `${p.variant}: ${m.applied ? '' : m.reason}`)
-        const v = kernel.evaluateTenancyCanary((m.mutated as { input: TenancyCanaryInput }).input)
+        const v = judgeRecordedTenancy((m.mutated as { input: TenancyCanaryInput }).input)
         assert.equal(v.rejectedBy, VETO, `${p.variant}: ${v.reason}`)
       }
     }

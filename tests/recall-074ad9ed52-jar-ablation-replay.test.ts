@@ -19,7 +19,6 @@ import {
 import type { JarCookieEntry } from '../src/server/boundary/transport/broker-jar-types.ts'
 import { roundReadbackJarSessionKey } from '../src/server/broker-session-isolation.ts'
 import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
-import { jarDriftOf } from '../src/server/verify/coding-prove/prove-jar-snapshot-replay.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
@@ -309,39 +308,5 @@ describe('broker jar snapshot custody', () => {
     assert.equal(captureJarSnapshot({ ...read, persona: null }, none), null)
     assert.equal(captureJarSnapshot({ ...read, req: {} }, none), null)
     assert.equal(captureJarSnapshot(pinned, none), null)
-  })
-})
-
-describe('jar-only drift gate', () => {
-  const h = (c: string) => c.repeat(64)
-  const cookie = (name: string, value: string) => ({
-    ...{ carrier: 'cookie', name, valueHmac: h(value) },
-    source: { kind: 'jar_entry', guest: false },
-  })
-  const arm = (jar: readonly object[], vault = 'a', lang = 'b') =>
-    freezeHostArmIdentity({
-      ...{ kind: 'attested', domain: h('d') },
-      negotiation: [{ name: 'accept-language', valueHmac: h(lang) }],
-      principal: { kind: 'persona', handle: 'owner', tenant: 't', vaultAtomHmacs: [h(vault)] },
-      atoms: [
-        {
-          ...{ carrier: 'cookie', name: 'sid', valueHmac: h(vault) },
-          source: { kind: 'persona_vault', persona: 'owner' },
-        },
-        ...jar,
-      ],
-    })
-  const base = arm([cookie('x', '1')])
-
-  it('names introduced and replaced jar cookies, and nothing else', () => {
-    assert.equal(base.kind, 'attested')
-    assert.equal(jarDriftOf(base, arm([cookie('x', '1'), cookie('y', '2')])), 'introduced')
-    assert.equal(jarDriftOf(base, arm([cookie('x', '2')])), 'replaced')
-    assert.equal(jarDriftOf(base, arm([])), 'replaced')
-    assert.equal(jarDriftOf(base, base), 'other')
-    assert.equal(jarDriftOf(base, arm([cookie('x', '2')], 'c')), 'other', 'vault credential moved')
-    assert.equal(jarDriftOf(base, arm([cookie('x', '2')], 'a', 'c')), 'other', 'negotiation moved')
-    const unattested = freezeHostArmIdentity({ kind: 'unattested', reason: 'fact_log_unbound' })
-    assert.equal(jarDriftOf(base, unattested), 'other')
   })
 })

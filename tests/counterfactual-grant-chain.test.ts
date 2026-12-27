@@ -5,11 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import {
   analyzeCounterfactuals,
   applyCounterfactualEdits,
@@ -20,6 +16,7 @@ import {
   captureTenancyCanarySnapshot,
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_6a1f3c9e2b7d4a8c0e5f1b3d7a9c2e4f'
 const ownerA = { actorPersona: 'org_a_owner', actorTenant: 'org-a', actorRole: 'owner' } as const
@@ -92,7 +89,7 @@ function snapshot(arms: Arms): KernelInputSnapshotV1 {
     transcript: arms.transcript ?? [],
     priorRunGrants: arms.prior ?? [],
   }
-  return captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input), {
+  return captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input), {
     opId: 'GET /api/notes/:id',
   })
 }

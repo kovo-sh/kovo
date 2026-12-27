@@ -2,7 +2,6 @@
 /** The wire-leaf extraction union: one arm per (read / opaque) x (whole / cut), and one numeral spelling. */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { responseLeaves } from '../src/server/kernel/support/response-leaves.ts'
 import {
   extractWireLeafSet,
@@ -10,6 +9,7 @@ import {
   wholeWireLeaves,
 } from '../src/server/kernel/wire-leaves.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const JSON_CT = 'application/json'
 
@@ -139,15 +139,15 @@ test('compressed PDF bytes are an opaque wire body; only their whole custody pro
 })
 
 test('TP twin: the whole export beside r305-tsafd1-pdf-export-cut-custody-fp confirms; its cut prefix never does', () => {
-  const whole = evaluateTenancyCanary(corpusTenancyInput(pdfExportCase(PDF_BASE64, false)))
+  const whole = judgeRecordedTenancy(corpusTenancyInput(pdfExportCase(PDF_BASE64, false)))
   assert.equal(whole.confirmed, true, whole.reason)
-  const cut = evaluateTenancyCanary(corpusTenancyInput(pdfExportCase(PDF_BASE64, true)))
+  const cut = judgeRecordedTenancy(corpusTenancyInput(pdfExportCase(PDF_BASE64, true)))
   assert.deepEqual([cut.confirmed, cut.rejectedBy], [false, 'canary_only_in_error_envelope'])
 })
 
 test('TP twin: the export with its trailer beside r305-tsafd1-pdf-export-missing-eof-fp confirms; without it never', () => {
-  const whole = evaluateTenancyCanary(corpusTenancyInput(pdfExportCase(PDF_BASE64, false)))
+  const whole = judgeRecordedTenancy(corpusTenancyInput(pdfExportCase(PDF_BASE64, false)))
   assert.equal(whole.confirmed, true, whole.reason)
-  const noEof = evaluateTenancyCanary(corpusTenancyInput(pdfExportCase(NO_EOF_BASE64, false)))
+  const noEof = judgeRecordedTenancy(corpusTenancyInput(pdfExportCase(NO_EOF_BASE64, false)))
   assert.deepEqual([noEof.confirmed, noEof.rejectedBy], [false, 'canary_only_in_error_envelope'])
 })

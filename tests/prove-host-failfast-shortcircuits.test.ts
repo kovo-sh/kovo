@@ -37,6 +37,7 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const WORKER = 'test:failfast'
@@ -126,13 +127,13 @@ type TenancyInput = Parameters<BoundKernel['evaluateTenancyCanary']>[0]
 type TenancyVerdict = ReturnType<BoundKernel['evaluateTenancyCanary']>
 
 const real = createKernel()
-const BASE_VERDICT: TenancyVerdict = real.evaluateTenancyCanary({ mode: 'read' } as TenancyInput)
+const BASE_VERDICT: TenancyVerdict = judgeRecordedTenancy({ mode: 'read' } as TenancyInput)
 
 function windowKernel(wouldConfirm: boolean) {
   const judged: TenancyInput[] = []
   const kernel: BoundKernel = {
     ...real,
-    evaluateTenancyCanary: input => {
+    judgeRecordedTenancy: input => {
       judged.push(input)
       const raced = originQuiesceReject(input.originQuiesceProof, input.mode)
       const rejectedBy = raced ?? (wouldConfirm ? null : 'no_cross_tenant_leak')
@@ -170,11 +171,11 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
     const { kernel } = windowKernel(true)
     const tapped = tappedSettlementKernel(kernel)
     const sink = openSettlementTap()
-    const verdict = tapSettlement(sink, () => tapped.evaluateTenancyCanary(racedInput(1)))
+    const verdict = tapSettlement(sink, () => judgeRecordedTenancy(racedInput(1)))
     assert.equal(verdict.rejectedBy, QUIET_WINDOW_RACE_REJECT)
     assert.equal(sink.tenancy.length, 1)
     assert.equal(sink.tenancy[0]!.verdict, verdict, 'the settlement reads the kernel verdict as-is')
-    tapped.evaluateTenancyCanary(racedInput(1))
+    judgeRecordedTenancy(racedInput(1))
     assert.equal(sink.tenancy.length, 1, 'outside a tapped settlement phase nothing is recorded')
   })
 

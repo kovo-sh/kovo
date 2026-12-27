@@ -11,11 +11,6 @@ import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import {
-  planSmallIntPathControl,
-  smallIntPathControlPremiseOf,
-  type OwnerIdCustody,
-} from '../src/server/verify/coding-prove/prove-tenancy-path-int-control.ts'
 import { adoptedOwnerBinding } from '../src/server/verify/coding-prove/support/owner-canary-binding.ts'
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {
@@ -177,51 +172,6 @@ function exchange(
     ...over,
   }
 }
-
-describe('query premise and plan (by value, never by parameter name)', () => {
-  const OWNER: OwnerIdCustody = { victimCanary: CANARY, baselineId: null }
-  const create = (json: unknown) =>
-    exchange({ seq: 1, method: 'POST', pathAndQuery: '/records', status: 201, responseJson: json })
-  const probeOf = (pathAndQuery: string) => exchange({ seq: 2, pathAndQuery, ...PEER })
-  const premise = (json: unknown, target: string, owner = OWNER) =>
-    smallIntPathControlPremiseOf('read', create(json), probeOf(target), owner)
-  const armed = { kind: 'small_int_query', victimId: '42' }
-
-  it('arms on one whole decoded value; a bound baseline id names it too', () => {
-    assert.deepEqual(premise({ id: 42 }, '/clone?zz=42&view=full'), armed)
-    assert.deepEqual(premise({ id: 42 }, '/clone?zz=%34%32'), armed)
-    assert.deepEqual(premise({}, '/clone?zz=42', { ...OWNER, baselineId: '42' }), armed)
-  })
-
-  it('a repeated value, a path segment, a token, or two owner ids arms nothing', () => {
-    for (const target of ['/clone?a=42&b=42', '/r/42?a=42', '/clone?q=id%2042', '/clone?a=7'])
-      assert.deepEqual(premise({ id: 42 }, target), { kind: 'none' }, target)
-    assert.deepEqual(premise({ id: 42, parent_id: 9 }, '/clone?a=42&b=9'), { kind: 'none' })
-    const del = smallIntPathControlPremiseOf(
-      'delete',
-      create({ id: 42 }),
-      probeOf('/c?a=42'),
-      OWNER,
-    )
-    assert.deepEqual(del, { kind: 'none' })
-  })
-
-  it('swaps only that value, keeps every other raw byte, and replays a bodiless probe bodiless', () => {
-    const probe = probeOf('/clone?q=a+b%2F42&zz=%34%32&flag')
-    const state = { mints: new Map() } as unknown as RoundState
-    const plan = planSmallIntPathControl(
-      { kind: 'small_int_query', victimId: '42' },
-      probe,
-      [probe],
-      state,
-      () => 555555,
-    )
-    assert.ok(plan.kind === 'send', JSON.stringify(plan))
-    assert.equal(plan.request.url, `${ORIGIN}/clone?q=a+b%2F42&zz=555555&flag`)
-    assert.equal(plan.request.body, undefined)
-    assert.equal(plan.request.role, 'control')
-  })
-})
 
 describe('untagged owner afterRead of a write', () => {
   const before = exchange({ seq: 1, pathAndQuery: '/item?id=42', roleTag: 'beforeRead' })

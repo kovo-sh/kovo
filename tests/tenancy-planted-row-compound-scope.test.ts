@@ -13,12 +13,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const MARKER = 'kovo_tc_3c8e1a5f7b9d2e4a6c0f8b1d3e5a7c9e'
@@ -110,7 +110,7 @@ function plantedRead(s: ReadShape = {}): string {
   }
   const rest = [...(s.controls ?? [deny()]), ...(s.extra ?? [CHROME])].map(ex)
   return verdict(
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: MARKER,
@@ -298,7 +298,7 @@ function prgRead(owner: readonly Spec[], controls: readonly Spec[] = [deny(VIEW)
     headers: { location: '/login' },
   })
   return verdict(
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: MARKER,

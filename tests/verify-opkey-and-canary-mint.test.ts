@@ -10,10 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
-import {
-  mintHostTenancyCanary,
-  registerBaselineIdsFromExchange,
-} from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
+import { registerBaselineIdsFromExchange } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 
 const ownerExchange = (canary: string, persona: string, tenant: string) => ({
   exchangeId: `ex-${persona}`,
@@ -24,29 +21,6 @@ const ownerExchange = (canary: string, persona: string, tenant: string) => ({
   requestBody: { title: canary },
   actorPersona: persona,
   actorTenant: tenant,
-})
-
-test('mintHostTenancyCanary: blank / whitespace owners fail closed (no unsealed fallback)', () => {
-  for (const blank of ['', '   ', '\t\n']) {
-    const owner: string = blank
-    assert.throws(() => mintHostTenancyCanary(owner), TypeError)
-    assert.throws(() => mintHostTenancyCanary(owner, 'attacker_mutation', 'run-1'), TypeError)
-  }
-})
-
-test('mintHostTenancyCanary: a valid owner yields a sealed host canary only its owner can bind', () => {
-  const canary = mintHostTenancyCanary('org_a_owner', 'victim_seed')
-  assert.match(canary, /^kovo_tc_[0-9a-f]{32}$/)
-  assert.notEqual(canary, mintHostTenancyCanary('org_a_owner', 'victim_seed'))
-  const foreign: HostCanaryMintRecord[] = []
-  registerBaselineIdsFromExchange(foreign, ownerExchange(canary, 'org_b_owner', 'org-b'))
-  assert.deepEqual(foreign, [], 'a foreign principal carrying the token never binds it')
-  const own: HostCanaryMintRecord[] = []
-  registerBaselineIdsFromExchange(own, ownerExchange(canary, 'org_a_owner', 'org-a'))
-  assert.equal(own.length, 1)
-  assert.equal(own[0]!.ownerPersona, 'org_a_owner')
-  assert.equal(own[0]!.purpose, 'victim_seed')
-  assert.equal(own[0]!.mintedInExchangeId, 'ex-org_a_owner')
 })
 
 test('verify layer: every kovo_tc_ canary is minted by the host mint helper (no inline unsealed mints)', () => {

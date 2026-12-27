@@ -7,8 +7,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4466'
 const VC = 'kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579'
@@ -81,7 +81,7 @@ function peerDerived(
   const all = [setup, base, probe, after, direct, ...anon, ...(o.extra ?? [])].sort(
     (x, y) => x.seq! - y.seq!,
   )
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'derived_copy',
     victimCanary: VC,
     peerIsolation: true,

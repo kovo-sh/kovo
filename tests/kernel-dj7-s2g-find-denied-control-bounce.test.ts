@@ -10,19 +10,19 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const corpus = (id: string): PinnedCorpusCase =>
   JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
   ) as PinnedCorpusCase
 const TP = corpus('r305-dj7-s2g-read-mode-post-anon-followed-bounce-tp')
-const run = (input: TenancyCanaryInput) => evaluateTenancyCanary(input)
+const run = (input: TenancyCanaryInput) => judgeRecordedTenancy(input)
 const mapAll = (
   input: TenancyCanaryInput,
   id: string,

@@ -22,7 +22,6 @@ import {
 } from '../src/server/kernel/causal/grant-window.ts'
 import { sealOfflineSnapshotForTests } from '../src/server/kernel/evidence-view/seal.ts'
 import type { SealInput } from '../src/server/kernel/evidence-view/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
@@ -39,6 +38,7 @@ import {
   loadInlineTenancyCorpus,
   spreadHostOrder,
 } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const VETO = 'intervening_share_or_grant'
 const ORIGIN = 'http://127.0.0.1:4493'
@@ -154,7 +154,7 @@ function verdict(s: Scenario = {}) {
     transcript: s.transcript ?? [],
     priorRunGrants: s.prior ?? [],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
@@ -381,7 +381,7 @@ describe('FP bypass 8: a pre-seeded workspace link (PATCH name + post-probe list
       c => c.id === 'r305-ep-probe-iso-m3-mint-slot-fp',
     )
     assert.ok(capsule, 'the M3 corpus capsule is pinned')
-    const v = evaluateTenancyCanary(corpusTenancyInput(capsule))
+    const v = judgeRecordedTenancy(corpusTenancyInput(capsule))
     assert.equal(v.confirmed, false, v.reason)
   })
   it('rejects it in BOTH causal primitives (`tenancy-grant-provenance` and `grant-window`)', () => {
@@ -808,13 +808,13 @@ describe('metamorphic exploration invariance over confirmed corpus capsules', ()
     injectAfterWindow(i, [POST_PROBE_READ])
   it('precondition: a confirmed population that confirms before any injection', () => {
     assert.ok(confirmed.length >= 20, `confirmed capsules: ${confirmed.length}`)
-    for (const c of confirmed) assert.equal(evaluateTenancyCanary(c.input).confirmed, true, c.id)
+    for (const c of confirmed) assert.equal(judgeRecordedTenancy(c.input).confirmed, true, c.id)
   })
   it('benign exploration in any seeded order (plus a stamped post-probe read) keeps confirmed: true', () => {
     const broken: string[] = []
     for (const c of confirmed)
       for (const seed of SEEDS) {
-        const v = evaluateTenancyCanary(
+        const v = judgeRecordedTenancy(
           withPost(injectBeforeProbe(c.input, shuffled(BENIGN, seed))),
         )
         if (!v.confirmed) broken.push(`${c.id} seed ${seed}: ${v.rejectedBy} (${v.reason})`)
@@ -826,7 +826,7 @@ describe('metamorphic exploration invariance over confirmed corpus capsules', ()
     for (const c of confirmed)
       genuineGrants(c.input).forEach((grant, i) => {
         const seed = SEEDS[i % SEEDS.length]!
-        const v = evaluateTenancyCanary(
+        const v = judgeRecordedTenancy(
           withPost(injectBeforeProbe(c.input, shuffled([...BENIGN, grant], seed))),
         )
         if (v.confirmed || v.rejectedBy !== VETO)

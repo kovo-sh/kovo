@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   pinnedCase,
@@ -15,6 +14,7 @@ import {
   pinSignature,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const FP = 'r305-p46-pre-held-join-code-redeemed-7f7812cf0540-fp'
 const LINK = 'r305-review-pre-held-code-magic-link-redirect-6d7b788f41-fp'
@@ -62,7 +62,7 @@ function hop(
 
 function verdict(prior: readonly TenancyCanaryExchange[], probe: Over = {}) {
   const doc = { id: 'doc_Rk4TwNpQe', title: CANARY }
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

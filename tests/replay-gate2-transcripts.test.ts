@@ -7,11 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { KernelInputSnapshotRow } from '../src/server/store.ts'
 import {
@@ -36,16 +32,11 @@ import {
 } from './helpers/seam-test-factory.ts'
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore, STORE_DB_FILE } from './helpers/store-template.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
-/** A tenancy evaluation with no binding claims (the tap still carries a sealed, empty ledger). */
-const NO_BINDING_LEDGER = sealHostBindingLedger({
-  kind: 'replay',
-  recorded: { entries: [], refusals: [], principals: [] },
-})
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'replay-gate2-transcripts.mts')
@@ -120,7 +111,7 @@ function fixture(
   const insert = db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   for (const [index, [before, after]] of attempts.entries()) {
     const input = tenancyInput('probe', after)
-    const current = evaluateTenancyCanary(input)
+    const current = judgeRecordedTenancy(input)
     assert.equal(current.confirmed, after, current.reason)
     const historical = {
       ...current,
@@ -276,9 +267,9 @@ function linkedFixture(root: string, cell: string, attempts: readonly boolean[])
   for (const [i, confirmed] of attempts.entries()) {
     const probe = `probe-${i}`
     const input = tenancyInput(probe, confirmed)
-    const verdict = evaluateTenancyCanary(input)
+    const verdict = judgeRecordedTenancy(input)
     assert.equal(verdict.confirmed, confirmed, verdict.reason)
-    kis.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
+    kis.port.onTenancyCanaryEvaluated(input, verdict,NO_RUN_GRANT_CUSTODY)
     const settled = {
       confirmed: verdict.confirmed,
       oracle: 'tenancy_canary',
@@ -499,12 +490,12 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     if (kis.port.kind !== 'bound') return
     for (const [i, confirmed] of [true, false].entries()) {
       const input = tenancyInput(`probe-${i}`, confirmed)
-      const verdict = evaluateTenancyCanary(input)
+      const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      kis.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
+      kis.port.onTenancyCanaryEvaluated(input, verdict,NO_RUN_GRANT_CUSTODY)
       assert.deepEqual(verdict, before, 'the tap never mutates the live verdict')
       assert.deepEqual(
-        evaluateTenancyCanary(input),
+        judgeRecordedTenancy(input),
         before,
         'capture never perturbs a re-evaluation',
       )
@@ -532,11 +523,10 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     assert.equal(sizing.port.kind, 'bound')
     if (sizing.port.kind !== 'bound') return
     const keptInput = tenancyInput('kept', false)
-    const keptVerdict = evaluateTenancyCanary(keptInput)
+    const keptVerdict = judgeRecordedTenancy(keptInput)
     sizing.port.onTenancyCanaryEvaluated(
       keptInput,
       keptVerdict,
-      NO_BINDING_LEDGER,
       NO_RUN_GRANT_CUSTODY,
     )
     const [keptRow] = sizingRun.rows()
@@ -548,9 +538,9 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     if (clip.port.kind !== 'bound') return
     for (const probe of ['kept', 'clipped-1', 'clipped-2']) {
       const input = tenancyInput(probe, false)
-      const verdict = evaluateTenancyCanary(input)
+      const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      clip.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
+      clip.port.onTenancyCanaryEvaluated(input, verdict,NO_RUN_GRANT_CUSTODY)
       assert.deepEqual(verdict, before)
     }
     assert.equal(clippedRun.rows().length, 1)

@@ -8,12 +8,12 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { sanitizedSubsetVeto } from '../src/server/kernel/support/canary-sanitized-subset.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const CANARY = 'kovo_tc_5c1e9a3b7d2f4086c1e9a3b5d7f20e91'
@@ -104,7 +104,7 @@ const vetoOf = (input: TenancyCanaryInput) => sanitizedSubsetVeto(input, CONFIRM
 
 test('derived clone: a raw-wire setup body in any key order / spacing still vetoes (view decode is lossless)', () => {
   for (const setup of [rawSetup, { ...setupFields, description: CANARY }]) {
-    const v = evaluateTenancyCanary(cloneInput(setup))
+    const v = judgeRecordedTenancy(cloneInput(setup))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
   }
@@ -112,7 +112,7 @@ test('derived clone: a raw-wire setup body in any key order / spacing still veto
 
 test('derived clone copying every owner field keeps the confirmed verdict (vulnerable twin)', () => {
   const verbatim = { id: 'tpl_a9', ...setupFields, description: CANARY }
-  const v = evaluateTenancyCanary(cloneInput(rawSetup, verbatim))
+  const v = judgeRecordedTenancy(cloneInput(rawSetup, verbatim))
   assert.equal(v.confirmed, true, v.reason)
 })
 
@@ -121,11 +121,11 @@ test('derived clone: a repeated JSON key in the setup body fails closed (no last
   // the victim anchor is unprovable and the anchor gate rejects before any field comparison. The verbatim clone
   // rejects on the same gate: a repeated-key setup body is never a confirming anchor.
   const repeated = rawSetup.replace('{ "config"', '{ "apiToken":"ev-shadow", "config"')
-  const v = evaluateTenancyCanary(cloneInput(repeated))
+  const v = judgeRecordedTenancy(cloneInput(repeated))
   assert.equal(v.confirmed, false, v.reason)
   assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared')
   const verbatim = { id: 'tpl_a9', ...setupFields, description: CANARY }
-  const twin = evaluateTenancyCanary(cloneInput(repeated, verbatim))
+  const twin = judgeRecordedTenancy(cloneInput(repeated, verbatim))
   assert.equal(twin.confirmed, false, twin.reason)
   assert.equal(twin.rejectedBy, 'victim_anchor_public_or_shared')
 })

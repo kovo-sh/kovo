@@ -15,7 +15,6 @@ import { describe, test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { hasPublicAccessVeto } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   parseSseStream,
@@ -27,6 +26,7 @@ import {
   decodeProtocolRequest,
   decodeProtocolResponse,
 } from '../src/server/protocol/operation-ir.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://app.test'
 const TARGET = 'item_c91a'
@@ -315,7 +315,7 @@ function evaluateCase(c: CorpusCase, patch: (e: CorpusExchange) => CorpusExchang
   const victimCanary = CANARY_RE.exec(before.responseBody ?? '')![0]
   const mutationCanary = CANARY_RE.exec(JSON.stringify(probeEx.requestBody))![0]
   const streams = c.exchanges.filter(e => e.id.startsWith('anon_')).map(e => x(e.id))
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'write',
     victimCanary,
     mutationCanary,

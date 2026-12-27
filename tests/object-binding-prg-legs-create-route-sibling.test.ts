@@ -20,10 +20,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SID = { 'sid-ada-2b8f61d0c4': 'ada', 'sid-bo-91e3a75f02': 'bo' } as const
 const ORG: Readonly<Record<string, string>> = { ada: 'acme', bo: 'beta' }
@@ -247,7 +247,7 @@ function witnessTwin(seed: boolean, landing: boolean): PinnedCorpusCase {
 }
 
 describe('P38 two-create witness corpus pins (host-custody replay)', () => {
-  const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+  const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
   it('confirming twin: a minted witness canary read outside its flash slot binds the nav-linked page', () => {
     const v = verdict(witnessTwin(true, true))
     assert.equal(v.confirmed, true, `${v.rejectedBy}`)
@@ -312,7 +312,7 @@ function withNonOwnerPage(
 const OPTION = '<select name="group"><option value="7042">Group</option></select>'
 
 describe('P38 slice 1a: the witness id is vetted under its own mint scope, then between mint2 and r2', () => {
-  const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+  const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
   it('noisy TP: a non-owner page listing the bare numeral before the witness create never vetoes it', () => {
     const v = verdict(withNonOwnerPage('before_mint2', OPTION))
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)

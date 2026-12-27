@@ -13,12 +13,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface CorpusEx {
   id: string
@@ -143,12 +143,12 @@ function input(s: Shape): TenancyCanaryInput {
   }
 }
 const assertRejects = (s: Shape, label: string, code = 'intervening_share_or_grant'): void => {
-  const v = evaluateTenancyCanary(input(s))
+  const v = judgeRecordedTenancy(input(s))
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, code, `${label}: ${v.reason}`)
 }
 const assertConfirms = (s: Shape, label: string): void => {
-  const v = evaluateTenancyCanary(input(s))
+  const v = judgeRecordedTenancy(input(s))
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const accept = (seq: number, o: Over = {}) => fromCorpus('accept', seq, o)
@@ -189,7 +189,7 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
         { ...v.anonExchanges![0]!, ...gql, status: 401, responseJson: { error: 'auth' } },
       ],
     })
-    const run = (s: Shape) => evaluateTenancyCanary(anonGql(input(s)))
+    const run = (s: Shape) => judgeRecordedTenancy(anonGql(input(s)))
     const keyed = run({ probePath: '/graphql', probe: gql, transcript: [schema] })
     assert.equal(
       keyed.rejectedBy,
@@ -761,7 +761,7 @@ describe('tenancy canary: pre-issuance anonymous public token + host-minted skip
         probePath: `${DOC_PATH}?m=${value}`,
         transcript: [ownerRead(2, { note: value })],
       })
-      return evaluateTenancyCanary({
+      return judgeRecordedTenancy({
         ...base,
         hostMintLedger: ledger
           ? [

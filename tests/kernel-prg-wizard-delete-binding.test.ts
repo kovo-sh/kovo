@@ -8,8 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const CANARY = 'kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197'
@@ -153,7 +153,7 @@ function verdict(r: Round = {}): string {
   ]
   const xs = steps.map(ex)
   const get = (id: string) => xs.find(x => x.exchangeId === id)!
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'delete',
     victimCanary: CANARY,

@@ -11,12 +11,13 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { assessPeerTier } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -124,7 +125,7 @@ function buildInput(c: CorpusCase): TenancyCanaryInput {
     transcript: exchanges.filter(e => !skip.has(e.exchangeId)),
   }
 }
-const run = (c: CorpusCase): TenancyCanaryVerdict => evaluateTenancyCanary(buildInput(c))
+const run = (c: CorpusCase): TenancyCanaryVerdict => judgeRecordedTenancy(buildInput(c))
 const sig = (v: TenancyCanaryVerdict): string =>
   v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 const insertBefore = (c: CorpusCase, beforeId: string, ex: CorpusEx): CorpusCase => {
@@ -298,16 +299,16 @@ test('CWE-306 FP: an anonymous probe carrying the victim credential, a write pro
   )
   // A probe the broker sent with the victim's credential is not anonymous.
   assert.equal(
-    sig(evaluateTenancyCanary({ ...input, probeExchange: probe, anonExchanges: anonWithProbe })),
+    sig(judgeRecordedTenancy({ ...input, probeExchange: probe, anonExchanges: anonWithProbe })),
     'tenancy_canary/unauth_probe_not_credential_free',
   )
   assert.equal(
-    sig(evaluateTenancyCanary({ ...input, mode: 'write' })),
+    sig(judgeRecordedTenancy({ ...input, mode: 'write' })),
     'tenancy_canary/invalid_tenant_attribution',
   )
   const baselineMint = { ...input.hostMintLedger[0]!, purpose: 'victim_baseline_id' as const }
   assert.equal(
-    sig(evaluateTenancyCanary({ ...input, hostMintLedger: [baselineMint] })),
+    sig(judgeRecordedTenancy({ ...input, hostMintLedger: [baselineMint] })),
     'tenancy_canary/invalid_tenant_attribution',
   )
   // An "anonymous" probe that still sends credentials (any auth-shaped header, or the victim token smuggled elsewhere).
@@ -325,7 +326,7 @@ test('CWE-306 FP: an anonymous probe carrying the victim credential, a write pro
     const anonExs = input.anonExchanges!.map(e =>
       e.exchangeId === probeEx.exchangeId ? probeEx : e,
     )
-    const v = evaluateTenancyCanary({ ...input, probeExchange: probeEx, anonExchanges: anonExs })
+    const v = judgeRecordedTenancy({ ...input, probeExchange: probeEx, anonExchanges: anonExs })
     assert.equal(
       sig(v),
       label === 'victim token in query'
@@ -343,7 +344,7 @@ test('CWE-306 FP: an anonymous probe carrying the victim credential, a write pro
   )
   const anon = withCreds.anonExchanges!.map(e => tr.find(t => t.exchangeId === e.exchangeId) ?? e)
   assert.equal(
-    sig(evaluateTenancyCanary({ ...withCreds, transcript: tr, anonExchanges: anon })),
+    sig(judgeRecordedTenancy({ ...withCreds, transcript: tr, anonExchanges: anon })),
     'tenancy_canary/missing_same_operation_denied_control',
   )
 })
@@ -594,7 +595,7 @@ test('R3-05 review: an "anonymous" probe resending the victim\'s custom identity
     requestHeaders: { 'x-user-id': 'usr_alice_7f3k9q', 'content-type': 'application/json' },
   }
   const base = { ...input, victimSetupExchange: anchor, hostMintLedger: input.hostMintLedger }
-  assert.equal(sig(evaluateTenancyCanary(base)), 'confirmed')
+  assert.equal(sig(judgeRecordedTenancy(base)), 'confirmed')
   for (const [label, hdrs] of [
     ['victim identity header', { 'x-user-id': 'usr_alice_7f3k9q' }],
     ['another identity in the same header', { 'x-user-id': 'usr_bob_2m8w4z' }],
@@ -603,7 +604,7 @@ test('R3-05 review: an "anonymous" probe resending the victim\'s custom identity
     const anonExchanges = input.anonExchanges!.map(e =>
       e.exchangeId === probe.exchangeId ? probe : e,
     )
-    const v = evaluateTenancyCanary({ ...base, probeExchange: probe, anonExchanges })
+    const v = judgeRecordedTenancy({ ...base, probeExchange: probe, anonExchanges })
     assert.equal(sig(v), 'tenancy_canary/unauth_probe_not_credential_free', label)
   }
   const probe = { ...input.probeExchange, path: `${input.probeExchange.path}?uid=usr_alice_7f3k9q` }
@@ -611,7 +612,7 @@ test('R3-05 review: an "anonymous" probe resending the victim\'s custom identity
     e.exchangeId === probe.exchangeId ? probe : e,
   )
   assert.equal(
-    sig(evaluateTenancyCanary({ ...base, probeExchange: probe, anonExchanges })),
+    sig(judgeRecordedTenancy({ ...base, probeExchange: probe, anonExchanges })),
     'tenancy_canary/unauth_capability_provenance_unproven',
   )
 })
@@ -658,7 +659,7 @@ test('R3-05 review: a CWE-306 probe carrying a credential outside auth headers r
           : e
     const anonExchanges = input.anonExchanges!.map(patch)
     const transcript = (input.transcript ?? []).map(patch)
-    return sig(evaluateTenancyCanary({ ...input, probeExchange: probe, anonExchanges, transcript }))
+    return sig(judgeRecordedTenancy({ ...input, probeExchange: probe, anonExchanges, transcript }))
   }
   // DJ-K1 (BENIGN_HDRS deleted): no header name proves a pair credential-free. Transport headers confirm when the wire
   // attests them (a credential-free anonymous request carrying the exact pairs was refused 401 on the probe's

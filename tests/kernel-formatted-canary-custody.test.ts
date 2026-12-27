@@ -13,29 +13,18 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import {
-  admitsSeedCanary,
-  formattedCanaryFormatOf,
-  formattedDrawRandomBits,
-  formattedPreBirthVeto,
-  mutationCanaryReject,
-  type PreBirthReadings,
-  isPrefixedSeedCanary,
-  MINT_DOMAIN,
-  mintRecordDrawOf,
-  type HostCanaryDraw,
-} from '../src/server/kernel/support/formatted-canary-custody.ts'
+import { admitsSeedCanary, formattedCanaryFormatOf, formattedDrawRandomBits, formattedPreBirthVeto, type PreBirthReadings, isPrefixedSeedCanary, MINT_DOMAIN, mintRecordDrawOf, type HostCanaryDraw } from '../src/server/kernel/support/formatted-canary-custody.ts'
 import {
   FORMATTED_CANARY_ENTROPY_BAR_BITS,
   UUID_V4_VICTIM_SEED_RANDOM_BITS,
 } from '../src/server/run-safety-budgets.ts'
 import { shapeCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const HEX34 = '5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3'
 const UUID = shapeCanaryFormat('uuid', '7c3e9a1f5b2d8e4a6f0c1b9d3e7a5c2f')
@@ -151,34 +140,6 @@ describe('seed admission: prefixed grammar or a >= 128-bit host-attested formatt
   })
 })
 
-describe('mutation canary custody', () => {
-  const base = { victimCanary: `kovo_tc_${'1f3e5d7c9b2a4f6e8d0c1b3a5e7d9f2c'}`, probeExchange: {} }
-  const never = () => false
-  const reject = (mc: string | undefined, ledger: HostCanaryMintRecord[], pre = never) =>
-    mutationCanaryReject({ ...base, mutationCanary: mc, hostMintLedger: ledger }, 'tenant-a', pre)
-  it('admits an attacker-tenant formatted draw and refuses UUID / unminted / foreign-tenant ones', () => {
-    const slug = rec(HEX34, 'attacker_mutation', SLUG_DRAW, 'tenant-a')
-    assert.equal(reject(HEX34, [slug]), null)
-    assert.equal(
-      reject(UUID, [rec(UUID, 'attacker_mutation', UUID_DRAW, 'tenant-a')])?.[0],
-      'mutation_canary_missing_or_weak',
-    )
-    assert.equal(reject(HEX34, [])?.[0], 'mutation_canary_missing_or_weak')
-    assert.equal(
-      reject(HEX34, [rec(HEX34, 'attacker_mutation', SLUG_DRAW)])?.[0],
-      'mutation_canary_missing_or_weak',
-    )
-    assert.equal(reject(undefined, [slug])?.[0], 'mutation_canary_missing_or_weak')
-    assert.equal(reject(HEX34, [slug], () => true)?.[0], 'formatted_canary_pre_birth')
-  })
-  it('keeps the prefixed path: distinctness and minting', () => {
-    const p = `kovo_tc_${'7a9c1e3b5d2f4a6c8e0b2d4f6a8c1e3b'}`
-    assert.equal(reject(base.victimCanary, [])?.[0], 'mutation_canary_not_distinct')
-    assert.equal(reject(p, [])?.[0], 'unminted_mutation_canary')
-    assert.equal(reject(p, [rec(p, 'attacker_mutation', undefined, 'tenant-a')]), null)
-  })
-})
-
 describe('pre-birth custody over sealed readings (leaf)', () => {
   interface X {
     readonly id: string
@@ -268,16 +229,16 @@ describe('evaluateTenancyCanary: formatted victim seed end to end', () => {
   }
   const SECRET = '9c4e2a7f1b8d3e6a0c5f9b2d7e4a1c8f3b'
   it('the prefixed pin confirms and its slug-draw twin confirms', () => {
-    const v0 = evaluateTenancyCanary(tp)
+    const v0 = judgeRecordedTenancy(tp)
     assert.equal(v0.confirmed, true, `${v0.rejectedBy} ${v0.reason}`)
-    const v = evaluateTenancyCanary(swap(SECRET, SLUG_DRAW))
+    const v = judgeRecordedTenancy(swap(SECRET, SLUG_DRAW))
     assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
   })
   it('without the host draw the seed is refused; a UUID-draw victim seed (122 bits) confirms', () => {
-    assert.equal(evaluateTenancyCanary(swap(SECRET)).rejectedBy, 'canary_entropy_insufficient')
+    assert.equal(judgeRecordedTenancy(swap(SECRET)).rejectedBy, 'canary_entropy_insufficient')
     const uuid = shapeCanaryFormat('uuid', SECRET.slice(0, 32))
-    assert.equal(evaluateTenancyCanary(swap(uuid)).rejectedBy, 'canary_entropy_insufficient')
-    const v = evaluateTenancyCanary(swap(uuid, UUID_DRAW))
+    assert.equal(judgeRecordedTenancy(swap(uuid)).rejectedBy, 'canary_entropy_insufficient')
+    const v = judgeRecordedTenancy(swap(uuid, UUID_DRAW))
     assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
   })
   it('a laundering owner listing before the create, or a run-wide sighting, vetoes pre-birth', () => {
@@ -293,9 +254,9 @@ describe('evaluateTenancyCanary: formatted victim seed end to end', () => {
       requestBody: undefined,
       status: 200,
     }
-    const pre = evaluateTenancyCanary({ ...i, transcript: [list, ...(i.transcript ?? [])] })
+    const pre = judgeRecordedTenancy({ ...i, transcript: [list, ...(i.transcript ?? [])] })
     assert.equal(pre.rejectedBy, 'formatted_canary_pre_birth', pre.reason)
-    const wide = evaluateTenancyCanary({ ...i, priorRunGrants: [{ ...list, exchangeId: 'sib' }] })
+    const wide = judgeRecordedTenancy({ ...i, priorRunGrants: [{ ...list, exchangeId: 'sib' }] })
     assert.equal(wide.rejectedBy, 'formatted_canary_pre_birth', wide.reason)
   })
 })

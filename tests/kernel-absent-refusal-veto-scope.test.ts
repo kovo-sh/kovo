@@ -11,7 +11,6 @@ import type {
   AbsentAnonRefusalPair,
   RawFactExchangeInput,
 } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import {
   classifyKernelRejectCode,
   isKernelRefutation,
@@ -19,6 +18,7 @@ import {
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { captureCorpusTenancySnapshot } from './helpers/pre-w1-tenancy-capsule.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
 const RECORD = {
@@ -306,7 +306,7 @@ test('a replay capsule keeps the controls, and one with malformed controls is re
     x => x.id === 'r305-rec53d-anon-soft-error-login-link-tp',
   )!
   const input = corpusTenancyInput(c)
-  const capsule = captureCorpusTenancySnapshot(input, evaluateTenancyCanary(input), {})
+  const capsule = captureCorpusTenancySnapshot(input, judgeRecordedTenancy(input), {})
   const withControls = (absentAnonControls: unknown): string =>
     JSON.stringify({
       ...capsule,

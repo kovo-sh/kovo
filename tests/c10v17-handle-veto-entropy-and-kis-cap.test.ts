@@ -11,7 +11,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -23,6 +22,7 @@ import {
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4481'
 const CANARY = 'kovo_tc_3b8e1d6a9c2f7e4b0d5a8c1f6e9b2d47'
@@ -103,7 +103,7 @@ function input(
     priorRunGrants: prior,
   }
 }
-const verdict = (...args: Parameters<typeof input>) => evaluateTenancyCanary(input(...args))
+const verdict = (...args: Parameters<typeof input>) => judgeRecordedTenancy(input(...args))
 type Verdict = ReturnType<typeof verdict>
 const notHandleVetoed = (label: string, v: Verdict) =>
   assert.notEqual(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
@@ -675,7 +675,7 @@ describe('KIS persist: no body is ever elided (large small-leaved capsules persi
         }
       },
     }
-    const v = evaluateTenancyCanary(inp)
+    const v = judgeRecordedTenancy(inp)
     const snapshot = captureTenancyCanarySnapshot(inp, v)
     return { saved: saveKernelInputSnapshot(store, snapshot, { runId: 'run-kis' }), rows, snapshot }
   }

@@ -20,6 +20,7 @@ import {
 import type { KisExchangeResolver } from '../../../src/server/verify/replay/kis-v3-store-codec.ts'
 import { parseKernelInputSnapshot } from '../kis-inline-read.ts'
 import { asLiveInterimCapsule } from '../kis-interim-arm-identity.ts'
+import { judgeRecordedTenancy } from '../recorded-tenancy-round.ts'
 
 export type ControlPath = 'conservation' | 'strict-fallback'
 
@@ -33,7 +34,7 @@ export interface TenancyKisObservation {
 const kernel = createKernel()
 
 const replay = (s: KernelInputSnapshotV1) =>
-  kernel.evaluateTenancyCanary(hydrateTenancyCanaryInput(s))
+  judgeRecordedTenancy(hydrateTenancyCanaryInput(s))
 
 /** The capsule with every third-tenant fact's credential fingerprint removed (conservation cannot credit it). */
 function withoutThirdTenantFingerprints(

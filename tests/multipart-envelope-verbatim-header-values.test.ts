@@ -12,10 +12,10 @@ import { describe, it } from 'node:test'
 
 import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { decodeMultipartEnvelope } from '../src/server/protocol/multipart-envelope.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN =
   'tests/parity/corpus/r305-qa-7d42-b-owner-sent-multipart-param-name-case-be7201957292-fp.json'
@@ -43,7 +43,7 @@ describe('P0 be7201957292: multipart part headerValues are verbatim wire segment
   })
 
   it('the clone presenting an owner key sent as a mixed-case disposition parameter name rejects (0 FP)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(pinned()))
+    const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
@@ -56,7 +56,7 @@ describe('P0 be7201957292: multipart part headerValues are verbatim wire segment
         e.id === 'probe' || e.id === 'anonDerive' ? { ...e, requestJson: {} } : e,
       ),
     }
-    const v = assessDerivedCopy(corpusTenancyInput(twin))
+    const v = judgeRecordedTenancy(corpusTenancyInput(twin))
     assert.equal(v.confirmed, true, v.reason)
   })
 

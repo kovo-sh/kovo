@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface CorpusEx {
   id: string
@@ -89,7 +89,7 @@ function verdict(
   if (issuerExtra) issuer = withHdrs(issuer, issuerExtra)
   if (chunkCc !== undefined) chunk = withCc(chunk, chunkCc)
   if (chunkExtra) chunk = withHdrs(chunk, chunkExtra)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [

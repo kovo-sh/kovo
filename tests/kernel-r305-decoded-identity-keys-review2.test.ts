@@ -14,7 +14,6 @@ import {
   buildEvidenceFactGraph,
   type RawFactExchangeInput,
 } from '../src/server/kernel/fact-graph/index.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
@@ -32,6 +31,7 @@ import {
   exactKey,
   type CapabilityFact,
 } from '../src/server/kernel/support/capability-lattice.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
   readonly id: string
@@ -56,7 +56,7 @@ describe('R3-05 review 2: first-wins leak sweep, JSON body reading, and query sy
       CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'),
     )
     for (const p of CORPUS.c21Pins) {
-      const v = evaluateTenancyCanary(p.input)
+      const v = judgeRecordedTenancy(p.input)
       if (p.side === 'tp') {
         assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
       } else {
@@ -83,7 +83,7 @@ describe('R3-05 review 2: first-wins leak sweep, JSON body reading, and query sy
         { ...leakBase.controlExchanges![0]!, path: '/api/v1/templates/tpl_r2?view=public+view' },
       ],
     }
-    const vLeak = evaluateTenancyCanary(leakPin)
+    const vLeak = judgeRecordedTenancy(leakPin)
     assert.equal(vLeak.confirmed, false)
     assert.equal(vLeak.rejectedBy, 'victim_anchor_public_or_shared')
 
@@ -98,7 +98,7 @@ describe('R3-05 review 2: first-wins leak sweep, JSON body reading, and query sy
         },
       ],
     }
-    const vE1 = evaluateTenancyCanary(bodyPin)
+    const vE1 = judgeRecordedTenancy(bodyPin)
     assert.equal(vE1.confirmed, false)
     assert.equal(vE1.rejectedBy, 'missing_same_object_anon_control')
   })

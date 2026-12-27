@@ -11,10 +11,10 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { peerTierOf } from '../src/server/kernel/support/tenant-boundary-relation.ts'
 import { assessPeerTier } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const VC = 'kovo_tc_1a2b3c4d5e6f708192a3b4c5d6e7f809'
@@ -118,7 +118,7 @@ function peerWrite(
     status: 401,
     ...body,
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: deleted ? 'delete' : 'write',
     victimCanary: VC,
@@ -365,7 +365,7 @@ function runCorpus(c: CorpusCase): string {
     v => String(v).match(/kovo_tc_[0-9a-f]{32}/)![0],
   )
   const fixed = new Set(['before', 'prb', 'after'])
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: vc!,

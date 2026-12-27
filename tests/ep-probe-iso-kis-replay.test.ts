@@ -14,7 +14,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -32,6 +31,7 @@ import {
   replayCorpusOnWorkers,
   type Verdict,
 } from './helpers/ep-kis-replay-chunk.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const GRANT_VETO = 'intervening_share_or_grant'
 
@@ -90,7 +90,7 @@ describe('EP-PROBE-ISO KIS replay: zero clean-twin regressions on pinned corpus 
     const c = pinned.find(x => x.id === ID_COLLISION)
     assert.ok(c, 'the corpus pins the proof-id collision')
     const input = corpusTenancyInput(c)
-    const live = evaluateTenancyCanary(input)
+    const live = judgeRecordedTenancy(input)
     assert.equal(live.confirmed, false)
     assert.equal(live.rejectedBy, GRANT_VETO)
     assert.throws(() => liveAndReplay(input), { name: 'KisExchangeIdCollisionError' })
@@ -228,7 +228,7 @@ describe('EP-PROBE-ISO KIS replay: clean exploration noise never raises a grant 
   for (const [move, noise, scope] of EXPLORATION_NOISE)
     it(`${move}: every ${scope === 'any_prober' ? '' : 'attributed-prober '}confirmed capsule stays confirmed`, () => {
       const vetoed = (scope === 'any_prober' ? confirmedCapsules : attributed)
-        .map(c => [c.id, evaluateTenancyCanary(injectBeforeProbe(spreadOf(c), [noise]))] as const)
+        .map(c => [c.id, judgeRecordedTenancy(injectBeforeProbe(spreadOf(c), [noise]))] as const)
         .filter(([, v]) => !v.confirmed)
         .map(([id, v]) => `${id}: ${v.rejectedBy}`)
       assert.deepEqual(vetoed, [])
@@ -268,7 +268,7 @@ describe('EP-PROBE-ISO KIS replay: clean exploration noise never raises a grant 
   })
   it('precondition: respacing host order alone changes no confirmed verdict', () => {
     for (const c of confirmedCapsules)
-      assert.equal(evaluateTenancyCanary(spreadOf(c)).confirmed, true, c.id)
+      assert.equal(judgeRecordedTenancy(spreadOf(c)).confirmed, true, c.id)
   })
   it('a genuine causal grant in the same slot vetoes every confirmed capsule, live and replayed', () => {
     const missed: string[] = []

@@ -6,9 +6,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { rawResponseContainsCanary } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-c84-w3-review-hex-window-mutation-fp'
 const PROJ = 'prj_a71c9e2f4b83d6'
@@ -60,7 +60,7 @@ const byId = (id: string): TenancyCanaryExchange => ARMS.find(a => a.exchangeId 
 
 const run = (mutation: TenancyCanaryExchange) => {
   const setup = byId('v_list')
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     priorRunGrants: [],
     victimCanary: PROJ,

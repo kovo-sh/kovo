@@ -14,8 +14,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const DOMAIN = 'kovo-mint.invalid'
@@ -68,7 +68,7 @@ function ex(s: Spec): TenancyCanaryExchange {
 }
 const page = (email: string): string =>
   `<html><body><h1>Contact</h1><p class="email">${email}</p></body></html>`
-const verdictOf = (v: ReturnType<typeof evaluateTenancyCanary>): string =>
+const verdictOf = (v: ReturnType<typeof judgeRecordedTenancy>): string =>
   v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 
 /**
@@ -134,7 +134,7 @@ function readRound(
     headers: { location: `/login/?next=${SHOW}` },
   })
   return verdictOf(
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: VICTIM,
@@ -204,7 +204,7 @@ function writeRound(
     headers: { location: '/login/' },
   })
   return verdictOf(
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'write',
       victimCanary: VICTIM,

@@ -21,8 +21,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_7e2a9c4f1b8d3e6a0c5f2b9d4e1a7c38'
 const ORIGIN = 'http://127.0.0.1:4471'
@@ -129,7 +129,7 @@ interface Scenario {
   /** Exchanges after the probe (default: none). */
   readonly late?: readonly Ex[]
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 function run(s: Scenario = {}): Verdict {
   const owner = s.ownerView ?? OWNER_VIEW
   target = s.target ?? TARGET
@@ -202,7 +202,7 @@ function run(s: Scenario = {}): Verdict {
   )
   const late = (s.late ?? []).map(e => ex(e, seq++))
   const postAnon = ex({ id: 'post_anon', persona: null, status: 401, body: {} }, seq++)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -557,7 +557,7 @@ function runWrite(
   )
   const postAnon = ex({ id: 'post_anon', persona: null, status: 401, body: {}, ...denial }, 8)
   const after = ex({ id: 'after', persona: 'owner_a', status: 200, body: { ...view, ...patch } }, 9)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: CANARY,
@@ -711,7 +711,7 @@ function replayCorpus(
   const anchor = all.get(w.anchor)!
   const probe = all.get(c.exchanges.find(x => x.arm === 'probe')!.id)!
   const canary = (anchor.responseJson as { title: string }).title
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,

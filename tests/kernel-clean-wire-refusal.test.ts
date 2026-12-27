@@ -17,7 +17,6 @@ import {
 } from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import {
@@ -28,6 +27,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const CANARY = 'kovo_tc_9b3e7a1d5c2f48e6a0d4c8b2e6f1a7d3'
@@ -167,12 +167,12 @@ function input(
   }
 }
 const verdict = (round: readonly TenancyCanaryExchange[]): string => {
-  const v = evaluateTenancyCanary(input(round))
+  const v = judgeRecordedTenancy(input(round))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 /** Run-wide placement (`priorRunGrants`): a victim write inside the settling round would taint the canary instead. */
 const runWide = (prior: readonly TenancyCanaryExchange[]): string => {
-  const v = evaluateTenancyCanary(input([], prior))
+  const v = judgeRecordedTenancy(input([], prior))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const VETO = 'intervening_share_or_grant'

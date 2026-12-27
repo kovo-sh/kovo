@@ -30,6 +30,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from '../helpers/universal-prove-loopback.ts'
+import { judgeRecordedTenancy } from '../helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -73,13 +74,13 @@ async function prove(t: TestContext, app: App) {
   const kis = loopbackKisCapture(origin, PERSONAS)
   const kernel = createKernel()
   const evaluated: { readonly input: TenancyCanaryInput; readonly confirmed: boolean }[] = []
-  const evaluateTenancyCanary: BoundKernel['evaluateTenancyCanary'] = input => {
-    const verdict = kernel.evaluateTenancyCanary(input)
+  const judgeRecordedTenancy: BoundKernel['evaluateTenancyCanary'] = input => {
+    const verdict = judgeRecordedTenancy(input)
     evaluated.push({ input, confirmed: verdict.confirmed })
     return verdict
   }
   const { host, counters } = loopbackProveHost(t, origin, PERSONAS, {
-    kernel: { ...kernel, evaluateTenancyCanary },
+    kernel: { ...kernel, judgeRecordedTenancy },
     kernelSnapshots: kis.port,
   })
   const script = readScript(app === 'leaky')
@@ -126,7 +127,7 @@ describe('the judge buffer holds every effect until its commit', () => {
       ...{ actorPersona: 'org_b', actorTenant: 'tenant-b' },
     },
   }
-  const { confirmed: direct } = createKernel().evaluateTenancyCanary(input)
+  const { confirmed: direct } = judgeRecordedTenancy(input)
 
   /** A live port over the tapped production kernel, and one evaluation of the claim through it. */
   function harness() {

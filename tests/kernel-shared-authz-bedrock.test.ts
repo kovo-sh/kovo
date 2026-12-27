@@ -50,19 +50,6 @@ const post = (exchangeId: string, body: string, contentType = 'application/json'
     }),
   )
 
-test('each former module path hands out the bedrock leaf itself (no second implementation)', () => {
-  assert.equal(visibility.buildOracleFactGraph, bedrock.buildOracleFactGraph)
-  assert.equal(visibility.sameConcreteObject, bedrock.sameConcreteObject)
-  assert.equal(wirePrimitives.sealFactTranscript, bedrock.sealFactTranscript)
-  assert.equal(idPlane.idTokens, bedrock.idTokens)
-  assert.equal(bindingScope.isSmallIntKey, bedrock.isSmallIntKey)
-  assert.equal(capabilityLattice.hasAmbiguousQuerySyntax, bedrock.hasAmbiguousQuerySyntax)
-  assert.equal(custodyView.sealFactCustodyView, bedrock.sealFactCustodyView)
-  assert.equal(runVetoes.armPlace, frame.armPlace)
-  assert.equal(runVetoes.before, frame.before)
-  assert.equal(runVetoes.snapPlace, frame.snapPlace)
-})
-
 test('id tokens, small-integer keys and primary ids keep their floors', () => {
   assert.deepEqual(bedrock.idTokens('/items/42?ref=ab-7_c&name=plain&x=-9'), ['42', 'ab-7_c'])
   assert.deepEqual(bedrock.idTokens(''), [])

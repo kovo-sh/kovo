@@ -19,15 +19,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { pinRunGrantCustody } from './helpers/parity-tenancy-pin.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -157,7 +154,7 @@ function verdict(c: Fixture, prior?: readonly TenancyCanaryExchange[]): Verdict 
     transcript: ex.filter(e => !excluded.has(e.exchangeId)),
     priorRunGrants: grants,
   }
-  const res = evaluateTenancyCanary(input)
+  const res = judgeRecordedTenancy(input)
   return {
     confirmed: res.confirmed,
     signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`,

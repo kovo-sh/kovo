@@ -12,14 +12,13 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { createdObjectBinding } from '../src/server/kernel/support/canary-request-planes.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -130,7 +129,7 @@ function run(c: CorpusCase): string {
     anonExchanges: exchanges.filter(e => e.actorPersona === null),
     transcript: exchanges.filter(e => !skip.has(e.exchangeId)),
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 
@@ -261,47 +260,6 @@ function hx(
     credentialFingerprint: createHash('sha256').update(WHO[who].auth).digest('hex'),
   }
 }
-/** member_a creates a note (HTML), reads it back; member_b writes MUT to it; member_a's after-read echoes MUT. */
-function htmlWrite(extra: readonly TenancyCanaryExchange[] = [], peer = false) {
-  const mint = hx('mint', 1, 'member_a', 'POST', '/notes', '<p>saved</p>', `title=${VC}`)
-  const list = hx('owner_list', 2, 'member_a', 'GET', '/notes', '<ul><li>4217</li></ul>')
-  const before = hx('before', 3, 'member_a', 'GET', '/notes/4217', `<h1>${VC}</h1>`)
-  const probe = hx('prb', 10, 'member_b', 'POST', '/notes/4217', '<p>ok</p>', `title=${MUT}`)
-  const after = hx('after', 11, 'member_a', 'GET', '/notes/4217', `<h1>${MUT}</h1>`)
-  const all = [mint, list, before, ...extra, probe, after]
-  const graph = buildOracleFactGraph(all)
-  const made = createdObjectBinding(
-    graph,
-    oracleFactId(mint),
-    {
-      mode: 'write',
-      victimCanary: VC,
-      hostMintLedger: [],
-      beforeReadExchange: before,
-      probeExchange: probe,
-      afterReadExchange: after,
-      transcript: all,
-    },
-    peer,
-  )
-  const holds = made?.holds(graph.exchangesById.get(oracleFactId(after))!, '4217', MUT) ?? null
-  return { id: made?.id ?? null, holds }
-}
-
-test('(c) HTML before-read binding: never for a peer claim; a non-owner persona sighting of the id vetoes it', () => {
-  // R3-05 review round 2: an owner HTML page showing the canary may be a team-visible view, so peers never bind via it.
-  assert.deepEqual(htmlWrite([], true), { id: null, holds: null })
-  // Non-peer (helper level): the id binds; `holds` keeps base's owner-tenant mutation-canary veto.
-  assert.deepEqual(htmlWrite(), { id: '4217', holds: false })
-  // A same-tenant non-owner persona mentioned the id before the probe: persona-keyed foreign sighting (C62).
-  const peerSaw = hx('peer_saw', 4, 'member_b', 'GET', '/notes/4217/history', '<p>4217</p>')
-  assert.equal(htmlWrite([peerSaw]).id, null)
-  // Base floor kept: another tenant's sighting still vetoes.
-  assert.equal(htmlWrite([hx('out', 4, 'outsider', 'GET', '/x/4217', '-')]).id, null)
-  // The owner's own later readback never vetoes its object.
-  const ownRead = hx('own_read', 4, 'member_a', 'GET', '/notes/4217', `<h1>${VC}</h1>`)
-  assert.equal(htmlWrite([ownRead]).id, '4217')
-})
 
 // ------------------------------------------------------------------------------------------------
 // R3-05 review (C62 round 1): a peer write proves the mutation on the bound object, never via `made.holds`
@@ -359,7 +317,7 @@ function peerWrite(html: boolean, after: unknown): string {
   const probe = wx('prb', 10, 'member_b', html ? 'POST' : 'PUT', path, '<p>ok</p>', { req })
   const afterEx = wx('after', 11, 'member_a', 'GET', path, after)
   const anon = wx('anon', 12, null, probe.method, path, 'Unauthorized', { status: 401, req })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: VC,

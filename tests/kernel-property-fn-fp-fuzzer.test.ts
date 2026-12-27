@@ -58,6 +58,7 @@ import {
   type DraftArm,
   type DraftRound,
 } from './helpers/algebraic-eval-round-kit.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const { alpha, append, dup, entropic, fan, hdrs, hex, JH, merge, MIXED, nest, NOISY, set } = K
 const { sha256, spec, T0, toLogin, wrap, wx } = K
@@ -670,7 +671,7 @@ const tenancyCanary = spec<KERNEL.TenancyCanaryInput>('tenancy_canary', {
       ...{ anonExchanges: [anon], probeExchange: ex('prb', 3, 'GET', `${base}/${id}`, 'org-zz') },
     }
   },
-  run: p => KERNEL.evaluateTenancyCanary(p),
+  run: p => judgeRecordedTenancy(p),
   fp_unminted_canary: set((_, r) => {
     const spoof = `kovo_tc_${entropic(r, 32)}`
     return { victimCanary: spoof, [`${PRB}.responseJson.secret`]: spoof }

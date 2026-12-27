@@ -10,12 +10,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4481'
 const CANARY = 'kovo_tc_3b8e1d6a9c2f7e4b0d5a8c1f6e9b2d47'
@@ -101,7 +101,7 @@ function input(s: Shape): TenancyCanaryInput {
     priorRunGrants: s.prior ?? [],
   }
 }
-const verdict = (s: Shape) => evaluateTenancyCanary(input(s))
+const verdict = (s: Shape) => judgeRecordedTenancy(input(s))
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)

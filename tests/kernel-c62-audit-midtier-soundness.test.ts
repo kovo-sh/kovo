@@ -11,8 +11,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const VC = 'kovo_tc_3a5c7e9b1d2f4068a0b2c4d6e8f1a3c5'
@@ -99,7 +99,7 @@ function verdict(s: Scenario): string {
     status: 401,
     ...body,
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: del ? 'delete' : 'write',
     victimCanary: VC,
@@ -232,7 +232,7 @@ function runCorpus(
     v => String(v).match(/kovo_tc_[0-9a-f]{32}/)![0],
   )
   const fixed = new Set(['before', 'prb', 'after'])
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: vc!,

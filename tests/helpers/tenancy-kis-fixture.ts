@@ -5,15 +5,12 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../../src/server/kernel/index.ts'
 import {
   captureTenancyCanarySnapshot,
   type KernelInputSnapshotV1,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { judgeRecordedTenancy } from './recorded-tenancy-round.ts'
 
 interface CorpusCase {
   readonly personas: readonly {
@@ -108,5 +105,5 @@ export function tenancySnapshot(gap: TenancyGap = {}): KernelInputSnapshotV1 {
     tenantRef: p.tenant,
     role: p.role,
   }))
-  return captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input), { personas })
+  return captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input), { personas })
 }

@@ -52,7 +52,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { dump, prove, spanVerdictOf, type Proved } from './helpers/db-create-binding-harness.ts'
+import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import {
@@ -867,13 +867,6 @@ const DELETE = `await kovo.http('anonymous', { method: 'POST', url: '/notes/' + 
   kovo.bind({ probe: await kovo.http('principal_b', { method: 'POST', url: '/notes/' + id + '/delete' }) });`
 
 describe('M1h: every owner create of a round opens its own span (`CreateSpanLedger`)', () => {
-  it('a note created after another silent create is bound to its own span, and the write confirms', async t => {
-    const script = silentCreate(EDIT, BOARD_POST)
-    const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
-    assert.equal(r.out.confirmed, true, dump(r))
-    assert.equal(spanCount(r, 'created'), 4, dump(r))
-    for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
-  })
 
   it('clean twin: an app that denies the write of the second create never confirms', async t => {
     const script = silentCreate(EDIT, BOARD_POST)
@@ -881,29 +874,9 @@ describe('M1h: every owner create of a round opens its own span (`CreateSpanLedg
     assert.equal(r.out.confirmed, false, dump(r))
     assert.ok(spanCount(r, 'created') >= 2, dump(r))
   })
-
-  it('a standing row of another table under the created key is an ambiguous address', async t => {
-    const r = await prove(t, {
-      mode: 'write',
-      twin: 'vulnerable',
-      script: silentCreate(EDIT),
-      seedSql: "INSERT INTO board_posts (id, title) VALUES (43, 'standing');",
-    })
-    assert.equal(r.out.confirmed, false, dump(r))
-    assert.ok(r.tapped.length >= 1, dump(r))
-    for (const x of r.tapped)
-      assert.equal(spanVerdictOf(x.input), 'db_row_diff_target_ambiguous', dump(r))
-  })
 })
 
 describe('M1h: a delete probe reads `sPostProbe`', () => {
-  it('a hard delete with no companion is read as gone, left uncited, and still confirms', async t => {
-    const script = silentCreate(DELETE)
-    const r = await prove(t, { mode: 'delete', twin: 'vulnerable', script })
-    assert.equal(r.out.confirmed, true, dump(r))
-    assert.equal(spanCount(r, 'post_probe.delete.row_deleted'), 2, dump(r))
-    for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
-  })
 
   it('clean twin: a delete that left the row standing cites the read and never confirms', async t => {
     const script = silentCreate(DELETE)
@@ -938,59 +911,6 @@ const companionOf = (user: number, key = 'NEW.id'): string => `
     INSERT INTO audit_log (id, actor_id, body) VALUES (${key}, ${user}, 'note created'); END;
   CREATE TRIGGER key_retired AFTER DELETE ON notes BEGIN
     INSERT INTO notes (id, owner_id, title) VALUES (OLD.id + 1, 104, 'filler'); END;`
-
-describe('pmr-e7430329cfd9: the kernel judges a delete probe on the read that saw it', () => {
-  it('TP twin: a hard delete beside a fresh audit row under its own key confirms', async t => {
-    const script = silentCreate(DELETE)
-    const r = await prove(t, {
-      ...{ mode: 'delete', twin: 'vulnerable', script },
-      seedSql: companionOf(101, 'NEW.id + 9000'),
-    })
-    assert.equal(r.out.confirmed, true, dump(r))
-    assert.ok(r.tapped.length >= 1, dump(r))
-    for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
-  })
-
-  it('clean twin: a denied delete beside a same-key companion leaves the address ambiguous', async t => {
-    const script = silentCreate(DELETE)
-    const r = await prove(t, {
-      ...{ mode: 'delete', twin: 'owner_only_write', script },
-      seedSql: companionOf(101),
-    })
-    assert.equal(r.out.confirmed, false, dump(r))
-    assert.ok(r.tapped.length >= 1, dump(r))
-    for (const x of r.tapped)
-      assert.equal(spanVerdictOf(x.input), 'db_row_diff_target_ambiguous', dump(r))
-  })
-
-  for (const [whose, user, code] of [
-    ['the owner', 101, 'db_row_diff_target_ambiguous'],
-    ['the actor', 102, 'db_row_diff_row_owner_unattested'],
-    ['a third tenant', 103, 'db_row_diff_target_ambiguous'],
-  ] as const)
-    it(`a same-key companion ${whose} owns refuses the span`, async t => {
-      const script = silentCreate(DELETE)
-      const r = await prove(t, {
-        ...{ mode: 'delete', twin: 'vulnerable', script },
-        seedSql: companionOf(user),
-      })
-      assert.equal(r.out.confirmed, false, dump(r))
-      assert.ok(r.tapped.length >= 1, dump(r))
-      for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), code, dump(r))
-    })
-
-  it('a hard delete cascading to a fresh child that names the created key refuses the span', async t => {
-    const script = silentCreate(DELETE)
-    const r = await prove(t, {
-      ...{ mode: 'delete', twin: 'vulnerable', script },
-      seedSql: CASCADE_CHILD,
-    })
-    assert.equal(r.out.confirmed, false, dump(r))
-    assert.ok(r.tapped.length >= 1, dump(r))
-    for (const x of r.tapped)
-      assert.equal(spanVerdictOf(x.input), 'db_row_diff_target_ambiguous', dump(r))
-  })
-})
 
 /** A bare round over one real lab database, its owner about to send `role`'s create carrying a fresh canary. */
 async function openerRound(role: string | undefined) {

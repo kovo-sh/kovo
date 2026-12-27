@@ -20,11 +20,7 @@ import {
 } from '../src/server/kernel/fact-graph/index.ts'
 import { decodeBase64Ascii } from '../src/server/kernel/fact-graph/text-codecs.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import {
-  evaluateTenancyCanary,
-  isCanonicalUnfilteredReadSingle,
-  type TenancyCanaryVerdict,
-} from '../src/server/kernel/index.ts'
+import { isCanonicalUnfilteredReadSingle, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -40,6 +36,7 @@ import {
   type SignedUrlMintExchange,
 } from '../src/server/kernel/support/signed-url-mint.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 
@@ -209,7 +206,7 @@ function runCase(c: CorpusCase): TenancyCanaryVerdict {
     anonExchanges: exchanges.filter(e => e.actorPersona === null),
     transcript: exchanges.filter(e => !skip.has(e.exchangeId)),
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 const OWN_FOLDER = {
   id: 'fold_b1Zr8',
@@ -520,7 +517,7 @@ function sfkInput(over: SfkOver = {}): TenancyCanaryInput {
   })
 }
 const sfk = (over?: SfkOver): string => {
-  const v = evaluateTenancyCanary(sfkInput(over))
+  const v = judgeRecordedTenancy(sfkInput(over))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 

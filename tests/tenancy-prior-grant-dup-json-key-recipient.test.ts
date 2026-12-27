@@ -14,9 +14,10 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import type { OracleExchangeLike } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:49437'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -87,7 +88,7 @@ const SINGLE_PRIVATE = `{"visibility":"private","email":"${COLLEAGUE}"}`
 const DUP_VISIBILITY = `{"visibility":"public","visibility":"private","email":"${COLLEAGUE}"}`
 const DUP_EMAIL = `{"email":"${PROBER_MAIL}","email":"${COLLEAGUE}"}`
 
-function canary(run: readonly Ex[], anonStatus = 401): ReturnType<typeof evaluateTenancyCanary> {
+function canary(run: readonly Ex[], anonStatus = 401): ReturnType<typeof judgeRecordedTenancy> {
   const input: TenancyCanaryInput = {
     mode: 'read',
     priorRunGrants: run,
@@ -106,7 +107,7 @@ function canary(run: readonly Ex[], anonStatus = 401): ReturnType<typeof evaluat
     anonExchanges: [anon(anonStatus)],
     transcript: [anon(anonStatus)],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 function vetoes(run: readonly Ex[]): boolean {
   const v = { confirmed: true, evidence: {}, oracleId: 'tenancy_canary', mode: 'read' }

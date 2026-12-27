@@ -12,11 +12,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'
 const PERSONAS = {
@@ -46,11 +46,11 @@ function ex(id: string, fl: number, persona: Persona | null, o: Over): TenancyCa
   }
 }
 const assertConfirms = (i: TenancyCanaryInput, label: string) => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const assertGrantVeto = (i: TenancyCanaryInput, label: string) => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 }

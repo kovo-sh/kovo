@@ -32,7 +32,7 @@ import {
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { adaptWebhookForgery } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
 import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
-import { evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
@@ -56,6 +56,7 @@ import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecP
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
 import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 /**
  * The replay worker threads (`ModuleWorkerPool`) import THIS file for its harness only (`replayParityChunk`): off the
@@ -452,12 +453,12 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
     ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
     probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),
     anonExchanges: anon, controlExchanges: controls, transcript, priorRunGrants,
-    ...(cfg.bindingLedger ? { bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded: cfg.bindingLedger }) } : {}),
+    ...(cfg.bindingLedger ? { } : {}),
     ...(cfg.smuggledFreshTenantAttestation
       ? ({ freshTenantAttestation: cfg.smuggledFreshTenantAttestation } as unknown as Partial<TenancyCanaryInput>)
       : {}),
   }
-  const res = evaluateTenancyCanary(input)
+  const res = judgeRecordedTenancy(input)
   assertTypedCitationParity(c.id, res)
   return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
 }

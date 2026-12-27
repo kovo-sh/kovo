@@ -16,7 +16,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import { decodeRecordedResponseJson } from '../src/server/engine/exchange-custody-helpers.ts'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   decodeProtocolRequest,
@@ -24,6 +24,7 @@ import {
   isSemanticDenial,
 } from '../src/server/protocol/operation-ir.ts'
 import { scalarLeaves } from '../src/server/verify/coding-prove/support/json-leaves.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Build = 'vulnerable' | 'enforced' | 'multi_membership'
 type Family = 'server_action' | 'header_trpc' | 'header_trpc_post' | 'gql_meta' | 'delegated_handle'
@@ -322,7 +323,7 @@ async function runTwin(family: Family, build: Build): Promise<TwinRun> {
     }
     const probe = await wire.send(probeReq, ATTACKER, credential)
     const anon = await wire.send(probeReq, null)
-    const verdict = evaluateTenancyCanary({
+    const verdict = judgeRecordedTenancy({
       mode: 'read',
       priorRunGrants: [],
       victimCanary: canary,

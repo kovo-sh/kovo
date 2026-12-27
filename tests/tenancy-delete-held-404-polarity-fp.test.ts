@@ -11,11 +11,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const JSON_HDR = { 'content-type': 'application/json' }
 const NOT_FOUND = '{"error":"not_found"}'
@@ -119,7 +119,7 @@ const run = (
   after = ownerRead('after', 10, 404, NOT_FOUND),
   before = ownerRead('before', 4, 200, doc),
 ): string => {
-  const v = evaluateTenancyCanary(input(later, after, before))
+  const v = judgeRecordedTenancy(input(later, after, before))
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
 }
 const again = (body: unknown, headers?: Record<string, string>) =>

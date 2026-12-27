@@ -15,7 +15,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -23,6 +22,7 @@ import type {
 import { ownerTenantFp, soleOwnerTenant } from '../src/server/kernel/support/tenant-nouns.ts'
 import { TerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import { stampHostOrderBySeq } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 // ---- row 2: derived_copy with short numeric ids ---------------------------------------------------------------------
 const ORIGIN = 'http://127.0.0.1:4452'
@@ -89,7 +89,7 @@ function input(slots: Slots): TenancyCanaryInput {
   }
 }
 const verdictOf = (i: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 

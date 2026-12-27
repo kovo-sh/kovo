@@ -16,7 +16,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
@@ -26,6 +25,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91'
 const WS = 'ws_Rk7Tn2Qx9Lm4'
@@ -285,7 +285,7 @@ function verdict(prior: readonly TenancyCanaryExchange[]) {
     transcript: [],
     priorRunGrants: prior,
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 const e2eCreate = (res: unknown) => ex('r_create', 1, 'owner_b', post({ title: 'q1' }, res))
 

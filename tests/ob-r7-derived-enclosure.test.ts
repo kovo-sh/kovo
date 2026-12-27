@@ -11,7 +11,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type {
   BindingLedgerEntry,
   SealedHostBindingLedger,
@@ -20,6 +19,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const CANARY = 'kovo_tc_5d2b8f4a1c7e4093b6d8f0a2c4e61739'
@@ -191,11 +191,10 @@ function input(
     anonExchanges: all.filter(x => x.actorPersona === null),
     transcript: [...all].sort((a, b) => a.seq! - b.seq!),
     priorRunGrants: [],
-    ...(ledger === null ? {} : { bindingLedger: ledger }),
   }
 }
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = assessDerivedCopy(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
@@ -218,7 +217,7 @@ describe('R3-05 P0 db80fca2dc81: an unattested same-response enclosure never bin
 
 describe('OB R5 containment stays the one parent binding path @kernel', () => {
   it("the same round with P_b sealed as principal_b's container confirms", () => {
-    const v = assessDerivedCopy(input({ ledger: ATTESTED }))
+    const v = judgeRecordedTenancy(input({ ledger: ATTESTED }))
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.evidence.controlExchangeId, 'direct')
   })

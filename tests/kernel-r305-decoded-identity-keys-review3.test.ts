@@ -16,7 +16,6 @@ import {
   buildEvidenceFactGraph,
   type RawFactExchangeInput,
 } from '../src/server/kernel/fact-graph/index.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
@@ -34,6 +33,7 @@ import {
   buildCapabilityLattice,
   type CapabilityFact,
 } from '../src/server/kernel/support/capability-lattice.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
   readonly id: string
@@ -58,7 +58,7 @@ describe('R3-05 review 3: case-colliding leaks, bracket/PHP query syntax, and un
       CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'),
     )
     for (const p of CORPUS.c21Pins) {
-      const v = evaluateTenancyCanary(p.input)
+      const v = judgeRecordedTenancy(p.input)
       if (p.side === 'tp') {
         assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
       } else {

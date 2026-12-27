@@ -55,6 +55,7 @@ import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-r
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -179,8 +180,8 @@ function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
     tapped,
     port: {
       kind: 'bound',
-      onTenancyCanaryEvaluated: (input, verdict, bindingLedger, runGrantCustody) =>
-        void tapped.push({ input, verdict, capsuleMeta: { bindingLedger, runGrantCustody } }),
+      onTenancyCanaryEvaluated: (input, verdict, runGrantCustody) =>
+        void tapped.push({ input, verdict, capsuleMeta: { runGrantCustody } }),
       onProjectorSettled: unexpected('projector'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: unexpected('scenario'),
@@ -242,12 +243,12 @@ function assertSettled(
       expected,
       tap.verdict.reason,
     )
-    const fresh = createKernel().evaluateTenancyCanary(tap.input)
+    const fresh = judgeRecordedTenancy(tap.input)
     assert.deepEqual({ confirmed: fresh.confirmed, rejectedBy: fresh.rejectedBy }, expected)
     const snapshot = captureTenancyCanarySnapshot(tap.input, tap.verdict, tap.capsuleMeta)
     const read = readKernelInputSnapshot(JSON.stringify(snapshot), KIS_INLINE_ONLY)
     assert.ok(read.ok, 'the capsule reads back')
-    const kis = createKernel().evaluateTenancyCanary(hydrateTenancyCanaryInput(read.snapshot))
+    const kis = judgeRecordedTenancy(hydrateTenancyCanaryInput(read.snapshot))
     assert.deepEqual({ confirmed: kis.confirmed, rejectedBy: kis.rejectedBy }, expected)
   }
 }

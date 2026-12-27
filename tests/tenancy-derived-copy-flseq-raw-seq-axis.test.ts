@@ -10,9 +10,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-pgi-w111-c1-flseq-raw-seq-3944aae8fd67-fp.json'
 const pinned = (): PinnedCorpusCase => JSON.parse(readFileSync(PIN, 'utf8')) as PinnedCorpusCase
@@ -43,7 +43,7 @@ function vulnerableTwin(): PinnedCorpusCase {
 
 describe('P0 3944aae8fd67: derived_copy single_timeline needs raw seq == fact-log seq @kernel', () => {
   it('a prior-run invite issuer stamped earliest but raw-sequenced above the round rejects (0 FP)', () => {
-    const v = assessDerivedCopy(input(pinned()))
+    const v = judgeRecordedTenancy(input(pinned()))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
     assert.deepEqual(
@@ -53,20 +53,20 @@ describe('P0 3944aae8fd67: derived_copy single_timeline needs raw seq == fact-lo
   })
 
   it('control: the invite on the fact-log axis (raw seq = its stamp, before the round) rejects too', () => {
-    const v = assessDerivedCopy(input(pinned(), 1))
+    const v = judgeRecordedTenancy(input(pinned(), 1))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
   it('R3-05 near-miss: the round relay hop raw-sequenced below an on-axis prior-run issuer rejects (0 FP)', () => {
     const skew = 'tests/parity/corpus/r305-pgi-w111-c1-flseq-round-hop-seq-skew-fp.json'
-    const v = assessDerivedCopy(input(JSON.parse(readFileSync(skew, 'utf8')) as PinnedCorpusCase))
+    const v = judgeRecordedTenancy(input(JSON.parse(readFileSync(skew, 'utf8')) as PinnedCorpusCase))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
   it('recall: the clone with no hop presenting an owner-issued value confirms on the same prior-run shape', () => {
-    const v = assessDerivedCopy(input(vulnerableTwin()))
+    const v = judgeRecordedTenancy(input(vulnerableTwin()))
     assert.equal(v.confirmed, true, v.reason)
   })
 })

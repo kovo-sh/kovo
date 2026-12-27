@@ -19,7 +19,6 @@
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
@@ -34,6 +33,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { listenDisposable } from './helpers/disposable.ts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const C1 = 'kovo_tc_9a1e7c3b5d0f2a8e6c4b1d9f7a3e5c02'
 const C2 = 'kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91'
@@ -180,7 +180,7 @@ describe('RSR-W1 #12b parity corpus capsules (tenancy kernel end to end)', () =>
   })
   for (const c of cases)
     it(`${c.id}: ${c.expected.confirmed ? 'confirms' : 'rejects'}`, () => {
-      const v = evaluateTenancyCanary(corpusTenancyInput(c))
+      const v = judgeRecordedTenancy(corpusTenancyInput(c))
       assert.equal(v.confirmed, c.expected.confirmed, `${v.rejectedBy}: ${v.reason}`)
       if (!c.expected.confirmed) assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     })

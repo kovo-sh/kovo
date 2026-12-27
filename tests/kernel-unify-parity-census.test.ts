@@ -13,12 +13,12 @@ import {
   readPath,
   type ProtocolExchange,
 } from '../src/server/kernel/oracles/protocol-state-helpers.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { isReadOnlyGraphqlRequest } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { loadCorpusFiles, type CorpusFile } from './helpers/lateral-same-cwe-sweep.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SERVER = fileURLToPath(new URL('../src/server/', import.meta.url))
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -370,7 +370,7 @@ function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
     assert.equal(control.path, probe.path, `${fixture.id} denial path matches the probe`)
     assert.equal(control.method, probe.method, `${fixture.id} denial method matches the probe`)
   }
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [

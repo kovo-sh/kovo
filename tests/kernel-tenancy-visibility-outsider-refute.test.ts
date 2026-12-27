@@ -9,8 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_5c1e8a2f7b4d9e3a6c0f1b8d2e7a4c93'
 const ORIGIN = 'http://127.0.0.1:4462'
@@ -30,7 +30,7 @@ const LINK_DEFAULTS = {
   link_role: 'reader',
   is_restricted: false,
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 interface Ex {
   readonly id: string
   readonly method?: string
@@ -134,7 +134,7 @@ function run(s: Scenario = {}): Verdict {
   const probe = ex({ id: 'prb', persona: prober, status: 200, body: obj }, seq++)
   const postAnon = ex({ id: 'post_anon', persona: null, status: 401, body: {} }, seq++)
   const controls = pre.filter(e => e.actorPersona !== null)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: (s.priorRunGrants ?? []).map(p => ex(p, 0)),
     mode: 'read',
     ...(s.peer ? { peerIsolation: true } : {}),

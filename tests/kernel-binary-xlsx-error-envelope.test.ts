@@ -11,8 +11,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { crc32, deflateRawSync } from 'node:zlib'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const CANARY = 'kovo_tc_3b9e1f7a2c4d6e8f0a1b2c3d4e5f6a7b'
@@ -145,7 +145,7 @@ function exportRead(
   )
   const probe = patch(ex('prb', 2, PROBER, 'GET', EXPORT, status, response))
   const anon = ex('anon', 3, null, 'GET', EXPORT, 401, { json: { error: 'unauthorized' } })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -241,7 +241,7 @@ describe('R3-05: a lossy text view of a binary body never lifts a veto (0 FP)', 
     )
     const probe = streamed('prb', 3, PROBER, [ITEM, CANARY])
     const anon = ex('anon', 4, null, 'GET', EXPORT, 401, { json: { error: 'unauthorized' } })
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
