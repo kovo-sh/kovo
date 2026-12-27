@@ -182,7 +182,27 @@ export interface DbColumnSchema {
   readonly form: DbCellForm
   /** How a fresh row's INSERT fills it (`DbColumnFill`). */
   readonly fill: DbColumnFill
+  /**
+   * The decimal scale the engine enforces on a `DECIMAL` / `NUMERIC` column (0: whole numbers only). Null: none is
+   * declared, the type is no decimal, or the engine enforces no scale (SQLite), so a cell may hold any fraction.
+   */
+  readonly numericScale: number | null
+  /** An IEEE binary float (SQLite: REAL affinity). */
+  readonly isFloatingPoint: boolean
+  /** Declared MySQL `TINYINT(1)`: its `boolean` value class is a guess that a key or a cell outside `{0, 1}` refutes. */
+  readonly mysqlTinyint1: boolean
 }
+
+/** Whether the rows hold every declared foreign key, or the engine has no probe that could tell. */
+export type DbForeignKeyIntegrity =
+  | { readonly kind: 'probed'; readonly ok: true }
+  | {
+      readonly kind: 'probed'
+      readonly ok: false
+      /** Each child table holding a dangling reference, with the parent it names. */
+      readonly violations: NonEmpty<{ readonly table: string; readonly refTable: string }>
+    }
+  | { readonly kind: 'server_checked' }
 
 /**
  * The engine's catalog verdict on who fills a column in an INSERT: `required` (NOT NULL, or a non-rowid sqlite key,
@@ -321,6 +341,8 @@ export interface DbPlant {
   introspect(signal: AbortSignal): Promise<DbSchemaGraph>
   /** The database's whole declared catalog and every key counter, or the counter the session may not read. */
   catalogState(signal: AbortSignal): Promise<DbCatalogState>
+  /** Whether the rows hold every declared foreign key; rejects when a declared key cannot be checked at all. */
+  checkForeignKeys(signal: AbortSignal): Promise<DbForeignKeyIntegrity>
   plant(req: DbPlantRequest, signal: AbortSignal): Promise<DbPlantOutcome>
   /** Batched owned inserts (`db-plant-insert.ts`): one outcome per request, in request order. */
   insertOwned(reqs: readonly DbInsertRequest[], signal: AbortSignal): Promise<DbPlantOutcome[]>
@@ -424,6 +446,18 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     })
     state.schema = graph
     return graph
+  }
+
+  const checkForeignKeys = async (signal: AbortSignal): Promise<DbForeignKeyIntegrity> => {
+    const { foreignKeyCheck } = await catalogReads(signal)
+    if (foreignKeyCheck.kind === 'server_checked') return foreignKeyCheck
+    const what = 'foreignKeyCheck'
+    const [first, ...rest] = (await query(foreignKeyCheck.violations, what, signal)).map(r => ({
+      table: textOf(r, 't', what),
+      refTable: textOf(r, 'rt', what),
+    }))
+    if (first === undefined) return { kind: 'probed', ok: true }
+    return { kind: 'probed', ok: false, violations: [first, ...rest] }
   }
 
   const readback = async (cell: DbCellRef, signal: AbortSignal): Promise<DbReadback> => {
@@ -574,6 +608,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
     labProvenance: 'sandbox-lab',
     introspect,
     catalogState: signal => readCatalogState(conn.engine, runSql, signal),
+    checkForeignKeys,
     plant,
     insertOwned: async (reqs, signal) => {
       const graph = state.schema ?? (await introspect(signal))

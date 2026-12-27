@@ -216,11 +216,11 @@ describe('operands and values', () => {
       ATTACH ':memory:' AS information_schema;
       CREATE TABLE information_schema.TABLES (TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE);
       CREATE TABLE information_schema.COLUMNS (TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE,
-        CHARACTER_SET_NAME, CHARACTER_MAXIMUM_LENGTH, EXTRA, IS_NULLABLE, COLUMN_DEFAULT);
+        CHARACTER_SET_NAME, CHARACTER_MAXIMUM_LENGTH, NUMERIC_SCALE, EXTRA, IS_NULLABLE, COLUMN_DEFAULT);
       INSERT INTO information_schema.TABLES VALUES ('app', 't', 'BASE TABLE');
     `)
     const add = db.prepare(
-      "INSERT INTO information_schema.COLUMNS VALUES ('app', 't', ?, ?, ?, NULL, NULL, '', 'YES', NULL)",
+      "INSERT INTO information_schema.COLUMNS VALUES ('app', 't', ?, ?, ?, NULL, NULL, NULL, '', 'YES', NULL)",
     )
     for (const type of types) add.run(type, type, type)
     const { reads } = mysql.catalog
@@ -297,6 +297,9 @@ describe('catalog', () => {
           len: '40',
           fill: 'required',
           cls: 'text',
+          scale: null,
+          flt: '0',
+          tiny1: '0',
         },
       })
       assert.equal(cell('Users', 'id')?.fill, 'engine_filled')

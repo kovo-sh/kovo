@@ -97,16 +97,23 @@ const sql: DbEngineSql = {
 // ------------------------------------------------------------------------------------------------ catalog
 
 /**
+ * Residual Heuristic (Debt): the display width is all that tells a `TINYINT(1)` from a plain `TINYINT` (MySQL 8 shows
+ * no other width). Delete when MySQL schema / query metadata replaces display-width inference.
+ */
+const IS_TINYINT1 = "c.COLUMN_TYPE LIKE 'tinyint(1)%'"
+
+/**
  * The column's value class from its catalog type: character data (a charset, not `enum` / `set`), date/time, `enum`,
  * `json`, and the signed / `unsigned` integer types (a signed `tinyint` cannot hold the plant's fresh negative key, so it
  * stays `other`).
  * Residual Heuristic (Debt): MySQL has no boolean storage type, so `TINYINT(1)` is read as `boolean` from its declared
- * display width alone.
+ * display width alone (`IS_TINYINT1`); `DbColumnSchema.mysqlTinyint1` marks each such column, so a reader that needs
+ * the truth (a key, a cell outside `{0, 1}`) can refuse the guess.
  */
 const MYSQL_VALUE_CLASS =
   "CASE WHEN c.CHARACTER_SET_NAME IS NOT NULL AND c.DATA_TYPE NOT IN ('enum', 'set') THEN 'text' " +
   "WHEN c.DATA_TYPE IN ('date', 'datetime', 'timestamp') THEN 'temporal' WHEN c.DATA_TYPE = 'enum' THEN 'enum' " +
-  "WHEN c.DATA_TYPE = 'json' THEN 'json' WHEN c.COLUMN_TYPE LIKE 'tinyint(1)%' THEN 'boolean' " +
+  `WHEN c.DATA_TYPE = 'json' THEN 'json' WHEN ${IS_TINYINT1} THEN 'boolean' ` +
   "WHEN c.DATA_TYPE IN ('tinyint', 'smallint', 'mediumint', 'int', 'bigint') AND c.COLUMN_TYPE LIKE '%unsigned%' " +
   "THEN 'unsigned_int' WHEN c.DATA_TYPE IN ('smallint', 'mediumint', 'int', 'bigint') THEN 'signed_int' ELSE 'other' END"
 
@@ -188,6 +195,10 @@ const reads: DbCatalogReads = {
       len: 'c.CHARACTER_MAXIMUM_LENGTH',
       fill: FILL,
       cls: MYSQL_VALUE_CLASS,
+      // `NUMERIC_SCALE` also answers 0 for an integer and the display scale of a `FLOAT(m, d)`.
+      scale: "CASE WHEN c.DATA_TYPE = 'decimal' THEN c.NUMERIC_SCALE ELSE NULL END",
+      flt: "CASE WHEN c.DATA_TYPE IN ('float', 'double') THEN 1 ELSE 0 END",
+      tiny1: `CASE WHEN ${IS_TINYINT1} THEN 1 ELSE 0 END`,
     },
     'information_schema.COLUMNS AS c JOIN information_schema.TABLES AS tb ON tb.TABLE_SCHEMA = c.TABLE_SCHEMA ' +
       "AND tb.TABLE_NAME = c.TABLE_NAME WHERE c.TABLE_SCHEMA = DATABASE() AND tb.TABLE_TYPE = 'BASE TABLE'",
@@ -220,6 +231,7 @@ const reads: DbCatalogReads = {
       'AND NOT EXISTS (SELECT 1 FROM information_schema.STATISTICS AS x WHERE x.TABLE_SCHEMA = s.TABLE_SCHEMA ' +
       'AND x.TABLE_NAME = s.TABLE_NAME AND x.INDEX_NAME = s.INDEX_NAME AND x.COLUMN_NAME IS NULL)',
   ),
+  foreignKeyCheck: { kind: 'server_checked' },
   sequences,
 }
 

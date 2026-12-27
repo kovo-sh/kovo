@@ -380,6 +380,7 @@ jobs:
           node --test tests/container-db-contracts-docker.test.ts
           node --test tests/lab-db-stream-kill-docker.test.ts
           node --test tests/lab-db-digest-postgres-11-docker.test.ts
+          node --test tests/lab-db-engine-catalog-parity.test.ts
       - name: Build production kovo image (Dockerfile with Buildx GHA cache)
         uses: docker/build-push-action@v6
         with:
