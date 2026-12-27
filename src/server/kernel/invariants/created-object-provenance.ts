@@ -55,7 +55,8 @@ const sameSegments = (a: readonly string[], b: readonly string[]): boolean =>
 /** The object id a creation's `Location` / `Content-Location` names: a 201's last segment, else only an id-like one. */
 function locationIds(w: ImpactStep, ids: ObjectIdReaders): readonly string[] {
   return Object.entries(w.responseHeaders ?? {}).flatMap(([name, value]) => {
-    if (!['location', 'content-location'].includes(name.trim().toLowerCase())) return []
+    const header = name.trim().toLowerCase()
+    if (header !== 'location' && header !== 'content-location') return []
     const segments = locationSegments(value)
     const id = segments.at(-1)
     if (id === undefined) return []
