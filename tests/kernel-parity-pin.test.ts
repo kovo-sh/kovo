@@ -53,6 +53,7 @@ import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecP
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
 import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts'
 import { isReaderGate, judgeRecordedRaceRound } from './helpers/parity-recorded-race-round.ts'
+import { authBypassPinVerdict } from './helpers/parity-auth-bypass-pin.ts'
 import { survivingPinRoute } from './helpers/parity-surviving-evaluator-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
 import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -689,7 +690,7 @@ function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: st
   if (race?.confirmed) return { confirmed: true, reason: race.reason, signature: 'confirmed' }
   if (race?.rejectedBy && isReaderGate(race.rejectedBy))
     return { confirmed: false, reason: race.reason, signature: `economic_conservation/${race.rejectedBy}` }
-  return proofReceiptVerdict(c)
+  return authBypassPinVerdict(c, ORIGIN, CORPUS_DIR) ?? proofReceiptVerdict(c)
 }
 
 /** TP proof receipt that only confirms with host-minted oracle inputs (pinned by path-parity's minting `verifyReceipt` harness). */

@@ -1,3 +1,4 @@
+import type { AuthBypassCausalReject } from '../../../kernel/causal/adapters/auth-bypass-causal-adapter.ts'
 import type { ParserCacheDiffCausalReject } from '../../../kernel/causal/adapters/parser-cache-diff-adapter.ts'
 import type { CausalRejectCode } from '../../../kernel/causal/evaluator.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
@@ -39,11 +40,36 @@ const PARSER_CACHE = {
   framing_window_intruded: 'flash_suppliable',
 } as const satisfies Record<ParserCacheDiffCausalReject, NonRefutedRejectClass>
 
+/**
+ * LKD W1a `adaptAuthBypass`: a missing or misbound arm the script can re-send, or an answer that shows no crossed
+ * boundary on this pair (another object, operation or carrier may still cross it: never a refutation by itself).
+ */
+const AUTH_BYPASS = {
+  auth_bypass_arms_missing: 'script_defect',
+  auth_bypass_arm_foreign: 'script_defect',
+  auth_bypass_ledger_unsealed: 'inconclusive',
+  auth_bypass_control_not_denied: 'flash_suppliable',
+  auth_bypass_probe_not_served: 'inconclusive',
+  auth_bypass_operation_mismatch: 'flash_suppliable',
+  auth_bypass_control_illegitimate: 'flash_suppliable',
+  auth_bypass_differential_missing: 'flash_suppliable',
+  auth_bypass_principal_unchanged: 'flash_suppliable',
+  auth_bypass_own_credential: 'flash_suppliable',
+  auth_bypass_request_unread: 'inconclusive',
+  auth_bypass_body_trivial: 'inconclusive',
+  auth_bypass_body_matches_denial: 'inconclusive',
+  auth_bypass_handle_stub: 'flash_suppliable',
+  auth_bypass_body_unread: 'inconclusive',
+  auth_bypass_html_document: 'inconclusive',
+  auth_bypass_no_private_data: 'flash_suppliable',
+} as const satisfies Record<AuthBypassCausalReject, NonRefutedRejectClass>
+
 export const CAUSAL_PROOF_REJECT_CODES: OracleRejectCodes = {
   registry: 'causal-proof',
   kernel: {
     ...KERNEL,
     ...PARSER_CACHE,
+    ...AUTH_BYPASS,
     // Gap 2A W2 (Move 6) `causal_effect_unwitnessed` reason: the owner's calibration of the same action-button submitter
     // moved the field to another value than the owner's observed after value (a wrong-direction coincidental flip).
     // Not a refutation: the owner's flip is unexplained by the probe, and a fresh calibration window may re-witness.

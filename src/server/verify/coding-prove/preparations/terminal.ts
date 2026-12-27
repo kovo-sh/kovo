@@ -7,8 +7,7 @@
  *     probe's anonymous replay, then its disclosure citation's host binding (which may send one third-tenant control);
  *   - a cross-site browser route: its open pages drain (`prove-cross-site-settlement.ts`);
  *   - live `economic_conservation` race twins: nothing;
- *   - every other round: the host's OOB custody attestation (with host arms), then the auth-contract causal ablation
- *     replays the kernel's R4-H-7 ablation and value-gated stages read (only for a round no OOB attestation settles).
+ *   - every other round: the host's OOB custody attestation (with host arms).
  */
 import { SECRET_READBACK_REPLY } from '../../../boundary/transport/canary-broker-readback-reply.ts'
 import { assertNever } from '../../../run-status.ts'
@@ -17,7 +16,6 @@ import { storedSinkPersonasOf } from '../choreography/stored-sink.ts'
 import { armTemporalDiffSynthesis, armTemporalEffect } from '../prove-temporal-diff-synthesis.ts'
 import type { ArmPrepare, ProjectorSettlementContext } from '../oracle-module-contract.ts'
 import type { TerminalEvidence } from '../projector/builders/terminal.ts'
-import { ensureAuthContractCausalArms } from '../prove-auth-contract-arms.ts'
 import { settlesLiveConservation } from '../prove-conservation-producer.ts'
 import { drainCrossSiteRound, settlesCrossSite } from '../prove-cross-site-settlement.ts'
 import {
@@ -140,7 +138,6 @@ export async function prepareTerminalRound({
     vulnClass !== null && isOobReceiptClass(vulnClass)
       ? await attestOobRoundWithHostArms(oobHostArmPort(core, state, input))
       : NO_OOB_ATTESTATION
-  if (attestation.kind === 'none') await ensureAuthContractCausalArms(core, state, input)
   return { kind: 'oob_attestation', attestation }
 }
 
