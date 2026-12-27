@@ -64,7 +64,7 @@ let hiddenEngine: Disposable | undefined
  * loopback origin, so it would list and inspect every container of the host per checkout, and a slow engine there would
  * leave it unfinished.
  */
-function hideEngine(): Disposable {
+export function hideEngine(): Disposable {
   if (engineLeases === 0) hiddenEngine = withEnv({ DOCKER_HOST: NO_ENGINE_HOST })
   engineLeases += 1
   return {
