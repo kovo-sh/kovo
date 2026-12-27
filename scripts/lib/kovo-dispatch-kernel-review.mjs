@@ -328,7 +328,8 @@ function runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshH
   if (head() !== reviewed) return failed('branch moved during the review gates')
   // Host custody: the landing gate's reviewer/worker split anchors on this range, never on commit trailers.
   recordReviewerSession(env, delta ?? { branch: job.branch, from: before, to: reviewed }, say)
-  passDeps.reviewedSession = { range: `${before ?? '?'}..${reviewed}`, ms: Date.now() - startedAt }
+  const range = `${before ?? '?'}..${reviewed}`
+  passDeps.reviewedSession = { head: reviewed, range, ms: Date.now() - startedAt }
   passDeps.memoPass = delta
     ? {
         pass: 'delta',
@@ -697,6 +698,7 @@ function reviewChain(job, deps) {
     const second = reviewPass(coverageGap, pass, counterexampleRepair ? revised.head : null)
     return second ? `fresh re-review after auto-revise: ${second.detail}` : null
   }
+  const memoHead = branchHeadSha(repoRoot, job.branch, spawnSync)
   const memoHit = kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts })
   if (!memoHit) {
     const failure = review()
@@ -716,10 +718,13 @@ function reviewChain(job, deps) {
       return fail(
         `${KERNEL_REVIEW_COVERAGE_GAP} missing=${still.missing.join(',')} after the follow-up review: ${still.note}`,
       )
-  } else if (memoHit) return { ok: true, kernelFiles }
+  }
+  // The pass covers exactly the head a reviewer (or the memo) covered: a commit landed since then fails closed.
+  const reviewed = passDeps.reviewedSession?.head ?? memoHead
+  if (!reviewed || branchHeadSha(repoRoot, job.branch, spawnSync) !== reviewed)
+    return fail('branch moved before train parity completed')
+  if (memoHit && !gap) return { ok: true, kernelFiles }
   if (counterexampleRepair) {
-    if (branchHeadSha(repoRoot, job.branch, spawnSync) !== head)
-      return fail('branch moved before train parity completed')
     job.kernelReviewCounterexampleRepairHead = from
     repairEvent('PASS', ` head=${head.slice(0, 12)}`)
   }
@@ -735,7 +740,14 @@ function reviewChain(job, deps) {
           reviewMs: session.ms,
         }
       : { kind: 'unattested' }
-  const memo = recordKernelReviewPass(memoCtx, undefined, undefined, passDeps.memoPass, attest)
+  const memo = recordKernelReviewPass(
+    memoCtx,
+    reviewed,
+    undefined,
+    undefined,
+    passDeps.memoPass,
+    attest,
+  )
   const hashNote =
     memo.kind === 'recorded' && (memo.hash.ok ? memo.hash.hash : `none (${memo.hash.reason})`)
   say(

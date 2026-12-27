@@ -1,0 +1,190 @@
+/**
+ * R3-05 head binding (kovo-dispatch-kernel-review.mjs): a review PASS, its reviewer-session record and its memo cover
+ * exactly the head the reviewer audited. A kernel commit landing on the branch during the post-review gates or the
+ * train-parity check fails the chain closed, records nothing for the new head, and the retry reviews that commit.
+ * Hermetic: temp git repo and state dirs; reviewer sessions are a spawn shim, every gate and the train-parity child
+ * run the REAL check-kernel-review.ts.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const CHECKER = join(REPO_ROOT, 'scripts/check-kernel-review.ts')
+const krv = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-kernel-review.mjs')).href
+)) as {
+  runKernelReviewChain: (job: object, deps: object) => { ok: boolean; reason?: string }
+}
+
+const K1 = 'src/server/kernel/alpha.ts'
+const K2 = 'src/server/kernel/beta.ts'
+const MANIFEST = 'scripts/kernel-manifest.json'
+const CASE_ID = 'fp-head-binding-case'
+const BRANCH = 'agents/feat'
+const body = (tag: string, n = 10) =>
+  `${Array.from({ length: n }, (_, i) => `export const l${i} = '${tag}'`).join('\n')}\n`
+
+function cleanEnv(state: string): NodeJS.ProcessEnv {
+  const {
+    NODE_TEST_CONTEXT: _ctx,
+    KOVO_STATE_DIR: _s,
+    KOVO_GATE_STATE_DIR: _g,
+    KOVO_DATA_DIR: _d,
+    GIT_DIR: _gd,
+    GIT_WORK_TREE: _gw,
+    GIT_INDEX_FILE: _gi,
+    ...rest
+  } = process.env
+  return {
+    ...rest,
+    KOVO_STATE_DIR: join(state, 'state'),
+    KOVO_GATE_STATE_DIR: join(state, 'gate'),
+    GIT_AUTHOR_NAME: 'binding-test',
+    GIT_AUTHOR_EMAIL: 'binding@test.local',
+    GIT_COMMITTER_NAME: 'binding-test',
+    GIT_COMMITTER_EMAIL: 'binding@test.local',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+  }
+}
+
+/** main (manifest {K1,K2}) + agents/feat: a K1 change and the review pin + Reviewed-by commit (= `reviewed`). */
+function setup(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-krbind-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const repo = join(root, 'repo')
+  const env = cleanEnv(root)
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  const write = (file: string, text: string) => {
+    mkdirSync(dirname(join(repo, file)), { recursive: true })
+    writeFileSync(join(repo, file), text)
+  }
+  const commit = (msg: string) => {
+    git('add', '-A')
+    git('commit', '-q', '--allow-empty', '-m', msg)
+    return git('rev-parse', 'HEAD')
+  }
+  mkdirSync(repo)
+  git('init', '-q', '-b', 'main')
+  write(MANIFEST, JSON.stringify({ version: 1, files: [K1, K2] }))
+  write(K1, body('base'))
+  write(K2, 'export const k2 = 0\n')
+  const main = commit('base')
+  git('checkout', '-q', '-b', BRANCH)
+  write(K1, body('base').replace("l0 = 'base'", "l0 = 'feat'"))
+  commit('feat: kernel change')
+  const pin = { id: CASE_ID, side: 'fp', expected: { confirmed: false } }
+  write(`tests/parity/corpus/${CASE_ID}.json`, JSON.stringify(pin))
+  write(
+    `tests/parity/pin-signatures/${CASE_ID}.json`,
+    JSON.stringify({ id: CASE_ID, signature: 's' }),
+  )
+  const reviewed = commit(
+    `review: independent kernel review pin ${CASE_ID}\n\nReviewer verdict: pass. full audit\n\n` +
+      `Reviewed-by: claude-opus-5-6 ${CASE_ID}\nAuthor-model: claude-opus-5-6`,
+  )
+  return { repo, env, git, write, commit, main, reviewed }
+}
+type Repo = ReturnType<typeof setup>
+
+type Step = 'gate' | 'train-parity'
+/** The real chain; reviewer sessions are shimmed, `on(step)` runs just before each real checker child. */
+function runChain(s: Repo, on: (step: Step) => void = () => {}) {
+  const say: string[] = []
+  const node = (args: string[], cwd: string) =>
+    spawnSync(process.execPath, args, { cwd, encoding: 'utf8', env: s.env, timeout: 60_000 })
+  const spawn = (cmd: string, args: string[], opts: SpawnSyncOptions) => {
+    if (cmd === 'git') return spawnSync(cmd, args, { ...opts, env: s.env })
+    const line = args.join(' ')
+    if (line.includes('kernel-format-equivalence.ts')) return { status: 1, stdout: '', stderr: '' }
+    if (args.includes('train-parity')) {
+      on('train-parity')
+      return node([...args, '--script', CHECKER], REPO_ROOT)
+    }
+    if (args[0] === 'scripts/check-kernel-review.ts') {
+      on('gate')
+      return node([CHECKER, '--root', String(opts.cwd), ...args.slice(1)], REPO_ROOT)
+    }
+    return { status: 0, stdout: '', stderr: '' }
+  }
+  const job = { stream: 'feat', branch: BRANCH, localWorktree: s.repo, baseSha: s.main }
+  const r = krv.runKernelReviewChain(job, {
+    repoRoot: s.repo,
+    env: s.env,
+    say: (l: string) => say.push(l),
+    spawnSync: spawn,
+    exists: () => true,
+  })
+  return { r, log: say.join('\n') }
+}
+function ledger(s: Repo): Array<Record<string, unknown>> {
+  const file = join(s.env.KOVO_STATE_DIR!, 'kernel-reviewer-sessions.jsonl')
+  if (!existsSync(file)) return []
+  const lines = readFileSync(file, 'utf8').trim().split('\n')
+  return lines.map(l => JSON.parse(l) as Record<string, unknown>)
+}
+/** A hook landing ONE non-reviewer commit on kernel file K2 the first time the chain reaches `at`. */
+function lateCommit(s: Repo, at: Step) {
+  const late = { sha: '' }
+  const on = (step: Step) => {
+    if (late.sha || step !== at) return
+    s.write(K2, 'export const k2 = 1\n')
+    late.sha = s.commit('feat: late kernel edit')
+  }
+  return { late, on }
+}
+
+describe('a kernel review pass is bound to the reviewed head', () => {
+  test('clean twin: an unmoved branch passes, records the reviewed head and is reused from the memo', t => {
+    const s = setup(t)
+    const first = runChain(s)
+    assert.equal(first.r.ok, true, first.log)
+    assert.deepEqual(ledger(s), [{ branch: BRANCH, from: s.reviewed, to: s.reviewed }])
+    assert.match(first.log, /KERNEL_REVIEW_MEMO_RECORDED/)
+    const again = runChain(s)
+    assert.equal(again.r.ok, true, again.log)
+    assert.match(again.log, /KERNEL_REVIEW_MEMO_HIT/)
+  })
+
+  const cases: ReadonlyArray<readonly [Step, RegExp]> = [
+    ['gate', /branch moved during the review gates/],
+    ['train-parity', /branch moved before train parity completed/],
+  ]
+  for (const [step, reason] of cases)
+    test(`a kernel commit landing at the ${step} step fails closed and the retry reviews it`, t => {
+      const s = setup(t)
+      const { late, on } = lateCommit(s, step)
+      const run = runChain(s, on)
+      assert.ok(late.sha, `the ${step} step ran`)
+      assert.equal(run.r.ok, false, run.log)
+      assert.match(String(run.r.reason), reason)
+      assert.doesNotMatch(run.log, /KERNEL_REVIEW_MEMO_RECORDED|KERNEL_REVIEW_PASS/)
+      assert.ok(!ledger(s).some(l => l.to === late.sha))
+      const retry = runChain(s)
+      assert.match(retry.log, /KERNEL_REVIEW_MEMO_MISS/)
+      assert.match(retry.log, /KERNEL_REVIEW_START/)
+      const last = ledger(s).at(-1)
+      assert.equal(last?.to, late.sha, retry.log)
+      if (last?.pass === 'delta') assert.deepEqual(last.files, [K2])
+    })
+
+  test('a kernel commit landing while a memo hit re-runs its gates fails closed', t => {
+    const s = setup(t)
+    assert.equal(runChain(s).r.ok, true)
+    const { late, on } = lateCommit(s, 'gate')
+    const hit = runChain(s, on)
+    assert.ok(late.sha)
+    assert.match(hit.log, /KERNEL_REVIEW_MEMO_HIT/)
+    assert.equal(hit.r.ok, false, hit.log)
+    assert.match(String(hit.r.reason), /branch moved before train parity completed/)
+  })
+})
