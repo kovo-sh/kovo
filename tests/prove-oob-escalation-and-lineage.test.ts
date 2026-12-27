@@ -671,18 +671,18 @@ async function prove(runId: string, targetMode: Mode, script: string) {
 const PAIRED = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert } }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live } }) })
+  await kovo.control(() => kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: inert } }))
+  await kovo.probe(() => kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: live } }))
 `
 /** A stored (create -> trigger) probe with no control: the host brokers the inert create + trigger, then re-runs. */
 const STORED_PROBE_ONLY = `
   const live = kovo.mint('oobCanary')
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/save', json: { url: live } }) })
-  kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/run', json: {} }) })
+  await kovo.probe(() => kovo.user('alice').fetch('/save', { method: 'POST', json: { url: live } }))
+  kovo.bind({ afterRead: await kovo.user('alice').fetch('/run', { method: 'POST', json: {} }) })
 `
 const PROBE_ONLY = `
   const live = kovo.mint('oobCanary')
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live } }) })
+  await kovo.probe(() => kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: live } }))
 `
 
 describe('host OOB arms over the real broker (loopback)', () => {

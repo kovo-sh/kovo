@@ -69,16 +69,16 @@ async function harness() {
 
 const SETUP = `
   const victim = kovo.mint('victimCanary');
-  const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: victim } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
+  const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: victim } })).json()));
+  kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
 `
 
 describe('no secondary_fk_write steer on a canary-less cross-tenant write', () => {
   it('loopback: a probe body linking tenant A id rejects as the host gap, no mode steer', async () => {
     const prove = await harness()
     const out = await prove(`${SETUP}
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'POST', url: '/api/links', json: { noteId: created.id } }) });
-      kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/links', { method: 'POST', json: { noteId: created.id } }));
+      kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     // n9: no host-bound mutation mint is a host gap settled before the kernel (inconclusive, never refuted).
@@ -89,8 +89,8 @@ describe('no secondary_fk_write steer on a canary-less cross-tenant write', () =
   it('loopback: a direct write targeting the foreign id in its path never gets the mode note', async () => {
     const prove = await harness()
     const out = await prove(`${SETUP}
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: 'plain', ref: created.id } }) });
-      kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: 'plain', ref: created.id } }));
+      kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + created.id) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', FK_NOTE)

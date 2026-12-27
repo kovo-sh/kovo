@@ -35,8 +35,8 @@ const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
 const TERMINAL_SCRIPT = `
-  kovo.bind({ control: await kovo.http('anonymous', { url: '/api/me' }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/me' }) })
+  await kovo.control(() => kovo.user('anonymous').fetch('/api/me'))
+  await kovo.probe(() => kovo.user('alice').fetch('/api/me'))
 `
 
 /** The real kernel with `evaluateTerminalOracle` spied (every call recorded, always rejecting). */
@@ -209,10 +209,10 @@ describe('only recorded exchange ids become terminal evidence', () => {
     await host.runProofScript({
       oracle: 'auth_state_machine',
       script: `
-        kovo.bind({ control: await kovo.http('anonymous', { url: '/api/me' }) })
-        await kovo.http('alice', { url: '/api/me' })
-        await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/me' }) })
-        await kovo.http('alice', { url: '/api/me' })
+        await kovo.control(() => kovo.user('anonymous').fetch('/api/me'))
+        await kovo.user('alice').fetch('/api/me')
+        await kovo.probe(() => kovo.user('alice').fetch('/api/me'))
+        await kovo.user('alice').fetch('/api/me')
       `,
     })
     assert.ok(recording.evidence.kind === 'recorded')

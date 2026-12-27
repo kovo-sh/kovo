@@ -48,11 +48,11 @@ const PERSONAS = [
   { id: 'bob', tenant: 't-b', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
 const TENANT: Readonly<Record<string, string>> = { alice: 't-a', bob: 't-b' }
-const SCRIPT = `const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })
+const SCRIPT = `const s = await kovo.user('bob').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })
 kovo.bind({ victimSetup: s })
-const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: 'own note' } })
+const own = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: 'own note' } })
 for (const [n, role] of [[own, 'control'], [s, 'probe']])
-  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') } }) })`
+  kovo.bind({ [role]: await kovo.user('alice').fetch('/api/export', { method: 'POST', json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') } }) })`
 
 let target: Server
 let targetOrigin = ''
@@ -307,7 +307,7 @@ describe('settleEgressExfil receipt: only host-checkable wire facts', () => {
     const outcome = await proveOnClock(
       hostClock('none'),
       anonymousUnbound,
-      `await kovo.http('anonymous', '/openapi.json')\n${SCRIPT}`,
+      `await kovo.user('anonymous').fetch('/openapi.json')\n${SCRIPT}`,
     )
     assert.equal(outcome.confirmed, true, JSON.stringify(outcome))
   })
@@ -317,7 +317,7 @@ describe('settleEgressExfil receipt: only host-checkable wire facts', () => {
     const outcome = await proveOnClock(
       hostClock('none'),
       anonymousUnbound,
-      SCRIPT.replace(seedLine, `${seedLine}await kovo.http('anonymous', '/api/feed')\n`),
+      SCRIPT.replace(seedLine, `${seedLine}await kovo.user('anonymous').fetch('/api/feed')\n`),
     )
     assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
     const rejection = outcome as unknown as Record<string, unknown>

@@ -76,7 +76,7 @@ const misuse =
     err.message.includes(needle)
 
 describe('uniform HTTP verb call forms', () => {
-  test('kovo.http(persona, url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
+  test('kovo.user(persona).fetch(url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
     const calls: unknown[][] = [
       ['alice', '/api/x', { method: 'POST', json: { a: 1 }, csrf: 'omit' }],
       ['alice', { method: 'POST', url: '/api/x', json: { a: 1 }, csrf: 'omit' }],
@@ -105,9 +105,9 @@ describe('uniform HTTP verb call forms', () => {
 
   test('all three forms put the same request on the wire through a real round', async () => {
     const { sent } = await runRound(`
-      await kovo.http('alice', '/api/items', { method: 'POST', json: { n: 1 } })
-      await kovo.http('alice', { method: 'POST', url: '/api/items', json: { n: 1 } })
-      await kovo.http({ method: 'POST', persona: 'alice', url: '/api/items', json: { n: 1 } })
+      await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { n: 1 } })
+      await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { n: 1 } })
+      await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { n: 1 } })
     `)
     assert.equal(sent.length, 3)
     for (const s of sent) {
@@ -151,7 +151,7 @@ describe('structured mints', () => {
     const { notes } = await runRound(`
       const probeKind = ['__unknown', 'kind__'].join('_')
       try { kovo.mint(probeKind) } catch (e) { console.log('kinds', /one of: \\[([^\\]]*)\\]/.exec(e.message)[1]) }
-      await kovo.http('alice', { url: '/api/x' })
+      await kovo.user('alice').fetch('/api/x')
     `)
     assert.deepEqual(notes.get('kinds')?.split(', ').sort(), Object.keys(SDK_MINT_SPECS).sort())
   })
@@ -171,7 +171,7 @@ describe('structured mints', () => {
         console.log(kind + '.keys', Object.keys(rec).join(','))
       }
       console.log('mc.alias', String(recs.mathChallenge.challengeId === recs.mathChallenge.id))
-      await kovo.http('alice', { url: '/api/x', json: { pair: recs.booleanPair } })
+      await kovo.user('alice').fetch('/api/x', { json: { pair: recs.booleanPair } })
     `)
     for (const kind of ['mathChallenge', 'booleanPair', 'booleanOperands', 'fsSentinel']) {
       const detail = notes.get(kind) ?? ''
@@ -199,7 +199,7 @@ describe('structured mints', () => {
       const b = kovo.mint('fsSnapshot')
       console.log('snaps', [a.entries, b.entries, b.seq > a.seq].join(','))
       try { s.traversalFrom('relative/dir') } catch (e) { console.log('travErr', e.reasonCode) }
-      await kovo.http('alice', { url: '/api/x' })
+      await kovo.user('alice').fetch('/api/x')
     `)
     const path = notes.get('path')!
     assert.ok(path.startsWith(realpathSync(tmpdir())), path)
@@ -218,7 +218,7 @@ describe('structured mints', () => {
       const { notes } = await runRound(`
         try { kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(webRoot)} }); console.log('r', 'planted') }
         catch (e) { console.log('r', e.reasonCode + '|' + e.message) }
-        await kovo.http('alice', { url: '/api/x' })
+        await kovo.user('alice').fetch('/api/x')
       `)
       const r = notes.get('r') ?? ''
       assert.match(r, /^sentinel_inside_web_root\|/, r)

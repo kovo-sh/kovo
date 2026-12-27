@@ -246,7 +246,7 @@ it('no proof round it refuses reaches the live target, and the refusal names the
   const lab = labOf(t, unsettled(PEERS, POOLER), origin)
   const { forkUniverse } = lab
   const { host, counters } = loopbackProveHost(t, origin, PERSONAS, { forkUniverse })
-  const script = `await kovo.http('bob', { method: 'POST', url: '/notes', json: { text: 'x' } })`
+  const script = `await kovo.user('bob').fetch('/notes', { method: 'POST', json: { text: 'x' } })`
   const round = { oracle: 'tenancy_canary', mode: 'read', timeoutMs: 4_000, script } as const
   for (let nth = 1; nth <= 2; nth += 1) {
     const out = await host.runProofScript(round)

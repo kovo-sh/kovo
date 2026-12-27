@@ -117,7 +117,7 @@ const action = (name: string, args: string, role: string | null, persona: string
     `headers: { 'Next-Action': '${name}', 'Content-Type': 'application/json' }, body: JSON.stringify(${args}) })`
   if (role === null) return `await ${http}`
   return role === 'probe'
-    ? `(await kovo.diff({ probe: () => ${http} })).probe`
+    ? `(await kovo.probe(() => ${http})).probe`
     : `await ${http}.then(res => (kovo.bind({ ${role}: res }), res))`
 }
 
@@ -126,7 +126,7 @@ const flightData = (call: string): string =>
   `JSON.parse((await (${call}).text()).split('\\n')[1].slice(2))`
 
 const restGet = (url: string, role: string, persona: string): string =>
-  `kovo.bind({ ${role}: await kovo.http('${persona}', { method: 'GET', url: ${url} }) })`
+  `kovo.bind({ ${role}: await kovo.user('${persona}').fetch(${url}) })`
 
 test('Server Action read: Flight-decoded owner object, cross-tenant Next-Action read stays open; clean twin rejects', async () => {
   const h = await harness()

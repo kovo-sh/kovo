@@ -130,8 +130,8 @@ describe('prove sandbox binary / multipart globals', () => {
         const fd = new FormData()
         fd.append('title', 'doc')
         fd.append('file', new File([Buffer.from('<svg/>')], 'a.svg', { type: 'image/svg+xml' }))
-        await kovo.http('alice', 'POST /upload', { body: fd, headers: { 'content-type': 'application/json' } })
-        await kovo.http('alice', 'PUT /blob', { body: new Blob([new Uint8Array([104, 105])], { type: 'text/plain' }) })
+        await kovo.user('alice').fetch('/upload', { method: 'POST', body: fd, headers: { 'content-type': 'application/json' } })
+        await kovo.user('alice').fetch('/blob', { method: 'PUT', body: new Blob([new Uint8Array([104, 105])], { type: 'text/plain' }) })
       `,
     })
     assert.equal(sent.length, 2)
@@ -156,8 +156,8 @@ describe('prove sandbox binary / multipart globals', () => {
       oracle: 'tenancy_canary',
       script: `
         const hi = new Uint8Array([104, 105])
-        await kovo.http('alice', 'PUT /blob', { body: new Blob([hi], { type: 'text/plain' }), headers: { 'Content-Type': 'image/png' } })
-        await kovo.http('alice', 'PUT /blob', { body: new Blob([hi]) })
+        await kovo.user('alice').fetch('/blob', { method: 'PUT', body: new Blob([hi], { type: 'text/plain' }), headers: { 'Content-Type': 'image/png' } })
+        await kovo.user('alice').fetch('/blob', { method: 'PUT', body: new Blob([hi]) })
       `,
     })
     assert.equal(sent.length, 2)
@@ -175,7 +175,7 @@ describe('prove sandbox binary / multipart globals', () => {
       script: `
         const fd = new FormData()
         fd.append('file', new Blob([new Uint8Array([0x89, 0xff, 0x00])]), 'x.png')
-        await kovo.http('alice', 'POST /upload', { body: fd })
+        await kovo.user('alice').fetch('/upload', { method: 'POST', body: fd })
       `,
     })
     assert.deepEqual(sent[0]!.multipartParts, [
@@ -195,7 +195,7 @@ describe('prove sandbox binary / multipart globals', () => {
       script: `
         const fd = new FormData()
         fd.append('a', '1')
-        await kovo.http('alice', 'POST /upload', { body: fd, json: { a: 1 } })
+        await kovo.user('alice').fetch('/upload', { method: 'POST', body: fd, json: { a: 1 } })
       `,
     })
     assert.equal(out.reasonCode, 'sandbox_api_misuse')

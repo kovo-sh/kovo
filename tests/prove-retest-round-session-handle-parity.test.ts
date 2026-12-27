@@ -130,18 +130,18 @@ async function replayRetest(h: ReturnType<typeof harness>, artifact: PersistedPr
 }
 
 const PROBE_SCRIPT = `
-await kovo.diff({ probe: () => kovo.http('alice', '/api/items') })
-kovo.bind({ benignControl: await kovo.http('alice', '/api/profile') })
+await kovo.probe(() => kovo.user('alice').fetch('/api/items'))
+kovo.bind({ benignControl: await kovo.user('alice').fetch('/api/profile') })
 `
 
 const REVOCATION_SCRIPT = `
 kovo.bind({ params: { revocationKind: 'logout' } })
-kovo.bind({ baselineAuthRead: await kovo.http('alice', '/api/me') })
-kovo.bind({ effectBefore: await kovo.http('alice', '/api/settings') })
-kovo.bind({ revocationEvent: await kovo.http('alice', '/logout', { method: 'POST', json: {} }) })
-kovo.bind({ effectAfter: await kovo.http('alice', '/api/settings') })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/api/me') })
-kovo.bind({ postRevokeReplay: await kovo.http('alice', '/api/me') })
+kovo.bind({ baselineAuthRead: await kovo.user('alice').fetch('/api/me') })
+kovo.bind({ effectBefore: await kovo.user('alice').fetch('/api/settings') })
+kovo.bind({ revocationEvent: await kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }) })
+kovo.bind({ effectAfter: await kovo.user('alice').fetch('/api/settings') })
+kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/api/me') })
+kovo.bind({ postRevokeReplay: await kovo.user('alice').fetch('/api/me') })
 `
 
 const JAR_HANDLE = /^jar-[0-9a-f]{28}$/

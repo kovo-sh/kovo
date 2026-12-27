@@ -72,7 +72,7 @@ describe('pre-flight call-shape and compile catches', () => {
     const { host, sent } = countingHost('lint-host')
     const oracle = await host.runProofScript({
       oracle: 'tenancy_canray',
-      script: `await kovo.http('alice', '/api/a')`,
+      script: `await kovo.user('alice').fetch('/api/a')`,
     })
     assert.equal(oracle.reasonCode, 'oracle_not_routable')
     assert.equal(oracle.failedStage, 'oracle_not_routable')
@@ -89,14 +89,14 @@ describe('pre-flight call-shape and compile catches', () => {
 describe('valid dynamic scripts pass the lint', () => {
   it('real verbs, computed members, optional chains, shadowed kovo and non-literal kinds', () => {
     const valid = [
-      `const r = await kovo.http('alice', '/api/notes', { method: 'POST', json: { a: 1 } })\nconsole.log('s', r.status)`,
+      `const r = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { a: 1 } })\nconsole.log('s', r.status)`,
       `const m = 'get'\nawait kovo[m]('alice', '/x')`,
       `if (kovo.future?.()) return\nconst v = kovo.experimental?.value`,
       `const kind = kovo.args.kind\nkovo.mint(kind)\nkovo.mint(\`\${kind}\`)`,
       `const kovo = { fetch: async () => 1 }\nawait kovo.fetch()`,
       `async function run(kovo) { return kovo.request() }`,
       `const ok = typeof kovo.unknownMember === 'function'`,
-      `afterEach(async () => kovo.http('alice', '/x', { method: 'DELETE' }))\nreturn kovo.personas.map(p => p.id)`,
+      `afterEach(async () => kovo.user('alice').fetch('/x', { method: 'DELETE' }))\nreturn kovo.personas.map(p => p.id)`,
     ]
     for (const script of valid) assert.equal(lint(script), null, script)
   })
@@ -133,7 +133,7 @@ describe('structured rejection facts on settled rejections', () => {
     const { host } = countingHost('diag-roles')
     const out = await host.runProofScript({
       oracle: 'intra_tenant_rbac',
-      script: `await kovo.http('bob', { url: '/api/admin/users' })\nawait kovo.http('bob', '/api/admin/users')`,
+      script: `await kovo.user('bob').fetch('/api/admin/users')\nawait kovo.user('bob').fetch('/api/admin/users')`,
     })
     assert.equal(out.confirmed, false)
     assert.deepEqual(out.expectedRoles?.required, ['privilegedControl', 'probe'])
@@ -151,7 +151,7 @@ describe('structured rejection facts on settled rejections', () => {
       oracle: 'tenancy_canary',
       script:
         `const c = kovo.mint('victimCanary')\n` +
-        `kovo.bind({ victimSetup: await kovo.http('alice', '/api/notes', { method: 'POST', json: { note: c } }) })`,
+        `await kovo.setup(() => kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { note: c } }))`,
     })
     assert.equal(out.confirmed, false)
     const gaps = (out.rejectionFacts?.contractGaps ?? []) as readonly {

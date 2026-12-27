@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
 
-const SEND = `await kovo.http('alice', 'GET /items')`
+const SEND = `await kovo.user('alice').fetch('/items')`
 
 describe('undefined_global refuses only reached, uncaught calls', () => {
   it('admits a call that never runs or whose throw is swallowed', () => {

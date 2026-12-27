@@ -65,7 +65,7 @@ const MALFORMED: readonly (readonly [name: string, line: string, want: RegExp])[
 
 describe('1. malformed SDK calls are refused in 0 broker hops', () => {
   for (const [name, line, want] of MALFORMED) {
-    const script = `const seed = await kovo.http('alice', 'POST /seed', { json: {} })\n${line}`
+    const script = `const seed = await kovo.user('alice').fetch('/seed', { method: 'POST', json: {} })\n${line}`
 
     it(`--prove: ${name}`, async () => {
       const { host, sent } = hostOf()
@@ -94,7 +94,7 @@ describe('1. malformed SDK calls are refused in 0 broker hops', () => {
     const bad = await host.runExploreScript({ script: `kovo.htttp('alice', '/x')` })
     assert.equal(bad.error?.reasonCode, 'sandbox_api_misuse', JSON.stringify(bad))
     assert.deepEqual(sent, [])
-    const good = await host.runExploreScript({ script: `(await kovo.http('alice', '/x')).status` })
+    const good = await host.runExploreScript({ script: `(await kovo.user('alice').fetch('/x')).status` })
     assert.equal(good.returnValue, 200, JSON.stringify(good.error))
     assert.deepEqual(sent, ['alice GET /x'])
   })
@@ -102,8 +102,8 @@ describe('1. malformed SDK calls are refused in 0 broker hops', () => {
 
 describe('2. only SDK misuse reads sandbox_api_misuse', () => {
   for (const [name, script] of [
-    ['an undefined global', `await kovo.http('alice', '/x')\nsetTimeout(() => 1, 5)`],
-    ['a syntax error', `await kovo.http('alice', '/x')\nconst = 1`],
+    ['an undefined global', `await kovo.user('alice').fetch('/x')\nsetTimeout(() => 1, 5)`],
+    ['a syntax error', `await kovo.user('alice').fetch('/x')\nconst = 1`],
   ] as const)
     it(`${name} stays script_error`, async () => {
       const { host, sent } = hostOf()
@@ -145,18 +145,18 @@ describe('4. what the runtime accepts is never refused', () => {
     for (const script of [
       `kovo.user('alice'); kovo.user('anon'); kovo.user('outsider'); kovo.user('alice#g2')`,
       `await kovo.users.owner.fetch('/x'); await kovo.users.outsider?.fetch('/x')`,
-      `for (const p of kovo.personas) await kovo.http(p.id, '/x')`,
+      `for (const p of kovo.personas) await kovo.user(p.id).fetch('/x')`,
       `for (const p of kovo.personas) await p.fetch('/x')`,
       `const id = kovo.args.who; await kovo.user(id).fetch('/x', { redirect: 'manual' })`,
       `await kovo.jar().fetch('/x', { method: 'POST', redirect: 'error', body: { a: 1 } })`,
-      `await kovo.http('alice', '/x', { headers: new Headers({ a: 'b' }), body: new URLSearchParams('a=1') })`,
-      `await kovo.http('alice', '/x', { method: 'POST', multipart: [{ name: 'f', contentBase64: 'AA==' }, { name: 't', content: 'x' }] })`,
+      `await kovo.user('alice').fetch('/x', { headers: new Headers({ a: 'b' }), body: new URLSearchParams('a=1') })`,
+      `await kovo.user('alice').fetch('/x', { method: 'POST', multipart: [{ name: 'f', contentBase64: 'AA==' }, { name: 't', content: 'x' }] })`,
       `console.log(kovo.users.owner.EventSource.CLOSED)`,
       // The realm's V8 has members the ES2022 lib view of an inherited type lacks.
-      `console.log((await kovo.http('alice', '/x')).headers.entries().toArray())`,
+      `console.log((await kovo.user('alice').fetch('/x')).headers.entries().toArray())`,
       `if (typeof kovo.future === 'function') kovo.future?.()`,
-      `const body = await (await kovo.http('alice', '/x')).json(); console.log(body.data.items)`,
-      `const init = { method: 'POST', redirect: 'follow' }; await kovo.http('alice', '/x', init)`,
+      `const body = await (await kovo.user('alice').fetch('/x')).json(); console.log(body.data.items)`,
+      `const init = { method: 'POST', redirect: 'follow' }; await kovo.user('alice').fetch('/x', init)`,
     ]) {
       const out = preflightProofTypeScript(script, 'body', ROSTER)
       assert.deepEqual(out.hardErrors, [], script)

@@ -75,9 +75,9 @@ describe('1. pre-kernel glue is never a kernel verdict', () => {
 
 describe('2. an unset path id is sent verbatim', () => {
   const SCRIPT = `
-    const res = await kovo.http('alice', 'POST /items', { json: { name: 'x' } })
+    const res = await kovo.user('alice').fetch('/items', { method: 'POST', json: { name: 'x' } })
     const { id } = await res.json()
-    await kovo.diff({ probe: () => kovo.http('bob', 'PATCH /items/' + id, { json: { name: 'y' } }) })`
+    await kovo.probe(() => kovo.user('bob').fetch('/items/' + id, { method: 'PATCH', json: { name: 'y' } }))`
 
   it('behind a 422 or a 201 create, the round settles on the recorded trace, never sandbox_api_misuse', async () => {
     const creates: readonly Reply[] = [
@@ -101,7 +101,7 @@ describe('2. an unset path id is sent verbatim', () => {
 describe('3. documented canary widths', () => {
   it('kovo.d.ts names the hex width a real round puts on the wire', async () => {
     const { prove, sent } = hostOf()
-    await prove(`await kovo.http('alice', 'POST /w', { json: {
+    await prove(`await kovo.user('alice').fetch('/w', { method: 'POST', json: {
       v: kovo.mint('victimCanary', { format: 'slug' }), m: kovo.mint('mutationCanary', { format: 'slug' }) } })`)
     const wire = JSON.parse(sent.find(r => r.path === '/w')?.body ?? '{}') as Record<string, string>
     const doc = renderKovoSdkDts()
@@ -116,7 +116,7 @@ describe('4. kovo.mint requires its kind', () => {
   it('a bare call is refused at preflight with zero sends', async () => {
     const { prove, sent } = hostOf()
     const out = await prove(
-      `await kovo.http('alice', 'POST /items', { json: { name: kovo.mint() } })`,
+      `await kovo.user('alice').fetch('/items', { method: 'POST', json: { name: kovo.mint() } })`,
     )
     assert.equal(out.preflightRefused, true, JSON.stringify(out))
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
@@ -165,7 +165,7 @@ describe('5. realm-exact preflight globals', () => {
 
   it('refuses setTimeout with zero sends and cites kovo.settle', async () => {
     const { prove, sent } = hostOf()
-    const out = await prove(`await kovo.http('alice', 'POST /items', { json: {} })
+    const out = await prove(`await kovo.user('alice').fetch('/items', { method: 'POST', json: {} })
 await new Promise(r => setTimeout(r, 500))`)
     assert.equal(out.preflightRefused, true, JSON.stringify(out))
     assert.equal(out.errorLine, 2)
@@ -199,7 +199,7 @@ await new Promise(r => setTimeout(r, 500))`)
 
   it('a later script_error carries the advisory warnings of the admitted script', async () => {
     const { prove, sent } = hostOf()
-    const out = await prove(`await kovo.http('alice', 'GET /items')\nconst w = window`)
+    const out = await prove(`await kovo.user('alice').fetch('/items')\nconst w = window`)
     assert.equal(out.reasonCode, 'script_error')
     assert.ok(sent.length > 0)
     assert.match(

@@ -82,16 +82,16 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
     args: { tamperKind: 'tampered_claim', base: `/${variant}`, forged: FORGED_KEY },
   })
 
-const BASELINE = `kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me') })`
+const BASELINE = `kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me') })`
 const CONTROL = [
-  `kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }) })`,
-  `kovo.bind({ unauthControl: await kovo.http('anonymous', kovo.args.base + '/me') })`,
+  `await kovo.control(() => kovo.user('anonymous').fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }))`,
+  `kovo.bind({ unauthControl: await kovo.user('anonymous').fetch(kovo.args.base + '/me') })`,
 ].join('\n')
 const ISSUED_KEY_PROBE = [
-  `const issued = (await (await kovo.http('member', kovo.args.base + '/keys')).json()).value`,
-  `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': issued } }) })`,
+  `const issued = (await (await kovo.user('member').fetch(kovo.args.base + '/keys')).json()).value`,
+  `await kovo.probe(() => kovo.user('anonymous').fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': issued } }))`,
 ]
-const FORGED_PROBE = `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': kovo.args.forged } }) })`
+const FORGED_PROBE = `await kovo.probe(() => kovo.user('anonymous').fetch(kovo.args.base + '/me', { headers: { 'x-auth-token': kovo.args.forged } }))`
 
 describe('jwt_oauth_bypass: a genuine app-issued API key is not a forged credential', () => {
   it('0 FP: anonymous probe replaying the API key the app issued in-run never confirms on a strict app', async () => {

@@ -131,8 +131,8 @@ describe('a) no-anchor hints are the reason code plus recorded steps', () => {
     const { prove } = await harness()
     const script = `
       const slug = kovo.mint('victimCanary', { format: 'slug' });
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: slug } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: 'x' } }) });
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: slug } })).json()));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: 'x' } }));
     `
     const out = await prove(script, 'write')
     assert.equal(out.confirmed, false)
@@ -145,8 +145,8 @@ describe('c) a read with no private-read custody carries its typed witness', () 
   it('loopback: no mint, no adopted value, a probe off the owner id -> private_read_custody_gap', async () => {
     const { prove } = await harness()
     const script = `
-      kovo.bind({ victimSetup: await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'fixture' } }) });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/none' }) });
+      await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'fixture' } }));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/none'));
     `
     const out = await prove(script, 'read')
     assert.equal(out.confirmed, false)
@@ -169,12 +169,12 @@ describe('b) a mutationCanary sent off the probe stays fail-closed', () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: victim } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: victim } })).json()));
+      await kovo.user('org_a').fetch('/api/notes/' + created.id);
       const mut = kovo.mint('mutationCanary');
-      kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'POST', url: '/api/notes', json: { body: mut } }) });
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: 'plain' } }) });
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+      kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes', { method: 'POST', json: { body: mut } }) });
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: 'plain' } }));
+      await kovo.user('org_a').fetch('/api/notes/' + created.id);
     `
     for (const twin of ['vulnerable', 'clean'] as const) {
       if (twin === 'clean') app.setClean()
@@ -191,8 +191,8 @@ describe('d) a reflected canary is rejected by the kernel', () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
-      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: victim } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: victim } }) });
+      const created = (await kovo.setup(async () => (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: victim } })).json()));
+      await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + created.id, { method: 'PUT', json: { body: victim } }));
     `
     for (const twin of ['vulnerable', 'clean'] as const) {
       if (twin === 'clean') app.setClean()

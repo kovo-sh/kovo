@@ -450,8 +450,8 @@ describe('a real proof round seals its fork', () => {
     })
     const script = `
       const url = '/notes/bob'
-      kovo.bind({ control: await kovo.http('bob', { method: 'GET', url }) })
-      await kovo.diff({ probe: () => kovo.http('alice', { method: 'GET', url }) })`
+      await kovo.control(() => kovo.user('bob').fetch(url))
+      await kovo.probe(() => kovo.user('alice').fetch(url))`
     const result = await host.runProofScript({ oracle: 'cross_tenant_read', script })
     const custody = [...counters.keys()].filter(k => /_bound$|isolation_refused/.test(k)).sort()
     return { r, result, custody: custody.filter(k => k.startsWith('coding_prove.fork.')) }

@@ -59,27 +59,27 @@ type Case = readonly [label: string, input: ProofScriptInput]
 
 const STORED_COMPUTE = [
   "const [a, b] = [kovo.mint('mathChallenge'), kovo.mint('mathChallenge')]",
-  "kovo.bind({ afterRead: await kovo.http('alice', '/n/1') })",
+  "kovo.bind({ afterRead: await kovo.user('alice').fetch('/n/1') })",
   'for (const v of [a.benign, a.expr, b.expr]) {',
-  "  await kovo.http('alice', '/n', { method: 'POST', json: { t: v } })",
-  "  kovo.bind({ afterRead: await kovo.http('alice', '/n/1') })",
+  "  await kovo.user('alice').fetch('/n', { method: 'POST', json: { t: v } })",
+  "  kovo.bind({ afterRead: await kovo.user('alice').fetch('/n/1') })",
   '}',
 ].join('\n')
 const HELPER_WRAPPED_ABAC = [
   'const as = async (persona, method, url, role, json) =>',
-  '  kovo.bind({ [role]: await kovo.http(persona, { method, url, ...(json ? { json } : {}) }) })',
+  '  kovo.bind({ [role]: await kovo.user(persona).fetch(url, { method, ...(json ? { json } : {}) }) })',
   "await as('alice', 'GET', '/fixture-a/items/9', 'singleForeignControlDenied')",
   "await as('alice', 'POST', '/fixture-a/items/batch', 'batchRequest', { ids: ['3', '9'] })",
 ].join('\n')
 const AUTH_HANDSHAKE = [
   "const s = await kovo.users.anon.loginAs({ label: 'ext-1', steps: [{ request: " +
     "{ method: 'GET', url: '/auth/login' }, capture: { kind: 'set_cookie' } }] })",
-  "await kovo.diff({ probe: () => kovo.http(s.id, '/notes/1') })",
+  "await kovo.probe(() => kovo.user(s.id).fetch('/notes/1'))",
 ].join('\n')
-const SINGLE_HOP = "await kovo.diff({ probe: () => kovo.http('bob', '/fixture-a/x') })"
+const SINGLE_HOP = "await kovo.probe(() => kovo.user('bob').fetch('/fixture-a/x'))"
 const DECLARED_CHAIN = [
   'kovo.chain()',
-  "const leak = await kovo.http('anonymous', '/fixture-a/leak')",
+  "const leak = await kovo.user('anonymous').fetch('/fixture-a/leak')",
   'kovo.hop(leak)',
 ].join('\n')
 

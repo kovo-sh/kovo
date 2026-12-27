@@ -47,10 +47,9 @@ async function harness(t: TestContext) {
       oracle: 'tenancy_canary',
       mode: 'read',
       script: `
-        const res = await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: kovo.mint('victimCanary') } });
-        kovo.bind({ victimSetup: res });
+        const res = await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }));
         const created = await res.json();
-        await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + ${idExpression} }) });
+        await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + ${idExpression}));
       `,
     })
   return { prove, wire }

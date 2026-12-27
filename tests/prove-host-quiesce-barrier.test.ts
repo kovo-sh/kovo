@@ -78,9 +78,7 @@ const contiguous = (tags: readonly string[]): boolean => {
 
 const WRITE_SCRIPT = (tag: string) => `
   for (let i = 0; i < 3; i += 1) {
-    await kovo.http('anonymous', {
-      method: 'POST', url: '/api/items', json: { i }, headers: { 'x-tag': '${tag}' + kovo.round },
-    })
+    await kovo.user('anonymous').fetch('/api/items', { method: 'POST', json: { i }, headers: { 'x-tag': '${tag}' + kovo.round } })
   }
 `
 
@@ -140,7 +138,7 @@ describe('W1-S3a prove rounds hold origin quiesce barrier leases', () => {
     const round = host.runProofScript({
       oracle: 'tenancy_canary',
       timeoutMs: 60,
-      script: `await kovo.http('anonymous', { method: 'POST', url: '/api/hang', json: {} })`,
+      script: `await kovo.user('anonymous').fetch('/api/hang', { method: 'POST', json: {} })`,
     })
     await inFlight.promise
     // The round budget past the http_wait credit, then each drain grace the write ignores.
@@ -184,7 +182,7 @@ describe('W1-S3a prove rounds hold origin quiesce barrier leases', () => {
     const leases: Array<string | undefined> = []
     const { host, counters } = hostOver(barrier, async req => void leases.push(req.leaseToken))
     await host.runExploreScript({
-      script: `await kovo.http('anonymous', { method: 'POST', url: '/api/items', json: {} })`,
+      script: `await kovo.user('anonymous').fetch('/api/items', { method: 'POST', json: {} })`,
     })
     assert.deepEqual(leases, [undefined])
     assert.equal(counters.get('coding_prove.quiesce.lease_requested'), undefined)

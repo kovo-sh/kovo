@@ -162,7 +162,7 @@ async function exploreLab(t: TestContext) {
   return { live, fork, assets, custody, explore, checkouts: () => checkouts }
 }
 
-const CODE = `const code = async (id, req) => { try { return (await kovo.http(id, req)).status } catch (e) {
+const CODE = `const code = async (id, req) => { try { return (await kovo.user(id).fetch(req)).status } catch (e) {
   return /shared_recon_destructive_refused/.test(e.message) ? 'destructive_refused' : e.reasonCode ?? e.message } };`
 const SIGN_IN = `await kovo.users.anon.loginAs({ label: 'sso', steps: [
   { request: { method: 'POST', url: '/login' }, capture: { kind: 'set_cookie' } }] })`

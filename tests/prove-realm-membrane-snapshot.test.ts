@@ -77,7 +77,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
       let gets = 0
       const headers = new Proxy({ 'x-a': '1' }, { get(t, k) { traps++; return t[k] } })
       const init = { get headers() { gets++; return headers } }
-      const p = kovo.http('alice', '/api/items', init)
+      const p = kovo.user('alice').fetch('/api/items', init)
       console.log('sync', traps + '/' + gets)
       await p
       console.log('after', traps + '/' + gets)
@@ -91,7 +91,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
     const { out, sent } = await runScript(`
       let ran = 0
       const v = { toString() { ran++; return 'x' }, valueOf() { ran++; return 1 } }
-      try { await kovo.http('alice', '/api/items', { headers: { 'x-a': v } }) } catch (e) {
+      try { await kovo.user('alice').fetch('/api/items', { headers: { 'x-a': v } }) } catch (e) {
         console.log('code', e.reasonCode)
       }
       console.log('ran', String(ran))
@@ -102,7 +102,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
 
   it('a non-terminating toString fails closed promptly instead of hanging the host', async () => {
     const { out, sent, elapsedMs } = await runScript(
-      `await kovo.http('alice', '/api/items', { headers: { 'x-a': { toString() { for (;;) {} } } } })`,
+      `await kovo.user('alice').fetch('/api/items', { headers: { 'x-a': { toString() { for (;;) {} } } } })`,
       500,
     )
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
@@ -121,7 +121,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
 
   it('a non-terminating getter is bounded by the round watchdog (never on the host queue)', async () => {
     const { out, sent, elapsedMs } = await runScript(
-      `await kovo.http('alice', '/api/items', { get headers() { for (;;) {} } })`,
+      `await kovo.user('alice').fetch('/api/items', { get headers() { for (;;) {} } })`,
       80,
     )
     assert.equal(out.reasonCode, 'sandbox_timeout')
@@ -136,7 +136,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
 
   it('a throwing getter surfaces to the script as its own catchable error', async () => {
     const { out, sent } = await runScript(`
-      try { await kovo.http('alice', '/api/items', { get headers() { throw new Error('boom') } }) } catch (e) {
+      try { await kovo.user('alice').fetch('/api/items', { get headers() { throw new Error('boom') } }) } catch (e) {
         console.log('msg', e.message)
       }
     `)
@@ -150,8 +150,8 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
       String.prototype.toString = function () { ran++; for (;;) {} }
       const TA = Object.getPrototypeOf(Uint8Array.prototype)
       Object.defineProperty(TA, 'buffer', { get() { ran++; for (;;) {} } })
-      await kovo.http('alice', '/s', { headers: { 'x-a': new String('q') }, json: { s: new String('w') } })
-      await kovo.http('alice', '/b', { method: 'PUT', body: new Uint8Array([0x72, 0x61, 0x77]) })
+      await kovo.user('alice').fetch('/s', { headers: { 'x-a': new String('q') }, json: { s: new String('w') } })
+      await kovo.user('alice').fetch('/b', { method: 'PUT', body: new Uint8Array([0x72, 0x61, 0x77]) })
       console.log('ran', String(ran))
     `)
     assert.deepEqual(notesOf(out), { ran: '0' })
@@ -169,7 +169,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
       Number.prototype.toString = spin
       Number.prototype.valueOf = spin
       Boolean.prototype.valueOf = spin
-      await kovo.http('alice', '/j', {
+      await kovo.user('alice').fetch('/j', {
         method: 'POST',
         json: { d: new Date(5), n: new Number(7), b: new Boolean(true), s: new String('w') },
       })
@@ -186,7 +186,7 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
 
   it('a json body holding a realm function / own toJSON fails closed before any send', async () => {
     const { out, sent } = await runScript(
-      `await kovo.http('alice', '/j', { json: { a: { toJSON() { for (;;) {} } } } })`,
+      `await kovo.user('alice').fetch('/j', { json: { a: { toJSON() { for (;;) {} } } } })`,
       500,
     )
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
@@ -196,8 +196,8 @@ describe('prove realm membrane snapshot: script code runs only inside the watchd
 
   it('realm shim carriers still resolve by identity (URLSearchParams query / body)', async () => {
     const { sent } = await runScript(`
-      await kovo.http('alice', '/q', { query: new URL('http://x/?w=9').searchParams })
-      await kovo.http('alice', '/f', { method: 'POST', body: new URLSearchParams({ c: '3' }) })
+      await kovo.user('alice').fetch('/q', { query: new URL('http://x/?w=9').searchParams })
+      await kovo.user('alice').fetch('/f', { method: 'POST', body: new URLSearchParams({ c: '3' }) })
     `)
     assert.equal(new URL(sent[0]!.url).search, '?w=9')
     assert.equal(sent[1]!.body, 'c=3')

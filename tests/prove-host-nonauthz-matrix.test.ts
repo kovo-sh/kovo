@@ -323,7 +323,7 @@ const http = (url: string, extra = '', role?: string): string => {
   const call = `kovo.http('anonymous', { method: 'GET', url: kovo.args.base + ${url}${extra} })`
   if (role === undefined) return `await ${call};`
   return role === 'probe'
-    ? `await kovo.diff({ probe: () => ${call} });`
+    ? `await kovo.probe(() => ${call});`
     : `kovo.bind({ ${role}: await ${call} });`
 }
 

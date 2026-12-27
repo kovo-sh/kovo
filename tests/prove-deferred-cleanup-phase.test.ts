@@ -104,9 +104,9 @@ describe('deferred cleanup phase', () => {
       script: `
         let go
         const gate = new Promise(r => { go = r })
-        const later = gate.then(() => kovo.http('alice', { method: 'DELETE', url: '/halted' }))
+        const later = gate.then(() => kovo.user('alice').fetch('/halted', { method: 'DELETE' }))
         afterEach(async () => { go(); await later })
-        await kovo.http('alice', '/read')
+        await kovo.user('alice').fetch('/read')
       `,
     })
     checkPerfBudget({

@@ -41,9 +41,9 @@ async function loopback(evaluates: boolean): Promise<string> {
 
 const BOOLEAN_SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
+  kovo.bind({ baseline: await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+  await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+  await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
 `
 
 async function proveBoolean(origin: string, script = BOOLEAN_SCRIPT) {
@@ -84,7 +84,7 @@ describe('kovo.mint(kind, opts) in a round', () => {
         const o = kovo.mint('victimCanary', { format: 'uuid' })
         const bp = kovo.mint('booleanPair', { baseValue: '1' })
         console.log('pair', [typeof bp.trueArm, typeof bp.falseArm, bp.trueArm !== bp.falseArm].join('/'))
-        await kovo.http('alice', { method: 'POST', url: '/api/x', json: { m, o } })
+        await kovo.user('alice').fetch('/api/x', { method: 'POST', json: { m, o } })
         String(bp)
       `,
     })
@@ -124,7 +124,7 @@ describe('kovo.mint(kind, opts) in a round', () => {
       const out = await host.runProofScript({
         oracle: 'tenancy_canary',
         script: `const opts = JSON.parse('{"${key}":"x"}')
-await kovo.http('alice', { method: 'POST', url: '/x', json: { v: kovo.mint('${kind}', opts) } })`,
+await kovo.user('alice').fetch('/x', { method: 'POST', json: { v: kovo.mint('${kind}', opts) } })`,
       })
       assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
       assert.notEqual(out.preflightRefused, true, kind)

@@ -55,7 +55,7 @@ describe('kovo.http handle admission never runs script code on the host', () => 
     const { notes } = await runScript(`${COUNTING_PROXY}
       Object.setPrototypeOf(Blob.prototype, counting(Object.prototype))
       try {
-        await kovo.http('alice', { method: 'POST', url: '/api/items', json: new Blob(['x']) })
+        await kovo.user('alice').fetch('/api/items', { method: 'POST', json: new Blob(['x']) })
       } catch (e) {
         console.log('err', 'thrown')
       }
@@ -69,7 +69,7 @@ describe('kovo.http handle admission never runs script code on the host', () => 
       const params = new URLSearchParams({ q: '1' })
       Object.setPrototypeOf(URLSearchParams.prototype, counting(Object.prototype))
       try {
-        await kovo.http('alice', { url: '/api/items', query: params })
+        await kovo.user('alice').fetch('/api/items', { query: params })
       } catch (e) {
         console.log('err', 'thrown')
       }
@@ -85,7 +85,7 @@ describe('kovo.http handle admission never runs script code on the host', () => 
       let ran = 0
       URL.prototype.toJSON = function () { ran++; return 'patched' }
       try {
-        await kovo.http('alice', { method: 'POST', url: '/api/items', body: new URL('http://x.test/a') })
+        await kovo.user('alice').fetch('/api/items', { method: 'POST', body: new URL('http://x.test/a') })
       } catch (e) {
         console.log('err', 'thrown')
       }
@@ -111,12 +111,7 @@ describe('kovo.http handle admission never runs script code on the host', () => 
 
   it('positive control: realm and host URLSearchParams carriers still cross by their registry', async () => {
     const { sent } = await runScript(`
-      await kovo.http('alice', {
-        method: 'POST',
-        url: '/api/items',
-        query: new URLSearchParams({ q: '1' }),
-        body: new URLSearchParams({ a: 'b' }),
-      })
+      await kovo.user('alice').fetch('/api/items', { method: 'POST', query: new URLSearchParams({ q: '1' }), body: new URLSearchParams({ a: 'b' }) })
     `)
     assert.equal(sent.length, 1)
     assert.equal(sent[0]!.body, 'a=b')
@@ -136,7 +131,7 @@ describe('fetch takes a standard URL and the benign RequestInit fields', () => {
       console.log('status', String(res.status))
       const u = new URL('/api/y?a=1', kovo.origin)
       u.searchParams.set('b', '2')
-      await kovo.http('alice', u, { mode: 'cors', keepalive: true, priority: 'high', credentials: 'same-origin' })
+      await kovo.user('alice').fetch(u, { mode: 'cors', keepalive: true, priority: 'high', credentials: 'same-origin' })
       await kovo.jar().fetch(new URL('/api/z', kovo.origin), { credentials: 'include' })
     `)
     assert.equal(notes['status'], '200')
@@ -196,7 +191,7 @@ describe('fetch takes a standard URL and the benign RequestInit fields', () => {
       }
       const senders = {
         user: init => owner.fetch('/x', init),
-        http: init => kovo.http('alice', '/x', init),
+        http: init => kovo.user('alice').fetch('/x', init),
         jar: init => kovo.jar().fetch('/x', init),
       }
       for (const [s, send] of Object.entries(senders))

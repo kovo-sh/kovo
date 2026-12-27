@@ -103,26 +103,24 @@ async function prove(t: T, twin: 'vulnerable' | 'clean', mode: 'read' | 'write',
 /** Owner PRG create, the redirected page, the owner JSON readback, then a cross-tenant write probe. */
 const prgWriteScript = (status: 302 | 303) => `
   const v = kovo.mint('victimCanary');
-  const created = await kovo.http('org_a', { method: 'POST', url: '/form/notes?status=${status}',
-    form: { title: 't', body: v } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('org_a').fetch('/form/notes?status=${status}', { method: 'POST', form: { title: 't', body: v } }));
   const location = created.headers['location'];
   const id = location.split('/').pop();
-  await kovo.http('org_a', { method: 'GET', url: location });
-  kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id }) });
+  await kovo.user('org_a').fetch(location);
+  kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes/' + id) });
   const m = kovo.mint('mutationCanary');
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m } }) });
-  kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id }) });
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + id, { method: 'PUT', json: { body: m } }));
+  kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + id) });
 `
 
 /** A setup that never created anything, followed by owner reads and a cross-tenant write probe on a guessed id. */
 const failedSetupScript = (setup: string, reads: string) => `
   const v = kovo.mint('victimCanary');
-  const created = await kovo.http('org_a', ${setup});
-  kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('org_a').fetch(${setup}));
   ${reads}
-  kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes' }) });
+  kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes') });
   const m = kovo.mint('mutationCanary');
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/missing', json: { body: m } }) });
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/missing', { method: 'PUT', json: { body: m } }));
 `
 
 describe('PRG create + owner readback binds the seed (kernel judges)', () => {
@@ -144,21 +142,21 @@ describe('fail closed: a 302 with no readback proving the created canary never b
     [
       'login redirect',
       `{ method: 'POST', url: '/form/expired', form: { title: 't', body: v } }`,
-      `await kovo.http('org_a', { method: 'GET', url: created.headers['location'] });`,
+      `await kovo.user('org_a').fetch(created.headers['location']);`,
       'setup_rejected_non2xx',
     ],
     [
       'failed create, flashed input read once',
       `{ method: 'POST', url: '/form/notes', form: { body: v } }`,
-      `await kovo.http('org_a', { method: 'GET', url: created.headers['location'] });
-       await kovo.http('org_a', { method: 'GET', url: '/form/new' });`,
+      `await kovo.user('org_a').fetch(created.headers['location']);
+       await kovo.user('org_a').fetch('/form/new');`,
       'setup_rejected_non2xx',
     ],
     [
       'failed create, Location reflects the input',
       `{ method: 'POST', url: '/form/echo', form: { title: 't', body: v } }`,
-      `await kovo.http('org_a', { method: 'GET', url: '/api/notes' });
-       await kovo.http('org_a', { method: 'GET', url: created.headers['location'] });`,
+      `await kovo.user('org_a').fetch('/api/notes');
+       await kovo.user('org_a').fetch(created.headers['location']);`,
       'probe_not_ok_or_empty_data',
     ],
   ]

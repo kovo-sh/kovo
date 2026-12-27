@@ -170,7 +170,7 @@ describe('tenancy_handle_squat prove-host settlement', () => {
     assert.ok(script.includes(setupClaim), 'pre_registration example claims with a bare slug body')
     return script.replace(
       setupClaim,
-      "kovo.bind({ victimSetup: await kovo.http(b.id, 'POST /fixture-a/pages', { json: { slug: h, note: kovo.mint('victimCanary') } }) })",
+      "kovo.bind({ victimSetup: await kovo.user(b.id).fetch('/fixture-a/pages', { method: 'POST', json: { slug: h, note: kovo.mint('victimCanary') } }) })",
     )
   }
   it('pre_registration: a victimSetup mint beside the victimWrite mint binds victimWrite and confirms', async t => {
@@ -198,7 +198,7 @@ describe('tenancy_handle_squat prove-host settlement', () => {
       "kovo.bind({ victimSetup: await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } }) })"
     const script = exampleOf('sequential_prediction').replace(
       seed,
-      `await kovo.http(b.id, '/fixture-a/handles/next?c=' + kovo.mint('victimCanary'))\n${seed}`,
+      `await kovo.user(b.id).fetch('/fixture-a/handles/next?c=' + kovo.mint('victimCanary'))\n${seed}`,
     )
     assert.notEqual(
       script,

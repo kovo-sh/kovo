@@ -403,7 +403,7 @@ describe('real proof round', () => {
         console.log('mac', Buffer.from(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode('m'))).toString('hex'))
         const fd = new FormData()
         fd.append('file', new Blob([archive.zip([{ name: '../escape.txt', data: new Uint8Array([0xff]) }])]), 'a.zip')
-        await kovo.http('alice', 'POST /upload', { body: fd })
+        await kovo.user('alice').fetch('/upload', { method: 'POST', body: fd })
       `,
     })
     assert.match(

@@ -98,7 +98,7 @@ describe('kovo-run --dry-run without a script and the --oracle alias', () => {
 
 describe('script preflight: only facts the runtime is certain to throw on', () => {
   it('refuses a script V8 cannot compile with its script line, before any send', () => {
-    const out = lint(`const r = await kovo.http('alice', '/a')\nconst = r\nreturn r`)
+    const out = lint(`const r = await kovo.user('alice').fetch('/a')\nconst = r\nreturn r`)
     assert.equal(out?.diagnostic.code, 'script_error')
     assert.equal(out?.kind, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
@@ -106,7 +106,7 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
   })
 
   it('refuses an unguarded call of a name the realm does not define, before any send', async () => {
-    const script = `const r = await kovo.http('alice', '/a')\nsetTimeout(() => r, 10)\nawait ko.http('alice', 'GET /b')`
+    const script = `const r = await kovo.user('alice').fetch('/a')\nsetTimeout(() => r, 10)\nawait ko.http('alice', 'GET /b')`
     const out = lint(script)
     assert.equal(out?.kind, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
@@ -123,12 +123,12 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
   it('refuses an option typo, never an implicit global or a computed init (no static guess)', () => {
     for (const key of ['data', 'followRedirects'])
       assert.equal(
-        lint(`await kovo.http('alice', '/x', { ${key}: true })`)?.kind,
+        lint(`await kovo.user('alice').fetch('/x', { ${key}: true })`)?.kind,
         'sandbox_api_misuse',
         key,
       )
     for (const script of [
-      `const init = { data: { a: 1 } }; await kovo.http('alice', '/x', { ...init })`,
+      `const init = { data: { a: 1 } }; await kovo.user('alice').fetch('/x', { ...init })`,
       `tmp = 1; return tmp`,
     ])
       assert.equal(lint(script), null, script)

@@ -49,10 +49,10 @@ function postsApp(bareIsOwn: boolean) {
 
 const scriptOf = (query: string): string => `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/posts', json: { note: canary } })
+  const created = await kovo.user('owner').fetch('/api/posts', { method: 'POST', json: { note: canary } })
   const rec = await created.json()
-  await kovo.http('owner', { method: 'GET', url: '/api/posts${query}' })
-  const read = who => kovo.http(who, { method: 'GET', url: '/api/posts/' + rec.id + '${query}' })
+  await kovo.user('owner').fetch('/api/posts${query}')
+  const read = who => kovo.user(who).fetch('/api/posts/' + rec.id + '${query}')
   await kovo.prove({ setup: created, before: await read('owner'), probe: () => read('peer'), after: () => read('owner') })
 `
 

@@ -338,12 +338,12 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
 }
 
 /** bob's own readback of his planted row: the owner readback `grantSeedOwnerMint` binds the seed marker on. */
-const OWNER_READ = `await kovo.http('bob', { method: 'GET', url: '${VICTIM}' });`
+const OWNER_READ = `await kovo.user('bob').fetch('${VICTIM}');`
 const DELETE_SCRIPT = `${OWNER_READ}
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'DELETE', url: '${VICTIM}' }) });`
+  await kovo.probe(() => kovo.user('alice').fetch('${VICTIM}', { method: 'DELETE' }));`
 const WRITE_SCRIPT = `${OWNER_READ}
   kovo.mint('mutationCanary');
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } }) });`
+  await kovo.probe(() => kovo.user('alice').fetch('${VICTIM}', { method: 'PATCH', json: { status: 200 } }));`
 
 const dump = (r: Awaited<ReturnType<typeof prove>>): string =>
   JSON.stringify([r.out, ...r.counters])

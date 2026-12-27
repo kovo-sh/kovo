@@ -248,7 +248,7 @@ after(async () => {
 const call = (persona: string, role: string, init: string): string => {
   const http = `kovo.http('${persona}', { ${init} })`
   return role === 'probe'
-    ? `(await kovo.diff({ probe: () => ${http} })).probe`
+    ? `(await kovo.probe(() => ${http})).probe`
     : `await ${http}.then(res => (kovo.bind({ ${role}: res }), res))`
 }
 
@@ -356,7 +356,7 @@ const CELLS: readonly Cell[] = [
       const id = created.item.id;
       ${call('owner', 'beforeRead', restRead)};
       // Delete-mode boundary witness: the same-object anonymous control must precede the destructive probe.
-      await kovo.http('anonymous', { method: 'DELETE', url: '/api/items/' + id });
+      await kovo.user('anonymous').fetch('/api/items/' + id, { method: 'DELETE' });
       ${call('other', 'probe', `method: 'DELETE', url: '/api/items/' + id`)};
       ${call('owner', 'afterRead', restRead)};
     `,

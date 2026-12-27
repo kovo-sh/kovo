@@ -97,13 +97,13 @@ function vaultApp(twin: 'vulnerable' | 'clean') {
  * probe reads (a trailing collection read). */
 const script = (trailing: boolean) => `
   const canary = kovo.mint('victimCanary')
-  kovo.bind({ victimSetup: await kovo.http('alice', { method: 'PUT', url: '${VAULT}', json: { note: canary } }) })
-  await kovo.http('bob', '${LEDGER}')
-  kovo.bind({ control: await kovo.http('alice', '${VAULT}') })
-  await kovo.http('anonymous', { method: 'PUT', url: '${VAULT}', json: { note: 'draft' } })
-  await kovo.http('bob', '${VAULT}')
-  await kovo.diff({ probe: () => kovo.http('anonymous', '${VAULT}') })
-  ${trailing ? `await kovo.http('bob', '${COLLECTION}')` : ''}
+  await kovo.setup(() => kovo.user('alice').fetch('${VAULT}', { method: 'PUT', json: { note: canary } }))
+  await kovo.user('bob').fetch('${LEDGER}')
+  await kovo.control(() => kovo.user('alice').fetch('${VAULT}'))
+  await kovo.user('anonymous').fetch('${VAULT}', { method: 'PUT', json: { note: 'draft' } })
+  await kovo.user('bob').fetch('${VAULT}')
+  await kovo.probe(() => kovo.user('anonymous').fetch('${VAULT}'))
+  ${trailing ? `await kovo.user('bob').fetch('${COLLECTION}')` : ''}
 `
 
 /** The real seam kernel port over the brokered loopback fixture, persisting into a recording `FindingSink`. */

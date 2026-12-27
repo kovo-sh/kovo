@@ -170,8 +170,8 @@ describe('several kovo.prove calls in one script', () => {
     )
     const { host, counters } = loopbackProveHost(t, origin, PERSONAS)
     const script = `
-      const read = id => () => kovo.http('peer', { method: 'GET', url: '/api/items/' + id })
-      await kovo.http('owner', { method: 'GET', url: '/api/items/7' })
+      const read = id => () => kovo.user('peer').fetch('/api/items/' + id)
+      await kovo.user('owner').fetch('/api/items/7')
       ${proves}
     `
     return { counters, out: await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script }) }
@@ -180,7 +180,7 @@ describe('several kovo.prove calls in one script', () => {
   it('rejects ambiguous_probe_tag naming every step that fills the probe slot', async t => {
     const { out, counters } = await run(
       t,
-      'await kovo.prove({ probe: read(7) }); await kovo.prove({ probe: read(8) })',
+      'await kovo.probe(read(7)); await kovo.prove({ probe: read(8) })',
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'ambiguous_probe_tag', JSON.stringify(out))
@@ -190,7 +190,7 @@ describe('several kovo.prove calls in one script', () => {
   })
 
   it('clean twin: one kovo.prove call settles its probe and rejects on its own facts (0 FP)', async t => {
-    const { out, counters } = await run(t, 'await kovo.prove({ probe: read(7) })')
+    const { out, counters } = await run(t, 'await kovo.probe(read(7))')
     assert.equal(out.confirmed, false)
     assert.notEqual(out.reasonCode, 'ambiguous_probe_tag', JSON.stringify(out))
     assert.equal(counters.get('coding_prove.universal.ambiguous_probe_tag') ?? 0, 0)

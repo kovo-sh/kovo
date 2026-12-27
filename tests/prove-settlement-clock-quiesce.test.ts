@@ -259,7 +259,7 @@ describe('prove host: every settled round arms the barrier-bounded settlement cl
         return { status: 200, headers: {}, body: '{}' }
       },
     })
-    const script = `await kovo.http('anonymous', { method: 'GET', url: '/api/items' })`
+    const script = `await kovo.user('anonymous').fetch('/api/items')`
     const run = () => prove.runProofScript({ oracle: 'tenancy_canary', timeoutMs: 2_000, script })
     return { run, counters: sink.counters }
   }

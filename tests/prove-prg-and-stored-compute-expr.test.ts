@@ -68,19 +68,19 @@ function notesApp(renders: string[]): Handler {
 
 const queryScript = (board: string, idOf: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-  kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render?signature=0') })
-  const c = await kovo.http('anonymous', '/${board}/notes', { method: 'POST', json: { body: m.benign } })
-  kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render?signature=' + ${idOf.replace('R', 'c')}) })
-  const r = await kovo.http('anonymous', '/${board}/notes', { method: 'POST', json: { body: m.expr } })
-  kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render?signature=' + ${idOf.replace('R', 'r')}) })
+  kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render?signature=0') })
+  const c = await kovo.user('anonymous').fetch('/${board}/notes', { method: 'POST', json: { body: m.benign } })
+  kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render?signature=' + ${idOf.replace('R', 'c')}) })
+  const r = await kovo.user('anonymous').fetch('/${board}/notes', { method: 'POST', json: { body: m.expr } })
+  kovo.bind({ afterRead: await kovo.user('anonymous').fetch('/${board}/render?signature=' + ${idOf.replace('R', 'r')}) })
 `
 const prgScript = (board: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
   const idOf = res => new URL(res.headers.get('location'), kovo.origin).pathname.split('/').filter(Boolean)[2]
-  const view = res => kovo.http('org_a', '/${board}/notes/' + idOf(res) + '/render').then(x => (kovo.bind({ afterRead: x }), x))
-  kovo.bind({ afterRead: await kovo.http('org_a', '/${board}/notes/0/render') })
-  await view(await kovo.http('org_a', '/${board}/notes', { method: 'POST', json: { body: m.benign } }))
-  await view(await kovo.http('org_a', '/${board}/notes', { method: 'POST', json: { body: m.expr } }))
+  const view = res => kovo.user('org_a').fetch('/${board}/notes/' + idOf(res) + '/render').then(x => (kovo.bind({ afterRead: x }), x))
+  kovo.bind({ afterRead: await kovo.user('org_a').fetch('/${board}/notes/0/render') })
+  await view(await kovo.user('org_a').fetch('/${board}/notes', { method: 'POST', json: { body: m.benign } }))
+  await view(await kovo.user('org_a').fetch('/${board}/notes', { method: 'POST', json: { body: m.expr } }))
 `
 const PERSONAS = {
   org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
@@ -148,10 +148,9 @@ describe('tenancy read: unbound PRG seed + bare digit Location id', () => {
       mode: 'read',
       script: `
         const c = kovo.mint('victimCanary')
-        const r = await kovo.http('org_a', '/items', { method: 'POST', json: { name: c } })
-        kovo.bind({ victimSetup: r })
+        const r = await kovo.setup(() => kovo.user('org_a').fetch('/items', { method: 'POST', json: { name: c } }))
         const id = String(r.headers.get('location')).split('/').pop()
-        await kovo.diff({ probe: () => kovo.http('org_b', '/items/' + id) })
+        await kovo.probe(() => kovo.user('org_b').fetch('/items/' + id))
       `,
     })
     const text = JSON.stringify(out)

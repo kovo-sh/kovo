@@ -64,8 +64,8 @@ describe('explore planted-canary radar (grant_seed, tenant-exclusive)', () => {
   test('a cross-tenant read of a planted marker is a masked foreign hit and bumps the counter', async () => {
     const { out, counters } = await runRound(
       [
-        "await kovo.http('bob', '/api/rows/deep')",
-        "await kovo.http('bob', '/api/rows/shallow')",
+        "await kovo.user('bob').fetch('/api/rows/deep')",
+        "await kovo.user('bob').fetch('/api/rows/shallow')",
       ].join('\n'),
     )
     const [deep, shallow] = out.exchanges
@@ -85,9 +85,9 @@ describe('explore planted-canary radar (grant_seed, tenant-exclusive)', () => {
   test('the owner and a same-tenant colleague are never foreign; the owner preview stays unmasked', async () => {
     const { out, counters } = await runRound(
       [
-        "await kovo.http('alice', '/api/rows/shallow')",
-        "await kovo.http('carol', '/api/rows/shallow')",
-        "await kovo.http('carol', '/api/rows/deep')",
+        "await kovo.user('alice').fetch('/api/rows/shallow')",
+        "await kovo.user('carol').fetch('/api/rows/shallow')",
+        "await kovo.user('carol').fetch('/api/rows/deep')",
       ].join('\n'),
     )
     for (const ex of out.exchanges) assert.deepEqual(ex.foreignCanaryHits, [], ex.persona)

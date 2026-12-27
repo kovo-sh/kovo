@@ -46,7 +46,7 @@ describe('prove realm snapshot: only a registry-resolved shim crosses by referen
       let ran = 0
       URL.prototype.toJSON = function () { ran++; return 'patched' }
       try {
-        await kovo.http('alice', { method: 'POST', url: '/api/items', body: new URL('http://x.test/a') })
+        await kovo.user('alice').fetch('/api/items', { method: 'POST', body: new URL('http://x.test/a') })
       } catch (e) {
         console.log('err', 'thrown')
       }
@@ -62,7 +62,7 @@ describe('prove realm snapshot: only a registry-resolved shim crosses by referen
       const blob = new Blob(['x'])
       Object.defineProperty(blob, 'k', { get() { ran++; return 'v' }, enumerable: true })
       try {
-        await kovo.http('alice', { url: '/api/items', query: blob })
+        await kovo.user('alice').fetch('/api/items', { query: blob })
       } catch (e) {
         console.log('err', 'thrown')
       }
@@ -76,12 +76,7 @@ describe('prove realm snapshot: only a registry-resolved shim crosses by referen
 
   it('positive control: a realm URLSearchParams body / query still crosses by its host registry', async () => {
     const { sent } = await runScript(`
-      await kovo.http('alice', {
-        method: 'POST',
-        url: '/api/items',
-        query: new URLSearchParams({ q: '1' }),
-        body: new URLSearchParams({ a: 'b' }),
-      })
+      await kovo.user('alice').fetch('/api/items', { method: 'POST', query: new URLSearchParams({ q: '1' }), body: new URLSearchParams({ a: 'b' }) })
     `)
     assert.equal(sent.length, 1)
     assert.equal(sent[0]!.body, 'a=b')

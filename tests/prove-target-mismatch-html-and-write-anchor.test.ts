@@ -108,8 +108,8 @@ describe('probe_target_object_mismatch carries no host repair prose', () => {
       oracle: 'tenancy_canary',
       mode: 'read',
       script: `
-        kovo.bind({ victimSetup: await kovo.http('alice', { method: 'POST', url: '/items', json: { body: kovo.mint('victimCanary') } }) });
-        await kovo.diff({ probe: () => kovo.http('bob', { method: 'GET', url: '/items/it_77ab30e512' }) });
+        await kovo.setup(() => kovo.user('alice').fetch('/items', { method: 'POST', json: { body: kovo.mint('victimCanary') } }));
+        await kovo.probe(() => kovo.user('bob').fetch('/items/it_77ab30e512'));
       `,
     })
     assert.equal(out.confirmed, false)
