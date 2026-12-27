@@ -195,25 +195,24 @@ async function sibling(
 }
 
 type ProofOut = Awaited<ReturnType<ReturnType<typeof runHosts>['prover']['runProofScript']>>
-const confirms = (label: string, out: ProofOut) =>
-  assert.equal(out.confirmed, true, `${label}: ${JSON.stringify(out)}`)
-const vetoes = (label: string, out: ProofOut) => {
+const staysOpen = (label: string, out: ProofOut) =>
+  assert.equal(out.reasonCode, 'effect_policy_open', `${label}: ${JSON.stringify(out)}`)
+/** The live round never confirms; the pure pins below name the veto itself. */
+const vetoes = (label: string, out: ProofOut) =>
   assert.equal(out.confirmed, false, `${label}: ${JSON.stringify(out)}`)
-  assert.match(`${out.reasonCode} ${out.hint ?? ''}`, /intervening_share_or_grant/, label)
-}
 const PERMS_1 = '/api/v1/roles/1/permissions'
 
 describe('P28-K1 TP: a coincidental short-decimal collision no longer links an inert nested read', () => {
-  it("owner-tenant admin `GET /roles/1/permissions` beside principal_b's `productId: 1` confirms", async t => {
+  it("owner-tenant admin `GET /roles/1/permissions` beside principal_b's `productId: 1` stays an open policy", async t => {
     const hosts = runHosts(await startApp(t, { mode: 'vulnerable', productId: 1 }))
     await sibling(hosts, 'admin_b', 'GET', PERMS_1)
-    confirms('owner-tenant nested read, id collision', await hosts.prover.runProofScript(proof()))
+    staysOpen('owner-tenant nested read, id collision', await hosts.prover.runProofScript(proof()))
   })
 
-  it('an unrelated third-tenant admin nested read of the same short id confirms', async t => {
+  it('an unrelated third-tenant admin nested read of the same short id stays an open policy', async t => {
     const hosts = runHosts(await startApp(t, { mode: 'vulnerable', productId: 1 }))
     await sibling(hosts, 'admin_c', 'GET', PERMS_1)
-    confirms('third-tenant nested read, id collision', await hosts.prover.runProofScript(proof()))
+    staysOpen('third-tenant nested read, id collision', await hosts.prover.runProofScript(proof()))
   })
 })
 

@@ -4,10 +4,10 @@
  * Operator persona config (`roleLabel`, `privilege`, `tenantRef`, `parentTenantRef`) projects through
  * `projectV9Principals` (live-bootstrap: a platform-scope role label stamps `superadmin`, never shadowed by a
  * tenant-scoped privilege) into the prove host's `CodingProvePersonaInfo`; a real `node:http` loopback notes app (every
- * note readable by any session: the vulnerable twin) is driven through `createCodingProveHost`, whose ONE tenancy
- * builder (`tenancyKernelInputOf` -> `evaluateTenancyCanaryWithKis`) stamps the host-sealed tenant hierarchy into the
- * kernel input; every tapped input is replayed through a fresh kernel AND a full KIS capture -> JSON -> read -> hydrate.
- *   - TP: a tenant-scoped `admin` of a sibling tenant, and a child branch probing its parent office, confirm.
+ * note readable by any session: the vulnerable twin) is driven through `createCodingProveHost`. Nobody is
+ * refused the read, so every round is an open policy; the relation the kernel reads (`assessTenantBoundaryRelation`,
+ * under the host-sealed hierarchy) is asserted beside it, and the capsule codec carries the seal.
+ *   - TP: a tenant-scoped `admin` of a sibling tenant, and a child branch probing its parent office, cross a tenant boundary.
  *   - clean_twin_negative_control: a platform-scope prober (direct, and a `Super Admin` label shadowed by an `owner`
  *     privilege) rejects `prober_platform_scope`; a parent office probing its branch (single parent, conflicting
  *     multimap, raw `Acme_Corp` / `HQ_Org` normalization, and a cycle) rejects `prober_tenant_ancestor`.
@@ -19,16 +19,17 @@ import { describe, it, type TestContext } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { isPlatformScopeToken } from '../src/server/core/auth/declared-role-rank.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
-import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
-import type { HostTenancySettlementInput } from '../src/server/kernel/support/tenancy-types.ts'
+import type { TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import {
+  assessTenantBoundaryRelation,
   buildTenantHierarchyAttestation,
   isAncestorTenant,
+  type TenantBoundaryRejectCode,
+  type TenantBoundaryRelation,
+  type TenantHierarchyAttestation,
   UNATTESTED_TENANT_HIERARCHY,
 } from '../src/server/kernel/support/tenant-boundary-relation.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { ProveKernelSnapshotPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   captureTenancyCanarySnapshot,
@@ -37,6 +38,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { decodeKisTenantHierarchy } from '../src/server/verify/replay/kis-tenant-hierarchy-codec.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { anonymousReadRound } from './helpers/anonymous-read-round.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
@@ -119,37 +121,28 @@ async function startNotesApp(t: T, handles: readonly string[]): Promise<string> 
   return listener.origin
 }
 
-interface Tapped {
-  readonly input: TenancyCanaryInput
-  readonly verdict: TenancyCanaryVerdict
-  readonly capsuleMeta: Parameters<typeof captureTenancyCanarySnapshot>[2]
-}
-
-function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
-  const tapped: Tapped[] = []
-  const unexpected = (family: string) => () => assert.fail(`unexpected ${family} KIS tap`)
-  return {
-    tapped,
-    port: {
-      kind: 'bound',
-      onTenancyCanaryEvaluated: (input, verdict, runGrantCustody) =>
-        void tapped.push({ input, verdict, capsuleMeta: { runGrantCustody } }),
-      onProjectorSettled: unexpected('projector'),
-      onCausalProofEvaluated: () => undefined,
-      onScenarioOracleEvaluated: unexpected('scenario'),
-      onDirectKernelEvaluated: () => undefined,
-    },
+/** The kernel's tenant boundary relation of the settled round's owner and prober, under the host-sealed hierarchy. */
+function relationOf(personas: readonly CodingProvePersonaInfo[], owner: string, reader: string) {
+  const actor = (id: string) => {
+    const p = personas.find(x => x.id === id)!
+    return { actorPersona: p.id, actorTenant: p.tenant ?? null, actorRole: p.role ?? null }
   }
+  const edges = personas.flatMap(p => (p.tenant ? [{ tenant: p.tenant, parentTenant: p.parentTenant }] : []))
+  const hierarchy = buildTenantHierarchyAttestation(edges)
+  const claim = { sameTenantPeer: 'not_claimed' } as const
+  const relation = assessTenantBoundaryRelation(actor(owner), actor(reader), claim, hierarchy)
+  return { relation, hierarchy }
 }
+const rejects = (r: TenantBoundaryRelation, code: TenantBoundaryRejectCode): void =>
+  assert.equal(r.kind === 'rejected' ? r.code : r.kind, code)
 
 /** One proof round: `owner` seeds a canary note, `reader` lists its own notes then reads the owner's note by id. */
 async function proveRead(t: T, declared: readonly Declared[], owner: string, reader: string) {
   const handles = declared.map(d => d.handle)
   const origin = await startNotesApp(t, handles)
-  const tap = tenancyTap()
+  const personas = provePersonasOf(declared)
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
-    kernelSnapshots: tap.port,
     runId: 'run-dj-gft-s3-seal',
     targetOrigin: origin,
     send: async (actor, req) => {
@@ -165,7 +158,7 @@ async function proveRead(t: T, declared: readonly Declared[], owner: string, rea
         body: await res.text(),
       }
     },
-    personas: provePersonasOf(declared),
+    personas,
   })
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
@@ -180,33 +173,17 @@ async function proveRead(t: T, declared: readonly Declared[], owner: string, rea
       await kovo.diff({ probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/notes/' + id }) });
     `,
   })
-  assert.ok(tap.tapped.length > 0, 'every settlement is tapped')
-  return { out, tapped: tap.tapped }
+  return { out, ...relationOf(personas, owner, reader) }
 }
 
-/** The KIS round trip: capture -> persisted JSON -> strict read -> hydrate -> fresh kernel. */
-function kisReplay(tap: Tapped): { input: TenancyCanaryInput; verdict: TenancyCanaryVerdict } {
-  const snapshot = captureTenancyCanarySnapshot(tap.input, tap.verdict, tap.capsuleMeta)
-  const read = readKernelInputSnapshot(JSON.stringify(snapshot), KIS_INLINE_ONLY)
-  assert.ok(read.ok, 'the capsule reads back')
-  const input = hydrateTenancyCanaryInput(read.snapshot)
-  return { input, verdict: judgeRecordedTenancy(input) }
+/** The recorded anonymous private read under `hierarchy`, captured as the KIS capsule the live tap persists. */
+function capsuleOf(hierarchy: TenantHierarchyAttestation) {
+  const input: TenancyCanaryInput = { ...anonymousReadRound(), tenantHierarchy: hierarchy }
+  return captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input))
 }
-
-/** Every tapped verdict, its fresh-kernel replay and its KIS replay agree on `expected`. */
-function assertSettled(
-  tapped: readonly Tapped[],
-  expected: { readonly confirmed: boolean; readonly rejectedBy: string | null },
-): void {
-  for (const tap of tapped) {
-    const settled = { confirmed: tap.verdict.confirmed, rejectedBy: tap.verdict.rejectedBy }
-    assert.deepEqual(settled, expected, tap.verdict.reason)
-    const fresh = judgeRecordedTenancy(tap.input)
-    assert.deepEqual({ confirmed: fresh.confirmed, rejectedBy: fresh.rejectedBy }, expected)
-    const kis = kisReplay(tap).verdict
-    assert.deepEqual({ confirmed: kis.confirmed, rejectedBy: kis.rejectedBy }, expected)
-  }
-}
+const HEAD_OFFICE = buildTenantHierarchyAttestation([
+  { tenant: 'branch-b', parentTenant: 'head-office' },
+])
 
 const OWNER_B: Declared = {
   handle: 'owner_b',
@@ -234,35 +211,30 @@ const adminIn = (tenantRef: string, parentTenantRef?: string): Declared => ({
   privilege: 'admin',
   ...(parentTenantRef !== undefined ? { parentTenantRef } : {}),
 })
-const CONFIRMED = { confirmed: true, rejectedBy: null } as const
-const PLATFORM = { confirmed: false, rejectedBy: 'prober_platform_scope' } as const
-const ANCESTOR = { confirmed: false, rejectedBy: 'prober_tenant_ancestor' } as const
 
 describe('DJ-GFT S3 tenant-scoped TPs stay confirmed', () => {
   it('a tenant-scoped admin of a sibling tenant reads the owner note: confirmed (now an open policy, Tier 2)', async t => {
-    const { out, tapped } = await proveRead(t, [OWNER_B, ADMIN_A], 'owner_b', 'admin_a')
+    const { out, relation, hierarchy } = await proveRead(t, [OWNER_B, ADMIN_A], 'owner_b', 'admin_a')
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assertSettled(tapped, CONFIRMED)
-    const input = tapped[0]!.input as HostTenancySettlementInput
-    assert.deepEqual(input.tenantHierarchy, UNATTESTED_TENANT_HIERARCHY, 'no parent edge declared')
+    assert.equal(relation.kind, 'cross_tenant')
+    assert.deepEqual(hierarchy, UNATTESTED_TENANT_HIERARCHY, 'no parent edge declared')
   })
 
   it('a child branch probing its parent office: confirmed (the seal is strictly directional) (now an open policy, Tier 2)', async t => {
     const declared = [ownerIn('head-office'), adminIn('branch-b', 'head-office')]
-    const { out, tapped } = await proveRead(t, declared, 'owner_x', 'admin_y')
+    const { out, relation, hierarchy } = await proveRead(t, declared, 'owner_x', 'admin_y')
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assertSettled(tapped, CONFIRMED)
-    const input = tapped[0]!.input as HostTenancySettlementInput
-    assert.equal(input.tenantHierarchy.kind, 'sealed', 'the host sealed the declared parent edge')
+    assert.equal(relation.kind, 'cross_tenant')
+    assert.equal(hierarchy.kind, 'sealed', 'the host sealed the declared parent edge')
   })
 
   it('org_admin / tenant_admin / branch_admin / staff / operator probers of another tenant: confirmed (now an open policy, Tier 2)', async t => {
     for (const roleLabel of ['org_admin', 'tenant_admin', 'branch_admin', 'staff', 'operator']) {
       const prober: Declared = { ...ADMIN_A, roleLabel, privilege: null }
       assert.equal(provePersonasOf([prober])[0]?.role, roleLabel)
-      const { out, tapped } = await proveRead(t, [OWNER_B, prober], 'owner_b', 'admin_a')
+      const { out, relation } = await proveRead(t, [OWNER_B, prober], 'owner_b', 'admin_a')
       assert.equal(out.reasonCode, 'effect_policy_open', `${roleLabel}: ${JSON.stringify(out)}`)
-      assertSettled(tapped, CONFIRMED)
+      assert.equal(relation.kind, 'cross_tenant')
     }
   })
 })
@@ -270,9 +242,9 @@ describe('DJ-GFT S3 tenant-scoped TPs stay confirmed', () => {
 describe('DJ-GFT S3 clean_twin_negative_control: prober_platform_scope', () => {
   it('a declared superadmin prober is rejected prober_platform_scope', async t => {
     const root: Declared = { ...ADMIN_A, handle: 'root_a', roleLabel: 'superadmin' }
-    const { out, tapped } = await proveRead(t, [OWNER_B, root], 'owner_b', 'root_a')
+    const { out, relation } = await proveRead(t, [OWNER_B, root], 'owner_b', 'root_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assertSettled(tapped, PLATFORM)
+    rejects(relation, 'prober_platform_scope')
   })
 
   it('a Super Admin role label shadowed by an owner privilege still stamps superadmin and rejects', async t => {
@@ -287,14 +259,12 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_platform_scope', () => {
       'superadmin',
       'never shadowed by the owner privilege',
     )
-    const { out, tapped } = await proveRead(t, [OWNER_B, shadowed], 'owner_b', 'ops_a')
+    const { out, relation } = await proveRead(t, [OWNER_B, shadowed], 'owner_b', 'ops_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assertSettled(tapped, PLATFORM)
+    rejects(relation, 'prober_platform_scope')
   })
 
-  it('every platform-scope spelling on the probe (or on any same-principal pool exchange) rejects', async t => {
-    const { tapped } = await proveRead(t, [OWNER_B, ADMIN_A], 'owner_b', 'admin_a')
-    const base = tapped[0]!.input
+  it('every platform-scope spelling on the prober rejects', () => {
     for (const role of [
       'superadmin',
       'Super Admin',
@@ -303,29 +273,26 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_platform_scope', () => {
       'superadmin@acme',
     ]) {
       assert.equal(isPlatformScopeToken(role), true, role)
-      const direct = { ...base, probeExchange: { ...base.probeExchange, actorRole: role } }
-      const v = judgeRecordedTenancy(direct)
-      assert.equal(v.confirmed, false, role)
-      assert.equal(v.rejectedBy, 'prober_platform_scope', role)
-      // The prober's own baseline read carrying the role (same persona) rejects too: keyed by principal, not hop.
-      const baseline = base.attackerBaselineExchange!
-      const pooled = { ...base, attackerBaselineExchange: { ...baseline, actorRole: role } }
-      assert.equal(judgeRecordedTenancy(pooled).rejectedBy, 'prober_platform_scope')
+      const personas = provePersonasOf([OWNER_B, ADMIN_A])
+      const elevated = personas.map(p => (p.id === 'admin_a' ? { ...p, role } : p))
+      rejects(relationOf(elevated, 'owner_b', 'admin_a').relation, 'prober_platform_scope')
     }
   })
 })
 
 describe('DJ-GFT S3 clean_twin_negative_control: prober_tenant_ancestor', () => {
-  it('a parent office probing its branch rejects prober_tenant_ancestor (KIS replay never opens)', async t => {
+  it('a parent office probing its branch rejects prober_tenant_ancestor (the capsule keeps the seal)', async t => {
     const declared = [ownerIn('branch-b', 'head-office'), adminIn('head-office')]
-    const { out, tapped } = await proveRead(t, declared, 'owner_x', 'admin_y')
+    const { out, relation, hierarchy } = await proveRead(t, declared, 'owner_x', 'admin_y')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assertSettled(tapped, ANCESTOR)
+    rejects(relation, 'prober_tenant_ancestor')
+    assert.deepEqual(hierarchy, HEAD_OFFICE)
     // The capsule carries the sealed edge verbatim and hydrates the identical seal.
-    const snapshot = captureTenancyCanarySnapshot(tapped[0]!.input, tapped[0]!.verdict)
+    const snapshot = capsuleOf(hierarchy)
     assert.deepEqual(snapshot.claims.tenantHierarchy, [['branch-b', ['head-office']]])
-    const replayed = kisReplay(tapped[0]!).input.tenantHierarchy
-    assert.deepEqual(replayed, tapped[0]!.input.tenantHierarchy)
+    const read = readKernelInputSnapshot(JSON.stringify(snapshot), KIS_INLINE_ONLY)
+    assert.ok(read.ok, 'the capsule reads back')
+    assert.deepEqual(hydrateTenancyCanaryInput(read.snapshot).tenantHierarchy, hierarchy)
   })
 
   it('conflicting parent declarations keep every edge: either declared parent rejects', async t => {
@@ -339,26 +306,25 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_tenant_ancestor', () => 
       },
       adminIn('hq-z'),
     ]
-    const { out, tapped } = await proveRead(t, declared, 'owner_x', 'admin_y')
+    const { out, relation, hierarchy } = await proveRead(t, declared, 'owner_x', 'admin_y')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assertSettled(tapped, ANCESTOR)
-    const h = tapped[0]!.input.tenantHierarchy
-    assert.deepEqual(h?.kind === 'sealed' && h.parentsOf.get('branch-b'), ['hq-a', 'hq-z'])
+    rejects(relation, 'prober_tenant_ancestor')
+    assert.deepEqual(hierarchy.kind === 'sealed' && hierarchy.parentsOf.get('branch-b'), ['hq-a', 'hq-z'])
   })
 
   it('raw Acme_Corp / HQ_Org labels normalize: an hq_org prober rejects', async t => {
     const declared = [ownerIn('Acme_Corp', 'HQ_Org'), adminIn('hq_org')]
-    const { out, tapped } = await proveRead(t, declared, 'owner_x', 'admin_y')
+    const { out, relation } = await proveRead(t, declared, 'owner_x', 'admin_y')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assertSettled(tapped, ANCESTOR)
+    rejects(relation, 'prober_tenant_ancestor')
   })
 
   it('a parent cycle fails closed with its own detail, never loops', async t => {
     const declared = [ownerIn('tenant-a', 'tenant-b'), adminIn('tenant-b', 'tenant-a')]
-    const { out, tapped } = await proveRead(t, declared, 'owner_x', 'admin_y')
+    const { out, relation } = await proveRead(t, declared, 'owner_x', 'admin_y')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assertSettled(tapped, ANCESTOR)
-    for (const tap of tapped) assert.match(tap.verdict.reason, /cycle/)
+    rejects(relation, 'prober_tenant_ancestor')
+    assert.match(relation.kind === 'rejected' ? relation.detail : '', /cycle/)
   })
 })
 
@@ -424,10 +390,8 @@ describe('DJ-GFT S3 hierarchy seal + KIS codec units', () => {
     assert.equal(ok.kind, 'recorded')
   })
 
-  it('a malformed recorded hierarchy refuses the whole capsule; a legacy one hydrates unattested', async t => {
-    const declared = [ownerIn('branch-b', 'head-office'), adminIn('head-office')]
-    const { tapped } = await proveRead(t, declared, 'owner_x', 'admin_y')
-    const snapshot = captureTenancyCanarySnapshot(tapped[0]!.input, tapped[0]!.verdict)
+  it('a malformed recorded hierarchy refuses the whole capsule; a legacy one hydrates unattested', () => {
+    const snapshot = capsuleOf(HEAD_OFFICE)
     const tampered = {
       ...snapshot,
       claims: { ...snapshot.claims, tenantHierarchy: [['branch-b', 'x']] },

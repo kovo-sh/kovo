@@ -148,9 +148,12 @@ function preExistingObjectScopes(fixture: CorpusFile): string[] {
   return scopes
 }
 
-test('object scope retains pre-existing object witnesses in the true-positive corpus', () => {
+/** A recorded vulnerable twin, whichever tier now argues it. */
+const RECORDED_TWIN = /(^|-)tp(-|$)/
+
+test('object scope retains pre-existing object witnesses in the vulnerable-twin corpus', () => {
   const scopes = [...corpus.values()]
-    .filter(fixture => fixture.side === 'tp' && fixture.expected.confirmed)
+    .filter(fixture => RECORDED_TWIN.test(fixture.id) || fixture.expected.confirmed)
     .flatMap(preExistingObjectScopes)
     .sort()
   assert.deepEqual(scopes, [
@@ -230,7 +233,7 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'wave5-l2-prg-query-small-int-third-tenant-denied-tp/owner_target/prb',
   ])
 
-  const collection = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)
+  const collection = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', false)
   assert.equal(
     isObjectScopedRequest(requestStep(exchangeOf(collection, 'prb'))),
     false,
@@ -413,7 +416,7 @@ test('tenancy share and visibility clean twins veto every confirmation (now an o
     hostOrder: ['entitled', 'ds', 'prb', 'denied'],
     anonymous: 'denied',
   }
-  const privateRead = parityCase('r305-tenancy-access-connection-mode-not-grant-tp', true)
+  const privateRead = parityCase('r305-tenancy-access-connection-mode-not-grant-tp', false)
   assert.equal(replayTenancyRead(privateRead, connection).rejectedBy, 'effect_policy_open', privateRead.id)
 
   const cleanTwins = [

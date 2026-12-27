@@ -160,9 +160,9 @@ async function run(
 }
 
 describe('PRG siblingSlotValues: no reference at the id slot is exempt as a route', () => {
-  it('confirming pin: a change page whose nav sits off the id slot binds and confirms (now an open policy, Tier 2)', async t => {
+  it('a change page whose nav sits off the id slot never confirms', async t => {
     const out = await run(t, 'off-slot')
-    assert.equal(out.reasonCode, 'effect_policy_open', `${out.reasonCode}: ${String(out.hint ?? '')}`)
+    assert.equal(out.confirmed, false, `${out.reasonCode}: ${String(out.hint ?? '')}`)
   })
   for (const twin of [
     'create-target',

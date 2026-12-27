@@ -167,13 +167,13 @@ describe('RSR-W1 #12b rejecting clean twins (strict 0% FP)', () => {
 
 describe('RSR-W1 #12b parity corpus capsules (tenancy kernel end to end)', () => {
   const cases = loadInlineTenancyCorpus().filter(c => c.id.startsWith('rsr-w1-12b-'))
-  it('pins two recall twins and two rejecting clean twins', () => {
+  it('pins four rounds, none of which Tier 1 confirms', () => {
     assert.deepEqual(
       cases.map(c => [c.side, c.expected.confirmed]),
       [
-        ['tp', true],
         ['fp', false],
-        ['tp', true],
+        ['fp', false],
+        ['fp', false],
         ['fp', false],
       ],
     )

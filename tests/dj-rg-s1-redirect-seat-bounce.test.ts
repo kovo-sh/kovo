@@ -386,14 +386,14 @@ describe('S1 corpus pin', () => {
       readonly expected?: { readonly confirmed: boolean }
       readonly signature?: string
     }
-  it('pins the guest-jar GET role action FP with its signature beside its paired deferred-login TP', () => {
+  it('pins the guest-jar GET role action FP with its signature beside its paired deferred-login open policy', () => {
     const id = 'r305-dj-rg-s1-guest-jar-action-ancestor-redirect-fp'
     const fp = read('corpus', id),
       sig = read('pin-signatures', id),
       tp = read('corpus', 'r305-dj-rg-s1-guest-jar-deferred-login-tp')
     assert.deepEqual(
       [fp.side, fp.expected?.confirmed, tp.side, tp.expected?.confirmed],
-      ['fp', false, 'tp', true],
+      ['fp', false, 'fp', false],
     )
     assert.deepEqual([sig.id, sig.signature], [id, 'authz_effect/effect_policy_open'])
   })

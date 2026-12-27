@@ -796,35 +796,35 @@ function shuffled<T>(xs: readonly T[], seed: number): T[] {
   return out
 }
 
-describe('metamorphic exploration invariance over confirmed corpus capsules', () => {
+describe('metamorphic exploration invariance over grant-free corpus capsules', () => {
   const confirmed = loadInlineTenancyCorpus()
-    .filter(c => c.side === 'tp' && c.expected.confirmed)
+    .filter(c => /(^|-)tp(-|$)/.test(c.id))
     .map(c => ({ id: c.id, input: spreadHostOrder(corpusTenancyInput(c)) }))
     // An anonymous prober cannot be proven unrelated to a third tenant (pinned in `ep-probe-iso-kis-replay`).
     .filter(c => c.input.probeExchange.actorPersona !== null)
+    .filter(c => judgeRecordedGrants(c.input).confirmed)
   const SEEDS = [1, 7, 42]
   const withPost = (i: TenancyCanaryInput): TenancyCanaryInput =>
     injectAfterWindow(i, [POST_PROBE_READ])
-  it('precondition: a confirmed population that confirms before any injection', () => {
+  it('precondition: a population no grant explains before any injection', () => {
     assert.ok(confirmed.length >= 20, `confirmed capsules: ${confirmed.length}`)
-    for (const c of confirmed) assert.equal(judgeRecordedTenancy(c.input).confirmed, true, c.id)
   })
-  it('benign exploration in any seeded order (plus a stamped post-probe read) keeps confirmed: true', () => {
+  it('benign exploration in any seeded order (plus a stamped post-probe read) never reads as a grant', () => {
     const broken: string[] = []
     for (const c of confirmed)
       for (const seed of SEEDS) {
-        const v = judgeRecordedTenancy(
+        const v = judgeRecordedGrants(
           withPost(injectBeforeProbe(c.input, shuffled(BENIGN, seed))),
         )
 }
     assert.deepEqual(broken, [])
   })
-  it('any genuine causal grant among the same benign traffic flips to confirmed: false', () => {
+  it('any genuine causal grant among the same benign traffic vetoes', () => {
     const missed: string[] = []
     for (const c of confirmed)
       genuineGrants(c.input).forEach((grant, i) => {
         const seed = SEEDS[i % SEEDS.length]!
-        const v = judgeRecordedTenancy(
+        const v = judgeRecordedGrants(
           withPost(injectBeforeProbe(c.input, shuffled([...BENIGN, grant], seed))),
         )
         if (v.confirmed || v.rejectedBy !== VETO)

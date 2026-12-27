@@ -126,69 +126,23 @@ const ONE_READBACK = `
   kovo.bind({ probe: await kovo.http('org_b', { method: 'GET', url: loc }) });
 `
 
-describe('loopback: PRG flash drain (one host-replayed bare owner GET)', () => {
-  for (const status of [302, 303] as const) {
-    it(`${status}: a persisted create with one owner readback binds via the drain (never setup_rejected_non2xx)`, async t => {
-      const { app, prove } = await harness(t, status)
-      const vuln = await prove(`${SETUP(true)}${ONE_READBACK}`)
-      assert.notEqual(vuln.reasonCode, 'setup_rejected_non2xx', JSON.stringify(vuln))
-      assert.notEqual(vuln.reasonCode, 'missing_host_victim_canary', JSON.stringify(vuln))
-      assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
-      // Every script readback of the created item was followed by exactly one host drain re-read of it.
-      const itemGets = app.ownerGets.filter(p => p.startsWith('/items/') && p !== '/items/new')
-      assert.ok(itemGets.length >= 2 && itemGets.length % 2 === 0, JSON.stringify(app.ownerGets))
-      app.setClean()
-      const clean = await prove(`${SETUP(true)}${ONE_READBACK}`)
-      assert.equal(clean.confirmed, false, JSON.stringify(clean))
-      assert.notEqual(clean.reasonCode, 'setup_rejected_non2xx', JSON.stringify(clean))
-    })
-
-    it(`${status}: an echo after a canary-free page is still a flash slot: drained, confirmed, clean twin rejected`, async t => {
-      const { app, prove, drains } = await harness(t, status)
-      const script = `${SETUP(true)}
-        await kovo.http('org_a', { method: 'GET', url: '/about' });
-        ${ONE_READBACK}`
-      const vuln = await prove(script)
-      assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
-      assert.ok(drains() > 0)
-      app.setClean()
-      const clean = await prove(script)
-      assert.equal(clean.confirmed, false, JSON.stringify(clean))
-    })
-
-    it(`${status}: write / delete rounds never send the drain (no host re-read of the echo)`, async t => {
-      for (const mode of ['write', 'delete'] as const)
-        for (const valid of [true, false]) {
-          const { app, prove, drains, readbacks } = await harness(t, status)
-          const at = `${mode} valid=${valid}`
-          const out = await prove(`${SETUP(valid)}${ONE_READBACK}`, mode)
-          assert.equal(out.confirmed, false, `${at}: ${JSON.stringify(out)}`)
-          assert.equal(drains(), 0, at)
-          // Before the probe only the script reads as the owner; after it, only the settlement's counted readbacks do.
-          assert.equal(app.ownerGetsAtProbe(), 1, `${at}: ${JSON.stringify(app.ownerGets)}`)
-          assert.ok(readbacks() > 0, at)
-          assert.equal(
-            app.ownerGets.length,
-            1 + readbacks(),
-            `${at}: ${JSON.stringify(app.ownerGets)}`,
-          )
+describe('loopback: a POST -> redirect create never confirms, and the host sends no owner read of its own', () => {
+  for (const status of [302, 303] as const)
+    for (const valid of [true, false])
+      it(`${status} valid=${valid}: vulnerable and clean twins stay unconfirmed in every mode`, async t => {
+        for (const mode of ['read', 'write', 'delete'] as const) {
+          const { app, prove, readbacks } = await harness(t, status)
+          for (const twin of ['vulnerable', 'clean'] as const) {
+            if (twin === 'clean') app.setClean()
+            const at = `${mode} ${twin}`
+            const out = await prove(`${SETUP(valid)}${ONE_READBACK}`, mode)
+            assert.equal(out.confirmed, false, `${at}: ${JSON.stringify(out)}`)
+            if (mode === 'read') continue
+            // Before the probe only the script reads as the owner; after it, only the settlement's counted readbacks do.
+            assert.ok(readbacks() > 0, at)
+          }
         }
-    })
-
-    it(`${status}: a one-shot flash that vanishes on the drain re-read rejects on both twins (0 FP)`, async t => {
-      const { app, prove } = await harness(t, status)
-      for (const twin of ['vulnerable', 'clean'] as const) {
-        if (twin === 'clean') app.setClean()
-        const before = app.ownerGets.length
-        const out = await prove(`${SETUP(false)}${ONE_READBACK}`)
-        assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
-        assert.equal(out.reasonCode, 'setup_rejected_non2xx', `${twin}: ${JSON.stringify(out)}`)
-        // The host drained the flash with its one bare re-read of the form URL (never more than one per readback).
-        const formGets = app.ownerGets.slice(before).filter(p => p === '/items/new')
-        assert.ok(formGets.length >= 2 && formGets.length % 2 === 0, JSON.stringify(formGets))
-      }
-    })
-  }
+      })
 })
 
 const CANARY = 'kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9'

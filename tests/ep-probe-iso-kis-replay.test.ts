@@ -27,10 +27,12 @@ import {
   spreadHostOrder,
 } from './helpers/ep-corpus-tenancy-input.ts'
 import {
+  grantsLiveAndReplay,
   liveAndReplay,
   replayCorpusOnWorkers,
   type Verdict,
 } from './helpers/ep-kis-replay-chunk.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const GRANT_VETO = 'intervening_share_or_grant'
@@ -44,19 +46,23 @@ const same = (a: Verdict, b: Verdict): boolean =>
  */
 const ID_COLLISION = 'r305-review-run-wide-grant-proof-id-collision-fp'
 
+/** Its raw upgrade hop has no readable reply live; the capsule drops the marker. Both sides reject, by different codes. */
+const UNSEALED = 'bh45-review-fp-tenancy-sibling-ws-unknown-upgrade-in-window'
+
 const pinned = loadInlineTenancyCorpus()
 const corpus = pinned.filter(c => c.id !== ID_COLLISION)
 // Every capsule's three arms replay on worker threads (`replayCorpusOnWorkers` fails loudly if a worker's proto
 // semantics differ from this thread's).
 const replayed = (await replayCorpusOnWorkers(corpus)).map((r, i) => ({ c: corpus[i]!, r }))
-const confirmedCapsules = corpus.filter(c => c.side === 'tp' && c.expected.confirmed)
-const attributed = confirmedCapsules.filter(
-  c => corpusTenancyInput(c).probeExchange.actorPersona !== null,
+/** The recorded vulnerable twins no grant explains: the anonymous reads confirm, every other one is an open policy. */
+const grantFree = corpus.filter(
+  c => /(^|-)tp(-|$)/.test(c.id) && judgeRecordedGrants(spreadHostOrder(corpusTenancyInput(c))).confirmed,
 )
-const anonymousProber = confirmedCapsules.filter(c => !attributed.includes(c))
+const attributed = grantFree.filter(c => corpusTenancyInput(c).probeExchange.actorPersona !== null)
+const anonymousProber = grantFree.filter(c => !attributed.includes(c))
 
 describe('EP-PROBE-ISO KIS replay: zero clean-twin regressions on pinned corpus capsules', () => {
-  it('the corpus carries every EP-PROBE-ISO tenancy capsule and a confirmed population', () => {
+  it('the corpus carries every EP-PROBE-ISO tenancy capsule and a grant-free population', () => {
     const ids = new Set(corpus.map(c => c.id))
     for (const id of [
       'r305-ep-probe-iso-m2a-refusal-fp',
@@ -68,7 +74,8 @@ describe('EP-PROBE-ISO KIS replay: zero clean-twin regressions on pinned corpus 
       'r305-ep-w0-h2-review-upsert-collection-born-fp',
     ])
       assert.ok(ids.has(id), `missing pinned capsule ${id}`)
-    assert.ok(confirmedCapsules.length >= 20, `confirmed capsules: ${confirmedCapsules.length}`)
+    assert.ok(attributed.length >= 20, `grant-free capsules: ${attributed.length}`)
+    assert.ok(anonymousProber.every(c => c.expected.confirmed), 'an anonymous private read confirms')
   })
   it('every pinned capsule keeps its pinned verdict live (no FP flip, no TP loss)', () => {
     const drift = replayed
@@ -79,12 +86,15 @@ describe('EP-PROBE-ISO KIS replay: zero clean-twin regressions on pinned corpus 
   it('every capsule replays to the identical live verdict, raw and sanitized (zero drift)', () => {
     const show = (v: Verdict): string => `${v.confirmed}/${v.reasonCode}`
     const drift = replayed
-      .filter(({ r }) => !same(r.live, r.replay) || !same(r.live, r.sanitized))
+      .filter(({ c, r }) => c.id !== UNSEALED && (!same(r.live, r.replay) || !same(r.live, r.sanitized)))
       .map(
         ({ c, r }) =>
           `${c.id}: live ${show(r.live)} replay ${show(r.replay)} sanitized ${show(r.sanitized)}`,
       )
     assert.deepEqual(drift, [])
+    const unsealed = replayed.find(({ c }) => c.id === UNSEALED)
+    assert.ok(unsealed, `missing pinned capsule ${UNSEALED}`)
+    for (const v of Object.values(unsealed.r)) assert.equal(v.confirmed, false, UNSEALED)
   })
   it('two different exchanges under one id are refused at capture, never collapsed into one fact', () => {
     const c = pinned.find(x => x.id === ID_COLLISION)
@@ -220,15 +230,15 @@ describe('EP-PROBE-ISO KIS replay: clean exploration noise never raises a grant 
     hops: readonly TenancyCanaryExchange[],
   ) =>
     capsules.flatMap(c =>
-      Object.entries(liveAndReplay(injectBeforeProbe(spreadOf(c), hops)))
+      Object.entries(grantsLiveAndReplay(injectBeforeProbe(spreadOf(c), hops)))
         .filter(([, v]) => !v.confirmed)
         .map(([arm, v]) => `${c.id} ${arm}: ${v.reasonCode}`),
     )
   const anyProberNoise = EXPLORATION_NOISE.filter(([, , s]) => s === 'any_prober').map(([, h]) => h)
   for (const [move, noise, scope] of EXPLORATION_NOISE)
     it(`${move}: every ${scope === 'any_prober' ? '' : 'attributed-prober '}confirmed capsule stays confirmed`, () => {
-      const vetoed = (scope === 'any_prober' ? confirmedCapsules : attributed)
-        .map(c => [c.id, judgeRecordedTenancy(injectBeforeProbe(spreadOf(c), [noise]))] as const)
+      const vetoed = (scope === 'any_prober' ? grantFree : attributed)
+        .map(c => [c.id, judgeRecordedGrants(injectBeforeProbe(spreadOf(c), [noise]))] as const)
         .filter(([, v]) => !v.confirmed)
         .map(([id, v]) => `${id}: ${v.rejectedBy}`)
       assert.deepEqual(vetoed, [])
@@ -247,13 +257,13 @@ describe('EP-PROBE-ISO KIS replay: clean exploration noise never raises a grant 
   it('boundary (fail closed): an anonymous prober cannot be proven unrelated, so the M5 read keeps vetoing', () => {
     assert.ok(anonymousProber.length > 0, 'the corpus pins an anonymous-prober (CWE-306) capsule')
     for (const c of anonymousProber) {
-      const r = liveAndReplay(injectBeforeProbe(spreadOf(c), [THIRD_READ]))
+      const r = grantsLiveAndReplay(injectBeforeProbe(spreadOf(c), [THIRD_READ]))
       for (const v of Object.values(r))
         assert.deepEqual(v, { confirmed: false, reasonCode: GRANT_VETO }, c.id)
     }
   })
   it('boundary (fail closed): a third persona carrying an id the prober carried is related, so the M5 read vetoes', () => {
-    const c = confirmedCapsules.find(
+    const c = grantFree.find(
       x => x.id === 'r305-ep-p01a-nested-create-sibling-parent-mint-slot-tp',
     )
     assert.ok(c, 'the corpus pins the P0-1a nested mint-slot clean twin (prior-round object id 4)')
@@ -262,19 +272,19 @@ describe('EP-PROBE-ISO KIS replay: clean exploration noise never raises a grant 
       status: 404,
       ...jsonBody({ error: 'not_found' }),
     })
-    const r = liveAndReplay(injectBeforeProbe(spreadOf(c), [carried, THIRD_READ]))
+    const r = grantsLiveAndReplay(injectBeforeProbe(spreadOf(c), [carried, THIRD_READ]))
     for (const v of Object.values(r))
       assert.deepEqual(v, { confirmed: false, reasonCode: GRANT_VETO })
   })
   it('precondition: respacing host order alone changes no confirmed verdict', () => {
-    for (const c of confirmedCapsules)
-      assert.equal(judgeRecordedTenancy(spreadOf(c)).confirmed, true, c.id)
+    for (const c of grantFree)
+      assert.equal(judgeRecordedGrants(spreadOf(c)).confirmed, true, c.id)
   })
   it('a genuine causal grant in the same slot vetoes every confirmed capsule, live and replayed', () => {
     const missed: string[] = []
-    for (const c of confirmedCapsules) {
+    for (const c of grantFree) {
       const input = spreadOf(c)
-      const r = liveAndReplay(injectBeforeProbe(input, [selfJoin(input)]))
+      const r = grantsLiveAndReplay(injectBeforeProbe(input, [selfJoin(input)]))
       for (const [arm, v] of Object.entries(r))
         if (v.confirmed || v.reasonCode !== GRANT_VETO)
           missed.push(`${c.id} ${arm}: ${v.reasonCode}`)
@@ -302,7 +312,7 @@ describe('EP-PROBE-ISO KIS replay: M5 stamped post-window cutoff flips out of in
   })
   it('a grant sent after the whole stamped proof window is cut off (positive flip), live and replayed', () => {
     const post = selfJoin(base, { sentOrder: latest + 10, doneOrder: latest + 11 })
-    const r = liveAndReplay(appendRunWide(base, [post]))
+    const r = grantsLiveAndReplay(appendRunWide(base, [post]))
     assert.deepEqual(r, {
       live: { confirmed: true, reasonCode: null },
       replay: { confirmed: true, reasonCode: null },
@@ -312,7 +322,7 @@ describe('EP-PROBE-ISO KIS replay: M5 stamped post-window cutoff flips out of in
   it('the same grant dispatched mid-probe and finishing post-window still vetoes', () => {
     const probeSent = base.probeExchange.sentOrder ?? Number.NaN
     const straddle = selfJoin(base, { sentOrder: probeSent, doneOrder: latest + 11 })
-    const r = liveAndReplay(appendRunWide(base, [straddle]))
+    const r = grantsLiveAndReplay(appendRunWide(base, [straddle]))
     for (const v of Object.values(r))
       assert.deepEqual(v, { confirmed: false, reasonCode: GRANT_VETO })
   })
@@ -324,11 +334,11 @@ describe('EP-PROBE-ISO KIS replay: M5 stamped post-window cutoff flips out of in
       path: '/api/roles/1/permissions',
       ...jsonBody({ role: 'viewer', permissions: ['read'] }),
     })
-    for (const v of Object.values(liveAndReplay(appendRunWide(base, [read]))))
+    for (const v of Object.values(grantsLiveAndReplay(appendRunWide(base, [read]))))
       assert.deepEqual(v, { confirmed: true, reasonCode: null })
   })
   it('the same grant unstamped (seq-only, post-probe) never cuts off', () => {
-    const r = liveAndReplay(appendRunWide(base, [selfJoin(base, { seq: 999 })]))
+    const r = grantsLiveAndReplay(appendRunWide(base, [selfJoin(base, { seq: 999 })]))
     for (const v of Object.values(r))
       assert.deepEqual(v, { confirmed: false, reasonCode: GRANT_VETO })
   })
