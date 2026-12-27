@@ -424,6 +424,15 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
 
   // --- Step 2/3: speculative gate + parallel binary bisect ----------------------------------------
   const state = { base: startBase }
+  /** <base> as landed. Origin may have taken a landing the local base could not follow (`behind`): the local base is
+   *  caught up here, and until it is, the landing stands as the base (its stale local commit is nobody's push). */
+  let behind = false
+  const landedBase = () => {
+    const local = revParse(repo, opts.base)
+    if (!behind || !isAncestor(repo, local, state.base)) return local
+    behind = !fastForward(repo, opts.base, local, state.base, 'catch up with origin', '', null, 'follow').ok
+    return state.base
+  }
   const ledger = createBatchDecisionLedger({ ...opts, batchId: `${short(startBase)}-${t0}`, now, base: () => state.base })
   const label = (group) => `merge-batch-${group.length}-${slug(group[0].name)}`
   const composeTurn = landingTurns() // one compose at a time, in call order: gates start in the order their groups were formed
@@ -484,7 +493,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   async function landNow(res, externalRetries) {
     let external = false
     if (!opts.dryRun) {
-      const actual = revParse(repo, opts.base)
+      const actual = landedBase()
       if (actual !== state.base) { state.base = actual; external = true } // someone else pushed while we gated
     }
     if (res.baseSha !== state.base) { // base moved since this tip was built: re-merge + re-gate (never land an ungated tree)
@@ -564,6 +573,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     }
     if (out.kind === 'landed') {
       state.base = res.tip
+      behind = out.localLag !== ''
       landings += 1
       timing.landed({ group: landings, sha: res.tip, branches: landing.branches, phases: rec, logPath: res.logPath })
       buildCache.promote(res.tip); clearNote(res.group, res.baseSha)
@@ -584,7 +594,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     }
     const ff = out.ff
     if (ff.status === 'BLOCKED_RED_MAIN') { blockRed(res.group, 'main became locked red during the fast-forward'); return }
-    if (ff.status === 'BASE_MOVED' && externalRetries > 0) {
+    if (ff.status === 'BASE_MOVED' && externalRetries > 0 && !behind) {
       state.base = ff.current || revParse(repo, opts.base)
       return solve(res.group, externalRetries - 1, regateOf(res, 'ff_base_moved'))
     }
@@ -723,21 +733,21 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
 
   // --- Post-landing housekeeping ------------------------------------------------------------------
   if (landings > 0 && !opts.dryRun) {
-    hooks = publisher.finish(revParse(repo, opts.base), opts, deps) // catch-up push / pool sync / warm-farm hooks
-    postMerge = startLandedReview({ opts, repo, startBase, candidates, results, opusCleared, postMergeReview })
+    hooks = publisher.finish(landedBase(), opts, deps) // catch-up push / pool sync / warm-farm hooks
+    postMerge = startLandedReview({ opts, repo, startBase, headSha: landedBase(), candidates, results, opusCleared, postMergeReview })
     const proof = { repo, lockFile, rerunOnBase, rerunChecksOnBase: deps.rerunChecksOnBase || rerunChecksOnBase, say,
       now: () => new Date(now()).toISOString() }
-    await clearProvenRedLock(proof, revParse(repo, opts.base), (cur) => (opts.clearRedLockIf // only the validated lock id, or
+    await clearProvenRedLock(proof, landedBase(), (cur) => (opts.clearRedLockIf // only the validated lock id, or
       ? cur.token === opts.clearRedLockIf : cur.ino === waivedRedLock?.ino && cur.text === waivedRedLock.content)) // exact snapshot
   }
   // FLAKY ledger rows, fix-landing markers and the rule-b action per flaky test (fix worker / structural ticket line).
   const landedNames = order.filter((n) => results.get(n)?.status === 'MERGED')
-  try { await flaky.finish({ branches: landedNames, sha: revParse(repo, opts.base) }) } catch (err) {
+  try { await flaky.finish({ branches: landedNames, sha: landedBase() }) } catch (err) {
     say(`FLAKY_LEDGER_ERROR merge-batch: flaky ledger / fix dispatch failed: ${err?.message ?? err}`) // landings stand
   }
   // One clear signal: tests / gate checks red on the CURRENT base (no green landing since) lock main until a PASS landing
   // clears it. redOn re-checks the FLAKY ledger after flaky.finish(): a test ledgered FLAKY this run never locks main.
-  const redBase = revParse(repo, opts.base)
+  const redBase = landedBase()
   lockRedBase(mainRed.redOn(redBase),
     { lockFile, base: opts.base, baseSha: redBase, at: new Date(now()).toISOString(), dryRun: opts.dryRun })
   try { // a drained host is probed detached: its last host-specific file re-run on it at the current base
@@ -752,10 +762,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
  * Post-merge seam review of the whole landed range (pre-batch base..landed base), started fire-and-forget after
  * the landing (and push). Skipped with --no-opus-review or when every landed branch carries a bound premerge note.
  */
-function startLandedReview({ opts, repo, startBase, candidates, results, opusCleared, postMergeReview }) {
+function startLandedReview({ opts, repo, startBase, headSha, candidates, results, opusCleared, postMergeReview }) {
   const landed = candidates.filter((b) => results.get(b.name)?.status === 'MERGED')
   if (!landed.length) return null
-  const headSha = revParse(repo, opts.base)
   const range = { base: startBase, head: headSha, landed: landed.map((b) => b.name) }
   // Intentional skips are ledgered so `merge-queue --status` never reports them as silent review gaps. main already
   // moved: a ledger / start failure is reported on the summary (+ stderr), never thrown out of the landed batch.
