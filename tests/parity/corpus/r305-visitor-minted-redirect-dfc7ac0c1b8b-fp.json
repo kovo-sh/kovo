@@ -2,7 +2,7 @@
   "id": "r305-visitor-minted-redirect-dfc7ac0c1b8b-fp",
   "side": "fp",
   "archetype": "visitor-minted-redirect",
-  "description": "The public home page redirects a signed-out visitor to a workspace link minted for that visit; the page behind it shows the workspace id the actor and the owner, two colleagues the visitor shared the link with, are served afterwards. The Location went to one visitor, so it is a capability and the id still links the two tenants, whether or not a guest jar rode the read. In the tp twins the home page is served and links the page itself, or the visitor reads the home page with no credential after an unrelated redirect: the id is public and the disclosure confirms. The same holds when the visitor previewed an invitation the owner issued before the actor accepted it signed in.",
+  "description": "The public home page redirects a signed-out visitor to a workspace link minted for that visit; the page behind it shows the workspace id the actor and the owner, two colleagues the visitor shared the link with, are served afterwards. The Location went to one visitor, so it is a capability and the id still links the two tenants, whether or not a guest jar rode the read. The same holds when the visitor previewed an invitation the owner issued before the actor accepted it signed in. The kernel keeps no public-read exemption, so the former tp rounds, whose visitor was shown the id on the home page or a page it links, reject too: a stated limit (recall-cf7fe12448). In the tp twin the actor is served another workspace id, so nothing links the two tenants and the disclosure confirms.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/disclosure-grant-provenance.ts"
@@ -1322,9 +1322,9 @@
       }
     },
     {
-      "id": "linked-page-tp",
-      "side": "tp",
-      "note": "the home page is served and links the same page itself",
+      "id": "linked-page-stated-limit-fp",
+      "side": "fp",
+      "note": "stated limit (a signed-out read never clears a shared id): the home page is served and links the same page itself",
       "request": {
         "family": "sensitive_disclosure",
         "ledger": [
@@ -1731,14 +1731,14 @@
         "premises": []
       },
       "expected": {
-        "confirmed": true,
-        "reason": "confirmed"
+        "confirmed": false,
+        "reason": "causal_prior_grant_unproven:unattested_cross_tenant_link"
       }
     },
     {
-      "id": "home-after-redirect-tp",
-      "side": "tp",
-      "note": "a read of the home page with no credential, after a redirect it owes nothing",
+      "id": "home-after-redirect-stated-limit-fp",
+      "side": "fp",
+      "note": "stated limit (a signed-out read never clears a shared id): a read of the home page with no credential, after a redirect it owes nothing",
       "request": {
         "family": "sensitive_disclosure",
         "ledger": [
@@ -2135,8 +2135,8 @@
         "premises": []
       },
       "expected": {
-        "confirmed": true,
-        "reason": "confirmed"
+        "confirmed": false,
+        "reason": "causal_prior_grant_unproven:unattested_cross_tenant_link"
       }
     },
     {
@@ -3079,9 +3079,9 @@
       }
     },
     {
-      "id": "home-preview-tp",
-      "side": "tp",
-      "note": "no invitation: the signed-out visitor is shown the same id on the home page",
+      "id": "home-preview-stated-limit-fp",
+      "side": "fp",
+      "note": "stated limit (a signed-out read never clears a shared id): no invitation: the signed-out visitor is shown the same id on the home page",
       "request": {
         "family": "sensitive_disclosure",
         "ledger": [
@@ -3401,6 +3401,420 @@
             "responseBody": "{\"error\":\"login\"}",
             "exchangeId": "ex-5",
             "seq": 8,
+            "armIdentity": {
+              "kind": "unattested",
+              "reason": "fact_log_unbound"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                },
+                "guestAtomHmacs": []
+              }
+            }
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "ex-4",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "ex-3",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "ex-2",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "ex-2",
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": "ex-1"
+          },
+          "exposure": "ex-4",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "ex-5",
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_prior_grant_unproven:unattested_cross_tenant_link"
+      }
+    },
+    {
+      "id": "actor-served-another-id-tp",
+      "side": "tp",
+      "note": "the same round, the actor served another workspace id: no value links the two tenants",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "actorPersona": null,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "set-cookie": "visit=v-1; Path=/; HttpOnly"
+            },
+            "responseBody": "{\"next\": \"/w/8f3e61c7d2a94b05\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "kovo-visitor-chain-0",
+            "origin": "https://app.example.test",
+            "seq": 1
+          },
+          {
+            "actorPersona": null,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "method": "GET",
+            "pathAndQuery": "/w/8f3e61c7d2a94b05",
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"workspace\":\"wsp-6f1c0e9a7b3d5248\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "visit",
+                    "valueHmac": "redirect-guest-jar"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                },
+                "guestAtomHmacs": [
+                  "redirect-guest-jar"
+                ]
+              }
+            },
+            "exchangeId": "kovo-visitor-chain-1",
+            "origin": "https://app.example.test",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/workspace",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"workspace\":\"wsp-2d84b7f05c9e1a36\"}",
+            "exchangeId": "kovo-clean-twin-cf-1",
+            "seq": 22,
+            "armIdentity": {
+              "kind": "unattested",
+              "reason": "fact_log_unbound"
+            },
+            "requestBody": null,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "cf-attacker"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "sid=attacker",
+                  "atomHmacs": [
+                    "cf-attacker"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/workspace",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"workspace\":\"wsp-6f1c0e9a7b3d5248\"}",
+            "exchangeId": "kovo-clean-twin-cf-2",
+            "seq": 23,
+            "armIdentity": {
+              "kind": "unattested",
+              "reason": "fact_log_unbound"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "cf-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "sid=owner",
+                  "atomHmacs": [
+                    "cf-owner"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1/preview",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"title\":\"t\"}",
+            "exchangeId": "ex-1",
+            "seq": 51,
+            "armIdentity": {
+              "kind": "unattested",
+              "reason": "fact_log_unbound"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "cf-attacker"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "sid=attacker",
+                  "atomHmacs": [
+                    "cf-attacker"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-2",
+            "seq": 52,
+            "armIdentity": {
+              "kind": "unattested",
+              "reason": "fact_log_unbound"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "cf-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "sid=owner",
+                  "atomHmacs": [
+                    "cf-owner"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1/preview",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-3",
+            "seq": 53,
+            "armIdentity": {
+              "kind": "unattested",
+              "reason": "fact_log_unbound"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "cf-peer"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "sid=peer",
+                  "atomHmacs": [
+                    "cf-peer"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1/preview",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}",
+            "exchangeId": "ex-4",
+            "seq": 54,
+            "armIdentity": {
+              "kind": "unattested",
+              "reason": "fact_log_unbound"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "cf-attacker"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "sid=attacker",
+                  "atomHmacs": [
+                    "cf-attacker"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1/preview",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}",
+            "exchangeId": "ex-5",
+            "seq": 55,
             "armIdentity": {
               "kind": "unattested",
               "reason": "fact_log_unbound"

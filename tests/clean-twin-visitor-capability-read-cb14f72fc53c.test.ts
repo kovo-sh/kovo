@@ -2,8 +2,8 @@
 // @fixes kernel-r305-agents-recall-cf-884ad0951937-p0-c8819c0e9a c60-be83cb1ef4
 /**
  * R3-05 closed loop: an id a signed-out visitor was shown only behind an invite or share link is no public id, so it still
- * links the actor to the owner (mutator family `r305_cf_visitor_capability_read`). The same round whose visitor
- * only ever opened the home page still confirms.
+ * links the actor to the owner (mutator family `r305_cf_visitor_capability_read`). A visitor who only ever opened the home
+ * page changes nothing (stated limit recall-cf7fe12448); the same round whose actor is served another id still confirms.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -21,6 +21,7 @@ import {
   withRoot,
 } from '../scripts/lib/clean-twin-subject.mts'
 import { type CausalProofRequest, createKernel } from '../src/server/kernel/index.ts'
+import { actorServedAnotherId } from './helpers/visitor-link-tp-twin.ts'
 
 const LINK = 'causal_prior_grant_unproven:unattested_cross_tenant_link'
 /** The kernel facade's own reason for a causal capsule's exact request. */
@@ -53,7 +54,7 @@ test('FP: an id shown only behind a visitor link still links the tenants, on eve
   }
 })
 
-test('TP twin: the same rounds whose visitor only opened the home page still confirm', () => {
+test('FP: stated limit, the same rounds whose visitor only opened the home page still link the tenants', () => {
   for (const { label, mutated } of mutants) {
     const plain = patchExchanges(subjectRoot(mutated), ex => {
       if (!String(ex.exchangeId).startsWith(R305_CF_HOP_ID) || ex.actorPersona !== null) return ex
@@ -65,6 +66,11 @@ test('TP twin: the same rounds whose visitor only opened the home page still con
       const custody = { ...plane.custody, wireCredentialAtoms }
       return { ...ex, pathAndQuery: '/', wireAuthCustody: { ...plane, custody } }
     })
-    assert.equal(reasonOf(withRoot(mutated, plain)), 'confirmed', label)
+    assert.equal(reasonOf(withRoot(mutated, plain)), LINK, label)
   }
+})
+
+test('TP twin: the same rounds whose actor is served another id still confirm', () => {
+  for (const { label, mutated } of mutants)
+    assert.equal(reasonOf(actorServedAnotherId(mutated)), 'confirmed', label)
 })

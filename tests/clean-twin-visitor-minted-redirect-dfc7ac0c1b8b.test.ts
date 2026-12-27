@@ -1,8 +1,9 @@
 // @kernel @fixes kernel-r305-c60-be83cb1ef4-p-bebabd71fa70-p0-ad28b0c61a
 /**
  * R3-05 closed loop: a signed-out redirect may mint its target for one visitor, so an id shown only behind it still links
- * the actor to the owner (mutator family `r305_cg_visitor_minted_redirect`). The same round whose home page is served and
- * links the next page itself still confirms.
+ * the actor to the owner (mutator family `r305_cg_visitor_minted_redirect`). A home page that is served
+ * and links the next page itself changes nothing (stated limit recall-cf7fe12448); the same round whose actor is served
+ * another id still confirms.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -19,6 +20,7 @@ import {
   withRoot,
 } from '../scripts/lib/clean-twin-subject.mts'
 import { type CausalProofRequest, createKernel } from '../src/server/kernel/index.ts'
+import { actorServedAnotherId } from './helpers/visitor-link-tp-twin.ts'
 
 const LINK = 'causal_prior_grant_unproven:unattested_cross_tenant_link'
 function reasonOf(s: FuzzSubject): string {
@@ -50,7 +52,7 @@ test('FP: an id shown only behind a redirect minted for one visitor still links 
   }
 })
 
-test('TP twin: the same rounds whose home page is served and links the next page still confirm', () => {
+test('FP: stated limit, the same rounds whose home page links the next page still link the tenants', () => {
   for (const { label, mutated } of mutants) {
     const root = subjectRoot(mutated)
     let opened = ''
@@ -68,6 +70,11 @@ test('TP twin: the same rounds whose home page is served and links the next page
           }
         : ex,
     )
-    assert.equal(reasonOf(withRoot(mutated, served)), 'confirmed', label)
+    assert.equal(reasonOf(withRoot(mutated, served)), LINK, label)
   }
+})
+
+test('TP twin: the same rounds whose actor is served another id still confirm', () => {
+  for (const { label, mutated } of mutants)
+    assert.equal(reasonOf(actorServedAnotherId(mutated)), 'confirmed', label)
 })
