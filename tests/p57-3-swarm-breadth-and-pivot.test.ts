@@ -1,7 +1,8 @@
 /**
  * Breadth and pivot facts (hermetic, `$0`, no internal mocks):
  *   (a) the Root's footer and `route-coverage.json` name every live source directory no verified anchor names yet;
- *   (b) a round settled `effect_policy_open` sends its author on to untested siblings, on the real settlement seam;
+ *   (b) an `effect_policy_open` round whose live effect qualifies for review sends its author on to untested siblings,
+ *       on the real settlement seam;
  *   (c) a same-tenant tenancy rejection says in plain words to prove `intra_tenant_rbac` on the existing records.
  */
 import assert from 'node:assert/strict'
@@ -147,7 +148,8 @@ describe('effect_policy_open sends its author on to untested siblings', () => {
     assert.equal(out.reasonCode, 'effect_policy_open', why)
     assert.ok(
       out.hint?.includes(
-        'do not hunt for a 403 or re-prove this same operation; move on to untested sibling parameters or routes.',
+        'the live effect qualifies for Tier 2 policy review: ' +
+          'do not hunt for a 403 or re-prove this same operation; move on to untested sibling parameters or routes.',
       ),
       why,
     )

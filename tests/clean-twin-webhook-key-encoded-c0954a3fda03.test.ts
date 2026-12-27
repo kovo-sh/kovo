@@ -134,6 +134,8 @@ test('a refused key write counts only when an unrefused request may have applied
   confirms('approved after the probe', judgeAll(inOrder([refused, control, probe, approve])))
   const plain = entryOf('save', { status: 403, requestJson: { label: 'billing' } })
   confirms('the refused write sent no key', judge(plain, approve))
+  const onHook = { route: HOOK, pathAndQuery: HOOK, requestJson: { signing_key: KEY } }
+  vetoes('refused 403 on the hook', judge(entryOf('save', { ...onHook, status: 403 }), approve))
 })
 
 test('the step-up mutant records an approval that never repeats the key', () => {

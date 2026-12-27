@@ -60,6 +60,8 @@ interface Scenario {
   readonly regateMovesTip: boolean
   /** When an operator fast lane starts waiting: never, or while the candidate gates before / after the head settled. */
   readonly fastLane: 'none' | 'before_head_settles' | 'after_head_settles'
+  /** Merge-train code is replaced on main once the candidate gated. */
+  readonly codeReplaced?: true
 }
 
 async function pipeline(t: TestContext, sc: Scenario) {
@@ -195,7 +197,12 @@ async function pipeline(t: TestContext, sc: Scenario) {
       },
     },
     redLockPath: join(dir, 'main-red.lock'),
-    codeFreshness: { check: () => ({ stale: false }) },
+    codeFreshness: {
+      check: () =>
+        sc.codeReplaced && specGates.length > 0
+          ? { stale: true, old: 'old', new: 'new' }
+          : { stale: false },
+    },
     recordCriticalLane: () => {},
     pollMs: 1,
     sleep: ms => delay(ms),
@@ -286,6 +293,15 @@ for (const fastLane of ['before_head_settles', 'after_head_settles'] as const)
     assert.equal(r.entry(HEAD).state, 'queued')
     assert.equal(r.entry(CAND).state, 'queued')
   })
+
+test('timing-only head failure on replaced merge-train code: no re-gate, both go back to the queue', async t => {
+  const sc = { headLog: TIMING_LOG, regateMovesTip: false, fastLane: 'none' } as const
+  const r = await pipeline(t, { ...sc, codeReplaced: true })
+  const text = r.logs.join('\n')
+  assert.deepEqual(r.heads, [[HEAD]], text)
+  assert.ok(r.logs.includes('PIPELINE_END reason=code_stale gate=2 old=old new=new'), text)
+  assert.deepEqual([r.entry(HEAD).state, r.entry(CAND).state], ['queued', 'queued'])
+})
 
 // The production io (merge-batch.mjs `withCycleLanding`) must AND the re-gate's exact-head `admit` with the cycle
 // landing filter, never replace it (post-merge review pmr-cb898319d53a).

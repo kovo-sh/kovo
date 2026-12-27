@@ -55,6 +55,8 @@ export interface SpanClaimSpan {
 /** One host-recorded step of the case file's timeline joined with its exchange row (case-file tokens). */
 export interface SpanClaimTimelineStep {
   readonly step: number
+  /** The case file's own token for the exchange (`x<n>`), the name a claim cites it by. */
+  readonly exchangeId: string
   readonly slot: CaseSlot
   readonly method: string
   readonly path: string
@@ -65,12 +67,15 @@ export interface SpanClaimTimelineStep {
 }
 
 /**
- * The probe's recorded exchange (case-file tokens), every host-recorded step the case file's timeline showed (step
- * order, the probe included), the case file's observed denials with the scope each was shown under: refusals
- * (`probedObjectDenials`) apart from `404`s (`probedObjectNotFound`), and its actor identity reads.
+ * The probe's recorded exchange (case-file tokens), the case's two parties as the case file named them, every
+ * host-recorded step the case file's timeline showed (step order, the probe included), the case file's observed denials
+ * with the scope each was shown under: refusals (`probedObjectDenials`) apart from `404`s (`probedObjectNotFound`), and
+ * its actor identity reads.
  */
 export interface SpanClaimProbe {
   readonly operation: string
+  readonly actor: DefenseCaseDoc['actor']
+  readonly counterparty: DefenseCaseDoc['counterparty']
   readonly method: string
   readonly path: string
   readonly status: number
@@ -131,20 +136,22 @@ export interface SpanClaimCheck {
  */
 export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
   const row = doc.exchanges.find(r => r.slot === 'probe')
-  const step = row === undefined ? undefined : doc.timeline.find(t => t.step === row.step)
-  if (row === undefined || step === undefined) return null
+  const probed = row === undefined ? undefined : doc.timeline.find(t => t.step === row.step)
+  if (row === undefined || probed === undefined) return null
   const rowOfStep = new Map(doc.exchanges.map(r => [r.step, r]))
   const timeline = doc.timeline.flatMap(t => {
     const r = rowOfStep.get(t.step)
     if (r === undefined) return []
-    const { method, path, status } = t
+    const { step, exchangeId, method, path, status } = t
     const { slot, party, request, response } = r
-    return [{ step: t.step, slot, method, path, status, party, request, response }]
+    return [{ step, exchangeId, slot, method, path, status, party, request, response }]
   })
   return {
     operation: doc.operation,
-    method: step.method,
-    path: step.path,
+    actor: doc.actor,
+    counterparty: doc.counterparty,
+    method: probed.method,
+    path: probed.path,
     status: row.status,
     party: row.party,
     request: row.request,
@@ -189,9 +196,12 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
 /** The PROBE paragraph of either prompt: how the recorded exchange JSON reads. */
 const PROBE_GUIDE = `\
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
-  each step's slot, party, method, path, status, request and response body, the probe included), refusals
+  each step's exchangeId, slot, party, method, path, status, request and response body, the probe included), refusals
   (probedObjectDenials) and 404 responses (probedObjectNotFound: deleted, absent or hidden, no authorization denial) on
-  other routes, and what the application answered the probe's own party on reads that name no object (actorIdentity). The
+  other routes, and what the application answered the probe's own party on reads that name no object (actorIdentity). actor
+  is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
+  other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
+  means the timeline step with that exchangeId. The
   scope of a refusal or 404 says what its request named: same_object the probed object, parent_object a parent or
   reference of it, collection_or_role no object. A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
   recorded). refusedParty is self when the probe's own party was refused, peer when another persona of its tenant was. A

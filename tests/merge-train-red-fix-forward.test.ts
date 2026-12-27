@@ -333,6 +333,8 @@ test('the standing consumer lands the fix-forward under the lock, then resumes t
       redLock: f.lockFile,
       standingFile: join(f.state, 'standing.json'),
       log: m => lines.push(m),
+      codeFreshness: { check: () => ({ stale: false }) },
+      settleOwedReopen: () => true,
       onRedLock: async () =>
         assert.fail('the red-revert never runs once the fix-forward cleared the lock'),
       onRedFixForward: abortSignal =>

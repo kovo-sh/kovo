@@ -1,6 +1,6 @@
 /**
  * A source route keeps its own row beside a live operation under an observed mount, and an item `DELETE` beside a
- * refused collection is an open assigned formal prove until a kernel judges it (< 5s, `$0`): the real surface ledger,
+ * refused collection is listed, with no owner claimed, until a kernel judges it (< 5s, `$0`): the real surface ledger,
  * adapter, legend and `route-coverage.json` spill.
  */
 import assert from 'node:assert/strict'
@@ -96,7 +96,7 @@ describe('a source route beside a live operation under an observed mount', () =>
 })
 
 describe('unproved_delete_beside_collection_403', () => {
-  it('spills every row as an open assigned formal prove until a kernel judges it', t => {
+  it('spills every row, naming no assignment, until a kernel judges it', t => {
     const { adapter, answer, source, prove } = surface()
     const hostDir = mkdtempSync(join(tmpdir(), 'kovo-p55-5-'))
     t.after(() => rmSync(hostDir, { recursive: true, force: true }))
@@ -116,12 +116,11 @@ describe('unproved_delete_beside_collection_403', () => {
       origin: A,
       collection,
       refusedPersonas: ['principal_b'],
-      formalProve: 'open_assigned',
     })
     assert.deepEqual(spilled(), names.map(rowOf))
     // The tally `finish-facts.json` spills carries the same rows.
     assert.deepEqual(adapter.tally().unproved.rows.deleteBesideCollection403, names.map(rowOf))
-    // A round no kernel judged leaves the assignment open.
+    // A round no kernel judged leaves the row listed.
     prove(`DELETE ${names[0]}/7`, { kind: 'host_unarmed', outcome: 'transient_error' })
     assert.deepEqual(spilled(), names.map(rowOf))
     prove(`DELETE ${names[0]}/7`, { kind: 'kernel_judged', outcome: 'enforced_control' })

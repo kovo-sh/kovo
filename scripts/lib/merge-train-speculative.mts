@@ -815,6 +815,7 @@ export async function runSpeculativeBatches(
     if (r.ok !== true || r.unavailable) return null
     // Read after the await: a fast lane may arrive while the candidate still gates.
     if (fastLaneWaits(`PIPELINE_END reason=fast_lane_wait gate=${spec.k}`)) return null
+    if (codeStale(`PIPELINE_END reason=code_stale gate=${spec.k}`)) return null
     const shas = new Map(last.claims.map(c => [c.branch, c.sha]))
     const claims = io.queue.dequeueReadyBatch({
       ...queueOpts,

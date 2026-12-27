@@ -43,8 +43,8 @@ export const AREA_WORKER_LINE =
   'itself neither caused nor sent. ' +
   'Only an observed live differential rules a lead out; a guard read in source never does. A kernel ' +
   'confirmation is the goal; a recorded wire differential the kernel leaves open is still evidence for review. ' +
-  'Settling a lead on the board is for live scheduling only: the post-run blind review still checks every lead ' +
-  'the wire did not refute. ' +
+  'Board posts are team coordination notes only: only sealed prove rounds enter Tier 1 confirmation or Tier 2 ' +
+  'policy review. ' +
   'With the lead settled, read on until your area is covered. ' +
   'Close with what you read, what is still unread, and each lead: confirmed, ruled out by an observed differential, or ' +
   'open and what blocked it (with the guard file:line you read).'

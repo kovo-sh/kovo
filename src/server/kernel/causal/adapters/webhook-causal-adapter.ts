@@ -152,6 +152,9 @@ export function refusesWebhookSignature(status: number | null): boolean {
   )
 }
 
+/** The name of a body field that holds a delivery's signature. */
+const SIGNATURE_FIELD = /(?:^|_)(?:signature|sig)$|signature$/i
+
 /** Recompute an inline-key webhook HMAC strictly from the host-recorded request body. */
 export function inlineWebhookSignature(step: SC.StepBody): InlineWebhookSignature | null {
   const text = SC.stepBodyText(step)
@@ -166,10 +169,7 @@ export function inlineWebhookSignature(step: SC.StepBody): InlineWebhookSignatur
       /(?:^|_)(?:key|secret)$|^(?:signing|webhook|hmac)(?:key|secret)$/i.test(key),
   )?.[0]
   const signatureField = entries.find(
-    ([key, value]) =>
-      typeof value === 'string' &&
-      value.length > 0 &&
-      /(?:^|_)(?:signature|sig)$|signature$/i.test(key),
+    ([key, value]) => typeof value === 'string' && value.length > 0 && SIGNATURE_FIELD.test(key),
   )?.[0]
   if (!keyField || !signatureField) return null
   const key = String(record[keyField])
@@ -694,6 +694,34 @@ function refusedOutright({ step }: WebhookTranscriptEntry): boolean {
 }
 
 /**
+ * recall-7eaa6da7de: whether `entry` is the probed delivery sent unsigned and refused `400`: same origin and operation,
+ * the probe's own key in the probe's own key field, and no signature field of any value. Such a request asks for a
+ * delivery, not a registration, so a later request does not complete it. Only a `400` counts: a `401`, `403` or `422` may
+ * hold the write for a step-up. A lost, cut or repeated-key body, or an unrecorded header plane, has no such reading.
+ */
+function refusedUnsignedDelivery(
+  entry: WebhookTranscriptEntry,
+  probe: WebhookTranscriptEntry,
+): boolean {
+  const { requestHeaders } = entry.step
+  const outcome = foldStatus(entry.step.status)
+  // The status fold reads only a `400` as a validation refusal of a request that is not well formed (a `422` is).
+  if (outcome.kind !== 'refused' || outcome.refusal !== 'validation' || outcome.wellFormed)
+    return false
+  const signed = inlineWebhookSignature(probe.step)
+  const sent = SC.stepBodyFields(entry.step)
+  if (signed === null || operationKey(entry) !== operationKey(probe)) return false
+  if (requestHeaders == null || carriesBrokerCutMark(requestHeaders)) return false
+  if (!sent || typeof sent !== 'object' || Array.isArray(sent)) return false
+  const fields = Object.entries(sent)
+  return (
+    fields.some(([name, value]) => name === signed.keyField && value === signed.key) &&
+    !fields.some(([name]) => SIGNATURE_FIELD.test(name)) &&
+    evaluateOriginParity(entry, probe).ok
+  )
+}
+
+/**
  * Whether a recorded request may have registered the minted key as a secret of the receiver: a customer-supplied secret
  * is a correct design, and a receiver checking it then accepts the key it was given. The method decides nothing (P0
  * pmr-c8c666736ece: a `GET` may change state too): any request that may have run between the mint and the probe counts
@@ -701,7 +729,7 @@ function refusedOutright({ step }: WebhookTranscriptEntry): boolean {
  * cannot hold the key, and one sent after the probe explains nothing. A request {@link refusedOutright} may still be held
  * for a step-up or an approval, and the request that completes it need not repeat the key: it is set aside only when no
  * unrefused request may have followed it before the probe. Another inline-key delivery to the probed operation is judged
- * by the signature gates.
+ * by the signature gates, and one sent without a signature registered nothing ({@link refusedUnsignedDelivery}).
  */
 function mayHaveRegisteredKey(
   entries: readonly WebhookTranscriptEntry[],
@@ -713,6 +741,7 @@ function mayHaveRegisteredKey(
     e =>
       e !== probe &&
       !(operationKey(e) === operationKey(probe) && inlineWebhookSignature(e.step) !== null) &&
+      !refusedUnsignedDelivery(e, probe) &&
       !finishedBeforeMint(e, mintedAtMs) &&
       !strictlyBefore(probe, e),
   )

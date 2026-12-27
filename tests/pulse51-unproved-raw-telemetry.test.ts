@@ -103,7 +103,6 @@ describe('unproved_* footer segments', () => {
         origin: A,
         collection: '/keys',
         refusedPersonas: ['bob', 'carol'],
-        formalProve: 'open_assigned',
       },
     ])
   })

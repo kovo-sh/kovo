@@ -109,8 +109,9 @@ test('a lead is ruled out only by an observed live differential, never by a guar
   assert.doesNotMatch(AREA_WORKER_LINE, /acquit|host refuses/)
   assert.match(
     AREA_WORKER_LINE,
-    /live scheduling only: the post-run blind review still checks every lead/,
+    /Board posts are team coordination notes only: only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review\./,
   )
+  assert.doesNotMatch(AREA_WORKER_LINE, /blind review/)
   assert.ok(WORKER_WORKFLOW_LINE.endsWith(WIRE_ONLY_SENTENCE))
   const head = staticHead(prompt('child_verify'))
   assert.ok(head.includes(WIRE_ONLY_SENTENCE))

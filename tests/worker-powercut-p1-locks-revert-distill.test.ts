@@ -47,6 +47,7 @@ import { inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
 import { makeRemoteRerunOnBase } from '../scripts/lib/merge-batch-remote-rerun.mts'
 import { attemptRedRevert, type RedRevertDeps } from '../scripts/lib/merge-train-red-revert.mts'
 import {
+  RED_REVERT_RECORD_SCHEMA,
   failedRecord,
   type RecordBase,
   readRedRevertRecord,
@@ -120,7 +121,7 @@ function capture(): { out: string; err: string; stdout: Writable; stderr: Writab
 // ── G8: red-revert infra faults ────────────────────────────────────────────────────────────────────────────────
 
 const BASE: RecordBase = {
-  schema: 'kovo.merge-train.red-revert/v1',
+  schema: RED_REVERT_RECORD_SCHEMA,
   lockKey: 'k1',
   source: 'merge_batch_main_red',
   redSha: 'a'.repeat(40),

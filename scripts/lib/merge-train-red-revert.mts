@@ -47,8 +47,7 @@
  * re-attempted after a bounded exponential backoff (merge-train-red-revert-record.mts), never a permanent FAIL_CLOSED.
  */
 import { createHash } from 'node:crypto'
-import { join } from 'node:path'
-import { loadState, writeFileAtomic } from './ci-heal-state.mts'
+import { loadState } from './ci-heal-state.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import { CI_LOCK_SOURCES, readRedLock } from './main-red-lock-ownership.mts'
 import { clearProvenRedLock, deferRedLockProof } from './main-red-lock-proof.mts'
@@ -75,16 +74,17 @@ import {
 } from './merge-train-red-revert-landing.mts'
 import { splitFastForwardPending } from './merge-train-red-revert-ff-split.mts'
 import {
-  RED_REVERT_RECORD_FILE,
   RED_REVERT_RECORD_SCHEMA,
   type RecordBase,
   type RedRevertFailReason,
   type RedRevertRecord,
+  type RevertedTicket,
   failedRecord,
   inInfraBackoff,
   readRedRevertRecord,
   recordState,
   revertOfTrailer,
+  writeRedRevertRecord,
 } from './merge-train-red-revert-record.mts'
 import {
   TRANSIENT_RECHECK_POLL_MS,
@@ -428,31 +428,50 @@ function buildRevert(d: RedRevertDeps, landing: Landing, head: string, why: stri
   return { branch, sha }
 }
 
-/** Re-open the culprit landing's ticket as failed / REVERTED_RED (null: it moved on since the bisect mapped it). */
-function reopenTicket(d: RedRevertDeps, landing: Landing, reason: string, mainSha: string) {
-  const { branch, sha } = landing.ticket
-  return withQueue(d.queueFile, q => {
-    const e = q.entries.find(x => x.branch === branch && x.sha === sha && x.state === 'landed')
-    if (!e) return null
-    const at = d.now()
-    const failure = {
-      branch: e.branch,
-      sha: e.sha,
-      failedMainSha: mainSha,
-      status: REVERTED_RED_STATUS,
-      logPath: null,
-      summary: reason,
-    }
-    Object.assign(e, {
-      state: 'failed',
-      status: REVERTED_RED_STATUS,
-      reason,
-      failedMainSha: mainSha,
-      logPath: null,
+type ReopenIo = Pick<RedRevertDeps, 'queueFile' | 'now' | 'log'>
+
+/**
+ * Re-open the reverted landing's ticket as failed / REVERTED_RED. A queue that cannot be written leaves it `owed`: the
+ * revert is on main either way, and a ticket left `landed` is one nobody repairs.
+ */
+function reopenTicket(
+  d: ReopenIo,
+  owed: Extract<RevertedTicket, { readonly kind: 'owed' }>,
+  mainSha: string,
+): RevertedTicket {
+  const { branch, sha, reason } = owed
+  const status = REVERTED_RED_STATUS
+  try {
+    const kind = withQueue(d.queueFile, q => {
+      const e = q.entries.find(x => x.branch === branch && x.sha === sha && x.state === 'landed')
+      if (!e) return 'moved_on' as const
+      const verdict = { status, failedMainSha: mainSha, logPath: null }
+      const failure = { branch, sha, ...verdict, summary: reason }
+      Object.assign(e, { state: 'failed', reason, ...verdict })
+      Object.assign(e, { failure, claimedBy: null, updatedAt: d.now() })
+      return 'reopened' as const
     })
-    Object.assign(e, { failure, claimedBy: null, updatedAt: at })
-    return e.branch
-  })
+    d.log(`RED_REVERT_TICKET_REOPENED branch=${branch} sha=${short(sha)} outcome=${kind}`)
+    return { kind, branch }
+  } catch (err) {
+    d.log(
+      `RED_REVERT_TICKET_REOPEN_OWED branch=${branch} sha=${short(sha)} error=${(err as Error).message} (retried on every wake)`,
+    )
+    return owed
+  }
+}
+
+/**
+ * Re-open the ticket the last revert still owes (every consumer wake, and before a new attempt replaces the record that
+ * remembers it). False: the queue is still not writable, so it stays owed.
+ */
+export function settleOwedReopen(d: ReopenIo & Pick<RedRevertDeps, 'stateDir'>): boolean {
+  const rec = readRedRevertRecord(d.stateDir)
+  if (rec?.outcome !== 'REVERTED' || rec.ticket.kind !== 'owed') return true
+  const ticket = reopenTicket(d, rec.ticket, rec.landedSha)
+  if (ticket.kind === 'owed') return false
+  writeRedRevertRecord(d.stateDir, { ...rec, ticket })
+  return true
 }
 
 /**
@@ -542,16 +561,8 @@ async function revertCulprit(
   const reason =
     `${REVERTED_RED_STATUS}: landing ${short(culprit)} reverted by ${rev.sha} on ${d.base} (${why}); ` +
     `re-land with new commits that re-apply it (git revert ${rev.sha}) plus the fix`
-  let ticket: string | null = null
-  try {
-    ticket = reopenTicket(d, landing, reason, landedSha)
-    d.log(`RED_REVERT_TICKET_REOPENED branch=${ticket ?? '-'} culprit=${short(culprit)}`)
-  } catch (err) {
-    // The revert already landed (main is green again): surface the queue failure, keep the REVERTED record.
-    d.log(
-      `RED_REVERT_TICKET_REOPEN_FAILED culprit=${short(culprit)} error=${(err as Error).message}`,
-    )
-  }
+  const { branch, sha } = landing.ticket
+  const ticket = reopenTicket(d, { kind: 'owed', branch, sha, reason }, landedSha)
   return {
     ...base,
     outcome: 'REVERTED',
@@ -580,6 +591,7 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
     .update(`${onDisk.token}\n${source}\n${redSha}\n${tests.join(',')}`)
     .digest('hex')
     .slice(0, 16)
+  if (!settleOwedReopen(d)) return null // its queue is not writable: neither would this attempt's be
   const prev = readRedRevertRecord(d.stateDir)
   if (prev?.lockKey === lockKey && recordState(prev).kind !== 'transient') return null
   if (inInfraBackoff(prev, lockKey, d.now())) return null // infra retry not due yet (re-checked every wake)
@@ -621,11 +633,7 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
   } finally {
     flock.release()
   }
-  writeFileAtomic(
-    join(d.stateDir, RED_REVERT_RECORD_FILE),
-    `${JSON.stringify(rec, null, 2)}\n`,
-    0o644,
-  )
+  writeRedRevertRecord(d.stateDir, rec)
   return rec
 }
 

@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { attemptRedRevert, type RedRevertDeps } from '../scripts/lib/merge-train-red-revert.mts'
 import {
+  RED_REVERT_RECORD_SCHEMA,
   failedRecord,
   type RecordBase,
   readRedRevertRecord,
@@ -32,7 +33,7 @@ const IDENTITY = {
   GIT_CONFIG_NOSYSTEM: '1',
 }
 const BASE: RecordBase = {
-  schema: 'kovo.merge-train.red-revert/v1',
+  schema: RED_REVERT_RECORD_SCHEMA,
   lockKey: 'k1',
   source: 'merge_batch_main_red',
   redSha: 'a'.repeat(40),
