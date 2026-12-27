@@ -1,4 +1,4 @@
-// @kernel @fixes c60-be83cb1ef4
+// @kernel @fixes c60-be83cb1ef4 kernel-r305-c60-be83cb1ef4-p-bebabd71fa70-p0-ad28b0c61a
 /**
  * c60-be83cb1ef4: an app serves whoever holds a join link the workspace id its members see. The grant provenance judged
  * by the spelling of a request value whether a signed-out read had presented such a link, so a short, letters-only,
@@ -247,7 +247,22 @@ describe('FP: only a whole target an earlier public read linked is public', () =
     assert.equal(verdict([linking('/join/abc', { persona: 'third', atoms: [JAR] }), read]), LINK)
     assert.equal(verdict([linking('/join/abc', { status: 404 }), read]), LINK)
   })
-  test('a redirect hands out its Location only, and serves nothing public itself', () => {
+  test('a link a redirect minted for this one visitor, with or without the jar it set', () => {
+    for (const status of [301, 302, 303, 307, 308])
+      for (const location of ['/w/8f3e61c7', `${ORIGIN}/w/8f3e61c7`, '/welcome']) {
+        const path = location.replace(ORIGIN, '')
+        const bounce: Visit = { path: '/', got: '', status, answer: { location } }
+        assert.equal(verdict([bounce, { path }]), LINK, location)
+        const mints: Visit = { ...bounce, answer: { ...MINTS_JAR, location } }
+        assert.equal(verdict([mints, { path, jar: 'guest' }]), LINK, location)
+        // The redirect may have put the workspace in the jar: no later read in it is public.
+        assert.equal(verdict([mints, GUEST_HOME]), LINK, location)
+        // The public route that mints it need not be the home page itself.
+        const demo: Visit = { ...mints, path: '/demo' }
+        assert.equal(verdict([linking('/demo'), demo, { path, jar: 'guest' }]), LINK, location)
+      }
+  })
+  test('a redirect hands out nothing public, and serves nothing public itself', () => {
     const bounce = { path: '/', status: 302, answer: { location: '/welcome' } }
     assert.equal(verdict([bounce]), LINK)
     const body = '{"next":"/join/abc"}'
@@ -284,13 +299,15 @@ describe('TP: an id anybody is shown links no tenants, so the disclosure confirm
       'confirmed',
     )
   })
-  test('a page the home page redirects to or links, in the jar it set', () => {
+  test('a page with no credential beside a redirect it owes nothing', () => {
+    const bounce: Visit = { path: '/', got: '', status: 302, answer: { location: '/w/8f3e61c7' } }
+    assert.equal(verdict([bounce, HOME]), 'confirmed')
+    assert.equal(verdict([bounce, linking('/welcome'), { path: '/welcome' }]), 'confirmed')
+    assert.equal(verdict([GUEST_HOME, bounce]), 'confirmed')
+  })
+  test('a page the home page links, in the jar it set', () => {
     const answer = MINTS_JAR
     for (const [first, path] of [
-      [
-        { path: '/', got: OK, status: 302, answer: { ...answer, location: '/welcome' } },
-        '/welcome',
-      ],
       [{ path: '/', got: '<a href="/welcome">in</a>', answer }, '/welcome'],
       [{ path: '/', got: '<a href=/welcome>in</a>', answer }, '/welcome'],
       [{ path: '/', got: '<a href="/w?a=1&amp;b=2">in</a>', answer }, '/w?a=1&b=2'],
