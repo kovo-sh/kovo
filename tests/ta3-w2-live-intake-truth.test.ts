@@ -154,7 +154,10 @@ describe('an open policy tells the prover what the Tier 2 review will make of it
     assert.ok(stored.kind === 'source_only' && stored.witness.kind === 'served_only', why)
     assert.ok((count('source_only') ?? 0) > 0, why)
     assert.ok(hint.includes(`${NOT_YET} (served_only)`), why)
-    assert.match(hint, /2xx both before and after the mutation, .* must show the exact value the write sent/)
+    assert.match(
+      hint,
+      /2xx both before and after the mutation, .* must show the exact value the write sent/,
+    )
     assert.ok(!hint.includes(QUALIFIES) && !hint.includes(MOVE_ON), why)
   })
 
@@ -195,7 +198,12 @@ describe('the reading only words a hint', () => {
       const witness: SourceOnlyWitness = { kind, probeExchangeId: 'p', status: 200 }
       const hint = liveIntakeHintOf({ kind: 'source_only', witness, bearing: 'wire_only' })
       assert.ok(hint.startsWith(`${NOT_YET} (${kind})`), hint)
-      assert.ok(hint.endsWith('a safe implementation ' + (kind === 'bare_answer' ? 'serves as well.' : 'does as well.')), hint)
+      assert.ok(
+        hint.endsWith(
+          'a safe implementation ' + (kind === 'bare_answer' ? 'serves as well.' : 'does as well.'),
+        ),
+        hint,
+      )
     }
   })
 })
