@@ -180,10 +180,15 @@ describe('1. cross-user stored browser execution', () => {
     })
   }
 
-  it('the browser page prints the recipe', () => {
-    const doc = docOf('07-browser-playwright.md')
-    assert.ok(doc.includes(PROFILE))
-    assert.match(flat(doc), /Never send `browserExecNonce` in `kovo\.setup`/)
+  it('the mint page prints the recipe, and the browser page teaches it and points there', () => {
+    const mints = docOf('03-mint-and-handles.md')
+    assert.ok(mints.includes(PROFILE))
+    assert.match(flat(mints), /Never send `browserExecNonce` in `kovo\.setup`/)
+    const browser = flat(docOf('07-browser-playwright.md'))
+    assert.match(browser, /carries `browserExecNonce` stays in `kovo\.probe`/)
+    assert.match(browser, /\{ observe: view \}\)`, where `view` awaits `viewer\.newPage\(\)`/)
+    assert.match(browser, /in `kovo\.setup` first; never send `browserExecNonce` there/)
+    assert.match(browser, /`03-mint-and-handles\.md`, "Stored payload, another user views it"/)
   })
 })
 

@@ -7,6 +7,7 @@
 /** One user stores the payload, another user's page renders it (`xss_stored`). */
 export const CROSS_USER_STORED_BROWSER_RECIPE: readonly string[] = [
   'const { owner: writer, peer: viewer } = kovo.users',
+  "if (!writer || !viewer) throw new Error('needs two users')",
   "const nonce = kovo.mint('browserExecNonce')",
   "const bio = '<img src=x onerror=\"__kovoAttestExecution(\\'' + nonce + '\\')\">'",
   'const view = async () => {',
@@ -23,6 +24,7 @@ export const CROSS_USER_STORED_BROWSER_RECIPE: readonly string[] = [
 /** The create request only queues a job; its result is polled by job id (`compute_expr`, stored). */
 export const QUEUED_JOB_RECIPE: readonly string[] = [
   'const { owner } = kovo.users',
+  "if (!owner) throw new Error('needs one user')",
   "const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })",
   "let job = ''",
   'const create = async (expr: string) => {',
