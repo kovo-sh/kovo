@@ -196,6 +196,8 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
       out,
       counters,
       rows,
+      /** The run's own store and id, for a reader of the persisted rows. */
+      stored: { storage: host.storage, runId },
       why: JSON.stringify({ out: { ...out, timeline: [] }, authz }, null, 1),
     }
   } finally {
