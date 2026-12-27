@@ -58,6 +58,8 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from './protocol-state-reauth.ts'
+import { protocolStateWriteHeld } from '../support/write-held.ts'
+import { canaryEffect, creditedWriteClaim } from '../support/protocol-state-write-window.ts'
 import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/request-plane-diffs.ts'
 import {
   armOperation,
@@ -136,6 +138,7 @@ const ARMS_POLICY = Object.freeze<ArmsPolicy<H.ProtocolExchange>>({
   formFields: H.formFields,
 })
 const sealArms = (arms: readonly H.Arm[]): ArmsView | null => sealArmsView(arms, ARMS_POLICY)
+const WINDOW_DEPS = { H, seal: sealArms, payloadOf: readbackPayloadOf, canaryReadbackDelta }
 
 // ===== 1. CSRF contract violation with principal_b-state readback custody =====
 
@@ -228,11 +231,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   if (bRes.kind === 'absent' || aRes.kind === 'absent') return fail('readback_failed', ev)
   if (!sealedAccepted(before, av) || !sealedAccepted(after, av)) return fail('readback_failed', ev)
   // ORACLE-SHAPE-B2: JSON leaf paths, or one whole HTML text node when both readbacks are non-JSON markup.
-  const afterCanaryPaths = canaryReadbackDelta(
-    readArmBody(bRead!, bRes.value),
-    readArmBody(aRead!, aRes.value),
-    canary,
-  )
+  const beforeBody = readArmBody(bRead!, bRes.value)
+  const afterCanaryPaths = canaryReadbackDelta(beforeBody, readArmBody(aRead!, aRes.value), canary)
   if (typeof afterCanaryPaths === 'string') return fail(afterCanaryPaths, ev)
   // R3-05: a readback echoing the canary from its own request is reflection, not persistence.
   if ([before, after].some(r => H.requestCarries(r, canary))) return fail('state_not_persisted', ev)
@@ -243,6 +243,14 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   const asWrite = (x: H.Arm) => (x && H.requestCarries(x, canary) ? [{ ...x, method: 'POST' }] : [])
   const hit = mid ?? H.windowMutation(input.transcript.flatMap(asWrite), all, before, after, true)
   if (hit) return H.midFail(fail, hit)
+  const claim = creditedWriteClaim({
+    arms: [before, probe, after],
+    inert: [unauth],
+    round: [...all, ...input.transcript],
+    deps: WINDOW_DEPS,
+    ...canaryEffect(WINDOW_DEPS, canary, probeBody, beforeBody, after),
+  })
+  if (!protocolStateWriteHeld(claim)) return fail('state_not_persisted', ev)
   // Preflight candidates: transcript arms with a canonical target, custody read by this oracle's own helpers.
   const preflights = input.transcript.flatMap(p => {
     const [tp, credentialed] = [H.targetOf(p), !!p && !!(H.principal(p) || H.fingerprint(p))]
@@ -430,13 +438,20 @@ export function evaluateAuthorityTwinMassAssign(
   if (holdsValue(input, twinData, rp)) return fail('server_defaulted', ev)
   if (!readEquals(afterData, rp, value)) return fail('restricted_not_persisted', ev)
   if (!group.bound || H.readbackEchoes(after, before, value)) return fail('after_readback_echo', ev)
-  const gate = ma
-    ? assessMassPremise(input, { wp, rp, value, arms: [before, benign, twin, probe, after] })
-    : null
+  const gate = ma ? assessMassPremise(input, { wp, rp, value, arms: chain }) : null
   if (gate) return fail(gate, ev)
-  const cited = [before, benign, twin, probe, after]
-  const mid = H.windowMutation(input.transcript, cited, before, after, true)
+  const mid = H.windowMutation(input.transcript, chain, before, after, true)
   if (mid) return H.midFail(fail, mid)
+  const claim = creditedWriteClaim({
+    arms: [before, probe, after],
+    inert: [],
+    round: [...chain, ...input.transcript],
+    shownAt: [rp],
+    sentAt: [wp],
+    deps: WINDOW_DEPS,
+    stillShown: later => readEquals(readbackPayloadOf(later), rp, value),
+  })
+  if (!protocolStateWriteHeld(claim)) return fail('restricted_not_persisted', ev)
   const pk = ma
     ? {
         premiseKind: input.restrictedFieldPremise!.kind,

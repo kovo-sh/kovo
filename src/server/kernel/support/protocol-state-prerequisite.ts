@@ -30,6 +30,7 @@ import {
   timed,
 } from './protocol-state-fresh-state.ts'
 import { foldStatus } from './typed-outcome.ts'
+import { protocolStateWriteHeld } from './write-held.ts'
 import { multiplexedEnvelopeHasPartialData } from '../../protocol/wire-outcome-control.ts'
 
 type Path = readonly string[]
@@ -398,6 +399,8 @@ export function evaluatePrerequisiteOmission<
   const leafPath = w.kind === 'state_leaf_transition' ? H.cleanPath(w.leafPath) : null
   if (w.kind === 'state_leaf_transition' && !leafPath) return fail('malformed_paths', ev)
   let v1: Scalar | null = null
+  /** A later read of the omission's object still shows the credited witness. */
+  let witnessShown: (res: SealedResponse) => boolean
   if (w.kind === 'persisted_canary') {
     if (values.some(v => v.length < MIN_WITNESS_CHARS) || new Set(values).size !== 3)
       return fail('weak_canary', ev)
@@ -426,6 +429,10 @@ export function evaluatePrerequisiteOmission<
     if (dr !== 'state_not_persisted') return fail(dr, ev)
     if (typeof dom === 'string') return fail(dom, ev)
     if (JSON.stringify(dc) !== JSON.stringify(dom)) return fail('effect_path_mismatch', ev)
+    const was = body.get(o.beforeReadback)!
+    witnessShown = res =>
+      was.kind === 'observed' &&
+      JSON.stringify(deps.canaryReadbackDelta(was.value, res, values[2]!)) === JSON.stringify(dom)
   } else {
     const at = (x: X) => H.readPath(json(x), leafPath!)
     const isScalar = (v: unknown): v is Scalar => ['string', 'number', 'boolean'].includes(typeof v)
@@ -440,6 +447,7 @@ export function evaluatePrerequisiteOmission<
     if (!oa!.found || oa!.value !== ca!.value) return fail('effect_path_mismatch', ev)
     if (carried(ca!.value)) return fail('effect_request_echo', ev)
     v1 = ca!.value
+    witnessShown = res => H.readPath(res.json, leafPath!).value === v1
   }
   // R3-05: the witness alone proves only that a terminal wrote SOME field (an ungated edit of that field would do).
   // Every leaf the control terminal changed (from the post-prerequisite readback when one is recorded) starts equal
@@ -448,11 +456,12 @@ export function evaluatePrerequisiteOmission<
     const tokened = t.split(tok[i]!).join('\u0004')
     return values[i] ? tokened.split(values[i]!).join('\u0002') : tokened
   }
-  const leaves = (x: X, i: number) => {
+  const jsonLeaves = (root: unknown, i: number) => {
     const out = new Map<string, string>()
-    leavesOf(json(x), fold(i), out, '')
+    leavesOf(root, fold(i), out, '')
     return out
   }
+  const leaves = (x: X, i: number) => jsonLeaves(json(x), i)
   const [cb, rb, ob] = [c.beforeReadback, r.beforeReadback, o.beforeReadback].map((x, i) =>
     leaves(x, i),
   )
@@ -476,6 +485,29 @@ export function evaluatePrerequisiteOmission<
     )
   })
   if (!derived) return fail('effect_request_echo', ev)
+  // c60-835ec7e9f2: the omission's effect must hold on every later read of its object, before or after the control run.
+  // Runs that share one address read one object in turn: there the control's own setup re-created it, which ends the
+  // window. An address naming the run's token is that run's object alone, so no other run's write ends it.
+  const sharedAddress = c.beforeReadback.pathAndQuery === o.beforeReadback.pathAndQuery
+  const reader = H.principal(o.afterReadback)
+  const effectShown = (later: X): boolean => {
+    const res = av.response(later)
+    if (res.kind === 'absent' || !witnessShown(res.value)) return false
+    const now = jsonLeaves(res.value.json, 2)
+    return effect.every(([k, v]) => (now.get(k) ?? '\u0000') === v)
+  }
+  const held = protocolStateWriteHeld({
+    probe: o.terminal,
+    before: o.beforeReadback,
+    readback: o.afterReadback,
+    controls: [],
+    transcript: [...(cited as X[]), ...uncited],
+    // Another host persona, or no persona and no credential: never the omission's reader.
+    neverOwnerRead: x => H.principal(x) !== reader && (H.principal(x) !== '' || !credential(x)),
+    stillShown: effectShown,
+    writesTarget: x => sharedAddress && x.exchangeId === s0.exchangeId,
+  })
+  if (!held) return fail('state_not_persisted', ev)
   if (denied) {
     const gate = H.principal(c.prerequisite)
     if (!gate || gate === actor) return fail('prereq_actor_not_denied', ev)
