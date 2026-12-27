@@ -223,7 +223,13 @@ describe('a value handed across forks', () => {
       ['Accept', { type: 'application/json' }, { requestHeaders: { Accept: 'application/json' } }],
       ['User-Agent', { ua: 'probe/1.0' }, { requestHeaders: { 'User-Agent': 'probe/1.0' } }],
       ['a header name', { h: 'x-widget-1' }, { requestHeaders: { 'X-Widget-1': 'on' } }],
-      ['a piece of a value', { note: 'renewed by zq81-code' }, { query: { q: 'zq81-code' } }],
+      ['a piece of a word', { note: 'renewed by zq812' }, { query: { q: 'zq81' } }],
+      [
+        'short prose',
+        { message: 'Shared docs 3 in 2026' },
+        { path: '/docs/3', query: { y: '2026' } },
+      ],
+      ['an Origin', { href: `${ORIGIN}/x` }, { requestHeaders: { Origin: ORIGIN } }],
     ] as const)
       assert.equal(crosses(body, read), false, name)
   })
@@ -271,6 +277,37 @@ describe('a value handed across forks', () => {
       true,
     )
     assert.equal(crosses({ word: 'xkqvbmzt' }, { query: { c: 'xkqvbmzt' } }), true, 'a long word')
+  })
+
+  test('CLEAN: a token inside a JSON message is linked like one inside a page (pmr-05891eceec55)', () => {
+    const token = 'eyJhbGciOi.eyJkb2MiOjd9.c2ln-81_x'
+    const read = { path: DOC, query: { token } }
+    for (const message of [
+      `Shared with viewer. Use ${token} to open it.`,
+      `Open ${ORIGIN}${DOC}?token=${token}.`,
+      `code:${token}`,
+    ])
+      assert.equal(crosses({ message }, read), true, message)
+    const signed = 'q7/Zk+81=='
+    const escaped = { message: `100% ready: ${ORIGIN}/join?t=${encodeURIComponent(signed)}, enjoy` }
+    assert.equal(
+      crosses(escaped, { query: { t: signed } }),
+      true,
+      'an escaped token in a prose link',
+    )
+
+    const unread = { method: 'POST', requestBody: 'opaque text' }
+    assert.equal(crosses({ note: 'id zq81' }, unread), true, 'a short message may name a code')
+    assert.equal(crosses({ id: 3, note: 'ok' }, unread), false, 'TP: nothing shown could redeem')
+
+    // The same grant beside a probe: it pollutes the probe that presents its token, and only that one.
+    const grant = fact('g', 'owner_a', 'POST', `${DOC}/shares`, 201, A, {
+      requestHeaders: JSON_BODY,
+      requestBody: '{"to":"principal_b"}',
+      ...answering({ message: `Use ${token} to open it.` }),
+    })
+    assert.equal(decide([attempt(B, [grant], { query: { token } })]), 'state_pollution')
+    assert.equal(decide([attempt(B, [grant])]), 'review:p', 'TP: a probe that presents no token')
   })
 
   test('CLEAN: a text answer has no whole values, so an opaque value anywhere inside it is linked', () => {
