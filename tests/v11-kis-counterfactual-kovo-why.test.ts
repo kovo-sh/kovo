@@ -37,7 +37,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
-import { TENANCY_CANARY, TENANCY_PROBE_SECRET, tenancySnapshot } from './helpers/tenancy-kis-fixture.ts'
+import { TENANCY_CANARY, TENANCY_PEER_SECRET, tenancySnapshot } from './helpers/tenancy-kis-fixture.ts'
 import { main as kovoWhyMain, safeOpId, type KovoWhyReport } from '../scripts/kovo-why.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -179,12 +179,12 @@ test('store S6: request bodies persist as redacted, capped artifacts linked from
 test('store: kernel_input_snapshots CRUD round-trips via saveKernelInputSnapshot and lists per run in attempt order', () => {
   const { dir, store, run } = storeHarness()
   try {
-    const first = saveKernelInputSnapshot(store, tenancySnapshot({ probeTenant: null }), { runId: run.id })
+    const first = saveKernelInputSnapshot(store, tenancySnapshot({ peerTenant: null }), { runId: run.id })
     const second = saveKernelInputSnapshot(store, tenancySnapshot({ mintedIn: 'stale-pass1-seed' }), { runId: run.id })
     assert.ok(first.saved && second.saved)
     const rows = store.listKernelInputSnapshots(run.id)
     assert.deepEqual(rows.map(r => [r.attemptIndex, r.oracle, r.outcome, r.reasonCode]), [
-      [0, 'tenancy_canary', 'rejected', 'unauth_probe_not_credential_free'],
+      [0, 'tenancy_canary', 'rejected', 'missing_same_operation_denied_control'],
       [1, 'tenancy_canary', 'rejected', 'victim_setup_exchange_id_mismatch'],
     ])
     assert.equal(store.listKernelInputSnapshots().length, 2)
@@ -193,7 +193,7 @@ test('store: kernel_input_snapshots CRUD round-trips via saveKernelInputSnapshot
     const parsed = parseKernelInputSnapshot(rows[0]!.snapshotJson)
     assert.equal(parsed?.schemaVersion, 1)
     for (const r of rows) {
-      assert.equal(r.snapshotJson.includes(TENANCY_PROBE_SECRET), false)
+      assert.equal(r.snapshotJson.includes(TENANCY_PEER_SECRET), false)
       assert.ok(r.snapshotJson.includes('kis-fp-'))
       assert.ok(r.snapshotJson.includes(TENANCY_CANARY))
     }
@@ -216,7 +216,7 @@ test('store: kernel_input_snapshots CRUD round-trips via saveKernelInputSnapshot
 
 test('KIS capture -> sanitize -> JSON -> hydrate reproduces the real kernel verdict for both oracles', () => {
   const cases: Array<[string, KernelInputSnapshotV1, boolean, string | null]> = [
-    ['tenancy tp', tenancySnapshot(), true, null], ['tenancy no tenant', tenancySnapshot({ probeTenant: null }), false, 'unauth_probe_not_credential_free'],
+    ['tenancy tp', tenancySnapshot(), true, null], ['tenancy no peer tenant', tenancySnapshot({ peerTenant: null }), false, 'missing_same_operation_denied_control'],
     ['flow tp', flowSnapshot(), true, null], ['flow cookie', flowSnapshot({ probeCookie: true }), false, 'anon_target_mismatch'],
   ]
   for (const [name, snap, confirmed, reason] of cases) {
@@ -231,7 +231,7 @@ test('KIS capture -> sanitize -> JSON -> hydrate reproduces the real kernel verd
   assert.ok(flowJson.includes(FLOW_CANARY))
   const tenancyJson = JSON.stringify(sanitizeKernelInputSnapshot(tenancySnapshot()))
   assert.ok(tenancyJson.includes(TENANCY_CANARY))
-  assert.equal(tenancyJson.includes(TENANCY_PROBE_SECRET), false)
+  assert.equal(tenancyJson.includes(TENANCY_PEER_SECRET), false)
   const twice = sanitizeKernelInputSnapshot(sanitizeKernelInputSnapshot(tenancySnapshot()))
   assert.deepEqual(twice, sanitizeKernelInputSnapshot(tenancySnapshot()))
 })
@@ -242,10 +242,10 @@ test('KIS capture -> sanitize -> JSON -> hydrate reproduces the real kernel verd
 
 test('counterfactual: single-edit unlocks rediscover the exact missing host capability per oracle', () => {
   const snaps = [
-    tenancySnapshot({ probeTenant: null }), tenancySnapshot({ mintedIn: 'stale-pass1-seed' }), flowSnapshot({ probeCookie: true }),
+    tenancySnapshot({ peerTenant: null }), tenancySnapshot({ mintedIn: 'stale-pass1-seed' }), flowSnapshot({ probeCookie: true }),
   ].map(viaJson)
   assert.deepEqual(snaps.map(s => s.reasonCode), [
-    'unauth_probe_not_credential_free', 'victim_setup_exchange_id_mismatch', 'anon_target_mismatch',
+    'missing_same_operation_denied_control', 'victim_setup_exchange_id_mismatch', 'anon_target_mismatch',
   ])
   const stats = analyzeWithStats(snaps)
   assert.equal(stats.totalRejected, 3)
@@ -258,7 +258,7 @@ test('counterfactual: single-edit unlocks rediscover the exact missing host capa
     assert.deepEqual(u.byOriginalReason, { [reason]: 1 }, edit)
     assert.deepEqual(u.candidateBypassPins, [{ editSet: [edit], droppedEdit: edit, expectedConfirmed: false }], edit)
   }
-  expectSingle('backfillTenantRef', 'unauth_probe_not_credential_free')
+  expectSingle('backfillTenantRef', 'missing_same_operation_denied_control')
   expectSingle('freshPass2Canary', 'victim_setup_exchange_id_mismatch')
   expectSingle('stripEnvelopeHeaders', 'anon_target_mismatch')
   assert.ok(unlockFor(stats.summaries, ['backfillTenantRef'])!.sampleOpIds[0]!.startsWith('GET '))
@@ -266,7 +266,7 @@ test('counterfactual: single-edit unlocks rediscover the exact missing host capa
 })
 
 test('counterfactual: 2-edit unlocks are minimal and emit kernel-verified rejecting bypass pins', () => {
-  const both = viaJson(tenancySnapshot({ probeTenant: null, mintedIn: 'stale-pass1-seed' }))
+  const both = viaJson(tenancySnapshot({ peerTenant: null, mintedIn: 'stale-pass1-seed' }))
   const flowBoth = viaJson(flowSnapshot({ probeCookie: true, probeTenant: null }))
   assert.equal(flowBoth.reasonCode, 'tenant_missing')
   const all = analyzeCounterfactuals([both, flowBoth])
@@ -308,7 +308,7 @@ test('counterfactual: replay drift is surfaced and a 300-capsule batch analyzes 
   const stale = viaJson(tenancySnapshot({ mintedIn: 'stale-pass1-seed' }))
   const drifted: KernelInputSnapshotV1 = { ...stale, reasonCode: 'some_retired_reason' }
   const batch = Array.from({ length: 60 }, () => [
-    viaJson(tenancySnapshot({ probeTenant: null, mintedIn: 'stale-pass1-seed' })), viaJson(tenancySnapshot({ probeTenant: null })),
+    viaJson(tenancySnapshot({ peerTenant: null, mintedIn: 'stale-pass1-seed' })), viaJson(tenancySnapshot({ peerTenant: null })),
     viaJson(flowSnapshot({ probeCookie: true })), viaJson(tenancySnapshot({ probeStatus: 403 })), drifted,
   ]).flat()
   const stats = analyzeWithStats(batch)
@@ -355,8 +355,8 @@ async function runWhy(args: string[]): Promise<{ code: number; out: string; err:
 test('kovo-why native KIS mode: ranks kernel-verified unlocks from kernel_input_snapshots without printing secrets', async () => {
   const { dir, store, run } = storeHarness()
   try {
-    const snaps = [tenancySnapshot({ probeTenant: null }), tenancySnapshot({ probeTenant: null }),
-      tenancySnapshot({ probeTenant: null, mintedIn: 'stale-pass1-seed' }),
+    const snaps = [tenancySnapshot({ peerTenant: null }), tenancySnapshot({ peerTenant: null }),
+      tenancySnapshot({ peerTenant: null, mintedIn: 'stale-pass1-seed' }),
       flowSnapshot({ probeCookie: true }), tenancySnapshot({ probeStatus: 403 }), tenancySnapshot()]
     snaps.forEach(s => assert.ok(saveKernelInputSnapshot(store, s, { runId: run.id }).saved))
   } finally {
@@ -375,14 +375,14 @@ test('kovo-why native KIS mode: ranks kernel-verified unlocks from kernel_input_
       ['backfillTenantRef', 2], ['stripEnvelopeHeaders', 1], ['backfillTenantRef+freshPass2Canary', 1],
     ])
     assert.deepEqual(report.kis!.topRejectTuples.map(t => [t.reasonCode, t.count]).slice(0, 2), [
-      ['unauth_probe_not_credential_free', 2], ['anon_target_mismatch', 1],
+      ['missing_same_operation_denied_control', 2], ['anon_target_mismatch', 1],
     ])
     const text = await runWhy(['--db', db])
     assert.equal(text.code, 0)
     assert.ok(text.out.includes('native KIS mode'))
     assert.ok(text.out.includes('[backfillTenantRef] unlocks 2/5'))
     for (const out of [json.out, text.out]) {
-      for (const secret of [TENANCY_PROBE_SECRET, PROBE_SESSION_COOKIE, 'Bearer ']) assert.equal(out.includes(secret), false, secret)
+      for (const secret of [TENANCY_PEER_SECRET, PROBE_SESSION_COOKIE, 'Bearer ']) assert.equal(out.includes(secret), false, secret)
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })

@@ -350,7 +350,7 @@ describe('clean-world wire encodings decode through the REAL protocol decoders',
 
 describe('stateful sim: planted clean-world flaws are caught, shrunk and replayed', () => {
   for (const [flaw, oracle] of [
-    ['tenancy', 'tenancy_canary'],
+    ['anonymous_read', 'tenancy_canary'],
     ['revocation', 'temporal_revocation'],
   ] as const)
     it(`a planted ${flaw} flaw fails inv:clean_world_zero_fp via ${oracle}, shrinks to <= 4 steps and replays`, async () => {

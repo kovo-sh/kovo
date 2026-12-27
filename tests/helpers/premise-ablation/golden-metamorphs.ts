@@ -9,7 +9,13 @@ import {
   type GoldenExchange,
   type GoldenFixture,
 } from '../../../scripts/lib/golden-kernel-corpus.ts'
-import { createKernel } from '../../../src/server/kernel/index.ts'
+import {
+  createKernel,
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../../../src/server/kernel/index.ts'
+import { evaluateAnonymousPrivateRead } from '../../../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { tenancyInput } from '../tenancy-kis-fixture.ts'
 import { opaqueTokens, verdictOf, type Verdict } from './lattice-cases.ts'
 
 export const kernel = createKernel()
@@ -324,35 +330,57 @@ export function goldenAblations(): Ablation[] {
       out.push(...v11GoldenAblations(f, v11Family))
       continue
     }
-    const push = (ablation: string, g: GoldenFixture) =>
-      out.push({
-        family: 'K1',
-        id: f.id,
-        ablation,
-        verdict: verdictOf(replayFixture(g, kernel)),
-      })
-    assert.ok((b.anon?.length ?? 0) > 0, `${f.id}: confirmed TP carries an anon denial premise`)
-    push('a:anon_denial_premise', dropExchanges(f, b.anon ?? []))
-    {
-      const victimMints = (b.mintLedger ?? []).filter(m => m.canary === b.victimCanary)
-      assert.ok(
-        victimMints.length > 0,
-        `${f.id}: confirmed K1 TP carries a host-minted victim canary`,
-      )
-      push('b:victim_canary_mint_record', {
-        ...f,
-        bindings: {
-          ...b,
-          mintLedger: (b.mintLedger ?? []).filter(m => m.canary !== b.victimCanary),
-        },
-      })
-      push(
-        'b:victim_canary_mint_exchange',
-        dropExchanges(f, [b.victimSetup, ...victimMints.map(m => m.mintedInExchangeId)]),
-      )
-      if (b.beforeRead) push('b:before_readback', dropExchanges(f, [b.beforeRead]))
-      if (b.afterRead) push('b:after_readback', dropExchanges(f, [b.afterRead]))
-    }
+    assert.fail(
+      `${f.id}: a golden K1 round confirmed; its ablations live in anonymousReadAblations`,
+    )
   }
   return out
+}
+
+/** The K1 round Tier 1 still confirms, an anonymous private read (CWE-306), with each of its premises taken away. */
+export function anonymousReadAblations(): {
+  readonly baseline: { readonly id: string; readonly verdict: Verdict }
+  readonly ablations: readonly Ablation[]
+} {
+  const input = tenancyInput()
+  const judge = (over: Partial<TenancyCanaryInput>) =>
+    verdictOf(evaluateAnonymousPrivateRead({ ...input, ...over }))
+  const id = 'anonymous-private-read'
+  const without = (exchangeIds: readonly string[]) => ({
+    anonExchanges: (input.anonExchanges ?? []).filter(x => !exchangeIds.includes(x.exchangeId)),
+    controlExchanges: input.controlExchanges!.filter(x => !exchangeIds.includes(x.exchangeId)),
+    transcript: input.transcript!.filter(x => !exchangeIds.includes(x.exchangeId)),
+  })
+  const ids = (xs: readonly { readonly exchangeId: string }[]) => xs.map(x => x.exchangeId)
+  const who = (x: TenancyCanaryExchange) => ({
+    exchangeId: x.exchangeId,
+    seq: x.seq,
+    requestHeaders: x.requestHeaders,
+    actorPersona: x.actorPersona,
+    actorTenant: x.actorTenant,
+    actorRole: x.actorRole,
+  })
+  const cells: Readonly<Record<string, Partial<TenancyCanaryInput>>> = {
+    'a:anon_denial_premise': without(ids(input.anonExchanges ?? [])),
+    'a:outsider_denial_premise': without(ids(input.controlExchanges ?? [])),
+    'b:victim_canary_mint_record': { hostMintLedger: [] },
+    'b:victim_canary_mint_exchange': {
+      hostMintLedger: input.hostMintLedger.map(m => ({ ...m, mintedInExchangeId: 'absent' })),
+    },
+    'c:outsider_served_too': {
+      controlExchanges: input.controlExchanges!.map(x => ({ ...input.probeExchange, ...who(x) })),
+    },
+    'c:anon_create_accepted': {
+      anonExchanges: input.anonExchanges!.map(x => ({ ...x, status: 201 })),
+    },
+  }
+  return {
+    baseline: { id, verdict: judge({}) },
+    ablations: Object.entries(cells).map(([ablation, over]) => ({
+      family: 'K1',
+      id,
+      ablation,
+      verdict: judge(over),
+    })),
+  }
 }

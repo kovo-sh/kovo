@@ -250,10 +250,7 @@ test('the pre-enqueue clean-twin fuzz suites never load the pool or its worker b
 
 test('a replay worker loads the KIS reader without a live round producer (each brings the prove host: 470+ modules)', () => {
   const worker = moduleClosure('scripts/lib/clean-twin-property-worker.mts')
-  const producers = [
-    'src/server/verify/coding-prove/prove-binding-ledger.ts',
-    'src/server/verify/coding-prove/prove-causal-temporal-producer.ts',
-  ]
+  const producers = ['src/server/verify/coding-prove/prove-causal-temporal-producer.ts']
   assert.ok(worker.has('src/server/verify/replay/kernel-input-snapshot.ts'))
   assert.ok(worker.has('src/server/verify/coding-prove/binding-ledger-canonical.ts'))
   assert.ok(worker.has('src/server/verify/coding-prove/temporal-revocation-scope.ts'))

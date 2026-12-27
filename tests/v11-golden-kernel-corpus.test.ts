@@ -208,10 +208,19 @@ test('kernel replay at $0 LLM: 0 FP on every clean twin, TPs match expectedCurre
   }
 })
 
+// `AKS-M4-READ-IDOR: a`, `AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a`: no fixture shows the prober refused the operation it was
+// served, so each credentialed cross-tenant TP is an open policy for the Tier 2 review.
+test('credentialed cross-tenant golden TPs are open policies', () => {
+  const kernel = createKernel()
+  const open = tps.filter(f => f.oracle === 'tenancy_canary' && f.exchanges.find(x => x.id === f.bindings.probe)!.persona !== null)
+  assert.ok(open.length >= 9, String(open.length))
+  for (const f of open) assert.equal(replayFixture(f, kernel).rejectedBy, 'effect_policy_open', f.id)
+})
+
 test('ledger status: kernel-ready vs phase ceilings and realized kernel confirmations', () => {
   const kernel = createKernel()
   const status = summarizeLedger(ledger, fixtures, fixtures.map(f => replayFixture(f, kernel)))
-  assert.deepEqual(status.ceilings, { kernelReady: 22, phase1: 22, phase2: 37, phase3: 50 })
+  assert.deepEqual(status.ceilings, { kernelReady: 6, phase1: 22, phase2: 37, phase3: 50 })
   assert.equal(status.fpConfirmed, 0)
   assert.deepEqual(status.drift, [])
   assert.equal(status.tpRealized, tps.filter(f => f.expectedCurrentConfirm).length)

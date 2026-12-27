@@ -3,7 +3,7 @@
  * R3-05 closed loop (rule 8) for P0s `kernel-r305-t2-kernel-safe-r-8a0ab9d4bd4b-p0-660254a614` / `-67e7d058bc`:
  * clean-twin Family Y (`issueTokenOnVictimNotFoundPage`, `scripts/lib/clean-twin-mutators-r305-y-404-page-issued.mts`)
  * inserts a victim-side clean HTML `404` page issuing a short, digitless, two-hump capability (a linked share token, an
- * in-page cookie) right before a confirming cross-tenant read whose probe then carries it. Every mutant must reject
+ * in-page cookie) right before a grant-free cross-tenant read whose probe then carries it. Every mutant must reject
  * through the real kernel (`intervening_share_or_grant`), so a later page-word subtraction fails the pre-check.
  */
 import assert from 'node:assert/strict'
@@ -15,11 +15,11 @@ import {
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { R305_Y_TOKEN } from '../scripts/lib/clean-twin-mutators-r305-y-404-page-issued.mts'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const CANARY = 'kovo_tc_6e2b9d4a1c7f3e8b5a0d2c9f4e1b7a36'
@@ -92,6 +92,12 @@ function seed(): FuzzSubject {
   }
 }
 
+/** The grant vetoes the live settlement still runs, over the recorded round. */
+const verdict = (s: FuzzSubject) => {
+  assert.ok(s.kind === 'oracle_input')
+  return judgeRecordedGrants(s.input as TenancyCanaryInput)
+}
+
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => v.name === 'issueTokenOnVictimNotFoundPage',
 )
@@ -109,8 +115,8 @@ describe('Family Y: a victim clean HTML 404 page issuing a short capability the 
     )
   })
 
-  test('real kernel: the seed confirms and every variant of its 404-page twin rejects', () => {
-    assert.equal(evaluateFuzzSubject(seed()).confirmed, true)
+  test('the seed is grant-free and every variant of its 404-page twin rejects', () => {
+    assert.equal(verdict(seed()).confirmed, true)
     for (const v of points) {
       const r = v.mutate(seed())
       assert.ok(r.applied, v.variant)
@@ -124,7 +130,7 @@ describe('Family Y: a victim clean HTML 404 page issuing a short capability the 
           ? input.probeExchange.path
           : String(input.probeExchange.requestHeaders?.cookie)
       assert.ok(carried?.includes(R305_Y_TOKEN), v.variant)
-      const out = evaluateFuzzSubject(r.mutated)
+      const out = verdict(r.mutated)
       assert.equal(out.confirmed, false, v.variant)
       assert.equal(out.rejectedBy, 'intervening_share_or_grant', v.variant)
     }

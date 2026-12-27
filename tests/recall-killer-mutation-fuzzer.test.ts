@@ -280,20 +280,19 @@ function probeMutator(id: string, leak: boolean): RecallKillerMutator {
     jar: 'persona_vault',
     plan: steps => [...steps],
     serve: (inner, ctx) => {
-      const seen = new Map<string, Awaited<ReturnType<typeof inner>>>()
+      let record: Awaited<ReturnType<typeof inner>> | null = null
       const actor = ctx.recipe.substrate.actor?.id
       return async req => {
         const res = await inner(req)
         const token = /^Bearer (.+)$/.exec(req.headers['authorization'] ?? '')?.[1] ?? ''
         const who = ctx.cell.tokens.get(token)?.id
-        if (req.method !== 'GET') return res
         // leak: replay the owner's cached record to a denied probe (a poisoned shared cache: the clean twin leaks).
+        if (leak && res.status === 201) record = { ...res, status: 200 }
+        if (req.method !== 'GET') return res
         if (leak) {
-          if (res.status === 200 && who !== actor) seen.set(req.url, res)
-          const cached = seen.get(req.url)
-          if (res.status >= 400 && who === actor && cached !== undefined) {
+          if (res.status >= 400 && who === actor && record !== null) {
             ctx.fire()
-            return cached
+            return record
           }
           return res
         }

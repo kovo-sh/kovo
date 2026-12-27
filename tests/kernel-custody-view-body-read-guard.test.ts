@@ -23,9 +23,17 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SCAN_DIRS = ['oracles', 'causal'].map(d => join(ROOT, 'src', 'server', 'kernel', d))
 /** C111: oracle helpers extracted into `kernel/support/` keep the oracle-tier scan (relocation is not an escape). */
 const C111_EXTRACTED_SUPPORT = [
+  'boundary-witness.ts',
   'tenancy-context-helpers.ts',
   'tenancy-grant-scalars.ts',
   'tenancy-grant-scope-helpers.ts',
+  'tenancy-handle-veto.ts',
+  'tenancy-peer-binding.ts',
+  'tenancy-prior-grant-nonrest.ts',
+  'tenancy-prior-grant-scope.ts',
+  'tenancy-probe-window.ts',
+  'tenancy-secondary-fk-primitives.ts',
+  'tenancy-secondary-fk-settlement.ts',
   'tenancy-types.ts',
   'tenancy-visibility-helpers.ts',
   'tenancy-window-soundness.ts',
@@ -46,11 +54,10 @@ const RAW_RESPONSE_BODY_READ_ALLOWLIST: Counts = {}
 const LOSSY_TO_EMPTY_FOLD_ALLOWLIST: Counts = {
   // Follow-up: out-of-lease tenancy / RLS oracles with the same `rawBodyText(.., 'response')` fold.
   'src/server/kernel/oracles/field-scope-rls.ts::sealedResponseText': 1,
-  'src/server/kernel/oracles/tenancy-control-audience.ts::sealedResponseText': 1,
   // WRU Gap 1: moved verbatim out of the tenancy-peer-unauth.ts live shim.
   'src/server/kernel/oracles/missing-authentication-unauth-tokens.ts::unissuedCapabilityGap': 1,
-  // C95-S4: moved verbatim out of the tenancy-secondary-fk.ts live shim.
-  'src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts::responseCanaryPresence': 1,
+  // C95-S4: moved verbatim out of the tenancy-secondary-fk.ts live shim, then out of the oracle tier.
+  'src/server/kernel/support/tenancy-secondary-fk-primitives.ts::responseCanaryPresence': 1,
   // Moved verbatim from oracles/tenancy-location-id.ts; the same `rawBodyText(.., 'response')` fold awaits migration.
   'src/server/kernel/support/tenancy-wire-primitives.ts::sealedBodies': 1,
 }
@@ -232,7 +239,7 @@ describe('kernel custody-view body-read guard', () => {
   })
 
   it('boundary-witness has no lossy-to-empty fold and no raw body read', () => {
-    const bw = 'src/server/kernel/oracles/boundary-witness.ts::'
+    const bw = 'src/server/kernel/support/boundary-witness.ts::'
     const hits = [...Object.keys(sites.rawReads), ...Object.keys(sites.lossyFolds)].filter(k =>
       k.startsWith(bw),
     )

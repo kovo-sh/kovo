@@ -1,11 +1,13 @@
-/** The recorded tenancy rounds of the parity corpus as law bases: the kernel's verdict on one, live and replayed. */
+/** The recorded tenancy rounds of the parity corpus as law bases: Tier 1's verdict on one, live and replayed. */
 import { handleUniverseOf } from '../../../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../../../src/server/kernel/support/tenancy-types.ts'
-import { evaluateSnapshot } from '../../../src/server/verify/diagnostics/counterfactual-diff.ts'
-import type { KernelInputSnapshotV1 } from '../../../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  hydrateTenancyCanaryInput,
+  type KernelInputSnapshotV1,
+} from '../../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   CORPUS_ORIGIN,
   corpusTenancyInput,
@@ -14,7 +16,7 @@ import {
 } from '../../../tests/helpers/ep-corpus-tenancy-input.ts'
 import { captureCorpusTenancySnapshot } from '../../../tests/helpers/pre-w1-tenancy-capsule.ts'
 import type { Rng } from '../seeded-rng.mts'
-import { evaluateAnonymousPrivateRead } from '../../../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { judgeRecordedTenancy } from '../../../tests/helpers/recorded-tenancy-round.ts'
 
 type CorpusInput = ReturnType<typeof corpusTenancyInput>
 export interface Verdict {
@@ -49,19 +51,19 @@ export function drawRound(rng: Rng, index: number): PinnedCorpusCase {
   return rng.pick(index % 2 === 0 ? tp : fp)
 }
 
-const verdictOf = (v: ReturnType<typeof evaluateAnonymousPrivateRead>): Verdict => ({
+const verdictOf = (v: ReturnType<typeof judgeRecordedTenancy>): Verdict => ({
   confirmed: v.confirmed,
   code: v.confirmed ? null : v.rejectedBy,
 })
 export const liveVerdict = (input: TenancyCanaryInput): Verdict =>
-  verdictOf(evaluateAnonymousPrivateRead(input))
+  verdictOf(judgeRecordedTenancy(input))
 
 /** The live verdict on `input` and the capsule the settlement captures from it. */
 export function captureRound(input: CorpusInput): {
   readonly live: Verdict
   readonly captured: KernelInputSnapshotV1
 } {
-  const v = evaluateAnonymousPrivateRead(input)
+  const v = judgeRecordedTenancy(input)
   const captured = captureCorpusTenancySnapshot(input, v, {
     ...(input.runGrantCustody ? { runGrantCustody: input.runGrantCustody } : {}),
   })
@@ -69,9 +71,7 @@ export function captureRound(input: CorpusInput): {
 }
 
 export function replayVerdict(snapshot: KernelInputSnapshotV1): Verdict {
-  const r = evaluateSnapshot(snapshot)
-  if (r === null) throw new Error('the capsule has no offline replay')
-  return { confirmed: r.confirmed, code: r.confirmed ? null : r.reasonCode }
+  return verdictOf(judgeRecordedTenancy(hydrateTenancyCanaryInput(snapshot)))
 }
 
 export const showVerdict = (v: Verdict): string =>

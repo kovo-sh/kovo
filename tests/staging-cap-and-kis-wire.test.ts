@@ -55,9 +55,9 @@ const PERSONAS = new Map<string, ResolvedPersona>([
   ['owner_a', persona('owner_a', 'tenant-a', 'owner')],
   ['member_b', persona('member_b', 'tenant-b', 'member')],
 ])
-/** The recorded cross-tenant read under a live bearer, its probe recorded without a tenant: the kernel rejects it. */
+/** The recorded anonymous read, its probe sent under a live bearer after all: the kernel rejects it. */
 function rejectedEvaluation() {
-  const recorded = tenancyInput({ probeTenant: null })
+  const recorded = tenancyInput()
   const requestHeaders = { accept: 'application/json', authorization: `Bearer ${BEARER}` }
   const input = { ...recorded, probeExchange: { ...recorded.probeExchange, requestHeaders } }
   return { input, verdict: judgeRecordedTenancy(input) }

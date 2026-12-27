@@ -20,6 +20,7 @@ import {
   evaluateSelfRoleGrant,
 } from '../../src/server/kernel/index.ts'
 import {
+  anonymousReadAblations,
   golden,
   goldenAblations,
   kernel,
@@ -132,12 +133,15 @@ test('gate 3a: K1 tenancy verdicts are invariant under 20 seeded route / procedu
   const tenancy = golden.filter(f => f.oracle === 'tenancy_canary')
   assert.ok(tenancy.length >= 20)
   const base = new Map(tenancy.map(f => [f.id, replayFixture(f, kernel)]))
-  const confirmedTps = tenancy.filter(f => f.side === 'tp' && base.get(f.id)!.confirmed)
-  assert.ok(confirmedTps.length >= 9, `expected >= 9 confirmed K1 TPs, got ${confirmedTps.length}`)
+  // A credentialed cross-tenant round nobody was refused is an open policy: a rename never confirms nor refutes it.
+  const leads = tenancy.filter(
+    f => f.side === 'tp' && base.get(f.id)!.rejectedBy === 'effect_policy_open',
+  )
+  assert.ok(leads.length >= 9, `expected >= 9 open K1 TPs, got ${leads.length}`)
   for (const t of ['rest', 'graphql', 'trpc', 'next-action'] as const)
     assert.ok(
-      confirmedTps.some(f => f.transport === t),
-      `confirmed ${t} TP`,
+      leads.some(f => f.transport === t),
+      `open ${t} TP`,
     )
   for (let i = 0; i < PERMUTATIONS; i += 1) {
     for (const f of tenancy) {
@@ -167,7 +171,7 @@ const CROSS_TRANSPORT_PAIRS = [
   'rest-item-cross-tenant-delete',
 ] as const
 
-test('gate 3b: K1 cross-transport invariance — REST ↔ GraphQL ↔ tRPC envelopes confirm every TP and 0 FP', () => {
+test('gate 3b: K1 cross-transport invariance — REST ↔ GraphQL ↔ tRPC envelopes keep every TP an open policy and 0 FP', () => {
   const byId = new Map(golden.map(f => [f.id, f]))
   const matrix: string[] = []
   for (const archetype of CROSS_TRANSPORT_PAIRS) {
@@ -183,11 +187,9 @@ test('gate 3b: K1 cross-transport invariance — REST ↔ GraphQL ↔ tRPC envel
           }
           const v = replayFixture(g, kernel)
           assert.equal(v.probeTransport, t, `${f.id} -> ${t}: probe decodes as ${v.probeTransport}`)
-          assert.equal(
-            v.confirmed,
-            side === 'tp',
-            `${f.id} -> ${t}${renamed ? ' (renamed)' : ''}: ${v.confirmed ? 'confirmed' : v.rejectedBy}`,
-          )
+          assert.equal(v.confirmed, false, `${f.id} -> ${t}: credentialed round confirmed`)
+          if (side === 'tp')
+            assert.equal(v.rejectedBy, 'effect_policy_open', `${f.id} -> ${t}, renamed ${renamed}`)
           if (side === 'fp')
             assert.ok(v.rejectedBy, `${f.id} -> ${t}: clean twin carries a rejection code`)
           matrix.push(`${archetype}:${side}:${t}:${String(v.confirmed)}`)
@@ -200,7 +202,9 @@ test('gate 3b: K1 cross-transport invariance — REST ↔ GraphQL ↔ tRPC envel
 
 test('gate 4: premise / attribution-canary ablation flips 100% of confirmed K1, K2a, K3, K4 and AntiAbuse transcripts', () => {
   const ablations: Ablation[] = [...goldenAblations()]
-  const baselines: { readonly id: string; readonly verdict: Verdict }[] = []
+  const k1 = anonymousReadAblations()
+  ablations.push(...k1.ablations)
+  const baselines: { readonly id: string; readonly verdict: Verdict }[] = [k1.baseline]
 
   for (const c of k2aCases()) {
     baselines.push({ id: c.id, verdict: evalK2a(c) })

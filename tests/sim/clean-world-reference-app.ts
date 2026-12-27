@@ -17,6 +17,7 @@ export type Role = 'owner' | 'admin' | 'member'
 export type FactorState = 'valid' | 'invalid' | 'omitted'
 export type Flaw =
   | 'tenancy'
+  | 'anonymous_read'
   | 'step_up'
   | 'invite'
   | 'oauth_state'
@@ -111,6 +112,7 @@ export function createCleanWorld(seed: number, flaws: ReadonlySet<Flaw> = new Se
   const granted = (pr: Project): string[] => [...pr.sharedWith, ...teams.get(pr.teamId)!.grants]
   const canSee = (p: Me, pr: Project): boolean =>
     pr.visibility === 'public' ||
+    (!p && flaws.has('anonymous_read')) ||
     (!!p && (memberOf(p, pr.tenant) || flaws.has('tenancy') || granted(pr).includes(tenantOf(p))))
   // `seq` is the in-flight call's sequence number when a route records a revocation.
   const revoke = (fp: string, kind: RevocationKind, principal: PersonaId): number =>

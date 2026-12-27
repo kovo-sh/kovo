@@ -7,7 +7,6 @@
     "files": [
       "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/support/canary-request-planes.ts",
-      "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
       "src/server/kernel/support/created-location-id.ts",
       "src/server/kernel/authz/scope-proof-core.ts"
     ],

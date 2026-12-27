@@ -13,6 +13,7 @@
  * Fixtures are generic multi-tenant SaaS mechanisms (`org_a` / `org_b`, `workspace`, `project`, `document`,
  * `item`): zero target-app identifiers, zero secrets. `assertGenericVocabulary` enforces that statically.
  */
+import { judgeRecordedTenancy } from '../../tests/helpers/recorded-tenancy-round.ts'
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -535,7 +536,7 @@ export function replayFixture(f: GoldenFixture, kernel: BoundKernel = createKern
       priorRunGrants: [], // golden transcripts carry no run-wide sibling log
       ...opt('secondaryFkAttachWitness', ownFkWitnessOf(f, b, get)),
     }
-    const v = kernel.evaluateAnonymousPrivateRead(input)
+    const v = judgeRecordedTenancy(input)
     return { id: f.id, confirmed: v.confirmed, rejectedBy: v.rejectedBy, probeTransport, graphIntegrityOk: graph.integrity.ok }
   }
   throw new Error(`fixture ${f.id}: oracle ${f.oracle} has no replay route`)

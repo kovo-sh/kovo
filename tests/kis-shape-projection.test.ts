@@ -325,7 +325,15 @@ describe('proof-gt-distill', () => {
     const report = readFileSync(priv, 'utf8')
     assert.ok(report.includes(S.caseId), 'per-case ids stay in the private report')
     assert.equal(statSync(priv).mode & 0o777, 0o600)
-    assert.throws(() => readdirSync(registry), 'no record written without a fidelity pass')
+    // The stored confirmation replays as an open policy today: the one record it yields is that Tier 2 lead.
+    const written = readdirSync(registry)
+    assert.equal(written.length, 1)
+    const record = readFileSync(join(registry, written[0]!), 'utf8')
+    assertNoSentinels(record + written[0]!, 'distilled record')
+    assert.deepEqual((JSON.parse(record) as { status: unknown }).status, {
+      bucket: 'effect_policy_open',
+      kind: 'tdd_target',
+    })
 
     const bad = spawnSync(
       process.execPath,

@@ -3,7 +3,7 @@
  * R3-05 closed loop (rule 8) for P0 `kernel-r305-fl-gql-null-read-194321feb478-p0-a76407453d`: clean-twin Family AC
  * (`redeemViaNullGraphqlQuery`, `scripts/lib/clean-twin-mutators-r305-ac-gql-null-query-redeem.mts`) inserts a victim
  * write issuing a handle-grade invite token and a prober GraphQL `query` carrying it, answered `{"data":{..:null}}`,
- * right before a confirming cross-tenant read. Every mutant must reject through the real kernel
+ * right before a grant-free cross-tenant read. Every mutant must hit the grant veto
  * (`intervening_share_or_grant`), so a later "null GraphQL query redeems nothing" exemption fails the pre-check.
  */
 import assert from 'node:assert/strict'
@@ -15,11 +15,11 @@ import {
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { R305_AC_TOKEN } from '../scripts/lib/clean-twin-mutators-r305-ac-gql-null-query-redeem.mts'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'
 const CANARY = 'kovo_tc_2c8e5a1f9b4d7e3a6c0f8b2d5e9a1c47'
@@ -97,6 +97,12 @@ function seed(): FuzzSubject {
   }
 }
 
+/** The grant vetoes the live settlement still runs, over the recorded round. */
+const verdict = (s: FuzzSubject) => {
+  assert.ok(s.kind === 'oracle_input')
+  return judgeRecordedGrants(s.input as TenancyCanaryInput)
+}
+
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(v => v.name === 'redeemViaNullGraphqlQuery')
 const inputOf = (s: FuzzSubject): TenancyCanaryInput => (s as { input: TenancyCanaryInput }).input
 
@@ -110,8 +116,8 @@ describe('Family AC: a prober GraphQL query redeeming a victim-issued token reso
     assert.equal(mutatorCategoryOf('redeemViaNullGraphqlQuery'), 'r305_ac_gql_null_query_redeem')
   })
 
-  test('real kernel: the seed confirms and every variant rejects as an intervening grant', () => {
-    assert.equal(evaluateFuzzSubject(seed()).confirmed, true)
+  test('the seed is grant-free and every variant rejects as an intervening grant', () => {
+    assert.equal(verdict(seed()).confirmed, true)
     for (const v of points) {
       const r = v.mutate(seed())
       assert.ok(r.applied, v.variant)
@@ -121,13 +127,13 @@ describe('Family AC: a prober GraphQL query redeeming a victim-issued token reso
       assert.ok(String(gql?.requestBody).includes(R305_AC_TOKEN), v.variant)
       assert.equal(gql?.actorPersona, PROBER.persona, v.variant)
       assert.equal(gql?.responseBody, '{"data":{"acceptInvite":null}}', v.variant)
-      const out = evaluateFuzzSubject(r.mutated)
+      const out = verdict(r.mutated)
       assert.equal(out.confirmed, false, v.variant)
       assert.equal(out.rejectedBy, 'intervening_share_or_grant', v.variant)
     }
   })
 
-  test('non-vacuous: the victim issue alone (no GraphQL hop) still confirms', () => {
+  test('non-vacuous: the victim issue alone (no GraphQL hop) vetoes nothing', () => {
     const r = points[0]!.mutate(seed())
     assert.ok(r.applied)
     if (!r.applied) return
@@ -137,7 +143,7 @@ describe('Family AC: a prober GraphQL query redeeming a victim-issued token reso
       oracle: 'tenancy_canary',
       input: { ...i, transcript: (i.transcript ?? []).filter(x => x.path !== '/graphql') },
     }
-    assert.equal(evaluateFuzzSubject(ablated).confirmed, true)
+    assert.equal(verdict(ablated).confirmed, true)
   })
 
   test('skips an anonymous probe and a non-tenancy subject', () => {

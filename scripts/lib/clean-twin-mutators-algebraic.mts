@@ -267,6 +267,8 @@ function promoteProberToPlatformSuperadmin(s: FuzzSubject): MutationResult {
   if (isCausalCapsule(s)) return skip('causal capsule ledgers seal no declared role for the prober')
   if (probe === undefined || persona === null)
     return skip('prober has no host persona label to carry a declared role')
+  if (!hasCredential(probe))
+    return skip('credential-free prober: no session exists for a declared role to rank')
   const patched = patchExchanges(root, ex =>
     sameActor(ex, probe) ? { ...ex, actorRole: PLATFORM_ROLE } : null,
   )
