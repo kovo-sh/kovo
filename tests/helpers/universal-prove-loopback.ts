@@ -250,6 +250,8 @@ export interface LoopbackProveHostPorts {
   readonly allowedOrigins?: CodingProveHostOptions['allowedOrigins']
   /** `unavailable` unless bound: the lab fork universe `kovo.fork` checks out (its hops ride the real broker fork dial). */
   readonly forkUniverse?: CodingProveHostOptions['forkUniverse']
+  /** `unavailable` unless bound: the sentinel write dir the live lab mounts (`kovo.mint('fsSentinel')`). */
+  readonly fsSentinels?: CodingProveHostOptions['fsSentinels']
   /** `unavailable` unless bound: the lab DB snapshot port the round's DB brackets read. */
   readonly dbSnapshots?: CodingProveHostOptions['dbSnapshots']
   /** `unavailable` unless bound (`createRoleWitnessPort` over a real `LiveRoleDenialLedger`): the RBAC witness broker's. */
