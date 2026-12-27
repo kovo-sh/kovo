@@ -109,7 +109,7 @@ describe('valid dynamic scripts pass the lint', () => {
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const members = out.returnValue as Array<[string, string]>
     const names = members.map(([m]) => m)
-    assert.ok(names.includes('http') && names.includes('mint'), JSON.stringify(names))
+    assert.ok(names.includes('probe') && names.includes('mint'), JSON.stringify(names))
     // The SDK-surface preflight refuses an unguarded member kovo.d.ts lacks: every live member must be declared.
     for (const [m] of members) assert.equal(lint(`const v = kovo.${m}\nvoid v`), null, m)
     assert.equal(lint(`const v = kovo.noSuchMember\nvoid v`)?.diagnostic.code, 'sandbox_api_misuse')

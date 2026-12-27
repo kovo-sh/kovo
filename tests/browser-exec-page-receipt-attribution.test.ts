@@ -354,8 +354,10 @@ describe('handle-collision / id-freshness veto diagnostics (P1)', () => {
       m => m.mode === 'sequential_prediction',
     )?.exampleScript
     assert.ok(example)
-    // The example's own `commit` line, whichever spelling its docs send it with.
-    const commit = /^.*\bcommit: await .*'\/fixture-a\/items\/' \+ p\b.*$/m.exec(example)?.[0]
+    // The example's own `commit` line.
+    const commit = /^await kovo\.control\('commit', .*'\/fixture-a\/items\/' \+ p\b.*$/m.exec(
+      example,
+    )?.[0]
     assert.ok(commit !== undefined, example)
     // The victim reads the predicted id before its own create: the handle collided on principal_b's side.
     const script = example.replace(commit, `${commit}\nawait b.fetch('/fixture-a/items/' + p)`)

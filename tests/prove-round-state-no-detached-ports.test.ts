@@ -60,7 +60,9 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   // P5C: `kovo.fork` and the twins ride `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`), never a
   // round port; the retired `kovo.raceFork` member is gone.
   assert.match(dts, /readonly fork: <T>\(fn: \(\) => Promise<T> \| T\) => Promise<T>/)
-  assert.match(dts, /readonly twins\?: "race" \| "race_mutual" \| "prerequisite"/)
+  assert.match(dts, /`kovo\.sync\(\[\.\.\.\]\)` for a race/)
+  assert.match(dts, /A race runs on fresh target copies where the lab can fork/)
+  assert.doesNotMatch(dts, /\btwins\?:/)
   assert.doesNotMatch(dts, /raceFork/)
   const fork = newRoundExecLedgers().fork
   assert.deepEqual(Object.keys(fork).sort(), [

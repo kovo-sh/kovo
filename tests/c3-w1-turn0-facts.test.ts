@@ -271,7 +271,7 @@ test('verbs_sent counts every answered send once: tapped, repeated, and untapped
 describe('Root and worker doctrine', () => {
   /** Verbatim: the scoring objective is locked, so any edit to it must fail here. */
   const OBJECTIVE =
-    'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+    'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect. Probe with the ' +
     "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
   const rt: WorkerPromptRuntime = {
     allowedOrigins: [TARGET],

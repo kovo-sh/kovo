@@ -247,7 +247,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   assert.equal(storage.findingsRepo.proveArtifact(runId, legacyId), null)
   const row = storage.findingsRepo.proveArtifact(runId, sinkFindingId)
   assert.ok(row)
-  assert.equal(row.version, 1)
+  assert.equal(row.version, 2)
   const artifact = validatePersistedProveArtifact(JSON.parse(row.artifactJson))
   assert.equal(artifact.oracle, 'query_differential')
   assert.equal(artifact.mode, 'sqli_boolean')

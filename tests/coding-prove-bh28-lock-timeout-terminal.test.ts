@@ -238,8 +238,9 @@ describe('BH28 sandbox ergonomics', () => {
       `,
     })
     const members = consoleNotesOf(out)['members']?.split(',') ?? []
-    assert.ok(members.includes('http'), `runtime members: ${members.join(',')}`)
-    assert.equal(members.includes('note'), false)
+    assert.ok(members.includes('probe'), `runtime members: ${members.join(',')}`)
+    for (const gone of ['note', 'http', 'prove', 'diff', 'bind', 'browser'])
+      assert.equal(members.includes(gone), false, gone)
     // The Script API member line is the core surface; the rest of the runtime is typed in kovo.d.ts.
     const documented =
       /^- kovo members: (.+)$/m.exec(CODING_SWARM_PROOF_API_PREAMBLE)?.[1]?.split(' ') ?? []

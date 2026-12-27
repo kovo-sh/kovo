@@ -90,16 +90,20 @@ describe('03-mint-and-handles.md: stored compute_expr and boolean arms', () => {
   })
 })
 
-describe('05-sync-and-concurrency.md: zero prior requests before a twins race', () => {
+describe('05-sync-and-concurrency.md: the race the host replays as twins', () => {
   const md = docOf('05-sync-and-concurrency.md')
 
-  it('states the rule and its rejection', () => {
+  it('states the replay rule and its rejections', () => {
     assertInOrder(md, [
-      "Call `kovo.prove({ twins: 'race' })` before the round sends any HTTP request",
-      'zero prior requests',
-      'fork_scope_unsupported',
-      'in place, serial twin first',
-      'fork_unavailable',
+      'To prove a race, fire it from the probe',
+      'the host runs the whole script again once per twin, so requests before the probe are fine',
+      'the twins run in place, serial first',
+      'each `kovo.setup` run must create its own record',
+      '`fork_unavailable` otherwise',
+      'a breach throws `sandbox_api_misuse`',
+      '`kovo.setup` is required and creates the raced record',
+      'The probe fires ONE `kovo.sync([...])` and sends nothing else',
+      'No `kovo.control`, named or not: the serial twin is the control',
     ])
   })
 
@@ -158,13 +162,20 @@ describe('02-users-and-fetch.md: kovo.jar and the 7-arm session_elevation', () =
 
   it('the example binds every arm once and keeps the transition on one jar', () => {
     const [example = ''] = fencesOf(jar)
-    for (const arm of STEP_UP_SESSION_ELEVATION_CONTRACT.arms)
-      assert.equal(example.split(`${arm}: `).length, 2, arm)
+    const { arms } = STEP_UP_SESSION_ELEVATION_CONTRACT
+    // `observe` is read right before and right after the probe: it binds both readback arms.
+    const spelling = (arm: string): string => {
+      if (arm === 'probe') return 'await kovo.probe('
+      return arm === 'beforeRead' || arm === 'afterRead'
+        ? 'observe: '
+        : `await kovo.control('${arm}', `
+    }
+    for (const arm of arms) assert.equal(example.split(spelling(arm)).length, 2, arm)
+    assert.equal(example.match(/kovo\.(?:control|probe)\(/g)?.length, arms.length - 2)
     assertInOrder(example, [
       'const jar = kovo.jar()',
-      'beforeRead: await jar.fetch(',
-      'probe: () => jar.fetch(',
-      'afterRead: await jar.fetch(',
+      'await kovo.probe(() => jar.fetch(',
+      'observe: () => jar.fetch(',
     ])
   })
 })

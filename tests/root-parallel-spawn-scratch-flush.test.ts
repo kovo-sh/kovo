@@ -119,7 +119,7 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
     false,
     'the spawn order lives once',
   )
-  assert.match(brief, /prove each differential with a kovo\.prove script/)
+  assert.match(brief, /prove each differential with a kovo\.probe script/)
   assert.match(brief, /idle worker slots = max_children minus the running ones;/)
   for (const pointer of ['/kovo-shared/repo-tree.md', '/kovo-shared/repo-files.txt'])
     assert.ok(brief.includes(pointer), pointer)
@@ -149,7 +149,7 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
   )
   assert.match(
     root,
-    /one area each, before you deep-dive an area alone with bash or run a kovo\.prove script/,
+    /one area each, before you deep-dive an area alone with bash or run a kovo\.probe script/,
   )
   assert.match(
     brief,

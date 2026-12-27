@@ -133,12 +133,12 @@ describe('fork-vs-live text matches the host fork custody', () => {
     const dial = roundHopDialOf({ fork: newRoundForkLedger(autoForkPlanOf(unbound)) }, origin)
     assert.equal(dial.kind, 'canonical')
     assert.equal(hopCustodyOf({ onCounter: undefined }, false, dial), 'isolated_prove')
-    assert.match(ROUND_TARGET_FACT, /a kovo\.prove round sends everything to its own fresh copy/)
+    assert.match(ROUND_TARGET_FACT, /a kovo\.probe round sends everything to its own fresh copy/)
     assert.match(
       ROUND_TARGET_FACT,
       /or to the live target when it needs a second origin or an OOB canary/,
     )
-    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.prove writes persist on the live target/)
+    assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.probe writes persist on the live target/)
   })
 })
 
@@ -152,7 +152,7 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
     })
     assert.match(
       brief,
-      /kovo\.prove script run with `kovo-run`, or `kovo-run --oracle <id>` when the lead names an oracle/,
+      /kovo\.probe script run with `kovo-run`, or `kovo-run --oracle <id>` when the lead names an oracle/,
     )
     assert.doesNotMatch(brief, /no flag/)
     for (const text of [brief, SPAWN_WORKER_PI_TOOL.description]) {

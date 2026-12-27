@@ -172,7 +172,7 @@ test('every static head keeps kernel-only scoring; the session that posts a lead
   for (const kind of ['root', 'child_verify'] as const) {
     const head = staticHead(prompt(kind))
     assert.ok(
-      head.includes('only a host-confirmed kernel verdict of a `kovo.prove` script confirms a'),
+      head.includes('only a host-confirmed kernel verdict of a `kovo.probe` script confirms a'),
     )
     assert.ok(head.includes("handler's real HTTP verb (GET / POST / PATCH / DELETE)"), kind)
     // The deadline framing is the Root's: it alone stops workers and ends the scan.

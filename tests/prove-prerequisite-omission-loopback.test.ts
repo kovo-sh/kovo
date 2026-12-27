@@ -160,22 +160,52 @@ const withoutLeafPath = (): string => {
   return ex.replace(param, '')
 }
 
-/** The example with its omission and terminal marked by the primitives' own slots (`probe`, `control`). */
+/** The example (its probe is the omission) with the refusal's terminal sent as the script's one unnamed control. */
 const primitiveSlots = (): string => {
   const ex = example()
-  for (const slot of ['{ omission:', '{ terminal:']) assert.equal(ex.split(slot).length, 2, slot)
-  return ex.replace('{ omission:', '{ probe:').replace('{ terminal:', '{ control:')
+  const terminal = "kovo.control('terminal', "
+  assert.equal(
+    ex.split(terminal).length,
+    3,
+    'one terminal in the refusal run, one in the control run',
+  )
+  assert.ok(ex.indexOf(terminal) < ex.indexOf('kovo.probe('), 'the refusal runs before the probe')
+  return ex.replace(terminal, 'kovo.control(')
+}
+
+/** The params the example passes to its probe, for a round that names every slot and marks no probe. */
+const NAMED_ARGS = { leafPath: 'state', restrictedWritePath: 'state' }
+/** The example with its omission sent under its own slot name, between the same two reads. */
+const namedSlots = (): string => {
+  const ex = example()
+  const marked = /^await kovo\.probe\((.+), \{\n {2}observe: (read\(id\)),\n[\s\S]*?^\}\)$/m.exec(
+    ex,
+  )
+  assert.ok(marked, ex)
+  const [block, omission, observe] = marked
+  const read = (slot: string) => `await kovo.control('${slot}', ${observe})`
+  const named = [
+    read('beforeRead'),
+    `await kovo.control('omission', ${omission})`,
+    read('afterRead'),
+  ]
+  return ex.replace(block, () => named.join('\n'))
 }
 
 describe('prerequisite_omission reads the arms a round marked as probe and control', () => {
   it('confirms on the vulnerable app exactly like the named slots', async () => {
-    const vuln = await prove('vuln', primitiveSlots())
-    assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
+    for (const vuln of [
+      await prove('vuln', primitiveSlots()),
+      await prove('vuln', namedSlots(), NAMED_ARGS),
+    ])
+      assert.equal(vuln.confirmed, true, JSON.stringify({ rc: vuln.reasonCode, h: vuln.hint }))
   })
 
   for (const twin of ['clean', 'flag', 'editable'] as const)
     it(`never confirms on the ${twin} twin (0 FP)`, async () => {
-      const [named, marked] = [await prove(twin), await prove(twin, primitiveSlots())]
+      const named = await prove(twin, namedSlots(), NAMED_ARGS)
+      const marked = await prove(twin, primitiveSlots())
+      assert.equal(named.confirmed, false)
       assert.equal(marked.confirmed, false)
       assert.equal(marked.reasonCode, named.reasonCode, marked.hint ?? '')
     })

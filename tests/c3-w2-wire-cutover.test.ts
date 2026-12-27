@@ -106,7 +106,7 @@ function workspaceOver(
 
 /** `swarm-prompt-doctrine.ts` verbatim: the one scoring objective every role opens on. */
 const SCORING_OBJECTIVE =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect. Probe with the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 type Call = readonly [name: string, args: Readonly<Record<string, unknown>>]

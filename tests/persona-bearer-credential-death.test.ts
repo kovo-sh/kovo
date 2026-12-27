@@ -259,7 +259,7 @@ test('the safety rule routes destructive writes to isolated prove rounds within 
   )
   assert.match(
     NON_DESTRUCTIVE_SAFETY_RULES,
-    /A lab fork discards its writes; kovo\.prove writes persist on the live target/,
+    /A lab fork discards its writes; kovo\.probe writes persist on the live target/,
   )
   assert.doesNotMatch(NON_DESTRUCTIVE_SAFETY_RULES, /never DELETE/)
   assert.equal(NON_DESTRUCTIVE_SAFETY_RULES.split('\n').length, 3)

@@ -91,7 +91,7 @@ describe('roleArmOf / soleRoleArms', () => {
   })
 })
 
-/** Oracle, mode, one arm of each role, the same round with one role filled again by its synonym, and that role. */
+/** Oracle, mode, one arm of each role, the same round with one role filled again (by its synonym, else its own slot), and that role. */
 const CASES: readonly (readonly [string, string, readonly string[], readonly string[], string])[] =
   [
     [
@@ -129,12 +129,25 @@ const CASES: readonly (readonly [string, string, readonly string[], readonly str
       ['baseline', 'control', 'probe'],
       'baseline',
     ],
+    // A role with no synonym: the same slot, filled again (a repeated named control adds its exchange).
+    [
+      'file_boundary',
+      'archive_entry_traversal',
+      ['upload', 'benignControl', 'variant'],
+      ['upload', 'benignControl', 'variant', 'upload'],
+      'upload',
+    ],
+    [
+      'field_scope_rls',
+      'membership',
+      ['b0', 't1', 'f1', 'f2', 't2', 'b1'],
+      ['b0', 't1', 'f1', 'f2', 't2', 'b1', 't1'],
+      't1',
+    ],
   ]
 
-/** Oracle, mode, its complete arms and a role with no synonym: only the same slot could fill it again. */
+/** Oracle, mode, its complete arms and the role only the probe fills: `kovo.probe` runs once. */
 const SOLE_SPELLING: readonly (readonly [string, string, readonly string[], string])[] = [
-  ['file_boundary', 'archive_entry_traversal', ['upload', 'benignControl', 'variant'], 'upload'],
-  ['field_scope_rls', 'membership', ['b0', 't1', 'f1', 'f2', 't2', 'b1'], 't1'],
   ['signed_url_upload_policy', 'upload_url_mint', ['probe'], 'probe'],
 ]
 
@@ -155,10 +168,7 @@ describe('projector builders refuse an over-filled role slot', () => {
       const out = await settle(oracle, mode, [...tags, role])
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
-      assert.match(
-        out.hint ?? '',
-        /each control fills its own slot, once|a script proves one probe/,
-      )
+      assert.match(out.hint ?? '', /a script proves one probe/)
       const arms = [...tags, role].map((roleTag, i) => ({ roleTag, exchangeId: `ex-${i + 1}` }))
       const read = soleRoleArms(arms, oracleModeContractsOf(oracle, mode), [role])
       assert.ok(read.kind === 'ambiguous')

@@ -30,7 +30,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const SCORING_OBJECTIVE_PIN =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect. Probe with the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 type Call = readonly [name: string, args: object]
