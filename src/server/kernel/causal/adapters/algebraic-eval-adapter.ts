@@ -11,11 +11,17 @@
  *  - clock custody: every ledger span sits on one epoch, is canonical decimal with `start < end`, and no reading
  *    repeats (one strictly monotonic host clock never returns a reading twice: `span_not_monotonic`);
  *  - the shared raw-echo veto (`rawExpressionEchoExplainsOutput`): a challenge response whose echo of the expression
- *    explains the answer is never an evaluation witness (`raw_expression_echoed`).
+ *    explains the answer is never an evaluation witness (`raw_expression_echoed`), on its body and on the raw and
+ *    percent-decoded `Location` a redirect outcome credits.
+ * {@link evalResponseOutcomeOf} is the one fold from a recorded response to the effect's closed outcome allowlist.
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
+import { authDenialOf, methodRewritingRedirectStatus } from '../../../protocol/wire-outcome.ts'
 import { rawExpressionEchoExplainsOutput } from '../../support/compute-expr-wire.ts'
+import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../../support/typed-outcome.ts'
+import { decodeComponentOrNull, wireHeaderValues } from '../../wire-leaves.ts'
 import {
+  evalEchoPlanes,
   evaluateAlgebraicEvalEffect,
   type AlgebraicChallenge,
   type AlgebraicEvalEffectInput,
@@ -24,10 +30,54 @@ import {
   type EvalActorBoundary,
   type EvalArm,
   type EvalDelivery,
+  type EvalOutcome,
   type HostOperands,
   type LeafFrame,
   type TwinDelivery,
 } from '../effects/algebraic-eval-effect.ts'
+
+/**
+ * The one `Location` a redirect names, raw and percent-decoded. `null`: absent, repeated (as separate values or folded
+ * into one `a, b` line, whose space no URI reference holds) or carrying a malformed escape.
+ */
+function singleLocationOf(
+  locations: readonly string[],
+): { readonly raw: string; readonly decoded: string } | null {
+  const raw = locations.length === 1 ? locations[0]!.trim() : ''
+  if (raw === '' || raw.includes(', ')) return null
+  const decoded = decodeComponentOrNull(raw)
+  return decoded === null ? null : { raw, decoded }
+}
+
+/**
+ * Folds one recorded response into the effect's closed outcome allowlist, beside every `Location` it recorded. A login /
+ * SSO redirect is an auth denial; any status or redirect shape off the allowlist is `refused`.
+ */
+export function evalResponseOutcomeOf(ex: OutcomeExchange): {
+  readonly outcome: EvalOutcome
+  readonly locations: readonly string[]
+} {
+  const locations = wireHeaderValues(ex.responseHeaders).values.get('location') ?? []
+  const o = foldOutcome(ex)
+  const sealed = (outcome: EvalOutcome) => ({ outcome, locations })
+  if (outcomeIsOk(o)) return sealed({ kind: 'ok' })
+  if (authDenialOf(o).kind === 'denied') return sealed({ kind: 'auth_denied' })
+  // A wire `not_found` that is not `gone` is exactly a 404 (a 2xx envelope reading has source `envelope`).
+  if (o.kind === 'not_found' && !o.gone && o.source === 'wire')
+    return sealed({ kind: 'not_found_body', status: 404 })
+  const status = methodRewritingRedirectStatus(o)
+  if (status !== null) {
+    const at = singleLocationOf(locations)
+    if (at !== null)
+      return sealed({
+        kind: 'redirect_location',
+        status,
+        rawLocation: at.raw,
+        decodedLocation: at.decoded,
+      })
+  }
+  return sealed({ kind: 'refused', status: o.status ?? 0 })
+}
 
 /** A host exchange id of the round's sealed ledger (the adapter resolves it to the arm the host sealed). */
 type ArmId = string
@@ -205,10 +255,7 @@ export function settleAlgebraicEvalRound(round: AlgebraicEvalRound): AlgebraicEv
     if (o.kind !== 'host_minted' || answer === null) return spec('operands_not_host_minted')
     const seen = c.delivery.kind === 'stored' ? c.delivery.render : c.delivery.arm
     const expr = c.prefix + o.left + c.separator + o.right + c.suffix
-    if (
-      seen.response.kind !== 'whole' ||
-      rawExpressionEchoExplainsOutput(seen.response.text, expr, answer)
-    )
+    if (evalEchoPlanes(seen).some(p => rawExpressionEchoExplainsOutput(p, expr, answer)))
       return fail('causal_effect_unwitnessed', 'raw_expression_echoed', 'redraw_host_entropy')
   }
   return verdict

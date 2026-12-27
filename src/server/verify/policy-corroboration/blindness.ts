@@ -22,6 +22,7 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
+import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
 
 /** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
@@ -59,14 +60,15 @@ export type CaseSlot =
   | 'other'
 
 /**
- * One recorded body as a reader is shown it: whole, `cut` (the broker kept only this prefix), `binary` (never text), or not
+ * One recorded body as a reader is shown it: whole, `cut` (the broker kept only this prefix), `binary` (never text; whether the host verified another
+ * principal's planted value in its bytes), or not
  * recorded. A case file and the span-claim check read the same four states, so a cut body is never argued as a whole one.
  */
 export type CaseBody =
   | { readonly kind: 'none' }
   | { readonly kind: 'full'; readonly text: string }
   | { readonly kind: 'cut'; readonly text: string }
-  | { readonly kind: 'binary' }
+  | { readonly kind: 'binary'; readonly plantedValue: 'counterparty_verified' | 'not_verified' }
 
 /** A persona without its config role. */
 export type ReviewerPersona = Pick<KisPersona, 'handle' | 'tenantRef'>
@@ -154,8 +156,12 @@ function requestBodyOf(f: KisFact, seal: BodySeal): CaseBody {
   return text === null ? { kind: 'none' } : { kind: 'full', text: seal(text, f.requestHeaders) }
 }
 
-function responseBodyOf(f: KisFact, seal: BodySeal): CaseBody {
-  if (f.responseBinary !== undefined) return { kind: 'binary' }
+function responseBodyOf(snapshot: KernelInputSnapshotV1, f: KisFact, seal: BodySeal): CaseBody {
+  if (f.responseBinary !== undefined) {
+    const isVerified =
+      f.exchangeId === snapshot.claims.probe && opaqueMintCarrierOf(snapshot, f) !== null
+    return { kind: 'binary', plantedValue: isVerified ? 'counterparty_verified' : 'not_verified' }
+  }
   const recorded = recordedTextOf(f.responseBody, f.responseJson)
   const text = recorded === null ? '' : seal(recorded, f.responseHeaders)
   if (carriesBrokerCutMark(f.responseHeaders)) return { kind: 'cut', text }
@@ -181,7 +187,7 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
         queryPairs: f.queryPairs,
         status: f.status,
         request: requestBodyOf(f, seal),
-        response: responseBodyOf(f, seal),
+        response: responseBodyOf(snapshot, f, seal),
         requestContentType: headerCI(f.requestHeaders, 'content-type') || null,
         responseContentType: headerCI(f.responseHeaders, 'content-type') || null,
         actorPersona: f.actorPersona,

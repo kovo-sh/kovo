@@ -36,7 +36,7 @@ export const LIVE_EFFECT: ThinWireSettlement = {
     kind: 'disclosure',
     probeExchangeId: 'p',
     bearing: { kind: 'principal', mint: 'none' },
-    leafCount: 1,
+    carrier: { kind: 'decoded_leaves', leafCount: 1 },
   },
   bearing: 'wire_only',
 }

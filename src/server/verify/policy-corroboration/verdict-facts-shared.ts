@@ -438,6 +438,10 @@ type ProtocolStateSub = Exclude<ProtocolStateOracleId, 'protocol_state'>
  *   - `protocol_state`: one sub-oracle of that family. They share a kernel class and are still separate defects: a race
  *     held within its limit says nothing about a skipped step-up. `unspecified` names the family alone, so it is a
  *     contract of its own and never settles or refutes a named sub-oracle.
+ *
+ * Residual Heuristic (Debt): `protocol_state` is the one oracle this directory still names, because one route row holds
+ * every sub-oracle. Deletion trigger: promote each `protocol_state` sub-oracle to its own `oracles/*.route.ts` row; each
+ * is then a `class`, and this arm, `routeDefectOf`'s sub lookup and `isProtocolState` go.
  */
 export type DefectContract =
   | { readonly kind: 'class'; readonly id: string }
@@ -496,8 +500,24 @@ function defectContractKeyOf(contract: DefectContract): string {
 }
 
 /**
+ * The class a label names among the several of one AuthZ route when its own taxonomy entry declares another scope than the
+ * route's, else `null`: a route that settles an access-control class may also settle a defect (a forged login beside a
+ * leaked credential), and who may call the operation does not answer the second.
+ */
+function aliasedDefectOf(label: string, route: ProveOracleDescriptor | null): string | null {
+  const entry = lookupVulnTaxonomy(label)
+  return route !== null &&
+    route.aliases.includes(label) &&
+    !routeSettlesNonAuthz(route) &&
+    entry?.reviewScope === 'not_access_control'
+    ? entry.id
+    : null
+}
+
+/**
  * The question a class (`null`: none was stated) asks, first match wins:
- *   1. a class {@link splitClassOf} names, by its own name or as the kernel class of its route;
+ *   1. a class {@link splitClassOf} names, by its own name or as the kernel class of its route, or one
+ *      {@link aliasedDefectOf} names;
  *   2. the `nonAuthz` declaration of the one oracle route the label names or is sealed by (`routesOfLabel`);
  *   3. the registered terminal contract of the class;
  *   4. the `reviewScope` its taxonomy entry declares;
@@ -511,7 +531,8 @@ export function reviewedQuestionOf(vulnClass: string | null): ReviewQuestion {
   const entry = lookupVulnTaxonomy(label)
   const routes = routesOfLabel(label)
   const route = routes.length === 1 ? routes[0]! : null
-  const split = splitClassOf(label) ?? splitClassOf(route?.kernelVulnClass)
+  const split =
+    splitClassOf(label) ?? splitClassOf(route?.kernelVulnClass) ?? aliasedDefectOf(label, route)
   if (split !== null) return classDefect(split)
   const actors = new Set(routesOfLabel(vulnClass).map(routeActorScopeOf))
   const [only = 'unscoped'] = actors

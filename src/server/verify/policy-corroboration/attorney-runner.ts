@@ -268,6 +268,8 @@ export interface Tier2JudgedSummary {
     /** The disclosures that rest on `admin_equals_member_identical_body` alone. */
     readonly admin_equals_member_identical_body: number
     readonly db_row: number
+    /** The disclosures whose counterparty mint only the raw bytes show (`opaque-mint-carrier.ts`). */
+    readonly opaque_bytes: number
   }
 }
 
@@ -752,6 +754,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
         e => e.kind === 'disclosure' && e.bearing.kind === 'two_role_identical_body',
       ),
       db_row: effectCount(e => e.kind === 'state_delta' && e.plane === 'db_row'),
+      opaque_bytes: effectCount(e => e.kind === 'disclosure' && e.carrier.kind === 'opaque_bytes'),
     },
   }
 }

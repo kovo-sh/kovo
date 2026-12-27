@@ -1,5 +1,5 @@
 /**
- * Sensor-attested DB / OS effect facts, one row per `(runId, probeExchangeId, attestationSha256)`. The lab sensors
+ * Sensor-attested DB effect facts, one row per `(runId, probeExchangeId, attestationSha256)`. The lab sensors
  * write them through `record`; `port` serves them to the effect settlement (`core/ports/sealed-effect-witness.ts`).
  *
  * Additive sidecar table (`CREATE TABLE IF NOT EXISTS` on the first write, like `finding_prove_artifacts`): a store no
@@ -24,7 +24,7 @@ const SEALED_EFFECT_FACTS_DDL = `
     probe_exchange_id TEXT NOT NULL,
     attestation_sha256 TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('db_row_mutation', 'db_row_noop')),
-    plane TEXT NOT NULL CHECK (plane IN ('db_row', 'os_runtime')),
+    plane TEXT NOT NULL CHECK (plane = 'db_row'),
     custody TEXT NOT NULL CHECK (custody IN ('bracketed_clean', 'window_intruded')),
     capture_integrity TEXT NOT NULL CHECK (capture_integrity IN ('complete', 'truncated')),
     table_name TEXT,
@@ -51,7 +51,7 @@ const factCodec: RowCodec<FactRow> = {
     probe_exchange_id: sqlText,
     attestation_sha256: sqlText,
     kind: sqlOneOf(['db_row_mutation', 'db_row_noop']),
-    plane: sqlOneOf(['db_row', 'os_runtime']),
+    plane: sqlOneOf(['db_row']),
     custody: sqlOneOf(['bracketed_clean', 'window_intruded']),
     capture_integrity: sqlOneOf(['complete', 'truncated']),
     table_name: sqlNullable(sqlText),

@@ -67,7 +67,7 @@ const disclosure: SealedEffectWitness = {
   kind: 'disclosure',
   probeExchangeId: PROBE,
   bearing: { kind: 'principal', mint: 'counterparty' },
-  leafCount: 3,
+  carrier: { kind: 'decoded_leaves', leafCount: 3 },
 }
 const WITNESSES = [served, delta, disclosure]
 const INDECISIVE = [
@@ -143,6 +143,14 @@ test('several facts on one probe: a mutation outranks a no-op, and a no-op stand
   assert.deepEqual(standingDbEffect([noop(), intruded]), intruded)
   assert.deepEqual(standingDbEffect([noop()]), noop())
   assert.equal(standingDbEffect([]), null)
+})
+
+test('the sensor plane is the row bracket alone, at compile time and at rest', async t => {
+  // @ts-expect-error no sensor writes another plane
+  const other = mutation({ plane: 'os_runtime' })
+  const { storage, run } = await approvedRun(t)
+  assert.throws(() => storage.sealedEffectFacts.record(run.id, other), /CHECK constraint/)
+  assert.deepEqual(storage.sealedEffectFacts.listForProbe(run.id, PROBE), [])
 })
 
 async function approvedRun(t: TestContext) {

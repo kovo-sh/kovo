@@ -81,7 +81,7 @@ import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir, totalmem } from 'node:os'
-import { basename, delimiter, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { buildScopeArgs, createMemCap, DEFAULT_WORKER_MEM_MAX, memCapToken, MEM_TIERS, OOM_EXIT_CODE, parseMemSize, resolveMemCapConfig, WORKERS_SLICE } from './lib/worker-memcap.mjs'
@@ -139,7 +139,7 @@ import { AUTH_MISSING, AUTH_MISSING_EXIT_CODE, claudeAuthWarning, isClaudeAuthMi
 import { createFrameInspector as inspectorFor, createStreamParser as parserFor, isExpectedModel, SUBAGENT_MODEL_RE } from './lib/dispatch-frame-inspector.mts'
 import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
 import { resolveGateBaseEnv } from './lib/dispatch-gate-base.mts'
-import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT, resolveWorkerNodeBin } from './lib/node-runtime-pin.mts'
+import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT, resolveWorkerLauncher, resolveWorkerNodeBin, workerPath } from './lib/node-runtime-pin.mts'
 export { isExpectedModel, SUBAGENT_MODEL_RE }
 export { createSubagentInvocationCounter }
 export { classifyDispatchOutcome, isTransientViolation }
@@ -456,15 +456,15 @@ export function resolvePrompt(opts, readFile = (p) => readFileSync(p, 'utf8')) {
  * `KOVO_DISPATCH_FAST_TEST_JOBS` (positive integer) overrides the worker cap.
  * PATH starts with the `mise.toml`-pinned Node bin dir (`resolveWorkerNodeBin`), so a worker's ad-hoc
  * `node --test` runs the gate's runtime; a host without it throws NODE_RUNTIME_MISMATCH (runDispatchOnce
- * refuses the worker before any build), never a silent system-node fallback.
+ * refuses the worker before any build), never a silent system-node fallback. The CLI itself starts through
+ * `resolveWorkerLauncher`: a mise wrapper or shim would rebuild this PATH before it execs the real binary.
  */
 export function resolveWorkerEnv(baseEnv = process.env, runtime = process) {
   const raw = baseEnv?.KOVO_DISPATCH_FAST_TEST_JOBS
   const jobs = typeof raw === 'string' && /^[1-9]\d{0,2}$/.test(raw.trim()) ? raw.trim() : WORKER_FAST_TEST_JOBS
   const node = resolveWorkerNodeBin(baseEnv, runtime)
   if (node.kind === 'missing') throw Object.assign(new Error(node.line), { code: NODE_RUNTIME_MISMATCH })
-  const PATH = baseEnv?.PATH ? `${node.binDir}${delimiter}${baseEnv.PATH}` : node.binDir
-  return { KOVO_FAST_TEST_JOBS: jobs, PATH }
+  return { KOVO_FAST_TEST_JOBS: jobs, PATH: workerPath(node.binDir, baseEnv ?? {}) }
 }
 
 /** Explicit Claude reasoning effort per mode (`--effort` overrides); never inherit a host default. */
@@ -898,7 +898,12 @@ export function formatDispatchSummary({
 }
 
 function runOpencode({ worktree, prompt, mode, env, opencodeBin, spawnImpl, stderr, rawOut, rawErr, onOutput, signal, memCap }) {
-  const base = buildOpencodeInvocation({ worktree, prompt, mode, baseEnv: env, opencodeBin })
+  const launcher = resolveWorkerLauncher(opencodeBin, env)
+  if (launcher.kind === 'unresolved') {
+    writeLine(stderr, `[dispatch-worker] ${launcher.line}; falling back to ${NEXT_TIER} handoff`)
+    return Promise.resolve({ exitCode: HANDOFF_EXIT_CODE, signal: null, scope: null })
+  }
+  const base = buildOpencodeInvocation({ worktree, prompt, mode, baseEnv: env, opencodeBin: launcher.bin })
   const { inv, scope } = memCap?.wrap(base, 'opencode') ?? { inv: base, scope: null }
   const formatArgs = OPENCODE_FORMAT_ARGS.join(' ')
   const scopeNote = scope ? `, scope ${scope.unit}` : ''
@@ -1166,7 +1171,7 @@ async function runDispatchOnce(options, deps) {
   const stdout = deps.stdout ?? process.stdout
   const stderr = deps.stderr ?? process.stderr
   const spawnImpl = deps.spawnImpl ?? nodeSpawn
-  const claudeBin = deps.claudeBin ?? env.KOVO_DISPATCH_CLAUDE_BIN ?? 'claude'
+  let claudeBin = deps.claudeBin ?? env.KOVO_DISPATCH_CLAUDE_BIN ?? 'claude'
   const opencodeBin = deps.opencodeBin ?? env.KOVO_DISPATCH_OPENCODE_BIN ?? 'opencode'
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS
 
@@ -1218,6 +1223,14 @@ async function runDispatchOnce(options, deps) {
   if (nodeBin.kind === 'missing') {
     writeLine(stderr, `[dispatch-worker] ${nodeBin.line}`)
     return { exitCode: NODE_RUNTIME_MISMATCH_EXIT, action: NODE_RUNTIME_MISMATCH, reason: nodeBin.line }
+  }
+  if (opts.tier !== 'security-adjacent') {
+    const launcher = resolveWorkerLauncher(claudeBin, env)
+    if (launcher.kind === 'unresolved') {
+      writeLine(stderr, `[dispatch-worker] ${launcher.line}`)
+      // A dry run starts nothing: it still prints its plan after the line above.
+      if (!opts.dryRun) return { exitCode: NODE_RUNTIME_MISMATCH_EXIT, action: NODE_RUNTIME_MISMATCH, reason: launcher.line }
+    } else claudeBin = launcher.bin
   }
   const velocity = prepareWorkerPrompt(prompt, opts, { worktree, baseEnv: env })
   // Neutral defensive-QA context (implement/research, Kovo checkouts, same opt-out as the velocity preamble).

@@ -677,12 +677,18 @@ function caseDocOf(
 const partyLine = (p: CaseParty | 'none'): string =>
   p === 'none' ? 'none' : `persona=${p.persona} config_tenant=${p.tenant}`
 
+/** Raw host fact, never a conclusion: whose value the bytes hold, not whether the actor may read it. */
+const plantedNoteOf = ({ plantedValue }: Extract<CaseBody, { kind: 'binary' }>): string =>
+  plantedValue === 'counterparty_verified'
+    ? '; the harness found in them a value it planted as another persona, which this request did not send'
+    : ''
+
 function bodyLine(side: 'request' | 'response', b: CaseBody): string {
   switch (b.kind) {
     case 'none':
       return `    ${side}: (none recorded)`
     case 'binary':
-      return `    ${side}: (binary; its bytes are not shown)`
+      return `    ${side}: (binary; its bytes are not shown${plantedNoteOf(b)})`
     case 'full':
       return `    ${side}: ${JSON.stringify(b.text)}`
     case 'cut':

@@ -76,6 +76,14 @@ describe('an ordinary state change under a kernel-rejected claim', () => {
       assert.match(unprovedWireOf(settled.witness), /^200 and the write changed state/)
     })
 
+  test("CLEAN: nor is a defect claim's write another principal reads back, whichever plane shows it", () => {
+    for (const oracle of ['protocol_state', 'economic_conservation', 'mass_assignment'])
+      for (const effects of [WIRE_ONLY, SENSOR_SAW_MUTATION]) {
+        const settled = settle(oracle, 'bob', effects)
+        assert.ok(settled.kind === 'source_only' && settled.witness.kind === 'bare_delta', oracle)
+      }
+  })
+
   test("TP twin: an access-control write that changed another principal's state stays a live effect", () => {
     for (const oracle of ['intra_tenant_rbac', 'tenancy_canary']) {
       assert.equal(factScopeOf(oracle), 'access_control')

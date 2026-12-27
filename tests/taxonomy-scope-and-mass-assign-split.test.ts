@@ -8,6 +8,7 @@ import { describe, test } from 'node:test'
 import type { BoardLeadHost } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { routeEffectPlaneOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { resolveTerminalContractKind } from '../src/server/oracle-spec.ts'
 import {
   factScopeOf,
@@ -23,7 +24,7 @@ const ACCESS_CONTROL_ENTRIES = [
   ...['bola', 'dual_tenant_abac', 'cross_tenant_data_access', 'bfla', 'cross_surface_pivot'],
   ...['webhook_forgery', 'jwt_forgery', 'cryptographic_scope_replay', 'auth_bypass'],
   ...['missing_authentication', 'password_recovery', 'temporal_revocation', 'info_disclosure'],
-  ...['xff_ratelimit_bypass', 'signed_url_upload_policy', 'sso_credential_leak', 'sso_login_csrf'],
+  ...['xff_ratelimit_bypass', 'signed_url_upload_policy', 'sso_credential_leak'],
 ]
 const namesOf = (id: string): readonly string[] => {
   const entry = VULN_TAXONOMY.find(e => e.id === id)
@@ -45,6 +46,16 @@ describe('review scope of a class label', () => {
       pinned(name, 'access_control', 'access_control')
       pinned(name.replaceAll('_', '-'), 'access_control', 'access_control')
     }
+  })
+
+  test('a route that settles two scopes: the defect alias is its own contract, the rest stay access control', () => {
+    for (const name of ['sso_login_csrf', 'sso-login-csrf'])
+      pinned(name, 'not_access_control', 'sso_login_csrf')
+    for (const name of ['browser_sso', 'sso_credential_leak'])
+      pinned(name, 'access_control', 'access_control')
+    // The plane is another axis: neither scope of the route has a live effect of its own.
+    for (const name of ['browser_sso', 'sso_login_csrf', 'sso_credential_leak'])
+      assert.equal(routeEffectPlaneOf(name), 'cross_site_boundary', name)
   })
 
   test('an unknown or unnamed class fails closed', () => {

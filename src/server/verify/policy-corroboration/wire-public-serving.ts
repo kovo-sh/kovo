@@ -5,16 +5,18 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
-import type { CausalProofFamily } from '../../kernel/index.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { argumentReadingsOf, exactReplyLeaves } from './exact-object-args.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
 import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
 import { kisPlantedCustodyRowsOf } from '../replay/kis-planted-row-codec.ts'
-import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
+import { publicServeBearingOf } from '../coding-prove/prove-oracle-routing.ts'
 import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
-import type { KisScenarioFamily } from '../replay/kis-extended-capsules.ts'
 import {
   isAnonymousKisFact,
   decodedRequestOf,
@@ -26,12 +28,13 @@ import { responseLeavesOf, servingOf, isDataFreeRefusal, leafCarries } from './w
 
 /**
  * A sealed 2xx makes its object public. A state change was performed whatever it returned (`204`, `{"ok":true}`), unless
- * the protocol envelope refused it. A read must have served data: never a `204`, a data-free protocol refusal,
+ * the protocol envelope refused it. A non-empty binary body is data, though no codec reads it. Any other read must have served data: never a `204`, a data-free protocol refusal,
  * nor a recorded body projecting no leaf (empty, `{}`); a fact with no body custody at all, a broker-cut, truncated
  * or oversized (`unread`) body, or any projected leaf does (fail closed toward the veto).
  */
 export function servesAnonymously(f: KisFact): boolean {
   if (!outcomeIsOk(foldStatus(f.status))) return false
+  if (f.responseBinary !== undefined && f.responseBinary.bodyBase64 !== '') return true
   if (!decodedRequestOf(f).isReadOperation) return !isDataFreeRefusal(f)
   if (statusFramesNoContent(f.status)) return false
   if (
@@ -54,60 +57,24 @@ export function servesAnonymously(f: KisFact): boolean {
   }
 }
 
-/** Whether an anonymous 2xx refutes the claim of each capsule family: see {@link publicServeRefutes}. */
-const PUBLIC_SERVE_REFUTES: Readonly<Record<CausalProofFamily | KisScenarioFamily, boolean>> = {
-  tenancy_canary: true,
-  field_scope_rls: true,
-  tenancy_numeric_delta: true,
-  intra_tenant_rbac: true,
-  repeated_transition: true,
-  small_domain_transition: true,
-  same_tenant_refused_then_done: true,
-  economic_conservation: true,
-  sensitive_disclosure: false,
-  stream_wire_event: false,
-  browser_exec: false,
-  oob_custody: false,
-  blind_exec: false,
-  temporal_revocation: false,
-  jwt_oauth_bypass: false,
-  mixed_op_race: false,
-  missing_authentication: false,
-  exported_artifact_read: false,
-  // A public search is still injectable: the claim never rests on who may read the object.
-  query_differential: false,
-}
-
-const isCapsuleFamily = (oracle: string): oracle is keyof typeof PUBLIC_SERVE_REFUTES =>
-  Object.hasOwn(PUBLIC_SERVE_REFUTES, oracle)
-
 /**
  * Whether an anonymous 2xx refutes the capsule's claim: an access-control / tenancy one (an object served to anonymous is
  * public there), never one that stands on its own custody (a header contract, browser execution, OOB or protocol state) or
- * IS the anonymous serve (missing authentication). Not the `ReviewQuestion` scope: a missing-authentication review is
- * `access_control` and an economic one a `defect`. A host gap claims what its route's family would have; it is sealed
- * under its claim (`sealedOracleOf`), so the route's own `nonAuthz` settles a name that is no family (`csrf_bypass`).
- * An unknown name, like an exchange-fact capsule (flow / tenancy / RBAC), stays refutable (fail closed).
+ * IS the anonymous serve (missing authentication). Read off the route rows (`publicServeBearingOf`), for a kernel capsule
+ * and a host gap alike. Not the `ReviewQuestion` scope: a missing-authentication review is `access_control` and an
+ * economic one a `defect`, and a cross-site claim keeps this veto whichever scope it is reviewed in. An unknown name,
+ * like an exchange-fact capsule (flow / tenancy / RBAC), stays refutable (fail closed).
  */
 export function publicServeRefutes(s: KernelInputSnapshotV1): boolean {
-  const payload = kisPayloadOf(s)
-  switch (payload.kind) {
-    case 'host_gap': {
-      const { oracle } = payload.capsule
-      if (isCapsuleFamily(oracle)) return PUBLIC_SERVE_REFUTES[oracle]
-      const route = resolveOracleRoute(oracle)
-      return route === null || !routeSettlesNonAuthz(route)
-    }
-    case 'header_contract':
-      return false
-    case 'causal':
-      return PUBLIC_SERVE_REFUTES[payload.capsule.causal.family]
-    case 'scenario':
-      return PUBLIC_SERVE_REFUTES[payload.capsule.scenario.family]
-    case 'exchange_facts':
+  if (kisPayloadOf(s).kind === 'exchange_facts') return true
+  const bearing = publicServeBearingOf(kisOracleIdentityOf(s))
+  switch (bearing) {
+    case 'refutes':
       return true
+    case 'immaterial':
+      return false
     default:
-      return assertNever(payload, 'KisPayload')
+      return assertNever(bearing, 'PublicServeBearing')
   }
 }
 
