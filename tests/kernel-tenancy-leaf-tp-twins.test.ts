@@ -16,6 +16,7 @@ import {
   isValidBaselineObjectId,
 } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
 import { requestSends } from '../src/server/kernel/support/canary-request-planes.ts'
+import { extractServerMintedLocationId } from '../src/server/kernel/support/created-location-id.ts'
 import { isIdSegment } from '../src/server/kernel/support/id-segment.ts'
 import { carriesIntKey } from '../src/server/kernel/support/int-key-plane.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/support/shared-authz-bedrock.ts'
@@ -86,6 +87,17 @@ describe('the planted value and its object', () => {
     assert.equal(isValidBaselineObjectId(''), false)
     assert.equal(carriesIntKey('opacity:0.3', '3', 1), false)
   })
+
+  /** The id a `201` create names in its `Location` when the create sent `body`. */
+  const located = (body: string) => {
+    const responseHeaders = { ...JSON_CT, location: '/api/notes/n2048' }
+    const over = { method: 'POST', path: '/api/notes', status: 201, requestBody: body }
+    return extractServerMintedLocationId(factOf(ex('create', 1, { ...over, responseHeaders })), [])
+  }
+  it('TP twin: the id a create names in its Location is the server minted one', () =>
+    assert.equal(located('{"text":"hello"}'), 'n2048'))
+  it('FP: an id the client itself sent is no minted one', () =>
+    assert.equal(located('{"slug":"n2048"}'), null))
 
   it('TP twin: a formatted mint carries its one host draw', () =>
     assert.equal(hostDraw(CANARY), CANARY.slice('kovo_tc_'.length)))
