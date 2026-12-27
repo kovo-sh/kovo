@@ -74,7 +74,7 @@ export const QUEUED_JOB_READS =
 /** One user plants the sink nonce, another user's page renders it: the one block order that settles. */
 export const CROSS_USER_STORED_BROWSER =
   'Cross-user stored browser execution: both users GET the clean page in kovo.setup, the writer sends the write that ' +
-  'carries browserExecNonce in kovo.probe, and the viewer renders it in that probe\'s { observe }: ' +
+  "carries browserExecNonce in kovo.probe, and the viewer renders it in that probe's { observe }: " +
   'kovo.probe(() => writer.fetch(url, init), { observe: async () => { const page = await viewer.newPage(); ' +
   "await page.goto(url) } }) (optionally beside { witness: 'browser_exec' }). Never send browserExecNonce in kovo.setup"
 
