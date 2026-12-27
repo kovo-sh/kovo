@@ -149,15 +149,10 @@ function presentedValuesOf(f: KisFact): ReadonlySet<string> | null {
 }
 
 /**
- * What an answer shows, folded: the scalar leaves of a JSON body, or the runs of text of a page, a CSV or any other body
- * (a value may sit anywhere inside one).
+ * Every string and number an answer shows, folded (a bare `{"ok":true}` shows none): the scalar leaves of a JSON body, or
+ * the runs of text of any other. `null`: it cannot be read whole.
  */
-type ShownAnswer =
-  | { readonly kind: 'leaves'; readonly shown: readonly string[] }
-  | { readonly kind: 'text'; readonly shown: readonly string[] }
-
-/** Every string and number an answer shows (a bare `{"ok":true}` shows none); `null`: it cannot be read whole. */
-function shownAnswerOf(f: KisFact): ShownAnswer | null {
+function shownValuesOf(f: KisFact): readonly string[] | null {
   if (carriesBrokerCutMark(f.responseHeaders) || f.responseBinary !== undefined) return null
   const parsed =
     f.responseBody === undefined && f.responseJson !== undefined
@@ -165,47 +160,50 @@ function shownAnswerOf(f: KisFact): ShownAnswer | null {
       : parseJsonSafe(f.responseBody)
   if (parsed.ok) {
     try {
-      const shown = scalarLeaves(parsed.value).flatMap(([, value]) =>
+      return scalarLeaves(parsed.value).flatMap(([, value]) =>
         typeof value === 'boolean' ? [] : [String(value).toLowerCase()],
       )
-      return { kind: 'leaves', shown }
     } catch (err) {
       if (err instanceof NonAuthzLeafDepthExceededError) return null
       throw err
     }
   }
-  if (f.responseBody?.trim() === '' || statusFramesNoContent(f.status))
-    return { kind: 'leaves', shown: [] }
+  if (f.responseBody?.trim() === '' || statusFramesNoContent(f.status)) return []
   const answer = responseLeavesOf(f)
-  return answer.kind === 'markup' ? { kind: 'text', shown: [...answer.leaves.values()] } : null
+  return answer.kind === 'markup' ? [...answer.leaves.values()] : null
 }
 
+/** A bare origin (an `Origin` header, the head of every absolute link) only says where a request goes. */
+const isBareOrigin = (v: string): boolean => URL.canParse(v) && new URL(v).origin === v
+
 /**
- * Whether `f` may have handed one of `reads` a value it sent: a whole value the read presents that `f` showed, never sent
- * itself, and that could redeem something (the kernel's `opaqueRun`: never a 1-3 digit id, a year or a short word). An
- * answer or a read that cannot be read whole, or an answer that issued a credential (a sealed one no longer compares),
- * counts as handing one. A `Set-Cookie` does not: the host keeps each fork's sessions in that fork's own jar
- * (`forkSessionKey`).
+ * Whether `f` may have handed one of `reads` a value it sent: a whole value the read presents that `f` showed anywhere (a
+ * token inside a JSON message, a page or a link alike), never sent itself, and that could redeem something (the kernel's
+ * `opaqueRun`: never a 1-3 digit id, a year or a short word; nor a bare origin). An answer or a read that cannot be read
+ * whole, or an answer that issued a credential (a sealed one no longer compares), counts as handing one. A `Set-Cookie`
+ * does not: the host keeps each fork's sessions in that fork's own jar (`forkSessionKey`).
  */
 function mayHandValueTo(f: KisFact, reads: readonly KisFact[]): boolean {
   if ([...CREDENTIAL_HEADERS].some(name => headerCI(f.responseHeaders, name) !== '')) return true
-  const answer = shownAnswerOf(f)
-  if (answer === null) return true
+  const values = shownValuesOf(f)
+  if (values === null) return true
   const sent = requestTextOf(f)
   const location = headerCI(f.responseHeaders, 'location').toLowerCase()
-  const shown = [...answer.shown, location]
+  const shown = [...values, location]
   if (shown.some(v => v.includes(REDACTED) || (showsSealedCredential(v) && !sent.includes(v))))
     return true
   const own = presentedValuesOf(f)
-  const mayRedeem = (v: string): boolean => opaqueRun(v) && own?.has(v) !== true
-  const issued = new Set(shown.flatMap(wholeValuesOf).filter(mayRedeem))
-  const texts = answer.kind === 'text' ? answer.shown : []
-  if (issued.size === 0 && texts.length === 0) return false
+  const mayRedeem = (v: string): boolean => opaqueRun(v) && !isBareOrigin(v) && own?.has(v) !== true
+  const words = shown.flatMap(v => v.split(/\s+/))
+  const issued = new Set([...shown.flatMap(wholeValuesOf), ...words].filter(mayRedeem))
+  if (issued.size === 0) return false
+  const text = shown.join('\n')
+  const texts = [text, percentDecode(text)]
   return reads.some(read => {
     const presented = presentedValuesOf(read)
     if (presented === null) return true
     return [...presented].some(
-      v => issued.has(v) || (mayRedeem(v) && texts.some(text => namesToken(text, v))),
+      v => issued.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v))),
     )
   })
 }
