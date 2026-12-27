@@ -7,7 +7,7 @@
  * offline instead of returning `null`.
  *
  * Capture keeps the input verbatim (conservation's host witnesses as plain `KisWireWitness` data, the symbol-keyed seal
- * dropped); hydrate re-mints every witness and re-seals every wire exchange; the parse gate refuses a capsule whose
+ * dropped, and its setup's database cells sealed); hydrate re-mints every witness and re-seals every wire exchange; the parse gate refuses a capsule whose
  * family / scenario body disagree or whose witnesses are not re-mintable. Diagnostic data only: never a finding or verdict.
  */
 import {
