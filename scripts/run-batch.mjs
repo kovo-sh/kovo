@@ -36,15 +36,14 @@
  * code (in completion order); 42 when the only non-zero exits are 42 (dispatch-worker handoffs).
  */
 
-import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { parseProgressHeartbeats, timeoutKillGraceMs } from './lib/kovo-dispatch-timeout-rescue.mjs'
 import { ProcessGroupSet, signalGroup } from './lib/process-group-reaper.mts'
 import { installHangupAsTerm, sweepGroupOnExit } from './lib/dispatch-teardown.mts'
-import { DEFAULT_JOB_KIND, CAPACITY_WAIT_REASONS, DEFAULT_REMOTE_REPO_DIR, JOB_PROFILES, PoolConfigError } from './pool-scheduler.mjs'
-import { REMOTE_UNREACHABLE_EXIT_CODE, loadPoolConfig, normalizeExtraRefs, validateBranchName } from './pool-scheduler.mjs'
-import { validateRemoteRepoDir } from './pool-scheduler.mjs'
+import { DEFAULT_JOB_KIND, CAPACITY_WAIT_REASONS, PoolConfigError } from './pool-scheduler.mjs'
+import { REMOTE_UNREACHABLE_EXIT_CODE, loadPoolConfig } from './pool-scheduler.mjs'
 import { offlineEligibleNodes } from './lib/pool-headroom.mjs'
 import { offlineStreakPass, poolNodesOfflineDeadlineMs } from './lib/pool-offline-deadline.mts'
 import { createInflightLedger, LEDGER_ERROR_REASON } from './lib/run-batch-leases.mjs'
@@ -53,305 +52,20 @@ import { createFailoverRegistry } from './lib/run-batch-failover-registry.mts'
 import { armJobDeadline } from './lib/lease-hang-policy.mts'
 import { isLocalDisabledRefusal, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
 import { createPoolPlanner as createPoolPlannerFor, createPoolProbeCache } from './lib/run-batch-pool-planner.mts'
-import { CODEX_SPILL_SATURATED_MS, enterSpill, parseNodeScopeFields, spillDue, spillLine } from './lib/codex-headroom-spill.mts'
+import { enterSpill, spillDue, spillLine } from './lib/codex-headroom-spill.mts'
 import { FAILED_TAIL_LINES, HANDOFF_EXIT_CODE, batchExitCode, formatTable, handoffLine, jobDoneEnv } from './run-batch-report.mts'
 import { poolJobEnv, readTail, resolveLogDir, statusLine } from './run-batch-report.mts'
-import { admitPending, createAdmissionBoard, createWaitReporter, isUnplaceable, jobPriorityField, poolRefusalLine } from './lib/run-batch-admission.mjs'
+import { admitPending, createAdmissionBoard, createWaitReporter, isUnplaceable, poolRefusalLine } from './lib/run-batch-admission.mjs'
+import { BatchUsageError, DEFAULT_POOL_POLL_SEC, HOOK_DRAIN_MS, KILL_GRACE_MS, POOL_PROBE_TTL_MS } from './lib/run-batch-args.mts'
+import { POOL_UNAVAILABLE_EXIT_CODE, TIMEOUT_EXIT_CODE, USAGE, USAGE_EXIT_CODE, parseArgs } from './lib/run-batch-args.mts'
+import { buildRemoteExecArgs, resolveRemoteBundleConfig } from './lib/run-batch-remote-bundle.mts'
 
 export { createInflightLedger, createPoolProbeCache } // shared across concurrent batches (kovo-dispatch --dag)
 export { formatDuration, poolPlacementSummary } from './run-batch-report.mts'
 export { FAILED_TAIL_LINES, HANDOFF_EXIT_CODE, batchExitCode, formatTable, handoffLine, jobDoneEnv, poolJobEnv, resolveLogDir, statusLine }
-const POOL_SCHEDULER_SCRIPT = fileURLToPath(new URL('./pool-scheduler.mjs', import.meta.url))
-
-export const USAGE_EXIT_CODE = 2
-export const KILL_GRACE_MS = 3000
-export const TIMEOUT_EXIT_CODE = 124
-export const MAX_JOB_TIMEOUT_SEC = 7 * 24 * 3600
-/** At batch end, wait at most this long for still-running --on-job-done hooks before exiting. */
-export const HOOK_DRAIN_MS = 30_000
-export const POOL_MODES = Object.freeze(['auto', 'local', 'remote', 'off'])
-export const DEFAULT_POOL_POLL_SEC = 5
-/** Reuse one pool probe for launches within this window (inflight accounting covers new jobs). */
-export const POOL_PROBE_TTL_MS = 2000
-/** Exit code of a job no pool node can ever run (capability missing / every node offline). */
-export const POOL_UNAVAILABLE_EXIT_CODE = 69
-
-export const USAGE = `Usage: node scripts/run-batch.mjs [options] --job '<name>=<shell command>' [--job ...] [--jobs-file <json>]
-
-Run jobs in parallel; print ONE summary table when all are done (one coordinator wakeup per batch).
-
-Options:
-  --job '<name>=<cmd>'   A job (bash -c <cmd>, cwd = current dir). Repeatable.
-  --jobs-file <path>     JSON array of {"name", "cmd", "cwd"?, "kind"?, "remoteCmd"?, "remoteBundle"?,
-                         "remoteBranch"?, "remoteBaseRef"?, "remoteExtraRefs"?, "remoteRepoDir"?, "repoDir"?, "lightweight"?, "priority"?,
-                         "nodes"?, "spill"?}.
-                         nodes: pool node names the job may run on. spill {afterMs, cmd, kind, nodes, from, to}: once the
-                         job's nodes stayed out of headroom > afterMs (kovo-dispatch: ${CODEX_SPILL_SATURATED_MS / 1000}s), run it as cmd/kind on
-                         spill.nodes if one admits it (CODEX_HEADROOM_SPILL, lib/codex-headroom-spill.mts).
-                         lightweight (thin driver, e.g. kovo-dispatch --mode ops) never waits on pool capacity.
-                         priority (critical|high|normal|low or p0..p3; default normal): admission order when saturated.
-                         remoteCmd (run locally with KOVO_POOL_HOST set) takes precedence on remote nodes;
-                         otherwise a remote bundle target dispatches via git bundle over SSH and pulls back
-                         resulting branch commits via git bundle on exit 0.
-  --remote-repo-dir <d>  Enable git-bundle SSH dispatch for jobs without remoteCmd into this remote repo dir
-                         (per-job remoteBundle uses the node's compute-pool repoDir, else KOVO_REMOTE_REPO_DIR,
-                         else ${DEFAULT_REMOTE_REPO_DIR}).
-  --max-parallel <n>     Hard cap on concurrently running jobs, in every --pool mode (never selects a mode).
-  --pool <mode>          auto | local | remote | off. Default: auto, or off under KOVO_POOL_OFF=1
-                         (an explicit --pool always wins).
-                         Launch pacing follows live + predicted headroom from scripts/pool-scheduler.mjs:
-                         a job starts on the node with the highest headroom, and the batch waits while
-                         every eligible node is saturated (<15%). A batch with nothing running always
-                         starts its next job. local = this host only; remote = remote nodes only (every
-                         job needs remoteCmd); auto = local, plus remote nodes for jobs with remoteCmd. A registry
-                         that disables local leaves auto remote-only (local-only jobs: LOCAL_DISABLED, exit ${POOL_UNAVAILABLE_EXIT_CODE}).
-  --job-kind <kind>      Predicted cost profile for jobs without their own "kind" (default: ${DEFAULT_JOB_KIND}):
-                         ${Object.keys(JOB_PROFILES).join(' | ')}.
-  --pool-poll-sec <n>    Re-probe interval while the pool is saturated (default: ${DEFAULT_POOL_POLL_SEC}).
-  --on-job-done <cmd>    Run \`sh -c <cmd>\` as soon as EACH job finishes (non-blocking; env JOB_NAME,
-                         JOB_EXIT, JOB_LOG, JOB_DUR_SEC). Hook output goes to stderr; hook failures never
-                         change the batch exit code. The batch waits <= ${HOOK_DRAIN_MS / 1000}s for hooks at the end.
-                         Jobs killed by a signal get no hook (they appear in the table).
-  --job-timeout-sec <n>  Kill a job still running after n seconds (process group SIGTERM, then SIGKILL
-                         after ${KILL_GRACE_MS / 1000}s+, longer to rescue/checkpoint workers); exits ${TIMEOUT_EXIT_CODE}. Default: the
-                         kind's hang ceiling (lease-hang-policy.mts), killing only a job with zero log growth.
-  --log-dir <dir>        Per-job log dir (default: $KOVO_DISPATCH_LOG_DIR or
-                         \${KOVO_STATE_DIR:-~/.config/kovo}/worker-logs).
-  -h, --help             Show this help.
-
-Output: table NAME | EXIT | DUR | LAST (status line or last non-empty output line) | LOG,
-then the last <= ${FAILED_TAIL_LINES} log lines of each failed job. A job exiting ${HANDOFF_EXIT_CODE} prints
-[run-batch] HANDOFF_IMMEDIATE job=<name> exit=${HANDOFF_EXIT_CODE} dur=<dur> log=<log> to stderr right away.
-Pool env per job: KOVO_POOL_NODE, KOVO_POOL_HOST (empty locally), KOVO_POOL_REMOTE (0|1), KOVO_POOL_JOB_KIND.
-A job no pool node can run exits ${POOL_UNAVAILABLE_EXIT_CODE}; a [run-batch] POOL_REFUSED line before the table
-names each node's refusal. Tests pin probes with KOVO_POOL_PROBE_FIXTURE (pool-scheduler.mjs). Pool config: KOVO_COMPUTE_POOL or ~/.config/kovo/compute-pool.json.
-Exit: 0 all ok; else first failing exit code; ${HANDOFF_EXIT_CODE} if the only non-zero exits are ${HANDOFF_EXIT_CODE}; ${USAGE_EXIT_CODE} usage error.
-SIGTERM/SIGINT kill every job's process group.
-`
-
-export class BatchUsageError extends Error {}
-
-const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-
-function addJob(jobs, job) {
-  if (!job || typeof job.name !== 'string' || !NAME_RE.test(job.name)) {
-    throw new BatchUsageError(`invalid job name ${JSON.stringify(job?.name)} (use [A-Za-z0-9._-], max 64)`)
-  }
-  if (typeof job.cmd !== 'string' || !job.cmd.trim()) throw new BatchUsageError(`job "${job.name}" has an empty command`)
-  if (job.cwd !== undefined && (typeof job.cwd !== 'string' || !job.cwd.trim())) throw new BatchUsageError(`job "${job.name}" has an invalid cwd`)
-  if (jobs.some((j) => j.name === job.name)) throw new BatchUsageError(`duplicate job name "${job.name}"`)
-  if (job.kind !== undefined && !Object.hasOwn(JOB_PROFILES, job.kind)) throw new BatchUsageError(`job "${job.name}" has an unknown kind ${JSON.stringify(job.kind)}`)
-  if (job.remoteCmd !== undefined && (typeof job.remoteCmd !== 'string' || !job.remoteCmd.trim())) throw new BatchUsageError(`job "${job.name}" has an empty remoteCmd`)
-  if (job.remoteBundle !== undefined && typeof job.remoteBundle !== 'boolean') throw new BatchUsageError(`job "${job.name}" has a non-boolean remoteBundle`)
-  if (job.remoteBranch !== undefined) {
-    try {
-      validateBranchName(job.remoteBranch)
-    } catch (err) {
-      throw new BatchUsageError(`job "${job.name}": ${err?.message ?? err}`)
-    }
-  }
-  if (job.remoteBaseRef !== undefined && (typeof job.remoteBaseRef !== 'string' || !job.remoteBaseRef.trim())) {
-    throw new BatchUsageError(`job "${job.name}" has an invalid remoteBaseRef`)
-  }
-  if (job.remoteRepoDir !== undefined) {
-    try {
-      validateRemoteRepoDir(job.remoteRepoDir)
-    } catch (err) {
-      throw new BatchUsageError(`job "${job.name}": ${err?.message ?? err}`)
-    }
-  }
-  if (job.lightweight !== undefined && typeof job.lightweight !== 'boolean') {
-    throw new BatchUsageError(`job "${job.name}" has a non-boolean lightweight`)
-  }
-  if (job.repoDir !== undefined && (typeof job.repoDir !== 'string' || !job.repoDir.trim())) {
-    throw new BatchUsageError(`job "${job.name}" has an invalid repoDir`)
-  }
-  jobs.push({
-    name: job.name,
-    cmd: job.cmd,
-    ...(job.cwd ? { cwd: resolve(job.cwd) } : {}),
-    ...(job.kind ? { kind: job.kind } : {}),
-    ...(job.remoteCmd ? { remoteCmd: job.remoteCmd } : {}),
-    ...(job.remoteBundle !== undefined ? { remoteBundle: job.remoteBundle } : {}),
-    ...(job.remoteBranch ? { remoteBranch: job.remoteBranch } : {}),
-    ...(job.remoteBaseRef ? { remoteBaseRef: job.remoteBaseRef } : {}),
-    ...(job.remoteExtraRefs !== undefined ? { remoteExtraRefs: extraRefsOf(job) } : {}),
-    ...(job.remoteRepoDir ? { remoteRepoDir: job.remoteRepoDir } : {}),
-    ...(job.repoDir ? { repoDir: resolve(job.repoDir) } : {}),
-    ...(job.lightweight ? { lightweight: true } : {}),
-    ...jobPriorityField(job, BatchUsageError),
-    ...parseNodeScopeFields(job, Object.keys(JOB_PROFILES), BatchUsageError),
-  })
-}
-
-/** `remoteExtraRefs` (kovo-dispatch `--extra-ref`): validated by pool-scheduler's own grammar. */
-function extraRefsOf(job) {
-  try {
-    return normalizeExtraRefs(job.remoteExtraRefs)
-  } catch (err) {
-    throw new BatchUsageError(`job "${job.name}": ${err?.message ?? err}`)
-  }
-}
-
-/**
- * Resolve git-bundle SSH dispatch configuration for a job. Returns null when `remoteCmd` owns
- * transport or no remote bundle target is configured (job stays local).
- */
-export function resolveRemoteBundleConfig(job, opts = {}) {
-  if (job.remoteCmd) return null
-  if (job.remoteBundle === false) return null
-  const configured = Boolean(job.remoteBundle || job.remoteBranch || job.remoteRepoDir || opts.remoteRepoDir)
-  if (!configured) return null
-  return {
-    // Explicit dir only: otherwise remote-exec resolves node repoDir > KOVO_REMOTE_REPO_DIR > default.
-    ...(job.remoteRepoDir || opts.remoteRepoDir ? { remoteRepoDir: job.remoteRepoDir || opts.remoteRepoDir } : {}),
-    ...(job.remoteBranch ? { branch: job.remoteBranch } : {}),
-    baseRef: job.remoteBaseRef ?? 'HEAD',
-    ...(job.remoteExtraRefs?.length ? { extraRefs: job.remoteExtraRefs } : {}),
-    ...(job.remoteAttach?.length ? { attach: job.remoteAttach } : {}),
-    ...(job.repoDir || job.cwd ? { repoDir: job.repoDir ?? job.cwd } : {}),
-  }
-}
-
-/** Build argv for `node scripts/pool-scheduler.mjs remote-exec ...` for one remote-bundle job. */
-export function buildRemoteExecArgs(job, node, bundleCfg) {
-  return [
-    POOL_SCHEDULER_SCRIPT,
-    'remote-exec',
-    '--host', node.host ?? node.name,
-    '--repo', bundleCfg.repoDir ?? process.cwd(),
-    ...(bundleCfg.remoteRepoDir ? ['--remote-repo', bundleCfg.remoteRepoDir] : []),
-    '--base-ref', bundleCfg.baseRef ?? 'HEAD',
-    ...(bundleCfg.extraRefs ?? []).flatMap((ref) => ['--extra-ref', ref]),
-    ...(bundleCfg.attach ?? []).flatMap((path) => ['--attach', path]),
-    '--job-name', job.name,
-    '--job-kind', job.kind ?? DEFAULT_JOB_KIND,
-    '--node-name', node.name,
-    ...(bundleCfg.branch ? ['--branch', bundleCfg.branch] : []),
-    '--cmd', job.cmd,
-  ]
-}
-
-/**
- * Unless `--pool` is explicit, `KOVO_POOL_OFF=1` (verify.yml sets it) defaults to `--pool off`: an
- * unreachable remote pool node would otherwise cost every batch an SSH ConnectTimeout before the first launch.
- */
-export function poolOffByEnv(env) {
-  return env.KOVO_POOL_OFF === '1'
-}
-
-/**
- * Parse argv (without node/script). `readFile` and `env` are injectable; `env` defaults to `{}` so
- * parsing stays pure (main() passes process.env).
- */
-export function parseArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env = {} } = {}) {
-  const opts = { jobs: [], maxParallel: Infinity, logDir: undefined, onJobDone: undefined, jobTimeoutSec: undefined, help: false }
-  const value = (i, flag) => {
-    if (i + 1 >= argv.length) throw new BatchUsageError(`${flag} requires a value`)
-    return argv[i + 1]
-  }
-  for (let i = 0; i < argv.length; i++) {
-    let raw = argv[i]
-    let inline
-    if (raw.startsWith('--') && raw.includes('=') && !raw.startsWith('--job=')) {
-      inline = raw.slice(raw.indexOf('=') + 1)
-      raw = raw.slice(0, raw.indexOf('='))
-    } else if (raw.startsWith('--job=')) {
-      inline = raw.slice('--job='.length)
-      raw = '--job'
-    }
-    const take = () => (inline !== undefined ? inline : value(i++, raw))
-    switch (raw) {
-      case '-h':
-      case '--help':
-        opts.help = true
-        break
-      case '--max-parallel': {
-        const v = take()
-        if (!/^[1-9]\d{0,3}$/.test(v)) throw new BatchUsageError(`--max-parallel must be a positive integer (got "${v}")`)
-        opts.maxParallel = Number(v)
-        break
-      }
-      case '--pool': {
-        const v = take()
-        if (!POOL_MODES.includes(v)) throw new BatchUsageError(`--pool must be one of ${POOL_MODES.join('|')} (got "${v}")`)
-        opts.pool = v
-        break
-      }
-      case '--job-kind': {
-        const v = take()
-        if (!Object.hasOwn(JOB_PROFILES, v)) throw new BatchUsageError(`--job-kind must be one of ${Object.keys(JOB_PROFILES).join('|')} (got "${v}")`)
-        opts.jobKind = v
-        break
-      }
-      case '--pool-poll-sec': {
-        const v = take()
-        if (!/^[1-9]\d{0,3}$/.test(v)) throw new BatchUsageError(`--pool-poll-sec must be an integer 1..9999 (got "${v}")`)
-        opts.poolPollSec = Number(v)
-        break
-      }
-      case '--remote-repo-dir': {
-        const v = take()
-        try {
-          validateRemoteRepoDir(v)
-        } catch (err) {
-          throw new BatchUsageError(`--remote-repo-dir: ${err?.message ?? err}`)
-        }
-        opts.remoteRepoDir = v
-        break
-      }
-      case '--log-dir':
-        opts.logDir = take()
-        break
-      case '--on-job-done': {
-        const v = take()
-        if (!v.trim()) throw new BatchUsageError('--on-job-done requires a non-empty command')
-        opts.onJobDone = v
-        break
-      }
-      case '--job-timeout-sec': {
-        const v = take()
-        if (!/^[1-9]\d{0,6}$/.test(v) || Number(v) > MAX_JOB_TIMEOUT_SEC) {
-          throw new BatchUsageError(`--job-timeout-sec must be an integer 1..${MAX_JOB_TIMEOUT_SEC} (got "${v}")`)
-        }
-        opts.jobTimeoutSec = Number(v)
-        break
-      }
-      case '--job': {
-        const spec = take()
-        const eq = spec.indexOf('=')
-        if (eq <= 0) throw new BatchUsageError(`--job expects '<name>=<command>' (got "${spec}")`)
-        addJob(opts.jobs, { name: spec.slice(0, eq), cmd: spec.slice(eq + 1) })
-        break
-      }
-      case '--jobs-file': {
-        const path = take()
-        let list
-        try {
-          list = JSON.parse(readFile(resolve(path)))
-        } catch (err) {
-          throw new BatchUsageError(`cannot read --jobs-file ${path}: ${err?.message ?? err}`)
-        }
-        if (!Array.isArray(list)) throw new BatchUsageError(`--jobs-file ${path} must be a JSON array of {name, cmd, cwd?}`)
-        for (const job of list) addJob(opts.jobs, job)
-        break
-      }
-      default:
-        throw new BatchUsageError(raw.startsWith('-') ? `unknown option ${raw}` : `unexpected argument "${raw}"`)
-    }
-  }
-  if (!opts.help && opts.jobs.length === 0) throw new BatchUsageError('at least one --job or --jobs-file entry is required')
-  opts.pool ??= poolOffByEnv(env) ? 'off' : 'auto'
-  if (opts.pool === 'remote') {
-    const local = opts.jobs.filter((j) => !j.remoteCmd && !resolveRemoteBundleConfig(j, opts)).map((j) => j.name)
-    if (local.length) {
-      throw new BatchUsageError(
-        `--pool remote needs a remoteCmd or remote bundle target (--remote-repo-dir / remoteBundle / remoteBranch) for every job; missing: ${local.join(', ')}`,
-      )
-    }
-  }
-  return opts
-}
+export { BatchUsageError, DEFAULT_POOL_POLL_SEC, HOOK_DRAIN_MS, KILL_GRACE_MS, POOL_PROBE_TTL_MS, POOL_UNAVAILABLE_EXIT_CODE }
+export { MAX_JOB_TIMEOUT_SEC, POOL_MODES, poolOffByEnv } from './lib/run-batch-args.mts'
+export { TIMEOUT_EXIT_CODE, USAGE, USAGE_EXIT_CODE, buildRemoteExecArgs, parseArgs, resolveRemoteBundleConfig }
 
 function clearJobTimers(job) {
   if (job.timeoutTimer) clearTimeout(job.timeoutTimer)
