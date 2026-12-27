@@ -20,8 +20,8 @@
  * (`decodedRequestOf(probe).isReadOperation`), so a host replay never repeats a write, and both ride the round's own
  * `dispatchExchange` (its held `EXCLUSIVE_PROVE` origin lease), never a shared-plane send. Carrier sets are structural
  * (the kernel's own transport-header rule, JSON leaf paths and form pairs), never a name wordlist. Every carrier gets
- * a {@link WrongValuePlan}: a URL-rewrite header naming a path keeps that path and has each value inside it replaced, so
- * only a target that carries no value at all goes without a replay.
+ * a {@link WrongValuePlan}: a URL-rewrite header keeps the route it names, in any RFC 3986 form, and has each value inside
+ * it replaced, so only a target that carries no value at all goes without a replay.
  *
  * Every single-hop auth settlement takes the {@link ArmedAuthContract} only {@link ensureAuthContractCausalArms} issues,
  * so a round that skipped these arms cannot reach the kernel.
@@ -233,36 +233,80 @@ function hasDeniedAlternate(
   })
 }
 
-/** One piece of a rewrite target: path text, or a value it carries (`name` = the bytes through `=`, empty when bare). */
-type TargetPart =
-  | { readonly kind: 'path'; readonly text: string }
-  | {
-      readonly kind: 'value'
-      readonly lead: ';' | '?' | '&'
-      readonly name: string
-      readonly value: string
-    }
+/** The parts of a rewrite target that can carry a value; a named value is told apart by its zone and name. */
+type TargetZone = 'path' | 'query' | 'fragment'
+type TargetValue = {
+  readonly kind: 'value'
+  readonly lead: '' | ':' | ';' | '?' | '&' | '#'
+  /** The bytes through `=`, empty when bare. */
+  readonly name: string
+  readonly value: string
+  /** The replacement slots this value belongs to: each slot is one replay that replaces all of its values. */
+  readonly slots: readonly string[]
+}
+/** One piece of a rewrite target: routing text the host never changes, or a value the target carries. */
+type TargetPart = { readonly kind: 'fixed'; readonly text: string } | TargetValue
 
-/** `target` split losslessly at its path parameters (RFC 3986 §3.3, `;name=value`) and its query segments. */
+// @syntactic-regex: wire-grammar RFC 3986 §3.1 — an optional `scheme ":"`, then the `//` that opens an authority
+const AUTHORITY_START = /^(?:[a-z][a-z0-9+.-]*:)?\/\//i
+// @syntactic-regex: wire-grammar RFC 3986 §3.4 — the `&` / `;` delimiters between pairs, captured to keep them
+const PAIR_DELIMITER = /([&;])/
+
+/** `text` as the bytes before the first `mark`, and the bytes after it (`null` when there is no `mark`). */
+function cutAt(text: string, mark: string): readonly [string, string | null] {
+  const i = text.indexOf(mark)
+  return i < 0 ? [text, null] : [text.slice(0, i), text.slice(i + mark.length)]
+}
+
+/**
+ * `target` split losslessly by the RFC 3986 §3 grammar, in every form a proxy reads (absolute, scheme-relative, rooted or
+ * slashless): `[[scheme:]//[userinfo@]hostport]path[?query][#fragment]`. Scheme, host, port and path segment names are
+ * routing text; userinfo, `;` parameters, query segments and fragment segments are values, named or bare.
+ */
 function targetPartsOf(target: string): TargetPart[] {
-  const valueOf = (lead: ';' | '?' | '&', seg: string): TargetPart => {
-    const cut = seg.indexOf('=') + 1
-    return { kind: 'value', lead, name: seg.slice(0, cut), value: seg.slice(cut) }
+  const parts: TargetPart[] = []
+  const pushValue = (zone: TargetZone, lead: TargetValue['lead'], text: string): void => {
+    const cut = text.indexOf('=') + 1
+    const name = text.slice(0, cut)
+    // Copies of one name are replaced together (first-wins / last-wins readers); each bare value is a slot of its own.
+    const slot = name === '' ? `bare:${zone}:${parts.length}` : `${zone}\u0000${name}`
+    parts.push({ kind: 'value', lead, name, value: text.slice(cut), slots: [slot] })
   }
-  const q = target.indexOf('?')
-  const path = q < 0 ? target : target.slice(0, q)
-  const pathParts = path.split('/').flatMap((segment, i): TargetPart[] => {
-    const [name, ...params] = segment.split(';')
-    return [
-      { kind: 'path', text: `${i === 0 ? '' : '/'}${name}` },
-      ...params.map((p): TargetPart =>
-        p.includes('=') ? valueOf(';', p) : { kind: 'path', text: `;${p}` },
-      ),
-    ]
-  })
-  if (q < 0) return pathParts
-  const query = target.slice(q + 1).split('&')
-  return [...pathParts, ...query.map((seg, i) => valueOf(i === 0 ? '?' : '&', seg))]
+  const pushSegment = (segment: string): void => {
+    const [text, ...params] = segment.split(';')
+    parts.push({ kind: 'fixed', text: text! })
+    for (const p of params) pushValue('path', ';', p)
+  }
+  const pushPairs = (zone: 'query' | 'fragment', lead: '?' | '#', text: string): void => {
+    const tokens = text.split(PAIR_DELIMITER)
+    for (let i = 0; i < tokens.length; i += 2)
+      pushValue(zone, i === 0 ? lead : tokens[i - 1] === ';' ? ';' : '&', tokens[i]!)
+  }
+
+  const [beforeFragment, fragment] = cutAt(target, '#')
+  const [hierarchy, query] = cutAt(beforeFragment, '?')
+  const start = AUTHORITY_START.exec(hierarchy)?.[0] ?? ''
+  const [first, ...segments] = hierarchy.slice(start.length).split('/')
+  parts.push({ kind: 'fixed', text: start })
+  const at = start === '' ? -1 : first!.lastIndexOf('@')
+  if (at >= 0) {
+    // The password alone (the user kept), and the userinfo as a whole.
+    const [user, password] = cutAt(first!.slice(0, at), ':')
+    const value = { kind: 'value', name: '' } as const
+    parts.push({ ...value, lead: '', value: user, slots: ['userinfo'] })
+    if (password !== null)
+      parts.push({ ...value, lead: ':', value: password, slots: ['userinfo:password', 'userinfo'] })
+    parts.push({ kind: 'fixed', text: '@' })
+  }
+  // A `//` target may be read as a path, so the host segment gives up its `;` parameters like any other segment.
+  pushSegment(first!.slice(at + 1))
+  for (const segment of segments) {
+    parts.push({ kind: 'fixed', text: '/' })
+    pushSegment(segment)
+  }
+  if (query !== null) pushPairs('query', '?', query)
+  if (fragment !== null) pushPairs('fragment', '#', fragment)
+  return parts
 }
 
 /**
@@ -271,19 +315,17 @@ function targetPartsOf(target: string): TargetPart[] {
  */
 function wrongValueTargets(target: string, wrong: string): string[] {
   const parts = targetPartsOf(target)
-  const slotOf = (p: Extract<TargetPart, { kind: 'value' }>): string =>
-    `${p.lead === ';' ? 'path' : 'query'}\u0000${p.name}`
   const slots = new Set(
-    parts.flatMap(p => (p.kind === 'value' && p.value.trim() !== '' ? [slotOf(p)] : [])),
+    parts.flatMap(p => (p.kind === 'value' && p.value.trim() !== '' ? p.slots : [])),
   )
   return [...slots].map(slot =>
     parts
       .map(p => {
         switch (p.kind) {
-          case 'path':
+          case 'fixed':
             return p.text
           case 'value':
-            return `${p.lead}${p.name}${slotOf(p) === slot ? wrong : p.value}`
+            return `${p.lead}${p.name}${p.slots.includes(slot) ? wrong : p.value}`
           default:
             return assertNever(p)
         }
@@ -296,7 +338,7 @@ function wrongValueTargets(target: string, wrong: string): string[] {
 type WrongValuePlan =
   /** Replay the probe once per value, each replacing the carrier's whole slot. */
   | { readonly kind: 'replay'; readonly values: readonly string[] }
-  /** A rewrite target that is path text only. A denied other path shows what the proxy lets through, not a secret. */
+  /** A rewrite target that is routing text only. A denied other path shows what the proxy lets through, not a secret. */
   | { readonly kind: 'path_only_target' }
   /** The broker admits no wrong value for this header name. */
   | { readonly kind: 'inadmissible_header' }
@@ -309,7 +351,7 @@ type WrongValuePlan =
 function wrongValuePlanOf(c: ProbeCarrier): WrongValuePlan {
   const token = `${SYNTHETIC_INVALID_BEARER_PREFIX}${randomBytes(16).toString('hex')}`
   if (c.plane !== 'header') return { kind: 'replay', values: [token] }
-  if (URL_REWRITE_HEADERS.has(c.key) && c.value.startsWith('/')) {
+  if (URL_REWRITE_HEADERS.has(c.key)) {
     const values = wrongValueTargets(c.value, token)
     return values.length > 0 ? { kind: 'replay', values } : { kind: 'path_only_target' }
   }
