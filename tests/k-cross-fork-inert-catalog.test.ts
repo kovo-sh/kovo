@@ -344,6 +344,16 @@ describe('P54 a foreign-fork hop the settling round presents nothing from', () =
     vetoes('read', proof([hop(10, 'admin_a', SHARES, shown, on(FORK_A))], asks(`c=${CODE}`)))
     vetoes('write', proof([grant(FORK_A, 'owner_a', shown)], carries({ 'x-share-token': CODE })))
   })
+  it('a later foreign-fork write vetoes only when it carries a value the grant displayed', () => {
+    const shown = grant(FORK_A, 'owner_a', { ...YEAR, code: CODE })
+    const write = (n: number, requestBody: unknown) =>
+      hop(n, 'owner_b', '/api/v1/items', { ok: true }, on(FORK_A, { method: 'POST', requestBody }))
+    const year = asks('year=2026')
+    vetoes('redeemed after', proof([shown, write(12, { ref: CODE })], year))
+    confirms('sent before', proof([write(5, { ref: 'note7Kq2Lm9' }), shown], year))
+    confirms('unrelated value', proof([shown, write(12, { ref: 'note7Kq2Lm9' })], year))
+    confirms('shared year', proof([shown, write(12, { year: 2026, n: 23 })], year))
+  })
   it('blind_issuer: a cut read and a principal_b hop that both ran on foreign forks', () => {
     const cut = (u: EgressUniverse) => hop(8, 'owner_a', '/api/v1/reports', {}, on(u, CUT))
     const use = (u: EgressUniverse) =>

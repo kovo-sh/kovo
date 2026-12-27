@@ -141,7 +141,7 @@ const bareNumeral = (t: string): boolean =>
   shortItemId(t) || (t.length === 4 && allDigits(t) && (t.startsWith('19') || t.startsWith('20')))
 
 /** Could presenting `t` redeem something: it carries a digit or `@`, or is a word at the shared capability floor. */
-const opaqueRun = (t: string): boolean =>
+export const opaqueRun = (t: string): boolean =>
   !bareNumeral(t) && (idValue(t) || t.length >= CAPABILITY_FLOOR_CHARS)
 
 /** The runs of `t` between URL, JSON, form and header delimiters; `.`, `-`, `+` and `\\` stay inside a run (fail closed). */

@@ -4,7 +4,7 @@ import { mutationMayHaveCommitted, selectorValues } from '../fact-graph/builder.
 import { isHttp2xx, servedRecord } from '../fact-graph/predicates.ts'
 import { isTransportResponseHeaderKey } from '../fact-graph/transport-response-headers.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
-import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
+import { MAX_WIRE_BODY_CHARS, wireHeaderValues } from '../wire-leaves.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { sealFactCustodyView, type FactCustodyView } from './scoped-capability-lattice.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
@@ -89,6 +89,7 @@ import * as TPR from './tenancy-third-party-reach.ts'
 import {
   handsNoCredential,
   onForeignFork,
+  opaqueRun,
   proofObjectRuns,
   roundPresentsNothing,
 } from './tenancy-foreign-fork.ts'
@@ -786,6 +787,42 @@ function foreignForkInert(
   return TPR.foreignForkStateOnly(ex, f, c) && !shownValueReachesOwner(ex, f, c)
 }
 
+/** A safe read no method override turns into a write. */
+const plainRead = (x: FactExchange): boolean =>
+  x.isReadOperation && isReplaySafeReadMethod(x.method) && !isMethodOverridden(x)
+
+/**
+ * P49 contract, kept by P54: one of `hops` may have redeemed a value `ex` displayed (`served`: its response planes): it
+ * carries one on any request plane and is more than a plain read (a write, a body, a redirect answer). A bare id, a year
+ * or a short word is no such value; an unreadable request or a too-deep response fails closed.
+ */
+function redeemsShown(
+  ex: OracleExchangeLike,
+  f: FactExchange,
+  served: readonly string[],
+  hops: readonly OracleExchangeLike[],
+  cv: ScopeCustody,
+): boolean {
+  const leaves: Leaves = { vals: new Set(), truncated: false }
+  for (const n of [ex.responseJson, f.responseJson]) addLeaves(n, leaves)
+  if (leaves.truncated) return true
+  const [body = '', json = '', ...heads] = served
+  // A JSON member name counts only when it is id-shaped (a map keyed by id); any other one is the app's schema.
+  const words = [...leaves.vals, ...heads, ...textWords(body)].flatMap(capabilityTokens),
+    ids = [body, json].flatMap(capabilityTokens).filter(t => idValue(t) && !t.startsWith(':')),
+    shown = [...new Set([...words, ...ids].map(normStr))].filter(opaqueRun)
+  return hops.some(y => {
+    const fy = cv.fact(y),
+      { values, malformed } = wireHeaderValues(fy.responseHeaders),
+      redirects = malformed || values.has('location') || values.has('refresh')
+    if (plainRead(fy) && cv.request(y).kind === 'none' && !redirects) return false
+    const sent = sentTexts(y, cv)
+    if (sent === null) return true
+    const scan = scanOf(sent)
+    return shown.some(v => scan(v, true))
+  })
+}
+
 /**
  * P54: `ex` landed on a lab fork no other `pool` hop touched and the round presents nothing it could have handed over
  * (`roundPresentsNothing`), so it granted this proof nothing: a year both sides name (`2026`) is no handover, nor is a
@@ -827,9 +864,11 @@ function foreignForkUnpresented(
       }
     })
   if (!roundPresentsNothing(presenting, proofObjectRuns(anchorF, id))) return false
-  if (servedTexts(ex, cv) !== null) return !shownValueReachesOwner(ex, f, c)
-  const plainRead = (x: FactExchange): boolean =>
-    x.isReadOperation && isReplaySafeReadMethod(x.method) && !isMethodOverridden(x)
+  const served = servedTexts(ex, cv)
+  if (served !== null) {
+    const later = round.filter(x => !ownerSide(x) && onForeignFork(x, others) && !cv.before(x, ex))
+    return !redeemsShown(ex, f, served, later, cv) && !shownValueReachesOwner(ex, f, c)
+  }
   return (
     ownerSide(ex) &&
     ex.isShareOrGrantMutation !== true &&
