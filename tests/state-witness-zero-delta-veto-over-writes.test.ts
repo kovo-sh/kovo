@@ -63,14 +63,15 @@ const HASH_ONLY = {
   extensions: { persistedQuery: { version: 1, sha256Hash: 'ab'.repeat(32) } },
 }
 /** The opaque pin with both owner reads sent as `request` and the readback serving `body(prior)`. */
-const bothReads = (request: unknown, body: (prior: string) => string): CorpusCase => ({
-  ...OPAQUE_PIN,
-  exchanges: (OPAQUE_PIN as unknown as { exchanges: Ex[] }).exchanges.map(x =>
-    x.id === 'base' || x.id === 'rb'
-      ? { ...x, requestJson: request, body: x.id === 'rb' ? body(x.body) : x.body }
-      : x,
-  ),
-}) as unknown as CorpusCase
+const bothReads = (request: unknown, body: (prior: string) => string): CorpusCase =>
+  ({
+    ...OPAQUE_PIN,
+    exchanges: (OPAQUE_PIN as unknown as { exchanges: Ex[] }).exchanges.map(x =>
+      x.id === 'base' || x.id === 'rb'
+        ? { ...x, requestJson: request, body: x.id === 'rb' ? body(x.body) : x.body }
+        : x,
+    ),
+  }) as unknown as CorpusCase
 const REGISTERED = { id: 'project-by-id-v1', variables: { id: 'prj_58213' } }
 
 test('FP pin: an opaque read identical before and after the echoed no-op write refuses it', () => {
