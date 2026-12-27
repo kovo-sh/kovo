@@ -471,7 +471,10 @@ const listValue = (v: string): boolean =>
  *  - a form that posts elsewhere, or does not declare every submitted name;
  *  - a blank, hidden or reset control (a page may mark an untouched field invalid after a success);
  *  - a refused value the page serves anywhere else (a member row or "already a member" text may show a held grant);
- *  - a list value, a repeated name or an indexed / array name (a bulk form may land its valid rows).
+ *  - a list value, a repeated name or an indexed / array name (a bulk form may land its valid rows);
+ *  - any other submitted field that may have landed beside the refused one: free text the page does not refuse too
+ *    (reset or echoed, a second recipient may hold its grant), a choice or submit button not re-served as sent, a
+ *    hidden field served back blank (a non-blank one may differ: a page rotates its form token).
  */
 function isFailedFormRender(f: FactExchange): boolean {
   if (f.transport !== 'rest' || f.method.toUpperCase() !== 'POST') return false
@@ -513,7 +516,7 @@ function isFailedFormRender(f: FactExchange): boolean {
       decodeHtmlWireCharRefs(htmlAttributeOf(t, n) ?? ''),
     live = htmlTokens(body.text).filter(t => !t.inTemplate),
     page = decodeHtmlWireCharRefs(body.text).toLowerCase()
-  return plane.entries.some(([k, v]) => {
+  const refused = ([k, v]: readonly [string, string]): boolean => {
     const [control, ...others] = live.filter(t => attr(t, 'name') === k),
       reading = rendered.get(k)
     return (
@@ -527,7 +530,19 @@ function isFailedFormRender(f: FactExchange): boolean {
       reading.value === v &&
       page.split(v.toLowerCase()).length === 2
     )
-  })
+  }
+  const unlanded = ([k, v]: readonly [string, string]): boolean => {
+    const reading = rendered.get(k)
+    if (v.trim() === '') return true
+    if (reading === undefined) return form.submitters.some(s => s.name === k && s.value === v)
+    if (reading.kind !== 'value') return false
+    if (reading.domain.kind !== 'unbounded_text') return reading.value === v
+    const hidden = live
+      .filter(t => attr(t, 'name') === k)
+      .every(t => attr(t, 'type').trim().toLowerCase() === 'hidden')
+    return hidden && reading.value.trim() !== ''
+  }
+  return plane.entries.some(refused) && plane.entries.every(e => refused(e) || unlanded(e))
 }
 /**
  * BH4-02: succeeded state-changing grant (VETO polarity). QA-4F35-A: a served 2xx beside a refusal member stays a grant:
