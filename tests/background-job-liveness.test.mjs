@@ -362,7 +362,11 @@ test('lab boot reports the image, step and last output line while it builds, wit
   assert.doesNotMatch(JSON.stringify(reports), /arg-value-123|env-value-456/)
 })
 
-test('a heartbeat carries the last output line in the label and the JSON progress', async () => {
+const HEARTBEAT_SUBJECT = { image: 'shop-app', dockerfile: 'Dockerfile', services: ['seed', 'web'] }
+const HEARTBEAT_OUTPUT = 'Installing nokogiri 1.16.0 with [hidden value]'
+
+/** The progress a heartbeat reports 36 min into a build whose last output line arrived `printedAt` ms in. */
+async function heartbeatAt36Min(printedAt) {
   const reports = []
   let now = 0
   let tick = () => {}
@@ -370,24 +374,42 @@ test('a heartbeat carries the last output line in the label and the JSON progres
     tick = fn
     return () => {}
   }
-  const subject = { image: 'shop-app', dockerfile: 'Dockerfile', services: ['seed', 'web'] }
+  const subject = HEARTBEAT_SUBJECT
   const base = { label: progress.buildLabel(subject), step: 4, total: 9 }
   const mask = progress.valueMask(['secret-value-1'])
   await progress.withBuildHeartbeat(
     { report: p => reports.push(p), base, emulate: false, now: () => now, subject, mask, every },
     async onLine => {
       onLine('#7 [builder 2/9] RUN bundle install')
+      now = printedAt
       onLine('#7 12.33 Installing nokogiri 1.16.0 with secret-value-1')
       now = 36 * 60_000
       tick()
     },
   )
-  const output = 'Installing nokogiri 1.16.0 with [hidden value]'
-  assert.deepEqual(reports.at(-1), {
-    label: `building image shop-app for seed, web (36 min so far; build step: builder 2/9; last output: ${output})`,
+  return reports.at(-1)
+}
+
+test('a heartbeat carries the last output line in the label and the JSON progress, and says when output stalled', async () => {
+  const stalled =
+    'no new build output for 36 min: if it stays here, run `kovo lab down --json`, then boot again ' +
+    '(the build cache is kept, so finished steps are not repeated)'
+  assert.deepEqual(await heartbeatAt36Min(0), {
+    label:
+      'building image shop-app for seed, web ' +
+      `(36 min so far; build step: builder 2/9; last output: ${HEARTBEAT_OUTPUT}; ${stalled})`,
     step: 4,
     total: 9,
-    build: { ...subject, step: 'builder 2/9', output },
+    build: { ...HEARTBEAT_SUBJECT, step: 'builder 2/9', output: HEARTBEAT_OUTPUT },
+  })
+})
+
+test('a heartbeat of a long build that printed a line within the last minute has no stall hint', async () => {
+  assert.deepEqual(await heartbeatAt36Min(36 * 60_000 - 59_000), {
+    label: `building image shop-app for seed, web (36 min so far; build step: builder 2/9; last output: ${HEARTBEAT_OUTPUT})`,
+    step: 4,
+    total: 9,
+    build: { ...HEARTBEAT_SUBJECT, step: 'builder 2/9', output: HEARTBEAT_OUTPUT },
   })
 })
 
