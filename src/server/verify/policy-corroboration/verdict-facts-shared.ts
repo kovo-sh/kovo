@@ -696,7 +696,9 @@ check, unless the source shows how the check is bypassed. It never establishes t
 related-record scope which that branch did not execute, but a sibling query on the same entity enforces, was satisfied.
 A separate privileged-only surface this actor class cannot reach neither grants this actor access nor establishes a
 contradicting restriction on this actor's surface. When the restriction depends on an application role, rank or tier the wire does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE. A restriction by
-tenant, ownership or authentication needs no role, and a claim with no recorded exchange has no actor to establish.
+tenant, by a data scope inside one schema (organization, office, branch, department or team), by ownership or by
+authentication needs no role. config_tenant alone never shows which data scope a persona belongs to. A claim with no
+recorded exchange has no actor to establish.
 A row with slot=prior is an earlier state change of the run that touches the probed object or this actor: check
 whether it granted this actor the access (e.g. a share, an invitation or a role change) before calling it a violation.
 It may also list observed denials: other routes on the same origin where the recorded wire shows the probed object
