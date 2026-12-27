@@ -30,6 +30,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { LOAD_DOCKER_LANE_SH } from './docker-landing-lane.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import {
   type LandingPriority,
@@ -282,10 +283,7 @@ export function fastForward(
 
 const LANDING_SH = `set -u
 ms="$1"; l1="$2"; wt="$3"; base="$4"; tip="$5"; INTEGRATION_PROMOTION="$6"; shift 6
-SCRIPT_DIR="$(cd "$(dirname "$ms")" && pwd)" || { echo "BROKEN cannot resolve the dir of $ms"; exit 3; }
-fidelity="$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$ms")"
-eval "$fidelity"
-declare -F run_docker_fidelity >/dev/null || { echo "BROKEN run_docker_fidelity not found in $ms"; exit 3; }
+${LOAD_DOCKER_LANE_SH}
 # shellcheck source=merge-early-layer1.sh
 source "$l1" && declare -F early_layer1_collect >/dev/null || { echo "BROKEN cannot load $l1"; exit 3; }
 say() { printf '%s\\n' "$*" >&2; }

@@ -1418,6 +1418,8 @@ run_docker_fidelity() {
   touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
   pool_touched="$(printf '%s\n' "$files" | grep -E "$CONTAINER_POOL_PATHS_RE" | paste -sd, - || true)"
   [[ -n "$wf_touched$pool_touched$touched" ]] || return 0
+  # A caller with no worktree of the tip defines this hook to make one and point `dir` at it, now that a suite needs it.
+  ! declare -F docker_lane_checkout >/dev/null || docker_lane_checkout || return 75
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then has_docker=1; fi
   if [[ -n "$wf_touched" ]]; then
     echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
