@@ -32,7 +32,6 @@ import {
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import {
   captureCausalProofSnapshot,
@@ -428,29 +427,6 @@ describe('uncapped Tier 2 lead admission', () => {
       rotate?.alternateWitnesses.map(w => w.kisSnapshotId),
       alternates.slice(1).map(r => r.id),
     )
-  })
-
-  test('the explore intake persists every qualifying operation', () => {
-    const ex = (id: string, persona: string, status: number, path: string) => ({
-      id,
-      origin: ORIGIN,
-      finalOrigin: null,
-      method: 'GET',
-      pathAndQuery: path,
-      personaHandle: persona,
-      status,
-    })
-    const rows = [
-      ex('s-a', 'member_a', 403, '/api/secret'),
-      ex('s-b', 'member_b', 200, '/api/secret'),
-      ...Array.from({ length: 20 }, (_, n) => [
-        ex(`a${n}`, 'member_a', 200, `/api/r${n}`),
-        ex(`b${n}`, 'member_b', 403, `/api/r${n}`),
-      ]).flat(),
-    ]
-    const { leads, drops } = selectUnprovedExploreLeads({ rows, attempted: [], confirmed: [] })
-    assert.equal(leads.length, 21)
-    assert.equal(drops.size, 0)
   })
 })
 

@@ -197,11 +197,6 @@ test('judgeKernelWithKis captures query_differential live: replayable, secret-fr
       assert.equal(isAnonymousKisFact(snapshot, f), false)
     }
   }
-  // Only its own oracle is named, so the access-control explore intake of the operation stays open.
-  assert.deepEqual(
-    [...new Set(leads.attemptedOperations().map(o => o.oracle))],
-    ['query_differential'],
-  )
   const selection = leads.select([])
   assert.deepEqual([selection.leads, selection.refutingCapsules], [[], 0])
 

@@ -24,7 +24,7 @@ export function reviewLeadOriginsOf(
     const own = ownWitnessRefOf(lead)
     const [probeExchangeId = ''] = lead.exchangeIds // a stored lead lists its probe first
     const agent = senderOf(probeExchangeId)
-    if (own.kind === 'explore')
+    if (own === null)
       return {
         ...{ leadId: lead.id, agent },
         from: { kind: 'recorded_request', exchangeId: probeExchangeId },

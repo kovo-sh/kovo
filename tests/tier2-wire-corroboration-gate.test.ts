@@ -62,10 +62,7 @@ import {
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { bodylessExchange } from './helpers/run-wire-summaries.ts'
-import {
-  NO_RUN_AUTHORITY,
-  sealedAuthorityTaintOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { reviewedWitness } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
@@ -177,12 +174,9 @@ test('(1) every registered mid-run pollution code abstains intervening_state_pol
   assert.equal(kindOf(pollutedRead('causal_premise_unmet', reason)), POLLUTED)
 })
 
-test('(1) TP twin: an AuthZ round refused on its shape stays live; an unnamed hop taints its own round only', () => {
+test('(1) TP twin: an AuthZ round refused on its shape stays live', () => {
   for (const code of ['probe_not_g_template_address_swap', 'address_atom_not_born_in_round'])
     assert.equal(kindOf(pollutedRead(code)), 'live_effect', code)
-  for (const code of ['in_fork_intervening_mutation', 'canonical_unlisted_hop'])
-    assert.equal(sealedAuthorityTaintOf(pollutedRead(code)), null, code)
-  assert.equal(sealedAuthorityTaintOf(pollutedRead('intervening_grant'))?.kind, 'run_wide')
 })
 
 test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid reply', () => {
@@ -557,134 +551,4 @@ test('a readback-less RBAC write rejection keeps its ordinary verdict, hint and 
   assert.ok(lines.includes('hint: read the object back as its owner'), text)
   assert.ok(lines.includes('recipe: recipe text'), text)
   assert.equal(parseProveHeader(`CEILING [tier15_queued] ${code} intra_tenant_rbac r1`), null)
-})
-
-test('(7) a real store and kernel: only a grant or handle that can reach an explore read abstains it', async t => {
-  const storage = new Store(mkdtempSync(join(SCRATCH, 'store-')))
-  t.after(() => storage.close())
-  const CANARY = 'kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d3e7a5c92'
-  const CODE = 'inv7Qx2LpK4m'
-  type Hop = readonly [
-    who: string | null,
-    method: string,
-    path: string,
-    status: number,
-    json: object,
-    body?: object,
-  ]
-  const READS: readonly Hop[] = [
-    ['member_a', 'GET', '/api/projects/7', 200, { id: 7, name: 'x' }],
-    ['member_a2', 'GET', '/api/projects/7', 403, { error: 'no' }],
-  ]
-  /** The run's own reads that rank `member_a2` above `member_a`; no prove round saw them. */
-  const RANKING: readonly Hop[] = [
-    ['member_a2', 'GET', '/api/audit', 200, { entries: 3 }],
-    ['member_a', 'GET', '/api/audit', 403, { error: 'no' }],
-  ]
-  const DOC = { id: 'doc_5Rk2mW9q', title: CANARY }
-  const SEED: Hop = ['owner_b', 'POST', '/api/docs', 201, DOC, { title: CANARY }]
-  const SHARE: Hop = [
-    'owner_b',
-    'POST',
-    '/api/docs/doc_5Rk2mW9q/shares',
-    201,
-    { ok: true },
-    { to: 'member_a' },
-  ]
-  const ISSUE: Hop = ['owner_b', 'GET', '/api/workspace/summary', 200, { ref: CODE }]
-  const JOIN: Hop = ['member_a', 'POST', '/api/session/links', 200, { ok: true }, { code: CODE }]
-  const PROBE: Hop = ['member_a', 'GET', '/api/docs/doc_5Rk2mW9q', 200, DOC]
-  const ANON: Hop = [null, 'GET', '/api/docs/doc_5Rk2mW9q', 401, { error: 'login' }]
-  const handles = ['member_a', 'member_a2', 'owner_b']
-  const tenantOf = (who: string | null) => (who === null ? null : who === 'owner_b' ? 't-b' : 't-a')
-
-  /** Records the run in order, settles one real tenancy round over it, and gates the explore lead on the two reads. */
-  const judge = async (round: readonly Hop[]): Promise<[kernelReason: string, gate: string]> => {
-    const hops = [...RANKING, ...round]
-    const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
-    const worker = randomUUID()
-    storage.client
-      .prepare(
-        `INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids,
-         source_origins, title, objective, created_at)
-         VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`,
-      )
-      .run(worker, run.id, randomUUID(), Date.now())
-    const sent = hops.map((hop, i): TenancyCanaryExchange => {
-      const [who, method, path, status, json, body] = hop
-      const row = storage.recordExchange({
-        ...{ runId: run.id, assignmentId: worker, scopeRevision: run.scopeRevision },
-        ...{ origin: ORIGIN, finalOrigin: ORIGIN, redirectOrigins: [], method, pathAndQuery: path },
-        ...{ personaHandle: who, status, mediaType: 'application/json', reqHeaders: {} },
-        respHeaders: { 'content-type': 'application/json' },
-        body: JSON.stringify(json),
-        durationMs: 1,
-      })
-      return {
-        ...{ exchangeId: row.id, origin: ORIGIN, method, path, status, responseJson: json },
-        ...{ seq: i + 1, factLogSeq: i + 1, ...runAxisHostOrder({ seq: i + 1, sentAfter: i }) },
-        ...{
-          actorPersona: who,
-          actorTenant: tenantOf(who),
-          actorRole: who === null ? null : 'member',
-        },
-        requestHeaders: who === null ? {} : { authorization: `Bearer ${who}-token` },
-        responseHeaders: { 'content-type': 'application/json' },
-        ...(body === undefined ? {} : { requestBody: body }),
-      }
-    })
-    const at = (hop: Hop): TenancyCanaryExchange => sent[hops.indexOf(hop)]!
-    const own: readonly Hop[] = [SEED, PROBE, ANON, ...READS, ...RANKING]
-    const input: TenancyCanaryInput = {
-      mode: 'read',
-      victimCanary: CANARY,
-      hostMintLedger: [
-        {
-          ...{ canary: CANARY, ownerPersona: 'owner_b', ownerTenant: 't-b' },
-          ...{ purpose: 'victim_seed', mintedInExchangeId: at(SEED).exchangeId },
-        },
-      ],
-      victimSetupExchange: at(SEED),
-      probeExchange: at(PROBE),
-      anonExchanges: [at(ANON)],
-      transcript: hops.filter(h => !own.includes(h)).map(at),
-      priorRunGrants: READS.map(at),
-    }
-    const verdict = evaluateTenancyCanary(input)
-    assert.ok(
-      saveKernelInputSnapshot(storage, captureTenancyCanarySnapshot(input, verdict), {
-        runId: run.id,
-      }).saved,
-    )
-    const lead = {
-      ...{ admitClass: 'explore_unproved', kisSnapshotId: null, evidence: {} },
-      exchangeIds: READS.map(h => at(h).exchangeId),
-    } as unknown as StoredVerificationLead
-    const personas = new Map(handles.map(h => [h, { privilege: 'member', tenantRef: tenantOf(h) }]))
-    return [verdict.reason, settledKindOf(reviewedWitness(storage, run.id, lead, personas).wire)]
-  }
-
-  let activated = 0
-  for (const [name, hops, kernelText, expected] of [
-    ['post-probe grant', [...READS, SEED, SHARE, PROBE, ANON], /share\/grant/, 'live_effect'],
-    ['pre-probe grant', [SEED, SHARE, ...READS, PROBE, ANON], /share\/grant/, POLLUTED],
-    [
-      'grant before the peer denial',
-      [READS[0]!, SEED, SHARE, READS[1]!, PROBE, ANON],
-      /share\/grant/,
-      POLLUTED,
-    ],
-    [
-      'unrelated handle',
-      [ISSUE, ...READS, SEED, JOIN, PROBE, ANON],
-      /victim-issued handle/,
-      'live_effect',
-    ],
-  ] as const) {
-    const [reason, gate] = await judge(hops)
-    assert.match(reason, kernelText, name)
-    assert.equal(gate, expected, name)
-    if (gate === 'live_effect') activated += 1
-  }
-  assert.equal(activated, 2, 'both false-pollution classes reach the attorney')
 })

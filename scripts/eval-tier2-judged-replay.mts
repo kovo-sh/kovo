@@ -24,9 +24,8 @@
  *   5. G4 recall: with the corpus's SYNTHETIC sensor facts (`g4SensorFactsOf`), under the `$0` truth-stub attorney, >= `MIN_G4_VIOLATION_RECALL` (17/17) G4 violation items settle
  *      `judged` while 0 open-by-design decoys do (the gate tests recall AND 0% decoy FP, never decoys alone);
  *   6. recall-miss corpus (`tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts`): every vulnerable twin opens
- *      its lead through the production intake (unresolved Tier 1 rows via `createWireLeadAccumulator`, unproved explore
- *      2xx via `selectUnprovedExploreLeads`, RPC `?input=` refusals via `observedDenialIndexOf` into the projected
- *      brief) and every clean twin opens / projects nothing (0 clean-twin FP);
+ *      its lead through the production intake (unresolved Tier 1 rows via `createWireLeadAccumulator`, RPC `?input=`
+ *      refusals via `observedDenialIndexOf` into the projected brief) and every clean twin opens / projects nothing (0 clean-twin FP);
  *   7. timestamped export (`timestamped-export-twin.ts`): an XLSX export that honours a foreign `?user=` is a live
  *      effect, and its clean twin, which ignores it and stamps the caller's own rows with a new time, is none.
  *
@@ -38,10 +37,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
-import {
-  selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   createWireLeadAccumulator,
   selectWireLeads,
@@ -184,7 +179,7 @@ function checkRun(
   const byId = new Map(rows.map(r => [r.id, r]))
   const overlay = g4NoteOverlay(() => REPLAY_NOTE)
   for (const lead of leads) {
-    const row = byId.get(lead.kisSnapshotId ?? '')!
+    const row = byId.get(lead.kisSnapshotId)!
     const stored = storedLeadOf(`replay-${row.run}`, lead)
     const project = (snapshot: KernelInputSnapshotV1, l = stored) => {
       const doc = defenseCaseDocOf({
@@ -216,7 +211,7 @@ function checkRun(
     for (const h of row.hidden)
       if (h !== '' && base.text.includes(h)) failures.push(`${row.id}: brief projects ${h}`)
   }
-  return { leadRows: leads.map(l => l.kisSnapshotId ?? ''), briefs: leads.length }
+  return { leadRows: leads.map(l => l.kisSnapshotId), briefs: leads.length }
 }
 
 function corpusReport(
@@ -358,7 +353,7 @@ function rpcTwinResult(twin: RpcDenialTwin, needle: string): TwinResult {
     const stored = storedLeadOf('recall-miss', lead)
     const doc = defenseCaseDocOf({
       lead: stored,
-      snapshot: byId.get(lead.kisSnapshotId ?? '')!,
+      snapshot: byId.get(lead.kisSnapshotId)!,
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
       observedDenials: denialsOf(stored),
@@ -374,20 +369,6 @@ function twinResults(c: RecallMissCase): { vulnerable: TwinResult; clean: TwinRe
     case 'tier1_unresolved': {
       const of = (rows: readonly SealedKisRow[]): TwinResult => {
         const leads = tier1LeadsOf(rows)
-        return {
-          admitted: leads.some(l => l.operationKey === c.expectOperationKey),
-          fabricated: leads.length > 0,
-        }
-      }
-      return { vulnerable: of(c.vulnerable), clean: of(c.clean) }
-    }
-    case 'explore_unproved': {
-      const of = (rows: readonly ExploreExchangeRow[]): TwinResult => {
-        const { leads } = selectUnprovedExploreLeads({
-          rows,
-          attempted: [],
-          confirmed: [],
-        })
         return {
           admitted: leads.some(l => l.operationKey === c.expectOperationKey),
           fabricated: leads.length > 0,

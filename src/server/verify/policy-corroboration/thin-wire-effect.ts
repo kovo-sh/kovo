@@ -11,11 +11,10 @@
  *     (`to=<actor login>`, `prober-recipient.ts`; a purely numeric id may be a count, so it vetoes nothing): the object was addressed to the actor (a disclosure only: a write or delete that changed
  *     the object is never vetoed by being addressed to the actor). A non-authz claim never rests on who may access
  *     the object, so its mints are not classified at all;
- *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
- *     same-tenant peer that restricts the actor (`wirePeerDenialsOf`) refused the same object: without this floor every crawl `200` is a
- *     lead; or any access-control / tenancy read (`publicServeRefutes`) whose body carries no counterparty mint and that no recorded
- *     fact attests as another principal's data (`counterparty-witness.ts`): the route may have ignored the foreign
- *     selector and served the actor's own rows. A non-authz claim never rests on another principal's data;
+ *   - `wire_read_lacks_counterparty_data`: an access-control / tenancy read (`publicServeRefutes`) whose body carries no
+ *     counterparty mint and that no recorded fact attests as another principal's data (`counterparty-witness.ts`): the
+ *     route may have ignored the foreign selector and served the actor's own rows. A non-authz claim never rests on
+ *     another principal's data;
  *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained (a redirect that is no Post-Redirect-Get counts as
  *     nothing only while neither a readback delta nor a sensor's mutation proves the write landed);
  *   - `intervening_state_pollution`: an effect was obtained, but the run changed a grant, role or the state under test
@@ -38,7 +37,6 @@
  *
  * How a `state_delta` is read off HTTP alone: `readback-delta.ts`.
  */
-import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
@@ -275,13 +273,6 @@ const mayStandOnSource = (snapshot: KernelInputSnapshotV1, probe: KisFact): bool
   acknowledgesProbe(probe) ||
   (!decodedRequestOf(probe).isReadOperation && landedOnReadback(snapshot, probe))
 
-/** An `explore_unproved` read reaches a reviewer only beside a cited peer denial on the same object. */
-function exploreFloorHolds(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
-  if (isAnonymousKisFact(snapshot, probe) || !decodedRequestOf(probe).isReadOperation) return false
-  const controls = new Set(snapshot.claims.controls)
-  return wirePeerDenialsOf(snapshot, probe).some(f => controls.has(f.exchangeId))
-}
-
 /** What one witness settled, and what polluted it: a refusal of its own never hides that the run changed its state. */
 export interface WitnessSettlement {
   readonly wire: ThinWireSettlement
@@ -432,15 +423,6 @@ function obtainedEffectOf(
     refuse('probe_not_served', `${probe.method} probe was answered ${probe.status}`)
   const witness = wireEffectOf(snapshot, probe)
   if (witness === null) return notServed()
-  if (
-    snapshot.oracle === EXPLORE_UNPROVED_ORACLE &&
-    (witness.kind !== 'disclosure' || !exploreFloorHolds(snapshot, probe))
-  )
-    return refuse(
-      'wire_read_lacks_counterparty_data',
-      'not a whole served read, or without a policy refusal, on the probed object, of a same-tenant ' +
-        'peer the recorded wire ranks above the actor, or of an equal of an actor proven restricted',
-    )
   const plane = routeEffectPlaneOf(kisOracleIdentityOf(snapshot))
   switch (plane) {
     case 'sink_boundary':

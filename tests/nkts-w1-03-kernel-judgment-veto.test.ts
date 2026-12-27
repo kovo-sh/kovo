@@ -15,10 +15,7 @@ import {
   persistV11Kis,
   type V11KisPersistResult,
 } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import {
-  createWireLeadAccumulator,
-  selectWireLeads,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -84,24 +81,13 @@ const select = (...snapshots: readonly KernelInputSnapshotV1[]) =>
     rows: snapshots.map((snapshot, i) => ({ id: `kis-${i}`, snapshot })),
     confirmed: [],
   })
-const attemptedOf = (snapshot: KernelInputSnapshotV1) => {
-  const acc = createWireLeadAccumulator()
-  acc.add({ id: 'kis-0', snapshot })
-  return acc.attemptedOperations()
-}
-
-test('every kernel-judged custody refutes its siblings, vetoes and settles its operation', () => {
+test('every kernel-judged custody refutes its siblings, and vetoes', () => {
   for (const [judgment, seal] of JUDGED) {
     assert.equal(kernelJudgmentOf(seal()), judgment)
     const alone = select(seal())
     assert.deepEqual([alone.leads.length, alone.wireVetoes.length], [0, 1], judgment)
     const beside = select(seal(), replayable({ code: GAP }))
     assert.deepEqual([beside.leads.length, beside.wireVetoes.length], [0, 1], judgment)
-    assert.deepEqual(
-      attemptedOf(seal()).map(o => o.oracle),
-      [ORACLE],
-      judgment,
-    )
     // TP twins: another object, and a round the kernel left open, keep their lead.
     const other = select(seal(), replayable({ code: GAP, path: '/api/items/8' }))
     assert.equal(other.leads.length, 1, judgment)
@@ -109,11 +95,10 @@ test('every kernel-judged custody refutes its siblings, vetoes and settles its o
   }
 })
 
-test('TP twin: a host gap judged nothing: it refutes no sibling, vetoes nothing and settles nothing', () => {
+test('TP twin: a host gap judged nothing: it refutes no sibling, and vetoes nothing', () => {
   assert.equal(kernelJudgmentOf(hostGap()), 'unjudged_host_gap')
   const { leads, wireVetoes } = select(hostGap(), replayable({ code: GAP }))
   assert.deepEqual([leads.length, wireVetoes.length], [1, 0])
-  assert.deepEqual(attemptedOf(hostGap()), [])
 })
 
 /** The real KIS port over an in-memory run store that answers each insert as `insertOf` says. */

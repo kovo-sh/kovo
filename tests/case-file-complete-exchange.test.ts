@@ -1,5 +1,5 @@
 /**
- * What both readers of one case are shown of an unsanitized capsule (an explore lead is built from raw broker rows):
+ * What both readers of one case are shown of an unsanitized capsule (a raw broker row may carry anything):
  * every recorded request body with its secrets redacted, a host mint kept verbatim, and one body state per side, so the
  * span-claim check never reads a cut or binary answer as a whole or an empty one.
  */
@@ -21,7 +21,7 @@ const OPERATOR_SECRET = 'operator-held-value-77'
 
 const capsuleOf = (probe: Partial<KisFact>): KernelInputSnapshotV1 => ({
   schemaVersion: 1,
-  oracle: 'explore_unproved',
+  oracle: 'access_control',
   opId: null,
   outcome: 'rejected',
   reasonCode: null,

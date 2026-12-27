@@ -5,7 +5,7 @@
  *
  *   real `CodingProveHost` rounds (brokered persona custody, sealed fact log, untouched kernel)
  *     -> live KIS taps (`liveKernelKisTaps` -> `saveKernelInputSnapshot`) -> `readKernelInputSnapshot`
- *     -> Tier 1.5 lead admission (`createWireLeadAccumulator`, `selectUnprovedExploreLeads` over the broker rows)
+ *     -> Tier 1.5 lead admission (`createWireLeadAccumulator`)
  *     -> Tier 2 Judged pass (`runTier2JudgedPass`: `observedDenialIndexOf`, `case-file.ts`, `thin-wire-effect.ts`,
  *        `submit-verdict.ts`, the span attestor at a real pinned intake commit, `settleTier2Assessment`).
  *
@@ -40,7 +40,6 @@ import type { VerificationLead } from '../src/lead.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { createWireLeadAccumulator } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -262,7 +261,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
       answered('owner_scoped_item', 404)
     })
 
-    // Tier 1.5: the production lead selectors over the decoded capsules and the run's broker rows.
+    // Tier 1.5: the production lead selector over the decoded capsules.
     const accumulator = createWireLeadAccumulator()
     const snapshots = new Map<string, KernelInputSnapshotV1>()
     for (const row of kis.rows) {
@@ -273,12 +272,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
     }
     const brokerRows = loopbackBrokerOriginRows(factLog)
     const selection = accumulator.select([])
-    const explore = selectUnprovedExploreLeads({
-      rows: brokerRows,
-      attempted: accumulator.attemptedOperations(),
-      confirmed: [],
-    })
-    const leads = [...selection.leads, ...explore.leads].map(storedLeadOf)
+    const leads = selection.leads.map(storedLeadOf)
     const denialsOf = observedDenialIndexOf({
       rows: brokerRows,
       routes: zoo.routes.map(r => ({
@@ -332,8 +326,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
           lanes: 4,
           repo,
           leads,
-          snapshotOf: (_, w) =>
-            w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null,
+          snapshotOf: (_, w) => snapshots.get(w.kisSnapshotId) ?? null,
           observedDenialsOf: denialsOf,
           record: l => void recorded.push(l.id),
           attorney: {

@@ -282,7 +282,8 @@ function witnessesOf({ snapshotOf }: Tier2JudgedPass, lead: StoredVerificationLe
     const snapshot = snapshotOf(lead, ref)
     return snapshot === null ? null : { ref, snapshot }
   }
-  const own = read(ownWitnessRefOf(lead))
+  const ownRef = ownWitnessRefOf(lead)
+  const own = ownRef === null ? null : read(ownRef)
   const refs = alternateWitnessRefsOf(lead)
   if (own === null || refs === null) return { kind: 'unreadable' }
   const alternates = refs.map(ref => ({ ref, witness: read(ref) }))
@@ -575,10 +576,6 @@ export const intakeRefOf = ({ origin }: SourceOnlyCase): SourceEvidenceIntakeRef
       return { intakeSource: 'board_lead', wireWitness: null }
     case 'kernel_reject':
       return { intakeSource: 'kernel_reject_unreviewed', wireWitness: origin.witness }
-    case 'explore_wire': {
-      const { probeExchangeId, exchangeIds } = origin
-      return { intakeSource: 'explore_wire', wireWitness: null, probeExchangeId, exchangeIds }
-    }
     default:
       return assertNever(origin, 'SourceOnlyOrigin')
   }

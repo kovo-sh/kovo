@@ -33,13 +33,8 @@ interface PinnedRead {
 const inSrc = (...owners: string[]): PinnedRead => ({ within: 'src', owners })
 
 const READS: Readonly<Record<string, PinnedRead>> = {
-  // A resumed session reads its earlier confirmations when it opens; the taint reader is handed the listing already read.
-  listKernelInputSnapshots: inSrc(
-    EVIDENCE,
-    SESSION_OPEN,
-    `${LEADS}/run-wire-rows.ts#sealedAuthorityTaintsOf`,
-  ),
-  sealedAuthorityTaintsOf: inSrc(EVIDENCE),
+  // A resumed session reads its earlier confirmations when it opens.
+  listKernelInputSnapshots: inSrc(EVIDENCE, SESSION_OPEN),
   listRunBrokerOriginRows: inSrc(`${LEADS}/run-wire-rows.ts#streamRunWireRows`),
   streamRunWireRows: inSrc(`${LEADS}/run-wire-rows.ts#streamRunWireSummaries`),
   streamRunWireSummaries: inSrc(EVIDENCE),

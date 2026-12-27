@@ -13,7 +13,7 @@ import { sealPlantedRow } from '../src/domain/persona.ts'
 import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
-import { decodedWireOf, namesObjectOf } from '../src/server/verify/leads/run-wire-rows.ts'
+import { decodedWireOf } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
@@ -177,11 +177,11 @@ describe('a decoded broker row keeps every copy of a repeated query name', () =>
   test('two requests that differ in one copy are two objects', () => {
     const [both, last] = [targetOf('/items?id=1&id=2'), targetOf('/items?id=2')]
     assert.notEqual(both.objectKey, last.objectKey)
-    assert.equal(namesObjectOf(both, last), false)
   })
 
   test('clean twin: the same request, and the order of distinct names, stay one object', () => {
-    assert.equal(namesObjectOf(targetOf('/items?id=1&id=2'), targetOf('/items?id=1&id=2')), true)
+    const [again, same] = [targetOf('/items?id=1&id=2'), targetOf('/items?id=1&id=2')]
+    assert.equal(again.objectKey, same.objectKey)
     assert.equal(targetOf('/items?a=1&b=2').objectKey, targetOf('/items?b=2&a=1').objectKey)
   })
 })

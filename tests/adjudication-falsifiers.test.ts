@@ -268,18 +268,17 @@ const ADMIN_DOMINATES: readonly Step[] = [
   [ACTOR, 'GET /api/admin/keys', 403],
 ]
 
-test('G1 TP: an explore_unproved read a dominating peer was refused stays reviewable', () => {
+test('G1 TP: a sealed read a dominating peer was refused stays reviewable', () => {
   const steps: readonly Step[] = [
     ...ADMIN_DOMINATES,
     [ADMIN, 'GET /api/orgs/o1/invoices/7', 403],
     [ACTOR, 'GET /api/orgs/o1/invoices/7', 200, body({ id: 7, total: 42 })],
   ]
-  const at = { oracle: 'explore_unproved', probe: 3 }
+  const at = { probe: 3 }
   assert.equal(
     settledOf(round(steps, { ...at, controls: [0, 1, 2] })),
     'live_effect:disclosure:none',
   )
-  assert.equal(settledOf(round(steps, { ...at, controls: [] })), NO_COUNTERPARTY, 'uncited denial')
 })
 
 test('G1 TP: an objectless admin read keeps its role line', () => {
