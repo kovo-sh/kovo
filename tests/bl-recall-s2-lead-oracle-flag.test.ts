@@ -1,12 +1,11 @@
 /**
- * A lead's named oracle reaches its prover as a runnable flag (rung 1, hermetic, `$0`): the claim line carries
- * `kovo-run --oracle <id> --dry-run`, the Root and `[prover]` briefs no longer deny the flag, and the text rides
- * `messages[2]` only (`messages[0..1]` stay byte-identical across finder and prover).
+ * A lead's named oracle reaches the worker that proves it as a runnable flag (rung 1, hermetic, `$0`): the brief carries
+ * `kovo-run --oracle <id> --dry-run`, the lead's own board line names the id, the Root brief no longer denies the flag,
+ * and the text rides `messages[2]` only (`messages[0..1]` stay byte-identical with and without a lead).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { heldLeadLine } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   isZeroEgressKovoRun,
@@ -14,15 +13,12 @@ import {
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { focusedWorkerBrief } from '../src/server/engine/coding-swarm/root-spawn-focus.ts'
 import { parseSourceOperationKey } from '../src/server/core/url/lead-operation-key.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { renderSwarmBoardEvent, SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   buildWorkerSystemPrompt,
   sessionKindOf,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import {
-  renderWorkerModeLine,
-  type WorkerMode,
-} from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { proofRegistryContractOf } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -35,8 +31,8 @@ const ORACLES = [
   'blind_exec_sentinel',
 ] as const
 
-/** The lead a prover is started on, through the real board. */
-function queuedLead(oracle: string | null) {
+/** An open lead, through the real board. */
+function postedLead(oracle: string | null) {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
   const route = parseSourceOperationKey('POST /items')
   board.postLead(
@@ -50,16 +46,16 @@ function queuedLead(oracle: string | null) {
       oracle,
     },
   )
-  return board.leads.proverQueue()[0]!.lead
+  return board.leads.openRows()[0]!.lead
 }
 
-test('the claim line names the lead oracle as a command the host accepts, at zero requests', () => {
+test('the brief template and the lead line name the oracle as a command the host accepts, at zero requests', () => {
+  const template = '`kovo-run --oracle <id> --dry-run`'
+  assert.ok(AREA_WORKER_LINE.includes(template))
   for (const oracle of ORACLES) {
-    const line = heldLeadLine(queuedLead(oracle))
-    assert.ok(line.includes(`\`kovo-run --oracle ${oracle} --dry-run\``), line)
-    assert.ok(line.includes(`run your proof script with \`kovo-run --oracle ${oracle}\``), line)
-    assert.match(line, /^\[board\] You hold the claim on lead #1\. It is your one lead/)
-    const argv = ['--oracle', oracle, '--dry-run']
+    const line = renderSwarmBoardEvent(postedLead(oracle))
+    assert.match(line, new RegExp(`^#1 lead .*\\b${oracle}\\b`))
+    const argv = template.replaceAll('`', '').replace('<id>', oracle).split(' ').slice(1)
     const parsed = parseKovoRunCommand(argv)
     assert.ok(typeof parsed !== 'string' && parsed.kind === 'prove', String(parsed))
     assert.equal(parsed.oracle, oracle)
@@ -69,14 +65,12 @@ test('the claim line names the lead oracle as a command the host accepts, at zer
 })
 
 test('a lead naming no oracle gets no flag', () => {
-  for (const oracle of [null, '', '  ']) {
-    const line = heldLeadLine(queuedLead(oracle))
-    assert.doesNotMatch(line, /--oracle|--dry-run|null/)
-    assert.match(line, /^\[board\] You hold the claim on lead #1\. It is your one lead/)
-  }
+  const line = renderSwarmBoardEvent(postedLead(null))
+  assert.match(line, /^#1 lead /)
+  assert.doesNotMatch(line, /--oracle|--dry-run|null/)
 })
 
-test('the Root and prover briefs point at the lead oracle instead of denying the flag', () => {
+test('the Root and area worker briefs point at the lead oracle instead of denying the flag', () => {
   const rootBrief = renderRootBrief({
     target: `${ORIGIN}/`,
     targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: ORIGIN },
@@ -85,22 +79,16 @@ test('the Root and prover briefs point at the lead oracle instead of denying the
   })
   assert.doesNotMatch(rootBrief, /no flag/)
   assert.match(rootBrief, /`kovo-run --oracle <id> --dry-run`/)
-  const prover = renderWorkerModeLine('prover')
   assert.match(
-    prover.slice(prover.indexOf('Step B,')),
+    AREA_WORKER_LINE.slice(AREA_WORKER_LINE.indexOf('Step B,')),
     /`kovo-run --oracle <id>` when the lead names an oracle/,
   )
 })
 
-test('finder and prover keep a byte-identical messages[0..1]; the flag rides messages[2]', () => {
-  const lead = queuedLead('browser_cswsh')
-  const messagesOf = (mode: WorkerMode): readonly string[] => {
-    const held = mode === 'prover' ? lead : null
-    const brief = focusedWorkerBrief(
-      { mode, attempt: null, lead: held, packet: null },
-      null,
-      held === null ? 'B' : heldLeadLine(held),
-    )
+test('a spawn with and without a lead keeps a byte-identical messages[0..1]; the oracle rides messages[2]', () => {
+  const posted = postedLead('browser_cswsh')
+  const messagesOf = (lead: typeof posted | null): readonly string[] => {
+    const brief = focusedWorkerBrief({ attempt: null, lead, packet: null }, null, 'B')
     const system = buildWorkerSystemPrompt(
       {
         allowedOrigins: [ORIGIN],
@@ -114,8 +102,9 @@ test('finder and prover keep a byte-identical messages[0..1]; the flag rides mes
     )
     return [system, 'shared plane facts', brief]
   }
-  const [finder, prover] = [messagesOf('finder'), messagesOf('prover')]
-  assert.equal(JSON.stringify(finder.slice(0, 2)), JSON.stringify(prover.slice(0, 2)))
-  assert.ok(prover[2]!.includes('kovo-run --oracle browser_cswsh --dry-run'))
-  assert.doesNotMatch(prover[0]!, /--oracle browser_cswsh|when the lead names an oracle/)
+  const [plain, onLead] = [messagesOf(null), messagesOf(posted)]
+  assert.equal(JSON.stringify(plain.slice(0, 2)), JSON.stringify(onLead.slice(0, 2)))
+  assert.match(onLead[2]!, /\n\[lead\] #1 lead .*browser_cswsh/)
+  assert.doesNotMatch(plain[2]!, /browser_cswsh/)
+  assert.doesNotMatch(onLead[0]!, /--oracle browser_cswsh|when the lead names an oracle/)
 })

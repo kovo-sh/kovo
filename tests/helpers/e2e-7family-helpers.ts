@@ -3,8 +3,9 @@
  * the real `scripts/cli.ts scan` against a loopback app whose own source is the mounted `--repo`, and returns only what
  * the process persisted (`summary.json`, `leads.json`, the reopened SQLite store) or put on the app's wire.
  *
- * The model is a scripted loopback `/v1/responses` server that plays one fixed cast: the Root spawns a finder, waits for
- * its routed `kovo-board lead`, spawns a prover on that lead and finishes once the prover reported; the Phase 2 reviewer
+ * The model is a scripted loopback `/v1/responses` server that plays one fixed cast: the Root spawns one area worker, which
+ * explores, posts its routed `kovo-board lead`, claims it and proves it in the same session; the Root finishes once that
+ * worker reported; the Phase 2 reviewer
  * reads the guard line from `/repos` with its own shell and submits what that line says, so both twins run one script.
  */
 import assert from 'node:assert/strict'
@@ -66,19 +67,19 @@ export interface Family {
    */
   readonly routes: string
   readonly guard: Readonly<Record<Twin, string>>
-  /** The exact `METHOD /path` the finder's lead names. */
+  /** The exact `METHOD /path` the worker's lead names. */
   readonly route: string
   readonly oracle: string
-  /** The finder's explore round before it posts the lead. */
+  /** The worker's explore round before it posts the lead. */
   readonly explore: string
-  /** The prover's `kovo-run` script on that lead. */
+  /** The worker's `kovo-run` script on that lead. */
   readonly prove: string
   /**
-   * The turns of the prover the host starts on the lead; past the last one the model answers nothing (absent: it runs
-   * `prove` once, then reports).
+   * The worker's turns once it holds the lead; past the last one the model answers nothing (absent: it runs `prove`
+   * once, then reports).
    */
-  readonly proverTurns?: () => readonly PlannedSynthReply[]
-  /** The Root claims the lead and runs `prove` itself once its one prover gave it back unconfirmed (absent: never). */
+  readonly proofTurns?: () => readonly PlannedSynthReply[]
+  /** The Root claims the lead and runs `prove` itself once the worker gave it back unconfirmed (absent: never). */
   readonly rootSettles?: true
   /** What the reviewer argues against the guard line. */
   readonly violation: string
@@ -248,9 +249,9 @@ const finish = (summary: string): PlannedSynthReply =>
   toolReply('finish', 'finish_scan', { disposition: 'verified', summary })
 
 /**
- * The Root: a finder, then a wait for the prover the host starts on the finder's lead, then the end of the scan. With
- * `Family.rootSettles` it first settles a lead the host lists as given back itself. A step the host refused, or a lead no
- * prover ever took, ends the scan at once: the assertions then fail on the missing step instead of on the deadline.
+ * The Root: one area worker, then a wait for its report, then the end of the scan. With `Family.rootSettles` it first
+ * settles a lead the host lists as given back itself. A step the host refused ends the scan at once: the assertions then
+ * fail on the missing step instead of on the deadline.
  */
 function root(
   view: SynthRequestView,
@@ -258,19 +259,14 @@ function root(
   progress: readonly string[],
 ): PlannedSynthReply {
   const seen = view.results.map(r => r.output).join('\n')
-  /** The settled reports of `mode` (a running worker's row carries no summary). */
-  const reports = (mode: string): number =>
-    [...seen.matchAll(new RegExp(`"mode": "${mode}"[^}]*"summary"`, 'g'))].length
   if (seen.includes('spawn_worker refused')) return finish('a worker was refused')
-  if (!seen.includes('mode=finder '))
-    return toolReply('spawn-finder', 'spawn_worker', {
+  if (!seen.includes('spawned w1 '))
+    return toolReply('spawn-worker', 'spawn_worker', {
       area: 'server.js',
-      brief: 'Sweep the handlers of server.js and post each suspected flaw as a routed lead.',
+      brief: 'Sweep the handlers of server.js, post each suspected flaw as a routed lead and prove it.',
     })
-  if (reports('finder') === 0 || reports('prover') === 0) {
-    const idle = /"active_finders": 0,\s*"active_provers": 0/.test(lastResult(view))
-    return reports('finder') > 0 && idle ? finish('no prover took the lead') : WAIT
-  }
+  // A running worker's row carries no summary: only its settled report does.
+  if (!/"workerId": "w1"[^}]*"summary"/.test(seen)) return WAIT
   const givenBack = Number(openLeadsOf(progress).at(-1)) > 0
   if (family.rootSettles && givenBack)
     return bashReply(
@@ -282,7 +278,8 @@ function root(
   return finish('lead settled')
 }
 
-const finder = (family: Family): readonly PlannedSynthReply[] => [
+/** The worker's turns up to the lead it posts. */
+const exploration = (family: Family): readonly PlannedSynthReply[] => [
   bashReply('explore', 'kovo-run', family.explore),
   bashReply(
     'lead',
@@ -341,16 +338,18 @@ const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
   verdict: 'consistent',
 })
 
-/** The tool results each scripted session read (its newest request's view; `prover`: the one on the finder's lead). */
-type Outputs = Record<'root' | 'finder' | 'prover' | 'reviewer', readonly string[]> & {
+/**
+ * The tool results each scripted session read (its newest request's view). The one worker's are split at the claim it
+ * takes on its lead: `explored` before it, `proved` after it.
+ */
+type Outputs = Record<'root' | 'explored' | 'proved' | 'reviewer', readonly string[]> & {
   /** The host's `[host progress]` line of each Root turn (a user message, so no tool result carries it). */
   progress: readonly string[]
 }
 
-/** One brain for every session of a scan; worker sessions are told apart by the order they open in. */
+/** One brain for every session of a scan. */
 function castOf(family: Family) {
-  const workers: string[] = []
-  const outputs: Outputs = { root: [], finder: [], prover: [], reviewer: [], progress: [] }
+  const outputs: Outputs = { root: [], explored: [], proved: [], reviewer: [], progress: [] }
   const plan = (view: SynthRequestView): PlannedSynthReply => {
     if (view.toolNames.includes('submit_verdict')) {
       outputs.reviewer = view.results.map(r => r.output)
@@ -362,21 +361,19 @@ function castOf(family: Family) {
       outputs.root = seen
       return root(view, family, outputs.progress)
     }
-    if (!workers.includes(view.sessionKey)) workers.push(view.sessionKey)
-    if (workers.indexOf(view.sessionKey) === 0) {
-      outputs.finder = seen
-      return finder(family)[seen.length] ?? textReply('report', 'finder done')
+    const opening = exploration(family)
+    outputs.explored = seen.slice(0, opening.length)
+    const next = opening[seen.length]
+    if (next !== undefined) return next
+    const [claim, ...proved] = seen.slice(opening.length)
+    if (claim === undefined) {
+      const seq = /posted lead #(\d+)/.exec(lastResult(view))?.[1]
+      return bashReply('claim', `kovo-board claim ${seq ?? 'missing'}`)
     }
-    // The host starts a prover on every session-authored lead: only the finder's lead is scripted.
-    const [board, ...proved] = seen
-    if (board === undefined) return bashReply('leads', 'kovo-board leads')
-    const id = view.sessionKey.split(':').at(-1)
-    if (!new RegExp(`\\[claimed by ${id}\\] #\\d+ lead \\(w1\\)`).test(board))
-      return textReply('report', 'wire fact left open')
-    outputs.prover = proved
-    const turns = family.proverTurns?.() ?? [bashReply('prove', 'kovo-run', family.prove)]
-    // A `proverTurns` script that ran out says nothing: the host sees an empty model reply.
-    return turns[proved.length] ?? textReply('report', family.proverTurns ? '' : 'prover done')
+    outputs.proved = proved
+    const turns = family.proofTurns?.() ?? [bashReply('prove', 'kovo-run', family.prove)]
+    // A `proofTurns` script that ran out says nothing: the host sees an empty model reply.
+    return turns[proved.length] ?? textReply('report', family.proofTurns ? '' : 'lead settled')
   }
   return { plan, outputs }
 }

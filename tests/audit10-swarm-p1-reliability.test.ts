@@ -142,7 +142,6 @@ function poolOf(o: {
     toolOutputMaxBytes: 64_000,
     scratchRoot: tempDir(),
     counter: (n, d = 1) => rt.telemetry.recordCounter(`coding_swarm.${n}`, d),
-    wakeDispatch: () => undefined,
     failRun: err => {
       if (o.onRunFailed === undefined) assert.fail(String(err))
       o.onRunFailed(err)
@@ -155,8 +154,8 @@ function poolOf(o: {
       assert.equal(board.claimAttempt(workerId, area, { group, k: 4 }).kind, 'claimed')
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
     pool.launch({
-      ...{ workerId, area, mode: 'prover', brief: 'prove it', lead },
-      start: { by: 'root', toolCallId: 'call_1', lead: null },
+      ...{ workerId, area, brief: 'prove it', lead },
+      start: { toolCallId: 'call_1', lead: null },
     })
   }
   const close = async (): Promise<void> => {

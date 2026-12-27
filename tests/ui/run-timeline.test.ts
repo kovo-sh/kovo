@@ -154,7 +154,7 @@ function tracer(sink: ConstructorParameters<typeof StepAttempt>[0], runId: strin
 const UPDATE = `Board update (#4..#5):\n${'- lead #5 GET /items/{id}\n'.repeat(60)}LAST LINE OF THE UPDATE`
 
 const progressOf = (turn: number) =>
-  `[host progress] turn ${turn} · ${'open_leads 3 · queued_provers 1 · '.repeat(8)}END OF PROGRESS`
+  `[host progress] turn ${turn} · ${'open_leads 3 · explores_since_prove 4 · '.repeat(8)}END OF PROGRESS`
 
 /**
  * A Root loop recorded turn by turn through the real recorder and transcript writer. Turn 2 runs two calls at once,
@@ -972,10 +972,10 @@ test('run timeline page', async t => {
     assert.equal(await together.count(), 1)
     const group = turn(2).getByRole('group', { name: 'Ran together (2 calls)' })
     assert.equal(await group.locator('[data-step]').count(), 2)
-    const card = group.locator('[data-step]').filter({ hasText: 'start a finder' })
+    const card = group.locator('[data-step]').filter({ hasText: 'start a worker' })
     assert.match(
       (await card.innerText()).replace(/\s+/g, ' '),
-      /^start a finder ok rg -n handler # call_2_fast \d\d:\d\d:\d\d\.\d{3} · 400 ms$/,
+      /^start a worker ok rg -n handler # call_2_fast \d\d:\d\d:\d\d\.\d{3} · 400 ms$/,
     )
     const failedCard = turn(3).locator('[data-step][data-failed]')
     await failedCard.getByText('The shell went away.').waitFor()
@@ -990,7 +990,7 @@ test('run timeline page', async t => {
   await t.test(
     'a card opens its step over the chat, and Back to chat returns to the same card',
     async () => {
-      const card = turn(2).locator('[data-step]').filter({ hasText: 'start a finder' })
+      const card = turn(2).locator('[data-step]').filter({ hasText: 'start a worker' })
       const returned = async () => {
         await card.waitFor()
         assert.deepEqual(inUrl(), ['root', '2'])

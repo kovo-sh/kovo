@@ -1,11 +1,11 @@
 /**
- * C3-M5 finder / prover split (Rung 1, `<5s`, `$0`): a scripted LLM drives the real `codingSwarmEngine` (Root session,
- * orchestrator, worker pool, board). A finder posts a lead and the host starts a prover on it while the finder still runs.
+ * One sub-worker mode (Rung 1, `<5s`, `$0`): a scripted LLM drives the real `codingSwarmEngine` (Root session,
+ * orchestrator, worker pool, board). One worker sweeps an area while another is spawned on the lead the first posted.
  *
- *   1. both modes open on byte-identical `messages[0..1]`; the framing rides `messages[2]` only;
- *   2. both modes are offered the same tools, and a finder's `kovo-run` proof round is admitted like a prover's;
- *   3. every spawned worker is a finder: `spawn_worker` offers no mode and refuses a prover;
- *   4. the spawn counters and `active_finders` / `active_provers` reach the Root (footer, wait result, narration notice).
+ *   1. both open on byte-identical `messages[0..1]`; the area line, the lead and the brief ride `messages[2]` only;
+ *   2. both are offered the same tools, and a worker's `kovo-run` proof round is admitted in the session that posted;
+ *   3. there is no mode: `spawn_worker` offers none and refuses one;
+ *   4. raw worker counts reach the Root (footer, wait result, narration notice), with no finder / prover split.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -25,10 +25,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import {
-  countWorkerModes,
-  renderWorkerModeLine,
-} from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
@@ -140,8 +137,9 @@ async function runEngine(script: Script) {
 
 const PROVE = "kovo-run --prove cross_tenant_read <<'EOF'\nawait kovo.prove({})\nEOF"
 
-describe('C3-M5: finder and prover sub-workers through the real engine', () => {
-  it('a finder lead reaches a prover: one KV head, one toolset, live mode counts', async () => {
+describe('area workers through the real engine', () => {
+  it('a plain spawn and one on a lead: one KV head, one toolset, raw live counts', async () => {
+    const posted = gate()
     const bothOpen = gate()
     const finish = gate()
     const { opening, counters, proofScripts, rootText } = await runEngine(async (id, turn) => {
@@ -154,8 +152,9 @@ describe('C3-M5: finder and prover sub-workers through the real engine', () => {
                 command: "kovo-board lead src/api --route 'GET /api/items/:id' owner check skipped",
               },
             ],
-            ['bash', { command: PROVE.replace('{}', '{ by: "finder" }') }],
+            ['bash', { command: PROVE.replace('{}', '{ by: "poster" }') }],
           ])
+        posted.open()
         await finish.opened
         return reply('swept src/api')
       }
@@ -169,11 +168,16 @@ describe('C3-M5: finder and prover sub-workers through the real engine', () => {
         case 0:
           return reply('', [['spawn_worker', { area: 'src/api', brief: 'sweep the handlers' }]])
         case 1:
+          await posted.opened
+          return reply('', [
+            ['spawn_worker', { area: 'src/api', brief: 'settle it', lead: 2 }],
+          ])
+        case 2:
           await bothOpen.opened
           return reply('narrating only')
-        case 2:
-          return reply('', [['wait_for_workers', { waitSec: 0.01 }]])
         case 3:
+          return reply('', [['wait_for_workers', { waitSec: 0.01 }]])
+        case 4:
           finish.open()
           return reply('', [['wait_for_workers', {}]])
         default:
@@ -181,83 +185,65 @@ describe('C3-M5: finder and prover sub-workers through the real engine', () => {
       }
     })
 
-    const [finder, prover] = [opening.get('w1')!, opening.get('w2')!]
-    assert.equal(sha256(finder.messages.slice(0, 2)), sha256(prover.messages.slice(0, 2)))
+    const [plain, onLead] = [opening.get('w1')!, opening.get('w2')!]
+    assert.equal(sha256(plain.messages.slice(0, 2)), sha256(onLead.messages.slice(0, 2)))
     const guard = createKvPrefixGuard({ prefixMessages: 2 })
-    for (const [turn, [id, req]] of [['w1', finder] as const, ['w2', prover] as const].entries())
-      forkWorkerPrefix(guard, 'modes', turn, id, req.messages)
+    for (const [turn, [id, req]] of [['w1', plain] as const, ['w2', onLead] as const].entries())
+      forkWorkerPrefix(guard, 'spawns', turn, id, req.messages)
     assert.equal(guard.telemetry().guardedTurns, 2)
     assert.equal(guard.telemetry().kvPrefixMutations, 0)
-    assert.ok(finder.messages[2]!.content?.includes(`${renderWorkerModeLine('finder')}\nsweep`))
-    const proverBrief = prover.messages[2]!.content ?? ''
-    assert.ok(proverBrief.includes(`${renderWorkerModeLine('prover')}\n[lead] #`))
-    for (const { messages } of [finder, prover])
-      for (const m of messages.slice(0, 2))
-        assert.doesNotMatch(m.content ?? '', /^\[(finder|prover)\]/m)
+    assert.ok(plain.messages[2]!.content?.includes(`${AREA_WORKER_LINE}\nsweep`))
+    assert.ok(onLead.messages[2]!.content?.includes(`${AREA_WORKER_LINE}\n[lead] #2 lead`))
+    for (const { messages } of [plain, onLead])
+      for (const m of messages.slice(0, 2)) assert.doesNotMatch(m.content ?? '', /^\[area worker\]/m)
 
-    assert.deepEqual(finder.tools, prover.tools)
+    assert.deepEqual(plain.tools, onLead.tools)
     assert.deepEqual(
-      finder.tools?.map(t => t.function.name),
+      plain.tools?.map(t => t.function.name),
       ['bash'],
     )
-    assert.equal(proofScripts.length, 2, 'the finder proof round is admitted like the prover one')
+    assert.equal(proofScripts.length, 2, 'the poster proves in its own session, like the follower')
 
-    assert.equal(counters.get('coding_swarm.root.spawn.finder'), 1)
-    assert.equal(counters.get('coding_swarm.root.spawn.prover'), 1)
     assert.equal(counters.get('coding_swarm.root.spawn'), 2)
-    assert.match(rootText, /spawned w1 area='src\/api'; mode=finder active_children=1 /)
-    assert.match(rootText, /\[host progress\][^\n]* active_children=1 active_finders=1 /)
-    assert.match(
-      rootText,
-      /active_workers=2 active_finders=1 active_provers=1 queued_provers=0 idle_slots=/,
-    )
-    assert.match(rootText, /"active_finders": 1,\s*"active_provers": 1,/)
-    assert.match(rootText, /"mode": "prover"/)
+    assert.equal(counters.get('coding_swarm.root.spawn.lead_followup'), 1)
+    assert.match(rootText, /spawned w1 area='src\/api'; active_children=1 /)
+    assert.match(rootText, /\[host progress\][^\n]* active_children=1 /)
+    assert.match(rootText, /active_workers=2 idle_slots=1 /)
+    assert.doesNotMatch(rootText, /finder|prover|"mode"/)
   })
 })
 
-describe('C3-M5: mode resolution and framing', () => {
+describe('spawn arguments and framing', () => {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
   const { seq: lead } = board.postLead('w9', 'src/items', 'owner check skipped', {
     kind: 'model_authored',
   }).event
-  const modeOf = (args: Readonly<Record<string, unknown>>): string => {
-    const focus = parseSpawnFocus(args, board, () => null)
-    return typeof focus === 'string' ? focus : focus.mode
-  }
+  const parse = (args: Readonly<Record<string, unknown>>) => parseSpawnFocus(args, board, () => null)
 
-  it('spawns finders only, with or without a lead, and refuses a prover', () => {
-    for (const args of [{}, { mode: null }, { lead: null }, { lead: 0 }, { lead }])
-      assert.equal(modeOf(args), 'finder', JSON.stringify(args))
-    for (const mode of ['prover', 'verify'])
-      assert.match(
-        modeOf({ mode, lead }),
-        /every spawned worker is a finder, the host itself starts/,
-      )
+  it('spawns with or without a lead, and refuses any mode', () => {
+    for (const args of [{}, { mode: null }, { lead: null }, { lead: 0 }])
+      assert.deepEqual(parse(args), { attempt: null, lead: null, packet: null })
+    const focus = parse({ lead })
+    assert.equal(typeof focus === 'string' ? focus : focus.lead?.seq, lead)
+    for (const mode of ['prover', 'finder', 'verify'])
+      assert.match(String(parse({ mode, lead })), /there is no mode: every spawned worker explores/)
   })
 
-  it('offers no mode and frames each one by its deliverable', () => {
+  it('offers no mode and frames every spawn by the same line', () => {
     const { properties, required } = SPAWN_WORKER_PI_TOOL.parameters as {
       properties: Record<string, unknown>
       required: readonly string[]
     }
     assert.equal('mode' in properties, false)
     assert.deepEqual(required, ['area', 'brief'])
-    const row = board.leads.proverQueue()[0]!
-    const briefOf = (mode: 'finder' | 'prover'): string =>
-      focusedWorkerBrief(
-        { mode, attempt: null, lead: mode === 'prover' ? row.lead : null, packet: null },
-        null,
-        'B',
-      )
+    const briefOf = (args: Readonly<Record<string, unknown>>): string => {
+      const focus = parse(args)
+      return typeof focus === 'string' ? assert.fail(focus) : focusedWorkerBrief(focus, null, 'B')
+    }
     assert.match(
-      briefOf('finder'),
-      /^\[finder\] .*kovo-board route.*kovo-board lead <area> --at <file:line>.*\nB$/,
+      briefOf({}),
+      /^\[area worker\] .*kovo-board route.*kovo-board lead <area> --at <file:line>.*kovo-run.*kovo\.prove.*\nB$/,
     )
-    assert.match(
-      briefOf('prover'),
-      /^\[prover\] .*kovo-run.*kovo\.prove.*\n\[lead\] #\d+ lead .*\nB$/,
-    )
-    assert.deepEqual(countWorkerModes(['finder', 'prover', 'finder']), { finder: 2, prover: 1 })
+    assert.match(briefOf({ lead }), /^\[area worker\] .*\n\[lead\] #\d+ lead .*\nB$/)
   })
 })

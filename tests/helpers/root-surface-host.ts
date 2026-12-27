@@ -46,14 +46,14 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
 
 export const emptySurfaceHost = (): Pick<
   RootSurfaceHost,
-  | 'finderLeases'
+  | 'workerLeases'
   | 'refusedWrites'
   | 'anchoredDirs'
   | 'liveSourceDirs'
   | 'surfaceTally'
   | 'routeCoverage'
 > => ({
-  finderLeases: () => ({ containerless: 0, opensIn: 'sticky_workspace' }),
+  workerLeases: () => ({ containerless: 0, opensIn: 'sticky_workspace' }),
   refusedWrites: () => [],
   anchoredDirs: () => [],
   liveSourceDirs: () => ({ kind: 'black_box' }),

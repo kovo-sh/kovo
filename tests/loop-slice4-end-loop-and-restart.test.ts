@@ -257,7 +257,7 @@ EOF`
 test('a deadline with a proof in flight: four rows in order, each with its page', async t => {
   const proofSent = Promise.withResolvers<void>()
   const tripped = Promise.withResolvers<void>()
-  const proverUp = Promise.withResolvers<void>()
+  const leadHeld = Promise.withResolvers<void>()
   const opened = Date.now()
   let deadline = opened + 120_000
   const run = await runLoop(t, {
@@ -271,7 +271,7 @@ test('a deadline with a proof in flight: four rows in order, each with its page'
       coordinator: [
         () => reply('split the work', spawn('s1', 'src/items'), spawn('s2', `src/${SECRET}`)),
         async () => {
-          await proverUp.promise
+          await leadHeld.promise
           return reply('prove it', shell('proof', PROVE))
         },
       ],
@@ -284,14 +284,15 @@ test('a deadline with a proof in flight: four rows in order, each with its page'
               `kovo-board lead src/items --route 'GET /items/1' 'no owner check, ${SECRET}'; exit 3`,
             ),
           ),
+        () => reply('mine to prove', shell('claim', 'kovo-board claim 3')),
         async () => {
+          leadHeld.resolve()
           await proofSent.promise
           deadline = Date.now()
           return reply('one more look', shell('look', 'true')) // its next turn is past the deadline
         },
       ],
       w2: [({ cut }) => cut()],
-      w3: [({ cut }) => (proverUp.resolve(), cut())],
     },
   })
   assert.equal(run.failure, null)
@@ -301,7 +302,7 @@ test('a deadline with a proof in flight: four rows in order, each with its page'
   await t.test('the rows expand in the table, as those of a Turn-0 step do', () => {
     assert.deepEqual(labels, [
       ['record why it stopped', 'ok', 'deadline'],
-      ['stop the remaining agents', 'ok', '3 agents'],
+      ['stop the remaining agents', 'ok', '2 agents'],
       ['settle open proof attempts', 'ok', '1 rejected'],
       ['save the results', 'ok', '2 untested, 1 open lead'],
     ])
@@ -324,14 +325,12 @@ test('a deadline with a proof in flight: four rows in order, each with its page'
   await t.test('the agents, the proof, the endpoints and the leads it left', () => {
     const { agents } = detail('remaining_agents_stopped').detail
     assert.deepEqual(
-      agents.map(({ agentId, work }) => [agentId, work?.role, work?.lead?.seq ?? work?.area]),
+      agents.map(({ agentId, work }) => [agentId, work?.role, work?.area]),
       [
-        ['w1', 'finder', 'src/items'],
-        ['w2', 'finder', agents[1]!.work!.area],
-        ['w3', 'prover', agents[2]!.work!.lead!.seq],
+        ['w1', 'worker', 'src/items'],
+        ['w2', 'worker', agents[1]!.work!.area],
       ],
     )
-    assert.equal(agents[2]!.work!.route, 'GET /items/:id')
     assert.equal(agents[1]!.row!.stop, 'deadline_passed')
     const [proof, ...others] = detail('open_proofs_settled').detail.proofs
     assert.equal(others.length, 0)
@@ -342,7 +341,7 @@ test('a deadline with a proof in flight: four rows in order, each with its page'
     assert.ok(untested.kind === 'saved')
     assert.equal(untested.value.length, 2)
     assert.match(untested.value.join('\n'), /GET \/api\/never\/sent on http:\/\/127/)
-    assert.deepEqual(unsettled, [{ seq: agents[2]!.work!.lead!.seq, route: 'GET /items/:id' }])
+    assert.deepEqual(unsettled, [{ seq: 3, route: 'GET /items/:id' }])
   })
 
   await t.test('the verdict is the one on the proof’s own card', async () => {

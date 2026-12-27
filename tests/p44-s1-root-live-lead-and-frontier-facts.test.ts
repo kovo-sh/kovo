@@ -160,7 +160,6 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     isRunning: id => running.has(id),
     stopWorker: () => 'not_running',
     activeChildren: () => running.size,
-    activeModes: () => ({ finder: 0, prover: running.size }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
@@ -206,7 +205,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
 }
 
 describe('(b) spawned lead seqs', () => {
-  test('a started prover decrements open_leads; a finder does not, and a failed launch gives its lead back', async () => {
+  test('only a claim decrements open_leads; a spawn and a failed launch hold no lead', async () => {
     const uses: number[] = []
     const h = harness(seq => {
       uses.push(seq)
@@ -223,13 +222,14 @@ describe('(b) spawned lead seqs', () => {
     assert.deepEqual(uses, [], 'a footer reads no source packet')
     await h.spawn({})
     h.failLaunch(true)
-    assert.throws(() => h.orchestrator.dispatchQueued(), /launch failed/)
-    assert.match(h.footer(), / open_leads=2 \(authz=1 non_authz=0 untagged=1\)/, 'given back')
+    await assert.rejects(h.spawn({ lead: 1 }), /launch failed/)
+    assert.match(h.footer(), / open_leads=2 \(authz=1 non_authz=0 untagged=1\)/)
     h.failLaunch(false)
     await h.spawn({ lead: 1 })
-    assert.match(h.footer(), / open_leads=2 /, 'a finder holds no lead')
-    h.orchestrator.dispatchQueued()
-    assert.match(h.progress(), / open_leads=1 /, 'lead 1 already had its one prover')
+    assert.match(h.footer(), / open_leads=2 /, 'the worker claims its lead itself')
+    const wire = { readWire: (cursor: number) => ({ rows: [], cursor }) }
+    h.board.leads.claim(2, 'w1', wire)
+    assert.match(h.progress(), / open_leads=1 /)
     h.board.leads.claim(1, 'root', { readWire: cursor => ({ rows: [], cursor }) })
     assert.match(h.progress(), / open_leads=none/)
     assert.doesNotMatch(h.progress(), /open_leads/, 'a zero is stated once')
@@ -250,7 +250,7 @@ describe('(b) spawned lead seqs', () => {
 test('(c) the Root head carries one dispatch sentence beside the untouched scoring objective', () => {
   const { head } = sessionPromptText('root')
   assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, 'objective once, verbatim')
-  assert.equal(head.split('Board leads: the host starts one prover on every open').length, 2)
+  assert.equal(head.split('Board leads: the session that posts a kovo-board lead proves it itself').length, 2)
   const child = sessionPromptText('child_verify').head
-  assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('open_leads >'))
+  assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('open_leads'))
 })

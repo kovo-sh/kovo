@@ -1,15 +1,14 @@
 /**
- * The host auto-prover dispatcher through the real engine (Rung 1, `$0`): the Root session, orchestrator, dispatch queue,
- * worker pool, board and `kovo-board` verbs are the production ones; only the LLM and the kernel verdict are scripted.
+ * No host auto-prover, through the real engine (Rung 1, `$0`): the Root session, orchestrator, worker pool, board and
+ * `kovo-board` verbs are the production ones; only the LLM and the kernel verdict are scripted.
  *
- *   1. 25 queued leads never refuse or outrun a Root finder;
- *   2. two leads on one `(origin, route, oracle)` get two provers;
- *   3. `kovo-board attach` moves a prover's claim in place: no second prover;
- *   4. a lead that closes cancels its queued and its running prover;
- *   5. `messages[0..1]` stay byte-identical across every turn and every child;
- *   6. `finish_scan` drains cleanly, and a spent budget or a passed deadline starts nothing more;
- *   7. host wire-fact leads start no prover, however many one explore round shows;
- *   8. a prover lost to a provider outage is replaced once; one that threw on its own never is.
+ *   1. 25 open leads start no session and never take a slot from a Root spawn; a spawn past the ceiling is refused;
+ *   2. a worker posts, claims and proves its lead in one session, and `kovo-board attach` moves its claim in place;
+ *   3. a confirmation elsewhere never stops a worker;
+ *   4. `messages[0..1]` stay byte-identical across every turn and every child;
+ *   5. `finish_scan` over open leads is accepted, and holds only for running workers;
+ *   6. host wire facts post no lead, however many one explore round shows;
+ *   7. a worker lost to a provider outage gives its lead back and is not replaced.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,7 +23,6 @@ import {
   type RouteHopTap,
 } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
-import { coalescedWake } from '../src/server/engine/coding-swarm/worker-dispatch-queue.ts'
 import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
@@ -56,16 +54,14 @@ const reply = (...calls: readonly Call[]): SwarmLlmResponse => ({
 const bash = (command: string): Call => ['bash', { command }]
 const lead = (text: string, route = ROUTE): Call =>
   bash(`kovo-board lead src --route '${route}' --oracle ${ORACLE} ${text}`)
-const finder = (area: string): Call => ['spawn_worker', { area, brief: `sweep ${area}` }]
+const worker = (area: string): Call => ['spawn_worker', { area, brief: `sweep ${area}` }]
 const WAIT: Call = ['wait_for_workers', {}]
 const FINISH: Call = ['finish_scan', { disposition: 'inconclusive', summary: 'done' }]
 
 /** One child as its opening request shows it. */
 interface Opened {
   readonly id: string
-  readonly mode: 'finder' | 'prover'
-  /** The lead seq a prover opened on (`null`: a finder). */
-  readonly lead: number | null
+  readonly brief: string
 }
 
 interface Scan {
@@ -81,8 +77,6 @@ interface Script {
   readonly agents: number
   readonly root: (turn: number, scan: Scan, req: SwarmLlmRequest) => Reply
   readonly child: (who: Opened, turn: number, scan: Scan, req: SwarmLlmRequest) => Reply
-  readonly spendUsd?: () => number
-  readonly budgetUsd?: number
   readonly deadlineMs?: number
   readonly kernel?: Partial<KovoScanRuntime['kernel']>
   /** The tap a scripted explore round records its hops on (absent: the runtime's inert one). */
@@ -93,14 +87,11 @@ interface Script {
 
 const openingOf = (id: string, req: SwarmLlmRequest): Opened => {
   const brief = String(req.messages[2]?.content)
-  const held = /You hold the claim on lead #(\d+)\./.exec(brief)
-  assert.equal(held !== null, brief.includes('\n[prover] '), brief)
-  return held === null
-    ? { id, mode: 'finder', lead: null }
-    : { id, mode: 'prover', lead: Number(held[1]) }
+  assert.ok(brief.includes('\n[area worker] '), brief)
+  return { id, brief }
 }
 
-/** Run the engine on the script; every request of every session is checked for KV-prefix drift (gate 5). */
+/** Run the engine on the script; every request of every session is checked for KV-prefix drift (gate 4). */
 async function scan(o: Script): Promise<Scan> {
   const heads = new Map<'root' | 'child', string>()
   let kvPrefixDriftCount = 0
@@ -110,7 +101,6 @@ async function scan(o: Script): Promise<Scan> {
     runId: 'bl-autoprover',
     target: TARGET,
     ...(o.kernel ? { kernel: o.kernel } : {}),
-    ...(o.spendUsd ? { spendUsd: o.spendUsd } : {}),
     llm: {
       ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
       complete: async req => {
@@ -155,7 +145,7 @@ async function scan(o: Script): Promise<Scan> {
   }
   await codingSwarmEngine.run(run, {
     target: TARGET,
-    budgetUsd: o.budgetUsd ?? 50,
+    budgetUsd: 50,
     concurrencyTopology: { explicitOverride: o.agents },
     deadlineMs: o.deadlineMs,
     signal: AbortSignal.timeout(15_000),
@@ -174,106 +164,36 @@ const hang = (req: SwarmLlmRequest): Promise<never> =>
     else signal.addEventListener('abort', abort, { once: true })
   })
 
-const provers = (s: Scan): Opened[] => s.opened.filter(o => o.mode === 'prover')
-const leads = (s: Scan): (number | null)[] => provers(s).map(p => p.lead)
+const ids = (s: Scan): string[] => s.opened.map(o => o.id)
 const LEADS = Array.from({ length: 25 }, (_, i) => lead(`flaw ${i}`, `GET /api/r${i}/:id`))
 
-describe('gate 1: a lead backlog never starves the Root finders', () => {
-  it('queues finders behind busy slots, ahead of all 23 queued provers, then drains every lead once', async () => {
+describe('gate 1: open leads start nobody', () => {
+  it('25 leads take no slot: two spawns start at once, the third is refused by the ceiling alone', async () => {
     const release = Promise.withResolvers<void>()
-    const bothSweep = Promise.withResolvers<void>()
     const s = await scan({
       agents: 3,
       root: (turn, at) => {
         if (turn === 0) return reply(...LEADS)
-        if (turn === 1) return reply(finder('src/a'), finder('src/b'), finder('src/c'))
+        if (turn === 1) {
+          assert.deepEqual(at.opened, [])
+          assert.match(at.text(ROOT), / active_children=0 .*open_leads=25 .* idle_worker_slots=2 /)
+          return reply(worker('src/a'), worker('src/b'), worker('src/c'))
+        }
         if (turn === 2) {
-          assert.match(at.text(ROOT), /queued w3 area='src\/a'; mode=finder active_children=2/)
-          assert.match(at.text(ROOT), / active_provers=2 .*queued_provers=23 /)
-          assert.match(
-            at.text(ROOT),
-            /spawn_worker refused: active_children=2 max_children=2/,
-            'only finders fill the finder ceiling: the third one is over it',
-          )
+          assert.match(at.text(ROOT), /spawned w1 area='src\/a'; active_children=1 max_children=2/)
+          assert.match(at.text(ROOT), /spawned w2 area='src\/b'; active_children=2 max_children=2/)
+          assert.match(at.text(ROOT), /spawn_worker refused: active_children=2 max_children=2/)
           release.resolve()
         }
         return reply(FINISH)
       },
-      child: async (who, _turn, at) => {
-        if (who.mode === 'prover') await release.promise
-        else {
-          if (at.opened.filter(o => o.mode === 'finder').length === 2) bothSweep.resolve()
-          await bothSweep.promise // neither frees a slot for a third prover before both started
-        }
-        return reply()
-      },
+      child: () => release.promise.then(() => reply()),
     })
-    assert.deepEqual(
-      s.opened.slice(0, 4).map(o => o.mode),
-      ['prover', 'prover', 'finder', 'finder'],
-    )
-    assert.equal(new Set(leads(s)).size, 25)
-    assert.equal(provers(s).length, 25)
-    assert.equal(s.c('root.spawn.finder'), 2)
+    assert.deepEqual(ids(s).sort(), ['w1', 'w2'])
+    assert.equal(s.c('root.spawn'), 2)
     assert.equal(s.c('peak_concurrency'), 3, 'never past the operator topology')
+    assert.equal(s.c('board.lead_claimed'), 0)
     assert.equal(s.c('root.finish.inconclusive'), 1)
-  })
-
-  it('a finder spawned into a free slot starts at once', async () => {
-    const release = Promise.withResolvers<void>()
-    const s = await scan({
-      agents: 4,
-      root: turn => {
-        if (turn === 0) return reply(lead('one'), finder('src/a'))
-        release.resolve()
-        return reply(FINISH)
-      },
-      child: () => release.promise.then(() => reply()),
-    })
-    assert.match(s.text(ROOT), /spawned w\d area='src\/a'; mode=finder/)
-    assert.equal(s.opened.length, 2)
-  })
-
-  it('stop_worker withdraws a finder that has not started', async () => {
-    const release = Promise.withResolvers<void>()
-    const s = await scan({
-      agents: 2,
-      root: turn => {
-        if (turn === 0) return reply(lead('one'))
-        if (turn === 1) return reply(finder('src/a'))
-        if (turn === 2) return reply(['stop_worker', { workerId: 'w2', reason: 'not needed' }])
-        release.resolve()
-        return reply(FINISH)
-      },
-      child: () => release.promise.then(() => reply()),
-    })
-    assert.match(s.text(ROOT), /withdrew queued finder w2/)
-    assert.deepEqual(
-      s.opened.map(o => o.id),
-      ['w1'],
-    )
-  })
-})
-
-describe('gate 2: no host dedup on (origin, route, oracle)', () => {
-  it('two sinks on one route and oracle get two provers', async () => {
-    const s = await scan({
-      agents: 4,
-      root: turn => reply(...(turn === 0 ? [lead('copy param'), lead('prefill param')] : [FINISH])),
-      child: () => reply(),
-    })
-    assert.deepEqual(new Set(leads(s)), new Set([1, 2]))
-    assert.equal(provers(s).length, 2)
-  })
-
-  it('a prover that stopped without settling leaves its lead open and is never respawned', async () => {
-    const s = await scan({
-      agents: 4,
-      root: turn => reply(turn === 0 ? lead('one') : turn < 3 ? WAIT : FINISH),
-      child: () => reply(),
-    })
-    assert.equal(provers(s).length, 1)
-    assert.match(s.text(ROOT), /"openLeadCount": 1,[^]*"queuedProvers": 0,/)
   })
 })
 
@@ -285,35 +205,64 @@ function checkout(t: TestContext): string {
   return dir
 }
 
-describe('gate 3: attach moves the claim in place', () => {
-  it('a prover that names the route of its unrouted lead keeps it, with no second prover', async t => {
+describe('gate 2: one session posts, claims and proves', () => {
+  it('a worker proves its own lead in the session that posted it', async () => {
+    const proved: string[] = []
+    const s = await scan({
+      agents: 4,
+      kernel: {
+        runProofScript: async i => {
+          proved.push(i.oracle)
+          return { confirmed: true, oracle: i.oracle, round: 1, receiptId: 'rcpt-1' }
+        },
+      },
+      root: turn => reply(turn === 0 ? worker('src') : FINISH),
+      child: (_who, turn) => {
+        if (turn === 0) return reply(lead('no owner check'))
+        if (turn === 1) return reply(bash('kovo-board claim 2'))
+        const command = `kovo-run --prove ${ORACLE} --op "${ROUTE}"`
+        return turn === 2 ? reply(['bash', { command, stdin: 'proof script' }]) : reply()
+      },
+    })
+    assert.deepEqual([ids(s), proved], [['w1'], [ORACLE]])
+    assert.equal(s.c('board.lead_claimed'), 1)
+    assert.equal(s.c('board.lead_settled_confirmed'), 1)
+    assert.equal(s.c('board.lead_claim_released'), 0)
+  })
+
+  it('attach keeps the claim with the worker that names the route of its unrouted lead', async t => {
     const s = await scan({
       agents: 4,
       repo: checkout(t),
-      root: turn =>
-        reply(
-          turn === 0
-            ? bash(`kovo-board lead src --at src/items.ts:1 --oracle ${ORACLE} no owner check`)
-            : FINISH,
-        ),
-      child: (who, turn) => {
-        if (turn === 0)
-          return reply(bash(`kovo-board attach ${who.lead} --route '${ROUTE}' --oracle ${ORACLE}`))
-        return turn === 1 ? reply(bash('kovo-board leads')) : reply()
+      root: turn => reply(turn === 0 ? worker('src') : FINISH),
+      child: (_who, turn) => {
+        switch (turn) {
+          case 0:
+            return reply(
+              bash(`kovo-board lead src --at src/items.ts:1 --oracle ${ORACLE} no owner check`),
+            )
+          case 1:
+            return reply(bash('kovo-board claim 2'))
+          case 2:
+            return reply(bash(`kovo-board attach 2 --route '${ROUTE}' --oracle ${ORACLE}`))
+          case 3:
+            return reply(bash('kovo-board leads'))
+          default:
+            return reply()
+        }
       },
     })
-    assert.equal(s.opened.length, 1, 'one prover')
-    assert.match(s.text('w1'), /\[source src\/items\.ts:1\]/, 'it opened on the anchored lines')
+    assert.deepEqual(ids(s), ['w1'])
     assert.match(s.text('w1'), /\[claimed by w1\] #\d+ lead .*GET \/api\/items/)
     assert.equal(s.c('board.lead_route_attached'), 1)
     assert.equal(s.c('board.lead_claimed'), 1)
-    assert.equal(s.c('root.spawn.prover'), 1)
   })
 })
 
-describe('gate 4: a closed lead cancels its prover', () => {
-  it('a confirmation stops the running prover and drops the queued one', async () => {
-    const running = Promise.withResolvers<void>()
+describe('gate 3: a closed lead stops nobody', () => {
+  it('a confirmation by the Root leaves the worker that held the lead running', async () => {
+    const claimed = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
     const s = await scan({
       agents: 2,
       kernel: {
@@ -325,106 +274,63 @@ describe('gate 4: a closed lead cancels its prover', () => {
         }),
       },
       root: async turn => {
-        if (turn === 0) return reply(lead('copy param'), lead('prefill param'))
-        if (turn > 1) return reply(FINISH)
-        await running.promise
-        const command = `kovo-run --prove ${ORACLE} --op "${ROUTE}"`
-        return reply(['bash', { command, stdin: 'proof script' }])
-      },
-      child: (_who, _turn, _scan, req) => {
-        running.resolve()
-        return hang(req)
-      },
-    })
-    assert.deepEqual(leads(s), [1], 'the queued prover never started')
-    assert.equal(s.c('root.auto_prover.cancelled_active'), 1)
-    assert.equal(s.c('root.auto_prover.cancelled_queued'), 1)
-    assert.equal(s.c('worker.stop.stopped_by_root'), 1)
-    assert.match(s.text(ROOT), /stopped_by_root \(reason: lead #1 closed: confirmed /)
-  })
-
-  it('an acquittal by its own prover lets that prover report, and a lead the Root claims never gets one', async t => {
-    const release = Promise.withResolvers<void>()
-    const s = await scan({
-      agents: 2,
-      repo: checkout(t),
-      root: turn => {
-        if (turn === 0) return reply(lead('one'), lead('a reworded copy of one'))
-        if (turn === 1) return reply(bash('kovo-board claim 2'), bash('kovo-board leads'))
+        if (turn === 0) return reply(worker('src'))
+        if (turn === 1) {
+          await claimed.promise
+          const command = `kovo-run --prove ${ORACLE} --op "${ROUTE}"`
+          return reply(['bash', { command, stdin: 'proof script' }])
+        }
         release.resolve()
         return reply(FINISH)
       },
-      child: async (who, turn) => {
+      child: async (_who, turn) => {
+        if (turn === 0) return reply(lead('copy param'))
+        if (turn === 1) return reply(bash('kovo-board claim 2'))
+        claimed.resolve()
         await release.promise
-        return turn === 0
-          ? reply(
-              bash(
-                `kovo-board acquit ${who.lead} --basis source --at src/items.ts:1 the read is public`,
-              ),
-            )
-          : reply()
+        return reply()
       },
     })
-    assert.match(s.text(ROOT), /\[claimed by coordinator\] #2 lead/)
-    assert.deepEqual(leads(s), [1])
-    assert.equal(s.c('board.lead_acquitted_source'), 1)
-    assert.equal(s.c('root.auto_prover.cancelled_active'), 0)
+    assert.equal(s.c('board.lead_settled_confirmed'), 1)
+    assert.equal(s.c('worker.stop_requested_by_root'), 0)
     assert.equal(s.c('worker.stop.finished'), 1)
   })
 })
 
-describe('gate 6: finish, budget and deadline', () => {
-  it('a held finish_scan states the queue and lets it drain; an accepted one starts nothing more', async () => {
+describe('gate 5: finish, budget and deadline', () => {
+  it('open leads hold no finish_scan', async () => {
     const s = await scan({
       agents: 2,
       root: turn => reply(...(turn === 0 ? LEADS.slice(0, 3) : [FINISH])),
+      child: () => assert.fail('no session starts on a lead'),
+    })
+    assert.equal(s.c('root.finish.inconclusive'), 1)
+    assert.equal(s.c('root.finish.refused_children_in_flight'), 0)
+  })
+
+  it('a running worker does, until its report was read', async () => {
+    const s = await scan({
+      agents: 2,
+      root: turn => reply(turn === 0 ? worker('src') : FINISH),
       child: () => reply(),
     })
-    assert.equal(provers(s).length, 3)
-    assert.match(
-      s.text(ROOT),
-      /finish_scan not applied: .*active_children=1 .* active_provers=1 queued_provers=[12] /,
-    )
+    assert.match(s.text(ROOT), /finish_scan not applied: sub-worker results not delivered yet/)
     assert.equal(s.c('root.finish.inconclusive'), 1)
   })
 
-  it('a spent budget starts no queued prover', async () => {
-    const running = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    let spend = 0
-    const s = await scan({
-      agents: 2,
-      budgetUsd: 10,
-      spendUsd: () => spend,
-      root: async turn => {
-        if (turn === 0) return reply(...LEADS)
-        await running.promise
-        spend = 10
-        release.resolve()
-        return reply(FINISH)
-      },
-      child: () => {
-        running.resolve()
-        return release.promise.then(() => reply())
-      },
-    })
-    assert.deepEqual(leads(s), [1])
-    assert.equal(s.c('root.spawn.prover'), 1)
-  })
-
-  it('a passed deadline stops the running prover and starts no queued one', async () => {
+  it('a passed deadline stops the running worker', async () => {
     const s = await scan({
       agents: 2,
       deadlineMs: Date.now() + 700,
-      root: turn => reply(...(turn === 0 ? LEADS : [WAIT])),
+      root: turn => reply(turn === 0 ? worker('src') : WAIT),
       child: (_who, _turn, _scan, req) => hang(req),
     })
-    assert.deepEqual(leads(s), [1])
+    assert.deepEqual(ids(s), ['w1'])
     assert.equal(s.c('stop.deadline'), 1)
   })
 })
 
-describe('gate 7: a wire anomaly posts no lead and starts no prover', () => {
+describe('gate 6: a wire anomaly posts no lead and starts no worker', () => {
   const hopTap = createRouteHopTap(name => assert.fail(name))
   /** One explore round in which both personas write to each of 10 routes: 10 `multi_persona_write` facts. */
   const runExploreScript: KovoScanRuntime['kernel']['runExploreScript'] = async () => ({
@@ -443,7 +349,7 @@ describe('gate 7: a wire anomaly posts no lead and starts no prover', () => {
   const explore: Call = ['bash', { command: 'kovo-run', stdin: "await alice.fetch('/')" }]
 
   for (const own of [0, 1])
-    it(`10 wire anomalies and ${own} session-authored lead(s) start ${own} prover(s)`, async () => {
+    it(`10 wire anomalies and ${own} session-authored lead(s) start no worker`, async () => {
       const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
       const s = await withContractScope(scope, () =>
         scan({
@@ -463,69 +369,25 @@ describe('gate 7: a wire anomaly posts no lead and starts no prover', () => {
       assert.equal(s.c('wire_anomaly.multi_persona_write'), 10)
       assert.doesNotMatch(s.text(ROOT), /lead \(host\)|\[wire_fact/)
       assert.equal(s.text(ROOT).includes('no leads'), own === 0, s.text(ROOT))
-      assert.equal(s.opened.length, own)
-      assert.equal(s.c('root.spawn.prover'), own)
+      assert.equal(s.opened.length, 0)
+      assert.equal(s.c('root.spawn'), 0)
     })
 })
 
-describe('gate 8: a prover lost to its provider', () => {
-  const outage = () => new ProviderFailureError('upstream down', { kind: 'server', status: 503 })
-  const run = (child: Script['child']) =>
-    scan({
+describe('gate 7: a worker lost to its provider', () => {
+  it('gives its lead back and is not replaced', async () => {
+    const s = await scan({
       agents: 2,
-      root: turn => reply(turn === 0 ? lead('one') : turn < 4 ? WAIT : FINISH),
-      child,
-    })
-
-  it('is replaced by one retry that works the same lead', async () => {
-    const s = await run(who => {
-      if (who.id === 'w1') throw outage()
-      return reply()
-    })
-    assert.deepEqual(leads(s), [1, 1])
-    assert.equal(s.c('board.prover_requeued_after_infra'), 1)
-    assert.equal(s.c('worker.stop.failed_isolated'), 1)
-    assert.equal(s.c('worker.stop.finished'), 1)
-  })
-
-  it('is never replaced twice, and a throw of its own never at all', async () => {
-    const down = await run(() => {
-      throw outage()
-    })
-    assert.deepEqual(leads(down), [1, 1])
-    assert.equal(down.c('board.prover_requeued_after_infra'), 1)
-    const crash = await run(() => {
-      throw new TypeError('crashes on this lead every time')
-    })
-    assert.deepEqual(leads(crash), [1])
-    assert.equal(crash.c('board.prover_requeued_after_infra'), 0)
-  })
-})
-
-describe('coalescedWake', () => {
-  it('runs once after the current step, never on a dead run, and hands a throw to `fail`', async () => {
-    let live = true
-    let runs = 0
-    const failed: unknown[] = []
-    const boom = new Error('launch failed')
-    const wake = coalescedWake({
-      run: () => {
-        runs += 1
-        if (runs === 2) throw boom
+      root: turn => reply(turn === 0 ? worker('src') : turn < 3 ? WAIT : FINISH),
+      child: (_who, turn) => {
+        if (turn === 0) return reply(lead('one'))
+        if (turn === 1) return reply(bash('kovo-board claim 2'))
+        throw new ProviderFailureError('upstream down', { kind: 'server', status: 503 })
       },
-      live: () => live,
-      fail: err => void failed.push(err),
     })
-    for (let i = 0; i < 3; i++) wake()
-    assert.equal(runs, 0)
-    await Promise.resolve()
-    assert.equal(runs, 1)
-    wake()
-    await Promise.resolve()
-    assert.deepEqual(failed, [boom])
-    live = false
-    wake()
-    await Promise.resolve()
-    assert.equal(runs, 2)
+    assert.deepEqual(ids(s), ['w1'])
+    assert.equal(s.c('worker.stop.failed_isolated'), 1)
+    assert.equal(s.c('board.lead_claim_released'), 1)
+    assert.match(s.text(ROOT), /"openLeadCount": 1,/)
   })
 })

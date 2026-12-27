@@ -304,17 +304,15 @@ function settlementPool(deadlineMs: () => number | null) {
     toolOutputMaxBytes: 64_000,
     scratchRoot,
     counter: (n, d = 1) => count(`coding_swarm.${n}`, d),
-    wakeDispatch: () => undefined,
     failRun: err => assert.fail(String(err)),
   })
   board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'items' })
   pool.launch({
     workerId: 'w1',
     area: 'items',
-    mode: 'prover',
     brief: 'prove items',
     lead: UNANCHORED_LEAD,
-    start: { by: 'root', toolCallId: 'call_1', lead: null },
+    start: { toolCallId: 'call_1', lead: null },
   })
   const round: RoundProbe = {
     started: startedRound.promise,

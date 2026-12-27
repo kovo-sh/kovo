@@ -340,12 +340,6 @@ export const contractTripsOf = (storage: Store, runId: string): readonly string[
   return [...new Set(rows.map(r => String((JSON.parse(r.detail) as { id: unknown }).id)))].sort()
 }
 
-/** The one contract that observes a busy schedule (finders hold every slot while a lead waits), never a fault. */
-const BUSY_SCHEDULE = 'engine.swarm.prover_starved_with_open_leads'
-
-export const faultTripsOf = (trips: readonly string[]): readonly string[] =>
-  trips.filter(id => id !== BUSY_SCHEDULE)
-
 /** What the planted fork behavior itself makes the host record: a refused checkout names the peers it could not attest. */
 const plantedTripsOf = (forks: SimForks | null): readonly string[] =>
   forks?.behavior.kind === 'unavailable' ? ['runtime.lab_fork.peers_unattested_refusal'] : []
@@ -420,7 +414,7 @@ export interface SoundnessBasis {
 export function assertSound(s: SimScan, { sandboxTimeouts = 0 }: SoundnessBasis = {}): void {
   s.runtime.assertClean()
   assert.deepEqual(
-    faultTripsOf(s.contractTrips),
+    s.contractTrips,
     plantedTripsOf(s.forks),
     'exactly the runtime contracts the planted fork behavior breaks tripped',
   )

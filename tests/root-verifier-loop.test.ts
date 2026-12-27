@@ -1,6 +1,6 @@
 /**
- * The two-role loop through the real engine and board (`<5s`, `$0`; only the LLM is scripted): the host starts one
- * Verifier on each lead an Explorer posts, each holds its own lead's claim and gives it back when it stops unsettled.
+ * The area-worker loop through the real engine and board (`<5s`, `$0`; only the LLM is scripted): one worker posts leads,
+ * claims and works each in its own session, and gives back what it still held when it stops unsettled.
  */
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
@@ -32,17 +32,12 @@ const reply = (text: string, calls: readonly Call[] = []): SwarmLlmResponse => (
   usage: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 10, costUsd: 0 },
 })
 
-it('every posted lead gets its own Verifier, which gives it back unsettled', async () => {
+it('a worker works its own leads in one session and gives them back unsettled', async () => {
   const last = new Map<string, SwarmLlmRequest>()
   const guard = createKvPrefixGuard({ prefixMessages: 2 })
-  const explorer: readonly (() => SwarmLlmResponse)[] = [
+  const worker: readonly (() => SwarmLlmResponse)[] = [
     () => reply('', [postLead('GET /api/bills/:id'), postLead('GET /api/exports/:id')]),
-    () => reply('', [bash('kovo-board note read billing')]),
-    () => reply('', [bash('kovo-board note nothing new read')]),
-    () => reply('', [bash('kovo-board note still nothing new')]),
-    () => reply('covered'),
-  ]
-  const verifier: readonly (() => SwarmLlmResponse)[] = [
+    () => reply('', [bash('kovo-board claim 2'), bash('kovo-board claim 3')]),
     () => reply('', [bash('kovo-board leads')]),
     () => reply('left open'),
   ]
@@ -67,7 +62,7 @@ it('every posted lead gets its own Verifier, which gives it back unsettled', asy
           turn,
           req.messages.map(m => ({ ...m, content: m.content ?? '' })),
         )
-        const script = id === 'w1' ? explorer : /^w\d+$/.test(id) ? verifier : root
+        const script = /^w\d+$/.test(id) ? worker : root
         const step = script[turn]
         if (step !== undefined) return step()
         return script === root
@@ -84,19 +79,18 @@ it('every posted lead gets its own Verifier, which gives it back unsettled', asy
     deadlineMs: undefined,
   })
 
-  const explorerText = textOf('w1')
-  for (const id of ['w2', 'w3']) {
-    const held = /\n\[board\] You hold the claim on lead #(\d+)\. It is your one lead/.exec(
-      textOf(id),
+  assert.deepEqual([...last.keys()].sort(), ['coordinator', 'w1'], 'no session starts on a lead')
+  for (const route of ['GET /api/bills/:id', 'GET /api/exports/:id'])
+    assert.ok(
+      textOf('w1')
+        .split('\n')
+        .some(l => l.startsWith('[claimed by w1] #') && l.includes(route)),
+      textOf('w1'),
     )
-    assert.ok(held, textOf(id))
-    assert.ok(textOf(id).includes(`[claimed by ${id}] #${held[1]} lead`), textOf(id))
-  }
-  assert.equal(c('root.spawn.prover'), 2)
+  assert.equal(c('root.spawn'), 1)
   assert.equal(c('board.lead_claimed'), 2)
-  assert.equal(c('board.lead_claim_released'), 2, 'both claims reopen when their holders settle')
-  assert.match(textOf('coordinator'), / queued_provers=0 open_leads=2\b/)
-  assert.doesNotMatch(explorerText, /\n\[board\] /)
+  assert.equal(c('board.lead_claim_released'), 2, 'both claims reopen when their holder settles')
+  assert.match(textOf('coordinator'), / open_leads=2\b/)
   const kv = guard.telemetry()
   assert.deepEqual([kv.kvPrefixMutations, kv.conversationPrefixInvalidations], [0, 0])
 })

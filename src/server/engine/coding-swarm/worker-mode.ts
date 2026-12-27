@@ -20,7 +20,7 @@ export const AREA_WORKER_LINE =
   'Black-box run: explore the live surface and anchor with --route alone. ' +
   'Then prove that lead right away, in this same session, while its source is still in your context: no other worker is ' +
   'started on it. Take it with `kovo-board claim <lead#>` (a refusal names the session that has it) and settle it in ' +
-  'two steps; a [lead] line in this brief is the one to take first. ' +
+  'two steps; when this brief names a lead, take that one first. ' +
   'Step A, source triage (needs mounted source): ' +
   'before any live request, read the full call path of the exact route, from routing through middleware and ' +
   'handler to the data access, and make the strongest case that it is safe. A direct guard you read on that path ' +

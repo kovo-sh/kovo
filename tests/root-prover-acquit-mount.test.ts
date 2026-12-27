@@ -104,8 +104,8 @@ async function runEngine(o: {
 }
 
 describe('Root [host progress] raw facts', () => {
-  it('renders active_provers=0 and the finder coming and going, append-only', async () => {
-    const finderHeld = Promise.withResolvers<void>()
+  it('renders the area worker coming and going, append-only', async () => {
+    const workerHeld = Promise.withResolvers<void>()
     const { rootText, kvPrefixDriftCount } = await runEngine({
       runId: 'p46-root-facts',
       agents: 2,
@@ -113,20 +113,20 @@ describe('Root [host progress] raw facts', () => {
         () => reply(['spawn_worker', { area: 'src', brief: 'sweep' }]),
         () => reply(bash('kovo-board note one')),
         () => {
-          finderHeld.resolve()
+          workerHeld.resolve()
           return reply(['wait_for_workers', {}])
         },
       ],
-      child: [() => finderHeld.promise.then(() => reply()), () => reply()],
+      child: [() => workerHeld.promise.then(() => reply()), () => reply()],
     })
     const lines = rootText.split('\n').filter(l => l.startsWith('[host progress]'))
     assert.match(
       lines[0] ?? '',
-      / active_provers=0 .* anchored_dirs=0\/\S+ .* unsent_operations=0 /,
+      / active_children=1 .* anchored_dirs=0\/\S+ .* unsent_operations=0 /,
     )
-    const withFinder = lines.findIndex(l => l.includes(' active_finders=1 '))
-    const finderGone = lines.findLastIndex(l => l.includes(' active_finders=0'))
-    assert.ok(withFinder >= 0 && finderGone > withFinder, lines.join('\n'))
+    const withWorker = lines.findIndex(l => l.includes(' active_children=1 '))
+    const workerGone = lines.findLastIndex(l => l.includes(' active_children=0'))
+    assert.ok(withWorker >= 0 && workerGone > withWorker, lines.join('\n'))
     assert.equal(kvPrefixDriftCount, 0)
   })
 })

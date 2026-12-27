@@ -1,7 +1,7 @@
 /**
- * Brief oracle routing (rung 1, hermetic, `$0`): the `[finder]` brief points at the live `kovo-run --help` catalog for
- * its `--oracle` ids, and the `[prover]` brief asks for the two-persona differential on AuthZ leads only; any other lead
- * that names an oracle starts from that oracle's own contract. No oracle id is copied into either brief.
+ * Brief oracle routing (rung 1, hermetic, `$0`): the `[area worker]` brief points at the live `kovo-run --help` catalog
+ * for its `--oracle` ids and asks for the two-persona differential on AuthZ leads only; any other lead that names an
+ * oracle starts from that oracle's own contract. No oracle id is copied into the brief.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -12,11 +12,9 @@ import {
   parseKovoRunCommand,
   renderKovoRunHelp,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 
-const FINDER = renderWorkerModeLine('finder')
-const PROVER = renderWorkerModeLine('prover')
 const HELP = '`kovo-run --help`'
 const DRY_RUN = '`kovo-run --oracle <id> --dry-run`'
 const ORACLE_IDS = ORACLE_SPEC_REGISTRY.map(s => s.canonicalName)
@@ -25,15 +23,19 @@ const ORACLE_IDS = ORACLE_SPEC_REGISTRY.map(s => s.canonicalName)
 const argvOf = (quoted: string, oracle: string): string[] =>
   quoted.replaceAll('`', '').replace('<id>', oracle).split(' ').slice(1)
 
-test('the finder brief names the oracle catalog command and gains no proving duty', () => {
-  assert.ok(FINDER.includes(`${HELP} lists the valid --oracle ids.`))
-  assert.deepEqual(FINDER.match(/`?kovo-run[^`]*`?/g), [HELP])
-  assert.doesNotMatch(FINDER, /kovo\.prove|differential|acquit|dry-run|variant_input|two-persona/)
-  assert.match(FINDER, /you owe no proof/)
+test('the brief names the oracle catalog command, and every kovo-run form in it is one the host documents', () => {
+  assert.ok(AREA_WORKER_LINE.includes(`${HELP} lists the valid --oracle ids.`))
+  assert.deepEqual(AREA_WORKER_LINE.match(/`kovo-run[^`]*`/g), [
+    HELP,
+    '`kovo-run`',
+    '`kovo-run --oracle <id>`',
+    DRY_RUN,
+  ])
+  assert.doesNotMatch(AREA_WORKER_LINE, /acquit|you owe no proof/)
 })
 
-test('the prover brief scopes the two-persona differential to AuthZ leads', () => {
-  const stepB = PROVER.slice(PROVER.indexOf('Step B,'))
+test('the brief scopes the two-persona differential to AuthZ leads', () => {
+  const stepB = AREA_WORKER_LINE.slice(AREA_WORKER_LINE.indexOf('Step B,'))
   assert.match(
     stepB,
     /^Step B, live proof: first write one minimal two-persona control-vs-variant differential when the lead is AuthZ,/,
@@ -63,7 +65,7 @@ test('both routed commands parse and send zero requests, for every routable orac
   }
 })
 
-test('the help lists every registered oracle, and the briefs copy none of them', () => {
+test('the help lists every registered oracle, and the brief copies none of them', () => {
   const words = (text: string): Set<string> => new Set(text.split(/[^\w.-]+/))
   const help = words(renderKovoRunHelp())
   for (const id of ORACLE_IDS) assert.ok(help.has(id), `${id} is missing from kovo-run --help`)
