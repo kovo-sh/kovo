@@ -17,6 +17,7 @@ import {
   webhookReadbackBound,
 } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citedSteps, withBaselinesAfterControl } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const CASE_ID = 'r305-p0-338977a7a1-review-latest-bom-array-unread-baseline-fp'
@@ -73,8 +74,8 @@ function stepOf(ex: CorpusExchange, body: string): ImpactStep {
 }
 
 function entriesOf(latestBaselineBody: string): ReceiptTranscriptEntry[] {
-  return corpus.exchanges.map((ex, idx) => {
-    const step = stepOf(ex, ex === unread ? latestBaselineBody : ex.body)
+  return withBaselinesAfterControl(corpus.exchanges).map((ex, idx) => {
+    const step = stepOf(ex, ex.id === unread.id ? latestBaselineBody : ex.body)
     return {
       exchangeId: ex.id,
       seq: idx + 1,
@@ -90,7 +91,13 @@ function entriesOf(latestBaselineBody: string): ReceiptTranscriptEntry[] {
 const bound = (entries: ReceiptTranscriptEntry[]): boolean => {
   const steps = entries.map(e => e.step)
   const probeIndex = steps.findIndex(s => s.arm === 'probe')
-  return webhookReadbackBound(steps, probeIndex, steps[probeIndex]!.requestJson)
+  const controlIndex = steps.findIndex(s => s.arm === 'control' && s.method === 'POST')
+  return webhookReadbackBound(
+    citedSteps(steps),
+    controlIndex,
+    probeIndex,
+    steps[probeIndex]!.requestJson,
+  )
 }
 const verdict = (entries: ReceiptTranscriptEntry[]) =>
   verifyReceipt(

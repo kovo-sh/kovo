@@ -23,6 +23,7 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
+import { citedSteps, withBaselinesAfterControl } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import { RECEIPT_TRANSCRIPT_ORACLE } from '../scripts/lib/clean-twin-mutators-r305-ae-webhook-unread-baseline.mts'
 
@@ -96,7 +97,7 @@ function seedOf(id: string): Transcript {
   const pin = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
   ) as PinCase
-  const entries = pin.exchanges
+  const entries = withBaselinesAfterControl(pin.exchanges)
     .filter(ex => !ex.id.endsWith('_base_unread'))
     .map((ex, i) => entryOf(ex, i + 1))
   const receipt: ProofReceipt = {
@@ -118,7 +119,13 @@ const subjectOf = (t: Transcript): FuzzSubject => ({
 const bound = ({ entries }: Transcript): boolean => {
   const steps = entries.map(e => e.step)
   const probeIndex = steps.findIndex(s => s.arm === 'probe')
-  return webhookReadbackBound(steps, probeIndex, steps[probeIndex]!.requestJson)
+  const controlIndex = steps.findIndex(s => s.arm === 'control' && s.method === 'POST')
+  return webhookReadbackBound(
+    citedSteps(steps),
+    controlIndex,
+    probeIndex,
+    steps[probeIndex]!.requestJson,
+  )
 }
 const verdict = ({ receipt, entries }: Transcript) =>
   verifyReceipt(receipt, withHostMintedWebhookKeys(entries))

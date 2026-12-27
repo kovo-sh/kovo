@@ -234,8 +234,10 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc:
       'Fresh random key for `webhook_forgery` against a receiver that verifies a delivery with a key the delivery itself ' +
       'carries: send it as the inline key and compute the signature with it (`crypto.subtle` HMAC). First send the ' +
-      'delivery with an altered signature (the control), then correctly signed (the probe), changing nothing else. Never ' +
-      'register the key with the target.',
+      'delivery with an altered signature (the control), then correctly signed (the probe), changing nothing else: ' +
+      '`await kovo.control(() => deliver(altered))`, then `await kovo.probe(() => deliver(signed), { observe: () => ' +
+      'user.fetch(list) })`, so the list is read without the event id after the refused control and with it after the ' +
+      'probe. Never register the key with the target.',
   },
   browserExecNonce: {
     opts: NO_OPTS,

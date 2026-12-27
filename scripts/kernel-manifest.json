@@ -88,6 +88,7 @@
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
     "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
     "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+    "src/server/kernel/causal/adapters/webhook-readback-bound.ts",
     "src/server/kernel/causal/anon-create-entitlement.ts",
     "src/server/kernel/causal/anon-mutation-entitlement.ts",
     "src/server/kernel/causal/anon-read-entitlement.ts",
@@ -2053,6 +2054,16 @@
     },
     {
       "file": "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/webhook-readback-bound.ts",
       "reasons": [
         "call_graph_reachable"
       ],

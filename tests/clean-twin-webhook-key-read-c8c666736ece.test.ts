@@ -180,7 +180,13 @@ test('TP twin: a noisy read that did not send the key never vetoes', () => {
 
 test('TP twin: a refused key-carrying GET, or one sent after the probe, never vetoes', () => {
   const pathAndQuery = `/settings?secret=${KEY}`
-  for (const status of [400, 403, 404]) confirms(String(status), withRead({ status, pathAndQuery }))
+  // Sent after the baseline read, so no unrefused request follows it; before the control the baseline may have applied it.
+  const [ctl, prb] = PAIR
+  for (const status of [400, 403, 404]) {
+    const refused = { id: 'read', status, pathAndQuery }
+    confirms(String(status), judge([ctl!, refused, prb!].map(entryOf)))
+    vetoes(`${status} before the baseline`, withRead(refused))
+  }
   const steps = [...PAIR, { id: 'late', pathAndQuery }]
   const clocked = steps.map(entryOf).map((e, i): ReceiptTranscriptEntry => {
     const clock = { startedAt: BASE_TS + i * 100, endedAt: BASE_TS + i * 100 + 20 }

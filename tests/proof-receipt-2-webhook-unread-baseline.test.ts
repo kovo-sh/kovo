@@ -15,6 +15,7 @@ import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citedSteps, withBaselinesAfterControl } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const CASE_ID = 'r305-p0-338977a7a1-webhook-unread-baseline-86bda0f3a1d2-fp'
@@ -72,8 +73,8 @@ function stepOf(ex: CorpusExchange, body = ex.body): ImpactStep {
 }
 
 function entriesOf(firstBaselineBody: string): ReceiptTranscriptEntry[] {
-  return corpus.exchanges.map((ex, idx) => {
-    const step = stepOf(ex, ex === unread ? firstBaselineBody : ex.body)
+  return withBaselinesAfterControl(corpus.exchanges).map((ex, idx) => {
+    const step = stepOf(ex, ex.id === unread.id ? firstBaselineBody : ex.body)
     return {
       exchangeId: ex.id,
       seq: idx + 1,
@@ -89,7 +90,13 @@ function entriesOf(firstBaselineBody: string): ReceiptTranscriptEntry[] {
 const bound = (entries: ReceiptTranscriptEntry[]): boolean => {
   const steps = entries.map(e => e.step)
   const probeIndex = steps.findIndex(s => s.arm === 'probe')
-  return webhookReadbackBound(steps, probeIndex, steps[probeIndex]!.requestJson)
+  const controlIndex = steps.findIndex(s => s.arm === 'control' && s.method === 'POST')
+  return webhookReadbackBound(
+    citedSteps(steps),
+    controlIndex,
+    probeIndex,
+    steps[probeIndex]!.requestJson,
+  )
 }
 const verdict = (entries: ReceiptTranscriptEntry[]) =>
   verifyReceipt(

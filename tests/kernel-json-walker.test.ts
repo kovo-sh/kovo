@@ -39,6 +39,7 @@ import {
   VERIFY_PAYLOAD_MAX_LEAF_DEPTH,
   WITNESS_RESPONSE_MAX_JSON_LEAVES,
 } from '../src/server/run-safety-budgets.ts'
+import { citedSteps } from './helpers/webhook-delivery-readback.ts'
 
 const EDGE = 'https://edge.example.test'
 const SIGNING_KEY = 'da2-k3-kernel-json-walker-test-signing-key-0123456789'
@@ -527,6 +528,14 @@ test('@kernel W4 webhookReadbackBound: a delivery past the walk budget never bin
   })
   const evt = 'evt_7Qm2xK9p'
   const steps = [
+    at({
+      id: 'ctl',
+      method: 'POST',
+      pathAndQuery: '/webhooks/settlement',
+      status: 401,
+      startedAt: 20,
+      endedAt: 30,
+    }),
     at({ id: 'base', startedAt: 50, endedAt: 60, json: { data: [] } }),
     at({
       id: 'prb',
@@ -544,6 +553,9 @@ test('@kernel W4 webhookReadbackBound: a delivery past the walk budget never bin
     }),
   ]
   const delivery = { event_id: evt, reference: 'invoice-77-settled' }
-  assert.equal(webhookReadbackBound(steps, 1, nestIn(6, delivery)), true)
-  assert.equal(webhookReadbackBound(steps, 1, { ...delivery, pad: pastCeiling('x') }), false)
+  assert.equal(webhookReadbackBound(citedSteps(steps), 0, 2, nestIn(6, delivery)), true)
+  assert.equal(
+    webhookReadbackBound(citedSteps(steps), 0, 2, { ...delivery, pad: pastCeiling('x') }),
+    false,
+  )
 })

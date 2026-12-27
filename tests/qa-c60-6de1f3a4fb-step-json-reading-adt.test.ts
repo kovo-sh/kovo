@@ -52,6 +52,7 @@ import {
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
 import { verifyWithOwnerEvidence } from './helpers/auth-bypass-owner-evidence.ts'
+import { citedSteps } from './helpers/webhook-delivery-readback.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -190,8 +191,9 @@ describe('proof-receipt-2 webhookReadbackBound: an unread pre-probe baseline vet
     endedAt: T0 + ex.startedAtOffsetMs + 20,
   })
   const bound = (second: ImpactStep): boolean => {
-    const steps = [stepOf(b1), second, stepOf(ctl), stepOf(probe), stepOf(rb)]
-    return webhookReadbackBound(steps, 3, steps[3]!.requestJson)
+    const at = (s: ImpactStep, ms: number) => ({ ...s, startedAt: T0 + ms, endedAt: T0 + ms + 20 })
+    const steps = [stepOf(ctl), at(stepOf(b1), 130), at(second, 160), stepOf(probe), stepOf(rb)]
+    return webhookReadbackBound(citedSteps(steps), 0, 3, steps[3]!.requestJson)
   }
 
   test('clean twin: both readable baselines lack the id, so the delivered record binds', () => {

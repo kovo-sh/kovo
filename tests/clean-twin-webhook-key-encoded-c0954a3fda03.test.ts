@@ -129,10 +129,14 @@ test('a refused key write counts only when an unrefused request may have applied
   )
   const [control, probe] = [delivery('control', KEY), delivery('probe', KEY)]
   vetoes('approved between the arms', judgeAll(inOrder([refused, control, approve, probe])))
-  confirms('never approved', judge(refused))
-  confirms('the approval was refused too', judge(refused, entryOf('approve', { status: 403 })))
-  confirms('the other write came first', judge(approve, refused))
-  confirms('approved after the probe', judgeAll(inOrder([refused, control, probe, approve])))
+  // The baseline read directly after the control is unrefused too, so it may have applied an earlier refused write.
+  vetoes('refused before the baseline', judge(refused))
+  const between = (...sent: ReceiptTranscriptEntry[]) =>
+    judgeAll(inOrder([control, ...sent, probe]))
+  confirms('never approved', between(refused))
+  confirms('the approval was refused too', between(refused, entryOf('approve', { status: 403 })))
+  confirms('the other write came first', between(approve, refused))
+  confirms('approved after the probe', judgeAll(inOrder([control, refused, probe, approve])))
   const plain = entryOf('save', { status: 403, requestJson: { label: 'billing' } })
   confirms('the refused write sent no key', judge(plain, approve))
   const onHook = { route: HOOK, pathAndQuery: HOOK, requestJson: { signing_key: KEY } }

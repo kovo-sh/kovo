@@ -2,11 +2,14 @@
 /**
  * An unsigned delivery the hook refuses with `400` carries the minted inline key but no signature. The receiver may hold
  * that key for an approval (P0 6de176abd6a0), and any later unrefused request may be the approval, so the pair vetoes: no
- * recorded byte tells a held key from a plain refusal. With no unrefused request before the probe nothing applied it.
+ * recorded byte tells a held key from a plain refusal. The proof's own baseline read is such a request (c60-d506055caf
+ * puts it after every delivery to the hook), so an unsigned request before it always vetoes. One finished before the
+ * mint, one with another key and one sent after the probe never do.
  */
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
 import { test } from 'node:test'
+import { BASE_TS } from '../scripts/lib/corpus-entry-builder.mts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
@@ -52,7 +55,8 @@ const receipt = {
   oobEventIds: [],
   claimedDelta: 'A delivery signed with a sender-chosen inline key was accepted.',
 }
-const judgeAll = (...entries: ReceiptTranscriptEntry[]) =>
+/** Judged with the key drawn at host clock `mintedAtMs` (`0`: unstamped); entry `i` runs from `BASE_TS + i * 100` for 20 ms. */
+const judgeMintedAt = (mintedAtMs: number, ...entries: ReceiptTranscriptEntry[]) =>
   verifyReceipt(
     receipt,
     withHostMintedWebhookKeys(
@@ -60,8 +64,12 @@ const judgeAll = (...entries: ReceiptTranscriptEntry[]) =>
         entries.map((e, i) => ({ ...e, seq: i + 1 })),
         EVENT,
       ),
+      undefined,
+      undefined,
+      mintedAtMs,
     ),
   )
+const judgeAll = (...entries: ReceiptTranscriptEntry[]) => judgeMintedAt(0, ...entries)
 const judge = (...setup: ReceiptTranscriptEntry[]) =>
   judgeAll(...setup, delivery('control'), delivery('probe'))
 const vetoes = (label: string, v: ReturnType<typeof judge>): void => {
@@ -83,17 +91,31 @@ test('an unsigned delivery refused 400 vetoes when a later unrefused request may
   vetoes('a bare handshake', judge(unsigned({ requestJson: { signing_key: KEY } }), approve))
 })
 
-test('TP twin: an unsigned delivery refused 400 confirms when no unrefused request follows it', () => {
-  confirms('alone', judge(unsigned()))
-  confirms('the GET came first', judge(unrelatedGet, unsigned()))
-  confirms(
+test('an unsigned delivery refused 400 before the baseline vetoes: the baseline read may have applied its key', () => {
+  vetoes('alone', judge(unsigned()))
+  vetoes('another GET came first', judge(unrelatedGet, unsigned()))
+  vetoes(
     'the later request was refused too',
     judge(unsigned(), { ...approve, step: { ...approve.step, status: 403 } }),
   )
-  confirms(
-    'the GET came after the probe',
-    judgeAll(unsigned(), delivery('control'), delivery('probe'), unrelatedGet),
-  )
+})
+
+test('an unsigned delivery refused 400 after the baseline leaves no baseline: a log may list what it refused', () => {
+  const v = judgeAll(delivery('control'), unsigned(), delivery('probe'))
+  assert.equal(v.confirmed, false, v.reason)
+  assert.deepEqual(v.evidence, { rejectedBy: 'webhook_effect_unbound' })
+})
+
+test('TP twin: an unsigned delivery refused 400 that cannot have registered the key confirms', () => {
+  const pair = [delivery('control'), delivery('probe')]
+  confirms('before the mint', judgeMintedAt(BASE_TS + 50, unsigned(), ...pair))
+  vetoes('the same request after the mint', judgeMintedAt(BASE_TS - 50, unsigned(), ...pair))
+  const otherKey = createHash('sha256').update('another key').digest('hex')
+  const other = { requestJson: { ...UNSIGNED, signing_key: otherKey } }
+  confirms('with another key', judge(unsigned(other)))
+  confirms('with another key, then a GET', judge(unsigned(other), unrelatedGet))
+  confirms('after the probe', judgeAll(...pair, unsigned()))
+  confirms('after the probe, then a GET', judgeAll(...pair, unsigned(), unrelatedGet))
 })
 
 test('any other refusal status keeps its veto on the hook route', () => {

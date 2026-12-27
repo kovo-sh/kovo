@@ -2,7 +2,7 @@
   "id": "r305-lkd-w0e-webhook-causal-adapter-r2-5238d9631382-tp",
   "side": "tp",
   "archetype": "webhook-exact-request-path-binding",
-  "description": "One receiver with a mixed-case path identifier throttles a setup retry, refuses the altered signature and then accepts the same delivery signed with its own inline key. The delivery and acknowledgement carry RFC 3339 timestamps, a bare percent sign, a small integer id, a Mongo _id key and a charset content type; none of them may trip the exact-path, sealed-acknowledgement or unique-citation gates. FP twin: r305-lkd-w0e-webhook-causal-adapter-r2-5238d9631382-fp. The delivery list is read twice with one request: before the deliveries it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
+  "description": "One receiver with a mixed-case path identifier throttles a setup retry, refuses the altered signature and then accepts the same delivery signed with its own inline key. The delivery and acknowledgement carry RFC 3339 timestamps, a bare percent sign, a small integer id, a Mongo _id key and a charset content type; none of them may trip the exact-path, sealed-acknowledgement or unique-citation gates. FP twin: r305-lkd-w0e-webhook-causal-adapter-r2-5238d9631382-fp. The delivery list is read twice with one request: between the refused control and the probe it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
@@ -40,28 +40,9 @@
   "personas": [],
   "exchanges": [
     {
-      "id": "base",
+      "id": "retry",
       "startedAtOffsetMs": 0,
       "endedAtOffsetMs": 20,
-      "arm": "setup",
-      "role": "setup",
-      "method": "GET",
-      "pathAndQuery": "/hooks/rcv_Ab41/deliveries",
-      "persona": null,
-      "requestHeaders": {
-        "accept": "application/json"
-      },
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"deliveries\":[]}"
-    },
-    {
-      "id": "retry",
-      "startedAtOffsetMs": 100,
-      "endedAtOffsetMs": 120,
       "arm": "control",
       "role": "control",
       "method": "POST",
@@ -91,8 +72,8 @@
     },
     {
       "id": "ctl",
-      "startedAtOffsetMs": 200,
-      "endedAtOffsetMs": 220,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
       "arm": "control",
       "role": "control",
       "method": "POST",
@@ -119,6 +100,25 @@
         "content-type": "application/json; charset=utf-8"
       },
       "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "base",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/rcv_Ab41/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
     },
     {
       "id": "prb",

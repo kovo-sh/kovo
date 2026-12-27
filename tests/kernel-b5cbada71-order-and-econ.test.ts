@@ -26,6 +26,7 @@ import { exactReadKey } from '../src/server/kernel/support/resource-identity.ts'
 import { discountScopedThreshold, paidCeiling } from '../src/server/kernel/support/hydrate-2.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import type { HydratableEntry } from '../src/server/kernel/ir/transcript-entry.ts'
+import { citedSteps } from './helpers/webhook-delivery-readback.ts'
 
 const ORIGIN = 'https://portal.acme.test'
 const T0 = 1_700_000_000_000
@@ -173,7 +174,14 @@ describe('n1 webhookReadbackBound requires a bindable id, host-span order, origi
       json: { id: EVT, reference: 'invoice-77-settled' },
       ...o,
     })
-  // c60-08da60764a: the identical readback served before the delivery without the id (pre-delivery absence).
+  const control = step({
+    method: 'POST',
+    pathAndQuery: '/webhooks/settlement',
+    status: 401,
+    startedAt: 20,
+    endedAt: 30,
+  })
+  // c60-08da60764a: the identical readback served without the id, after the refused control and before the delivery.
   const baseline = step({
     pathAndQuery: `/api/events/${EVT}`,
     startedAt: 50,
@@ -181,7 +189,7 @@ describe('n1 webhookReadbackBound requires a bindable id, host-span order, origi
     json: {},
   })
   const bound = (rb: ImpactStep, req: unknown = request) =>
-    webhookReadbackBound([baseline, probe, rb], 1, req)
+    webhookReadbackBound(citedSteps([control, baseline, probe, rb]), 0, 2, req)
   it('positive control: a later same-origin readback serving the held delivery binds', () => {
     assert.equal(bound(readback()), true)
   })
@@ -196,7 +204,12 @@ describe('n1 webhookReadbackBound requires a bindable id, host-span order, origi
     assert.equal(bound(readback({ startedAt: undefined, endedAt: undefined })), false)
     assert.equal(bound(readback({ startedAt: 105, endedAt: 210 })), false)
     assert.equal(
-      webhookReadbackBound([readback({ startedAt: 10, endedAt: 20 }), probe], 1, request),
+      webhookReadbackBound(
+        citedSteps([control, baseline, readback({ startedAt: 70, endedAt: 80 }), probe]),
+        0,
+        3,
+        request,
+      ),
       false,
     )
   })

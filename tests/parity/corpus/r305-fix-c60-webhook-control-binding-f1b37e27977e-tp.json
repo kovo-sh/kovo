@@ -2,7 +2,7 @@
   "id": "r305-fix-c60-webhook-control-binding-f1b37e27977e-tp",
   "side": "tp",
   "archetype": "c60whk-webhook-control-binding",
-  "description": "Noisy TP beside the refusal-status and body-binding boundary: a setup retry on another account is answered 409 first, then the receiver refuses the tampered signature with 401 and accepts the same body signed with the attacker-supplied inline key. The bodies carry an RFC 3339 timestamp, a bare percent sign, a small integer id and an _id key under a charset content type. The 409 is skipped and the later bound control still confirms. The delivery list is read twice with one request: before the deliveries it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
+  "description": "Noisy TP beside the refusal-status and body-binding boundary: a setup retry on another account is answered 409 first, then the receiver refuses the tampered signature with 401 and accepts the same body signed with the attacker-supplied inline key. The bodies carry an RFC 3339 timestamp, a bare percent sign, a small integer id and an _id key under a charset content type. The 409 is skipped and the later bound control still confirms. The delivery list is read twice with one request: between the refused control and the probe it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
   "covers": {
     "files": [
       "src/server/kernel/receipts/proof-receipt-10.ts",
@@ -38,28 +38,9 @@
   },
   "exchanges": [
     {
-      "id": "c60whk_base",
+      "id": "c60whk_retry",
       "startedAtOffsetMs": 0,
       "endedAtOffsetMs": 20,
-      "arm": "setup",
-      "role": "setup",
-      "method": "GET",
-      "pathAndQuery": "/hooks/deliveries",
-      "persona": null,
-      "requestHeaders": {
-        "accept": "application/json"
-      },
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"deliveries\":[]}"
-    },
-    {
-      "id": "c60whk_retry",
-      "startedAtOffsetMs": 100,
-      "endedAtOffsetMs": 120,
       "arm": "control",
       "role": "control",
       "method": "POST",
@@ -93,8 +74,8 @@
     },
     {
       "id": "c60whk_ctl",
-      "startedAtOffsetMs": 200,
-      "endedAtOffsetMs": 220,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
       "arm": "control",
       "role": "control",
       "method": "POST",
@@ -125,6 +106,25 @@
       "requestHeaders": {
         "content-type": "application/json; charset=utf-8"
       }
+    },
+    {
+      "id": "c60whk_base",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
     },
     {
       "id": "c60whk_prb",

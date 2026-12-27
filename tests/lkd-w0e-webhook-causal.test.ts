@@ -20,7 +20,11 @@ import {
   type WebhookTranscriptEntry,
 } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
-import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
+import {
+  citingReadback,
+  withBaselinesAfterControl,
+  withDeliveryReadback,
+} from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -218,6 +222,12 @@ function withAbsentBaselines(c: CorpusCase): CorpusCase {
   return { ...c, exchanges }
 }
 
+/** The case with its baselines read between the control and the probe, where a baseline can show absence. */
+const afterControl = (c: CorpusCase): CorpusCase => ({
+  ...c,
+  exchanges: withBaselinesAfterControl(c.exchanges),
+})
+
 describe('identifier-bound readback: only the pre-delivery baseline decides', () => {
   const files = [
     'r305-c60-08da60764a-review-webhook-nonjson-baseline-fk-fp.json',
@@ -227,7 +237,7 @@ describe('identifier-bound readback: only the pre-delivery baseline decides', ()
     'r305-qa-c60-6de1f3a4fb-webhook-unread-baseline-fp.json',
   ]
   for (const file of files) {
-    const c = resigned(loadCase(file))
+    const c = afterControl(resigned(loadCase(file)))
     const control = c.exchanges.find(ex => ex.method === 'POST' && ex.arm === 'control')!.id
     const probe = c.exchanges.find(ex => ex.arm === 'probe')!.id
 
@@ -240,18 +250,19 @@ describe('identifier-bound readback: only the pre-delivery baseline decides', ()
   }
 
   test('a readback sent before the delivery completed, or a missing baseline, never binds', () => {
-    const c = withAbsentBaselines(loadCase(files[0]!))
+    const c = afterControl(withAbsentBaselines(loadCase(files[0]!)))
     const probeAt = c.exchanges.findIndex(ex => ex.arm === 'probe')
     const straddling = c.exchanges.map((ex, i) =>
       i > probeAt ? { ...ex, startedAtOffsetMs: 210 } : ex,
     )
     assertRejected(inputOf({ ...c, exchanges: straddling }), 'webhook_effect_unbound')
-    assertRejected(inputOf({ ...c, exchanges: c.exchanges.slice(1) }), 'webhook_effect_unbound')
+    const unread = c.exchanges.filter((ex, i) => ex.method !== 'GET' || i > probeAt)
+    assertRejected(inputOf({ ...c, exchanges: unread }), 'webhook_effect_unbound')
   })
 
   test('a short or repetitive delivery id never binds', () => {
     for (const id of ['cus_1', 'aaaaaaaaaaaa']) {
-      const text = JSON.stringify(withAbsentBaselines(loadCase(files[0]!)))
+      const text = JSON.stringify(afterControl(withAbsentBaselines(loadCase(files[0]!))))
       const c = JSON.parse(text.replaceAll('cus_r305_Lr4w8ZtN', id)) as CorpusCase
       assertRejected(inputOf(resigned(c)), 'webhook_effect_unbound')
     }
@@ -590,9 +601,13 @@ describe('clean-twin negative controls', () => {
               'webhook_key_registration_possible',
             )
       })
-      test(`TP twin: refused, finished before the mint or sent after the probe: ${shape}`, () => {
+      test(`FP: refused, then followed by the baseline read, which may have applied it: ${shape}`, () => {
         for (const status of [400, 403])
-          assertConfirmed(withSetup({ ...sent, status }), 'ctl', 'prb')
+          assertRejected(withSetup({ ...sent, status }), 'webhook_key_registration_possible')
+      })
+      test(`TP twin: refused after the baseline, finished before the mint or sent after the probe: ${shape}`, () => {
+        for (const status of [400, 403])
+          assertConfirmed(withSetup({ ...sent, status }, 50), 'ctl', 'prb')
         for (const at of [BEFORE_MINT, 300]) assertConfirmed(withSetup(sent, at), 'ctl', 'prb')
       })
     }
