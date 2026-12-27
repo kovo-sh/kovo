@@ -278,9 +278,11 @@ function requestBodyOf(p: FactEvidenceProjection, x: CustodyArm): string | null 
  * capability is a by-design capability-gated upload, so the probe must carry nothing a principal handed it, fail closed:
  *  - structurally: no query, no URL userinfo, only well-formed transport request headers, and no consumed capability;
  *  - by value: on its path, every header value and its whole request body, no capability any exchange emitted, no
- *    credential header or `Set-Cookie` value of a credentialed exchange, and (path and body) no id-grade token a
- *    credentialed exchange not after the probe was served in its body or any response header value (an unattested
- *    share / upload token, a resumable-upload session URI in `Location`).
+ *    credential header or `Set-Cookie` value of a credentialed exchange, and (path and body) no id-grade token any
+ *    exchange not after the probe was served in its body or any response header value (an unattested share / upload
+ *    token, a resumable-upload session URI in `Location`). R3-05 P0 c90e04df3f5f: a credential-free exchange counts too
+ *    (an enrolment or token exchange issues the credential the probe's body then presents), except for a token its own
+ *    target or body already sent: an echo (a refusal naming its route's id) hands out nothing.
  */
 function probeCarriesNothingHanded(
   p: FactEvidenceProjection,
@@ -298,24 +300,30 @@ function probeCarriesNothingHanded(
   const body = requestBodyOf(p, probe)
   if (body === null) return false
   const sent = [f.pathAndQuery, ...headers.map(h => h[1]), body]
+  const ids = [f.pathAndQuery, body].flatMap(idRuns).filter(isValidBaselineObjectId)
   const secrets: string[] = []
-  const served: string[] = []
   for (const x of ledger) {
     secrets.push(...x.fact.emittedCapabilities)
-    if (x.ref === probe.ref || credentialFree(p, x)) continue
-    secrets.push(...credentialHeaderEntries(x.fact).flatMap(([, v]) => credentialParts(v)))
-    const cookies = p.view.wireHeaders(x.ref, 'response', 'set-cookie')
-    if ('kind' in cookies) return false
-    secrets.push(...cookies.flatMap(c => credentialParts(p.view.read(c).split(';', 1)[0]!)))
+    if (x.ref === probe.ref) continue
+    const anonymous = credentialFree(p, x)
+    if (anonymous && ids.length === 0) continue
+    const lines = p.view.wireHeaders(x.ref, 'response', 'set-cookie')
+    if ('kind' in lines) return false
+    const cookies = lines.map(c => p.view.read(c))
+    if (!anonymous) {
+      secrets.push(...credentialHeaderEntries(x.fact).flatMap(([, v]) => credentialParts(v)))
+      secrets.push(...cookies.flatMap(c => credentialParts(c.split(';', 1)[0]!)))
+    }
     if (p.view.order(x.ref, probe.ref) === 'after') continue
     const text = bodyOf(p, x)
     if (text === null) return false
     // R3-05 review: a resumable-upload mint serves its session URI in a header (`Location`) over an empty body.
-    served.push(text, ...Object.values(x.fact.responseHeaders))
+    const served = [text, ...cookies, ...Object.values(x.fact.responseHeaders)]
+    const own = anonymous ? [x.fact.pathAndQuery, requestBodyOf(p, x) ?? ''] : []
+    const carried = (planes: readonly string[], id: string) => planes.some(s => carriesToken(s, id))
+    if (ids.some(id => carried(served, id) && !carried(own, id))) return false
   }
-  if (secrets.some(v => sent.some(s => carriesToken(s, v)))) return false
-  const ids = [f.pathAndQuery, body].flatMap(idRuns).filter(isValidBaselineObjectId)
-  return !ids.some(id => served.some(s => carriesToken(s, id)))
+  return !secrets.some(v => sent.some(s => carriesToken(s, v)))
 }
 
 /** The arms' wire roles (module doc); `ownerAfter` and `ownerAuthAfter` may be one exchange, nothing else repeats. */
