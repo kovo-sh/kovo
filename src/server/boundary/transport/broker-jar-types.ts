@@ -12,7 +12,7 @@ import type { JarLifecycle } from './broker-jar-policy.ts'
 
 /**
  * DJ-RCP S2: the process-wide principal lineage registry (jar incarnations, per-persona hop / channel intervals). The
- * browser channels (`scoped-browser-ws-tap.ts`, `cross-site-browser-session.ts`) share it with every broker; each broker
+ * browser channels (`scoped-browser-ws-tap.ts`, `cross-site-chromium-session.ts`) share it with every broker; each broker
  * releases a run's counters in `disposeRun` (later values restart above the released ones). A leaf module: the browser
  * layer reads it without importing the broker class chain.
  */
