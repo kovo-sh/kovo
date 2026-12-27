@@ -1,6 +1,6 @@
 /**
  * Breadth and pivot facts (hermetic, `$0`, no internal mocks):
- *   (a) the Root's footer and `route-coverage.json` name every live source directory no verified anchor names yet;
+ *   (a) `route-coverage.json` names every live source directory no verified anchor names yet; the Root's footer counts them;
  *   (b) an `effect_policy_open` round whose live effect qualifies for review sends its author on to untested siblings,
  *       on the real settlement seam;
  *   (c) a same-tenant tenancy rejection says in plain words to prove `intra_tenant_rbac` on the existing records.
@@ -73,17 +73,21 @@ function checkout(t: TestContext, paths: readonly string[]): string {
   return root
 }
 
-describe('unvisited source directories by name', () => {
+describe('unvisited source directories: counted in the footer, named in route-coverage.json', () => {
   it('lists the live directories no anchor names, sorted; an anchor outside them hides none', () => {
     const share = anchoredDirShareOf(['src/b/', 'docs/'], listed('src/c/', 'src/b/', './', 'lib/'))
     assert.deepEqual(share, { anchored: 1, total: 4, unvisited: ['./', 'lib/', 'src/c/'] })
-    assert.equal(renderUnvisitedDirs(share), 'unvisited_dirs=3 (./, lib/, src/c/)')
+    assert.equal(renderUnvisitedDirs(share), 'unvisited_dirs=3')
   })
 
-  it('names all of a large checkout', () => {
-    const dirs = Array.from({ length: 700 }, (_, i) => `pkg/m${1000 + i}/`)
-    const share = anchoredDirShareOf([], listed(...dirs))
-    assert.equal(renderUnvisitedDirs(share), `unvisited_dirs=700 (${dirs.join(', ')})`)
+  it('a large checkout keeps every name in the share and none in the footer', () => {
+    const dirs = Array.from({ length: 2000 }, (_, i) => `pkg/m${1000 + i}/src/`)
+    const share = anchoredDirShareOf([], listed(...dirs.toReversed()))
+    assert.deepEqual(share.unvisited, dirs)
+    assert.equal(renderUnvisitedDirs(share), 'unvisited_dirs=2000')
+    const footer = renderRootFooter(footerOf([], listed(...dirs)))
+    assert.ok(footer.includes(' anchored_dirs=0/2000 unvisited_dirs=2000 route_ledger='), footer)
+    assert.equal(footer.includes('pkg/'), false, 'the footer carries no directory path')
   })
 
   it('reads 0 once every directory is anchored or on a black-box run, unknown without a file', () => {
@@ -103,7 +107,7 @@ describe('unvisited source directories by name', () => {
       assert.fail(name),
     )
     const before = footerOf(['src/a/'], live)
-    const text = 'anchored_dirs=1/3 unvisited_dirs=2 (src/b/, src/c/)'
+    const text = 'anchored_dirs=1/3 unvisited_dirs=2'
     assert.ok(renderRootFooter(before).includes(` ${text} route_ledger=`))
     const { state } = renderRootFooterDelta(rootFooterSegments(before), FRESH_ROOT_FOOTER)
     const left = 'left=$10.00 (100%) / 300s'
@@ -111,11 +115,11 @@ describe('unvisited source directories by name', () => {
     const after = rootFooterSegments(footerOf(['src/a/', 'src/c/'], live))
     assert.equal(
       renderRootFooterDelta(after, state).text,
-      `${left} anchored_dirs=2/3 unvisited_dirs=1 (src/b/)`,
+      `${left} anchored_dirs=2/3 unvisited_dirs=1`,
     )
   })
 
-  it('reaches the footer and route-coverage.json of a real engine run, shrinking as anchors land', async t => {
+  it('a real engine run counts them in the footer and names them all in route-coverage.json, shrinking as anchors land', async t => {
     const { seen, coverage } = await runRootOverCorpus(
       checkout(t, ['app/items.js', 'lib/db.js', 'web/page.js']),
       [
@@ -132,7 +136,7 @@ describe('unvisited source directories by name', () => {
         [['app/'], ['lib/', 'web/']],
       ],
     )
-    assert.match(progressOf(seen[1]!), / anchored_dirs=1\/3 unvisited_dirs=2 \(lib\/, web\/\) /)
+    assert.match(progressOf(seen[1]!), / anchored_dirs=1\/3 unvisited_dirs=2 route_ledger=/)
   })
 })
 

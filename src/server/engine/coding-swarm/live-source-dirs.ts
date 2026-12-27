@@ -99,9 +99,9 @@ export function anchoredDirShareOf(
 export const renderAnchoredDirs = ({ anchored, total }: AnchoredDirShare): string =>
   `anchored_dirs=${anchored}/${total ?? 'unknown'}`
 
-/** `unvisited_dirs=<n> (<dir>, ...)`, every name (`unknown`: no file in the checkout; `0`: none left, or black-box). */
-export function renderUnvisitedDirs({ total, unvisited }: AnchoredDirShare): string {
-  if (total === null || unvisited === null) return 'unvisited_dirs=unknown'
-  if (unvisited.length === 0) return 'unvisited_dirs=0'
-  return `unvisited_dirs=${unvisited.length} (${unvisited.join(', ')})`
-}
+/**
+ * `unvisited_dirs=<n>` (`unknown`: no file in the checkout; `0`: none left, or black-box). The count only: the footer is
+ * resent every turn, so the names stay in `route-coverage.json` (`unvisitedDirs`), which the footer points to.
+ */
+export const renderUnvisitedDirs = ({ unvisited }: AnchoredDirShare): string =>
+  `unvisited_dirs=${unvisited?.length ?? 'unknown'}`
