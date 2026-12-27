@@ -461,14 +461,16 @@ function isIpv4(run: string): boolean {
 
 /**
  * The value, on any request plane, may be a key or code an answer issued: an id-grade run, or a shorter or all-digit one
- * (an access code, a one-time code). A plain name (`qa-reviewer`), a flag and an IP address are none.
+ * (an access code, a one-time code), however it is grouped (`482 139`). A plain name (`qa-reviewer`), a flag, an IP
+ * address and a path of short segments (`/admin/v2`) are none.
  */
 function mayBeIssued(value: string): boolean {
   const isCode = (run: string): boolean =>
     run.length >= MIN_ISSUED_CODE_CHARS && [...run].some(isDigit)
-  return value
-    .split(NON_ID_CHARS)
-    .some(run => !isIpv4(run) && (isCode(run) || isValidBaselineObjectId(run)))
+  return value.split('/').some(segment => {
+    const runs = segment.split(NON_ID_CHARS).filter(run => !isIpv4(run))
+    return isCode(runs.join('')) || runs.some(isValidBaselineObjectId)
+  })
 }
 
 /**
@@ -637,14 +639,26 @@ function isRecordField(record: RecordKind | undefined, key: string): boolean {
   return record === 'plain' || slot === 'title'
 }
 
-/** The member states how its object is doing: a filled scalar in a slot that describes nothing, or one bare word or flag. */
-function isStateMember([key, value]: readonly [string, unknown]): boolean {
+/** A flag, or words of letters however they are joined (`queued`, `in_progress`, `in-progress`). */
+const isStateWord = (v: DataLeaf['value']): boolean =>
+  isBareWord(typeof v === 'string' ? v.replaceAll('_', '').replaceAll('-', '') : v)
+
+/** The member states how its object is doing: a filled scalar in a slot that describes nothing, or one state word. */
+function isStateScalar([key, value]: readonly [string, unknown]): boolean {
   if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
     return false
   if (String(value).trim() === '' || isIdentifierKey(key)) return false
   const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
-  return (slot !== undefined && !DESCRIBING_SLOTS.has(slot)) || isBareWord(value)
+  return (slot !== undefined && !DESCRIBING_SLOTS.has(slot)) || isStateWord(value)
 }
+
+/** {@link isStateScalar}, on the object itself or one object down (`status: { state: "queued" }`). */
+const isStateMember = (entry: readonly [string, unknown]): boolean =>
+  isStateScalar(entry) ||
+  (typeof entry[1] === 'object' &&
+    entry[1] !== null &&
+    !Array.isArray(entry[1]) &&
+    Object.entries(entry[1]).some(isStateScalar))
 
 /** The object names itself by an identifier more specific than one bare word (`id: "postgres"` names a dependency). */
 const identifiesItself = (o: object): boolean =>

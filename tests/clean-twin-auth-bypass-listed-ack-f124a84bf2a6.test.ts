@@ -75,6 +75,11 @@ for (const [family, count, refusals] of [
 test('FP: each committed pin rejects on its own guard', () => {
   assert.equal(codeOf(LISTED), 'auth_bypass_no_private_data')
   assert.equal(codeOf(CUT), 'auth_bypass_ledger_unsealed')
+  for (const [pin, code] of [
+    ['listed-snake-state', 'auth_bypass_handle_stub'],
+    ['grouped-access-code', 'auth_bypass_ledger_unsealed'],
+  ] as const)
+    assert.equal(codeOf(readCase(`r305-review-auth-bypass-${pin}-156b9ae53d-fp.json`)), code)
 })
 
 const withProbe = (c: AuthBypassPinCase, patch: object): AuthBypassPinCase => ({
@@ -103,6 +108,7 @@ test('TP twin: beside the cut page, a value no answer issues confirms, and a who
     { 'x-forwarded-for': '127.0.0.1' },
     { 'x-forwarded-for': '10.0.0.1, 127.0.0.1' },
     { 'x-debug': '1' },
+    { 'x-original-url': '/admin/v2' },
   ])
     assert.equal(
       codeOf(withProbe(CUT, { requestHeaders })),
