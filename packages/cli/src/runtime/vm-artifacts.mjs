@@ -5,6 +5,7 @@
 // host glibc floor. Zero dependencies and zero child processes: `.apk` files are concatenated gzip tar segments,
 // unpacked here with node:zlib and a small tar reader. Every download and file write goes through the injected `ctx`.
 import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
 import { arch as osArch } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { gunzipSync } from 'node:zlib'
@@ -20,12 +21,23 @@ const READ_CHUNK_BYTES = 1 << 20
  * @typedef {'x86_64' | 'aarch64'} VmArch
  * @typedef {{ name: string, version: string, repo: 'main' | 'community', size: number, sha256: string }} PinnedApk
  * @typedef {{ file: string, size: number, sha256: string, sha512: string }} PinnedImage
- * @typedef {{ arch: VmArch, qemuVersion: string, apks: readonly PinnedApk[], image: PinnedImage }} VmManifest
+ * @typedef {{ path: string, sha256: string }} PinnedExecutable an unpacked file Kovo executes, relative to the root
+ * @typedef {{ arch: VmArch, qemuVersion: string, apks: readonly PinnedApk[], executables: readonly PinnedExecutable[],
+ *   image: PinnedImage }} VmManifest
+ * @typedef {{ name: string, binary: string }} MuslLauncher `bin/<name>` runs `binary` through the musl loader
+ * @typedef {VmManifest & { launchers: readonly MuslLauncher[] }} SnapshotHostManifest
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ argv: string[], env: Record<string, string> }} Launcher
  * @typedef {{ kind: 'ready', qemu: Launcher, qemuImg: Launcher, baseImage: string, firmware: string }} VmArtifactsReady
  * @typedef {{ kind: 'failed', reason: string, remediation: Remediation[] }} VmArtifactsFailed
  * @typedef {VmArtifactsReady | VmArtifactsFailed} VmArtifactsResult
+ * @typedef {{ kind: 'ready', qemu: Launcher, qemuImg: Launcher, baseImage: string, firmware: string,
+ *   launchers: Record<string, string> }} SnapshotHostReady `launchers`: absolute wrapper path by name
+ * @typedef {'unsupported_arch' | 'kvm_absent' | 'kvm_denied' | 'bundle_missing' | 'executable_missing'
+ *   | 'executable_sha256_mismatch' | 'launcher_invalid' | 'guest_image_missing' | 'guest_image_sha256_mismatch'} SnapshotGapReason
+ * @typedef {{ reason: SnapshotGapReason, detail: string }} SnapshotGap
+ * @typedef {{ kind: 'kvm_snapshot', host: SnapshotHostReady }
+ *   | { kind: 'cold_docker_only', reason: SnapshotGapReason, gaps: SnapshotGap[] }} SnapshotHostReadiness
  * @typedef {{ step: 'download', file: string, bytes: number, totalBytes: number, overallBytes: number,
  *     overallTotalBytes: number }
  *   | { step: 'verify', file: string }
@@ -48,10 +60,16 @@ function apk(name, version, repo, size, sha256) {
   return Object.freeze({ name, version, repo, size, sha256 })
 }
 
+/** @returns {PinnedExecutable} */
+function executable(path, sha256) {
+  return Object.freeze({ path, sha256 })
+}
+
 /**
  * Alpine v3.25 pins. The closure was resolved from the official APKINDEX (`so:` dependencies of qemu-system-<arch>,
  * qemu-img, the `qemu` data package that carries `usr/share/qemu` (SeaBIOS, iPXE `efi-*.rom`, kvmvapic) and musl);
  * each apk was checked against its APKINDEX `C:Q1` control-segment SHA-1 and size, then its SHA-256 recorded here.
+ * `executables` pins the SHA-256 of each unpacked file Kovo runs, taken from those verified apks.
  * The image SHA-512 is Alpine's published `<image>.sha512`; its SHA-256 was computed from that verified download.
  * @type {Readonly<Record<VmArch, VmManifest>>}
  */
@@ -112,6 +130,11 @@ export const VM_MANIFESTS = Object.freeze({
       apk('yajl', '2.1.0-r9', 'main', 14477, '038d59c90465c0e63a110928c013344f627602c915e45800da9a8085d37bde02'),
       apk('zlib', '1.4-r0', 'main', 56759, 'c81f2e580754a6bebb9b3a17034082d35cfa275723d5a27c47e8bfdfab18aca7'),
       apk('zstd-libs', '1.6.0-r1', 'main', 346565, 'caf4a298cda1f30b9c538dc51cd6871993f4595d2e05c95d611dab305a713b7b'),
+    ]),
+    executables: Object.freeze([
+      executable('usr/bin/qemu-system-x86_64', '579cfb65b930f582a8e55e4faba4f03fe4d1e31ab0bbdec15e973601473468d8'),
+      executable('usr/bin/qemu-img', 'ade67689420e774baeeb684e632f2496d1ce7c96a6bcb209a202c4e6e37a71d2'),
+      executable('lib/ld-musl-x86_64.so.1', 'cc3e02006173e4d7c11c5d37deded8749cfe7786f71a70a5c87fa6f509714647'),
     ]),
     image: Object.freeze({
       file: 'alpine-3.25.1-x86_64-cloudinit-r0.qcow2',
@@ -176,6 +199,11 @@ export const VM_MANIFESTS = Object.freeze({
       apk('zlib', '1.4-r0', 'main', 55053, 'dd5fd78f4a41e92bb11a06c8895dd1f751ed77b12b17a8e9df4a7920520f8bb0'),
       apk('zstd-libs', '1.6.0-r1', 'main', 339016, '550368c84713ae0b199e2acdeb2151310b97688f2c8cc89f71ffa8870dc03d30'),
     ]),
+    executables: Object.freeze([
+      executable('usr/bin/qemu-system-aarch64', 'c099ff4d89262d3476c53724a56ba5c665bd1db74d211150b259e56da4b86983'),
+      executable('usr/bin/qemu-img', 'd17d1ab57ec27ab32c8b817aefd5927130d5d148894660278752fa11f3924349'),
+      executable('lib/ld-musl-aarch64.so.1', '4723e4caefd84b40d4164d62762360d3e7ab0b968eae16ea4aa6781e6d59141e'),
+    ]),
     image: Object.freeze({
       file: 'alpine-3.25.1-aarch64-cloudinit-r0.qcow2',
       size: 217579520,
@@ -184,6 +212,47 @@ export const VM_MANIFESTS = Object.freeze({
         '159a1f9902105e22e678798c7a5ab841c20373db275d5465ad7d9cef5b051673ade25f374c1a1c63ce7d75dd1f9e09b4b58158df9ad6a2a2582daa50ec48c8f1',
     }),
   }),
+})
+
+/**
+ * The snapshot host (a pool node that forks KVM guests) runs the same pinned QEMU and guest image, plus socat with its
+ * own closure (OpenSSL, readline, ncurses). It is a separate manifest under its own root: adding packages to
+ * `VM_MANIFESTS` would change the CLI's `manifestDigest` and make every installed CLI download QEMU again.
+ * @param {VmManifest} base @param {readonly PinnedApk[]} added a name already in `base` replaces that pin
+ * @param {string} socatSha256 @returns {SnapshotHostManifest}
+ */
+function snapshotHost(base, added, socatSha256) {
+  const names = new Set(added.map(p => p.name))
+  return Object.freeze({
+    ...base,
+    apks: Object.freeze([...base.apks.filter(p => !names.has(p.name)), ...added]),
+    executables: Object.freeze([...base.executables, executable('usr/bin/socat1', socatSha256)]),
+    // Alpine ships `usr/bin/socat` as a symlink to `socat1`. A bare musl binary fails with ENOENT on a glibc host.
+    launchers: Object.freeze([Object.freeze({ name: 'socat', binary: 'usr/bin/socat1' })]),
+  })
+}
+
+/** @type {Readonly<Record<VmArch, SnapshotHostManifest>>} */
+export const SNAPSHOT_HOST_MANIFESTS = Object.freeze({
+  x86_64: snapshotHost(VM_MANIFESTS.x86_64, [
+    apk('libcrypto3', '3.5.10-r0', 'main', 1981258, '9c3030ec11ed1e93de79ed2075e2621d3f40595581df91fe75935d70b68a7b1a'),
+    apk('libncursesw', '6.6_p20261114-r0', 'main', 161284, '8b587a65d09ecbd5d83ad02bec88eaacf7c7420539bf4a8597b42c541216dceb'),
+    apk('libssl3', '3.5.10-r0', 'main', 383412, '6a470f7a398d115425f2e0393408f5e13e6eba2eebb11091f488e51c91e5d5da'),
+    apk('ncurses-terminfo-base', '6.6_p20261114-r0', 'main', 22600, '6649525d0ab6e6e0654b7a91b06295e72b97e79cd9b875280680f6fc6a687f4b'),
+    apk('readline', '8.3.3-r1', 'main', 127192, '066658219a8e18f88abefff0dd71d44fabf30b65acb5ed28de03d56edc1d117a'),
+    apk('socat', '1.8.1.3-r1', 'main', 218926, '519155fee94c32d86cc960470795de541d7491c9f13a83defc59cf665f8a1e25'),
+  ], 'c61d2f0492b6420b71dc1007950fd93ad96cbf9840f75bfc6d532710942ab8cb'),
+  // Alpine replaced the aarch64 libtasn1 and xen-libs builds pinned above (HTTP 404), so this closure pins the new ones.
+  aarch64: snapshotHost(VM_MANIFESTS.aarch64, [
+    apk('libcrypto3', '3.5.10-r0', 'main', 2288414, '9f0041b9f4cebf0399316e305523bf36cc68db124c4ccfec9de989c7bf39b4ae'),
+    apk('libncursesw', '6.6_p20261114-r0', 'main', 163842, '33a6a5597ced274e2db7de049b19a186444e166b405037646bf69e2280caa170'),
+    apk('libssl3', '3.5.10-r0', 'main', 374379, '599e7da3c161853553e3c8ab372b8517afdf3465dd1331684b61a34207e74570'),
+    apk('libtasn1', '4.21.0-r1', 'main', 34160, '103e00b2450990f6936dde1c362e8abe505e600428bd8d49d984d767e1ea5bb3'),
+    apk('ncurses-terminfo-base', '6.6_p20261114-r0', 'main', 22566, 'cd4968a52a48151b77f4b836dfe66e0126f84d8291c7253e2de8df69095cf478'),
+    apk('readline', '8.3.3-r1', 'main', 129706, 'cb6835c250e155df7dc6a183e676a01c7e8858c08119769c167dd64a397e79da'),
+    apk('socat', '1.8.1.3-r1', 'main', 221783, '7280fa24fba1a9724f664eba9940564d3bfec979999f3c191038f91f9b20f604'),
+    apk('xen-libs', '4.22.1-r4', 'main', 617306, 'ce304e822401d58d2938013d9e21f6a34c49ca40a97392a48f2111faec2dbadd'),
+  ], 'e5ea681c32b6d9026b62b985454853f32ad4f1475dfce200a20aaeb9e3170d85'),
 })
 
 const RETRY = Object.freeze({ title: 'Retry the VM download (Kovo resumes or restarts it cleanly)', command: RESUME_COMMAND })
@@ -202,14 +271,14 @@ function vmArch(nodeArch) {
 
 /**
  * Download, verify and unpack the pinned QEMU + guest image for this host's CPU into `kovoHome`. Idempotent and
- * resumable: completed pieces are reused, a `.part` download resumes with an HTTP Range request, and nothing is
- * extracted or returned until its SHA-256 (and, for the image, Alpine's published SHA-512) matches.
+ * resumable: completed pieces are reused after a full SHA-256 re-check, a `.part` download resumes with an HTTP Range
+ * request, and nothing is extracted or returned until its SHA-256 (and, for the image, Alpine's published SHA-512) matches.
  * @param {VmArtifactsCtx} ctx @param {VmArtifactsOpts} opts @returns {Promise<VmArtifactsResult>}
  */
 export function ensureVmArtifacts(ctx, opts) {
   const arch = vmArch(osArch())
   if (arch === null) {
-    return Promise.resolve(failed(`The Kovo VM supports x86_64 and aarch64 Linux hosts; this CPU is ${osArch()}.`))
+    return Promise.resolve(failed(unsupportedArch()))
   }
   return ensureVmArtifactsFor(ctx, opts, VM_MANIFESTS[arch])
 }
@@ -219,40 +288,198 @@ export function ensureVmArtifacts(ctx, opts) {
  * @param {VmArtifactsCtx} ctx @param {VmArtifactsOpts} opts @param {VmManifest} manifest
  * @returns {Promise<VmArtifactsResult>}
  */
-export async function ensureVmArtifactsFor(ctx, { kovoHome, onProgress }, manifest) {
+export async function ensureVmArtifactsFor(ctx, opts, manifest) {
+  const root = join(opts.kovoHome, 'vm', 'qemu', manifest.qemuVersion)
+  const installed = await ensureBundle(ctx, opts, manifest, { root, launchers: [] })
+  return installed.kind === 'failed' ? installed : ready(manifest, root, installed.imagePath)
+}
+
+/**
+ * {@link ensureVmArtifacts} for a snapshot host: the same QEMU and guest image plus the musl socat launcher.
+ * @param {VmArtifactsCtx} ctx @param {VmArtifactsOpts} opts @returns {Promise<SnapshotHostReady | VmArtifactsFailed>}
+ */
+export function ensureSnapshotHost(ctx, opts) {
+  const arch = vmArch(osArch())
+  if (arch === null) return Promise.resolve(failed(unsupportedArch()))
+  return ensureSnapshotHostFor(ctx, opts, SNAPSHOT_HOST_MANIFESTS[arch])
+}
+
+/**
+ * @param {VmArtifactsCtx} ctx @param {VmArtifactsOpts} opts @param {SnapshotHostManifest} manifest
+ * @returns {Promise<SnapshotHostReady | VmArtifactsFailed>}
+ */
+export async function ensureSnapshotHostFor(ctx, opts, manifest) {
+  const root = snapshotHostRoot(opts.kovoHome, manifest)
+  const installed = await ensureBundle(ctx, opts, manifest, { root, launchers: manifest.launchers })
+  return installed.kind === 'failed' ? installed : snapshotHostReady(manifest, root, installed.imagePath)
+}
+
+/**
+ * Read-only: can this host fork KVM snapshots from the pinned artifacts? Hashes them all and writes nothing.
+ * @param {Pick<VmArtifactsCtx, 'fs'>} ctx @param {{ kovoHome: string }} opts @returns {Promise<SnapshotHostReadiness>}
+ */
+export function checkSnapshotHost(ctx, { kovoHome }) {
+  const arch = vmArch(osArch())
+  if (arch === null) return Promise.resolve(coldDockerOnly([{ reason: 'unsupported_arch', detail: unsupportedArch() }]))
+  return checkSnapshotHostFor(ctx, { kovoHome, kvmPath: '/dev/kvm' }, SNAPSHOT_HOST_MANIFESTS[arch])
+}
+
+/**
+ * @param {Pick<VmArtifactsCtx, 'fs'>} ctx @param {{ kovoHome: string, kvmPath: string }} opts
+ * @param {SnapshotHostManifest} manifest @returns {Promise<SnapshotHostReadiness>}
+ */
+export async function checkSnapshotHostFor(ctx, { kovoHome, kvmPath }, manifest) {
+  const root = snapshotHostRoot(kovoHome, manifest)
+  const imagePath = guestImagePath(kovoHome, manifest)
+  /** @type {SnapshotGap[]} */
+  const gaps = []
+  try {
+    await ctx.fs.access(kvmPath, constants.R_OK | constants.W_OK)
+  } catch (err) {
+    gaps.push({ reason: isMissing(err) ? 'kvm_absent' : 'kvm_denied', detail: errText(err) })
+  }
+  gaps.push(...(await bundleGaps(ctx, root, manifest, manifest.launchers)))
+  const image = await pinState(ctx, imagePath, manifest.image.sha256)
+  if (image !== 'match') {
+    gaps.push({ reason: image === 'missing' ? 'guest_image_missing' : 'guest_image_sha256_mismatch', detail: imagePath })
+  }
+  return gaps.length > 0 ? coldDockerOnly(gaps) : { kind: 'kvm_snapshot', host: snapshotHostReady(manifest, root, imagePath) }
+}
+
+/** @param {SnapshotGap[]} gaps at least one @returns {SnapshotHostReadiness} */
+function coldDockerOnly(gaps) {
+  return { kind: 'cold_docker_only', reason: gaps[0].reason, gaps }
+}
+
+function unsupportedArch() {
+  return `The Kovo VM supports x86_64 and aarch64 Linux hosts; this CPU is ${osArch()}.`
+}
+
+/** @param {string} kovoHome @param {VmManifest} manifest */
+function snapshotHostRoot(kovoHome, manifest) {
+  return join(kovoHome, 'vm', 'snapshot-host', manifest.qemuVersion)
+}
+
+/** @param {string} kovoHome @param {VmManifest} manifest */
+function guestImagePath(kovoHome, manifest) {
+  return join(kovoHome, 'vm', 'images', manifest.image.file)
+}
+
+/**
+ * Install (or fully re-verify) one manifest's packages at `root` and its guest image.
+ * @param {VmArtifactsCtx} ctx @param {VmArtifactsOpts} opts @param {VmManifest} manifest
+ * @param {{ root: string, launchers: readonly MuslLauncher[] }} bundle
+ * @returns {Promise<{ kind: 'installed', imagePath: string } | VmArtifactsFailed>}
+ */
+async function ensureBundle(ctx, { kovoHome, onProgress }, manifest, { root, launchers }) {
   const cacheDir = join(kovoHome, 'cache', 'vm')
-  const qemuRoot = join(kovoHome, 'vm', 'qemu', manifest.qemuVersion)
-  const imagePath = join(kovoHome, 'vm', 'images', manifest.image.file)
-  const overallTotalBytes = manifest.apks.reduce((sum, p) => sum + p.size, 0) + manifest.image.size
+  const imagePath = guestImagePath(kovoHome, manifest)
+  const apkBytes = manifest.apks.reduce((sum, p) => sum + p.size, 0)
+  const overallTotalBytes = apkBytes + manifest.image.size
   const progress = { done: 0, total: overallTotalBytes, onProgress }
   await ctx.fs.mkdir(cacheDir, { recursive: true })
 
-  const digest = manifestDigest(manifest)
-  if (await stampMatches(ctx, qemuRoot, digest)) {
-    log(ctx, `qemu ${manifest.qemuVersion} already unpacked at ${qemuRoot}`)
-    progress.done += manifest.apks.reduce((sum, p) => sum + p.size, 0)
+  const stale = await bundleGaps(ctx, root, manifest, launchers)
+  if (stale.length === 0) {
+    log(ctx, `qemu ${manifest.qemuVersion} already unpacked and verified at ${root}`)
+    progress.done += apkBytes
   } else {
-    const unpacked = await installQemu(ctx, manifest, { cacheDir, qemuRoot, digest, progress })
+    log(ctx, `unpacking qemu ${manifest.qemuVersion}: ${gapText(stale)}`)
+    const unpacked = await installQemu(ctx, manifest, { cacheDir, qemuRoot: root, launchers, progress })
     if (unpacked) return unpacked
+    const bad = await bundleGaps(ctx, root, manifest, launchers)
+    if (bad.length > 0) return failed(`The unpacked QEMU ${manifest.qemuVersion} does not match its pins: ${gapText(bad)}.`)
   }
 
-  if (await hasSize(ctx, imagePath, manifest.image.size)) {
-    log(ctx, `guest image ${manifest.image.file} already verified at ${imagePath}`)
+  const cached = await pinState(ctx, imagePath, manifest.image.sha256)
+  if (cached === 'match') {
+    log(ctx, `guest image ${manifest.image.file} verified at ${imagePath}`)
   } else {
+    if (cached === 'mismatch') {
+      log(ctx, `guest image ${imagePath} no longer matches its pinned SHA-256; downloading it again`)
+      await ctx.fs.rm(imagePath, { force: true })
+    }
     const url = `${ALPINE_CDN}/${ALPINE_BRANCH}/releases/cloud/${manifest.image.file}`
     const got = await download(ctx, { url, file: manifest.image.file, cacheDir, pin: manifest.image, progress })
     if (got.kind === 'failed') return got
     await ctx.fs.mkdir(dirname(imagePath), { recursive: true })
     await ctx.fs.rename(got.path, imagePath)
+    // Hash it where the VM will read it, so a file altered after its download check is never booted.
+    if ((await pinState(ctx, imagePath, manifest.image.sha256)) !== 'match') {
+      await ctx.fs.rm(imagePath, { force: true })
+      return alteredAfterCheck(manifest.image.file)
+    }
   }
   onProgress({ step: 'ready', overallTotalBytes })
-  return ready(manifest, qemuRoot, imagePath)
+  return { kind: 'installed', imagePath }
+}
+
+/**
+ * What stops the bundle at `root` from being used as is: its stamp, then the bytes of every file Kovo executes.
+ * @returns {Promise<SnapshotGap[]>}
+ */
+async function bundleGaps(ctx, root, manifest, launchers) {
+  if (!(await stampMatches(ctx, root, manifestDigest(manifest)))) return [{ reason: 'bundle_missing', detail: root }]
+  /** @type {SnapshotGap[]} */
+  const gaps = []
+  for (const { path, sha256 } of manifest.executables) {
+    const file = join(root, path)
+    const state = await pinState(ctx, file, sha256)
+    if (state === 'match') continue
+    gaps.push({ reason: state === 'missing' ? 'executable_missing' : 'executable_sha256_mismatch', detail: file })
+  }
+  for (const launcher of launchers) {
+    const file = launcherPath(root, launcher)
+    if (!(await launcherMatches(ctx, file, launcherScript(manifest, root, launcher)))) {
+      gaps.push({ reason: 'launcher_invalid', detail: file })
+    }
+  }
+  return gaps
+}
+
+/** @param {SnapshotGap[]} gaps */
+function gapText(gaps) {
+  return gaps.map(g => `${g.reason} ${g.detail}`).join(', ')
+}
+
+/** @param {string} root @param {MuslLauncher} launcher */
+function launcherPath(root, { name }) {
+  return join(root, 'bin', name)
+}
+
+/** A `/bin/sh` wrapper that runs a musl binary through the bundled loader. @returns {string} */
+function launcherScript(manifest, root, { binary }) {
+  const quote = text => `'${text.replaceAll("'", "'\\''")}'`
+  const { loader, libraryPath } = muslLoader(manifest, root)
+  return `#!/bin/sh\nexec ${quote(loader)} --library-path ${quote(libraryPath)} ${quote(join(root, binary))} "$@"\n`
+}
+
+async function launcherMatches(ctx, file, script) {
+  try {
+    const st = await ctx.fs.lstat(file)
+    return st.isFile() && (st.mode & 0o777) === 0o700 && (await ctx.fs.readFile(file, 'utf8')) === script
+  } catch (err) {
+    if (isMissing(err)) return false
+    throw err
+  }
+}
+
+function muslLoader(manifest, root) {
+  return {
+    loader: join(root, 'lib', `ld-musl-${manifest.arch}.so.1`),
+    libraryPath: `${join(root, 'lib')}:${join(root, 'usr', 'lib')}`,
+  }
+}
+
+/** @param {SnapshotHostManifest} manifest @param {string} root @param {string} imagePath @returns {SnapshotHostReady} */
+function snapshotHostReady(manifest, root, imagePath) {
+  const launchers = Object.fromEntries(manifest.launchers.map(l => [l.name, launcherPath(root, l)]))
+  return { ...ready(manifest, root, imagePath), launchers }
 }
 
 /** @param {VmManifest} manifest @param {string} root @param {string} imagePath @returns {VmArtifactsReady} */
 function ready(manifest, root, imagePath) {
-  const loader = join(root, 'lib', `ld-musl-${manifest.arch}.so.1`)
-  const libraryPath = `${join(root, 'lib')}:${join(root, 'usr', 'lib')}`
+  const { loader, libraryPath } = muslLoader(manifest, root)
   // Run via the loader, /proc/self/exe is ld-musl, so QEMU cannot find its data or module dirs on its own.
   const env = { QEMU_MODULE_DIR: join(root, 'usr', 'lib', 'qemu') }
   const launcher = binary => ({ argv: [loader, '--library-path', libraryPath, join(root, 'usr', 'bin', binary)], env: { ...env } })
@@ -269,25 +496,32 @@ function ready(manifest, root, imagePath) {
  * Download + verify every apk, unpack into a staging dir, then atomically rename it to `qemuRoot`.
  * @returns {Promise<VmArtifactsFailed | null>}
  */
-async function installQemu(ctx, manifest, { cacheDir, qemuRoot, digest, progress }) {
-  /** @type {string[]} */
+async function installQemu(ctx, manifest, { cacheDir, qemuRoot, launchers, progress }) {
+  /** @type {{ path: string, pin: PinnedApk }[]} */
   const verified = []
   for (const pin of manifest.apks) {
     const file = `${pin.name}-${pin.version}.apk`
     const url = `${ALPINE_CDN}/${ALPINE_BRANCH}/${pin.repo}/${manifest.arch}/${file}`
     const got = await download(ctx, { url, file, cacheDir, pin, progress })
     if (got.kind === 'failed') return got
-    verified.push(got.path)
+    verified.push({ path: got.path, pin })
   }
   const staging = `${qemuRoot}.staging`
   await ctx.fs.rm(staging, { recursive: true, force: true })
   await ctx.fs.mkdir(staging, { recursive: true })
-  for (const path of verified) {
+  for (const { path, pin } of verified) {
     const file = posix.basename(path)
     progress.onProgress({ step: 'extract', file })
+    // Hash the very bytes that are unpacked, so a file altered after its download check is never used.
+    const bytes = await ctx.fs.readFile(path)
+    if (createHash('sha256').update(bytes).digest('hex') !== pin.sha256) {
+      await ctx.fs.rm(path, { force: true })
+      await ctx.fs.rm(staging, { recursive: true, force: true })
+      return alteredAfterCheck(file)
+    }
     let entries
     try {
-      entries = tarEntries(gunzipSync(await ctx.fs.readFile(path)))
+      entries = tarEntries(gunzipSync(bytes))
     } catch (err) {
       await ctx.fs.rm(staging, { recursive: true, force: true })
       return failed(`Unpacking ${file} failed (${errText(err)}); nothing from it was used.`)
@@ -298,17 +532,24 @@ async function installQemu(ctx, manifest, { cacheDir, qemuRoot, digest, progress
       return failed(`Unpacking ${file} failed: ${bad}; nothing from it was used.`)
     }
   }
-  await ctx.fs.writeFile(join(staging, STAMP_FILE), `${JSON.stringify({ manifestDigest: digest })}\n`)
+  for (const launcher of launchers) {
+    const file = launcherPath(staging, launcher)
+    await ctx.fs.mkdir(dirname(file), { recursive: true })
+    await ctx.fs.writeFile(file, launcherScript(manifest, qemuRoot, launcher), { mode: 0o700 })
+    await ctx.fs.chmod(file, 0o700)
+  }
+  await ctx.fs.writeFile(join(staging, STAMP_FILE), `${JSON.stringify({ manifestDigest: manifestDigest(manifest) })}\n`)
   await ctx.fs.rm(qemuRoot, { recursive: true, force: true })
   await ctx.fs.rename(staging, qemuRoot)
-  for (const path of verified) await ctx.fs.rm(path, { force: true })
+  for (const { path } of verified) await ctx.fs.rm(path, { force: true })
   log(ctx, `qemu ${manifest.qemuVersion}: unpacked ${verified.length} packages into ${qemuRoot}`)
   return null
 }
 
 /**
  * Fetch `url` into `<cacheDir>/<file>`, resuming a `.part` with a Range request, then verify size + SHA-256 (and
- * SHA-512 when pinned). A verified file only ever appears under its final name; a mismatch deletes the partial.
+ * SHA-512 when pinned). A verified file only ever appears under its final name; a mismatch deletes the partial. A
+ * cached file is reused only when its full SHA-256 still matches; callers hash the bytes again where they use them.
  * @param {VmArtifactsCtx} ctx
  * @param {{ url: string, file: string, cacheDir: string, pin: { size: number, sha256: string, sha512?: string },
  *   progress: { done: number, total: number, onProgress: VmArtifactsOpts['onProgress'] } }} req
@@ -317,11 +558,18 @@ async function installQemu(ctx, manifest, { cacheDir, qemuRoot, digest, progress
 async function download(ctx, { url, file, cacheDir, pin, progress }) {
   const final = join(cacheDir, file)
   const part = `${final}.part`
-  if (!(await hasSize(ctx, final, pin.size))) {
+  const cached = await pinState(ctx, final, pin.sha256)
+  if (cached === 'match') {
+    progress.done += pin.size
+  } else {
+    if (cached === 'mismatch') {
+      log(ctx, `${file}: the cached copy no longer matches its pinned SHA-256; downloading it again`)
+      await ctx.fs.rm(final, { force: true })
+    }
     const fetched = await fetchInto(ctx, { url, file, part, size: pin.size, progress })
     if (fetched) return fetched
     progress.onProgress({ step: 'verify', file })
-    const actual = await hashFile(ctx, part)
+    const actual = await hashFile(ctx, part, ['sha256', 'sha512'])
     const mismatch = actual.sha256 !== pin.sha256 ? ['SHA-256', pin.sha256, actual.sha256]
       : pin.sha512 !== undefined && actual.sha512 !== pin.sha512 ? ['SHA-512', pin.sha512, actual.sha512]
       : null
@@ -335,18 +583,13 @@ async function download(ctx, { url, file, cacheDir, pin, progress }) {
     }
     await ctx.fs.rename(part, final)
     log(ctx, `${file}: verified sha256 ${actual.sha256} (${actual.size} bytes)`)
-  } else {
-    progress.done += pin.size
-  }
-  // Re-hash small cached files before use, so a file altered after its first check is never unpacked.
-  if (pin.sha512 === undefined) {
-    const again = await hashFile(ctx, final)
-    if (again.sha256 !== pin.sha256) {
-      await ctx.fs.rm(final, { force: true })
-      return failed(`The cached ${file} no longer matches its pinned SHA-256; Kovo deleted it. Retry to download it again.`)
-    }
   }
   return { kind: 'ok', path: final }
+}
+
+/** @param {string} file @returns {VmArtifactsFailed} */
+function alteredAfterCheck(file) {
+  return failed(`The cached ${file} no longer matches its pinned SHA-256; Kovo deleted it. Retry to download it again.`)
 }
 
 /** Stream the remaining bytes of `url` into `part`. @returns {Promise<VmArtifactsFailed | null>} */
@@ -429,10 +672,9 @@ function rangeStart(header) {
   return Number.isFinite(start) ? start : -1
 }
 
-/** @returns {Promise<{ size: number, sha256: string, sha512: string }>} */
-async function hashFile(ctx, path) {
-  const sha256 = createHash('sha256')
-  const sha512 = createHash('sha512')
+/** @param {readonly ('sha256' | 'sha512')[]} algorithms @returns {Promise<{ size: number, sha256?: string, sha512?: string }>} */
+async function hashFile(ctx, path, algorithms) {
+  const hashes = algorithms.map(name => ({ name, hash: createHash(name) }))
   const fh = await ctx.fs.open(path, 'r')
   const buf = Buffer.alloc(READ_CHUNK_BYTES)
   let size = 0
@@ -440,14 +682,13 @@ async function hashFile(ctx, path) {
     for (;;) {
       const { bytesRead } = await fh.read(buf, 0, buf.length, null)
       if (bytesRead === 0) break
-      sha256.update(buf.subarray(0, bytesRead))
-      sha512.update(buf.subarray(0, bytesRead))
+      for (const { hash } of hashes) hash.update(buf.subarray(0, bytesRead))
       size += bytesRead
     }
   } finally {
     await fh.close()
   }
-  return { size, sha256: sha256.digest('hex'), sha512: sha512.digest('hex') }
+  return { size, ...Object.fromEntries(hashes.map(({ name, hash }) => [name, hash.digest('hex')])) }
 }
 
 /**
@@ -597,11 +838,12 @@ async function fileSize(ctx, path) {
   }
 }
 
-async function hasSize(ctx, path, size) {
+/** Hash every byte of `path` against its pin. @returns {Promise<'match' | 'missing' | 'mismatch'>} */
+async function pinState(ctx, path, sha256) {
   try {
-    return (await ctx.fs.stat(path)).size === size
+    return (await hashFile(ctx, path, ['sha256'])).sha256 === sha256 ? 'match' : 'mismatch'
   } catch (err) {
-    if (isMissing(err)) return false
+    if (isMissing(err)) return 'missing'
     throw err
   }
 }
