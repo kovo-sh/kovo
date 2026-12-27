@@ -17,7 +17,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
-import { credentialHeaderEntries } from '../../support/request-credentials.ts'
+import { credentialHeaderEntries, hasNoCredential } from '../../support/request-credentials.ts'
 import {
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
@@ -366,7 +366,7 @@ function runWideMiss(
       ? 'prober'
       : arm === create || !holds(OTHER_PRINCIPAL, arm, create)
         ? 'owner'
-        : credentialHeaderEntries(arm.fact).length === 0
+        : hasNoCredential(arm.fact)
           ? 'public'
           : holds(OTHER_PRINCIPAL, arm, probe)
             ? 'outsider'
