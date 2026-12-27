@@ -11,6 +11,8 @@
  *     again once they are in the guest.
  *   - A read-only volume nothing writes, which a cold fork shares with the primary, is copied in as it stands. The run's
  *     sentinel binds never enter the guest: neither its launch argv nor any copy holds one.
+ *   - A live peer the clones relay gets a stand-in: a container that only sleeps, under the peer's live names, whose ports
+ *     lead to the relays of whichever clone it wakes in ({@link startPeer}).
  *   - The guest ends whole, so nothing in it is claimed in the run's record or removed one by one.
  */
 import { randomBytes } from 'node:crypto'
@@ -20,6 +22,7 @@ import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
+import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import type { DisposableChild } from '../disposable-handles.ts'
 import { spawnEngineArgv } from './container-engine-runner.ts'
@@ -52,6 +55,8 @@ import {
 import { releaseLabNetworkSubnet } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv, sandboxRuleRunImageIndex } from './sandbox-rule.ts'
+import { VM_GUEST_RELAY_IP } from './vm/vm-clone-relays.ts'
+import type { GuestPeer } from './vm/vm-clone-relays.ts'
 import { errorText } from './vm/vm-guest-engine.ts'
 import type { VmGuestContract, VmGuestEngine } from './vm/vm-guest-engine.ts'
 import { VM_GUEST_STAGE_DIR } from './vm/vm-guest-image.ts'
@@ -255,6 +260,7 @@ async function startPod(
   engine: VmGuestEngine,
   signal: AbortSignal,
   images: GuestImages,
+  peers: readonly GuestPeer[],
 ): Promise<RunningPod> {
   const { runId, target, io: host, s0, live } = candidate
   const guest = guestForkIo(host, engine)
@@ -296,6 +302,9 @@ async function startPod(
     step,
     signal,
   )
+  // The app may dial a peer as it starts.
+  const standIns = { network: isolation.network, image: guestImageOf(images, candidate.relayImage) }
+  for (const peer of peers) await startPeer(engine, peer, standIns, signal)
   const build = { runId, containerName, clones: [] }
   const inGuest = { ...target, image: guestImageOf(images, target.image) }
   const bound =
@@ -311,7 +320,9 @@ async function startPod(
   const argv = runOnGuestImage(launch, target.image, images)
   assertSandboxRuleArgv(argv, 'lab')
   await engine.docker(argv, signal)
-  await routeApp(engine, containerName, target.internalPort, signal)
+  const app = await endpointOf(engine, containerName, signal)
+  // Dialed inside the app's own network namespace.
+  await engine.routeApp({ ...app, port: target.internalPort }, signal)
   const origin = forkOriginAt(target.originBase, Number(new URL(engine.appOrigin).port))
   const { healthPath, healthTimeoutMs: timeoutMs } = target
   await waitForForkHealthOrExit(
@@ -319,7 +330,29 @@ async function startPod(
     { origin, healthPath, timeoutMs, containerName },
     signal,
   )
-  return { containers: [containerName, ...isolation.clones.map(c => c.container)], connections }
+  const beside = [...isolation.clones.map(c => c.container), ...peers.map(({ name }) => name)]
+  return { containers: [containerName, ...beside], connections }
+}
+
+/** Stand in for `peer` on the pod's `network`: its names answer there, and each of its ports leads to a clone's relay. */
+async function startPeer(
+  engine: VmGuestEngine,
+  { name, aliases, ports }: GuestPeer,
+  { network, image }: { readonly network: string; readonly image: string },
+  signal: AbortSignal,
+): Promise<void> {
+  const argv = [
+    ...['run', '-d', '--pull=never', '--name', name, '--network', network],
+    ...aliases.flatMap(alias => ['--network-alias', alias]),
+    ...['--user', DEFAULT_UNPRIVILEGED_LAB_USER, '--cap-drop', 'ALL'],
+    ...['--security-opt', 'no-new-privileges:true', '--read-only'],
+    ...['--entrypoint', 'sleep', '--', image, 'infinity'],
+  ]
+  assertSandboxRuleArgv(argv, 'lab')
+  await engine.docker(argv, signal)
+  const { pid } = await endpointOf(engine, name, signal)
+  for (const { port, relayPort } of ports)
+    await engine.routePeer({ pid, port, relayIp: VM_GUEST_RELAY_IP, relayPort }, signal)
 }
 
 /**
@@ -418,13 +451,12 @@ async function stageInGuest(
   }
 }
 
-/** Lead the guest's app port to `container`, inside its own network namespace. */
-async function routeApp(
+/** The guest's pid of `container`, and its address on the one network it is on. */
+async function endpointOf(
   engine: VmGuestEngine,
   container: string,
-  port: number,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<{ readonly pid: number; readonly ip: string }> {
   const format = '[{{json .State.Pid}},{{json .NetworkSettings.Networks}}]'
   const argv = ['inspect', '--type', 'container', '--format', format, container]
   assertSandboxRuleArgv(argv, 'lab')
@@ -432,16 +464,20 @@ async function routeApp(
   const [endpoint, ...others] = Object.values(networks)
   if (endpoint === undefined || others.length > 0)
     throw new Error(`${container} is on ${others.length + (endpoint ? 1 : 0)} networks, not one`)
-  await engine.routeApp({ pid, ip: endpoint.IPAddress, port }, signal)
+  return { pid, ip: endpoint.IPAddress }
 }
 
-/** The candidate's stack as `RunForkTemplate` captures it. */
-export function snapshotPodOf(candidate: SnapshotCandidate, guest: VmGuestContract): SnapshotPod {
+/** The candidate's stack as `RunForkTemplate` captures it, with a stand-in for each of `peers`. */
+export function snapshotPodOf(
+  candidate: SnapshotCandidate,
+  guest: VmGuestContract,
+  peers: readonly GuestPeer[],
+): SnapshotPod {
   const { s0, target, relayImage } = candidate
   const servers = s0.kind === 'cloned_server' ? s0.pg.servers.map(({ spec }) => spec.image) : []
   return {
     guest,
     images: [...new Set([target.image, ...servers, relayImage])],
-    start: (engine, signal, images) => startPod(candidate, engine, signal, images),
+    start: (engine, signal, images) => startPod(candidate, engine, signal, images, peers),
   }
 }
