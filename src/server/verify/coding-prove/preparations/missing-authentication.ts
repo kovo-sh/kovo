@@ -31,7 +31,8 @@ async function evidenceOf(ctx: RouteSettlementContext): Promise<MissingAuthentic
   if (round !== null) return { kind: 'anti_abuse', round }
   const artifact = await prepareExportedArtifactDownloadVariant(ctx)
   if (artifact !== null) return { kind: 'exported_artifact', artifact }
-  if (await prepareAuthBypassVariant(ctx)) return { kind: 'auth_bypass' }
+  const armed = await prepareAuthBypassVariant(ctx)
+  if (armed !== null) return { kind: 'auth_bypass', armed }
   const route = recordedRouteOf(ctx.input)
   if (route !== null) return { kind: 'recorded', route }
   if (ctx.input.mode === MISSING_AUTH_READ_MODE)

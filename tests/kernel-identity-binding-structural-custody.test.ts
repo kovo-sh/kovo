@@ -526,6 +526,7 @@ const HOPS: readonly Hop[] = [
 const settle = (hops: readonly Hop[], factLog?: HostFactLog) => {
   const { core, state } = round(hops, factLog)
   const r = settleAuthStateMachine({
+    prepared: { kind: 'transcript' },
     envelope: sealRoundEnvelope(core, state),
     core,
     state,
@@ -567,6 +568,7 @@ describe('C55-K2 settlement: identity_binding under the auth_state_machine route
       [settle(HOPS, custodyLog([])), 'principal_custody_unattested'],
       [
         settleAuthStateMachine({
+          prepared: { kind: 'transcript' },
           envelope: sealRoundEnvelope(core, unbound.state),
           core,
           state: unbound.state,

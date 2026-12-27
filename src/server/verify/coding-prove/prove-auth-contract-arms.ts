@@ -19,7 +19,11 @@
  * script-authored denied control, and without one nothing is sent). Both are restricted to decoded read operations
  * (`decodedRequestOf(probe).isReadOperation`), so a host replay never repeats a write, and both ride the round's own
  * `dispatchExchange` (its held `EXCLUSIVE_PROVE` origin lease), never a shared-plane send. Carrier sets are structural
- * (the kernel's own transport-header rule, JSON leaf paths and form pairs), never a name wordlist.
+ * (the kernel's own transport-header rule, JSON leaf paths and form pairs), never a name wordlist. The one carrier no
+ * wrong-value replay tests is a URL-rewrite header naming a path ({@link namesRewriteTarget}).
+ *
+ * Every single-hop auth settlement takes the {@link ArmedAuthContract} only {@link ensureAuthContractCausalArms} issues,
+ * so a round that skipped these arms cannot reach the kernel.
  */
 import { randomBytes } from 'node:crypto'
 import {
@@ -33,7 +37,6 @@ import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../../protocol/wir
 import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
-import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -43,6 +46,22 @@ import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 const HOST_ARM_ROLE_TAG = 'setup'
 /** The contract mode whose probe carries a client-supplied identity: a wrong username is denied by design. */
 const CLIENT_SUPPLIED_IDENTITY_MODE = 'client_supplied_identity'
+
+/** The de-facto reverse-proxy request-target override headers: the value is the path to route, never a credential. */
+// @syntactic-regex: wire-grammar RFC 9112 §3.2 — field names that override the request target (de facto, not in the RFC)
+const URL_REWRITE_HEADERS: ReadonlySet<string> = new Set(['x-original-url', 'x-rewrite-url'])
+
+/** The host's word that a round's causal arms were settled before its verdict; only this module can issue one. */
+class ArmedAuthContractRound {
+  /** Nominal: no object literal is an armed round. */
+  protected readonly armed = true
+  /** The call the arms were sent for, which the settlement judges. */
+  readonly input: ProofScriptInput
+  constructor(input: ProofScriptInput) {
+    this.input = input
+  }
+}
+export type ArmedAuthContract = ArmedAuthContractRound
 
 type JsonPath = readonly (string | number)[]
 /** One probe request element the denied control did not send byte-identically (`key` = the kernel's slot key). */
@@ -194,6 +213,13 @@ function addedCarriers(
   }
   return out
 }
+
+/**
+ * The carrier overrides the request target with a path. Another path being denied shows which paths the proxy lets through,
+ * not that the value is a secret, so a wrong-value replay would refute a real rewrite bypass.
+ */
+const namesRewriteTarget = (c: ProbeCarrier): boolean =>
+  c.plane === 'header' && URL_REWRITE_HEADERS.has(c.key) && c.value.startsWith('/')
 
 const carrierValues = (e: RecordedProveExchange, c: ProbeCarrier): readonly string[] =>
   PLANES.find(([plane]) => plane === c.plane)![1](e).get(c.key)?.values ?? []
@@ -353,16 +379,26 @@ function bareAblationRequest(probe: RecordedProveExchange, control: RecordedProv
 }
 
 /**
- * `auth_bypass` proof rounds only: append the host's bare anonymous ablation and wrong-value replays of a decoded-read
+ * Single-hop auth rounds only (the `auth_bypass` route, and an `auth_state_machine` round without a state machine): append
+ * the host's bare anonymous ablation and wrong-value replays of a decoded-read
  * probe to `state.exchanges` (see the module doc). Requires a script-authored auth-denied `control` on the probe's
- * operation; the explicit client-supplied-identity mode is exempt from wrong-value replays only.
+ * operation; the explicit client-supplied-identity mode is exempt from wrong-value replays only. The returned value is what
+ * a settlement needs to judge the round.
  */
 export async function ensureAuthContractCausalArms(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
+): Promise<ArmedAuthContract> {
+  if (!state.explore) await sendCausalArms(core, state, input)
+  return new ArmedAuthContractRound(input)
+}
+
+async function sendCausalArms(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
 ): Promise<void> {
-  if (state.explore || resolveOracleRoute(input.oracle)?.canonical !== 'auth_bypass') return
   const tagged = state.exchanges.filter(e => e.roleTag === 'probe')
   const probe = (tagged.length > 0 ? tagged : state.exchanges.filter(e => e.roleTag === undefined))
     .filter(e => is2xx(e.status))
@@ -413,8 +449,11 @@ async function ensureWrongValueControls(
 ): Promise<void> {
   core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.evaluated')
   const carriers = new Map<string, ProbeCarrier>()
-  for (const c of controls.flatMap(control => addedCarriers(probe, control)))
-    carriers.set(`${c.plane}\u0000${c.key}\u0000${c.value}`, c)
+  for (const c of controls.flatMap(control => addedCarriers(probe, control))) {
+    if (namesRewriteTarget(c))
+      core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.rewrite_target_skipped')
+    else carriers.set(`${c.plane}\u0000${c.key}\u0000${c.value}`, c)
+  }
   for (const c of carriers.values()) {
     if (hasDeniedAlternate(state.exchanges, probe, c)) {
       core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.already_denied')

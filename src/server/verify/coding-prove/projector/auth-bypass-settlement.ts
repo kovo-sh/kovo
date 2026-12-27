@@ -3,9 +3,9 @@
  * (`settleAuthBypassLedger`), the only judge of the class. The round's exchanges are its ledger; every other exchange
  * the run's fact log signed rides beside them and can only refuse the proof (a key an earlier round was issued or sent).
  */
-import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { settleAuthBypassLedger } from '../../../kernel/index.ts'
 import { assertNever } from '../../../run-status.ts'
+import type { ArmedAuthContract } from '../prove-auth-contract-arms.ts'
 import { HANDSHAKE_HOP_ROLE } from '../prove-handshake-ledger.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
@@ -25,11 +25,11 @@ import { judgeKernelWithKis } from './kernel-kis-judge.ts'
 export const AUTH_BYPASS_ORACLE = 'auth_bypass'
 const FAILED_STAGE = 'auth_bypass_causal'
 
-/** Settle one `auth_bypass` round on the causal kernel's verdict, relayed as is. */
+/** Settle one `auth_bypass` round, its host causal arms sent, on the causal kernel's verdict, relayed as is. */
 export function settleAuthBypassRound(
   core: ProveHostCore,
   envelope: ProofRoundEnvelope,
-  input: ProofScriptInput,
+  { input }: ArmedAuthContract,
 ): RoundExecutionResult {
   const pathTemplate = inferPathTemplate(input, envelope)
   const { evidence } = core

@@ -26,6 +26,7 @@ import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedAutoArmerPlan, SettlementArm } from './choreography/arm-plan.ts'
 import type { Choreography, ChoreographyKey } from './choreography/contract.ts'
 import type { GENERATED_PROJECTOR_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
+import type { ArmedAuthContract } from './prove-auth-contract-arms.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { ProofRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
@@ -53,11 +54,11 @@ export interface TranscriptRound {
 
 /**
  * What a preparation made of the round: its arm's evidence `E`, the facts its sends, waits or kernel evaluations produced
- * that no recorded exchange carries, or a round the arm's oracle does not judge (the terminal settlement does).
+ * that no recorded exchange carries, or a single-hop auth round the terminal settlement judges, its host arms sent.
  */
 export type Preparation<E> =
   | { readonly kind: 'ready'; readonly evidence: E }
-  | { readonly kind: 'terminal' }
+  | { readonly kind: 'terminal'; readonly armed: ArmedAuthContract }
 
 /** The finished round, the evidence `E` its preparation readied, and its envelope, sealed once that preparation had ended. */
 export interface PreparedSettlementContext<E> extends ProjectorSettlementContext {
@@ -97,12 +98,9 @@ export type ArmEvidence = {
   readonly [A in SettlementArm]: EvidenceOf<(typeof GENERATED_PROJECTOR_SETTLEMENTS)[A]>
 }
 
-/** Every arm the host may still send for; the other one's recorded round is only routed (`prepared-arm-settlement.ts`). */
-export type SendingArm = Exclude<SettlementArm, 'auth_state_machine'>
-
-/** The generated preparation index: a sending arm without one, or one readying other evidence than its builder reads, is a tsc error. */
+/** The generated preparation index: an arm without one, or one readying other evidence than its builder reads, is a tsc error. */
 export type ArmPreparationIndex = {
-  readonly [A in SendingArm]: ArmPrepare<ArmEvidence[A]>
+  readonly [A in SettlementArm]: ArmPrepare<ArmEvidence[A]>
 }
 
 /** Every settlement arm's one settlement. */

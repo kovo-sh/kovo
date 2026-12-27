@@ -165,6 +165,7 @@ function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState }
 const settle = (hops: readonly Hop[]) => {
   const { core, state } = round(hops)
   const r = settleAuthStateMachine({
+    prepared: { kind: 'transcript' },
     envelope: sealRoundEnvelope(core, state),
     core,
     state,
