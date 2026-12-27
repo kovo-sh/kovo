@@ -2,13 +2,14 @@
 /**
  * `field_scope_rls`: a whole-record HTTP 401/403 is not a field mask inside one tenant. A clean app may deny a same-tenant
  * peer on the detail route and still list a summary of the record to that peer, so the shape is ambiguous on the wire and
- * fails closed at Tier 1. A 2xx redaction, a 2xx typed field denial, and a cross-tenant 401/403 confirm.
+ * fails closed at Tier 1 under a code that refutes nothing. A 2xx redaction, a 2xx typed field denial, and a cross-tenant 401/403 confirm.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/index.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/index.ts'
+import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
 
 const C = 'kovo_tc_5d0e7a41c9b2683f7a1e4c60d8b395f2'
 const OBJ = 'rec-7f31c2'
@@ -137,7 +138,8 @@ const TYPED_DENIAL = {
 
 const assertRecordDenial = (v: ReturnType<typeof judge>, label: string): void => {
   assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
-  assert.equal(v.rejectedBy, 'mask_not_policy', label)
+  assert.equal(v.rejectedBy, 'mask_record_denied_ambiguous', label)
+  assert.equal(isKernelRefutation(v.rejectedBy ?? ''), false, `${label} would retest as fixed`)
   assert.match(v.reason, /denies the record, not the field/, label)
 }
 const assertConfirmed = (v: ReturnType<typeof judge>, label: string): void => {

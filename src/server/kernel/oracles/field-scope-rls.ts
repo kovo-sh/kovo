@@ -82,6 +82,7 @@ export type FieldScopeRlsRejectCode =
   | 'mask_canary_unobserved'
   | 'mask_not_policy'
   | 'mask_not_replayed'
+  | 'mask_record_denied_ambiguous'
   | 'mask_unstable'
   | 'object_missing'
   | 'object_response_unobserved'
@@ -918,14 +919,12 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   }
   // c60-845739f7ed: a whole-record 401/403/404 names no field. Inside one tenant an app may deny the detail route yet list a
   // summary of the record to peers, and no sealed fact ranks two roles, so only a cross-tenant p_low earns such a mask.
-  // A 401/403 on an unbracketed side may answer a reshaped replay (a stale anti-forgery token): that stays missing evidence,
-  // and `witness_session_unobserved` rejects it below.
-  if ((hiddenMask || (recordDenied && unbracketed.length === 0)) && !crossTenant)
-    return reject(
-      'mask_not_policy',
-      'a same-tenant 404 or HTTP 401/403 denies the record, not the field',
-      { ...ctx, masks: after },
-    )
+  // A 401/403 mask without a 404 is ambiguous (rejected last, below).
+  if (hiddenMask && !crossTenant)
+    return reject('mask_not_policy', 'a same-tenant 404 hides the record, not the field', {
+      ...ctx,
+      masks: after,
+    })
   if (objectUnobserved)
     return reject('object_response_unobserved', 'a cited response body is unobservable', ctx)
   if (anonUnobserved)
@@ -937,6 +936,14 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     })
   if (unbracketed.length > 0)
     return reject('witness_session_unobserved', BRACKET_REASON, { ...ctx, masks: after })
+  // pmr-bf95459bf7b9: p_low just read `c`, so a same-tenant record denial never confirms, and never refutes either: a patch
+  // that only denies the detail route leaves the leak open, and a refuting code would retest it as `fixed`.
+  if (recordDenied && !crossTenant)
+    return reject(
+      'mask_record_denied_ambiguous',
+      'a same-tenant HTTP 401/403 denies the record, not the field',
+      { ...ctx, masks: after },
+    )
   return verdict(
     true,
     null,

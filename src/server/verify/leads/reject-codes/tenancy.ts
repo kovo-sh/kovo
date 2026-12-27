@@ -307,6 +307,9 @@ const KERNEL = {
   object_response_unobserved: 'inconclusive',
   anon_public_veto_unobserved: 'inconclusive',
   mask_canary_unobserved: 'inconclusive',
+  // pmr-bf95459bf7b9 field_scope_rls: the probe returned the canary, but the same-tenant masks deny the whole record
+  // (401 / 403): a clean summary list and a live leak look alike, so the round neither confirms nor refutes.
+  mask_record_denied_ambiguous: 'inconclusive',
   // RLP-03 setup codes: an out-of-order arm or a failed seed / mint / baseline positive control is a re-scriptable
   // proof setup gap; an unserved or empty probe never exercised the claim. None refutes it for a sibling attempt.
   after_readback_precedes_probe: 'flash_suppliable',

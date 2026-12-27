@@ -184,7 +184,7 @@ describe('field_scope_rls: a wire-denied mask answers in the privileged read med
   test('clean twin: the same JSON 403 masks inside one tenant deny the record, not the field', () => {
     const v = run(false, true)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'mask_not_policy')
+    assert.equal(v.rejectedBy, 'mask_record_denied_ambiguous')
   })
   test('FP: HTML edge-challenge 403 masks are no field policy (mask_not_policy)', () => {
     const v = run(true)

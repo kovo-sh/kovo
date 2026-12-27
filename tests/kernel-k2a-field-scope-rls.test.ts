@@ -89,7 +89,7 @@ test('REST read BFLA (alternate export op leaks the field): 2xx redactions confi
   const redacted = run([mint, priv, masked(3), bypass, masked(5)])
   assert.equal(redacted.confirmed, true, redacted.reason)
   // A same-tenant whole-record 403 names no field, so one beside a redaction fails closed.
-  assertRejected(run([mint, priv, denied(3), bypass, masked(5)]), 'mask_not_policy')
+  assertRejected(run([mint, priv, denied(3), bypass, masked(5)]), 'mask_record_denied_ambiguous')
   const cross = [denied(3), bypass, masked(5)].map(x => ({ ...x, tenant: 'org-b' }))
   const foreign = run([mint, priv, ...cross])
   assert.equal(foreign.confirmed, true, foreign.reason)
