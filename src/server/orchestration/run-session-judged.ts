@@ -432,7 +432,8 @@ function sourceFactsOf(
     reviewed: storage.listSourceEvidencedFindingsForRun(runId).filter(answersReview),
     // Only a board lead is ever excluded on a veto.
     wireVetoes: boardLeads.length === 0 ? [] : evidence.sealed().selection.wireVetoes,
-    mounts: mountsOf(session),
+    // Only a board lead is spelled from source: a sealed lead carries the path the wire recorded.
+    mounts: boardLeads.length === 0 ? [] : mountsOf(session),
     acquitted: acquittedKeysOf(session),
     routes,
     approvedOrigins: session.approvedCandidateOrigins,
