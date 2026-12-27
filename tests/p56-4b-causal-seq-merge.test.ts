@@ -328,7 +328,10 @@ describe('run-wide sealers: a sibling hop landing inside the round', () => {
         priorRunExchanges: bad(r.priorRunExchanges),
       })
       assert.equal(rejects(settle({ ...delta, runWide: runWide(delta.runWide) })), unsealed)
-      const crossTenant = { ...small.crossTenant, runWide: runWide(small.crossTenant.runWide) }
+      const crossTenant: typeof small.crossTenant = {
+        ...small.crossTenant,
+        runWide: runWide(small.crossTenant.runWide),
+      }
       assert.equal(rejects(settle({ ...small, crossTenant })), unsealed)
       const dbClash = 'seq' in clash ? { seq: db.ledger[0]!.seq } : clash
       const priorRunExchanges = db.runWide.priorRunExchanges.map(x => ({ ...x, ...dbClash }))

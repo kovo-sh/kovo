@@ -483,11 +483,16 @@ function committedControlMiss(p: FactEvidenceProjection, input: AuthzCausalInput
   const miss = refusedControlCommittedMiss(p, input.probe, round, e.fieldPath, controls)
   return miss === null ? null : primitiveMiss('causal_boundary_uncontrolled', 'neg_control', miss)
 }
-/** Every `seq` is a non-negative safe integer, strictly above the one before it. */
-const strictlySequenced = (raw: readonly RawFactExchangeInput[]): boolean =>
-  raw.every(
-    (x, i) => Number.isSafeInteger(x.seq) && x.seq >= 0 && (i === 0 || raw[i - 1]!.seq < x.seq),
-  )
+/** `raw`'s host timeline as the fact-graph builder, the one reader of raw `seq`, judges and sorts it (no wire plane). */
+const timelineOf = (raw: readonly RawFactExchangeInput[]) =>
+  buildEvidenceFactGraph({
+    exchanges: raw.map(x => ({
+      ...x,
+      ...{ requestHeaders: null, requestBody: null, requestJson: undefined },
+      ...{ responseHeaders: null, responseBody: null, responseJson: undefined },
+      responseBinary: null,
+    })),
+  })
 
 /**
  * The run's ONE sealable timeline: its prior-run exchanges and the round's own, merged on the shared run-wide `seq` axis
@@ -499,10 +504,11 @@ export function mergeRunLedger(
   prior: readonly RawFactExchangeInput[],
   round: readonly RawFactExchangeInput[],
 ): readonly RawFactExchangeInput[] | null {
-  if (!strictlySequenced(prior) || !strictlySequenced(round)) return null
-  const merged = [...prior, ...round].sort((a, b) => a.seq - b.seq)
-  const ids = new Set(merged.map(x => x.exchangeId))
-  return strictlySequenced(merged) && ids.size === merged.length ? merged : null
+  if (![prior, round].every(list => timelineOf(list).integrity.ok)) return null
+  const all = [...prior, ...round]
+  const byId = new Map(all.map(x => [x.exchangeId, x] as const))
+  const merged = timelineOf(all).exchanges.flatMap(f => byId.get(f.exchangeId) ?? [])
+  return merged.length === all.length && timelineOf(merged).integrity.ok ? merged : null
 }
 
 /**
