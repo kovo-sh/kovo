@@ -4,7 +4,8 @@
  * `serveTurn` routes a turn through the run's shared circuit, which sheds `OPEN` (cooling) profiles. When every routed
  * hop of a multi-profile pool fails while untried siblings sit in a transient cooldown, the turn sleeps (abortable,
  * bounded by the run horizon and `LLM_POOL_COOLDOWN_WAIT_BOUNDS.maxTotalWaitMs`, like the runtime `providerPool`) until
- * the soonest sibling recovers and re-routes to it. A sibling recovering past that bound, a hard-failed (auth / quota) sibling, or a pool with no untried sibling fails the turn fast.
+ * the soonest sibling recovers and re-routes to it. A sibling recovering past that bound, a hard-failed (auth / quota)
+ * sibling, or a pool with no untried sibling fails the turn fast.
  * The wait itself is the plan the runtime `providerPool` also sleeps on (`planSiblingCooldownWait`), whose jittered wake
  * spread keeps parallel turns parked on one cooldown from re-hitting it in one burst.
  */
@@ -41,7 +42,8 @@ export interface CoolingSiblingWait<T> {
 
 /**
  * Sleep until the soonest untried, non-hard-failed cooling sibling recovers and return it (re-routed through the
- * circuit). `null` = no sibling can recover inside the run horizon or the registered pool wait: the caller fails the turn with its typed failure.
+ * circuit). `null` = no sibling can recover inside the run horizon or the registered pool wait: the caller fails the
+ * turn with its typed failure.
  */
 export async function awaitCoolingSibling<T extends { readonly id: string }>(
   input: CoolingSiblingWaitInput<T>,

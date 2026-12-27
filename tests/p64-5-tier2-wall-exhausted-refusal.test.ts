@@ -24,7 +24,7 @@ import {
 } from '../src/server/orchestration/run-session-span-claims.ts'
 import { BudgetExceededError, ProviderFailureError } from '../src/server/runtime/llm/provider.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
-import { livePhase2Signal } from './helpers/judged-pass.ts'
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import {
   close,
   CONVICTS,

@@ -242,7 +242,8 @@ async function runCandidateAttempt(
   const attemptStartMs = attempt.startedAtMs
   const oneShotPlanner = isOneShotPlannerRequest(req)
   const timeouts = resolveV9TurnTimeouts(candidate, remainingMs, deps.turnTimeouts, {
-    ...(deps.purpose ? { purpose: deps.purpose } : {}), isOneShotPlanner: oneShotPlanner, hasBackup, uncachedPromptTokens: prefill.uncachedPromptTokens,
+    ...(deps.purpose ? { purpose: deps.purpose } : {}),
+    isOneShotPlanner: oneShotPlanner, hasBackup, uncachedPromptTokens: prefill.uncachedPromptTokens,
     rollingLatencyP99Ms: prefill.rollingLatencyP99Ms,
   })
   let usage: ContextTurnUsage | undefined
@@ -502,8 +503,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     noteFailbackPinReleased(failback, req, failbackReleased)
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
     // A lone-profile pool re-sends every transient failure to it, bounded by the run horizon, aborts, backoff and the
-    // caller's `maxTransportRetries`; a multi-profile pool walks its routed hops, then waits (bounded) for any untried cooling sibling before
-    // exhausting them throws the typed failure the engine isolates.
+    // caller's `maxTransportRetries`; a multi-profile pool walks its routed hops, then waits (bounded) for any untried
+    // cooling sibling before exhausting them throws the typed failure the engine isolates.
     const single = deps.pool.length === 1
     const plan = [...ordered]
     const tried = new Set<string>()

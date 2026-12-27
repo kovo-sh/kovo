@@ -7,7 +7,10 @@ import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { after, describe, test, type TestContext } from 'node:test'
 import type { FaultPlan } from '../scripts/lib/synth-llm/types.ts'
-import { LLM_POOL_COOLDOWN_WAIT_BOUNDS } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import {
+  LLM_POOL_COOLDOWN_WAIT_BOUNDS,
+  RUN_SHARED_COOLDOWN_POLICY,
+} from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { createStallCreditedRunTimeHorizon } from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
 import { awaitCoolingSibling } from '../src/server/engine/live-turn-cooldown-wait.ts'
@@ -176,17 +179,26 @@ describe('a lone profile that keeps stalling', () => {
 })
 
 test('drivers of one pass share a substrate, so one stall preempts the silent sibling', async t => {
+  /** Served turns first, so one stall that outlasts them all opens the circuit. */
+  const SERVED = 20
   const hopsWith = async (isShared: boolean): Promise<readonly unknown[]> => {
-    const r = await rig(t, { first: () => STALL, second: () => undefined })
+    const r = await rig(t, {
+      first: n => (n <= SERVED ? undefined : STALL),
+      second: () => undefined,
+    })
     const deps = isShared
       ? { ...r.shared, substrate: createTurnDriverSubstrate(r.shared) }
       : r.shared
-    const [slow, quick] = [createV9TurnDriver(deps), createV9TurnDriver(deps)]
+    const driverOf = (firstEventTimeoutMs: number) =>
+      createV9TurnDriver({ ...deps, turnTimeouts: { firstEventTimeoutMs } })
+    // Both windows are past the silence one stall needs to open the run circuit on its own.
+    const { stallTimeoutMs } = RUN_SHARED_COOLDOWN_POLICY
+    const [slow, quick] = [driverOf(stallTimeoutMs * 2), driverOf(stallTimeoutMs + 1_000)]
     await r.runtime.run(async () => {
-      // The long prompt earns a longer first-byte window, so the later, short turn stalls first.
-      const waiting = slow(r.requestOf('long', 'word '.repeat(60_000)))
-      await r.runtime.sleep(1_000)
-      await Promise.all([waiting, quick(r.requestOf('short'))])
+      for (let i = 0; i < SERVED; i += 1) await quick(r.requestOf(`served${i}`))
+      const waiting = slow(r.requestOf('waiting'))
+      await r.runtime.sleep(1_000, NEVER)
+      await Promise.all([waiting, quick(r.requestOf('stalls-first'))])
     })
     return r.hopCauses
   }
