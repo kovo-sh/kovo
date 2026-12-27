@@ -40,7 +40,9 @@ import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
  *   log(line: string): void,
  * }} VmCtx
  * @typedef {{ argv: string[], env: Record<string, string> }} Launcher
- * @typedef {{ kind: 'ready', qemu: Launcher, qemuImg: Launcher, baseImage: string, firmware: string }} VmArtifacts
+ * @typedef {import('./vm-artifacts.mjs').VmArch} VmArch
+ * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string,
+ *   firmware: string }} VmArtifacts
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ cpus: number, memoryMb: number, diskGb: number, onProgress: (message: string) => void }} StartOptions
  * @typedef {'kvm' | 'tcg'} Accel
@@ -232,9 +234,10 @@ async function boot(ctx, p, artifacts, opts, firstBoot) {
   const seed = await ctx.net.serveHttp(cloudInitSeed({ instanceId: instance.instanceId, publicKey }))
   try {
     opts.onProgress(firstBoot ? 'Booting and provisioning the Kovo VM (first boot).' : 'Booting the Kovo VM.')
+    const { arch, firmware } = artifacts
     const argv = [
       ...artifacts.qemu.argv,
-      ...qemuArgs(p, { accel, cpus: opts.cpus, memoryMb: opts.memoryMb, sshPort, firmware: artifacts.firmware }),
+      ...qemuArgs(p, { arch, accel, cpus: opts.cpus, memoryMb: opts.memoryMb, sshPort, firmware }),
       '-smbios', `type=1,serial=ds=nocloud;s=http://${SLIRP_HOST_ADDR}:${seed.port}/`,
     ]
     await ctx.fs.rm(p.qmpSocket, { recursive: true, force: true })
@@ -378,16 +381,32 @@ export async function removeVm(ctx) {
   return { kind: 'removed', removed: [p.vm, ...runFiles(p)] }
 }
 
+/**
+ * Machine type and boot firmware of each `qemu-system-<arch>`. `q35` loads SeaBIOS from the `-L` directory by itself.
+ * `virt` has no default firmware: `-bios` names the UEFI image its own Alpine package puts in that directory.
+ * @param {VmArch} arch
+ */
+function machineArgs(arch) {
+  switch (arch) {
+    case 'x86_64':
+      return ['-machine', 'q35']
+    case 'aarch64':
+      return ['-machine', 'virt', '-bios', 'edk2-aarch64-code.fd']
+    default:
+      return assertNever(arch)
+  }
+}
+
 /** QEMU command-line arguments after the launcher prefix. */
-export function qemuArgs(p, { accel, cpus, memoryMb, sshPort, firmware }) {
+export function qemuArgs(p, { arch, accel, cpus, memoryMb, sshPort, firmware }) {
   return [
     '-name', 'kovo',
-    '-machine', 'q35',
+    ...machineArgs(arch),
     '-accel', accel === 'kvm' ? 'kvm' : 'tcg,thread=multi',
     '-cpu', accel === 'kvm' ? 'host' : 'max',
     '-smp', String(cpus),
     '-m', String(memoryMb),
-    // `firmware` is QEMU's data directory (SeaBIOS, option ROMs): `-L` searches it, `-bios` would load it as a file.
+    // `firmware` is QEMU's data directory (SeaBIOS, UEFI, option ROMs): `-L` searches it, `-bios` takes a file in it.
     '-L', firmware,
     '-drive', `if=virtio,file=${optValue(p.disk)},format=qcow2,discard=unmap,detect-zeroes=unmap`,
     '-netdev', `user,id=${GUEST_NET_ID},hostfwd=tcp:127.0.0.1:${sshPort}-:22`,
@@ -726,7 +745,7 @@ function notReadyText(ready) {
 
 /** @param {never} value @returns {never} */
 function assertNever(value) {
-  throw new Error(`unexpected readiness ${JSON.stringify(value)}`)
+  throw new Error(`unhandled value: ${JSON.stringify(value)}`)
 }
 
 /** The ssh ControlMaster carrying `~/.kovo/run/docker.sock` -> guest Docker socket (mode 0600). */
