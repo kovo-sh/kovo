@@ -9,7 +9,7 @@
  * `/tmp` and `/proc` (`helpers/host-bash-session.ts`).
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { type HostRuntime, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -32,7 +32,7 @@ import type { WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-
 import { ACQUITS, closeScan, onPath, stripped } from './helpers/close-scan.ts'
 import { hostBashSession, type HostBashSession } from './helpers/host-bash-session.ts'
 import { close, modelServer, scripted, SHELL } from './helpers/post-loop-close.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
 const SOURCES = {
@@ -58,7 +58,7 @@ async function lab(
   capacity: number,
   runtime: HostRuntime = liveHostRuntime,
 ): Promise<Lab> {
-  const repo = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-attorney-pool-'))
+  const repo = storeScratchDir('kovo-attorney-pool-')
   for (const [file, text] of Object.entries(SOURCES)) writeFileSync(join(repo, file), text)
   const opened: HostBashSession[] = []
   const mounts: WorkerSessionOptions[] = []

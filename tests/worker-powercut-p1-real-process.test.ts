@@ -8,6 +8,7 @@
  *     stranded / in-use ones;
  *   - G7: a result stranded by a failed pull-back (REMOTE_BUNDLE_KEPT, exit 76) is recorded and fetched by the next
  *     job's preflight on that node;
+ *     re-dispatched stream continues from the recovered commits, and one planned on another base never drops them;
  *   - G8: a result kept by a failed out-bundle step (REMOTE_JOB_KEPT) carries the `out.kept` marker, and the next
  *     preflight GC keeps its dir, worktree and job branch;
  *   - G9: the job trap's stale-ref sweep never prunes the branch a kept dir's marker names (QA 518c92719).
@@ -267,6 +268,38 @@ test("G7 real process: a REMOTE_BUNDLE_KEPT result is recorded and fetched on th
   )
   // Exactly once: a third visit finds nothing pending.
   assert.doesNotMatch(run('true').stderr, /REMOTE_BUNDLE_RECOVERED/)
+})
+
+const commit = (file: string) =>
+  `echo ${file} > ${file} && git add ${file} && git -c user.name=t -c user.email=t@t commit -qm ${file}`
+const filesOf = (repo: string, ref: string) =>
+  git(repo, 'ls-tree', '--name-only', ref)
+    .split('\n')
+    .filter(f => f.startsWith('run-'))
+
+test('G7 real process: a re-dispatched stream continues from the commits it recovers', t => {
+  const { local, ctl, run } = sandbox(t)
+  writeFileSync(join(ctl, 'fail-pull'), '')
+  assert.equal(run(commit('run-1')).out.reason, 'pull_bundle_failed')
+  rmSync(join(ctl, 'fail-pull'))
+  const second = run(commit('run-2'))
+  assert.equal(second.out.reason, 'pass', second.stderr)
+  assert.match(second.stderr, /REMOTE_JOB_CONTINUES_RECOVERED branch=agents\/p1-job /)
+  assert.deepEqual(filesOf(local, BRANCH), ['run-1', 'run-2'], second.stderr)
+})
+
+test('G7 real process: a re-dispatch planned on another base keeps the recovered commits under a ref', t => {
+  const { local, ctl, run, ledger } = sandbox(t)
+  writeFileSync(join(ctl, 'fail-pull'), '')
+  assert.equal(run(commit('run-1')).out.reason, 'pull_bundle_failed')
+  rmSync(join(ctl, 'fail-pull'))
+  git(local, 'commit', '-q', '--allow-empty', '-m', 'main moved on')
+  const second = run(commit('run-2'))
+  assert.equal(second.out.reason, 'pass', second.stderr)
+  assert.deepEqual(filesOf(local, BRANCH), ['run-2'])
+  const kept = /REMOTE_PULL_REPLACES .* kept=(\S+) /.exec(second.stderr)?.[1]
+  assert.ok(kept, second.stderr)
+  assert.equal(git(local, 'rev-parse', kept), ledger()[0]?.sha)
 })
 
 test('G8 real process: a REMOTE_JOB_KEPT dir is marked kept and the next preflight GC never collects it', async t => {

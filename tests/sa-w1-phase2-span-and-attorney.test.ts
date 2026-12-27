@@ -15,7 +15,7 @@ import {
 import { livePhase2Signal, repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
@@ -38,7 +38,7 @@ import {
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { FactScope } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -69,7 +69,7 @@ const CONTROLLER = [
 ].join('\n')
 
 async function pinned(t: TestContext): Promise<PinnedRepo> {
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sa-w1-'))
+  const dir = storeScratchDir('kovo-sa-w1-')
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
   for (const [path, text] of Object.entries({
@@ -228,7 +228,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sa-w1-store-'))
+  const dir = storeScratchDir('kovo-sa-w1-store-')
   const storage = openPrimedStore(dir)
   const repo = await pinned(t)
   const { runId } = await setupApprovedRun(storage, { budgetUsd: 10 })

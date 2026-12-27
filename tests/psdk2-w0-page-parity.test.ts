@@ -10,7 +10,7 @@
  *       `binding_not_invoked`; an uncontrolled, always-executing or driven page never confirms.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { before, describe, it, type TestContext } from 'node:test'
@@ -27,7 +27,7 @@ import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prov
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -239,7 +239,7 @@ describe('(a) the standard page surface', () => {
   it('title, console, errors, locators, uploads and history work and leak no host secret', async t => {
     if (gap) return t.skip(gap)
     const { rt, uploads } = await open(t, 'clean')
-    const scratchDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'psdk2-'))
+    const scratchDir = storeScratchDir('kovo-psdk2-')
     t.after(() => rmSync(scratchDir, { recursive: true, force: true }))
     const out = await rt.kernel.runExploreScript({
       archive: {

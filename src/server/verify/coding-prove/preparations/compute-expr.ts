@@ -175,6 +175,13 @@ async function replayedControlArms(
   return { kind: 'arms', benignEx, aEx, secondMc, secondEx }
 }
 
+/** The replayed store named no new object the render URL carries: the short code, then how to record the readback. */
+const CREATED_ID_UNMAPPED_NOTE =
+  "stored_challenge_b_created_id_unmapped: the host's replayed store answered no new id that the render URL carries. " +
+  "Take the id from the store's JSON body or Location header, send only the store in kovo.probe(fn), and read the " +
+  'render route in { observe: () => user.fetch(renderUrl) } (or { after: fn } when the store creates the id), ' +
+  'never as a trailing read inside the same block'
+
 /**
  * A stored round that used a single challenge is paired with a fresh host-minted one by replaying its store, then its
  * settled readback (render URL remapped onto B's object).
@@ -196,7 +203,7 @@ async function replayStored(
   return {
     ...{ kind: 'twinned', path, vulnClass, control, challenges },
     actorBoundary: await attestComputeExprActorBoundary(core, state, b.challenge.store),
-    rejectionNote: b.verbatim ? 'stored_challenge_b_created_id_unmapped' : null,
+    rejectionNote: b.verbatim ? CREATED_ID_UNMAPPED_NOTE : null,
   }
 }
 

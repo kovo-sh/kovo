@@ -23,7 +23,7 @@ import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -85,7 +85,7 @@ import {
   createTestCodingSwarmSeam,
   seamFieldsFor,
 } from './helpers/seam-test-factory.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -670,7 +670,7 @@ describe('round exchange ledger bridge', () => {
 describe('round jar key: a round page and kovo.http ride ONE broker jar on every admission', () => {
   const SESSION_ASSIGNMENT = 'asg-session'
   /** The run's real broker and Store under the seam (the custody's lease release reports through its storage). */
-  const storeDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-round-bridge-'))
+  const storeDir = storeScratchDir('kovo-round-bridge-')
   const storage = openPrimedStore(storeDir)
   const roundBroker = new SealedRunBroker({})
   after(async () => {

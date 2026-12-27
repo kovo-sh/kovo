@@ -230,6 +230,12 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     debt('accepts an ALREADY_ON_MAIN stop line once the cited commit is in the integration ref'),
   ],
   [
+    'scripts/lib/pool-remote-job.mts#isAncestor',
+    not(
+      'job base choice: recovered commits are continued from only when they build on the planned base',
+    ),
+  ],
+  [
     'scripts/lib/post-merge-full-sweep-ledger.mts#containsCommit',
     not('sweep scope: which of local / origin base contains the other'),
   ],

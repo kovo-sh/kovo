@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
@@ -37,7 +37,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
@@ -294,7 +294,7 @@ describe('runs end on operator budgets, never on a turn count', () => {
     deadlineMs = Date.now() + 60_000,
     signal = new AbortController().signal,
   ) {
-    const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-cf13-turns-'))
+    const dir = storeScratchDir('kovo-cf13-turns-')
     const storage = openPrimedStore(dir)
     t.after(() => {
       storage.close()
@@ -398,7 +398,7 @@ describe('runs end on operator budgets, never on a turn count', () => {
 
 describe('wave-forensics-summary reads the live lead settlement', () => {
   it('reports the last v9.lead.settled evaluation count and flags an empty lead store', t => {
-    const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-cf13-'))
+    const dir = storeScratchDir('kovo-cf13-')
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     openPrimedStore(dir).close()
     const dbPath = join(dir, 'kovo.sqlite')

@@ -5,15 +5,7 @@
  * paths are substituted too, and reach its socket through a short link (`sun_path`). Output past the inline ceiling spills as in the worker.
  */
 import assert from 'node:assert/strict'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { RELAY_DIRNAME } from '../../src/server/engine/coding-swarm/builtin-sandbox-relay.ts'
@@ -22,7 +14,7 @@ import type {
   WorkerSessionOptions,
 } from '../../src/server/runtime/sandbox/worker-backend.ts'
 import { createShellExecRunner } from '../../worker/shell-exec.ts'
-import { STORE_SCRATCH_ROOT } from './store-scratch-root.ts'
+import { storeScratchDir } from './store-scratch-root.ts'
 import { stubWorkerSession } from './worker-backend-stub.ts'
 
 export interface HostBashSession {
@@ -37,7 +29,7 @@ export interface HostBashSession {
 export function hostBashSession(t: TestContext, options: WorkerSessionOptions): HostBashSession {
   const { reposDir, sharedDir } = options
   assert.ok(reposDir && sharedDir)
-  const root = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-bash-'))
+  const root = storeScratchDir('kovo-bash-')
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const own = { '/tmp': 'tmp', '/dev/shm': 'shm', '/kovo-ipc': 'ipc', '/proc': 'proc' } as const
   const dirOf: HostBashSession['dirOf'] = path => join(root, own[path])

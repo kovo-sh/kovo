@@ -6,7 +6,7 @@
 import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before } from 'node:test'
 import type { SwarmLlmPort } from '../../src/server/engine/coding-swarm/swarm-llm-types.ts'
@@ -30,7 +30,7 @@ import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kerne
 import { captureHostGapSnapshot } from '../../src/server/verify/replay/kis-host-gap-capsule.ts'
 import { livePhase2Signal } from './branded-seams.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './review-offer.ts'
-import { STORE_SCRATCH_ROOT } from './store-scratch-root.ts'
+import { storeScratchDir } from './store-scratch-root.ts'
 
 const ORIGIN = 'http://app-a.test'
 const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
@@ -154,7 +154,7 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
   let dir: string
   let repo: PinnedRepo
   before(async () => {
-    dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-t23-'))
+    dir = storeScratchDir('kovo-t23-')
     const work = join(dir, 'repo')
     mkdirSync(join(work, 'src'), { recursive: true })
     for (const pair of pairs)
