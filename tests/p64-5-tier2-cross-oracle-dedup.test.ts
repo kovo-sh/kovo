@@ -1,6 +1,7 @@
 /**
- * Rung-1 (<5s, `$0`): leads of one `(origin, operation)` whose probe evidence overlaps buy ONE Tier 2 review, whatever
- * oracle sealed them; leads with disjoint evidence, or on another operation, keep their own (recall is never folded away).
+ * Rung-1 (<5s, `$0`): leads of one `(origin, operation)` argued on the SAME probe exchange buy ONE Tier 2 review, whatever
+ * oracle sealed them. A review argues one witness, so an exchange it only has on record (an alternate witness, a control,
+ * another persona's request) never folds the lead argued on that exchange.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -12,7 +13,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { closeScan, onPath, probedBy, REVOKE, stripped } from './helpers/close-scan.ts'
+import { closeScan, probedBy, stripped } from './helpers/close-scan.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -22,26 +23,25 @@ const under = (oracle: string, s: KernelInputSnapshotV1): KernelInputSnapshotV1 
   oracle,
 })
 
-test('a real close: an alternate witness on the other lead’s probe buys one review', async t => {
+test('a real close: a shared argued probe folds, a sibling’s alternate witness does not', async t => {
   const s = await closeScan(t)
   s.seal(stripped()) // argued on `prb`
   s.seal(probedBy(stripped(), 'viewer_a')) // the same lead, witnessed again on `prb-2`
-  s.seal(under('bola', probedBy(stripped(), 'viewer_a'))) // argued on `prb-2`
-  s.seal(onPath(under('bola', stripped()), REVOKE)) // another operation
+  s.seal(under('bola', probedBy(stripped(), 'viewer_a'))) // argued on `prb-2`, another actor's effect
+  s.seal(under('tenancy_canary', stripped())) // argued on `prb`
   const { argued } = await s.close(s.open(), 'complete')
   const leads = s.leads()
   assert.equal(leads.length, 3, 'every per-oracle row stays stored')
-  assert.equal(argued.length, 2)
   const folded = s.storage
     .eventsAfter(s.runId, 0)
     .filter(e => e.kind === TIER2_JUDGED_EVENT.leadDeduplicated)
-    .map(e => e.detail)
-  assert.equal(folded.length, 1)
-  const [{ leadId, reviewedAs, probeExchangeId }] = folded as [Record<string, unknown>]
-  assert.equal(probeExchangeId, 'prb-2')
-  assert.ok(argued.includes(String(reviewedAs)) && !argued.includes(String(leadId)))
-  const operationOf = (id: unknown) => leads.find(l => l.id === id)?.operationKey
-  assert.equal(operationOf(leadId), operationOf(reviewedAs))
+    .map(e => e.detail as Record<string, unknown>)
+  assert.deepEqual(
+    folded.map(d => d.probeExchangeId),
+    ['prb'],
+  )
+  const kept = leads.filter(l => l.id !== folded[0]?.leadId).map(l => l.id)
+  assert.deepEqual([...argued].sort(), kept.sort(), 'the `prb-2` lead keeps its own review')
 })
 
 const ORIGIN = 'http://app-a.test'
@@ -116,30 +116,22 @@ function fold(
   }
 }
 
-describe('overlapping probe evidence', () => {
+describe('one argued probe exchange', () => {
   const [a, b] = [leadOf('a'), leadOf('b')]
 
-  test('cross-oracle leads sharing an alternate witness fold to one', () => {
-    assert.deepEqual(
-      fold([a, attempt(RBAC, 'ex1'), attempt(RBAC, 'ex2')], [b, attempt(TENANCY, 'ex2')]),
-      { kept: ['a'], folded: [['b', 'a', 'ex2']] },
-    )
-  })
-
-  test('a capsule that recorded the sibling’s argued probe overlaps it', () => {
-    const recorded = fact('ex2', 'member', 'GET', 200, { responseBody: '{"id":7}' })
-    assert.deepEqual(fold([a, attempt(RBAC, 'ex1', [recorded])], [b, attempt(TENANCY, 'ex2')]), {
+  test('cross-oracle leads argued on it fold to one', () => {
+    assert.deepEqual(fold([a, attempt(RBAC, 'ex1')], [b, attempt(TENANCY, 'ex1')]), {
       kept: ['a'],
-      folded: [['b', 'a', 'ex2']],
+      folded: [['b', 'a', 'ex1']],
     })
   })
 
-  test('a re-verify request stands for the shared evidence', () => {
+  test('a re-verify request stands for it', () => {
     const asked = leadOf('b', { operatorDisposition: 'reverify_requested' })
-    assert.deepEqual(
-      fold([a, attempt(RBAC, 'ex1'), attempt(RBAC, 'ex2')], [asked, attempt(TENANCY, 'ex2')]),
-      { kept: ['b'], folded: [['a', 'b', 'ex2']] },
-    )
+    assert.deepEqual(fold([a, attempt(RBAC, 'ex1')], [asked, attempt(TENANCY, 'ex1')]), {
+      kept: ['b'],
+      folded: [['a', 'b', 'ex1']],
+    })
   })
 
   test('a trailing slash or default port names the same origin', () => {
@@ -174,7 +166,37 @@ describe('TP twins: distinct evidence keeps its own review', () => {
       )
   })
 
-  test('two leads that only both overlap a third never stand for each other', () => {
+  test('a sibling’s alternate witness, whoever probed it and whichever lead comes first', () => {
+    const base = attempt(RBAC, 'ex2')
+    const byOther = {
+      ...base,
+      facts: base.facts.map(f => (f.exchangeId === 'ex2' ? { ...f, actorPersona: 'outsider' } : f)),
+    }
+    for (const alternate of [base, byOther]) {
+      const first = [a, attempt(RBAC, 'ex1'), alternate] as const
+      const second = [b, under(TENANCY, alternate)] as const
+      assert.deepEqual(fold(first, second), { kept: ['a', 'b'], folded: [] })
+      assert.deepEqual(fold(second, first), { kept: ['b', 'a'], folded: [] })
+    }
+  })
+
+  test('a re-verify request on a sibling’s alternate witness replaces nothing', () => {
+    const asked = leadOf('b', { operatorDisposition: 'reverify_requested' })
+    assert.deepEqual(
+      fold([a, attempt(RBAC, 'ex1'), attempt(RBAC, 'ex2')], [asked, attempt(TENANCY, 'ex2')]),
+      { kept: ['a', 'b'], folded: [] },
+    )
+  })
+
+  test('an exchange the sibling’s capsule only recorded for another persona', () => {
+    const recorded = fact('ex2', 'member', 'GET', 200, { responseBody: '{"id":7}' })
+    assert.deepEqual(fold([a, attempt(RBAC, 'ex1', [recorded])], [b, attempt(TENANCY, 'ex2')]), {
+      kept: ['a', 'b'],
+      folded: [],
+    })
+  })
+
+  test('a lead overlapping two others folds only into the one argued on its probe', () => {
     const cases = {
       a: [a, attempt(RBAC, 'ex1')],
       b: [b, attempt(TENANCY, 'ex1'), attempt(TENANCY, 'ex2')],
@@ -185,11 +207,8 @@ describe('TP twins: distinct evidence keeps its own review', () => {
       folded: [['b', 'a', 'ex1']],
     })
     assert.deepEqual(fold(cases.b, cases.a, cases.c), {
-      kept: ['b'],
-      folded: [
-        ['a', 'b', 'ex1'],
-        ['c', 'b', 'ex2'],
-      ],
+      kept: ['b', 'c'],
+      folded: [['a', 'b', 'ex1']],
     })
   })
 })
