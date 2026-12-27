@@ -486,6 +486,13 @@ describe('closed round: attested plain reads are named apart from a possible mut
       assert.equal(judge(inWindow(extra)), MUTATION, name)
   })
 
+  it('TP twin: the same hops before the plant or after the probe leave the round isolated', () => {
+    const redeem = read('alice', '/teams/482913/join', { team: 'Joined' })
+    for (const extra of [readback, refused(403, 'alice'), redeem])
+      assert.equal(judge([...ROUND, extra]), 'isolated')
+    assert.equal(judge([redeem, ...ROUND]), 'isolated')
+  })
+
   it('FP: one unsafe hop beside safe ones keeps the whole round a mutation', () => {
     const share = hop('share', 'bob', `POST /api/notes/${NOTE_B}/share`, { ok: true })
     assert.equal(judge(inWindow(readback, share)), MUTATION)

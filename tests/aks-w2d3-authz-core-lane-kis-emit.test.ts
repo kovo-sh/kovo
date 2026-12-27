@@ -88,7 +88,7 @@ const INTERVENING = [
   ],
   [
     'mia is served a route the round never names',
-    "await kovo.user('mia').fetch('/api/settings')",
+    "await kovo.user('mia').fetch('/api/reports/' + own + '/comments')",
     'in_fork_intervening_mutation',
   ],
   ['olga writes', "await make('olga', 'another')", 'in_fork_intervening_mutation'],
