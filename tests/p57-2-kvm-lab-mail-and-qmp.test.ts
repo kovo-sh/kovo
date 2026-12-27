@@ -526,7 +526,12 @@ describe('a clone that never comes up', { concurrency: true }, () => {
     const { ports, template, binding } = input
     const key = { id: 'app-a' }
     const run = new RunForkTemplate({
-      ...{ runId: ports.runId, custody: ports.custody, s0EpochOf: () => binding.s0Epoch },
+      ...{ runId: ports.runId, s0EpochOf: () => binding.s0Epoch },
+      custody: {
+        ...{ ...ports.custody, stateDir: '/nonexistent' },
+        ownerExtraLabels: () => assert.fail('no container'),
+        removeContainerOutcome: () => assert.fail('no container'),
+      },
       rss: new LabForkRssLedger(() => {}),
       engine: {
         restore: restoreClone,
