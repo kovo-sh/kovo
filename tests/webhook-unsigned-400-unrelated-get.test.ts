@@ -1,8 +1,8 @@
-// @kernel @fixes recall-7eaa6da7de
+// @kernel @fixes recall-7eaa6da7de kernel-r305-recall-7eaa6da7d-a316f3af9778-p0-62ba61ecc2
 /**
- * An unsigned delivery the hook refuses with `400` carries the minted inline key but no signature. A later unrelated
- * request must not turn it into a possible two-step registration. Every neighbouring shape that may still hold a
- * registration keeps its veto: another status, another operation, another key field, a signature field, an unread body.
+ * An unsigned delivery the hook refuses with `400` carries the minted inline key but no signature. The receiver may hold
+ * that key for an approval (P0 6de176abd6a0), and any later unrefused request may be the approval, so the pair vetoes: no
+ * recorded byte tells a held key from a plain refusal. With no unrefused request before the probe nothing applied it.
  */
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
@@ -62,15 +62,29 @@ const vetoes = (label: string, v: ReturnType<typeof judge>): void => {
 const confirms = (label: string, v: ReturnType<typeof judge>): void =>
   assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
 
-test('an unsigned delivery refused 400 never vetoes, whatever unrelated request follows', () => {
-  confirms('then an unrelated GET', judge(unsigned(), unrelatedGet))
-  confirms('alone', judge(unsigned()))
-  confirms(
+test('an unsigned delivery refused 400 vetoes when a later unrefused request may have applied its key', () => {
+  vetoes('then an approval', judge(unsigned(), approve))
+  vetoes('then a GET', judge(unsigned(), unrelatedGet))
+  vetoes(
     'GET between the arms',
     judgeAll(unsigned(), delivery('control'), unrelatedGet, delivery('probe')),
   )
   const raw = { requestJson: undefined, requestBody: JSON.stringify(UNSIGNED) }
-  confirms('recorded as raw text', judge(unsigned(raw), unrelatedGet))
+  vetoes('recorded as raw text', judge(unsigned(raw), unrelatedGet))
+  vetoes('a bare handshake', judge(unsigned({ requestJson: { signing_key: KEY } }), approve))
+})
+
+test('TP twin: an unsigned delivery refused 400 confirms when no unrefused request follows it', () => {
+  confirms('alone', judge(unsigned()))
+  confirms('the GET came first', judge(unrelatedGet, unsigned()))
+  confirms(
+    'the later request was refused too',
+    judge(unsigned(), { ...approve, step: { ...approve.step, status: 403 } }),
+  )
+  confirms(
+    'the GET came after the probe',
+    judgeAll(unsigned(), delivery('control'), delivery('probe'), unrelatedGet),
+  )
 })
 
 test('any other refusal status keeps its veto on the hook route', () => {
@@ -119,7 +133,7 @@ test('a 400 that names a signature or sends the key as another field keeps its v
   vetoes('registered as a secret', judge(unsigned({ requestJson: registration }), approve))
 })
 
-test('a set-aside delivery never covers a registration beside it', () => {
+test('an unsigned delivery never covers a registration beside it', () => {
   const held = entryOf('save', {
     ...at('/api/webhook-secrets'),
     ...{ status: 403, requestJson: { signing_secret: KEY } },
