@@ -572,8 +572,11 @@ test('a partial start (clone run fails) leaves every created resource to stop, w
 })
 
 test('bridged peers: each attachment is ledgered before connect and detached before the bridge goes', async t => {
-  const cache = { container: 'c'.repeat(64), name: 'app-a-cache-1', aliases: ['cache'] }
-  const mail = { container: 'e'.repeat(64), name: 'app-a-mail-1', aliases: ['mail', 'smtp'] }
+  const attestedBy = 'sensors_descriptor' as const
+  const cache = { container: 'c'.repeat(64), name: 'app-a-cache-1', aliases: ['cache'], attestedBy }
+  const mail = {
+    ...{ container: 'e'.repeat(64), name: 'app-a-mail-1', aliases: ['mail', 'smtp'], attestedBy },
+  }
   // `mail`'s connect fails; whether it landed is read back from the engine, never assumed.
   let mailListed = false
   const h = harness(t, {
@@ -711,7 +714,7 @@ test('exposeFork never joins a proxy admission already bridged, by its name or i
     h.engine.networks.push(network)
     const x = await exposable(t, h, network)
     const ledger: ForkLedger = { runId: 'run-iso', created: [] }
-    const peers = [{ ...peer, aliases: ['kovo-egress'] }]
+    const peers = [{ ...peer, aliases: ['kovo-egress'], attestedBy: 'run_relay_role' as const }]
     await exposeFork(h.io, { ...x.input, peers }, ledger, x.lifetime)
     assert.deepEqual(h.engine.connects, [])
     assert.deepEqual(ledger.created, [], 'the peer endpoint is already in the isolation ledger')

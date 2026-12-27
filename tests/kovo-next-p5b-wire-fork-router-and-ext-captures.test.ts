@@ -71,7 +71,7 @@ import {
   recordLabServiceLaunch,
 } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
@@ -293,7 +293,7 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
   } as const
   const argv = buildLabForkRunArgs(
     { runArgs: runArgsInput({ DATABASE_URL: 'x' }) },
-    { ...input, ownMounts: [], addedMounts: [] },
+    { ...input, ownMounts: [], addedMounts: [], droppedMounts: [] },
   )
   assertSandboxRuleArgv(argv, 'lab')
   const sep = argv.indexOf('--')
@@ -323,13 +323,16 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
     live: { kind: 'volume', name: 'uploads', target: '/data', readOnly: false },
     value: 'type=volume,source=kovo-lab-fork-uploads,target=/data',
   } as const
+  const mountInput = { ...input, addedMounts: own, droppedMounts: [] }
   assert.throws(
-    () => buildLabForkRunArgs(template, { ...input, ownMounts: [], addedMounts: own }),
+    () => buildLabForkRunArgs(template, { ...mountInput, ownMounts: [] }),
     /volume uploads at \/data has no per-fork clone/,
   )
-  const mounted = buildLabForkRunArgs(template, { ...input, ownMounts: [clone], addedMounts: own })
+  const mounted = buildLabForkRunArgs(template, { ...mountInput, ownMounts: [clone] })
   assert.deepEqual(flagValues(mounted, '--mount'), [...own, clone.value])
   assert.ok(flagValues(mounted, '--tmpfs').includes('/run:rw'), 'a tmpfs owns no shared source')
+  const without = { ...mountInput, ownMounts: [], droppedMounts: [clone.live] }
+  assert.deepEqual(flagValues(buildLabForkRunArgs(template, without), '--mount'), own)
   // A bridge-IPv4 pin is never admitted any more (SANDBOX-RULE): `--add-host` is loopback-only.
   assert.throws(() =>
     assertSandboxRuleArgv(
@@ -813,6 +816,7 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
   await runner.bindExternalServices(
     'run-ext-planes',
     {
+      host: NO_CLONE_HOST,
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures,

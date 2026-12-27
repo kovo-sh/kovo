@@ -7,6 +7,9 @@
  * Exit: 0 the suite passed, 1 it failed, INFRA_FAULT_EXIT no verdict (no node, no daemon or a missing image there, a
  * usage error). The suite fails on an image its node lacks and never pulls one, so a missing image is checked first.
  *
+ * A suite whose header carries `@landing-requires-kvm` boots real guests: it runs with `KOVO_REQUIRE_KVM_TESTS=1`, and a
+ * node without a usable `/dev/kvm` is no verdict (its cases would skip and pass).
+ *
  * The image `kovo-worker:tree` is the worker image of the tree under test, handed to the suite as `KOVO_WORKER_IMAGE`: the
  * node's `kovo-worker:v4` when its source hash is this tree's `worker/`, else one built here under a tag of its own.
  * `kovo-worker:v4` serves the node's live jobs and is never retagged from an unlanded tree. A failed build is no verdict.
@@ -38,6 +41,10 @@ const RUN_SUITE = [
   '}',
   'suite="$1"; shift',
   `docker info >/dev/null 2>&1 || { echo "no Docker daemon on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
+  "if grep -q '^ \\* @landing-requires-kvm$' \"$suite\"; then",
+  `  { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || { echo "no usable /dev/kvm on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
+  '  export KOVO_REQUIRE_KVM_TESTS=1',
+  'fi',
   'for image in "$@"; do',
   `  if [ "$image" = ${TREE_IMAGE} ]; then`,
   `    KOVO_WORKER_IMAGE="$(worker_image)" || { echo "no worker image of this tree on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,

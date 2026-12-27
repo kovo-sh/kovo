@@ -10,7 +10,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -110,7 +112,7 @@ for (const tool of ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk']) {
 put(
   join(tools, 'node'),
   `#!/usr/bin/env bash
-echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*\${KOVO_WORKER_IMAGE:+ image=$KOVO_WORKER_IMAGE}" >>"$CALLS"
+echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*\${KOVO_WORKER_IMAGE:+ image=$KOVO_WORKER_IMAGE}\${KOVO_REQUIRE_KVM_TESTS:+ kvm=$KOVO_REQUIRE_KVM_TESTS}" >>"$CALLS"
 [[ "$*" == *"${WARM_SUITE}" ]] && exit "$WARM_RC"
 [[ "$*" == *"${MYSQL_SUITE}" ]] && exit "$MYSQL_RC"
 [[ "$*" == *"${POOL_SUITE}" ]] && exit "$POOL_RC"
@@ -304,6 +306,37 @@ test('the pool runner reads the suite exit; a missing daemon or image is no verd
     assert.deepEqual(got.suites, [])
     assert.match(got.err, why)
   }
+})
+
+test('the pool runner requires KVM of a suite tagged for it, and a node without it is no verdict', () => {
+  const usable = (() => {
+    try {
+      accessSync('/dev/kvm', constants.R_OK | constants.W_OK)
+      return true
+    } catch {
+      return false
+    }
+  })()
+  const suite = 'tests/guest-docker.test.ts'
+  git('checkout', '-q', '--detach', base)
+  put(join(repo, suite), '/**\n * @landing-docker-images postgres:16-alpine\n * @landing-requires-kvm\n */\n')
+  git('add', '-A')
+  git('commit', '-qm', 'a suite that boots guests')
+  writeFileSync(calls, '')
+  const argv = ['--root', repo, '--images', 'postgres:16-alpine', '--test', suite]
+  const env = {
+    ...{ ...process.env, NODE_TEST_CONTEXT: 'child-v8', KOVO_REQUIRE_KVM_TESTS: undefined },
+    PATH: `${dockerBin}${delimiter}${tools}`,
+    ...{ HOME: tmp, KOVO_STATE_DIR: join(tmp, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
+    ...{ INFO_RC: '0', IMAGE: 'stale', WARM_RC: '0', FIDELITY_RC: '0' },
+  }
+  const r = spawnSync(process.execPath, [SUITE_RUNNER, ...argv], { encoding: 'utf8', env })
+  const suites = readFileSync(calls, 'utf8')
+    .split('\n')
+    .filter(l => l.startsWith('node '))
+  assert.equal(r.status, usable ? 0 : 75, r.stderr)
+  assert.deepEqual(suites, usable ? [`node require=1 context=unset --test ${suite} kvm=1`] : [])
+  if (!usable) assert.match(r.stderr, /no usable \/dev\/kvm/)
 })
 
 test("the tree's worker image is the node's own when fresh, else one built under its own tag; no image is 75", () => {

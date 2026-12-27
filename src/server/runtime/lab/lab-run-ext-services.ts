@@ -6,6 +6,7 @@
  *   second binding for the same run, closes the handed-in host before rethrowing (fail closed, nothing left listening).
  * - `resolverFor` is the run's map, or the empty map when the run has no external services (never `undefined`).
  * - `planeCapturesFor` is the run's read-only SMTP / HTTP / physical-sensor / IdP-issuance capture planes, else `unbound`.
+ * - `extHostFor` is the bound host itself, to open such a clone's scope on.
  * - `bindClone` adds a snapshot-fork clone's own mail / HTTP / sensor captures; `planeCapturesForClone` reads only those,
  *   never the run's or a sibling's. Closing the run closes every clone scope still bound.
  * - The run's sensors (`lab-runner-sensors.ts`) attach to the bound host's journal right after the binding records;
@@ -17,7 +18,11 @@
  */
 import { LabExtResolverMap } from './lab-ext-resolver.ts'
 import type { LabExtCanonicalOrigin } from './lab-ext-resolver.ts'
-import type { LabExtCloneScope, LabExternalEndpoints } from './lab-external-host.ts'
+import type {
+  LabExtCloneScope,
+  LabExternalEndpoints,
+  LabExternalServicesHost,
+} from './lab-external-host.ts'
 import type { VmForkContainerId } from './lab-proxy-egress-sink.ts'
 import type { MockHttpSink } from './ext-mock-http.ts'
 import type { MockSmtpInbox } from './ext-mock-smtp.ts'
@@ -73,8 +78,13 @@ const CLONE_EXEC_OBSERVER: LabExecObserverPort = {
     }),
 }
 
+/** The one thing a clone's relays need of the ext host. */
+export type LabExtCloneHost = Pick<LabExternalServicesHost, 'openCloneScope'>
+
 /** A started ext host handed to the run: its bound endpoints, the canonical origins it advertises, its one teardown. */
 export interface LabRunExtServicesBinding {
+  /** Opens the scope each snapshot-fork clone of the run is served on. */
+  readonly host: LabExtCloneHost
   readonly endpoints: LabExternalEndpoints
   readonly canonical: readonly LabExtCanonicalOrigin[]
   /** The host's own SMTP inbox / HTTP sink / physical-sensor journal / IdP issuance ledger, read-only. */
@@ -90,6 +100,7 @@ export class LabRunExtServices {
   readonly #runs = new Map<
     string,
     {
+      host: LabExtCloneHost
       resolver: LabExtResolverMap
       planeCaptures: LabExtPlaneCapturePort
       sensors: Promise<LabRunSensors | null>
@@ -138,6 +149,7 @@ export class LabRunExtServices {
     }
     const clones = new Map<VmForkContainerId, LabExtCloneScope>()
     this.#runs.set(runId, {
+      host: binding.host,
       resolver,
       clones,
       planeCaptures: { ...binding.planeCaptures, execObserver },
@@ -170,6 +182,10 @@ export class LabRunExtServices {
 
   resolverFor(runId: string): LabExtResolverMap {
     return this.#runs.get(runId)?.resolver ?? EMPTY_LAB_EXT_RESOLVER_MAP
+  }
+
+  extHostFor(runId: string): LabExtCloneHost | undefined {
+    return this.#runs.get(runId)?.host
   }
 
   planeCapturesFor(runId: string): LabExtPlaneCaptures {

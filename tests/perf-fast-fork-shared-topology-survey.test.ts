@@ -56,7 +56,10 @@ const docOf = (name: string) => ({
 const peersOf = (names: readonly string[]) => ({
   kind: 'admitted',
   peers: names
-    .map(name => ({ container: idOf(name), name, aliases: [`svc-${name}`] }))
+    .map(name => ({
+      ...{ container: idOf(name), name, aliases: [`svc-${name}`] },
+      attestedBy: 'run_relay_role' as const,
+    }))
     .sort((a, b) => a.container.localeCompare(b.container)),
 })
 

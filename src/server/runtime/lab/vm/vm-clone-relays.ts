@@ -9,7 +9,6 @@
 import { posix } from 'node:path'
 import type { ConfigEnv } from '../../../core/config/index.ts'
 import { RunScope } from '../../../core/fx/run-scope.ts'
-import type { LabExtCloneScope, LabExternalServicesHost } from '../lab-external-host.ts'
 import { bindVmCloneSinkholeHost } from '../lab-net-sinkhole-sidecar.ts'
 import {
   LAB_EGRESS_SINK_PORT,
@@ -19,7 +18,7 @@ import {
 } from '../lab-proxy-egress-sink.ts'
 import type { VmCloneListener } from '../lab-proxy-egress-sink.ts'
 import { SINKHOLE_SOCKET_FILE } from '../lab-proxy-spec.ts'
-import type { LabRunExtServices } from '../lab-run-ext-services.ts'
+import type { LabExtCloneHost, LabRunExtServices } from '../lab-run-ext-services.ts'
 import { createLabSocketDir } from '../lab-socket-dir.ts'
 import type { LabBridgeIpv4 } from '../sandbox-rule-dns.ts'
 import { assertVmHostPath } from '../sandbox-rule-vm.ts'
@@ -39,9 +38,8 @@ export const VM_GUEST_RELAY_PORTS = {
 export interface VmCloneRelays {
   readonly clone: VmCloneListener
   readonly socketDir: string
-  /** The clone's `guestfwd` rows; without a canary relay there is no egress row. */
+  /** The clone's `guestfwd` rows: one per stream the run has, and an egress row only with a canary relay. */
   readonly guestForwards: readonly VmGuestForward[]
-  readonly ext: LabExtCloneScope
   /** Stop every listener and remove the socket directory. Idempotent. */
   close(): Promise<void>
 }
@@ -58,17 +56,24 @@ export async function openSealedVm(input: {
   return { socketDir: dir.dir, guestForwards: [], close: async () => dir.remove() }
 }
 
-/** Bind every host stream of one clone; a failure leaves nothing listening and no directory behind. */
-export async function openCloneRelays(input: {
+/** What a run serves its clones: each arm is `null` where the run has none (with neither, {@link openSealedVm}). */
+export interface CloneRelaySources {
+  /** The address the run's sinkhole answers foreign names with. */
+  readonly sinkholeIp: LabBridgeIpv4 | null
+  readonly ext: {
+    readonly host: LabExtCloneHost
+    readonly services: Pick<LabRunExtServices, 'bindClone'>
+  } | null
+}
+
+/** Bind every host stream the run has for one clone; a failure leaves nothing listening and no directory behind. */
+export async function openCloneRelays(input: CloneRelaySources & {
   readonly runId: string
   readonly forkId: string
   /** A short directory outside {@link overlayDir} (`$XDG_RUNTIME_DIR` on most hosts). */
   readonly socketBaseDir: string
   /** The clone's disk-backed directory. */
   readonly overlayDir: string
-  readonly sinkholeIp: LabBridgeIpv4
-  readonly extHost: LabExternalServicesHost
-  readonly extServices: LabRunExtServices
   readonly env: ConfigEnv
   readonly emit: (kind: string, message: string, detail: Record<string, unknown>) => void
 }): Promise<VmCloneRelays> {
@@ -102,36 +107,34 @@ export async function openCloneRelays(input: {
       forward('egress', egressSocket)
     }
 
-    const sinkholeSocket = dir.socketPath(SINKHOLE_SOCKET_FILE)
-    const { sinkholeIp } = input
-    const sinkhole = await bindVmCloneSinkholeHost({
-      clone,
-      sinkholeIp,
-      socketPath: sinkholeSocket,
-      emit,
-    })
-    scope.defer(() => sinkhole.close())
-    forward('sinkhole', sinkholeSocket)
-
-    const sockets = {
-      oidc: dir.socketPath('oidc.sock'),
-      smtp: dir.socketPath('smtp.sock'),
-      http: dir.socketPath('http.sock'),
+    const { sinkholeIp, ext } = input
+    if (sinkholeIp !== null) {
+      const socketPath = dir.socketPath(SINKHOLE_SOCKET_FILE)
+      const sinkhole = await bindVmCloneSinkholeHost({ clone, sinkholeIp, socketPath, emit })
+      scope.defer(() => sinkhole.close())
+      forward('sinkhole', socketPath)
     }
-    const ext = await input.extHost.openCloneScope(clone, sockets)
-    scope.defer(() => ext.close())
-    scope.defer(input.extServices.bindClone(ext))
-    for (const service of ['oidc', 'smtp', 'http'] as const) forward(service, sockets[service])
-    const { containerId } = clone
-    emit('lab.ext_mock.vm_clone_scoped', `External services scoped to ${containerId}`, {
-      by: 1,
-      containerId,
-    })
+
+    if (ext !== null) {
+      const sockets = {
+        oidc: dir.socketPath('oidc.sock'),
+        smtp: dir.socketPath('smtp.sock'),
+        http: dir.socketPath('http.sock'),
+      }
+      const cloneScope = await ext.host.openCloneScope(clone, sockets)
+      scope.defer(() => cloneScope.close())
+      scope.defer(ext.services.bindClone(cloneScope))
+      for (const service of ['oidc', 'smtp', 'http'] as const) forward(service, sockets[service])
+      const { containerId } = clone
+      emit('lab.ext_mock.vm_clone_scoped', `External services scoped to ${containerId}`, {
+        by: 1,
+        containerId,
+      })
+    }
     return {
       clone,
       socketDir: dir.dir,
       guestForwards: forwards,
-      ext,
       close: () => scope.dispose(),
     }
   } catch (err) {

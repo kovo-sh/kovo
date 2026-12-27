@@ -171,6 +171,8 @@ export interface ForkRunInput {
   readonly ownMounts: readonly ForkOwnMount[]
   /** Fork-owned `--mount` values with no live counterpart. */
   readonly addedMounts: readonly string[]
+  /** Live mounts the fork launches without: a guest carries none of the run's sentinel binds. */
+  readonly droppedMounts: readonly AttachMount[]
   readonly staged: StagedForkMount
   readonly owner: Record<string, string>
 }
@@ -491,7 +493,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       ...{ io: { live: engine, pod, supervisor }, relayImage: relayImageOf(relayImage) },
       memoryBytes: limitEstimateBytes(this.#adapter.memoryLimitOf(facts, key), serversOf(s0)),
       cpus: Number(this.#adapter.cpuLimitOf(facts, key)),
-      sentinel: this.#deps.fsSentinelFor(runId) === undefined ? 'not_armed' : 'armed',
+      sentinelSpec: this.#deps.fsSentinelFor(runId),
       admit: () => {
         const servers = s0.kind === 'cloned_server' ? s0.pg.servers : []
         const cloned = s0.kind === 'sqlite' ? this.#clonedNow(primaryNow, s0.s0) : null

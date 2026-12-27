@@ -14,7 +14,7 @@ import type {
   LabExtHostPlaneCaptures,
   LabRunExtServicesBinding,
 } from '../src/server/runtime/lab/lab-run-ext-services.ts'
-import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 
@@ -49,6 +49,7 @@ function binding(): { binding: LabRunExtServicesBinding; closes: () => number } 
   const endpoint = { socketPath: '/nonexistent.sock', loopback: null }
   return {
     binding: {
+      host: NO_CLONE_HOST,
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures,

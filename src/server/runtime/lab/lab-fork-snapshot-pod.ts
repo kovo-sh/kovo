@@ -7,6 +7,8 @@
  *     on the host's engine and one writer on the guest's, under the name it has on the host.
  *   - App mounts are first cloned on the host exactly as a cold fork's (`lab-fork-app-mounts.ts`); those clones are gone
  *     again once they are in the guest.
+ *   - A read-only volume nothing writes, which a cold fork shares with the primary, is copied in as it stands. The run's
+ *     sentinel binds never enter the guest: neither its launch argv nor any copy holds one.
  *   - The guest ends whole, so nothing in it is claimed in the run's record or removed one by one.
  */
 import { randomBytes } from 'node:crypto'
@@ -25,10 +27,11 @@ import type {
   ForkOwnMount,
   StagedForkMount,
 } from './lab-attach-fork-launch.ts'
-import { cloneForkAppMounts, reapForkClones } from './lab-fork-app-mounts.ts'
+import { cloneForkAppMounts, reapForkClones, sharedLiveVolumeOf } from './lab-fork-app-mounts.ts'
 import { forkVolumeIo, startForkIsolation } from './lab-fork-cloned-server.ts'
 import type { ForkIo, ForkIsolation, ForkLedger } from './lab-fork-cloned-server.ts'
 import { forkDbOf } from './lab-fork-coordinator.ts'
+import type { ForkRunInput } from './lab-fork-coordinator.ts'
 import { bindClonedServers, copySqliteS0 } from './lab-fork-launch-pipeline.ts'
 import type { BoundForkDb, ForkDb } from './lab-fork-launch-pipeline.ts'
 import { LabForkMountCache } from './lab-fork-mount-cache.ts'
@@ -40,6 +43,7 @@ import {
   LAB_MOUNT_CLONE_SUBPATH,
   createLabVolumeClone,
   labVolumeCloneLabels,
+  mountCloneValue,
   removeCloneHelper,
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
@@ -99,8 +103,10 @@ interface VolumeImport {
   readonly user: string
   /** Where the fresh volume takes its root's owner and mode from: the directory the image ships there. */
   readonly seed: { readonly image: string; readonly dir: string }
-  /** The entry of the volume to copy (`.`: all of it). */
+  /** The entry of `mountedAt` to copy (`.`: all of it). */
   readonly entry: string
+  /** Where the reader mounts the volume: at an entry of {@link FROM_DIR}, the copy sits under that name. */
+  readonly mountedAt: string
 }
 
 class PodTransfer {
@@ -115,7 +121,7 @@ class PodTransfer {
   }
 
   /** Copy one host volume into a new guest volume of the same name. */
-  async volume({ volume, user, seed, entry }: VolumeImport): Promise<void> {
+  async volume({ volume, user, seed, entry, mountedAt }: VolumeImport): Promise<void> {
     const { runId, relayImage, io } = this.#candidate
     const { docker } = this.#engine
     const signal = this.#signal
@@ -136,7 +142,7 @@ class PodTransfer {
     })
     const reader = [
       ...[...HELPER, '--name', name, ...owned, '--user', user],
-      ...['--mount', `type=volume,source=${volume},target=${FROM_DIR},readonly`],
+      ...['--mount', `type=volume,source=${volume},target=${mountedAt},readonly`],
       ...['--entrypoint', 'tar', '--', relayImage, '-C', FROM_DIR, '-cf', '-', entry],
     ]
     try {
@@ -230,7 +236,7 @@ async function startPod(
     await importDatabases(transfer, db, target.image)
     return startForkIsolation(guest, isolated, ledger)
   }
-  const [isolation, ownMounts] = await settleForkSteps(
+  const [isolation, { ownMounts, droppedMounts }] = await settleForkSteps(
     [isolate(), importAppMounts(candidate, transfer, hostScope, db, signal)],
     step,
     signal,
@@ -242,7 +248,7 @@ async function startPod(
       : bindClonedServers(target, db, isolation)
   const { rewrite, volume, connections } = bound
   const argv = target.runArgs({
-    ...{ runId, containerName, rewrite, isolation, volume, ownMounts },
+    ...{ runId, containerName, rewrite, isolation, volume, ownMounts, droppedMounts },
     staged: await stageInGuest(transfer, bound, target.forkUser),
     ...{ addedMounts: [], owner: host.supervisor.ownerExtraLabels() },
   })
@@ -259,20 +265,25 @@ async function startPod(
   return { containers: [containerName, ...isolation.clones.map(c => c.container)], connections }
 }
 
-/** The fork's own copy of every app mount, cloned on the host as a cold fork's and then moved into the guest. */
+/**
+ * The fork's own copy of every app mount, cloned on the host as a cold fork's and then moved into the guest; and the live
+ * mounts it goes without, the run's sentinel binds.
+ */
 async function importAppMounts(
-  { runId, target, io, relayImage }: SnapshotCandidate,
+  { runId, target, io, relayImage, sentinelSpec }: SnapshotCandidate,
   transfer: PodTransfer,
   hostScope: RunScope,
   db: ForkDb,
   signal: AbortSignal,
-): Promise<readonly ForkOwnMount[]> {
+): Promise<Pick<ForkRunInput, 'ownMounts' | 'droppedMounts'>> {
   const { forkUser, primary } = target
   const rewrite = db.kind === 'sqlite' ? db.staging.rewrite : null
   const replaced = rewrite?.kind === 'exact_volume_clone' ? rewrite.volume : null
-  const { primaryMounts: mounts } = admissionMounts(target.mounts, {
-    ...{ cloned: replaced, sentinel: undefined },
+  const { primaryMounts: mounts, replacedMounts } = admissionMounts(target.mounts, {
+    ...{ cloned: replaced, sentinel: sentinelSpec },
   })
+  const carried = new Set([...mounts, ...replacedMounts])
+  const droppedMounts = target.mounts.filter(mount => !carried.has(mount))
   const clones: AttachForkVolumeClone[] = []
   const volumes = forkVolumeIo(io)
   hostScope.defer(async () => {
@@ -286,15 +297,24 @@ async function importAppMounts(
   const app = { runId, primary, mounts, forkUser, bindImage: relayImage }
   const mountCache = new LabForkMountCache()
   const own = await cloneForkAppMounts(volumes, { ...app, mountCache }, clones, signal)
-  // Each mount has a clone, but a read-only volume nothing writes: a cold fork shares that one with its primary.
-  if (clones.length !== own.length)
-    throw new Error('the primary holds a read-only volume its forks share, which no guest can')
-  for (const clone of clones)
+  const seed = { image: relayImage, dir: LAB_MOUNT_CLONE_ROOT }
+  const entry = LAB_MOUNT_CLONE_SUBPATH
+  for (const { volume } of clones)
     await transfer.volume({
-      ...{ volume: clone.volume.volumeName, user: forkUser, entry: LAB_MOUNT_CLONE_SUBPATH },
-      seed: { image: relayImage, dir: LAB_MOUNT_CLONE_ROOT },
+      ...{ volume: volume.volumeName, user: forkUser, seed, entry, mountedAt: FROM_DIR },
     })
-  return own
+  // The guest's copy of a shared volume is laid out as a clone's; content the fork's user cannot read fails it.
+  const shared = new Set(own.flatMap(mount => sharedLiveVolumeOf(mount)?.name ?? []))
+  const mountedAt = posix.join(FROM_DIR, entry)
+  for (const volume of shared)
+    await transfer.volume({ volume, user: forkUser, seed, entry, mountedAt })
+  const ownMounts = own.map((mount): ForkOwnMount => {
+    const live = sharedLiveVolumeOf(mount)
+    return live === null
+      ? mount
+      : { live, value: `${mountCloneValue(live.name, live.target)},readonly` }
+  })
+  return { ownMounts, droppedMounts }
 }
 
 /** Put every frozen database volume in the guest; a host-staged SQLite file follows its own copy. */
@@ -306,7 +326,7 @@ async function importDatabases(
   if (db.kind === 'cloned_server') {
     for (const { volume, spec } of db.servers)
       await transfer.volume({
-        ...{ volume, user: spec.user, entry: '.' },
+        ...{ volume, user: spec.user, entry: '.', mountedAt: FROM_DIR },
         seed: { image: spec.image, dir: spec.dataMount },
       })
     return
@@ -315,7 +335,7 @@ async function importDatabases(
   if (staging.kind !== 'in_place' || s0.copy.kind !== 'volume') return
   const { user, dataDir } = staging.rewrite.volume
   await transfer.volume({
-    ...{ volume: s0.copy.volume, user, entry: '.' },
+    ...{ volume: s0.copy.volume, user, entry: '.', mountedAt: FROM_DIR },
     seed: { image: primaryImage, dir: dataDir },
   })
 }

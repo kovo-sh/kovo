@@ -414,6 +414,7 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
         : { kind: 'live_mounts' },
       ownMounts,
       addedMounts: [],
+      droppedMounts: [],
       owner: { 'dev.kovo.owner-pid': '1' },
       env,
     })

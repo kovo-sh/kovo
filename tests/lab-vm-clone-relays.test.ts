@@ -125,8 +125,7 @@ async function openPair(t: TestContext) {
       socketBaseDir,
       overlayDir,
       sinkholeIp: sinkhole.ip,
-      extHost,
-      extServices,
+      ext: { host: extHost, services: extServices },
       env: { KOVO_CANARY_RELAY_SOCKET: canaryPath },
       emit: (kind, _message, detail) => seen.push({ kind, detail }),
     })
@@ -135,7 +134,7 @@ async function openPair(t: TestContext) {
   }
   const a = await open('f1')
   const b = await open('f2')
-  return { scope, a, b, open, events, canary, extHost, extServices, endpoints }
+  return { scope, a, b, open, events, canary, extHost, extServices, endpoints, sinkhole, dir, socketBaseDir }
 }
 
 function socketOf(relays: VmCloneRelays, service: keyof typeof VM_GUEST_RELAY_PORTS): string {
@@ -270,6 +269,31 @@ test('clone sockets sit in a short 0700 directory apart from the overlay and van
   assert.ok(existsSync(b.socketDir))
 })
 
+test('a clone gets the streams its run has and no other', async t => {
+  const { scope, sinkhole, extHost, extServices, dir, socketBaseDir } = await openPair(t)
+  const ext = { host: extHost, services: extServices }
+  const seen: string[] = []
+  for (const [forkId, sinkholeIp, services, streams] of [
+    ['only-sinkhole', sinkhole.ip, null, ['sinkhole']],
+    ['only-ext', null, ext, ['oidc', 'smtp', 'http']],
+  ] as const) {
+    const relays = await openCloneRelays({
+      ...{ runId: RUN_ID, forkId, socketBaseDir, overlayDir: join(dir, forkId), env: {} },
+      ...{ sinkholeIp, ext: services, emit: kind => void seen.push(kind) },
+    })
+    scope.defer(() => relays.close())
+    assert.deepEqual(
+      relays.guestForwards.map(row => row.guestPort),
+      streams.map(stream => VM_GUEST_RELAY_PORTS[stream]),
+    )
+    const captures = extServices.planeCapturesForClone(RUN_ID, relays.clone.containerId)
+    assert.equal(captures.kind, services === null ? 'unbound' : 'bound')
+    await relays.close()
+    assert.equal(existsSync(relays.socketDir), false)
+  }
+  assert.deepEqual(seen.filter(kind => kind === 'lab.ext_mock.vm_clone_scoped').length, 1)
+})
+
 test('sockets inside the overlay directory, under /tmp or in a deep base are refused', async t => {
   const { scope, extHost, extServices } = await openPair(t)
   const sinkhole = parseLabBridgeIpv4('10.220.0.14')
@@ -282,8 +306,7 @@ test('sockets inside the overlay directory, under /tmp or in a deep base are ref
       socketBaseDir,
       overlayDir,
       sinkholeIp: sinkhole.ip,
-      extHost,
-      extServices,
+      ext: { host: extHost, services: extServices },
       env: {},
       emit: () => {},
     })

@@ -37,7 +37,7 @@ import { ContainerSupervisor, LabRunner, readLabRunRecord } from '../src/server/
 import { recordOriginBootFacts } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { labRunAttachScope } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import {
   forkDbPairs,
   type LabForkLiveDbDiscovery,
@@ -874,6 +874,7 @@ test('LabRunner: attach scope rides the attach forks and binds eBPF sensors to t
   await runner.bindExternalServices(
     'run-a',
     {
+      host: NO_CLONE_HOST,
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures: {} as never,

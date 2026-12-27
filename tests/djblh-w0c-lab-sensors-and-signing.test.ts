@@ -52,7 +52,7 @@ import {
 } from './helpers/tp-scenarios/twin-cell.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
 const HOST = { kind: 'host_observer' } as const
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -157,6 +157,7 @@ describe('W0-C lab-scoped P6A sensors over the live run spine', () => {
         await labRunner.bindExternalServices(
           runId,
           {
+            host: NO_CLONE_HOST,
             endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
             canonical: [],
             planeCaptures: labPlanes(journal),

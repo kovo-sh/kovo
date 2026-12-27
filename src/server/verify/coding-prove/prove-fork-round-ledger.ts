@@ -178,7 +178,7 @@ export interface RoundForkLedger {
   explore: ExploreForkState
   /** A plane only the live target serves was refused because the host auto-forked this proof round. */
   canonicalDemanded: boolean
-  /** `independent_only`: this attempt replays one whose host-bound sensor could not reach the clone it ran on. */
+  /** `independent_only`: the round read a host-bound sensor, or replays one whose sensor could not reach its clone. */
   boot: 'by_need' | 'independent_only'
   /** The entropy of every fork the lab served this round, in checkout order. */
   readonly served: CheckedOutForkEntropy[]

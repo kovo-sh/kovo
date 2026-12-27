@@ -60,7 +60,10 @@ interface Report {
   schema: string
   ok: boolean
   codes: string[]
-  checks: Record<'shared' | 'scratch' | 'browser' | 'node' | 'nodePin' | 'git', CheckRow>
+  checks: Record<
+    'shared' | 'scratch' | 'browser' | 'node' | 'nodePin' | 'git' | 'snapshotHost',
+    CheckRow
+  >
   cleanupError: string | null
 }
 
@@ -285,6 +288,19 @@ describe('preflight-node-capabilities.ts', () => {
       assert.equal(ci.report.checks.nodePin.status, 'drift')
       assert.equal(ci.report.checks.nodePin.reason, 'pin_unenforced')
     }
+  })
+
+  test('--require-kvm: a node without snapshot artifacts fails closed; without the flag it only drifts', t => {
+    const env = { HOME: tempDir(t, 'kovo-preflight-home-') }
+    const advisory = runPreflight(t, ['--no-browser'], null, null, { env }).report
+    assert.equal(advisory.checks.snapshotHost.status, 'drift')
+    assert.ok(!advisory.codes.some(code => code.startsWith('SNAPSHOT_HOST')), advisory.codes.join())
+    const required = runPreflight(t, ['--no-browser', '--require-kvm'], null, null, { env })
+    assert.equal(required.status, 1)
+    const { snapshotHost } = required.report.checks
+    assert.deepEqual([snapshotHost.status, snapshotHost.code], ['fail', 'SNAPSHOT_HOST_REQUIRED'])
+    assert.ok(required.report.codes.includes('SNAPSHOT_HOST_REQUIRED'))
+    assert.equal(snapshotHost.detail, advisory.checks.snapshotHost.detail, 'and says what is missing')
   })
 
   test('usage errors exit 2', () => {

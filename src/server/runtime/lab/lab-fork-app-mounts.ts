@@ -37,6 +37,15 @@ import {
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 
+type LiveVolume = Extract<AttachMount, { readonly kind: 'volume' }>
+
+const sharedVolumeValue = ({ name, target }: LiveVolume): string =>
+  `type=volume,source=${name},target=${target},readonly`
+
+/** The live volume `own` shares with the primary, or `null` when it is a clone of its own. */
+export const sharedLiveVolumeOf = ({ live, value }: ForkOwnMount): LiveVolume | null =>
+  live.kind === 'volume' && value === sharedVolumeValue(live) ? live : null
+
 /**
  * The fork's own replacement of every one of `mounts`, for one fork running as `forkUser`: a writer-free read-only volume
  * as itself, any other mount as a clone, whose volume is appended to `clones`. Every mount is copied at once, each by its
@@ -65,7 +74,7 @@ export async function cloneForkAppMounts(
   })
   const ownOf = async (live: AttachMount): Promise<ForkOwnMount> => {
     if (live.kind === 'volume' && live.readOnly && shareable.has(live.name))
-      return { live, value: `type=volume,source=${live.name},target=${live.target},readonly` }
+      return { live, value: sharedVolumeValue(live) }
     const volumeName = labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex'))
     const into: LabPrimaryVolume = {
       kind: 'volume',

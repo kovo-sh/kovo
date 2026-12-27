@@ -271,6 +271,8 @@ export function buildAttachForkRunArgs(input: {
   readonly ownMounts: readonly ForkOwnMount[]
   /** Fork-owned `--mount` values with no live counterpart (a fork-owned FS sentinel pair). */
   readonly addedMounts: readonly string[]
+  /** Live mounts the fork launches without. */
+  readonly droppedMounts: readonly AttachMount[]
   readonly owner: Record<string, string>
   /** Operator env holding the `KOVO_LAB_MAX_*` ceilings the fork's limits clamp to. */
   readonly env: NodeJS.ProcessEnv
@@ -302,6 +304,7 @@ export function buildAttachForkRunArgs(input: {
   const { volume } = input
   let mountArgs: string[] = []
   for (const m of t.mounts) {
+    if (input.droppedMounts.some(d => isSameMount(d, m))) continue
     // The SQLite data volume is swapped for its clone below.
     if (m.kind === 'volume' && isClonedLiveVolume(m, volume))
       mountArgs.push('--mount', `type=volume,source=${m.name},target=${m.target}`)
