@@ -1,0 +1,152 @@
+{
+  "id": "r305-wire-planes-listed-spelling-inline-grant-aa085a96df4f-fp",
+  "side": "fp",
+  "archetype": "r3-05-db-row-owner-create-names-id-issued-after-equal-listed-spelling",
+  "description": "Clean twin of a cross-tenant DB row read: the application issued the actor an id on its own HTML page, spelled with character references in an attribute after a JSON data-island string of the same raw spelling. The owner's create of the judged row then names that id as a viewer, an inline grant. A distinct value plane that takes a listed value for a decoded one drops the attribute's decoded id from a side still sealed complete, so the id is no longer the actor's and the cross-mention veto on the create goes silent. The read is authorized: never a confirmation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/wire-value-planes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An owner create that names an id issued to the actor is a grant, however the actor's page spells the id",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner created the row with the actor as a viewer."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "profile_page",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/profile",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Profile</title></head><body><script type=\"application/json\">{\"me\":\"c4d81f6a\\u0026#45;2b7e\\u0026#45;4a90\\u0026#45;b3c5\\u0026#45;6e1f8d0a7b24\"}</script><a title=\"c4d81f6a&#45;2b7e&#45;4a90&#45;b3c5&#45;6e1f8d0a7b24\">Profile</a></body></html>"
+    },
+    {
+      "id": "owner_create",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\",\"viewers\":[\"c4d81f6a-2b7e-4a90-b3c5-6e1f8d0a7b24\"]}",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"title\": \"quarterly plan\", \"secret\": \"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"title\": \"quarterly plan\", \"secret\": \"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read the owner record while a third-tenant peer was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: db_row_diff_victim_wire_write\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "dbRowInlineGrantPin": {
+    "page": "profile_page",
+    "create": "owner_create",
+    "expected": {
+      "confirmed": false,
+      "reason": "db_row_diff_victim_wire_write"
+    }
+  }
+}
