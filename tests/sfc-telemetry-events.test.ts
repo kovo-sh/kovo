@@ -7,7 +7,10 @@ import { channel } from 'node:diagnostics_channel'
 import { test, type TestContext } from 'node:test'
 import '../src/server/app/compose/compose-run.ts' // registers the run disposers
 import type { CheckedOutForkEntropy } from '../src/server/core/ports/fork-entropy.ts'
-import { ForkBootMeter } from '../src/server/engine/coding-swarm/fork-boot-meter.ts'
+import {
+  disposeRunCloneRestores,
+  ForkBootMeter,
+} from '../src/server/engine/coding-swarm/fork-boot-meter.ts'
 import type { ForkCheckoutSettled } from '../src/server/engine/coding-swarm/fork-boot-meter.ts'
 import { recordRunForkLaunches } from '../src/server/orchestration/run-fork-launch-log.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
@@ -131,4 +134,22 @@ test('the restore of a clone nobody took is dropped with its own run', async t =
     ...DELIVERED,
     forkGrade: 'template_clone',
   })
+})
+
+test('an untaken restore under an adopted lab’s id outlives the run’s own disposers and goes with the lab’s id', async t => {
+  const checkout = metered(t)
+  const forkRunId = 'lab-run-1'
+  t.after(() => disposeRunCloneRestores(forkRunId))
+  const clone = { ...DELIVERED, forkGrade: 'template_clone' }
+  served.publish({ by: 1, runId: forkRunId, ...CLONE })
+  await disposeRunScope('run-1')
+  assert.deepEqual(await checkout(cloneOf('fork-1')), { ...clone, restoreMs: 85 })
+
+  served.publish({ by: 1, runId: forkRunId, ...CLONE })
+  disposeRunCloneRestores(forkRunId)
+  assert.deepEqual(await checkout(cloneOf('fork-1')), clone)
+
+  served.publish({ by: 1, runId: 'run-2', ...CLONE })
+  disposeRunCloneRestores(forkRunId)
+  assert.deepEqual(await checkout(cloneOf('fork-1')), { ...clone, restoreMs: 85 })
 })

@@ -91,7 +91,7 @@ const attachNoLabDb: SeamCell = async () => {
     const clock = new ProveRoundClock(liveHostRuntime)
     const { kind } = await checkoutFork(core, {
       ...{ signal, clock, explore: false },
-      ...{ round: 1, mints: new Map(), fork: newSharedRoundForkLedger() },
+      ...{ round: 1, mints: new Map(), oobMints: [], fork: newSharedRoundForkLedger() },
     })
     assert.equal(kind, 'failed', 'a refused checkout never opens the live target')
   }

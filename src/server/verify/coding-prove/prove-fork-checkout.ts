@@ -412,7 +412,7 @@ async function attemptCheckout(
  */
 export async function checkoutFork(
   core: ForkCheckoutCore,
-  state: Pick<RoundState, 'signal' | 'clock' | 'explore' | 'round' | 'mints'> & {
+  state: Pick<RoundState, 'signal' | 'clock' | 'explore' | 'round' | 'mints' | 'oobMints'> & {
     readonly fork: Pick<RoundState['fork'], 'boot' | 'served'>
   },
 ): Promise<ForkCheckout> {

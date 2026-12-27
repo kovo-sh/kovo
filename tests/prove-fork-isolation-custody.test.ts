@@ -270,7 +270,7 @@ function roundOf(
 ): ForkIsolationFacts {
   const ids = sessions.map((_, i) => `x${i}`)
   return {
-    ...{ round: 1, mints: new Map() },
+    ...{ round: 1, mints: new Map(), oobMints: [] },
     fork: {
       ...{ universe, boot: 'by_need' },
       scopes: ids.map((exchangeId, i) => ({

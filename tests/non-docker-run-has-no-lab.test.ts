@@ -80,7 +80,7 @@ function checkoutsOf(t: TestContext, source: Pick<LabRunner, 'forkPortFor'>, ori
     checkout: () =>
       checkoutFork(core, {
         ...{ signal: t.signal, explore: false },
-        ...{ round: 1, mints: new Map(), fork: newSharedRoundForkLedger() },
+        ...{ round: 1, mints: new Map(), oobMints: [], fork: newSharedRoundForkLedger() },
         clock: new ProveRoundClock(liveHostRuntime),
       }),
   }

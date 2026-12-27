@@ -455,7 +455,7 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
 /** Run `body` on one checked-out fork as `role`, disposed with the scope (a teardown failure surfaces). */
 async function onFork<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore' | 'round' | 'mints'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore' | 'round' | 'mints' | 'oobMints'>,
   entry: string,
   usage: string,
   role: ForkScopeRole,
@@ -554,7 +554,15 @@ export function runInFork(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'>,
   state: Pick<
     RoundState,
-    'fork' | 'signal' | 'clock' | 'hostClock' | 'exchanges' | 'explore' | 'round' | 'mints'
+    | 'fork'
+    | 'signal'
+    | 'clock'
+    | 'hostClock'
+    | 'exchanges'
+    | 'explore'
+    | 'round'
+    | 'mints'
+    | 'oobMints'
   >,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown) => Promise<unknown>,
@@ -594,7 +602,7 @@ export function runTwinForks<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
   state: Pick<
     RoundState,
-    'fork' | 'signal' | 'clock' | 'exchanges' | 'explore' | 'round' | 'mints'
+    'fork' | 'signal' | 'clock' | 'exchanges' | 'explore' | 'round' | 'mints' | 'oobMints'
   >,
   usage: string,
   roles: readonly TwinForkRole[],

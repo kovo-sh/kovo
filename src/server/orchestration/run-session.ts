@@ -71,6 +71,7 @@ import { labRunAttachScope } from '../runtime/lab/lab-fork-adapter-attach.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import { LabExtResolverMap } from '../runtime/lab/lab-ext-resolver.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
+import { disposeRunCloneRestores } from '../engine/coding-swarm/fork-boot-meter.ts'
 import { hardStopCappedDeadlineMs } from '../engine/coding-swarm/seam-contracts.ts'
 import type { LabFsSentinelMount } from '../runtime/lab/lab-runner-types.ts'
 import {
@@ -646,6 +647,7 @@ async function driveRunSession<R>(
   let forkPrewarm: ReturnType<typeof startRunForkPrewarm> | null = null
   let stopLaunchLog: (() => void) | null = null
   let releaseLabExt: ReleaseRunLabExt | null = null
+  let forkRunId: string | null = null
   try {
     releaseLabExt = await borrowRunLabExt(graph, run)
     session = openRunSession(graph, source.prepare(graph, run), source)
@@ -661,7 +663,7 @@ async function driveRunSession<R>(
       event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
     })
     // An adopted lab's forks launch under the run id it was booted with.
-    const forkRunId = peekSharedLabRunner()?.oobPeerTopologyFor(run.id)?.labRunId ?? run.id
+    forkRunId = peekSharedLabRunner()?.oobPeerTopologyFor(run.id)?.labRunId ?? run.id
     stopLaunchLog = recordRunForkLaunches(forkRunId, (kind, message, detail) =>
       graph.storage.event(run.id, kind, message, detail),
     )
@@ -682,10 +684,15 @@ async function driveRunSession<R>(
       else await graph.scope.drainAndDispose()
     } finally {
       stopLaunchLog?.() // the session's teardown ended every launch
-      // After the session: its close still reads the records (the sensor envelope, late proofs).
-      await releaseLabExt?.()
+      try {
+        // After the session: its close still reads the records (the sensor envelope, late proofs).
+        await releaseLabExt?.()
+      } finally {
+        await forkPrewarm?.done
+        // The run's own disposers know only `run.id`; a stopping prewarm may publish a restore until it is done.
+        if (forkRunId !== null && forkRunId !== run.id) disposeRunCloneRestores(forkRunId)
+      }
     }
-    await forkPrewarm?.done
   }
 }
 
