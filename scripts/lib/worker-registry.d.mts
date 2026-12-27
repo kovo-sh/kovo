@@ -1,6 +1,13 @@
 /** Type surface for `worker-registry.mjs` consumed by typed callers (run-batch-failover-registry.mts). */
 type Env = Readonly<Record<string, string | undefined>>
 export type WorkerRow = Readonly<Record<string, unknown>>
+export declare const HANDOFF_EXIT_CODE: 42
+export declare function workerStreamName(env?: Env): string | null
+export declare function workerLogLabel(o: {
+  readonly mode: string | undefined
+  readonly branch: string | null
+  readonly stream: string | null
+}): string | null
 export declare function workerRegistryPath(env?: Env): string
 export declare function workerRegistryEnabled(env?: Env): boolean
 export declare function registryExitStatus(

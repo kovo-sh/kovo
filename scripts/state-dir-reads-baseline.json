@@ -4,7 +4,7 @@
   "description": "Direct host state-root joins outside scripts/lib/kovo-state-dir.mts. Down-only per-file ratchet: route readers through the resolver.",
   "total": 22,
   "files": {
-    "scripts/dispatch-worker.mjs": 3,
+    "scripts/lib/dispatch-worker-options.mts": 3,
     "scripts/lib/kernel-review-loop-options.mts": 2,
     "scripts/lib/kovo-dispatch-usage.mts": 1,
     "scripts/lib/micro-exercise-graduation.ts": 1,

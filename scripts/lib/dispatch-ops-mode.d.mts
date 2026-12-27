@@ -1,6 +1,8 @@
 /** Type surface for `dispatch-ops-mode.mjs` consumed by `.mts` modules (extend when a typed caller needs more). */
 export declare const OPS_MODE: 'ops'
 export declare const OPS_TOOLS: string
+export declare const OPS_OPENCODE_DIRECTIVE: string
+export declare function opsClaudeModeArgs(): string[]
 export declare const OUT_OF_REPO_HANDOFF_MODES: readonly string[]
 export declare function opsLocalPin(o: {
   readonly pool: string | undefined
