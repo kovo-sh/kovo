@@ -52,6 +52,7 @@ import {
   mergeRunLedger,
   poisons,
   primitiveMiss,
+  roundWindowIds,
   sealLedger,
   settleCausalAuthz,
   type CitedDeltaRound,
@@ -64,6 +65,8 @@ import type {
 import { settleCrossTenantDeltaRequest } from './authz-causal-bridge-cross-tenant.ts'
 import { actorReadsRow, dbRowDiffEvaluation, evaluateDbRowDiffStage } from '../db-row-diff-stage.ts'
 import type { DbRowStageOutcome } from '../db-row-diff-evaluation.ts'
+import { cleanlyRefused } from '../db-row-diff-run-vetoes.ts'
+import { armPlace, before, snapPlace } from '../db-row-frame.ts'
 import { evaluateDbRowReadStage, isDbRowReadBracket } from '../db-row-read-stage.ts'
 import {
   isHostFreshTenantAttestation,
@@ -683,6 +686,28 @@ function settleSealed(
 }
 
 /**
+ * R3-05: a sibling hop `mergeRunLedger` interleaved with the bracket. Its stamps are no tick of the round's counter, so
+ * the stages judge it as strictly before the bracket; only its sealed `seq` places it. Past the last round hop surely
+ * before the bracket's first read (none: from the round's first hop) it may ride the bracket, where every exchange but a
+ * clean refusal that is no write vetoes, whoever sent it (a safe, redirect-answered confirmation link may publish the row).
+ */
+function siblingIntrudes(
+  p: FactEvidenceProjection,
+  run: readonly CustodyArm[],
+  round: readonly CustodyArm[],
+  bracket: CrossTenantDbBracketRequest['dbRowDiff'],
+): boolean {
+  const open = snapPlace(isDbRowReadBracket(bracket) ? bracket.sPre : bracket.s0PreControl)
+  const own = new Set(round.map(a => a.fact.exchangeId))
+  const last = run.findLast(a => own.has(a.fact.exchangeId) && before(armPlace(a), open))
+  const window = roundWindowIds(run, last === undefined ? own : new Set([last.fact.exchangeId]))
+  return run.some(a => {
+    const id = a.fact.exchangeId
+    return window.has(id) && !own.has(id) && (poisons(p, a) || !cleanlyRefused(p, a))
+  })
+}
+
+/**
  * DJ-DBDIFF S1: a cross-tenant request carrying a DB row-diff bracket settles through `evaluateDbRowDiffStage` (a read
  * bracket, DJ-DB-OWNERSHIP-PLANE S1: `evaluateDbRowReadStage`) over the whole sealed run (prior rounds and the round);
  * the bracket's probe must be the request's own probe and every cited control a sealed arm. The kernel holds no host
@@ -728,6 +753,8 @@ function settleDbRowDiff(req: CrossTenantDbBracketRequest): CausalSealedEvaluati
     void untagged
     return malformed(req.family, 'db_bracket_untagged')
   }
+  if (outcome.confirmed && siblingIntrudes(sealed.p, common.run, round, bracket))
+    outcome = { confirmed: false, reasonCode: 'db_row_diff_window_intruded' }
   const credit = outcome.confirmed ? outcome.credit : null
   const row =
     credit?.kind === 'read_disclosure'
