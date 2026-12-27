@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "scripts/kernel-review-loop.mjs",
+      "to": "scripts/lib/kernel-review-loop-options.mts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    }
+  ]
+}

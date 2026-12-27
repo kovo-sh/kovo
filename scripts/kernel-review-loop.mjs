@@ -48,12 +48,11 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { writeGeneratedBrief } from './lib/log-redact.mts'
-import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { INFRA_FAULT_EXIT, childVerdict, gateVerdict, verdictExits } from './lib/merge-infra-verdict.mts'
 import { reapWorktreeOrphans, runProcess } from './lib/kernel-review-dispatch-process.mts'
-import { gitTrailerLines, isConcreteReviewId, isRejectingFpCase } from './lib/kernel-post-review.ts'
+import { gitTrailerLines } from './lib/kernel-post-review.ts'
 import { AUTHOR_LAUNCH, proxyModelRefusal, resolveDispatchCommand, reviewerLaunch } from './lib/kernel-review-launcher.mts'
 import { POOL_PREFLIGHT_GATE, runPoolPreflight } from './lib/kernel-review-pool-preflight.mts'
 import { recutCloserPreflightTip } from './lib/kernel-review-closer-preflight.mts'
@@ -61,184 +60,38 @@ import { closureScanFailures, readTeedLog, resetTeedLog } from './lib/kernel-rev
 import { redblueReceiptLines } from './lib/r305-review-receipt.mts'
 import { formatFinding, gatedVerdictDoc, parseVerdict, renderFindings, sanitizeText, summarizeTestFailure } from './lib/kernel-review-verdict.mts'
 import { gateRepros } from './lib/kernel-review-repro-gate.mts'
-import { CORPUS_DIR, FORMAT_RETRY_BUDGET, NO_NOTES, PIN_SIGNATURES_DIR, buildAuthorPrompt, buildReviewerPrompt } from './lib/kernel-review-prompts.mts'
+import { CORPUS_DIR, FORMAT_RETRY_BUDGET, NO_NOTES, buildAuthorPrompt, buildReviewerPrompt } from './lib/kernel-review-prompts.mts'
+import {
+  GIT_STEP_TIMEOUT_MS, HANDOFF_EXIT_CODE, RedBlueUsageError, USAGE, USAGE_EXIT_CODE, optionsToArgv, parseArgs, resolveLogDir,
+} from './lib/kernel-review-loop-options.mts'
+import { TP_BASELINE_UPDATE, buildPlan, checkCorpusCase, checkPinSignature } from './lib/kernel-review-loop-plan.mts'
 import { runFuzzGateStep } from './lib/kernel-review-fuzz-gate.mts'
 import { spawnPoolScheduler } from './lib/post-job-remote-offload.mts'
 export { resolveDispatchCommand }
+export {
+  BYPASS_ID_RE, DEFAULT_DISPATCH_TIMEOUT_MS, DEFAULT_FUZZ_TEST, DEFAULT_MAX_FUZZ_FIXES, DEFAULT_MAX_ROUNDS, DEFAULT_REVIEWER_MODEL,
+  DEFAULT_STEP_TIMEOUT_MS, DEFAULT_VERDICT_GRACE_MS, GIT_STEP_TIMEOUT_MS, HANDOFF_EXIT_CODE, MAX_ROUNDS_CAP, RedBlueUsageError,
+  TIMEOUT_CEILING_MS, USAGE, USAGE_EXIT_CODE, optionsToArgv, parseArgs, resolveLogDir,
+} from './lib/kernel-review-loop-options.mts'
+export { buildPlan, checkCorpusCase } from './lib/kernel-review-loop-plan.mts'
 export { MAX_FINDINGS, MAX_FINDING_CHARS, formatFinding, parseVerdict, sanitizeFinding, sanitizeText, summarizeTestFailure }
   from './lib/kernel-review-verdict.mts'
 
-export const HANDOFF_EXIT_CODE = 42
 /** dispatch-worker.mjs's exits: 0 clean, 1 error, HANDOFF_EXIT_CODE handoff (137 OOM is a crash: no verdict). */
 const DISPATCH_EXITS = verdictExits({ 0: 0, 1: 1, [HANDOFF_EXIT_CODE]: HANDOFF_EXIT_CODE })
 /** `node --test` and check-kernel-review.ts: 0 pass, 1 fail; any other exit (2 usage, 3 git read) names no verdict. */
 const PASS_FAIL_EXITS = verdictExits({ 0: 0, 1: 1 })
 /** A git read: only exit 0 is its answer; any other exit (128 fatal) is no verdict, never "no files / clean tree". */
 const GIT_READ_EXITS = verdictExits({ 0: 0 })
-export const USAGE_EXIT_CODE = 2
-export const DEFAULT_MAX_ROUNDS = 5
-export const MAX_ROUNDS_CAP = 20
-export const DEFAULT_MAX_FUZZ_FIXES = 2
-export const DEFAULT_FUZZ_TEST = 'tests/kernel-property-fn-fp-fuzzer.test.ts'
-export const DEFAULT_REVIEWER_MODEL = 'claude-opus-5-6'
 export { CORPUS_DIR, FORMAT_RETRY_BUDGET, buildAuthorPrompt, buildReviewerPrompt }
 /** Files an independent reviewer may commit (negative-control corpus + the parity ratchet it may have to prune). */
 export const REVIEWER_WRITABLE_RE = /^tests\/(?:parity\/|path-parity\.test\.ts$)/
 /** Host-refreshed for a new TP corpus case (never reviewer-writable). */
 const TP_BASELINE = 'scripts/tp-invariance-baseline.json'
-const TP_BASELINE_UPDATE = ['scripts/kernel-tp-invariance-fuzzer.mts', '--update-baseline']
-export const BYPASS_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$/
 export const SUMMARY_MAX_LINES = 10
-/** Operator wall-clock budget per dispatch-worker session (one Opus review / fix); `--dispatch-timeout-ms`. */
-export const DEFAULT_DISPATCH_TIMEOUT_MS = 3 * 60 * 60_000
-/** Operator wall-clock budget per fuzz / check-kernel-review / preflight step; `--step-timeout-ms`. */
-export const DEFAULT_STEP_TIMEOUT_MS = 30 * 60_000
-/** Read-only git plumbing (rev-parse / log / diff / status) on one local worktree. */
-export const GIT_STEP_TIMEOUT_MS = 2 * 60_000
-/** Upper bound for either timeout flag: the review lane's 24h SLA (r3-05-kernel-review.md). */
-export const TIMEOUT_CEILING_MS = 24 * 60 * 60_000
-/** A reviewer that wrote a parseable verdict gets this long to exit before its group is stopped; `--verdict-grace-ms`. */
-export const DEFAULT_VERDICT_GRACE_MS = 2 * 60_000
 export { OUTPUT_TAIL_BYTES, PROCESS_KILL_GRACE_MS, TIMEOUT_EXIT_CODE, runProcess } from './lib/kernel-review-dispatch-process.mts'
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const DONE_PREFIX = '[kernel-redblue] DONE'
-
-export const USAGE = `Usage: node scripts/kernel-review-loop.mjs --worktree <dir> --base <ref> --bypass-id <id> [options]
-
-Autonomous dual-session review loop for confirmation-kernel branches: Pre-R1 soundness fuzz gate, then up to
---max-rounds fresh independent Reviewer Opus rounds; REJECTED findings (sanitized) feed an Author Opus fix.
-
-Options:
-  --worktree <dir>        Kernel branch worktree (required).
-  --base <ref>            Review base ref; the reviewer audits git diff <base>..HEAD (required).
-  --bypass-id <id>        Parity corpus case id the reviewer must author (tests/parity/corpus/<id>.json).
-  --max-rounds <n>        Review rounds (default ${DEFAULT_MAX_ROUNDS}, max ${MAX_ROUNDS_CAP}).
-  --fuzz-test <path>      Pre-R1 fuzz suite, run as node --test <path> in the worktree
-                          (default ${DEFAULT_FUZZ_TEST}).
-  --max-fuzz-fixes <n>    Author fix attempts for a red fuzz gate before giving up (default ${DEFAULT_MAX_FUZZ_FIXES}).
-  --fuzz-attested <sha>   The caller already ran the fuzz suite green at <sha> on a pool node: the gate is green only
-                          while the worktree is exactly <sha> and clean (needs --max-rounds 1 --max-fuzz-fixes 0).
-  --reviewer-model <id>   Reviewer model id for the Reviewed-by trailer: the Opus reviewer ${DEFAULT_REVIEWER_MODEL} (the default).
-  --reviewer-route cyber  Run the Opus reviewer on Opus Cyber (dispatch-worker --model opus-cyber-56; post-merge safety-stop ladder).
-  --review-id <id>        Close this open post-review (Post-review: pending <id>, or expedited-<sha12> for an
-                          Expedited-kernel-fix: commit): the reviewer commit must also carry Closes-post-review: <id>,
-                          and approval requires check-kernel-review.ts --list-pending to report it closed.
-  --recut-from <sha>      The closer lands as <sha>..HEAD replayed onto main: the approval preflight gates that tip.
-  --dispatch-timeout-ms <n>  Hard wall clock per dispatch-worker session (default ${DEFAULT_DISPATCH_TIMEOUT_MS}).
-  --step-timeout-ms <n>   Hard wall clock per fuzz / gate step (default ${DEFAULT_STEP_TIMEOUT_MS}).
-                          Both max ${TIMEOUT_CEILING_MS}; a timeout stops the loop with status=inconclusive (exit 75).
-  --verdict-grace-ms <n>  Once the reviewer verdict file parses, wait this long for the dispatch to exit, then stop its
-                          process group and record the verdict (default ${DEFAULT_VERDICT_GRACE_MS}).
-  --prior-gate-failures <json>  JSON array of a previous attempt's approval-gate failures; the round-1
-                          reviewer prompt lists them so it does not repeat them.
-  --log-dir <dir>         Loop log directory (must be outside the worktree).
-  --dry-run               Print the JSON plan; spawn nothing, write nothing.
-  -h, --help              Show this help.
-
-Env: KOVO_REDBLUE_DISPATCH_BIN (dispatch-worker replacement / test mock), KOVO_REDBLUE_LOG_DIR,
-KOVO_STATE_DIR (default ~/.config/kovo).
-Exit codes: 0 approved, 1 not approved, ${USAGE_EXIT_CODE} usage error, ${HANDOFF_EXIT_CODE} dispatch-worker handoff (escalate to Opus Cyber).
-`
-
-export class RedBlueUsageError extends Error {
-  constructor(message) {
-    super(message)
-    this.name = 'RedBlueUsageError'
-  }
-}
-
-const VALUE_FLAGS = new Map([
-  ['--worktree', 'worktree'], ['--base', 'base'], ['--bypass-id', 'bypassId'], ['--max-rounds', 'maxRounds'], ['--recut-from', 'recutFrom'],
-  ['--fuzz-test', 'fuzzTest'], ['--max-fuzz-fixes', 'maxFuzzFixes'], ['--reviewer-model', 'reviewerModel'], ['--log-dir', 'logDir'],
-  ['--reviewer-route', 'reviewerRoute'],
-  ['--review-id', 'reviewId'], ['--dispatch-timeout-ms', 'dispatchTimeoutMs'], ['--step-timeout-ms', 'stepTimeoutMs'],
-  ['--fuzz-attested', 'fuzzAttested'], ['--verdict-grace-ms', 'verdictGraceMs'], ['--prior-gate-failures', 'priorGateFailures'],
-])
-
-function parseIntFlag(flag, raw, min, max) {
-  if (!/^\d+$/.test(String(raw))) throw new RedBlueUsageError(`${flag} must be an integer, got "${raw}"`)
-  const n = Number(raw)
-  if (n < min || n > max) throw new RedBlueUsageError(`${flag} must be between ${min} and ${max}, got ${n}`)
-  return n
-}
-
-/** Parse + validate CLI argv (without node/script). Pure: never touches the filesystem. */
-export function parseArgs(argv) {
-  const opts = {
-    worktree: undefined, base: undefined, bypassId: undefined, maxRounds: DEFAULT_MAX_ROUNDS, fuzzTest: DEFAULT_FUZZ_TEST,
-    maxFuzzFixes: DEFAULT_MAX_FUZZ_FIXES, reviewerModel: DEFAULT_REVIEWER_MODEL, logDir: undefined, reviewId: undefined,
-    dispatchTimeoutMs: DEFAULT_DISPATCH_TIMEOUT_MS, stepTimeoutMs: DEFAULT_STEP_TIMEOUT_MS, fuzzAttested: undefined,
-    verdictGraceMs: DEFAULT_VERDICT_GRACE_MS, priorGateFailures: [], recutFrom: undefined,
-    reviewerRoute: undefined,
-    dryRun: false, help: false,
-  }
-  for (let i = 0; i < argv.length; i++) {
-    const raw = argv[i]
-    if (raw === '-h' || raw === '--help') { opts.help = true; continue }
-    if (raw === '--dry-run') { opts.dryRun = true; continue }
-    const eq = raw.startsWith('--') ? raw.indexOf('=') : -1
-    const flag = eq > 0 ? raw.slice(0, eq) : raw
-    const key = VALUE_FLAGS.get(flag)
-    if (!key) throw new RedBlueUsageError(raw.startsWith('-') ? `unknown option ${flag}` : `unexpected positional argument "${raw}"`)
-    const value = eq > 0 ? raw.slice(eq + 1) : argv[++i]
-    if (value === undefined || value === '' || (eq < 0 && value.startsWith('--'))) throw new RedBlueUsageError(`${flag} requires a value`)
-    opts[key] = value
-  }
-  if (opts.help) return opts
-  for (const [flag, key] of [['--worktree', 'worktree'], ['--base', 'base'], ['--bypass-id', 'bypassId']]) {
-    if (!opts[key]) throw new RedBlueUsageError(`${flag} is required`)
-  }
-  if (opts.base.startsWith('-')) throw new RedBlueUsageError(`--base must be a git ref, got "${opts.base}"`)
-  if (!BYPASS_ID_RE.test(opts.bypassId)) throw new RedBlueUsageError(`--bypass-id must match ${BYPASS_ID_RE} (file-name safe), got "${opts.bypassId}"`)
-  if (!/^[a-z][a-z0-9.-]*\d[a-z0-9.-]*$/i.test(opts.reviewerModel)) {
-    throw new RedBlueUsageError(`--reviewer-model must be a concrete versioned model id (e.g. ${DEFAULT_REVIEWER_MODEL}), got "${opts.reviewerModel}"`)
-  }
-  const launch = reviewerLaunch(opts)
-  if (typeof launch === 'string') throw new RedBlueUsageError(launch)
-  if (opts.reviewId !== undefined && !isConcreteReviewId(opts.reviewId)) {
-    throw new RedBlueUsageError(`--review-id must be a concrete post-review id (e.g. k1-tenancy-guard-r2), got "${opts.reviewId}"`)
-  }
-  opts.maxRounds = parseIntFlag('--max-rounds', opts.maxRounds, 1, MAX_ROUNDS_CAP)
-  opts.maxFuzzFixes = parseIntFlag('--max-fuzz-fixes', opts.maxFuzzFixes, 0, 10)
-  opts.dispatchTimeoutMs = parseIntFlag('--dispatch-timeout-ms', opts.dispatchTimeoutMs, 1, TIMEOUT_CEILING_MS)
-  opts.stepTimeoutMs = parseIntFlag('--step-timeout-ms', opts.stepTimeoutMs, 1, TIMEOUT_CEILING_MS)
-  opts.verdictGraceMs = parseIntFlag('--verdict-grace-ms', opts.verdictGraceMs, 0, TIMEOUT_CEILING_MS)
-  if (opts.fuzzAttested !== undefined && (!/^[0-9a-f]{40}$/.test(opts.fuzzAttested) || opts.maxRounds !== 1 || opts.maxFuzzFixes !== 0)) {
-    throw new RedBlueUsageError('--fuzz-attested needs a full 40-hex commit sha, --max-rounds 1 and --max-fuzz-fixes 0')
-  }
-  if (opts.recutFrom !== undefined && !/^[0-9a-f]{40}$/.test(opts.recutFrom)) throw new RedBlueUsageError('--recut-from needs a 40-hex sha')
-  opts.priorGateFailures = parsePriorGateFailures(opts.priorGateFailures)
-  if (isAbsolute(opts.fuzzTest) || opts.fuzzTest.split(/[\\/]/).includes('..')) {
-    throw new RedBlueUsageError(`--fuzz-test must be a worktree-relative path, got "${opts.fuzzTest}"`)
-  }
-  return opts
-}
-
-/**
- * `--prior-gate-failures <json>`: a JSON array of the previous attempt's independent approval-gate failures (the async
- * post-merge lane's errored attempt, kernel-post-merge-review.mts), rendered into the round-1 reviewer prompt.
- */
-function parsePriorGateFailures(raw) {
-  if (Array.isArray(raw)) return raw.map((g) => sanitizeText(g))
-  let doc
-  try { doc = JSON.parse(raw) } catch { doc = null }
-  if (!Array.isArray(doc) || !doc.every((g) => typeof g === 'string')) {
-    throw new RedBlueUsageError('--prior-gate-failures must be a JSON array of strings')
-  }
-  return doc.map((g) => sanitizeText(g))
-}
-
-/** `{ worktree, base, bypassId, maxRounds, ..., dryRun }` -> argv, so object callers get the same validation. */
-export function optionsToArgv(obj = {}) {
-  const argv = []
-  for (const [flag, key] of VALUE_FLAGS) {
-    const v = obj[key]
-    if (v !== undefined && v !== null) argv.push(flag, Array.isArray(v) ? JSON.stringify(v) : String(v))
-  }
-  if (obj.dryRun) argv.push('--dry-run')
-  if (obj.help) argv.push('--help')
-  return argv
-}
 
 /** `[dispatch-worker] DONE ...` line + optional `handoff: <path> reason=...` line from a dispatch summary. */
 export function parseDispatchSummary(text) {
@@ -261,74 +114,9 @@ export class RedBlueStepError extends Error {
   }
 }
 
-export function resolveLogDir({ opts, worktree, env = process.env, now = Date.now() }) {
-  if (opts.logDir) return resolve(opts.logDir)
-  const root = env.KOVO_REDBLUE_LOG_DIR?.trim() || join(env.KOVO_STATE_DIR?.trim() || join(homedir(), '.config', 'kovo'), 'redblue-logs')
-  const stamp = new Date(now).toISOString().replace(/[:.]/g, '-')
-  return resolve(root, `${basename(worktree).replace(/[^\w.-]+/g, '_')}-${stamp}`)
-}
-
 const isInside = (child, parent) => {
   const rel = relative(parent, child)
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-}
-
-/** Validate the reviewer-authored corpus case with the gate's single predicate (`isRejectingFpCase`). */
-export function checkCorpusCase(worktree, bypassId, readFile = (p) => readFileSync(p, 'utf8')) {
-  const rel = `${CORPUS_DIR}/${bypassId}.json`
-  let doc
-  try { doc = JSON.parse(readFile(join(worktree, rel))) } catch (err) {
-    return { ok: false, reason: `${rel} missing or not valid JSON (${err?.code ?? 'parse error'})` }
-  }
-  if (!isRejectingFpCase(doc)) return { ok: false, reason: `${rel} must be a rejecting case: side=fp with expected.confirmed=false` }
-  if (doc?.id !== undefined && doc.id !== bypassId) return { ok: false, reason: `${rel} id ${String(doc.id).slice(0, 80)} != ${bypassId}` }
-  return { ok: true, reason: null }
-}
-
-/** The case's `{ id, signature }` pin: kernel-parity-pin tests fail every unpinned FP case, so the loop fails fast on it. */
-function checkPinSignature(worktree, bypassId, readFile) {
-  const rel = `${PIN_SIGNATURES_DIR}/${bypassId}.json`
-  let doc
-  try { doc = JSON.parse(readFile(join(worktree, rel))) } catch (err) {
-    return `${rel} missing or not valid JSON (${err?.code ?? 'parse error'}): scaffold it with node scripts/scaffold-parity-pin.mts`
-      + ` --from CLOSEST_FP_CASE --id ${bypassId} --covers KERNEL_FILES`
-  }
-  const ok = doc?.id === bypassId && typeof doc?.signature === 'string' && doc.signature !== ''
-  return ok ? null : `${rel} must carry id ${bypassId} and the non-empty signature the parity pin test prints`
-}
-
-export function buildPlan(opts, { worktree, env = process.env, logDir }) {
-  const launches = { review: reviewerLaunch(opts), author: AUTHOR_LAUNCH }
-  const session = (role) => {
-    const l = launches[role]
-    const { command, prefix } = resolveDispatchCommand(env, l)
-    return { command, args: [...prefix, ...l.flags, '--worktree', worktree,
-      '--prompt-file', `<logDir>/${role}-r<N>.prompt.md`, '--log', `<logDir>/${role}-r<N>.dispatch.log`, ...l.tail] }
-  }
-  return {
-    tool: 'kernel-redblue-loop', worktree, base: opts.base, bypassId: opts.bypassId, maxRounds: opts.maxRounds,
-    maxFuzzFixes: opts.maxFuzzFixes, reviewerModel: opts.reviewerModel, reviewId: opts.reviewId ?? null, logDir,
-    timeoutsMs: { dispatch: opts.dispatchTimeoutMs, step: opts.stepTimeoutMs, git: GIT_STEP_TIMEOUT_MS },
-    dispatchRoute: { kind: launches.review.route, refusal: proxyModelRefusal(launches.review, opts.reviewerModel, env) },
-    corpusCase: `${CORPUS_DIR}/${opts.bypassId}.json`,
-    fuzzGate: opts.fuzzAttested
-      ? { attested: opts.fuzzAttested } : { command: process.execPath, args: ['--test', opts.fuzzTest], cwd: worktree },
-    reviewer: session('review'),
-    author: session('author'),
-    approvalGates: [
-      `corpus case ${CORPUS_DIR}/${opts.bypassId}.json (expected.confirmed=false)`,
-      `pin signature ${PIN_SIGNATURES_DIR}/${opts.bypassId}.json (fail fast before the pool preflight)`,
-      `Reviewed-by: ${opts.reviewerModel} ${opts.bypassId} trailer in ${opts.base}..HEAD`,
-      ...(opts.reviewId ? [`Closes-post-review: ${opts.reviewId} trailer on the same reviewer commit`,
-        `node scripts/check-kernel-review.ts --list-pending --json reports ${opts.reviewId} closed`] : []),
-      'reviewer commits touch only tests/parity/** or tests/path-parity.test.ts',
-      'clean worktree',
-      `node scripts/check-kernel-review.ts --base ${opts.base}`,
-      `node ${TP_BASELINE_UPDATE.join(' ')} + host commit, only when ${opts.base}..HEAD adds a side=tp corpus case`,
-      `${POOL_PREFLIGHT_GATE} on a pool node at ${opts.recutFrom ? `${opts.recutFrom}..HEAD recut onto main` : 'HEAD'} (never this host)`,
-    ],
-    exitCodes: { approved: 0, notApproved: 1, usage: USAGE_EXIT_CODE, handoff: HANDOFF_EXIT_CODE },
-  }
 }
 
 // ------------------------------------------------------------------------------------------------
