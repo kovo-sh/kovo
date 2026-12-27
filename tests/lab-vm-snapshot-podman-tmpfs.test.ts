@@ -158,11 +158,16 @@ test(
     const engine: DockerRunner = async (argv, signal, role) => {
       const out = await runEngineArgv(argv, signal, role ?? 'lab', process.env)
       if (argv[0] !== 'inspect' || !argv.includes('{{json .}}')) return out
-      const doc = JSON.parse(out) as { Name?: string; HostConfig?: object }
-      if (doc.Name !== `/${runId}`) return out
-      podmanReads += 1
-      const HostConfig = { ...doc.HostConfig, Tmpfs: { '/tmp': PODMAN_TMPFS } }
-      return JSON.stringify({ ...doc, HostConfig })
+      // One document a line: a topology reading inspects every running container at once.
+      const lines = out.split('\n').map(line => {
+        if (line.trim() === '') return line
+        const doc = JSON.parse(line) as { Name?: string; HostConfig?: object }
+        if (doc.Name !== `/${runId}`) return line
+        podmanReads += 1
+        const HostConfig = { ...doc.HostConfig, Tmpfs: { '/tmp': PODMAN_TMPFS } }
+        return JSON.stringify({ ...doc, HostConfig })
+      })
+      return lines.join('\n')
     }
     const run: DbPlantExecutor = {
       run: (argv, signal) => engine([...argv], signal),
