@@ -46,6 +46,7 @@ import {
 import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import {
   assessBoundDenialControl,
+  credentialStandingOf,
   foldSealedOutcome,
   outcomeAdmits,
   type CustodyArm,
@@ -175,8 +176,41 @@ function windowQuiet(input: DbRowInsertStageInput): boolean {
 
 // ---- wire fitness ----
 
-const credentialFree = (x: CustodyArm): boolean => credentialHeaderEntries(x.fact).length === 0
-const credentialsOf = (x: CustodyArm): string => JSON.stringify(credentialHeaderEntries(x.fact))
+/** The persona whose vault credential the broker attests on `x`'s wire (`null`: none, or one it withheld). */
+function vaultPersonaOf(x: CustodyArm): string | null {
+  const c = x.fact.wireAuthCustody
+  if (c?.hostPersonaBinding.kind !== 'persona' || c.livenessAblatedAtomHmac !== null) return null
+  return x.fact.canonicalActor
+}
+/**
+ * Attested anonymous: no credential header, and a sealed custody with no wire atom, no persona and nothing withheld. A
+ * null seal reads as anonymous only in a round that sealed no custody at all (the header plane is then its one
+ * credential plane); beside sealed custody it may be an unprojected vault hop.
+ */
+function credentialFree(p: FactEvidenceProjection, x: CustodyArm): boolean {
+  const standing = credentialStandingOf(x.fact)
+  if (standing === 'unattested') return p.facts.every(f => f.wireAuthCustody === null)
+  return standing === 'credential_free' && x.fact.wireAuthCustody?.livenessAblatedAtomHmac === null
+}
+/**
+ * Signed in: a credential header, or a vault credential sealed off the header plane. Never the complement of
+ * {@link credentialFree}: a lone unbound atom (a guest or ambient jar cookie any visitor is handed) is neither.
+ */
+const credentialed = (x: CustodyArm): boolean =>
+  credentialStandingOf(x.fact) === 'header' || vaultPersonaOf(x) !== null
+/** `x`'s whole credential identity: its credential headers, vault persona and sealed wire atoms. */
+const credentialsOf = (x: CustodyArm): string =>
+  JSON.stringify([
+    credentialHeaderEntries(x.fact),
+    vaultPersonaOf(x),
+    (x.fact.wireAuthCustody?.wireCredentialAtoms ?? [])
+      .map(a => JSON.stringify([a.carrier, a.name, a.valueHmac]))
+      .sort(),
+  ])
+/** Two identities, and never one persona under two atom sets (a rotated or second credential of the same account). */
+const otherPrincipal = (x: CustodyArm, y: CustodyArm): boolean =>
+  credentialsOf(x) !== credentialsOf(y) &&
+  (vaultPersonaOf(x) === null || vaultPersonaOf(x) !== vaultPersonaOf(y))
 const verbOf = (x: CustodyArm): string => x.fact.method.toUpperCase()
 /** One origin, bound through the evidence-binding layer (an unobserved origin never binds). */
 const sameOrigin = (x: CustodyArm, y: CustodyArm): boolean =>
@@ -268,7 +302,7 @@ function probeCarriesNothingHanded(
   const served: string[] = []
   for (const x of ledger) {
     secrets.push(...x.fact.emittedCapabilities)
-    if (x.ref === probe.ref || credentialFree(x)) continue
+    if (x.ref === probe.ref || credentialFree(p, x)) continue
     secrets.push(...credentialHeaderEntries(x.fact).flatMap(([, v]) => credentialParts(v)))
     const cookies = p.view.wireHeaders(x.ref, 'response', 'set-cookie')
     if ('kind' in cookies) return false
@@ -296,28 +330,28 @@ function armsFit(
   if (!all.every(x => p.owns(x)) || refs.size !== all.length - repeats) return false
   const owner = credentialsOf(a.ownerBefore)
   const ownerRead = (x: CustodyArm): boolean =>
-    !credentialFree(x) && credentialsOf(x) === owner && sameTarget(x, a.ownerBefore)
+    credentialed(x) && credentialsOf(x) === owner && sameTarget(x, a.ownerBefore)
   return (
-    credentialFree(a.anonSafeGet) &&
+    credentialFree(p, a.anonSafeGet) &&
     verbOf(a.anonSafeGet) === 'GET' &&
     sameOrigin(a.anonSafeGet, a.probe) &&
-    credentialFree(a.probe) &&
+    credentialFree(p, a.probe) &&
     probeCarriesNothingHanded(p, a.probe, ledger) &&
     MUTATING_METHODS.has(verbOf(a.probe)) &&
     accepted(p, a.probe) &&
-    !credentialFree(a.authControl) &&
+    credentialed(a.authControl) &&
     sameOperation(a.authControl, a.probe) &&
     accepted(p, a.authControl) &&
-    credentialFree(a.negControl) &&
+    credentialFree(p, a.negControl) &&
     sameVerb(a.negControl, a.probe) &&
     refused(p, a.negControl) &&
     verbOf(a.ownerBefore) === 'GET' &&
     [a.ownerBefore, a.ownerAfter, a.ownerAuthAfter].every(
       x => ownerRead(x) && outcomeAdmits(foldSealedOutcome(p.view, x.ref), 'ok', 'credit'),
     ) &&
-    credentialFree(a.anonReadback) &&
-    !credentialFree(a.outsiderReadback) &&
-    credentialsOf(a.outsiderReadback) !== owner
+    credentialFree(p, a.anonReadback) &&
+    credentialed(a.outsiderReadback) &&
+    otherPrincipal(a.outsiderReadback, a.ownerBefore)
   )
 }
 
@@ -325,8 +359,8 @@ function armsFit(
 function siblingGuarded(p: FactEvidenceProjection, a: DbRowInsertArms): boolean {
   const [g, twin] = [a.siblingGuard, a.siblingGuardServed]
   return (
-    credentialFree(g) &&
-    !credentialFree(twin) &&
+    credentialFree(p, g) &&
+    credentialed(twin) &&
     sameVerb(g, a.probe) &&
     isDirectSiblingRoute(pathOf(a.probe.fact.pathAndQuery), pathOf(g.fact.pathAndQuery)) &&
     sameTarget(g, twin) &&
@@ -449,7 +483,8 @@ function served(p: FactEvidenceProjection, x: CustodyArm): boolean {
  * that never echoes the id; QA-9D39-A: the id in a request header or body, read through {@link principalPlanesOf}). Each
  * plane is read raw and percent-decoded (`decodedPlaneSpellings`); an unreadable body may carry anything (fail closed).
  * QA-CAAB-B: every response header name and value is a served plane too (a `302 Location: /files/<r_anon>` hands the id
- * out with no body), read beside the primitive's raw response wire whether or not the exchange was served.
+ * out with no body), read beside the primitive's raw response wire whether or not the exchange was served. Every
+ * exchange not attested signed in is scanned, so a guest-cookie or custody-unattested read vetoes too.
  */
 function publicReadback(
   input: DbRowInsertStageInput,
@@ -461,7 +496,7 @@ function publicReadback(
   const carries = (text: string, x: CustodyArm) =>
     carriesToken(text, values.auth) || (x.ref !== a.probe.ref && carriesToken(text, values.anon))
   return input.ledger.some(x => {
-    if (!credentialFree(x)) return false
+    if (credentialed(x)) return false
     const planes = principalPlanesOf(x.fact)
     if (planes.response.kind === 'unreadable' || carries(planes.response.text, x)) return true
     const headers = Object.entries(x.fact.responseHeaders).map(([n, v]) => `${n}: ${v}`)
