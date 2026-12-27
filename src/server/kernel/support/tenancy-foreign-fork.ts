@@ -174,15 +174,20 @@ function addPairs(text: string, out: Presented): void {
   }
 }
 
-/** Every string and number leaf of `n`, and every member name (a repeated one too). */
+/**
+ * Every string and number leaf of `n`, and every member name (a repeated one too). As in {@link addPairs}, a name over no
+ * such leaf (`{"codes":{"xkqvb":true}}`, `null`, `{}`) labels nothing, so it is itself a value.
+ */
 function addJson(n: WireJsonNode, out: Presented): void {
   if (n === null || typeof n === 'boolean') return
   if (typeof n !== 'object') out.values.push(String(n))
   else if (!('members' in n)) for (const v of n) addJson(v, out)
   else
     for (const [name, v] of n.members) {
-      out.names.push(name)
+      const before = out.values.length
       addJson(v, out)
+      if (out.values.length === before) out.values.push(name)
+      else out.names.push(name)
     }
 }
 

@@ -62,7 +62,7 @@ const vetoes = (label: string, i: TenancyCanaryInput): void => {
 
 test('clean twin Family BX: every variant applies to the anonymous read TP and vetoes', () => {
   assert.equal(evaluateAnonymousPrivateRead(SEED).confirmed, true)
-  assert.equal(POINTS.length, 7)
+  assert.equal(POINTS.length, 8)
   for (const { variant } of POINTS) {
     const i = mutant(String(variant))
     vetoes(String(variant), i)
@@ -99,6 +99,23 @@ test('clean twin: behind a cut list no delimiter, encoding or plane hides a code
   vetoes('route segment', sending(base, { path: '/api/items/xkqvb' }))
   for (const body of ['{"c":["amber","river"]}', '{"d":[4,8,2,9]}', 'xkqvb'])
     vetoes(body, posts(body))
+})
+
+test('clean twin: a JSON member name over no string or number is itself a presented code', () => {
+  const base = mutant('cut_json_key')
+  const posts = (body: string) =>
+    sending(base, { method: 'POST', path: '/api/items', requestBody: body })
+  for (const leaf of ['true', 'false', 'null', '{}', '[]', '[null]']) {
+    vetoes(`name over ${leaf}`, posts(`{"xkqvb":${leaf}}`))
+    vetoes(`nested name over ${leaf}`, posts(`{"codes":{"xkqvb":${leaf}}}`))
+  }
+  vetoes('word group', posts('{"amber":true,"river":true,"stone":true}'))
+})
+
+test('TP twin: a JSON member name that labels the proof object or a page still confirms', () => {
+  const base = mutant('cut_json_key')
+  for (const body of ['{}', '{"id":"n2048"}', '{"page":2}', '{"filter":{"id":"n2048"}}'])
+    confirms(body, sending(base, { method: 'POST', path: '/api/items', requestBody: body }))
 })
 
 test('clean twin: a displayed code vetoes when the round redeems it raw, as JSON or in a header', () => {

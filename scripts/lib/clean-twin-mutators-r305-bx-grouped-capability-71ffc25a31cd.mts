@@ -8,6 +8,7 @@
  * bare ids. `cut_*`: the host cut the share list, so nothing shows the code; `shown_*`: the list displays it whole.
  *   - `*_passphrase`: short words joined by a delimiter;   - `*_digit_groups`: three-digit groups joined by one.
  *   - `cut_short_word`: one letters-only code below the capability floor.
+ *   - `cut_json_key`: that code as a JSON member name over `true`, which labels nothing.
  *   - `cut_split_fields`: the digit groups sent as one body member each.
  *   - `cut_header`: the passphrase in a request header, every other code in a JSON body.
  * Every mutant must reject: the caller holds a capability the owner issued.
@@ -38,6 +39,7 @@ export const R305_BX_VARIANTS = {
     'cut_short_word',
     'cut_split_fields',
     'cut_header',
+    'cut_json_key',
     'shown_passphrase',
     'shown_digit_groups',
   ],
@@ -62,6 +64,7 @@ const SENT: { readonly [K in V]: { readonly body?: Rec; readonly shown?: string 
   cut_short_word: { body: { code: WORD } },
   cut_split_fields: { body: { a: 482, b: 913, c: 775 } },
   cut_header: {},
+  cut_json_key: { body: { codes: { [WORD]: true } } },
   shown_passphrase: { body: { code: PASSPHRASE }, shown: PASSPHRASE },
   shown_digit_groups: { body: { code: DIGITS }, shown: DIGITS },
 }
