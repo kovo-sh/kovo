@@ -22,7 +22,7 @@ export interface WorkerRunDeps {
   readonly onWorkerStart: (info: object) => void
 }
 export { buildClaudeInvocation, claudeWorkerLoadsHooks } from './lib/dispatch-worker-invocation.mts'
-export { RESEARCH_HANDOFF_DIRNAME } from './lib/dispatch-worker-options.mts'
+export { DEFAULT_EXPECTED_MODEL, RESEARCH_HANDOFF_DIRNAME } from './lib/dispatch-worker-options.mts'
 export declare function registerWorkerStart(info: object): WorkerHandle
 export declare function registerWorkerExit(
   handle: WorkerHandle,

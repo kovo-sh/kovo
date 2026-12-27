@@ -1,0 +1,187 @@
+/**
+ * The R3-05 review chain's guards around a reviewer session (kovo-dispatch-kernel-review.mjs): memo reuse, the
+ * reviewer-commit attestation, the post-review fast guard and the host review commit. Each fails closed.
+ */
+import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
+import { lookupKernelHashReuse, lookupKernelReviewMemo } from './kernel-review-memo.mts'
+import { KERNEL_REVIEW_MODEL, type KernelReviewer } from './kernel-review-spillover-fallback.mts'
+import { kernelFastGuardPlaced } from './kovo-dispatch-kernel-overlap.mts'
+import {
+  attestedReviewerModel,
+  DEFAULT_REVIEW_MODEL,
+  KERNEL_REVIEWER_MODELS,
+} from './kovo-dispatch-kernel-review-brief.mts'
+import {
+  buildKernelCheckCommands,
+  kernelGatesFailure,
+  tail,
+} from './kovo-dispatch-kernel-review-gates.mts'
+import { branchHeadSha, KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
+import {
+  type KernelReviewJob,
+  runPlacedSession,
+  type SessionDeps,
+} from './kovo-dispatch-kernel-review-session.mts'
+import {
+  buildReviewerFixupPrompt,
+  commitReviewVerdict,
+  reviewerPostCheck,
+  type ReviewVerdict,
+  type SpawnFn,
+} from './kovo-dispatch-review-commit.mts'
+import { spawnPoolScheduler } from './post-job-remote-offload.mts'
+
+/** The chain state one review pass reads; `attestedHead` = the head `headMoved` last accepted. */
+export interface ReviewPassDeps extends SessionDeps {
+  readonly reviewer: KernelReviewer
+  readonly attestedHead: string | null
+}
+/** The chain's reviewer-commit attestation: null, or why the branch head may not have moved. */
+export type HeadMoved = (since?: string | null) => string | null
+
+/** Reviewer models a reused PASS may come from under the job's review policy (`--review-model`). */
+const reuseReviewerModels = (choice: string): readonly string[] =>
+  ({ opus: [KERNEL_REVIEW_MODEL] } as Record<string, readonly string[]>)[choice] ??
+  KERNEL_REVIEWER_MODELS
+
+/**
+ * Reuse a passing review whose kernel-diff fingerprint is byte-identical on this branch, else one whose
+ * branch-independent `kernelDiffHash` matches (an `-r2` retry); true = hit AND both gates re-passed.
+ */
+export function kernelReviewMemoHit(
+  job: KernelReviewJob,
+  memoCtx: Parameters<typeof lookupKernelReviewMemo>[0],
+  { say, spawnSync, opts }: Pick<SessionDeps, 'say' | 'spawnSync' | 'opts'>,
+): boolean {
+  const memo = lookupKernelReviewMemo(memoCtx)
+  const policy = {
+    worktree: job.localWorktree,
+    reviewerModels: reuseReviewerModels(job.reviewModel ?? DEFAULT_REVIEW_MODEL),
+    nowMs: Date.now(),
+  }
+  const reuse = memo.kind === 'hit' ? null : lookupKernelHashReuse(memoCtx, policy)
+  const hit = memo.kind === 'hit' ? memo : reuse?.kind === 'hit' ? reuse : null
+  const gateFailure = hit ? kernelGatesFailure(job, { spawnSync, opts }) : null
+  if (hit && gateFailure === null) {
+    const { fingerprint, reviewerId, headSha, branch } = hit.record
+    if (reuse?.kind !== 'hit')
+      say(
+        `[kovo-dispatch] KERNEL_REVIEW_MEMO_HIT job=${job.stream} fingerprint=${fingerprint} reviewer=${reviewerId}`,
+      )
+    else {
+      const { reviewerModel, reviewSession, reviewMs } = reuse.attestation
+      say(
+        `[kovo-dispatch] KERNEL_REVIEW_REUSE_KERNEL_HASH job=${job.stream} hash=${reuse.hash} orig_sha=${headSha} ` +
+          `orig_branch=${branch} reviewer=${reviewerModel} session=${reviewSession} saved_ms=${reviewMs}`,
+      )
+    }
+    return true
+  }
+  const misses = [memo, reuse].flatMap(r => (r?.kind === 'miss' ? [r.reason] : []))
+  const why = hit ? `gate failed: ${gateFailure}` : misses.join('; ')
+  say(`[kovo-dispatch] KERNEL_REVIEW_MEMO_MISS job=${job.stream} (${why}); running a fresh review`)
+  return false
+}
+
+/** `reviewerPostCheck` in the branch worktree; the fix-up session is the active reviewer, attested like its review. */
+export function postReviewGuard(
+  job: KernelReviewJob,
+  passDeps: ReviewPassDeps,
+  headMoved: HeadMoved,
+): string | null {
+  const { say, opts, reviewer } = passDeps
+  const base = KERNEL_REVIEW_BASE
+  const fixup = (failure: string) => {
+    const brief = {
+      stream: job.stream,
+      branch: job.branch,
+      reviewerModel: reviewer.model,
+      base,
+      failure,
+    }
+    const rev = runPlacedSession(
+      job,
+      buildReviewerFixupPrompt(brief),
+      'kovo-kernel-fixup-',
+      passDeps,
+      {
+        reviewer,
+      },
+    )
+    return rev.status === 0
+      ? headMoved(passDeps.attestedHead)
+      : `exit=${rev.status ?? 'signal'}: ${tail(rev)}`
+  }
+  // Placed like the pre-review guard: a pool remote when `local` is disabled, never the devbox (fleet CPU).
+  const check = () =>
+    kernelFastGuardPlaced(job.localWorktree, opts.env ?? process.env, spawnPoolScheduler)
+  return reviewerPostCheck({ stream: job.stream, check, fixup, say })
+}
+
+/** The host commit for a `pass` verdict (kovo-dispatch-review-commit.mts); the failure detail or null. */
+export function hostReviewCommit(
+  job: KernelReviewJob,
+  verdict: Extract<ReviewVerdict, { verdict: 'pass' }>,
+  fixesTrailers: readonly string[],
+  { say, spawnSync, opts, reviewer, attestedHead }: ReviewPassDeps,
+  headMoved: HeadMoved,
+): string | null {
+  const outcome = commitReviewVerdict({
+    worktree: job.localWorktree,
+    verdict,
+    reviewerModel: reviewer.model,
+    fixesTrailers,
+    baseGate: buildKernelCheckCommands()[0]!,
+    parentPostReviews: job.closesPostReviews ?? [], // DAG job `closesPostReviews` (kernel P0 fix-forward)
+    spawnSync,
+    env: opts.env,
+  })
+  const id = verdict.bypassCaseId
+  if (outcome.kind === 'failed') return `host review commit (${id}): ${outcome.detail}`
+  if (outcome.kind === 'already-reviewed') {
+    say(
+      `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT_SKIPPED job=${job.stream} case=${id} (already reviewed)`,
+    )
+    return null
+  }
+  const closes = outcome.closedPostReviews.join(',') || '-'
+  say(
+    `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT job=${job.stream} case=${id} sha=${outcome.sha.slice(0, 12)} closes=${closes}`,
+  )
+  const moved = headMoved(attestedHead)
+  return moved ? `host review commit failed attestation: ${moved}` : null
+}
+
+/**
+ * Reviewer-session attestation: null when `to` is `from` or descends from it through commits that ALL carry the
+ * ACTIVE reviewer's `Author-model: <model>` trailer (the brief's commit protocol); otherwise the reason the head
+ * moved under the review (a foreign commit, another reviewer model, a rewrite, or a git failure) -> fail closed.
+ * Commits trusted `main` already holds are not the branch's own, so a merge of `main` needs the trailer only on the
+ * merge commit itself; an unresolvable `main` (null) excludes nothing.
+ */
+export function reviewerHeadMoveProblem(
+  repoRoot: string,
+  from: string,
+  to: string,
+  spawnSync: SpawnFn,
+  model: string,
+  trustedMainSha: string | null = branchHeadSha(repoRoot, KERNEL_REVIEW_BASE, spawnSync),
+): string | null {
+  if (from === to) return null
+  const git = (args: readonly string[]) =>
+    spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' })
+  if (git(['merge-base', '--is-ancestor', from, to]).status !== 0)
+    return `head ${from.slice(0, 12)} -> ${to.slice(0, 12)} is not a descendant`
+  const range = `${from.slice(0, 12)}..${to.slice(0, 12)}`
+  const notMain = trustedMainSha ? [`^${trustedMainSha}`] : []
+  const log = git(['log', ...COMMIT_BODY_LOG_ARGS, `${from}..${to}`, ...notMain])
+  if (log.status !== 0) return `cannot list ${range}`
+  const commits = parseCommitTrailerLog(String(log.stdout ?? ''), 'Author-model')
+  if (!commits?.length) return `cannot parse commit log ${range}`
+  // Every trailer paragraph counts (a trailing Co-Authored-By paragraph never hides Author-model); a commit
+  // attests only with >= 1 Author-model trailer and every one naming the reviewer model.
+  const foreign = commits.filter(c => attestedReviewerModel(c.values, model) === null)
+  return foreign.length
+    ? `commit(s) without the reviewer's Author-model trailer: ${foreign.map(c => c.sha.slice(0, 12)).join(',')}`
+    : null
+}

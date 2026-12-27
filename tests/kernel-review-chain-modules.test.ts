@@ -1,0 +1,209 @@
+/**
+ * The R3-05 review chain's session, guard and pass modules (`scripts/lib/kovo-dispatch-kernel-review-{session,guards,
+ * pass}.mts`), called directly over a real `git` repo and state dir. Only the dispatch-worker session is a spawn shim.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { type TestContext, test } from 'node:test'
+import {
+  hostReviewCommit,
+  kernelReviewMemoHit,
+  reviewerHeadMoveProblem,
+} from '../scripts/lib/kovo-dispatch-kernel-review-guards.mts'
+import { runReviewPass } from '../scripts/lib/kovo-dispatch-kernel-review-pass.mts'
+import {
+  AUTHOR_SESSION_PIN,
+  runAuthorRevision,
+  runPlacedSession,
+} from '../scripts/lib/kovo-dispatch-kernel-review-session.mts'
+
+const BRANCH = 'agents/feat'
+const MODEL = 'claude-opus-5-6'
+const REVIEWER = { kind: 'opus', model: MODEL, reason: 'test', sumPct: null, node: null } as const
+
+interface Session {
+  readonly status?: number
+  readonly stdout?: string
+  readonly act?: () => void
+}
+
+/** A repo on `agents/feat`; `sessions` answers each dispatch-worker spawn in order. */
+function chain(t: TestContext, sessions: Session[] = []) {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-krmod-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { NODE_TEST_CONTEXT: _ctx, ...rest } = process.env
+  const env: NodeJS.ProcessEnv = {
+    ...rest,
+    KOVO_STATE_DIR: join(root, 'state'),
+    KOVO_GATE_STATE_DIR: join(root, 'gate'),
+    KOVO_TMPDIR: mkdtempSync(join(root, 'tmp-')),
+    KOVO_POOL_OFF: '1',
+    KOVO_ALLOW_LOCAL_HEAVY: '1',
+  }
+  const repo = mkdtempSync(join(root, 'repo-'))
+  const git = (...args: string[]): string => {
+    const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  const commit = (subject: string, trailer = `Author-model: ${MODEL}`): string => {
+    git('commit', '-q', '--allow-empty', '-m', subject, '-m', trailer)
+    return git('rev-parse', 'HEAD')
+  }
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.email', 'qa@example.invalid')
+  git('config', 'user.name', 'qa')
+  git('config', 'commit.gpgsign', 'false')
+  commit('base')
+  git('checkout', '-q', '-b', BRANCH)
+  const head = commit('feat')
+  const ran: { argv: readonly string[]; prompt: string }[] = []
+  const spawn = ((cmd: string, args: string[], opts: object) => {
+    if (cmd === 'git') return spawnSync(cmd, args, opts)
+    assert.ok(args[0]?.endsWith('dispatch-worker.mjs'), `unexpected spawn: ${args.join(' ')}`)
+    const session = sessions[ran.length]
+    assert.ok(session, 'an unplanned session started')
+    ran.push({
+      argv: args,
+      prompt: readFileSync(args[args.indexOf('--prompt-file') + 1]!, 'utf8'),
+    })
+    session.act?.()
+    return { status: session.status ?? 0, stdout: session.stdout ?? '', stderr: '' }
+  }) as unknown as typeof spawnSync
+  const lines: string[] = []
+  const deps = {
+    repoRoot: repo,
+    env,
+    say: (line: string) => void lines.push(line),
+    spawnSync: spawn,
+    opts: { cwd: repo, env, encoding: 'utf8', maxBuffer: 64 << 20 } as const,
+    reviewer: REVIEWER,
+    attestedHead: head,
+    reviewedSession: null,
+    memoPass: { pass: 'full' } as const,
+  }
+  const job = { stream: 'feat', branch: BRANCH, localWorktree: repo }
+  return { repo, env, git, commit, head, ran, lines, deps, job }
+}
+
+test('session: the prompt reaches the pinned worker and its scratch dir is removed', t => {
+  const c = chain(t, [{ status: 7, stdout: 'out' }])
+  const r = runPlacedSession(c.job, 'the brief', 'kovo-x-', c.deps, AUTHOR_SESSION_PIN)
+  assert.equal(r.status, 7)
+  assert.equal(r.stdout, 'out')
+  const { argv, prompt } = c.ran[0]!
+  assert.equal(prompt, 'the brief')
+  assert.equal(argv[argv.indexOf('--expected-model') + 1], AUTHOR_SESSION_PIN.expectedModel)
+  assert.equal(argv[argv.indexOf('--worktree') + 1], c.repo)
+  assert.deepEqual(readdirSync(c.env.KOVO_TMPDIR!), [])
+})
+
+test('author revision: only a clean session that adds a descendant commit yields a head', t => {
+  const steps: Session[] = [
+    { act: () => void c.commit('fix') },
+    {},
+    { status: 3 },
+    {
+      act: () => {
+        c.git('reset', '-q', '--hard', 'HEAD~1')
+        c.commit('rewritten')
+      },
+    },
+    { act: () => writeFileSync(join(c.repo, 'stray.txt'), 'x') },
+  ]
+  const c = chain(t, steps)
+  const revise = (scope: { lease: string[]; changed: string[] } | null, expected = '') =>
+    runAuthorRevision(c.job, 'p', c.deps, scope, expected)
+  assert.deepEqual(revise(null, c.head), { head: c.git('rev-parse', 'HEAD') })
+  assert.deepEqual(revise(null, c.head), {
+    problem: 'branch moved since the counterexample review',
+  })
+  assert.deepEqual(revise(null), {
+    problem: 'author revision made no new commit',
+    noCommit: true,
+  })
+  const failed = revise(null)
+  assert.match('problem' in failed ? failed.problem : '', /^author revision exit=3/)
+  const rewrote = revise(null)
+  assert.match('problem' in rewrote ? rewrote.problem : '', /^author revision rewrote /)
+  assert.deepEqual(revise({ lease: ['src/**'], changed: [] }), {
+    problem: 'repair worktree has uncommitted changes',
+  })
+  assert.equal(c.ran.length, steps.length)
+})
+
+test('guards: a foreign commit, an unpinned verdict and an empty memo all fail closed', t => {
+  const c = chain(t)
+  const own = c.commit('review')
+  const problem = (to: string) =>
+    reviewerHeadMoveProblem(c.repo, c.head, to, spawnSync, MODEL, null)
+  assert.equal(problem(c.head), null)
+  assert.equal(problem(own), null)
+  const foreign = c.commit('late', 'Author-model: another-model')
+  assert.equal(
+    problem(foreign),
+    `commit(s) without the reviewer's Author-model trailer: ${foreign.slice(0, 12)}`,
+  )
+  const memoCtx = {
+    repoRoot: c.repo,
+    branch: BRANCH,
+    base: 'main',
+    env: c.env,
+    spawnSync,
+    kernel: new Set(['src/server/kernel/a.ts']),
+  }
+  assert.equal(kernelReviewMemoHit(c.job, memoCtx, c.deps), false)
+  assert.match(c.lines.at(-1) ?? '', /KERNEL_REVIEW_MEMO_MISS job=feat \(.+; .+\); running a fresh/)
+  const verdict = { verdict: 'pass', bypassCaseId: 'no-such-case', summary: 'ok' } as const
+  const git = {
+    ...c.deps,
+    spawnSync: ((cmd: string, args: string[], opts: object) =>
+      cmd === 'git'
+        ? spawnSync(cmd, args, opts)
+        : { status: 1, stdout: '', stderr: '' }) as unknown as typeof spawnSync,
+  }
+  const failure = hostReviewCommit(c.job, verdict, [], git, () => null)
+  assert.match(failure ?? '', /^host review commit \(no-such-case\): .*corpus pin/)
+  assert.equal(c.git('rev-parse', 'HEAD'), foreign)
+})
+
+test('pass: a failed session, a moved branch and a rejection never pass or record a session', t => {
+  const REJECT = `KERNEL_REVIEW_VERDICT ${JSON.stringify({
+    verdict: 'reject',
+    bypassCaseId: 'fp-case',
+    summary: 'confirms a clean twin',
+  })}`
+  const c = chain(t, [{ status: 1, stdout: 'boom' }, {}, { stdout: REJECT }])
+  const pass = (moved: string | null, freshHead: string | null = null) =>
+    runReviewPass(
+      c.job,
+      m => `brief for ${m}`,
+      c.deps,
+      () => moved,
+      [],
+      freshHead,
+      {
+        pass: 'full',
+      },
+    )
+  assert.deepEqual(pass(null, 'f'.repeat(40)), {
+    detail: 'branch moved before the fresh re-review',
+    rejection: null,
+  })
+  assert.equal(c.ran.length, 0)
+  assert.deepEqual(pass(null), { detail: 'reviewer exit=1: boom', rejection: null })
+  assert.deepEqual(pass('foreign'), {
+    detail: 'branch moved during the review: foreign',
+    rejection: null,
+  })
+  const rejected = pass(null)
+  assert.match(rejected?.rejection ?? '', /^KERNEL_REVIEW_REJECT\nsummary: confirms a clean twin/)
+  const path = / reject_path=(\S+)$/.exec(rejected?.detail ?? '')?.[1]
+  assert.ok(path && existsSync(path), 'the rejection is persisted where its detail says')
+  assert.deepEqual([...new Set(c.ran.map(r => r.prompt))], [`brief for ${MODEL}`])
+  assert.equal(c.deps.reviewedSession, null)
+  assert.ok(!existsSync(join(c.env.KOVO_STATE_DIR!, 'kernel-reviewer-sessions.jsonl')))
+})

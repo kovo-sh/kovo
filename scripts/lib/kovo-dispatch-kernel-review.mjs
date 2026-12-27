@@ -22,17 +22,10 @@
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { writeGeneratedBrief } from './log-redact.mts'
+import { existsSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
-import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
-import {
-  kernelDeltaLineCount,
-  lookupKernelHashReuse,
-  lookupKernelReviewMemo,
-  recordKernelReviewPass,
-} from './kernel-review-memo.mts'
+import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { kernelDeltaLineCount, recordKernelReviewPass } from './kernel-review-memo.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS, trainKernelReview } from './merge-train-kernel-review.mts'
 import { settleKernelCheckUnplaced } from './kernel-check-offload.mts'
 import { settleKernelCheckFault } from './kernel-gate-verdict.mts'
@@ -40,12 +33,7 @@ import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 import { buildKernelReviewPacket, kernelReviewPacketLogLine } from './kernel-review-packet.mts'
 import {
   branchLocalOpenPostReviews,
-  buildReviewerFixupPrompt,
-  commitReviewVerdict,
   postReviewClosePromptSection,
-  reviewerPostCheck,
-  reviewVerdictFromStdout,
-  reviewVerdictRejectionText,
 } from './kovo-dispatch-review-commit.mts'
 import {
   KERNEL_DIR_PREFIX,
@@ -53,57 +41,23 @@ import {
   isTrainSpecialPath,
   kernelLaneFilesTouched,
 } from './kernel-lane.mts'
-import { kernelFastGuardPlaced } from './kovo-dispatch-kernel-overlap.mts'
-import { runPostJobSession, wallClock } from './post-job-placement.mts'
+import { wallClock } from './post-job-placement.mts'
+import { buildKernelRevisionPrompt, kernelRepairBlock } from './kovo-dispatch-repair-brief.mts'
 import {
-  KERNEL_REVIEW_REJECT,
-  KERNEL_REVIEW_REJECT_EXCERPT_BYTES,
-  boundRejection,
-  buildKernelRevisionPrompt,
-  kernelRepairBlock,
-  kernelRepairCommitProblem,
-  kernelRepairWorktreeProblem,
-  reviewerCounterexample,
-  reviewerRejection,
-} from './kovo-dispatch-repair-brief.mts'
-import { reviewerCyberHop } from './kernel-review-cyber-hop.mts'
-import {
-  KERNEL_REVIEW_MODEL,
-  KERNEL_REVIEW_NEON_MODEL,
-  spilloverLadderDeps,
-  spilloverNodeFallback,
-} from './kernel-review-spillover-fallback.mts'
-import {
-  deltaEscalation,
   deltaReviewEligibility,
-  deltaSessionAttempt,
   readReviewerSessions,
-  recordReviewerSession,
   reviewChainGit,
-  reviewerSessionJson,
 } from './kernel-reviewer-sessions.mts'
-import { LOCAL_NODE } from './agy-node-registry.mts'
-import { HANDOFF_EXIT_CODE } from './worker-registry.mjs'
-import { DEFAULT_EXPECTED_MODEL } from '../dispatch-worker.mjs'
-import { persistReviewReject, reviewRejectsDir } from './kernel-review-reject-log.mts'
 import { cleanTwinFuzzPrecheck } from './kernel-clean-twin-precheck.mts'
 import { preReviewReceiptLines } from './r305-review-receipt.mts'
-import { join } from 'node:path'
 import {
-  attestedReviewerModel,
   buildKernelReviewPrompt,
-  buildReviewerArgv,
-  DEFAULT_REVIEW_MODEL,
-  KERNEL_REVIEWER_MODELS,
   kernelReviewerLine,
   selectKernelReviewer,
 } from './kovo-dispatch-kernel-review-brief.mts'
 import {
   allKernelFilesFormatEquivalent,
-  buildKernelCheckCommands,
   ensureWorktree,
-  kernelGatesFailure,
-  tail,
   TRAIN_PARITY_CMD,
   trainParityGap,
   verifiedKernelMoveTicket,
@@ -115,6 +69,12 @@ import {
   KERNEL_REVIEW_BASE,
   loadKernelManifest,
 } from './kovo-dispatch-kernel-review-lane.mts'
+import {
+  kernelReviewMemoHit,
+  reviewerHeadMoveProblem,
+} from './kovo-dispatch-kernel-review-guards.mts'
+import { runReviewPass } from './kovo-dispatch-kernel-review-pass.mts'
+import { runAuthorRevision } from './kovo-dispatch-kernel-review-session.mts'
 
 export {
   KERNEL_REVIEW_REJECT,
@@ -124,7 +84,10 @@ export {
 } from './kovo-dispatch-repair-brief.mts'
 // The kernel-lane rule (one definition, shared with the pre-enqueue kernel guard).
 export { KERNEL_DIR_PREFIX, KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneFilesTouched }
-export { KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL }
+export {
+  KERNEL_REVIEW_MODEL,
+  KERNEL_REVIEW_NEON_MODEL,
+} from './kernel-review-spillover-fallback.mts'
 export {
   attestedReviewerModel,
   buildKernelReviewPrompt,
@@ -147,329 +110,11 @@ export {
   loadKernelManifest,
   parseKernelManifest,
 } from './kovo-dispatch-kernel-review-lane.mts'
-/** The `buildReviewerArgv` pin of a session that writes the fix instead of reviewing it. */
-export const AUTHOR_SESSION_PIN = Object.freeze({ expectedModel: DEFAULT_EXPECTED_MODEL })
+export { reviewerHeadMoveProblem }
+export { AUTHOR_SESSION_PIN } from './kovo-dispatch-kernel-review-session.mts'
 export const KERNEL_REVIEW_FAILED = 'kernel-review-failed'
 export const KERNEL_REVIEW_COVERAGE_GAP = 'KERNEL_REVIEW_COVERAGE_GAP'
 const SELF = fileURLToPath(import.meta.url)
-
-/** Reviewer models a reused PASS may come from under the job's review policy (`--review-model`). */
-const reuseReviewerModels = choice =>
-  ({ opus: [KERNEL_REVIEW_MODEL] })[choice] ?? KERNEL_REVIEWER_MODELS
-
-/**
- * Reuse a passing review whose kernel-diff fingerprint is byte-identical on this branch, else one whose
- * branch-independent `kernelDiffHash` matches (an `-r2` retry); true = hit AND both gates re-passed.
- */
-function kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts }) {
-  const memo = lookupKernelReviewMemo(memoCtx)
-  const policy = {
-    worktree: job.localWorktree,
-    reviewerModels: reuseReviewerModels(job.reviewModel ?? DEFAULT_REVIEW_MODEL),
-    nowMs: Date.now(),
-  }
-  const reuse = memo.kind === 'hit' ? null : lookupKernelHashReuse(memoCtx, policy)
-  const hit = memo.kind === 'hit' || reuse.kind === 'hit'
-  const gateFailure = hit ? kernelGatesFailure(job, { spawnSync, opts }) : null
-  if (hit && gateFailure === null) {
-    const { fingerprint, reviewerId, headSha, branch } =
-      memo.kind === 'hit' ? memo.record : reuse.record
-    if (memo.kind === 'hit')
-      say(
-        `[kovo-dispatch] KERNEL_REVIEW_MEMO_HIT job=${job.stream} fingerprint=${fingerprint} reviewer=${reviewerId}`,
-      )
-    else {
-      const { reviewerModel, reviewSession, reviewMs } = reuse.attestation
-      say(
-        `[kovo-dispatch] KERNEL_REVIEW_REUSE_KERNEL_HASH job=${job.stream} hash=${reuse.hash} orig_sha=${headSha} ` +
-          `orig_branch=${branch} reviewer=${reviewerModel} session=${reviewSession} saved_ms=${reviewMs}`,
-      )
-    }
-    return true
-  }
-  const why = hit ? `gate failed: ${gateFailure}` : `${memo.reason}; ${reuse.reason}`
-  say(`[kovo-dispatch] KERNEL_REVIEW_MEMO_MISS job=${job.stream} (${why}); running a fresh review`)
-  return false
-}
-
-/** One dispatch-worker session on the branch worktree, placed like a coding worker (POST-JOB-PLACEMENT). */
-function runPlacedSession(
-  job,
-  prompt,
-  tmpPrefix,
-  { repoRoot, env, say, spawnSync, opts },
-  pin = {},
-) {
-  const tmp = mkdtempSync(join(resolveKovoTmpDir(env), tmpPrefix))
-  try {
-    const promptFile = join(tmp, 'prompt.md')
-    writeGeneratedBrief(promptFile, prompt)
-    const local = { worktree: job.localWorktree, promptFile }
-    // A remote session's commits are pulled back onto the branch before any later check runs on the pulled
-    // head, and its stdout (the verdict line) crosses as the remote stdout frame; local only when no remote is
-    // eligible. Nothing uncommitted ever survives a remote session, so the protocol never relies on it.
-    const session = {
-      prompt,
-      argv: at => buildReviewerArgv({ ...at, ...pin }),
-      runLocal: () => spawnSync(process.execPath, buildReviewerArgv({ ...local, ...pin }), opts),
-    }
-    // A neon review runs on exactly the AgY node selectKernelReviewer picked (the signed-in account its quota check
-    // counted; pool nodes may lack agy sign-in), never moved; a forced neon without a qualified node stays local.
-    const node = pin.reviewer?.kind === 'neon' ? (pin.reviewer.node ?? LOCAL_NODE) : null
-    return runPostJobSession(job, session, { repoRoot, env: opts.env, say, spawnSync }, node)
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-  }
-}
-
-/**
- * One reviewer session + both post-review gates; returns null when all pass, else `{ detail, rejection }` where
- * `rejection` is the structured counterexample excerpt (null for every other failure).
- * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates, and again after a
- * fix-up session or a host review commit (which carries the reviewer's `Author-model:` trailer, so it attests like the reviewer's own).
- * `promptOf(model)` briefs the active reviewer; an unplaceable spillover pin re-runs the pass on the next AgY node
- * that admits it, else once on unpinned Opus. `scope` is `{ pass: 'full' }` or `{ pass: 'delta', eligibility }`;
- * a delta pass returns `{ escalate }` (never a pass) on the reviewer's ESCALATE_FULL_REVIEW or a red delta-chain gate.
- */
-function runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshHead, scope) {
-  const { say, repoRoot, spawnSync, env, reviewer } = passDeps
-  const failed = detail => ({ detail, rejection: null })
-  const [startedAt, head] = [Date.now(), () => branchHeadSha(repoRoot, job.branch, spawnSync)]
-  const session = pin =>
-    runPlacedSession(job, promptOf(reviewer.model), 'kovo-kernel-review-', passDeps, {
-      ...pin,
-      reviewer,
-    })
-  const opus = reviewer.kind === 'opus' // effort + the cyber hop are Claude-only; neon runs agy at its pinned effort
-  const [before, effort] = [head(), opus ? (job.reviewEffort ?? null) : null] // the author revision keeps its default
-  if (freshHead && before !== freshHead) return failed('branch moved before the fresh re-review')
-  let rev = session({ effort })
-  const ladder = spilloverLadderDeps({ env, repoRoot, spawnSync })
-  const fallback = spilloverNodeFallback(job.stream, reviewer, rev, KERNEL_REVIEW_MODEL, ladder)
-  if (fallback) {
-    say(fallback.line)
-    passDeps.reviewer = fallback.reviewer // the chain's attestation (headMoved) binds to the replacement
-    return runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshHead, scope)
-  }
-  // Exit 42 hops ONCE to opus-cyber only under the shared Tier-1.5 policy (kernel-review-cyber-hop.mts: a genuine,
-  // pre-commit safety stop); a refused hop, a second 42 or any other non-zero exit fails closed below.
-  if (opus && !freshHead && rev.status === HANDOFF_EXIT_CODE) {
-    const hop = reviewerCyberHop({ job, startedAt, committed: !before || head() !== before, env })
-    say(hop.line)
-    if (hop.kind === 'hop') rev = session({ model: hop.model, effort })
-  }
-  const truncated = bytes =>
-    say(
-      `[kovo-dispatch] KERNEL_REVIEW_REJECT_EXCERPT_TRUNCATED job=${job.stream} bytes=${bytes} kept=${KERNEL_REVIEW_REJECT_EXCERPT_BYTES}`,
-    )
-  const verdict = reviewVerdictFromStdout(rev.stdout)
-  // Every rejection lands in the canonical counterexample file; the detail names it (kernel-review-reject-log.mts).
-  const persisted = (detail, excerpt) =>
-    persistReviewReject(
-      {
-        stream: job.stream,
-        branch: job.branch,
-        head: head(),
-        reviewerModel: passDeps.reviewer.model,
-        detail,
-        excerpt,
-        stdout: String(rev.stdout ?? ''),
-        verdict,
-      },
-      say,
-      reviewRejectsDir(env),
-    )
-  const rejected = rejection => {
-    const first = rejection.split('\n', 1)[0].slice(0, 200)
-    return { detail: persisted(`reviewer rejected: ${first}`, rejection), rejection }
-  }
-  const counterexample = reviewerCounterexample(
-    rev,
-    verdict,
-    job.allowKernel === true && Array.isArray(job.lease),
-  )
-  if (counterexample && before && head() === before) {
-    const rejection = boundRejection(counterexample, truncated)
-    const detail = `reviewer exit=${rev.status} with a structured counterexample`
-    return { detail: persisted(detail, rejection), rejection, counterexampleHead: before }
-  }
-  if (rev.status !== 0) return failed(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
-  const moved = headMoved()
-  if (moved) return failed(`branch moved during the review: ${moved}`)
-  const escalate = scope.pass === 'delta' ? deltaEscalation(rev) : null
-  if (escalate) return { detail: `delta review escalated: ${escalate}`, rejection: null, escalate }
-  const rejection = reviewerRejection(rev, truncated)
-  if (rejection) return rejected(rejection)
-  if (verdict.kind === 'invalid') return failed(verdict.detail)
-  if (verdict.kind === 'verdict' && verdict.verdict.verdict === 'reject') {
-    const text = reviewVerdictRejectionText(KERNEL_REVIEW_REJECT, verdict.verdict)
-    return rejected(boundRejection(text, truncated))
-  }
-  // Post-review fast guard on the reviewer's own commits (+ one bounded fix-up session), before host bookkeeping.
-  const post = before && head() !== before ? postReviewGuard(job, passDeps, headMoved) : null
-  if (post) return failed(post)
-  // A green guard and an already-reviewed verdict attest nothing new: a commit landed meanwhile was never audited.
-  if (head() !== passDeps.attestedHead) return failed('branch moved after the reviewer attestation')
-  if (verdict.kind === 'verdict') {
-    const hostFailure = hostReviewCommit(job, verdict.verdict, fixesTrailers, passDeps, headMoved)
-    if (hostFailure) return failed(hostFailure)
-  }
-  // The audited head is the one `headMoved` last attested, never a fresh read of the branch: any later commit fails
-  // closed here or after the gates, never folded in (QA-A0D3863D2).
-  const reviewed = passDeps.attestedHead
-  if (head() !== reviewed) return failed('branch moved after the reviewer attestation')
-  if (freshHead && (!reviewed || reviewed === before))
-    return failed('fresh reviewer made no new review commit')
-  const delta =
-    scope.pass === 'delta'
-      ? deltaSessionAttempt(job.branch, before, reviewed, scope.eligibility)
-      : null
-  const gates = kernelGatesFailure(job, passDeps, delta && reviewerSessionJson(delta))
-  // Only the delta-chain range gate escalates; a red --fail-on-pending gate would fail the full pass alike.
-  if (gates?.includes('--delta-session'))
-    return { detail: gates, rejection: null, escalate: `delta chain gate red: ${gates}` }
-  if (gates) return failed(gates)
-  if (head() !== reviewed) return failed('branch moved during the review gates')
-  // Host custody: the landing gate's reviewer/worker split anchors on this range, never on commit trailers.
-  recordReviewerSession(env, delta ?? { branch: job.branch, from: before, to: reviewed }, say)
-  const range = `${before ?? '?'}..${reviewed}`
-  passDeps.reviewedSession = { head: reviewed, range, ms: Date.now() - startedAt }
-  passDeps.memoPass = delta
-    ? {
-        pass: 'delta',
-        priorFullReviewHead: delta.scope.priorFullReviewHead,
-        range: delta.scope.range,
-      }
-    : { pass: 'full' }
-  return null
-}
-
-/** `reviewerPostCheck` in the branch worktree; the fix-up session is the active reviewer, attested like its review. */
-function postReviewGuard(job, passDeps, headMoved) {
-  const { say, opts, reviewer } = passDeps
-  const base = KERNEL_REVIEW_BASE
-  const fixup = failure => {
-    const brief = {
-      stream: job.stream,
-      branch: job.branch,
-      reviewerModel: reviewer.model,
-      base,
-      failure,
-    }
-    const rev = runPlacedSession(
-      job,
-      buildReviewerFixupPrompt(brief),
-      'kovo-kernel-fixup-',
-      passDeps,
-      {
-        reviewer,
-      },
-    )
-    return rev.status === 0
-      ? headMoved(passDeps.attestedHead)
-      : `exit=${rev.status ?? 'signal'}: ${tail(rev)}`
-  }
-  // Placed like the pre-review guard: a pool remote when `local` is disabled, never the devbox (fleet CPU).
-  const check = () =>
-    kernelFastGuardPlaced(job.localWorktree, opts.env ?? process.env, spawnPoolScheduler)
-  return reviewerPostCheck({ stream: job.stream, check, fixup, say })
-}
-
-/** The host commit for a `pass` verdict (kovo-dispatch-review-commit.mts); the failure detail or null. */
-function hostReviewCommit(
-  job,
-  verdict,
-  fixesTrailers,
-  { say, spawnSync, opts, reviewer, attestedHead },
-  headMoved,
-) {
-  const outcome = commitReviewVerdict({
-    worktree: job.localWorktree,
-    verdict,
-    reviewerModel: reviewer.model,
-    fixesTrailers,
-    baseGate: buildKernelCheckCommands()[0],
-    parentPostReviews: job.closesPostReviews ?? [], // DAG job `closesPostReviews` (kernel P0 fix-forward)
-    spawnSync,
-    env: opts.env,
-  })
-  const id = verdict.bypassCaseId
-  if (outcome.kind === 'failed') return `host review commit (${id}): ${outcome.detail}`
-  if (outcome.kind === 'already-reviewed') {
-    say(
-      `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT_SKIPPED job=${job.stream} case=${id} (already reviewed)`,
-    )
-    return null
-  }
-  const closes = outcome.closedPostReviews.join(',') || '-'
-  say(
-    `[kovo-dispatch] KERNEL_REVIEW_HOST_COMMIT job=${job.stream} case=${id} sha=${outcome.sha.slice(0, 12)} closes=${closes}`,
-  )
-  const moved = headMoved(attestedHead)
-  return moved ? `host review commit failed attestation: ${moved}` : null
-}
-
-/**
- * The single author revision session: `{ head }` = the new branch head, a strict descendant of the pre-revision
- * head; `{ problem }` when the session fails, makes no commit, rewrites the branch, or git cannot answer.
- */
-function runAuthorRevision(job, prompt, passDeps, scope, expectedHead) {
-  const { repoRoot, spawnSync } = passDeps
-  const before = branchHeadSha(repoRoot, job.branch, spawnSync)
-  if (!before) return { problem: `cannot resolve ${job.branch} before the revision` }
-  if (expectedHead && before !== expectedHead)
-    return { problem: 'branch moved since the counterexample review' }
-  const dirty = () => scope && kernelRepairWorktreeProblem(job.localWorktree, passDeps)
-  const beforeProblem = dirty()
-  if (beforeProblem) return { problem: beforeProblem }
-  const rev = runPlacedSession(job, prompt, 'kovo-kernel-revise-', passDeps, AUTHOR_SESSION_PIN)
-  if (rev.status !== 0)
-    return { problem: `author revision exit=${rev.status ?? 'signal'}: ${tail(rev)}` }
-  const after = branchHeadSha(repoRoot, job.branch, spawnSync)
-  if (!after) return { problem: `cannot resolve ${job.branch} after the revision` }
-  const afterProblem = dirty()
-  if (afterProblem) return { problem: afterProblem }
-  if (after === before) return { problem: 'author revision made no new commit', noCommit: true }
-  const args = ['-C', repoRoot, 'merge-base', '--is-ancestor', before, after]
-  if (spawnSync('git', args, { encoding: 'utf8' }).status !== 0)
-    return { problem: `author revision rewrote ${before.slice(0, 12)} -> ${after.slice(0, 12)}` }
-  const outside = scope && kernelRepairCommitProblem(before, after, scope, passDeps)
-  if (outside) return { problem: outside }
-  return { head: after }
-}
-
-/**
- * Reviewer-session attestation: null when `to` is `from` or descends from it through commits that ALL carry the
- * ACTIVE reviewer's `Author-model: <model>` trailer (the brief's commit protocol); otherwise the reason the head
- * moved under the review (a foreign commit, another reviewer model, a rewrite, or a git failure) -> fail closed.
- * Commits trusted `main` already holds are not the branch's own, so a merge of `main` needs the trailer only on the
- * merge commit itself; an unresolvable `main` (null) excludes nothing.
- */
-export function reviewerHeadMoveProblem(
-  repoRoot,
-  from,
-  to,
-  spawnSync,
-  model,
-  trustedMainSha = branchHeadSha(repoRoot, KERNEL_REVIEW_BASE, spawnSync),
-) {
-  if (from === to) return null
-  const git = args => spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' })
-  if (git(['merge-base', '--is-ancestor', from, to]).status !== 0)
-    return `head ${from.slice(0, 12)} -> ${to.slice(0, 12)} is not a descendant`
-  const range = `${from.slice(0, 12)}..${to.slice(0, 12)}`
-  const notMain = trustedMainSha ? [`^${trustedMainSha}`] : []
-  const log = git(['log', ...COMMIT_BODY_LOG_ARGS, `${from}..${to}`, ...notMain])
-  if (log.status !== 0) return `cannot list ${range}`
-  const commits = parseCommitTrailerLog(String(log.stdout ?? ''), 'Author-model')
-  if (!commits?.length) return `cannot parse commit log ${range}`
-  // Every trailer paragraph counts (a trailing Co-Authored-By paragraph never hides Author-model); a commit
-  // attests only with >= 1 Author-model trailer and every one naming the reviewer model.
-  const foreign = commits.filter(c => attestedReviewerModel(c.values, model) === null)
-  return foreign.length
-    ? `commit(s) without the reviewer's Author-model trailer: ${foreign.map(c => c.sha.slice(0, 12)).join(',')}`
-    : null
-}
 
 /**
  * Run the chain for one finished job. Returns `{ ok, skipped?, detail?, kernelFiles?, head? }`; for a fresh
