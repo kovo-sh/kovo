@@ -574,7 +574,7 @@ export function adaptAuthBypass(
     )
   let miss = no(
     'auth_bypass_control_not_denied',
-    'no 401 or 403 or anonymous path-leaving 3xx login control for a served probe',
+    'no 401 or 403 or anon path-leaving 3xx control on the target route for a served probe',
   )
   for (const probe of served) {
     for (const control of ledger) {
