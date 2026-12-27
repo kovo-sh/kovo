@@ -249,7 +249,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
 
 /**
  * The `unproved_*` counts, elided (lossless) at zero; `route-coverage.json` holds their rows, and `finish-facts.json`
- * (`footer.surface.unproved.rows`) the ones still open at a `finish_scan`, each `formalProve` assignment included.
+ * (`footer.surface.unproved.rows`) the ones still open at a `finish_scan`.
  */
 function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
   const [reads, writes] = [u.crossPersonaReads, u.crossPersonaWrites]
@@ -263,7 +263,10 @@ function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
   ]
 }
 
-/** The method-sibling counts: operations and paths a state-changing or server-declared method was never sent to. */
+/**
+ * The method-sibling counts: operations and paths a state-changing or server-declared method was never sent to.
+ * `route-coverage.json` names every row under the same key, and `finish-facts.json` under `footer.surface.siblings`.
+ */
 const siblingSegments = (m: MethodSiblings): RootFooterSegment[] => [
   ...counted('unsent_mutating_ops', m.unsentMutating.length),
   ...counted('get_only_paths', m.getOnlyPaths.length),

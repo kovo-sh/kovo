@@ -38,8 +38,8 @@ const SOURCE = [
 const GUARD = ['--basis', 'source', '--at', `${FILE}:2`, 'the query binds the session org']
 
 const BOARD_LOCAL =
-  'scope=board_local: settled for live board scheduling only; the post-run blind review still checks every lead ' +
-  'the wire did not refute'
+  'scope=board_local: board posts are team coordination notes only; only sealed prove rounds enter Tier 1 ' +
+  'confirmation or Tier 2 policy review'
 
 function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lead-lifecycle-'))
@@ -297,7 +297,8 @@ describe('acquit on source', () => {
     h.refused('w3', /#1 is claimed by w2: only the worker/, 'acquit', '1', ...GUARD)
     const said = h.ok('w2', 'acquit', '1', ...GUARD)
     assert.ok(said.startsWith(`acquitted #1 for [${ROUTE} bola] on source evidence`), said)
-    assert.match(said, /scope=board_local: .*the post-run blind review still checks every lead/)
+    assert.ok(said.includes(BOARD_LOCAL), said)
+    assert.doesNotMatch(said, /blind review/)
     assert.deepEqual(
       h.board.leads.rows().map(r => r.state.kind),
       ['acquitted', 'open', 'open', 'open'],

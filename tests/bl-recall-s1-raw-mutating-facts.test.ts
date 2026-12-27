@@ -110,6 +110,12 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
       coverage.unsent_allowed_methods.map(r => [r.origin, r.path, r.methods]),
       [[A, '/orders', ['GET', 'POST']]],
     )
+    assert.deepEqual(coverage.unsent_mutating_ops, [
+      { op: 'POST /items', origin: A },
+      { op: 'DELETE /jobs/:id', origin: B },
+      { op: 'PATCH /items/:id', origin: A },
+    ])
+    assert.deepEqual(siblings.unsentMutating, coverage.unsent_mutating_ops)
     assert.deepEqual(siblings.getOnlyPaths, coverage.get_only_paths)
     assert.deepEqual(siblings.unsentAllowed, coverage.unsent_allowed_methods)
     assert.deepEqual(
@@ -135,6 +141,7 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     h.hop('POST', `${A}/items`, 403)
     h.hop('POST', `${A}/orders`, 403)
     const cleared = renderRootFooterDelta(h.segments(), third.state)
+    assert.deepEqual(h.adapter.coverage().unsent_mutating_ops, [])
     for (const key of KEYS) assert.ok(cleared.text.includes(`${key}=none`), key)
     const after = renderRootFooterDelta(h.segments(), cleared.state)
     assert.equal(after.text, 'left=$1.00 (100%) / none')

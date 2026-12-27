@@ -171,7 +171,6 @@ const fullFacts: RootFooterFacts = {
             origin,
             collection: '/d',
             refusedPersonas: ['bob'],
-            formalProve: 'open_assigned',
           },
         ],
       },

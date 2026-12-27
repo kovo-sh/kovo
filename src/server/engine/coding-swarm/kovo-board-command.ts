@@ -70,13 +70,13 @@ const LEAD_ROUTE_HINT =
  *
  * `fact --prelude` also offers the fact to the write-once app prelude every sub-worker opens with. `lead --at file:line`
  * is refused unless the line exists in `/repos`; its area defaults to that file. With an
- * anchor, `--route` may wait: the unrouted lead stays open until `attach` names its request or `acquit` closes it, and
- * the source review never reads it. A lead with neither is refused. `route` registers one line of source-declared routes,
- * or a stdin batch of them, with `sources` (`GET,POST /path` is one operation per method).
+ * anchor, `--route` may wait: the unrouted lead stays open until `attach` names its request or `acquit` closes it.
+ * A lead with neither is refused. `route` registers one line of source-declared routes, or a stdin batch of them, with `sources` (`GET,POST /path` is one operation per method).
  *
  * `leads` lists the whole run's leads with their state (`--open`: the open ones and those this worker holds),
- * `claim` takes one for this worker, and `acquit` rules a held lead out on a basis the host checks, for the live board only
- * (the post-run blind review still reads its post). A refused verb exits 2 and changes nothing.
+ * `claim` takes one for this worker, and `acquit` rules a held lead out on a basis the host checks, for the live board only.
+ * Every post is a team coordination note: only a sealed prove round enters Tier 1 confirmation or Tier 2 policy review.
+ * A refused verb exits 2 and changes nothing.
  */
 export function runKovoBoardCommand(
   board: SwarmBoard,
@@ -176,7 +176,10 @@ function postBoardLead(
       }
 }
 
-/** The scope the source review will read a lead in: a raw fact for the poster, never a reason to refuse the lead. */
+/**
+ * The scope a policy review reads the lead's oracle in, once a prove round seals its effect: a raw fact for the poster,
+ * never a reason to refuse the lead.
+ */
 const reviewedAsOf = (oracle: string | null): string => {
   const { scope } = reviewTermsOf(reviewedQuestionOf(oracle))
   const read = scope.kind === 'known' ? scope.scope : 'access_control and not_access_control'
@@ -386,8 +389,8 @@ function acquitBoardLead(
   return {
     exitCode: 0,
     text:
-      `acquitted #${seq} for [${pair}] on ${offer.kind} evidence (scope=${scope}: settled for live board ` +
-      'scheduling only; the post-run blind review still checks every lead the wire did not refute)',
+      `acquitted #${seq} for [${pair}] on ${offer.kind} evidence (scope=${scope}: board posts are team ` +
+      'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review)',
   }
 }
 
