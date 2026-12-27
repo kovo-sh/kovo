@@ -155,10 +155,7 @@ describe('unproved_delete_beside_collection_403', () => {
     })
     assert.deepEqual(spilled(), names.map(rowOf))
     // The tally `finish-facts.json` spills carries the same rows.
-    assert.deepEqual(
-      adapter.tally().unproved.rows.deleteBesideCollection403,
-      names.map(rowOf),
-    )
+    assert.deepEqual(adapter.tally().unproved.rows.deleteBesideCollection403, names.map(rowOf))
     // A round no kernel judged leaves the assignment open.
     prove(`DELETE ${names[0]}/7`, { kind: 'host_unarmed', outcome: 'transient_error' })
     assert.deepEqual(spilled(), names.map(rowOf))

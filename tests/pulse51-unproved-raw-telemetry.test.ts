@@ -98,7 +98,13 @@ describe('unproved_* footer segments', () => {
       { op: 'PATCH /orders/:id', origin: A, access: 'write', personas },
     ])
     assert.deepEqual(coverage.unproved_delete_beside_collection_403, [
-      { op: 'DELETE /keys/:id', origin: A, collection: '/keys', refusedPersonas: ['bob', 'carol'], formalProve: 'open_assigned' },
+      {
+        op: 'DELETE /keys/:id',
+        origin: A,
+        collection: '/keys',
+        refusedPersonas: ['bob', 'carol'],
+        formalProve: 'open_assigned',
+      },
     ])
   })
 

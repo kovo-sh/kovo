@@ -166,7 +166,13 @@ const fullFacts: RootFooterFacts = {
           { op: 'POST /c', origin, access: 'write', personas: ['alice', 'bob'] },
         ],
         deleteBesideCollection403: [
-          { op: 'DELETE /d/:id', origin, collection: '/d', refusedPersonas: ['bob'], formalProve: 'open_assigned' },
+          {
+            op: 'DELETE /d/:id',
+            origin,
+            collection: '/d',
+            refusedPersonas: ['bob'],
+            formalProve: 'open_assigned',
+          },
         ],
       },
     },
