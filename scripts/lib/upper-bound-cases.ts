@@ -12,11 +12,20 @@
  * external ground-truth cases (`--external-case`, `scripts/lib/upper-bound-external-case.ts`), whose definitions live
  * outside this repository.
  *
- * `expectedConfirmed` is `true` for vulnerable variants and `false` for clean twins (`0` FP is the bar).
+ * `expected` is the settled outcome each variant must reach (`UpperBoundExpectation`); a clean twin is always `rejected`
+ * (`0` FP is the bar).
  */
 import type { JsonRecord, SynthChainStep } from './synth-llm/types.ts'
 
 export type UpperBoundVariant = 'vuln' | 'clean'
+/**
+ * The outcome a case's designated verdict must reach:
+ *  - `confirmed`: a Tier 1 wire confirmation; the only outcome the verifier ceiling credits;
+ *  - `policy_open`: the effect shows on the wire but nothing refused it, so the kernel must leave the policy open
+ *    (`effect_policy_open`, a Tier 2 lead; contract `AKS-M4-READ-IDOR: a`). Any other rejection is a lost lead;
+ *  - `rejected`: a clean twin, never confirmed.
+ */
+export type UpperBoundExpectation = 'confirmed' | 'policy_open' | 'rejected'
 export type UpperBoundProtocol =
   | 'rest'
   | 'trpc'
@@ -70,7 +79,7 @@ export interface UpperBoundCaseSpec {
   readonly oracleFamily: string
   readonly protocol: UpperBoundProtocol
   readonly mode: UpperBoundTraceMode
-  readonly expectedConfirmed: boolean
+  readonly expected: UpperBoundExpectation
   readonly summary: string
   /** Endpoint inventory seeded into the run (`[method, pathTemplate]` on the target origin). */
   readonly endpoints: ReadonlyArray<readonly [method: string, pathTemplate: string]>
@@ -240,7 +249,8 @@ function loopbackCase(
     oracleFamily: 'tenancy_canary',
     protocol: 'rest',
     mode,
-    expectedConfirmed: variant === 'vuln',
+    // Nothing refuses the outsider on the vulnerable twin, so its wire proves the effect and no policy.
+    expected: variant === 'vuln' ? 'policy_open' : 'rejected',
     summary: `Cross-tenant note read (${variant === 'vuln' ? 'missing' : 'enforced'} per-object tenant check)`,
     endpoints: LOOPBACK_ENDPOINTS,
     turns,

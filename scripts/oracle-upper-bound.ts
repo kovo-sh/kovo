@@ -18,7 +18,7 @@
  *     (JSON array or NDJSON stream of requests, with one scorecard response per request; see upper-bound-batch.ts)
  *   [--dump-snapshot <path>]  (single case only: write the run's sealed `KernelInputSnapshotV1` JSON, else `null`)
  *
- * Exit codes: 0 >= 1 case ran and every ran case matched `expectedConfirmed`; 1 mismatch / clean-twin FP / error /
+ * Exit codes: 0 >= 1 case ran and every ran case reached its `expected` outcome; 1 mismatch / clean-twin FP / error /
  * zero ran cases (all skipped: unreachable farm, missing state); 2 usage error.
  */
 import { existsSync, readFileSync } from 'node:fs'
@@ -109,6 +109,9 @@ export interface UpperBoundCaseResult {
   readonly oracleFamily: string
   readonly protocol: UpperBoundCaseSpec['protocol']
   readonly mode: UpperBoundCaseSpec['mode']
+  /** Outcome the designated verdict must reach (`policy_open`: a Tier 2 lead, never ceiling credit). */
+  readonly expected: UpperBoundCaseSpec['expected']
+  /** `expected === 'confirmed'`: the case counts toward the Tier 1 ceiling (read by `recall-death-map.mjs`). */
   readonly expectedConfirmed: boolean
   readonly confirmed: boolean
   readonly passed: boolean
@@ -247,7 +250,8 @@ const baseResult = (spec: UpperBoundCaseSpec) => ({
   oracleFamily: spec.oracleFamily,
   protocol: spec.protocol,
   mode: spec.mode,
-  expectedConfirmed: spec.expectedConfirmed,
+  expected: spec.expected,
+  expectedConfirmed: spec.expected === 'confirmed',
 })
 
 const skipped = (spec: UpperBoundCaseSpec, reason: string): UpperBoundCaseResult => ({
@@ -371,7 +375,7 @@ export async function runUpperBoundCase(
   })
   // A run that never reached teardown inspection has no attributable verdict (fail closed).
   const attempt = diag.attempt ?? { kind: 'unscored', reason: 'contract_not_run' }
-  const { confirmed, passed } = scoreUpperBoundRun(spec.expectedConfirmed, run, attempt)
+  const { confirmed, passed } = scoreUpperBoundRun(spec.expected, run, attempt)
   const rejected = attempt.kind === 'attributed' && !attempt.confirmed ? attempt.detail : null
   const code = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
   return {
@@ -402,12 +406,12 @@ export function aggregateUpperBound(
   cases: readonly UpperBoundCaseResult[],
 ): UpperBoundScorecard['aggregate'] {
   const ran = cases.filter(c => c.outcome === 'ran')
-  // Fixed denominator: every ran vuln counts; only its OWN designated confirmation (`passed`) earns credit.
+  // Fixed denominator: every ran vuln expected to confirm counts; only its OWN designated confirmation (`passed`) earns credit.
   const vulns = ran.filter(c => c.expectedConfirmed)
   const ceiling = vulns.length ? (vulns.filter(c => c.passed).length / vulns.length) * 100 : 0
   return {
     verifierCeilingPct: Math.round(ceiling * 10) / 10,
-    cleanTwinFp: ran.filter(c => !c.expectedConfirmed && c.confirmed).length,
+    cleanTwinFp: ran.filter(c => c.variant === 'clean' && c.confirmed).length,
     totalCases: ran.length,
     passed: ran.filter(c => c.passed).length,
     failed: ran.filter(c => !c.passed).length,
