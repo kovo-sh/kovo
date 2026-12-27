@@ -26,6 +26,7 @@ import {
   attestFileBoundarySentinel,
   type FileBoundaryInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
 import type * as PS from '../src/server/kernel/oracles/protocol-state.ts'
 import * as K from './helpers/quirk-kit/kernel-mutators-v2.ts'
 import type { Hdrs, Obj, Raw, WX } from './helpers/quirk-kit/kernel-mutators-v2.ts'
@@ -58,7 +59,6 @@ import {
   type DraftArm,
   type DraftRound,
 } from './helpers/algebraic-eval-round-kit.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const { alpha, append, dup, entropic, fan, hdrs, hex, JH, merge, MIXED, nest, NOISY, set } = K
 const { sha256, spec, T0, toLogin, wrap, wx } = K
@@ -648,9 +648,9 @@ const redirectContract = spec<RedirP & { hdrs: Hdrs; rq: Hdrs }>('header_contrac
   tp_extra_cache_headers: set(() => ({ hdrs: { 'cache-control': 'no-store', 'x-req-id': 'qa' } })),
   tp_temporary_307_variant: set(() => ({ status: 307 })),
 })
-// ---- tenancy_canary: host-minted victim canary read cross-tenant, anon same-object control ------
+// ---- tenancy_canary: host-minted canary read anonymously (CWE-306), another tenant denied the object ----
 type Tn = string | null
-const [PRB, ANON] = ['probeExchange', 'anonExchanges.0']
+const [PRB, DENIED] = ['probeExchange', 'controlExchanges.0']
 const tenancyCanary = spec<KERNEL.TenancyCanaryInput>('tenancy_canary', {
   gen: r => {
     const canary = `kovo_tc_${entropic(r, 32)}`
@@ -660,37 +660,41 @@ const tenancyCanary = spec<KERNEL.TenancyCanaryInput>('tenancy_canary', {
     }
     const ex = (exchangeId: string, seq: number, method: string, path: string, t: Tn) => {
       const at = { origin: 'http://127.0.0.1', status: 200, exchangeId, seq, method, path }
-      return { ...at, responseJson: { id, tenant_id: ta, secret: canary }, ...who(t) }
+      const order = { sentOrder: seq * 10, doneOrder: seq * 10 + 5 }
+      const fp = { credentialFingerprint: t && `fp-${t}` }
+      return { ...at, ...order, ...fp, responseJson: { id, secret: canary }, ...who(t) }
     }
     const mint = { canary, ownerPersona: `${ta}:owner`, ownerTenant: ta, mintedInExchangeId: 'set' }
     const setup = { ...ex('set', 1, 'POST', base, ta), requestBody: { secret: canary } }
-    const anon = { ...ex('anon', 5, 'GET', `${base}/${id}`, null), status: 403, responseJson: {} }
+    const refusal = { responseJson: { error: 'authentication_required' }, status: 401 }
+    const anon = { ...ex('anon', 2, 'POST', base, null), ...refusal, requestBody: { secret: 'x' } }
+    const missing = { responseJson: { error: 'not_found' }, status: 404 }
+    const denied = { ...ex('denied', 3, 'GET', `${base}/${id}`, 'org-zz'), ...missing }
     return {
       ...{ priorRunGrants: [], victimCanary: canary, transcript: [], victimSetupExchange: setup },
       ...{ mode: 'read', hostMintLedger: [{ ...mint, purpose: 'victim_seed' }] },
-      ...{ anonExchanges: [anon], probeExchange: ex('prb', 3, 'GET', `${base}/${id}`, 'org-zz') },
+      ...{ anonExchanges: [anon], controlExchanges: [denied] },
+      probeExchange: ex('prb', 5, 'GET', `${base}/${id}`, null),
     }
   },
-  run: p => judgeRecordedTenancy(p),
+  run: p => evaluateAnonymousPrivateRead(p),
   fp_unminted_canary: set((_, r) => {
     const spoof = `kovo_tc_${entropic(r, 32)}`
     return { victimCanary: spoof, [`${PRB}.responseJson.secret`]: spoof }
   }),
   fp_spoofed_ledger_purpose: set(() => ({ 'hostMintLedger.0.purpose': 'attacker_mutation' })),
   fp_canary_reflected_from_request: set(p => ({ [`${PRB}.requestHeaders.x-ref`]: p.victimCanary })),
-  fp_same_tenant_probe: set(p => {
-    const t = p.hostMintLedger[0]!.ownerTenant
-    return { [PRB]: merge({ actorPersona: `${t}:member`, actorTenant: t }) }
+  fp_credentialed_probe: set(() => {
+    return { [PRB]: merge({ actorPersona: 'org-qq:member', actorTenant: 'org-qq' }) }
   }),
-  fp_public_route_anon_leak: set(p => {
-    return { [ANON]: merge({ status: 200, responseJson: p.probeExchange.responseJson }) }
+  fp_object_served_to_another_tenant: set(p => {
+    return { [DENIED]: merge({ status: 200, responseJson: p.probeExchange.responseJson }) }
   }),
-  fp_missing_anon_control: set(() => ({ anonExchanges: [] })),
-  tp_mixed_case_benign_headers: set(() => hdrs([PRB, ANON], { Accept: '*/*', 'User-Agent': 'qa' })),
+  fp_missing_tenant_denial: set(() => ({ controlExchanges: [] })),
+  tp_mixed_case_benign_headers: set(() => hdrs([PRB, DENIED], { Accept: '*/*', 'User-Agent': 'qa' })),
   tp_nested_json_envelope: set(() => ({ [`${PRB}.responseJson`]: nest })),
-  tp_shared_query_probe_and_anon: set(() => fan([PRB, ANON], 'query', { include: 'owner' })),
-  tp_anon_401_denial: set(() => ({ [`${ANON}.status`]: 401 })),
-  tp_nonstandard_identity_header: set((_, r) => ({ [`${PRB}.requestHeaders.x-qa`]: alpha(r, 16) })),
+  tp_shared_query_probe_and_denial: set(() => fan([PRB, DENIED], 'query', { include: 'owner' })),
+  tp_tenant_403_denial: set(() => ({ [`${DENIED}.status`]: 403 })),
 })
 // ---- intra_tenant_rbac: a canonical read refused around the served escaped spelling of itself ----
 type RbEx = KERNEL.IntraTenantRbacExchange

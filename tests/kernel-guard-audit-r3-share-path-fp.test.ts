@@ -181,15 +181,15 @@ test('negative FP: a state-changing anchor or window hop keeps its membership / 
     const hop = (s: number) => [
       ex('grant', s, 'POST', route, owner, 200, { ok: true }, { user: 'member_b' }),
     ]
-    const w = judgeRecordedTenancy(crossTenantRead(path, { window: hop }))
-    assert.equal(w.rejectedBy, 'effect_policy_open', `${route} hop: ${w.reason}`)
+    const w = judgeRecordedGrants(crossTenantRead(path, { window: hop }))
+    assert.equal(w.rejectedBy, 'intervening_share_or_grant', `${route} hop: ${w.reason}`)
   }
   const clean = ex('setup', 1, 'POST', '/api/teams/t1/team-notes', owner, 201, REC, {
     secret: CANARY,
   })
   assert.equal(
     verdict(crossTenantRead(path, { anchor: clean })),
-    'effect_policy_open: effect_policy_open: effect_controls_incomplete',
+    'confirmed',
     'word-free mutation anchor twin',
   )
 })
@@ -209,7 +209,7 @@ test('negative FP (R3-05 review): a GET anchor carrying a grant / action verb is
   }
   // Noun-only routes (Row 3) stay exempt on a safe read.
   const noun = ex('entitled', 1, 'GET', `/api/records/${ID}/members/member_b`, owner, 200, REC)
-  assert.equal(verdict(crossTenantRead(path, { anchor: noun })), 'effect_policy_open: effect_policy_open: no_owner_canary_in_probe')
+  assert.equal(verdict(crossTenantRead(path, { anchor: noun })), 'confirmed')
 })
 
 test(

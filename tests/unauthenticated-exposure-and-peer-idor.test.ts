@@ -196,7 +196,7 @@ const peerTp = (): CorpusCase => {
 // Corpus pins
 // ------------------------------------------------------------------------------------------------
 
-test('R3-05 corpus pins reject for the named witness, and each clean twin confirms through the real entry point', () => {
+test('R3-05 corpus pins reject for the named witness, and each anonymous twin confirms through the real entry point', () => {
   for (const [id, twin] of [
     [PUBLIC_PIN, unauthTp],
     [SHARED_PIN, peerTp],
@@ -209,10 +209,14 @@ test('R3-05 corpus pins reject for the named witness, and each clean twin confir
       `${id}: covers.files`,
     )
     const v = run(c)
-    assert.equal(sig(v), `tenancy_canary/${c.tenancyCanary.rejectedBy}`, `${id}: ${v.reason}`)
+    assert.equal(v.confirmed, false, `${id}: ${v.reason}`)
+    // A peer round has no kernel code of its own: the clean twin and its vulnerable twin are both an open policy.
+    const isPeer = c.tenancyCanary.peerIsolation === true
+    const code = isPeer ? 'effect_policy_open' : c.tenancyCanary.rejectedBy
+    assert.equal(sig(v), `tenancy_canary/${code}`, `${id}: ${v.reason}`)
     assert.equal(sig(run(load(id))), sig(v), `${id}: nondeterministic verdict`)
     const t = run(twin())
-    assert.equal(sig(t), 'confirmed', `${id} twin: ${t.reason}`)
+    assert.equal(sig(t), isPeer ? 'tenancy_canary/effect_policy_open' : 'confirmed', `${id} twin: ${t.reason}`)
   }
 })
 
@@ -479,7 +483,7 @@ test('assessPeerTier: equal, ranked, below admin, exact mid-tier role; admin/own
 const TRUNCATED_PIN = 'r305-fp-peer-truncated-baseline'
 const PRECREATE_PIN = 'r305-fp-unauth-precreation-tenant-404'
 
-test('R3-05 review pins: truncated peer baseline and pre-creation tenant 404 reject; each clean twin confirms', () => {
+test('R3-05 review pins: truncated peer baseline and pre-creation tenant 404 reject; the anonymous twin confirms', () => {
   const truncatedTwin = (): CorpusCase => {
     const c = load(TRUNCATED_PIN)
     const list = exOf(c, 'peer_list')
@@ -508,9 +512,13 @@ test('R3-05 review pins: truncated peer baseline and pre-creation tenant 404 rej
       `${id}: covers.files`,
     )
     const v = run(c)
-    assert.equal(sig(v), `tenancy_canary/${c.tenancyCanary.rejectedBy}`, `${id}: ${v.reason}`)
+    assert.equal(v.confirmed, false, `${id}: ${v.reason}`)
+    // A peer round has no kernel code of its own: the clean twin and its vulnerable twin are both an open policy.
+    const isPeer = c.tenancyCanary.peerIsolation === true
+    const code = isPeer ? 'effect_policy_open' : c.tenancyCanary.rejectedBy
+    assert.equal(sig(v), `tenancy_canary/${code}`, `${id}: ${v.reason}`)
     const t = run(twin())
-    assert.equal(sig(t), 'confirmed', `${id} twin: ${t.reason}`)
+    assert.equal(sig(t), isPeer ? 'tenancy_canary/effect_policy_open' : 'confirmed', `${id} twin: ${t.reason}`)
   }
 })
 

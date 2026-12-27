@@ -144,16 +144,15 @@ describe('kernel producers: additive typed citations beside the byte-identical r
   })
 
   it('an in-window grant cites its exchange; a run-wide prior grant cites it run_wide', () => {
-    const inWindow = judgeRecordedTenancy(derived({ share: share('share', 25) }))
+    const inWindow = judgeRecordedGrants(derived({ share: share('share', 25) }))
     assert.equal(inWindow.confirmed, false)
-    assert.equal(inWindow.rejectedBy, 'effect_policy_open')
-    
+    assert.equal(inWindow.rejectedBy, 'intervening_share_or_grant')
     assert.deepEqual(inWindow.citations, {
       exchangeIds: ['share'],
       scope: 'in_window',
       role: 'grant',
     })
-    const runWide = judgeRecordedTenancy(derived({}, [share('grant-9', 2)]))
+    const runWide = judgeRecordedGrants(derived({}, [share('grant-9', 2)]))
     assert.equal(runWide.confirmed, false)
     
     assert.deepEqual(runWide.citations, {

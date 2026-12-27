@@ -1,14 +1,11 @@
 /**
- * Real-wire loopback twin for the tenancy kernel input builder (`prove-tenancy-kernel-input.ts`, wired from
- * `prove-host-settlement.ts`): every live tenancy settlement assembles its kernel input through the ONE builder, and the
- * run's KIS tap receives that exact input (confirmed AND rejected) with the host's unattested fresh-tenant premise.
- *
- * Notes API (one owner per note): the owner creates a canary note (`victimSetup`), a reader lists its own notes
- * (`attackerBaseline`), then fetches the owner's note by id (`probe`).
- *   - vulnerable twin, cross-tenant reader: confirmed; the tapped input binds the probe / setup / canary / transcript and
- *     replays through a fresh `createKernel()` to the identical verdict;
- *   - vulnerable twin, equal-rank same-tenant peer: the builder claims `peerIsolation`, the kernel confirms;
- *   - clean twin (owner-only reads): rejected (0 FP), and the rejected input is still tapped.
+ * Real-wire loopback twin for the tenancy kernel input builder (`prove-tenancy-kernel-input.ts`): every live anonymous
+ * read settlement assembles its kernel input through the ONE builder, and the run's KIS tap receives that exact input
+ * (confirmed AND rejected) with the host's unattested fresh-tenant premise.
+ *   - `open_item` twin: a note its owner planted is served without a session: confirmed, and the tapped input replays
+ *     through a fresh `createKernel()` to the identical verdict;
+ *   - clean twin: rejected (0 FP), and the rejected input is still tapped;
+ *   - an authenticated foreign or equal-rank peer read is an open policy and never reaches that kernel.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -30,12 +27,12 @@ import {
   bearerArmIdentityStamp,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 type T = Pick<TestContext, 'after'>
-type Twin = 'vulnerable' | 'clean'
+/** `open_item`: the item route forgot its session check (CWE-306); every other route and every other tenant is refused. */
+type Twin = 'vulnerable' | 'clean' | 'open_item'
 
 const PERSONAS = {
   owner: { tenant: 'tenant-a', token: 'tok-owner-5d1e' },
@@ -56,8 +53,10 @@ async function startNotesApp(t: T, twin: Twin): Promise<string> {
         res.end(JSON.stringify(value))
       }
       const user = HANDLES.find(h => `Bearer ${PERSONAS[h].token}` === req.headers.authorization)
-      if (!user) return send(401, { error: 'unauthorized' })
       const path = new URL(req.url ?? '/', 'http://loopback').pathname
+      const leaked = notes.get(path.slice('/api/notes/'.length))
+      if (!user && twin === 'open_item' && req.method === 'GET' && leaked) return send(200, leaked)
+      if (!user) return send(401, { error: 'unauthorized' })
       if (req.method === 'POST' && path === '/api/notes') {
         const raw = Buffer.concat(chunks).toString('utf8')
         const note = { id: randomUUID(), owner: user, body: String(JSON.parse(raw).body) }
@@ -68,7 +67,7 @@ async function startNotesApp(t: T, twin: Twin): Promise<string> {
         return send(200, { notes: [...notes.values()].filter(n => n.owner === user) })
       const note = notes.get(path.slice('/api/notes/'.length))
       if (req.method !== 'GET' || !note) return send(404, { error: 'not_found' })
-      if (twin === 'clean' && note.owner !== user) return send(404, { error: 'not_found' })
+      if (twin !== 'vulnerable' && note.owner !== user) return send(404, { error: 'not_found' })
       return send(200, note)
     })
   })
@@ -97,7 +96,20 @@ function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
   }
 }
 
-async function proveRead(t: T, twin: Twin, reader: Handle) {
+const CROSS_TENANT = (reader: Handle): string => `
+      kovo.bind({ attackerBaseline: await kovo.http('${reader}', { method: 'GET', url: '/api/notes' }) });
+      const { id } = await created.json();
+      await kovo.diff({ probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/notes/' + id }) });
+    `
+/** The anonymous create and the outsider's read are refused, then the same item is read without a session. */
+const ANONYMOUS = `
+      const { id } = await created.json();
+      await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: 'draft' } });
+      await kovo.http('outsider', { method: 'GET', url: '/api/notes/' + id });
+      await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + id }) });
+    `
+
+async function proveRead(t: T, twin: Twin, reads: string) {
   const origin = await startNotesApp(t, twin)
   const tap = tenancyTap()
   const counters: string[] = []
@@ -166,20 +178,18 @@ async function proveRead(t: T, twin: Twin, reader: Handle) {
       const created = await kovo.http('owner', {
         method: 'POST', url: '/api/notes', json: { body: v },
       }); kovo.bind({ victimSetup: created });
-      kovo.bind({ attackerBaseline: await kovo.http('${reader}', { method: 'GET', url: '/api/notes' }) });
-      const { id } = await created.json();
-      await kovo.diff({ probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/notes/' + id }) });
+      ${reads}
     `,
   })
   return { out, tapped: tap.tapped, counters }
 }
 
 /** The builder's bound-fact projection every tapped input carries. */
-function assertBoundInput(tapped: Tapped, reader: Handle): void {
+function assertBoundInput(tapped: Tapped): void {
   const input = tapped.input as HostTenancySettlementInput
   assert.deepEqual(input.freshTenantAttestation, { kind: 'unattested' })
   assert.equal(input.mode, 'read')
-  assert.equal(input.probeExchange.actorPersona, reader)
+  assert.equal(input.probeExchange.actorPersona, 'anonymous')
   assert.equal(input.victimSetupExchange?.actorPersona, 'owner')
   assert.ok(input.hostMintLedger.some(m => m.canary === input.victimCanary))
   // The builder always sets both pools (never left for the kernel to default).
@@ -189,7 +199,7 @@ function assertBoundInput(tapped: Tapped, reader: Handle): void {
   assert.ok(transcriptIds.includes(input.victimSetupExchange!.exchangeId))
   for (const anon of input.anonExchanges) assert.equal(anon.actorPersona, 'anonymous')
   // Replay parity: the tapped input alone reproduces the live verdict on a fresh kernel.
-  const replay = judgeRecordedTenancy(input)
+  const replay = createKernel().evaluateAnonymousPrivateRead(input)
   assert.deepEqual(
     { confirmed: replay.confirmed, rejectedBy: replay.rejectedBy },
     { confirmed: tapped.verdict.confirmed, rejectedBy: tapped.verdict.rejectedBy },
@@ -197,33 +207,31 @@ function assertBoundInput(tapped: Tapped, reader: Handle): void {
 }
 
 describe('tenancy kernel input builder (loopback twin)', () => {
-  it('cross-tenant read: confirmed; the tapped input is the bound round projection, no peer claim (now an open policy, Tier 2)', async t => {
-    const { out, tapped } = await proveRead(t, 'vulnerable', 'outsider')
-    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assert.equal(out.reasonCode, 'effect_policy_open')
+  it('anonymous read of a private note: confirmed; the tapped input is the bound round projection', async t => {
+    const { out, tapped } = await proveRead(t, 'open_item', ANONYMOUS)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.ok(tapped.length > 0)
     for (const tap of tapped) {
-      assertBoundInput(tap, 'outsider')
+      assertBoundInput(tap)
       assert.equal(tap.input.peerIsolation, undefined)
     }
   })
 
-  it('equal-rank same-tenant peer read: the builder claims peerIsolation and the kernel confirms (now an open policy, Tier 2)', async t => {
-    const { out, tapped, counters } = await proveRead(t, 'vulnerable', 'peer')
-    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assert.equal(out.reasonCode, 'effect_policy_open')
-    
-    for (const tap of tapped) {
-      assertBoundInput(tap, 'peer')
-      assert.equal(tap.input.peerIsolation, true)
-    }
+  it('clean twin: the same anonymous read rejects (0 FP) and the rejected input is still tapped', async t => {
+    const { out, tapped } = await proveRead(t, 'clean', ANONYMOUS)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.ok(tapped.length > 0 && tapped.every(tap => !tap.verdict.confirmed))
+    for (const tap of tapped) assertBoundInput(tap)
   })
 
-  it('clean twin: owner-only reads reject (0 FP) and the rejected input is still tapped', async t => {
-    const { out, tapped } = await proveRead(t, 'clean', 'outsider')
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.notEqual(out.reasonCode, 'kernel_confirmed')
-    assert.ok(tapped.length > 0 && tapped.every(tap => !tap.verdict.confirmed))
-    for (const tap of tapped) assertBoundInput(tap, 'outsider')
+  it('an authenticated foreign or peer read is an open policy, never judged by the anonymous read kernel', async t => {
+    for (const reader of ['outsider', 'peer'] as const) {
+      const { out, tapped } = await proveRead(t, 'vulnerable', CROSS_TENANT(reader))
+      assert.equal(out.reasonCode, 'effect_policy_open', `${reader}: ${JSON.stringify(out)}`)
+      assert.equal(tapped.length, 0, reader)
+      const clean = await proveRead(t, 'clean', CROSS_TENANT(reader))
+      assert.equal(clean.out.confirmed, false, `${reader}: ${JSON.stringify(clean.out)}`)
+      assert.notEqual(clean.out.reasonCode, 'effect_policy_open', reader)
+    }
   })
 })

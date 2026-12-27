@@ -56,7 +56,7 @@ describe('sibling-write slot shape keeps an own `__proto__` member of a parsed r
   it('the rejecting corpus pin vetoes and carries its signature', () => {
     const c = pin(FP)
     assert.equal(c.side, 'fp')
-    vetoes('corpus pin', judgeRecordedTenancy(corpusTenancyInput(c)))
+    vetoes('corpus pin', judgeRecordedGrants(corpusTenancyInput(c)))
     const sig = JSON.parse(
       readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${FP}.json`), 'utf8'),
     ) as { id: string; signature: string }

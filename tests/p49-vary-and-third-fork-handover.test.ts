@@ -14,7 +14,7 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
-import { pinnedCase, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
+import { pinnedCase, pinnedLiveSignature, pinnedVerdict, pinSignature } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
@@ -198,10 +198,8 @@ describe('a plain read on a third fork', () => {
 describe('corpus pins', () => {
   it('the relayed pass rejects with its signed signature, unstamped and across three forks', () => {
     const id = 'r305-p49vary-relayed-pass-through-fork-read-fp'
-    assert.equal(
-      `tenancy_canary/${pinnedVerdict(pinnedCase(id)).rejectedBy}`,
-      pinSignature(id).signature,
-    )
+    assert.equal(pinnedVerdict(pinnedCase(id)).rejectedBy, 'intervening_share_or_grant')
+    assert.equal(pinnedLiveSignature(pinnedCase(id)), pinSignature(id).signature)
     const forks: Readonly<Record<string, string>> = { catalog: 'fork-a', lookup: 'fork-c' }
     const v = judgeRecordedGrants(
       mapTenancyExchanges(corpusTenancyInput(pinnedCase(id)), (x): Hop => ({

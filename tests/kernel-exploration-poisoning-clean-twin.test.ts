@@ -38,6 +38,7 @@ import {
   loadInlineTenancyCorpus,
   spreadHostOrder,
 } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const VETO = 'intervening_share_or_grant'

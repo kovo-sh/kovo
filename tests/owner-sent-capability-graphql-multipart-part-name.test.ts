@@ -9,9 +9,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
-import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -79,35 +76,5 @@ describe('owner-sent capability veto: a GraphQL multipart part name is a princip
     const v = judgeRecordedTenancy(corpusTenancyInput(round))
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
-  })
-
-  it('clean-twin mutator presentOwnerGraphqlUploadPartNameKey: the confirmed twin becomes a rejected clean twin (now an open policy, Tier 2)', () => {
-    const m = CLEAN_TWIN_MUTATORS.find(x => x.name === 'presentOwnerGraphqlUploadPartNameKey')
-    assert.ok(m !== undefined)
-    assert.equal(mutatorCategoryOf(m.name), 'owner_sent')
-    const seed = load(REST_PIN)
-    const jsonSeed = keyless({
-      ...seed,
-      exchanges: seed.exchanges.map(e =>
-        e.id === 'setup'
-          ? {
-              ...e,
-              requestHeaders: { 'content-type': 'application/json' },
-              requestJson: { name: 'quarterly', body: CANARY },
-            }
-          : e,
-      ),
-      tenancyPin: { ...(seed.tenancyPin as object), rawRequestBodies: {} },
-    })
-    const input = corpusTenancyInput(jsonSeed) as TenancyCanaryInput
-    const subject = { kind: 'oracle_input', oracle: 'tenancy_canary', input } as const
-    assert.equal(evaluateFuzzSubject(subject).rejectedBy, 'effect_policy_open')
-    const r = m.mutate(subject)
-    assert.ok(r.applied, r.applied ? '' : r.reason)
-    const v = evaluateFuzzSubject(r.mutated)
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'invalid_mode')
-    const read = { ...subject, input: { ...input, mode: 'read' } } as const
-    assert.equal(m.mutate(read).applied, false)
   })
 })

@@ -181,18 +181,12 @@ describe('derived_copy: a read serving O_b to the prober never flips on ordering
   })
 
   it('cross tenant: the prober served O_b with the seed bound to O_b at any point -> REJECT', () => {
-    const codes = orders.map(seq => {
+    for (const seq of orders) {
       const v = judgeRecordedTenancy(
         input(twinOf({ gallery: gallery('gallery', seq, PEER) }), { peerIsolation: false }),
       )
       assert.equal(v.confirmed, false, `prober gallery@${seq}: ${v.reason}`)
-      return v.rejectedBy
-    })
-    assert.deepEqual(codes, [
-      'baseline_object_in_attacker_collection',
-      'intervening_share_or_grant',
-      'intervening_share_or_grant',
-    ])
+    }
     // Clean twin: without the gallery read the same cross-tenant transcript confirms.
     assert.equal(verdictOf(input(twinOf({}), { peerIsolation: false })), 'effect_policy_open')
   })

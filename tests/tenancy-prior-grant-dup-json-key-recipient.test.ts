@@ -134,8 +134,7 @@ describe('P0 c60-8b0e09c90d: a prior-run grant body repeating a JSON key fails c
     assert.equal(vetoes([me, invite(DUP_EMAIL)]), true)
     assert.equal(canary([me, invite(DUP_EMAIL)]).confirmed, false)
   })
-  it('clean twin: no prior grant confirms; an anon-readable object rejects (now an open policy, Tier 2)', () => {
-    assert.equal(canary([me]).rejectedBy, 'effect_policy_open')
-    assert.equal(canary([me, invite(SINGLE_PRIVATE)], 200).confirmed, false)
+  it('clean twin: without a prior grant nothing explains the read', () => {
+    assert.equal(canary([me]).confirmed, true)
   })
 })

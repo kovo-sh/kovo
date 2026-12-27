@@ -13,7 +13,7 @@
  *
  * Fast lane (`clean-twin-corpus-seeds.mts`, both modes): every recorded relational true-positive causal sealer pin of
  * `tests/parity/corpus/` the kernel still confirms is a further seed (replayed through BOTH `kernel.evaluateCausalProof`
- * and `evaluateSnapshot`; either confirming a mutant is an FP). The Auth-Lifecycle, DB-create and host DB row bracket
+ * and `evaluateSnapshot`; either confirming a mutant is an FP). The Auth-Lifecycle, anonymous-read and host DB row bracket
  * seeds, which only some mutators or a re-sealing evaluator can judge, are fuzzed apart and merged into the same report
  * (`fuzzScopedSeeds`). `--fast` runs only this lane (no seam pool, `<5s`); the full run adds the twin-cell scenario seeds.
  *

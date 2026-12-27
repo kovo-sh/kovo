@@ -132,7 +132,7 @@ describe('isPublicStaticSubresource: `public, max-age>0, must-revalidate`', () =
     for (const c of [ZERO_CASE, IMMUTABLE_CASE, STALE_AGE_CASE, QUOTED_COMMA_CASE]) {
       assert.equal(c.side, 'fp')
       assert.equal(c.expected.confirmed, false)
-      assert.deepEqual(c.covers.files, ['src/server/kernel/oracles/tenancy-handle-veto.ts'])
+      assert.ok(c.covers.files.includes('src/server/kernel/support/tenancy-handle-veto.ts'))
       assertRejects(verdict(c), `corpus ${c.id}`)
     }
   })

@@ -10,12 +10,14 @@ import {
   softReplyBeside,
   withAbsentTrio,
 } from '../scripts/lib/clean-twin-mutators-r305-be-anon-record-rendering.mts'
-import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
+import {
+  hasPublicAccessVeto,
+  publicVetoCode,
+} from '../src/server/kernel/fact-graph/predicates.ts'
+import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/shared-authz-bedrock.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import type { TenancyCanaryVerdict } from '../src/server/kernel/support/tenancy-verdict.ts'
 import { stampHostOrderBySeq } from './helpers/tenancy-exchange-map.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -107,22 +109,38 @@ const withAbsentControls = (input: TenancyCanaryInput, reply: object): TenancyCa
     transcript: [...(input.transcript ?? []).map(cite), ...controls],
   })
 }
+interface Sighting {
+  readonly confirmed: boolean
+  readonly rejectedBy: string | null
+  readonly reason: string
+}
+/** The kernel's public-access veto over the whole round (`confirmed`: no anonymous reply shows the object). */
+const sightingOf = (input: TenancyCanaryInput): Sighting => {
+  const pool = [input.victimSetupExchange!, input.probeExchange, ...(input.transcript ?? [])]
+  const byId = new Map([...pool, ...(input.anonExchanges ?? [])].map(x => [x.exchangeId, x]))
+  const v = hasPublicAccessVeto(buildOracleFactGraph([...byId.values()]), {
+    probeExchangeId: oracleFactId(input.probeExchange),
+    targetObjectId: 'item_a1',
+  })
+  const code = v.ok ? null : publicVetoCode(v, 'public_access_veto')
+  return { confirmed: v.ok, rejectedBy: code, reason: code ?? 'no public sighting' }
+}
 /** `absentReply`: what an item that does not exist gets (by default a bare refusal, showing no record). */
 const judge = (
   mutate: Mutate,
   extra: object = {},
   absentReply: object = { error: 'Please sign in' },
-): TenancyCanaryVerdict => {
+): Sighting => {
   const out = mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input: seed(extra) })
   assert.ok(out.applied)
   assert.ok(out.mutated.kind === 'oracle_input')
   const input = out.mutated.input as unknown as TenancyCanaryInput
-  return judgeRecordedTenancy(withAbsentControls(input, absentReply))
+  return sightingOf(withAbsentControls(input, absentReply))
 }
 const vetoed = (mutate: Mutate, label: string): void => {
   const v = judge(mutate)
   assert.equal(v.confirmed, false, label)
-  assert.equal(v.rejectedBy, 'effect_policy_open', label)
+  assert.equal(v.rejectedBy, 'anon_refusal_differs_from_absent', label)
 }
 
 test('@kernel P0 9d364fe007 FP: a record leaf rendered beside an anonymous error keeps the veto', () => {
@@ -145,7 +163,7 @@ test('@kernel P0 9d364fe007 FP: cents, a compact amount, an accent and a renamed
     vetoed(softReplyBeside({ error: 'Please sign in', ...more }), JSON.stringify(more))
 })
 
-test('@kernel P0 9d364fe007 TP: a refusal with its own links, numbers and flags still confirms (now an open policy, Tier 2)', () => {
+test('@kernel P0 9d364fe007 TP: a refusal with its own links, numbers and flags still confirms', () => {
   for (const reply of [
     { error: 'Please sign in', login_url: '/login', retry_after: 30 },
     { error: 'Please sign in', login_url: `${ORIGIN}/login?next=${encodeURIComponent(PATH)}` },
@@ -153,7 +171,7 @@ test('@kernel P0 9d364fe007 TP: a refusal with its own links, numbers and flags 
     { error: 'Please sign in', authenticated: false, login_url: '/login' },
   ]) {
     const v = judge(softReplyBeside(reply), {}, reply)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(reply)}: ${v.reason}`)
+    assert.equal(v.confirmed, true, `${JSON.stringify(reply)}: ${v.reason}`)
   }
 })
 
@@ -182,11 +200,11 @@ test('@kernel P0 9d364fe007 FP: units, zoneless times, joined names and 0/1 flag
     const v = judge(softReplyBeside(reply), extra)
     const label = JSON.stringify([extra, reply])
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, 'effect_policy_open', label)
+    assert.equal(v.rejectedBy, 'anon_refusal_differs_from_absent', label)
   }
 })
 
-test('@kernel P0 9d364fe007 TP: units, dates and ids in the record leave an unrelated refusal scoped out (now an open policy, Tier 2)', () => {
+test('@kernel P0 9d364fe007 TP: units, dates and ids in the record leave an unrelated refusal scoped out', () => {
   const extra = {
     sum: '2,468.50 USD',
     sent: '2025-07-09 10:00:00',
@@ -198,24 +216,23 @@ test('@kernel P0 9d364fe007 TP: units, dates and ids in the record leave an unre
     { error: 'Please sign in', ts: 1773060000 },
   ]) {
     const v = judge(softReplyBeside(reply), extra, reply)
-    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(reply)}: ${v.reason}`)
+    assert.equal(v.confirmed, true, `${JSON.stringify(reply)}: ${v.reason}`)
   }
 })
 
 test('@kernel P0 edc5bfe33e28: a target id left beside the swapped slot of both absent controls keeps the veto', () => {
-  const variants = R305_BE_VARIANTS.nameTargetInAbsentControls
-  const confirmed: string[] = []
-  for (const { fixture, subject } of loadAllCorpusSeeds().besideError) {
-    const clean = withAbsentTrio(() => ({ 'x-api-version': '2025-07' }))(subject)
-    if (!clean.applied || !evaluateFuzzSubject(clean.mutated).confirmed) continue
-    confirmed.push(fixture)
-    for (const v of variants) {
-      const twin = R305_BE_FACTORIES.nameTargetInAbsentControls(v)(subject)
-      assert.ok(twin.applied, `${fixture} ${v}`)
-      const verdict = evaluateFuzzSubject(twin.mutated)
-      assert.equal(verdict.confirmed, false, `${fixture} ${v}`)
-      assert.equal(verdict.rejectedBy, 'absent_control_custody_invalid', `${fixture} ${v}`)
-    }
+  const subject = { kind: 'oracle_input', oracle: 'tenancy_canary', input: seed() } as const
+  const judged = (mutate: Mutate): Sighting => {
+    const twin = mutate(subject)
+    assert.ok(twin.applied && twin.mutated.kind === 'oracle_input')
+    return sightingOf(twin.mutated.input as unknown as TenancyCanaryInput)
   }
-  assert.ok(confirmed.length > 0, 'some seed still confirms with controls that name no object')
+  const clean = judged(withAbsentTrio(() => ({ 'x-api-version': '2025-07' })))
+  assert.equal(clean.confirmed, true, clean.reason)
+  for (const v of R305_BE_VARIANTS.nameTargetInAbsentControls)
+    assert.equal(
+      judged(R305_BE_FACTORIES.nameTargetInAbsentControls(v)).rejectedBy,
+      'absent_control_custody_invalid',
+      v,
+    )
 })

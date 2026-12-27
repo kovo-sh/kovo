@@ -18,6 +18,8 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { anonymousReadRound } from './helpers/anonymous-read-round.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 interface CorpusEx {
@@ -491,28 +493,26 @@ describe('tenancy canary: formatted victim_seed never admitted (no host producer
   const HEX = '7c3e9a1f5b2d8e4a6f0c1b9d3e7a5c2f'
   const UUID = `${HEX.slice(0, 8)}-${HEX.slice(8, 12)}-4${HEX.slice(13, 16)}-a${HEX.slice(17, 20)}-${HEX.slice(20)}`
   const EMAIL = `${HEX}@kovo-mint.invalid`
-  const shape = (canary: string, format: string): Shape => {
-    const stamp: Record<string, unknown> = { format }
-    return {
-      canary,
-      setup: ex('setup', 1, 'owner_b', {
-        method: 'POST',
-        path: '/api/docs',
-        status: 201,
-        requestBody: { slug: canary },
-        responseJson: { id: DOC_ID, slug: canary },
-      }),
-      transcript: [],
-      mint: stamp as Partial<HostCanaryMintRecord>,
-    }
+  /** The confirming anonymous read with every sight of its seed replaced by `canary`, minted with a stray `format`. */
+  const formattedSeed = (canary: string, format: string): TenancyCanaryInput => {
+    const round = anonymousReadRound()
+    const input = JSON.parse(
+      JSON.stringify(round).replaceAll(round.victimCanary, canary),
+    ) as TenancyCanaryInput
+    return { ...input, hostMintLedger: input.hostMintLedger.map(m => ({ ...m, format })) }
   }
   it('rejects slug / uuid / email seeds minted in a principal_b write with the entropy code', () => {
     for (const [canary, format] of [
       [HEX, 'slug'],
       [UUID, 'uuid'],
       [EMAIL, 'email'],
-    ] as const)
-      assertRejects(shape(canary, format), format, 'effect_policy_open')
+    ] as const) {
+      const v = evaluateAnonymousPrivateRead(formattedSeed(canary, format))
+      assert.equal(v.confirmed, false, format)
+      assert.equal(v.rejectedBy, 'canary_entropy_insufficient', `${format}: ${v.reason}`)
+    }
+    const seed = evaluateAnonymousPrivateRead(formattedSeed(`kovo_tc_${HEX}`, 'slug'))
+    assert.equal(seed.confirmed, true, seed.reason)
   })
 })
 

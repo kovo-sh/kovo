@@ -42,7 +42,7 @@ const CASE_ID = 'r305-c60-pre-seal-visibility-adapter-fp'
 const HOST_FACT_LOG = 'src/server/host-fact-log.ts'
 const BUILDER = 'src/server/kernel/fact-graph/builder.ts'
 const ADAPTER = 'src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-const VISIBILITY = 'src/server/kernel/oracles/tenancy-visibility.ts'
+const VISIBILITY = 'src/server/kernel/support/share-grant-visibility.ts'
 
 describe('C60-FINAL pre-seal producer allowlist', () => {
   test('is exactly the 3 pre-seal producers with their minimal waivers', () => {

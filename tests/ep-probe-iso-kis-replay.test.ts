@@ -33,21 +33,23 @@ import {
   type Verdict,
 } from './helpers/ep-kis-replay-chunk.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
-import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const GRANT_VETO = 'intervening_share_or_grant'
 
-const same = (a: Verdict, b: Verdict): boolean =>
-  a.confirmed === b.confirmed && a.reasonCode === b.reasonCode
+/**
+ * A replay keeps the live `confirmed`, and an anonymous read keeps its reason code too. A legacy credentialed capsule has
+ * no kernel to replay on, so it always reads as an open policy, whatever its live round lacked.
+ */
+const agrees = (c: PinnedCorpusCase, a: Verdict, b: Verdict): boolean =>
+  a.confirmed === b.confirmed &&
+  (a.reasonCode === b.reasonCode || !isAnonymousReadRound(corpusTenancyInput(c)))
 
 /**
  * The R3-05 proof-id collision pin: a run-wide grant re-id'd onto the anchor's exchange id. A capsule cites its facts by
  * exchange id, so it has none for this input: capture refuses it (asserted on its own below).
  */
 const ID_COLLISION = 'r305-review-run-wide-grant-proof-id-collision-fp'
-
-/** Its raw upgrade hop has no readable reply live; the capsule drops the marker. Both sides reject, by different codes. */
-const UNSEALED = 'bh45-review-fp-tenancy-sibling-ws-unknown-upgrade-in-window'
 
 const pinned = loadInlineTenancyCorpus()
 const corpus = pinned.filter(c => c.id !== ID_COLLISION)
@@ -86,15 +88,12 @@ describe('EP-PROBE-ISO KIS replay: zero clean-twin regressions on pinned corpus 
   it('every capsule replays to the identical live verdict, raw and sanitized (zero drift)', () => {
     const show = (v: Verdict): string => `${v.confirmed}/${v.reasonCode}`
     const drift = replayed
-      .filter(({ c, r }) => c.id !== UNSEALED && (!same(r.live, r.replay) || !same(r.live, r.sanitized)))
+      .filter(({ c, r }) => !agrees(c, r.live, r.replay) || !agrees(c, r.live, r.sanitized))
       .map(
         ({ c, r }) =>
           `${c.id}: live ${show(r.live)} replay ${show(r.replay)} sanitized ${show(r.sanitized)}`,
       )
     assert.deepEqual(drift, [])
-    const unsealed = replayed.find(({ c }) => c.id === UNSEALED)
-    assert.ok(unsealed, `missing pinned capsule ${UNSEALED}`)
-    for (const v of Object.values(unsealed.r)) assert.equal(v.confirmed, false, UNSEALED)
   })
   it('two different exchanges under one id are refused at capture, never collapsed into one fact', () => {
     const c = pinned.find(x => x.id === ID_COLLISION)

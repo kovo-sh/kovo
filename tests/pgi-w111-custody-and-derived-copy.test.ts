@@ -1,13 +1,11 @@
 /**
  * PGI W1.11-C1 @kernel: production `runGrantCustody` plumbing + the `derived_copy` owner-issued handle veto.
  *
- * (a) `sealTenancyCanary` computes the probe persona's run-grant custody pair BEFORE the verdict and hands
+ * (a) `sealAnonymousRead` computes the probe persona's run-grant custody pair BEFORE the verdict and hands
  *     the exact same object to the kernel input and the KIS tap (fail closed: no fact log = both unattested); a capsule
  *     recording the pair hydrates it back through `hydrateTenancyCanaryInput`, and a legacy capsule hydrates the explicit
  *     unattested pair.
- * (b) `assessDerivedCopy` reads owner-issued handles through `victimIssuedHandle` (PGI Option C: never the causal
- *     `traceCausalHandleFlow`): a valid cross-tenant clone confirms, and the same clone presenting an invite code
- *     principal_b's own response served rejects (`r305-pgi-w111-derived-copy-fp`).
+ * (b) a cross-tenant clone, with or without an invite code principal_b's own response served, is an open policy.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -16,7 +14,13 @@ import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports
 import { hostMinted as legacyHostMinted } from '../src/server/kernel/support/tenancy-handle-veto.ts'
 import { hostMinted } from '../src/server/kernel/support/tenancy-host-minted.ts'
 import type { HostTenancySettlementInput, TenancyCanaryExchange, TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import type { TenancyCanaryVerdict } from '../src/server/kernel/support/tenancy-verdict.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import {
+  judgeAnonymousPrivateRead,
+  sealAnonymousRead,
+} from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
+import type { JudgePort } from '../src/server/verify/coding-prove/projector/judge-buffer.ts'
+import { anonymousReadRound } from './helpers/anonymous-read-round.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RunGrantIsolationCustody } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { KIS_CUSTODY_UNRECORDED } from '../src/server/verify/replay/kernel-input-custody-codec.ts'
@@ -102,28 +106,30 @@ function readBack(custody: RunGrantIsolationCustody | undefined) {
 describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', () => {
   it('the kernel input and the KIS tap carry the one custody pair, unattested without a fact log', () => {
     const kernelInputs: HostTenancySettlementInput[] = []
-    const tapped: RunGrantIsolationCustody[] = []
+    const tapped: unknown[] = []
     const counters: string[] = []
-    const core = {
+    const core = testProveHostCore({
       evidence: { kind: 'unbound', reason: 'qa_unbound' },
       personaMap: new Map(), // no declared parent tenant: the sealed hierarchy stays unattested
-      onCounter: (n: string) => counters.push(n),
+      onCounter: (n: string) => void counters.push(n),
+    } as unknown as Partial<ProveHostCore>)
+    const input = sealAnonymousRead(core, anonymousReadRound())
+    const port = {
+      onCounter: (n: string) => void counters.push(n),
       kernel: {
-        judgeRecordedTenancy: (i: HostTenancySettlementInput): TenancyCanaryVerdict => {
+        evaluateAnonymousPrivateRead: (i: HostTenancySettlementInput) => {
           kernelInputs.push(i)
-          return judgeRecordedTenancy(i)
+          return evaluateAnonymousPrivateRead(i)
         },
       },
       kernelSnapshots: {
         kind: 'bound',
-        onTenancyCanaryEvaluated: (
-          _i: TenancyCanaryInput,
-          _v: TenancyCanaryVerdict,
-          _l: unknown,
-          c: RunGrantIsolationCustody,
-        ) => tapped.push(c),
+        onTenancyCanaryEvaluated: (_i: unknown, _v: unknown, c: unknown) => void tapped.push(c),
       },
-    } as unknown as ProveHostCore
+    } as unknown as JudgePort
+    const { verdict } = judgeAnonymousPrivateRead(port, input, () => null)
+    assert.equal(verdict.confirmed, true, verdict.reason)
+    assert.ok(counters.includes('coding_prove.projector.pure_settled.tenancy_canary'))
     assert.equal(kernelInputs.length, 1)
     const { runGrantCustody } = kernelInputs[0]!
     assert.equal(
@@ -132,7 +138,7 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
       'the exact object the kernel saw rides into the capsule',
     )
     assert.equal(runGrantCustody.vault.kind, 'unattested')
-    assert.deepEqual(runGrantCustody.identity, { kind: 'unattested', persona: 'org-b:member' })
+    assert.equal(runGrantCustody.identity.kind, 'unattested')
     assert.deepEqual(kernelInputs[0]!.freshTenantAttestation, { kind: 'unattested' })
     assert.deepEqual(kernelInputs[0]!.tenantHierarchy, { kind: 'unattested' })
   })
@@ -169,7 +175,7 @@ function vulnerableTwin(): PinnedCorpusCase {
   }
 }
 
-describe('PGI W1.11-C1 (b): derived_copy reads owner-issued handles via victimIssuedHandle @kernel', () => {
+describe('PGI W1.11-C1 (b): derived_copy never confirms, invite code or not @kernel', () => {
   it('a cross-tenant clone of principal_b private template confirms (recall kept) (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(vulnerableTwin()))
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
@@ -182,10 +188,5 @@ describe('PGI W1.11-C1 (b): derived_copy reads owner-issued handles via victimIs
     assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('the derived-copy oracle reads the handle veto, never the causal handle flow; hostMinted is one leaf', () => {
-    const src = readFileSync('src/server/kernel/oracles/tenancy-derived-copy.ts', 'utf8')
-    assert.ok(src.includes("from './tenancy-handle-veto.ts'"))
-    assert.ok(!src.includes("from '../causal/handle-flow.ts'"))
-    assert.equal(legacyHostMinted, hostMinted)
-  })
+  it('hostMinted is one leaf', () => assert.equal(legacyHostMinted, hostMinted))
 })

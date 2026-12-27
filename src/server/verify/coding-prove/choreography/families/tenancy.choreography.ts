@@ -44,6 +44,7 @@ import {
   selectSettlementProbe,
   type SettlementProbeSelection,
 } from '../../support/settlement-probe.ts'
+import { EFFECT_POLICY_OPEN } from '../../../../core/ports/reject-reason-codes.ts'
 import { missingOwnerCanaryDiagnostic } from '../../prove-missing-owner-diagnostic.ts'
 import type { ProveCanaryMint } from '../../support/prove-exchange-custody-leaves.ts'
 import { tenancyKernelInputOf } from '../../prove-tenancy-kernel-input.ts'
@@ -373,11 +374,13 @@ async function settleBoundTenancy(
     exchanges: state.exchanges,
   })
   // PULSE9: a write whose own answer shows nothing of it (an empty body, a command envelope) or that lacks its HTTP
-  // evidence still settles on a bracketed DB row diff (no bracket: `null`).
+  // evidence still settles on a bracketed DB row diff (no bracket: `null`). A miss there never closes an effect the
+  // owner's own readback shows: that round stays an open policy for the Tier 2 review.
   const isShown = mutationMint !== undefined && probe.responseBody.includes(mutationMint.plaintext)
   if ((mode === 'write' || mode === 'delete') && !canarylessWrite && !isShown) {
     const db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
-    if (db?.kind === 'settled') return db.result
+    if (db?.kind === 'settled' && (db.result.confirmed || code !== EFFECT_POLICY_OPEN))
+      return db.result
   }
   // A protocol read over POST (a GraphQL `query`) is a read round by the decoder, never by its HTTP method.
   if (mode === 'read' && isProtocolReadOverWriteMethod(probe))

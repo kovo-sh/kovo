@@ -362,11 +362,10 @@ describe('PULSE9 command-envelope write: the legacy canary miss falls through to
     assert.equal(count(r, DB_CONFIRMED) + count(r, DB_VETOED), 0, dump(r))
   })
 
-  it('a bracketed probe_not_ok_or_empty_data miss settles on the DB row-diff plane (kernel refuses: 0 FP)', async t => {
+  it('a DB row-diff miss never closes an effect the owner readback shows (an open policy, 0 FP)', async t => {
     const r = await prove(t, 'vulnerable', true, OK_FALSE)
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.out.reasonCode, 'causal_boundary_uncontrolled', dump(r))
-    assert.match(r.out.hint ?? '', /primitive:db_row_diff_probe_not_served\b/, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
     assert.equal(count(r, DB_VETOED), 1, dump(r))
     assert.equal(count(r, DB_CONFIRMED), 0, dump(r))
   })

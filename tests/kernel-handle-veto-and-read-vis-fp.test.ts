@@ -15,6 +15,8 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { anonymousReadRound } from './helpers/anonymous-read-round.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4481'
@@ -347,11 +349,12 @@ describe('handle veto: host-attested grant_seed markers are never owner-issued h
 
 describe('R3-05 rejecting FP bypass pins (0.0% FP)', () => {
   it('DRV-002 shape: a link-shared anchor (is_restricted false, link_role reader) with only anon 401 is public/shared', () => {
-    rejects(
-      'link-shared anchor',
-      verdict({ setupJson: { is_restricted: false, link_role: 'reader' } }),
-      'effect_policy_open',
-    )
+    const { responseJson } = anonymousReadRound().victimSetupExchange!
+    const shared = { ...(responseJson as object), is_restricted: false, link_role: 'reader' }
+    const setup = { responseJson: shared, responseBody: JSON.stringify(shared) }
+    const v = evaluateAnonymousPrivateRead(anonymousReadRound({ setup }))
+    rejects('link-shared anchor', v, 'victim_anchor_public_or_shared')
+    confirms('private anchor', evaluateAnonymousPrivateRead(anonymousReadRound()))
   })
 
   it('QA 8e3ea2a05 shape: a small-int share claim naming docId 18 (HTML, JSON, id-named header) still vetoes', () => {

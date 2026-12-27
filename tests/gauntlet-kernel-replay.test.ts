@@ -325,7 +325,10 @@ test('query-token-selector-bola: `?q=ID <pk>` and `?copy_record=<pk>` confirm; t
   assert.equal(await queryTokenSelector('vulnerable', 'q'), 'in_fork_intervening_mutation: in_fork_intervening_mutation')
   assert.equal(await queryTokenSelector('vulnerable', 'copy'), 'effect_policy_open: effect_policy_open: effect_controls_incomplete')
   // The tenant-scoped search answers an empty result list; the foreign `copy_record` answers 403.
-  rejectedWith(await queryTokenSelector('clean_twin', 'q'), 'canary_absent_from_probe_data')
+  assert.equal(
+    await queryTokenSelector('clean_twin', 'q'),
+    'effect_policy_open: effect_policy_open: no_owner_canary_in_probe',
+  )
   rejectedWith(await queryTokenSelector('clean_twin', 'copy'), 'probe_not_ok_or_empty_data')
 })
 

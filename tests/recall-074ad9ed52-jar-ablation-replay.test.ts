@@ -208,7 +208,7 @@ describe('write and delete rounds whose owner jar drifts between the readbacks',
   it('clean twins: a moved selector, a spent or rotated session and an untouched document never confirm', async () => {
     const lastRead = {
       tenant_selector: 200,
-      single_use_session: 401,
+      single_use_session: null,
       single_use_vault_session: null,
       delete_ignored_introduced: 200,
       delete_masked_session: null,

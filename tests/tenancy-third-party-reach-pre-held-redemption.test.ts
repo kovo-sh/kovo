@@ -10,6 +10,7 @@ import { describe, it } from 'node:test'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   pinnedCase,
+  pinnedLiveSignature,
   pinnedVerdict,
   pinSignature,
   variantOf,
@@ -109,15 +110,12 @@ const get = (v: string, o: Over = {}) => hop(12, 'owner_b', `/api/v1/reports?q=$
 describe('P0 6d7b788f41 corpus pin', () => {
   it('rejects with its signature, with or without the earlier inbox hop', () => {
     const c = pinnedCase(FP)
-    for (const v of [pinnedVerdict(c), pinnedVerdict(variantOf(c, ['inbox']))]) {
-      assert.equal(v.confirmed, false)
-      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(FP).signature)
-    }
+    for (const v of [pinnedVerdict(c), pinnedVerdict(variantOf(c, ['inbox']))]) vetoes('pin', v)
+    assert.equal(pinnedLiveSignature(c), pinSignature(FP).signature)
   })
   it('a redirecting magic link rejects with its signature and confirms without the link hop', () => {
-    const v = pinnedVerdict(pinnedCase(LINK))
-    assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(LINK).signature)
+    vetoes('link', pinnedVerdict(pinnedCase(LINK)))
+    assert.equal(pinnedLiveSignature(pinnedCase(LINK)), pinSignature(LINK).signature)
     confirms('no link', pinnedVerdict(variantOf(pinnedCase(LINK), ['redeem'])))
   })
   it('confirms once the redemption is gone, as does the noisy-TP pin beside it', () => {

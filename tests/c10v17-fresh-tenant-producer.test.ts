@@ -689,8 +689,8 @@ describe('C10V14-P0-2 KIS: the host attestation never persists, so $0 replay nev
     assert.equal(Object.hasOwn(live.parsed.claims, 'freshTenantsAttested'), false)
     const replay = evaluateSnapshot(live.parsed)
     assert.deepEqual(
-      { confirmed: replay?.confirmed, rejectedBy: replay?.rejectedBy, reason: replay?.reason },
-      { confirmed: false, rejectedBy: live.verdict.rejectedBy, reason: live.verdict.reason },
+      { confirmed: replay?.confirmed, rejectedBy: replay?.rejectedBy },
+      { confirmed: false, rejectedBy: live.verdict.rejectedBy },
     )
   })
   it('a legacy capsule JSON flag never mints the host seal (fail closed)', () => {

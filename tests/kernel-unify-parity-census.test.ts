@@ -18,6 +18,7 @@ import { isReadOnlyGraphqlRequest } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { loadCorpusFiles, type CorpusFile } from './helpers/lateral-same-cwe-sweep.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SERVER = fileURLToPath(new URL('../src/server/', import.meta.url))
@@ -148,12 +149,12 @@ function preExistingObjectScopes(fixture: CorpusFile): string[] {
   return scopes
 }
 
-/** A recorded vulnerable twin, whichever tier now argues it. */
-const RECORDED_TWIN = /(^|-)tp(-|$)/
+/** The recorded vulnerable twin of a tenancy case, whichever tier now argues it. */
+const RECORDED_TWIN = /(^|-)tp(-(?!.*fp$)|$)/
 
 test('object scope retains pre-existing object witnesses in the vulnerable-twin corpus', () => {
   const scopes = [...corpus.values()]
-    .filter(fixture => RECORDED_TWIN.test(fixture.id) || fixture.expected.confirmed)
+    .filter(f => f.expected.confirmed || ('tenancyPin' in f && RECORDED_TWIN.test(f.id)))
     .flatMap(preExistingObjectScopes)
     .sort()
   assert.deepEqual(scopes, [
@@ -318,7 +319,7 @@ interface TenancyReadPin {
 }
 
 /** Use the host order pinned by kernel-parity-pin for the recorded exchanges. */
-function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
+function recordedRead(fixture: CorpusFile, pin: TenancyReadPin): TenancyCanaryInput {
   assert.deepEqual(
     [...pin.hostOrder].sort(),
     fixture.exchanges.map(exchange => exchange.id).sort(),
@@ -373,7 +374,7 @@ function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
     assert.equal(control.path, probe.path, `${fixture.id} denial path matches the probe`)
     assert.equal(control.method, probe.method, `${fixture.id} denial method matches the probe`)
   }
-  return judgeRecordedTenancy({
+  return {
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [
@@ -393,11 +394,13 @@ function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
     transcript: [...exchanges.values()].filter(
       exchange => exchange !== anchor && exchange !== probe && !priorRunGrants.includes(exchange),
     ),
-  })
+  }
 }
+const replayTenancyRead = (fixture: CorpusFile, pin: TenancyReadPin) =>
+  judgeRecordedTenancy(recordedRead(fixture, pin))
 
 test('collection tenancy confirmation cites the recorded third-tenant denial (now an open policy, Tier 2)', () => {
-  const fixture = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)
+  const fixture = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', false)
   const result = replayTenancyRead(fixture, {
     anchor: 'entitled',
     canaryPath: ['name'],
@@ -441,7 +444,7 @@ test('tenancy share and visibility clean twins veto every confirmation (now an o
         hostOrder: ['entitled', 'prb', 'denied'],
         anonymous: 'denied',
       },
-      'victim_anchor_public_or_shared',
+      null,
     ],
     [
       'r305-tenancy-visibility-public-enum-and-bool-read-fp',
@@ -451,12 +454,15 @@ test('tenancy share and visibility clean twins veto every confirmation (now an o
         hostOrder: ['setup', 'prb', 'anon_same_object'],
         anonymous: 'anon_same_object',
       },
-      'victim_anchor_public_or_shared',
+      null,
     ],
-  ] as const satisfies readonly (readonly [string, TenancyReadPin, string])[]
+  ] as const satisfies readonly (readonly [string, TenancyReadPin, string | null])[]
 
   for (const [id, pin, rejectedBy] of cleanTwins) {
-    const verdict = replayTenancyRead(parityCase(id, false), pin)
+    const input = recordedRead(parityCase(id, false), pin)
+    assert.equal(judgeRecordedTenancy(input).confirmed, false, id)
+    if (rejectedBy === null) continue
+    const verdict = judgeRecordedGrants(input)
     assert.deepEqual(
       { confirmed: verdict.confirmed, rejectedBy: verdict.rejectedBy },
       { confirmed: false, rejectedBy },

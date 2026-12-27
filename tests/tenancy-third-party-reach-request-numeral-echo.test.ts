@@ -11,7 +11,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
 import {
   corpusTenancyInput,
@@ -107,12 +106,13 @@ describe('closed loop: Family A1 `nested_read_prober_numeral` / `nested_read_own
         oracle: 'tenancy_canary',
         input: corpusTenancyInput(seedCase),
       }
-      assert.equal(evaluateFuzzSubject(seed).confirmed, true, 'seed must confirm')
+      assert.equal(judgeRecordedGrants(seed.input).confirmed, true, 'no grant explains the seed')
       const point = PARAMETERIZED_MUTATOR_VARIANTS.find(v => v.variant === variant)
       assert.ok(point, 'variant registered')
       const r = point.mutate(seed)
       assert.ok(r.applied, r.applied ? '' : r.reason)
-      const v = evaluateFuzzSubject(r.mutated)
+      assert.equal(r.mutated.kind, 'oracle_input')
+      const v = judgeRecordedGrants((r.mutated as unknown as typeof seed).input)
       assert.equal(v.confirmed, false, 'mutant confirmed')
       assert.equal(v.rejectedBy, 'intervening_share_or_grant')
     })

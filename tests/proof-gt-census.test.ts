@@ -1,7 +1,6 @@
 /**
  * `scripts/proof-gt-replay.mts --autopsy-subbuckets` real-process contract over synthetic recorded capsules: every
- * unprovable finding reports each proof ingredient its snapshot recorded (ledger spans, PRG witness tokens, the PRG
- * refusal the kernel's reject code erases, the role premise and the RBAC wire arms), the tallies partition the
+ * unprovable finding reports each proof ingredient its snapshot recorded (ledger spans, the role premise and the RBAC wire arms), the tallies partition the
  * unprovable findings exactly, static premises are counted over credited findings only, and the flag changes neither
  * the default report nor the 0-FP gate.
  */
@@ -125,11 +124,13 @@ const LEDGER: SealedHostBindingLedger = {
 }
 
 function tenancySnapshot(input: TenancyCanaryInput, bindingLedger?: SealedHostBindingLedger) {
-  return sanitizeKernelInputSnapshot(
+  const snapshot = sanitizeKernelInputSnapshot(
     captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input), {
       opId: 'GET /notes/{id}/',
     }),
   )
+  // Live capture writes no ledger any more; a capsule recorded while it did still carries one.
+  return bindingLedger ? { ...snapshot, bindingLedger } : snapshot
 }
 const finding = (caseId: string, snapshot: unknown, extra: Record<string, unknown> = {}) => ({
   schema: 'proof_gt_cassette_v1',
@@ -187,24 +188,17 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
     assert.deepEqual(prg.bracket_span, { state: 'sealed', count: 1, codes: [] })
     assert.deepEqual(prg.planted_row_custody, { state: 'refused', codes: ['unstamped_host_order'] })
     assert.deepEqual(prg.db_create_span, { state: 'not_claimed' })
-    assert.deepEqual(prg.witnessCanaries, { state: 'present', count: 1 })
-    // The kernel's reject code erases the PRG leg's own refusal; the autopsy keeps it.
     assert.equal(prg.rejectReason, 'effect_policy_open')
-    assert.deepEqual(prg.prg, { state: 'refused', detail: 'no_owner_readback' })
-    assert.match(prg.kernelReason, /victim_object_binding_missing/)
 
-    // Confirmed by the kernel but without a clean twin: unprovable at 0 FP, with nothing rejected.
+    // A capsule that never recorded a ledger.
     const bound = by['prg-bound']
     assert.equal(bound.rejectReason, 'effect_policy_open')
     assert.equal(bound.kernelReason, 'an authenticated foreign round is judged by the authz_effect core')
-    assert.equal(bound.prg.state, 'bound')
-    assert.deepEqual(bound.witnessCanaries, { state: 'absent' })
     assert.deepEqual(bound.bracket_span, { state: 'no_ledger' })
 
     const rbac = by['rbac-refused']
     assert.equal(rbac.rejectReason, 'wire_rbac_effect_unproven')
     assert.deepEqual(rbac.policyPremise, { state: 'null' })
-    assert.deepEqual(rbac.prg, { state: 'not_applicable' })
     assert.deepEqual(rbac.rbac.arms, {
       privilegedControl: false,
       beforeRead: false,
@@ -228,7 +222,7 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
       r.stdout,
       /autopsy \(informational\): unprovable=3 credited=1 creditedStaticPremise=0/,
     )
-    assert.match(r.stdout, /AUTOPSY prg-refused .* prg=refused:no_owner_readback /)
+    assert.match(r.stdout, /AUTOPSY prg-refused .* planted_row_custody=refused:unstamped_host_order /)
     // Telemetry never carries a recorded canary.
     assert.doesNotMatch(r.stdout + JSON.stringify(a), new RegExp(`${CANARY}|${WITNESS}`))
   })

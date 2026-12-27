@@ -3,7 +3,7 @@
  * never `OK` (exit 0):
  *
  * 1. a Tier-B axiom check with 0 checked edits or an axiom no seed realized;
- * 2. a scoped seed lane (lifecycle, DB-create, DB row bracket) with no seed to replay a mutant on: it throws, which the
+ * 2. a scoped seed lane (lifecycle, anonymous read, DB row bracket) with no seed to replay a mutant on: it throws, which the
  *    CLI settles as exit 2;
  * 3. a full run whose twin-cell scenario seeds got 0 applied mutants while corpus seeds alone carried `appliedCount`;
  * 4. a bounded-model-checker run in which a family checked or declared nothing, left a cell unrealized, lost a true
@@ -138,17 +138,17 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
   test('proof 2: a scoped seed lane with nothing to replay throws, naming its lane', () => {
     const corpus = loadAllCorpusSeeds()
     assert.throws(() => fuzzScopedSeeds({ ...corpus, lifecycle: [] }), /VACUOUS lifecycle fuzz/)
-    assert.throws(() => fuzzScopedSeeds({ ...corpus, dbCreate: [] }), /VACUOUS db-create fuzz/)
+    assert.throws(() => fuzzScopedSeeds({ ...corpus, anonymousRead: [] }), /VACUOUS anonymous-read fuzz/)
   })
 
   test('proof 2: a lane is retired only once the kernel method that judges it is gone and it has no seed', () => {
     const corpus = loadAllCorpusSeeds()
-    const empty = { ...corpus, dbCreate: [], plantedCredit: [], besideError: [] }
-    assert.throws(() => fuzzScopedSeeds(empty), /VACUOUS db-create fuzz/)
-    const withoutTenancy = {}
-    assert.ok(fuzzScopedSeeds(empty, withoutTenancy).appliedCount > 0)
+    const empty = { ...corpus, anonymousRead: [] }
+    assert.throws(() => fuzzScopedSeeds(empty), /VACUOUS anonymous-read fuzz/)
+    const withoutJudge = {}
+    assert.ok(fuzzScopedSeeds(empty, withoutJudge).appliedCount > 0)
     assert.throws(
-      () => fuzzScopedSeeds({ ...empty, lifecycle: [] }, withoutTenancy),
+      () => fuzzScopedSeeds({ ...empty, lifecycle: [] }, withoutJudge),
       /VACUOUS lifecycle/,
     )
   })
