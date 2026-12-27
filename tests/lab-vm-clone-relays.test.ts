@@ -364,6 +364,42 @@ test("a clone's docker.sock is a 0600 host socket spliced to its authenticated g
   assert.equal(refusals.length, 1)
 })
 
+test('a client that ended its side still gets everything the guest sends afterwards', async t => {
+  const key = randomBytes(32)
+  const challenge = 'cd'.repeat(16)
+  const serve = (guest: Socket): void => {
+    guest.write(`${JSON.stringify({ v: 1, challenge })}\n`)
+    guest.once('data', (chunk: Buffer) => {
+      const { nonce } = JSON.parse(
+        (JSON.parse(chunk.toString('utf8')) as { body: string }).body,
+      ) as { nonce: string }
+      const body = JSON.stringify({ ok: true })
+      const mac = vmGuestMac(key, 'reply', [challenge, nonce, body])
+      guest.write(`${JSON.stringify({ body, mac })}\n`)
+      let sent = ''
+      guest.on('data', data => (sent += data.toString()))
+      guest.once('end', () => guest.end(`output of ${sent}`))
+    })
+  }
+  const server = await listenDisposableStream(fromTest(t), serve, { allowHalfOpen: true })
+  assert.ok(server.kind === 'tcp')
+  const scope = testScope(t)
+  const socketPath = join(scratch(scope, '/var/tmp'), 'docker.sock')
+  await forwardVmGuestDockerSocket(scope, {
+    ...{ target: { hostPort: server.port, key }, socketPath },
+    signal: AbortSignal.timeout(30_000),
+    onRefused: err => assert.fail(String(err)),
+  })
+  const output = await new Promise<string>((resolve, reject) => {
+    let got = ''
+    const client = connect({ path: socketPath, allowHalfOpen: true }, () => client.end('exec'))
+    client.on('data', data => (got += data.toString()))
+    client.on('error', reject)
+    client.on('end', () => resolve(got))
+  })
+  assert.equal(output, 'output of exec')
+})
+
 test('a guest engine pid never reaches the host /proc: a type error, and refused when widened', async () => {
   const pidOfThisProcess: DockerRunner = async () => `${process.pid}\n`
   const guest = vmGuestDockerRunner(pidOfThisProcess, 'f1')

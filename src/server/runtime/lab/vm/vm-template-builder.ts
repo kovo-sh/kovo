@@ -6,8 +6,9 @@
  * The capture maps `template.ram` shared, so the guest's RAM is that file; clones map the same file private. QEMU exits
  * before anything is sealed. Whatever fails leaves no file, process or claim, and the run forks by cold Docker.
  *
- * Time is bounded by the target's own `healthTimeoutMs` (machine boot to healthy `S_0`), the caller's signal and the QMP
- * reply timeout.
+ * Each step that waits on the target (machine start, guest boot, healthy `S_0`, snapshot) gets the target's own
+ * `healthTimeoutMs`, and a QMP reply its own timeout. Staging images is the host's work and says nothing about the
+ * target's health: like everything else it ends with the caller's signal.
  */
 import { randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
@@ -89,10 +90,8 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
   const templateId = `vm-template-${randomUUID()}`
   const templateGenId = randomUUID()
   const files = templateFiles(templateDir)
-  const booting = AbortSignal.any([
-    input.signal,
-    AbortSignal.timeout(input.target.healthTimeoutMs),
-  ])
+  const healthy = (): AbortSignal =>
+    AbortSignal.any([input.signal, AbortSignal.timeout(input.target.healthTimeoutMs)])
   const { memoryMiB } = guest.shape
   const storage = await prepareTemplateDir(templateDir, memoryMiB, ports.env, input.signal)
   const backing = host.guestImage.path
@@ -106,28 +105,29 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
     const relays = await ports.openRelays({ forkId: templateId, socketBaseDir, overlayDir })
     machineScope.defer(() => relays.close())
     const { qmp, agent, topologyDigest } = await launchVm(machineScope, {
-      ...{ host, vm, guest, relays, signal: booting },
+      ...{ host, vm, guest, relays, signal: healthy() },
       machine: {
         ...{ mode: 'capture', ramFile: files.ram, ramWrites: 'to_file' },
         ...{ overlayDisk: files.disk, backingDisk: backing, generationId: templateGenId },
       },
     })
-    await awaitGuestAgent(agent, booting)
+    await awaitGuestAgent(agent, healthy())
     // The engine's streams end before the machine stops: none may be frozen into the snapshot.
     const { frozenDbDigest } = await RunScope.run(async engineScope => {
       const engine = await openGuestEngine(engineScope, {
         ...{ cloneId: templateId, agent, socketDir: relays.socketDir, env: ports.env },
       })
       const { images } = input
-      const [hostEnv, scratchDir] = [ports.env, overlayDir]
-      await stageImagesIntoGuest({ images, guest: engine, hostEnv, scratchDir, signal: booting })
-      return input.bringUpS0(engine, booting)
-    }, booting)
+      const [hostEnv, scratchDir, { signal }] = [ports.env, overlayDir, input]
+      await stageImagesIntoGuest({ images, guest: engine, hostEnv, scratchDir, signal })
+      return input.bringUpS0(engine, healthy())
+    }, input.signal)
     qmpValue('stop', await qmp.execute('stop', {}))
-    const migrated = await qmp.migrateOnce(vmFileMigrationUri(files.vmstate), booting)
+    const snapshotting = healthy()
+    const migrated = await qmp.migrateOnce(vmFileMigrationUri(files.vmstate), snapshotting)
     if (migrated.kind === 'error') throw new Error(`QMP migrate: ${migrated.reason}`)
     qmpValue('quit', await migrated.session.quit())
-    await awaitVmExit(vm, booting)
+    await awaitVmExit(vm, snapshotting)
     facts = { frozenDbDigest, topologyDigest }
   } finally {
     await machineScope.dispose()

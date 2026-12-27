@@ -84,15 +84,15 @@ class LineReader {
     return new Promise((resolve, reject) => {
       const settle = (act: () => void): void => {
         socket.pause()
-        socket.off('data', onData).off('error', onError).off('close', onClose)
+        socket.off('data', onData).off('error', onError).off('end', onClose).off('close', onClose)
         act()
       }
       const onData = (chunk: Buffer): void => settle(() => resolve(chunk))
       const onError = (err: Error): void => settle(() => reject(err))
       const onClose = (): void =>
         settle(() => reject(new Error('vm guest agent: connection closed before its reply')))
-      if (socket.destroyed) return onClose()
-      socket.on('data', onData).on('error', onError).on('close', onClose)
+      if (socket.destroyed || socket.readableEnded) return onClose()
+      socket.on('data', onData).on('error', onError).on('end', onClose).on('close', onClose)
       socket.resume()
     })
   }
@@ -113,7 +113,7 @@ async function exchange<T>(
   signal: AbortSignal,
 ): Promise<GuestExchange<T>> {
   signal.throwIfAborted()
-  const socket = connect({ host: '127.0.0.1', port: target.hostPort })
+  const socket = connect({ host: '127.0.0.1', port: target.hostPort, allowHalfOpen: true })
   const onAbort = (): void => {
     const { reason } = signal as { reason: unknown }
     socket.destroy(reason instanceof Error ? reason : new Error(String(reason)))
@@ -202,7 +202,8 @@ export async function readVmGuestGenerationId(
 
 /**
  * Serve the guest's `docker.sock` at `socketPath` (mode 0600) until `host` tears down. Each client gets its own
- * authenticated guest connection; a refused one is dropped and told to `onRefused`.
+ * authenticated guest connection; a refused one is dropped and told to `onRefused`. Each direction ends on its own: the
+ * CLI half-closes an `exec` stream as soon as it has no stdin left, long before the command's output arrives.
  */
 export async function forwardVmGuestDockerSocket(
   host: TeardownHost,
@@ -235,7 +236,7 @@ export async function forwardVmGuestDockerSocket(
     })
   }
   const { socketPath } = input
-  await listenDisposableStream(host, onConnection, { socketPath })
+  await listenDisposableStream(host, onConnection, { socketPath, allowHalfOpen: true })
   chmodSync(socketPath, 0o600)
 }
 
