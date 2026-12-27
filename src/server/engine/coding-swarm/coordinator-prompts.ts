@@ -97,8 +97,9 @@ function planePointersLine(mode: TargetMode): string {
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
     `[root brief] You are the Root on ${f.target} and own the full loop: read source, explore the live ` +
-      'target with kovo-run, and prove each differential with a kovo.prove script; spawn_worker delegates an ' +
-      'independent source area, route family or role to a parallel sub-worker while you investigate another, ' +
+      'target with kovo-run, and prove each differential with a kovo.prove script. Fan-out over disjoint ' +
+      'unvisited areas comes before your own deep-dives: spawn_worker delegates an independent source area, route ' +
+      'family or role to a parallel sub-worker while you investigate another, ' +
       'wait_for_workers joins its report, message_worker steers it, stop_worker cancels it.',
     targetModeLine(f.targetMode),
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children minus the ` +
@@ -115,8 +116,6 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
       'The host starts no worker on a lead: prove a hypothesis of your own yourself, or pass its lead to spawn_worker; ' +
       'to add facts for a running worker, message_worker it.',
-    'Fan-out first: while idle_worker_slots > 0 and disjoint unvisited areas remain, make parallel spawn_worker calls, ' +
-      'one area each, before a solo deep-dive or a kovo.prove script of your own.',
     'Worker briefs: give each worker an area and concrete starting points, taken from the unvisited_graph_dirs and ' +
       'unsent operations of route-coverage.json.',
     ...focusReportLines(f.focusReport),
