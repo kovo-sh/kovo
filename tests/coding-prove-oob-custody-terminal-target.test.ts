@@ -73,8 +73,8 @@ const OOB_SCRIPT = `
 const PROBE_FIRST_SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.probe(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }))
-  await kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: inert } })
+  kovo.bind({ probe: await kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }) })
+  kovo.bind({ control: await kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: inert } }) })
 `
 
 let broker: CanaryBroker
@@ -466,8 +466,9 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       kovo.mint('oobCanary', { carrier: 'inert' })
       const c = await kovo.control(() => kovo.user('alice').fetch('/api/hooks', { method: 'POST', json: { url: 'none' } }))
       await kovo.control('afterRead', async () => kovo.user('alice').fetch('/api/hooks/' + (await c.json()).id + '/deliver', { method: 'POST' }))
-      const p = (await kovo.probe(() => kovo.user('alice').fetch('/api/hooks', { method: 'POST', json: { url: live } }))).probe
-      await kovo.user('alice').fetch('/api/hooks/' + (await p.json()).id + '/deliver', { method: 'POST' })
+      let p
+      await kovo.probe(async () => (p = await kovo.user('alice').fetch('/api/hooks', { method: 'POST', json: { url: live } })), {
+        after: async () => kovo.user('alice').fetch('/api/hooks/' + (await p.json()).id + '/deliver', { method: 'POST' }) })
     `
     const { outcome, factLog } = await proveOob(
       'oob-two-step-no-inert',

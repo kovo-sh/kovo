@@ -135,9 +135,9 @@ const SCRIPT = `
   kovo.mint('fsSnapshot')
   await kovo.control(() => preview(c.control))
   kovo.mint('fsSnapshot')
-  await kovo.probe(() => preview(c.exprA))
+  await preview(c.exprA)
   kovo.mint('fsSnapshot')
-  await preview(c.exprB)
+  await kovo.probe(() => preview(c.exprB))
   kovo.mint('fsSnapshot')
 `
 

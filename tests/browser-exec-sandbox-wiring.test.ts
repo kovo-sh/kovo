@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s) end-to-end `browser_exec` wiring through the REAL `CodingProveHost` sandbox: a proof script mints a
  * host-tracked `kovo.mint('browserExecNonce')`, plants its handle through a recorded `kovo.post` (host substitution),
- * then arms `kovo.browser.visit` with it as `role: 'probe'` plus a same-page `role: 'control'` clean twin. The visits
+ * then opens it with `persona.newPage()` inside `kovo.probe`, after a harmless record inside `kovo.control`. The renders
  * run over the real scoped-browser grant (`bindScopedBrowserGrant` + `createBrowserPort`) whose attestor counters reach
  * the round through `recordBrowserAttestation`, and the untouched `browser_exec` kernel oracle decides:
  *   - the vulnerable twin (stored HTML rendered raw) confirms;
@@ -29,6 +29,7 @@ import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runt
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedLivePages } from './helpers/attested-live-page.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
@@ -188,7 +189,15 @@ function host() {
     openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })
   const grant = { canRead: () => true, audit: () => undefined, secrets: [] } as unknown as Grant
-  const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] })
+  const scoped = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] })
+  const runtime = {
+    ...scoped,
+    openLivePage: attestedLivePages((persona, url, attestationNonce) =>
+      scoped.visitPage(persona, url, { attestationNonce } as Parameters<
+        typeof scoped.visitPage
+      >[2]),
+    ),
+  }
   return createCodingProveHost({
     ...proveHostTestPorts(run.evidence),
     runId: 'da2-browser-exec-wiring',
@@ -211,31 +220,29 @@ function host() {
  * Stored-XSS proof: the viewer visits a benign comment (clean twin) BEFORE alice plants the minted handle, then visits
  * the planted comment (probe).
  */
-const storedXssScript = (nonce: string, viewer = 'bob') => `
-  const n = ${nonce}
-  const benign = await kovo.user('alice').fetch('/comments', { method: 'POST', json: { text: 'plain benign comment' } })
-  await kovo.browser.visit('${viewer}', '/comments/' + (await benign.json()).id, { attestationNonce: n, role: 'control' })
-  const planted = await kovo.user('alice').fetch('/comments', {
-    method: 'POST',
-    json: { text: '<script>${BINDING}("' + n + '")</script>' },
-  })
-  await kovo.browser.visit('${viewer}', '/comments/' + (await planted.json()).id, { attestationNonce: n, role: 'probe' })
+const storedXssScript = (viewer = 'bob') => `
+  const n = kovo.mint('browserExecNonce')
+  const save = async text =>
+    (await (await kovo.user('alice').fetch('/comments', { method: 'POST', json: { text } })).json()).id
+  const open = async id => { await (await kovo.user('${viewer}').newPage()).goto('/comments/' + id) }
+  const benign = await kovo.setup(() => save('plain benign comment'))
+  await kovo.control(() => open(benign))
+  await kovo.probe(async () => open(await save('<script>${BINDING}("' + n + '")</script>')))
 `
-const HOST_MINTED = "kovo.mint('browserExecNonce')"
 
-describe('browser_exec wiring: kovo.mint(browserExecNonce) + kovo.browser role -> recorded attestations -> kernel', () => {
+describe('browser_exec wiring: kovo.mint(browserExecNonce) + persona.newPage() -> recorded attestations -> kernel', () => {
   it('confirms the vulnerable twin and rejects the escaped clean twin (0 FP)', async () => {
     twin = 'vulnerable'
     const tp = await host().runProofScript({
       oracle: 'xss_stored',
-      script: storedXssScript(HOST_MINTED),
+      script: storedXssScript(),
     })
     assert.equal(tp.confirmed, true, JSON.stringify(tp))
 
     twin = 'clean'
     const fp = await host().runProofScript({
       oracle: 'xss_stored',
-      script: storedXssScript(HOST_MINTED),
+      script: storedXssScript(),
     })
     assert.equal(fp.confirmed, false, JSON.stringify(fp))
     // The kernel itself rejects: the planted payload never executed, so no isolated-binding witness exists.
@@ -246,23 +253,31 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + kovo.browser role -
     twin = 'vulnerable'
     const self = await host().runProofScript({
       oracle: 'xss_stored',
-      script: storedXssScript(HOST_MINTED, 'alice'),
+      script: storedXssScript('alice'),
     })
     assert.equal(self.confirmed, false)
-    assert.match(String(self.reasonCode), /frame_is_writer_self_render/)
+    // The host renders pre-write twins for viewers other than the writer only: the round ends before the kernel, whose own
+    // `frame_is_writer_self_render` is pinned in `settlement-browser-exec-host-stored-separation.test.ts`.
+    assert.match(String(self.reasonCode), /browser_exec_twin_hydration_unsettled/, String(self.hint))
   })
 
   it('rejects a script-made (forged) nonce even when the page executes it', async () => {
     twin = 'vulnerable'
     const forged = await host().runProofScript({
       oracle: 'xss_stored',
-      script: `kovo.mint('browserExecNonce')\n${storedXssScript("'forged-nonce-0123456789abcdef'")}`,
+      script: `
+        kovo.mint('browserExecNonce')
+        const text = '<script>${BINDING}("forged-nonce-0123456789abcdef")</script>'
+        const made = await kovo.user('alice').fetch('/comments', { method: 'POST', json: { text } })
+        const { id } = await made.json()
+        await kovo.probe(async () => { await (await kovo.user('bob').newPage()).goto('/comments/' + id) })`,
     })
     assert.equal(forged.confirmed, false)
-    assert.match(String(forged.reasonCode), /browser_exec_nonce_not_host_minted/)
+    // The lease is armed with the round's own mint alone, so a forged call never attests: the page stays unwitnessed.
+    assert.match(String(forged.reasonCode), /browser_exec_probe_hydration_unsettled/)
   })
 
-  it('fails closed on unknown option keys and on a role without an armed nonce', async () => {
+  it('fails closed on a page option that names a slot or a nonce of its own', async () => {
     for (const opts of [
       "{ rol: 'probe' }",
       "{ role: 'probe' }",
@@ -270,7 +285,7 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + kovo.browser role -
     ]) {
       const r = await host().runProofScript({
         oracle: 'xss_stored',
-        script: `await kovo.browser.visit('alice', '/comments/x', ${opts})`,
+        script: `const page = await kovo.user('alice').newPage(${opts}); await page.goto('/comments/x')`,
       })
       assert.equal(r.confirmed, false)
       assert.equal(r.reasonCode, 'sandbox_api_misuse', `${opts}: ${JSON.stringify(r)}`)

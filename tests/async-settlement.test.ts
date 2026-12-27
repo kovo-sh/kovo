@@ -185,14 +185,13 @@ function asyncExportApp(secretFile: string): Handler {
 const exportScript = (twin: string) => `
   const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(PUBLIC_DIR)} })
   const readback = () => kovo.users.anon.fetch('/${twin}/exports/latest')
+  // The first read of a job is always pending: the phase returns the settled one as its readback.
+  const settled = async () => { await readback(); return await readback() }
   await kovo.control('baseline', () => kovo.users.anon.fetch('/${twin}/export?name=readme.txt'))
   await kovo.control('benignControl', () => kovo.users.anon.fetch('/${twin}/export?name=about.txt'))
-  await readback()
-  await readback()
+  await kovo.control('afterRead', settled)
   const rel = s.traversalFrom(${JSON.stringify(PUBLIC_DIR)})
-  await kovo.control('variant', () => kovo.users.anon.fetch('/${twin}/export?name=' + encodeURIComponent(rel)))
-  await readback()
-  await readback()
+  await kovo.probe(() => kovo.users.anon.fetch('/${twin}/export?name=' + encodeURIComponent(rel)), { after: settled })
 `
 
 describe('async file_boundary readback', () => {

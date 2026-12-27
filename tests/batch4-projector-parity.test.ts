@@ -231,7 +231,7 @@ const CASES: readonly Case[] = [
     script: `
       const canary = kovo.mint('redirectCanary')
       await kovo.control('variant', () => kovo.users.anon.fetch(at('/go?next=') + encodeURIComponent(canary + '/landing')))
-      await kovo.control(() => kovo.users.anon.fetch(at('/go?next=%2Fhome')))`,
+      await kovo.control('benignControl', () => kovo.users.anon.fetch(at('/go?next=%2Fhome')))`,
   },
 ]
 

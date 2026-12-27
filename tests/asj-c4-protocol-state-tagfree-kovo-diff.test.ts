@@ -190,7 +190,7 @@ describe('ASJ-R4 csrf_bypass: zero-tag kovo.probe + Hook 2 unauthControl on a re
     assert.equal(out.confirmed, false, brief(out))
     // The settlement's own `ambiguous_csrf_control` refusal is pinned in `asj-c3-protocol-state-causal-fp.test.ts`.
     assert.equal(out.reasonCode, 'sandbox_api_misuse', brief(out))
-    assert.match(String(out.hint), /control sent 2 requests \(2 state-changing\)/, brief(out))
+    assert.match(String(out.hint), /control returned a response but sent 2 state-changing request\(s\)/, brief(out))
   })
 })
 

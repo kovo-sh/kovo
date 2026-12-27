@@ -267,7 +267,7 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
       method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } })`
     refusedByBlock(
       await prove(csrfScript({ control: second }), 'clean'),
-      /control sent 3 requests \(2 state-changing\)/,
+      /control returned a response but sent 2 state-changing request\(s\)/,
     )
     const out = settledRefusal(
       'csrf_bypass',

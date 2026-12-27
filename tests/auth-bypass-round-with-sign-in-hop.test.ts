@@ -112,7 +112,8 @@ describe('auth_bypass round with host sign-in hops', () => {
   }
 
   it('a script cannot name the sign-in role, so no script exchange escapes the fact-log check', async t => {
-    const forged = `await kovo.users.anon.fetch('/status', { role: 'auth_handshake' });`
+    // An untyped options value reaches the round's own check, past the `kovo.d.ts` preflight.
+    const forged = `await kovo.users.anon.fetch('/status', JSON.parse('{"role":"auth_handshake"}'));`
     const script = SIGN_IN.cookie + forged + CONTROL + HEADER_PROBE
     const out = await prove(t, 'trusts_forwarded_identity', script)
     assert.equal(out.confirmed, false, JSON.stringify(out))

@@ -336,11 +336,12 @@ async function proveRecords(t: Pick<TestContext, 'after'>, twin: RecordsTwin, sc
 
 const patch = (json: string): string =>
   `kovo.user('alice').fetch('/api/records/${ROWS.victim}', { method: 'PATCH', json: ${json} })`
-/** alice's own read, her write `first`, then her `PATCH` of the victim row, marked as the probe. */
+/** alice's own read, her write `first`, then her `PATCH` of the victim row, bound as the probe only after it was sent. */
 const thenBound = (first: string): string => `
   await kovo.user('alice').fetch('/api/records/${ROWS.alice}');
   await ${first};
-  await kovo.probe(() => ${patch('{ status: 200 }')});`
+  const r = await ${patch('{ status: 200 }')};
+  kovo.bind({ probe: r });`
 const RETRY = thenBound(patch('{ state: 200 }'))
 const PUT_FIRST = thenBound(
   `kovo.user('alice').fetch('/api/records/${ROWS.victim}', { method: 'PUT', json: {} })`,

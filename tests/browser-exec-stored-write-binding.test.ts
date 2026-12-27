@@ -1,8 +1,8 @@
 /**
- * `browser_exec` stored-XSS write binding, driven through the REAL `CodingProveHost` sandbox + `kovo.browser` bridge
+ * `browser_exec` stored-XSS write binding, driven through the REAL `CodingProveHost` sandbox + `persona.newPage()`
  * over an in-memory app / browser port (no Chromium, no network, well under 5s):
  *   - a writer persona's REFUSED (403, nothing stored) handle-carrying `user.fetch` POST must never stand in as the
- *     planting write for a viewer who typed the payload into its own page through `kovo.browser.session` fill steps
+ *     planting write for a viewer who typed the payload into its own page through `page.fill`
  *     (self-planted / POST-reflected execution, not cross-principal stored XSS) -> must NOT confirm (0 FP);
  *   - an ACCEPTED (201) write by another persona elsewhere must not certify a viewer render whose own fill steps
  *     delivered the payload (the render carried it) -> must NOT confirm (0 FP);
@@ -22,7 +22,7 @@ import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-b
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { attestedLivePages } from './helpers/attested-live-page.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -99,7 +99,11 @@ function app(opts: { readonly writeStatus: number }) {
     return out
   }
   const browser: ProveBrowserPort = {
-    openLivePage: unexpectedRuntimeLivePage,
+    openLivePage: attestedLivePages(
+      async (persona, url, nonce) => result(persona, url, nonce),
+      // `#save` stores the viewer's OWN bio (page-captured, never a `user.fetch` hop).
+      (persona, filled) => void bios.set(persona, filled.get('#bio') ?? ''),
+    ),
     visitPage: async (persona, url, o) => result(persona, url, o?.attestationNonce),
     // `fill #bio` + `click #save`: the page saves the viewer's OWN bio (browser-captured, never a `user.fetch` hop).
     runSession: async (persona, url, steps: readonly RuntimeBrowserStep[], o) => {
@@ -128,14 +132,21 @@ function app(opts: { readonly writeStatus: number }) {
 const PAYLOAD = `'<script>${BINDING}("' + n + '")</script>'`
 
 /** Bob self-fills the payload into his OWN profile (control = same form, benign text, resets the bio every round). */
-const SELF_FILLED_PROFILE = `
-  await kovo.browser.session('bob', '/profile',
-    [{ kind: 'fill', selector: '#bio', value: 'hello' }, { kind: 'click', selector: '#save' }],
-    { attestationNonce: n, role: 'control' })
-  const s = await kovo.browser.session('bob', '/profile',
-    [{ kind: 'fill', selector: '#bio', value: ${PAYLOAD} }, { kind: 'click', selector: '#save' }],
-    { attestationNonce: n, role: 'probe' })
-  if (!s.c8Attested) throw new Error('fixture: the self-planted payload must execute')`
+const selfFilledProfile = (writeStatus: number) => `
+  const save = async bio => {
+    const page = await kovo.user('bob').newPage()
+    await page.goto('/profile')
+    await page.locator('#bio').fill(bio)
+    await page.locator('#save').click()
+    return page.content()
+  }
+  await kovo.control(() => save('hello'))
+  await kovo.probe(async () => {
+    const w = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
+    if (w.status !== ${writeStatus}) throw new Error('fixture: the writer POST must answer ${writeStatus}')
+    const html = await save(${PAYLOAD})
+    if (!html.includes('${BINDING}(')) throw new Error('fixture: the self-planted payload must render raw')
+  })`
 
 describe('browser_exec stored-XSS planting write binding', () => {
   it("a refused (403) writer POST never certifies the viewer's own session-filled payload (0 FP)", async () => {
@@ -143,9 +154,7 @@ describe('browser_exec stored-XSS planting write binding', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        const w = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
-        if (w.status !== 403) throw new Error('fixture: the writer POST must be refused')
-        ${SELF_FILLED_PROFILE}`,
+        ${selfFilledProfile(403)}`,
     })
     assert.equal(
       out.confirmed,
@@ -159,9 +168,7 @@ describe('browser_exec stored-XSS planting write binding', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        const w = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
-        if (w.status !== 201) throw new Error('fixture: the writer POST must be stored')
-        ${SELF_FILLED_PROFILE}`,
+        ${selfFilledProfile(201)}`,
     })
     assert.equal(
       out.confirmed,
@@ -175,9 +182,12 @@ describe('browser_exec stored-XSS planting write binding', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })
-        const id = (await (await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
-        await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })`,
+        const open = async id => { await (await kovo.user('bob').newPage()).goto('/posts/' + id) }
+        await kovo.control(() => open(1001))
+        await kovo.probe(async () => {
+          const made = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
+          await open((await made.json()).id)
+        })`,
     })
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })

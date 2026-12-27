@@ -356,6 +356,10 @@ const comments: Record<Twin, string[]> = { vuln: [], clean: [] }
 const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const commentsFixture: Fixture = (twin, req, _url, path, body, res) => {
   if (path !== '/comments') return sendJson(res, 404, {})
+  if (req.method === 'DELETE') {
+    comments[twin].length = 0
+    return sendJson(res, 200, { ok: true })
+  }
   if (req.method === 'POST') {
     comments[twin].push(String(parseJson(body)['body'] ?? ''))
     return sendJson(res, 201, { id: randomUUID() })
@@ -502,7 +506,7 @@ const CASES = {
     script: `
       const canary = kovo.mint('redirectCanary')
       await kovo.control('variant', () => kovo.users.anon.fetch(kovo.args.base + '/go?next=' + encodeURIComponent(canary + '/landing')))
-      await kovo.control(() => kovo.users.anon.fetch(kovo.args.base + '/go?next=%2Fhome'))
+      await kovo.control('benignControl', () => kovo.users.anon.fetch(kovo.args.base + '/go?next=%2Fhome'))
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -548,9 +552,11 @@ const CASES = {
     personas: MEMBER,
     script: `
       const member = kovo.user('member')
-      const code = await kovo.setup(async () => {
+      // Runs of one round: the script's own, then the host's serial twin, then its burst twin.
+      let runs = 0
+      await kovo.setup(async () => {
         const c = kovo.mint('mutationCanary')
-        await member.fetch(kovo.args.base + '/coupons', { method: 'POST', json: { code: c, burst: ${RACE_BURST} } })
+        await member.fetch(kovo.args.base + '/coupons', { method: 'POST', json: { code: c, burst: ++runs % 3 === 0 ? ${RACE_BURST} : 1 } })
         return c
       })
       const redeem = c => () => member.fetch(kovo.args.base + '/redeem', { method: 'POST', json: { code: c } })
@@ -575,9 +581,9 @@ const CASES = {
       kovo.mint('fsSnapshot')
       await kovo.control(() => preview(c.control))
       kovo.mint('fsSnapshot')
-      await kovo.probe(() => preview(c.exprA))
+      await preview(c.exprA)
       kovo.mint('fsSnapshot')
-      await preview(c.exprB)
+      await kovo.probe(() => preview(c.exprB))
       kovo.mint('fsSnapshot')
     `,
     args: NO_ARGS,
@@ -667,7 +673,7 @@ const CASES = {
       bob: { tenant: 't-b', role: 'member', headers: { authorization: 'Bearer token-bob' } },
     },
     script: `
-      const s = await kovo.setup(() =>
+      const s = await kovo.control('victimSetup', () =>
         kovo.user('bob').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))
       const own = await kovo.user('alice').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: 'own note' } })
       const exported = async n => kovo.user('alice').fetch(kovo.args.base + '/export', {
@@ -696,6 +702,9 @@ const CASES = {
       const nonce = kovo.mint('browserExecNonce')
       const call = "__kovoAttestExecution('" + nonce + "')"
       const open = async () => { await (await kovo.user('bob').newPage()).goto(page) }
+      afterEach(() => kovo.user('alice').fetch(page, { method: 'DELETE' }))
+      // Each read attests its credential, so the host renders the pre-write twin of a distinct viewer.
+      for (const id of ['alice', 'bob']) await kovo.setup(() => kovo.user(id).fetch(page))
       await kovo.control(open)
       await kovo.probe(async () => {
         await kovo.user('alice').fetch(page, { method: 'POST', json: { body: '<script>' + call + '</script>' } })
