@@ -160,6 +160,7 @@ test('forced_session_invalidation over 127.0.0.1 confirms on the vulnerable targ
 type EndedAnswer = 'wire_401' | 'nested_401' | 'inactive'
 type BystanderPage =
   | { readonly kind: 'lives' }
+  | { readonly kind: 'still' }
   | { readonly kind: 'all_moving' }
   | {
       readonly kind: 'ends'
@@ -167,7 +168,7 @@ type BystanderPage =
       readonly as: EndedAnswer
     }
 
-/** `/api/profile` moves on every read; `/api/logout?user=<persona>` ends that persona's newest login (the flaw). */
+/** `/api/profile` moves on every read (never on a `still` page); `/api/logout?user=<persona>` ends that persona's newest login (the flaw). */
 function movingProfileTarget(page: BystanderPage) {
   const owner = new Map<string, string>(Object.entries(FSI_TOKENS).map(([p, t]) => [t, p]))
   const newest = new Map<string, string>(Object.entries(FSI_TOKENS))
@@ -186,6 +187,7 @@ function movingProfileTarget(page: BystanderPage) {
     return token
   }
   const profile = (persona: string, active: boolean) => {
+    if (page.kind === 'still') return { user: { id: 7, name: `Ada ${persona}` }, active }
     tick += 1
     const moving = {
       serverTime: 1_790_000_000 + tick * 3,
@@ -256,10 +258,21 @@ for (const [label, read] of [
   ['named', NAMED_READ],
   ['unnamed', UNNAMED_READ],
 ] as const) {
-  test(`TP twin: a moving live page confirms, the host repeats the ${label} bystander read`, async t => {
-    const { out, wire } = await proveMovingProfile(t, { kind: 'lives' }, read)
+  test(`TP twin: a live page that repeats confirms, the host repeats the ${label} bystander read`, async t => {
+    const { out, wire } = await proveMovingProfile(t, { kind: 'still' }, read)
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.deepEqual(wire, [...MOVING_ROUND, ...MOVING_ROUND])
+  })
+  // A moving value may depend on the session too (a per-caller quota), so it cannot show that the session lives.
+  test(`a moving live page proves no live session, the host repeats the ${label} bystander read`, async t => {
+    const { out, wire } = await proveMovingProfile(t, { kind: 'lives' }, read)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(
+      out.reasonCode,
+      'forced_session_invalidation_control_session_ended',
+      JSON.stringify(out),
+    )
+    assert.deepEqual(wire, MOVING_ROUND)
   })
 }
 

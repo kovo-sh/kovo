@@ -1,9 +1,9 @@
-// @kernel
+// @kernel @fixes kernel-r305-qa-recall-2221ec-c35180a8a604-p0-6ac9f9bc97
 /**
- * recall-2221ec0c12: one bystander read before the probe cannot tell a live page's moving value (a server time, a request
- * id, a countdown, a rotated token) from an ended session. Two reads before it (`controlAliveBeforeSecond`) measure
- * which values move on their own; every other value must still repeat. The clean twins, whose bystander session is gone after
- * the probe (or was gone before the second read), keep rejecting, and so does a moving page read only once.
+ * A bystander read replayed after the probe must repeat every value it was served before, in one read or in two
+ * (`controlAliveBeforeSecond`). A value that moves on every read is no noise to set aside: a per-caller quota or a status line
+ * naming the viewer moves too, and its next value hides that the session ended (R3-05 P0 e6cb51bf5ea9). A live page with
+ * a clock, a request id or a countdown therefore proves nothing; a page that repeats confirms.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -82,7 +82,7 @@ const VIEWER = { id: 7, name: 'Ada' }
 const GUEST = { id: 0, name: 'Guest' }
 const [T1, T2, T3] = ['2026-12-27T10:00:01Z', '2026-12-27T10:00:05Z', '2026-12-27T10:00:09Z']
 
-const LIVE: Readonly<Record<string, Reads>> = {
+const MOVING: Readonly<Record<string, Reads>> = {
   'server time': [
     { ...VIEWER, serverTime: T1 },
     { ...VIEWER, serverTime: T2 },
@@ -110,16 +110,12 @@ const LIVE: Readonly<Record<string, Reads>> = {
   ],
 }
 
-describe('TP: the bystander session is alive and one value of its page moves', () => {
-  for (const [label, reads] of Object.entries(LIVE)) {
-    test(`TP twin: ${label}`, () => {
-      const v = twoReads(reads)
-      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
-    })
-    test(`${label}: read once before the probe, it still rejects`, () => {
+describe('a page with a value that moves on every read proves no live session', () => {
+  for (const [label, reads] of Object.entries(MOVING))
+    test(`${label}: read once or twice before the probe, it rejects`, () => {
       assert.equal(oneRead(reads).rejectedBy, ENDED)
+      assert.equal(twoReads(reads).rejectedBy, ENDED)
     })
-  }
   test('TP twin: a page that does not move confirms on one read and on two', () => {
     const still: Reads = [{ viewer: VIEWER }, { viewer: VIEWER }, { viewer: VIEWER }]
     assert.equal(oneRead(still).confirmed, true)
@@ -140,6 +136,16 @@ describe('clean twin: the bystander session is gone after the probe', () => {
     { ...VIEWER, left: last },
   ]
   const pages: Readonly<Record<string, Reads>> = {
+    'a per-caller quota counter beside an app constant': [
+      { app, quotaLeft: 97 },
+      { app, quotaLeft: 96 },
+      { app, quotaLeft: 41 },
+    ],
+    'a status line with viewer and clock beside an app constant': [
+      { app, line: 'Ada 10:00:01' },
+      { app, line: 'Ada 10:00:05' },
+      { app, line: 'Guest 10:00:09' },
+    ],
     'viewer is null': [{ viewer: VIEWER }, { viewer: VIEWER }, { viewer: null }],
     'viewer is null beside a moving server time': [
       { viewer: VIEWER, serverTime: 1 },
@@ -273,15 +279,23 @@ describe('wireResponseContinuedFrom over repeated reads', () => {
     assert.equal(values([], [], [{ id: 1 }]), false)
     assert.equal(values([{ id: 1 }], [{ id: 1 }], [{ id: 2 }, { id: 1 }]), true)
   })
-  test('a feed grows beside a moving value, never shrinks or gains a foreign slot', () => {
-    const page = (t: number, ...rows: unknown[]) => ({ t, rows })
+  test('a value that moves between the reads never continues', () => {
+    const page = (t: number) => ({ app: 'x', t })
+    assert.equal(values(page(1), page(1), page(1)), true)
+    assert.equal(values(page(1), page(2), page(3)), false)
+    assert.equal(values(page(1), page(2), page(2)), false)
+    assert.equal(values(page(1), page(2), page(1)), false)
+    assert.equal(values(page(1), page(1), page(2)), false)
+  })
+  test('a feed grows, never shrinks or gains a foreign slot', () => {
+    const page = (...rows: unknown[]) => ({ app: 'x', rows })
     const [a, b, c] = [{ id: 1 }, { id: 2 }, { id: 3 }]
-    assert.equal(values(page(1, a), page(2, a), page(3, b, a)), true)
-    assert.equal(values(page(1, a), page(2, a, b), page(3, a, b, c)), true)
-    assert.equal(values(page(1, a), page(2, a, b), page(3, a, c)), false)
-    assert.equal(values(page(1, a, b), page(2, a), page(3, a)), false)
-    assert.equal(values(page(1, a, b), page(2, a, b), page(3, a)), false)
-    assert.equal(values(page(1, a), page(2, a, { error: 'x' }), page(3, a, { error: 'x' })), false)
+    assert.equal(values(page(a), page(a), page(b, a)), true)
+    assert.equal(values(page(a), page(a, b), page(a, b, c)), true)
+    assert.equal(values(page(a), page(a, b), page(a, c)), false)
+    assert.equal(values(page(a, b), page(a), page(a)), false)
+    assert.equal(values(page(a, b), page(a, b), page(a)), false)
+    assert.equal(values(page(a), page(a, { error: 'x' }), page(a, { error: 'x' })), false)
     assert.equal(
       values({ app: 'x', rows: [] }, { app: 'x', rows: [a] }, { app: 'x', rows: [a] }),
       false,
@@ -299,7 +313,8 @@ describe('wireResponseContinuedFrom over repeated reads', () => {
       return v
     }
     const at = (t: number): WireResponse => ({ response: deep(t), responseText: '' })
-    assert.equal(repeated(at(1), at(2), at(3)), true)
+    assert.equal(repeated(at(1), at(1), at(1)), true)
+    assert.equal(repeated(at(1), at(2), at(3)), false)
     assert.equal(repeated(at(1), at(2), at(2)), false)
   })
 })

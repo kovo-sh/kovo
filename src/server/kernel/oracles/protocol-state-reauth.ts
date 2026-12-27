@@ -29,7 +29,7 @@
  * principal_b's fingerprint, and no actor exchange (probe, baseline or in-window call) carries, in any plane, a token only
  * principal_b or bystander session holds; and every exchange the host recorded inside the principal_b window is the actor's
  * own (a principal_b self-logout, an admin kill or any other principal's call there may be what ended the session).
- * A second bystander read before principal_b's measures which values of that page move on their own (recall-2221ec0c12).
+ * A second bystander read before principal_b's is one more answer the bystander's replay must repeat.
  *
  * `credential_redemption` (`leaked_secret`): a server-generated secret served to the actor's permitted write is
  * redeemed for a credential that reaches an operation the actor's own session is denied. The redemption is a
@@ -822,8 +822,8 @@ export interface ForcedSessionInvalidationInput {
   /** Bystander (third principal) read, recorded before principal_b's reads: served. */
   readonly controlAliveBefore: LifecycleArm
   /**
-   * recall-2221ec0c12: replay of `controlAliveBefore` before principal_b's reads, served too: the two show which values of
-   * the bystander's page move on their own. Without it, `controlAfter` must repeat every value.
+   * Replay of `controlAliveBefore` before principal_b's reads, served too: `controlAfter` must repeat every value of both. A
+   * value that moved between the two is no noise to ignore, since it may depend on the session as well.
    */
   readonly controlAliveBeforeSecond?: LifecycleArm
   /** principal_b's own read of its private surface: served on its live credential. */
