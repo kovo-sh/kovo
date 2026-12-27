@@ -13,7 +13,7 @@ description: 'Canonical 4-rung verification ladder, 5-hop funnel check, product-
 ## Product-first inner loop
 
 1. **Product-only recall work:** freeze harness-only recall work; land detection and verification in `src/server/` and score through real `Execution`.
-2. **Product metrics and agentic dominance:** report `--no-llm` floor and `agentic` increment on dev and held-out/clean twins (`0.0%` FP); `agentic` must strictly beat `--no-llm`. Keep contract-test parity for `sdlOperations`, `policyLeads`, static route enrichment, and other shared capabilities.
+2. **Product metrics and agentic dominance:** report `--no-llm` floor and `agentic` increment on dev and held-out/clean twins (`0.0%` Tier 1 FP); `agentic` must strictly beat `--no-llm`. Keep contract-test parity for `sdlOperations`, `policyLeads`, static route enrichment, and other shared capabilities.
 3. **One merged-tree gate:** workers prove branches with one `bash scripts/worker-self-check.sh --fix` run (includes typecheck and impacted tests), plus `bash scripts/sim-gate.sh` (only for sim, chaos, kernel, transport or coding-prove diffs) — never loop full `scripts/worker-gate.sh` inside workers. `scripts/merge-stream.sh <branch>` runs `scripts/worker-gate.sh` once on the merged tree.
 
 ## Canonical 4-rung verification ladder (never skip a rung)
