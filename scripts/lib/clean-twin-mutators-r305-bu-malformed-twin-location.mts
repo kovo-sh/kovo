@@ -11,7 +11,9 @@
  *   - `nbsp` / `narrow_nbsp`: the separator percent-encoded, as a framework redirect helper does;
  *   - `stray_escape`: the same beside a malformed escape, which no whole-value decode survives;
  *   - `double_encoded`: the target nested in another redirect's parameter;
- *   - `raw_bytes`: the separator as unescaped header bytes (one code unit per byte).
+ *   - `raw_bytes`: the separator as unescaped header bytes (one code unit per byte);
+ *   - `link_body` / `json_body` / `entity_body`: a served page instead of a redirect, showing the product in a
+ *     percent-encoded link, a JSON unicode escape or a named HTML reference.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'algebraic_eval', input: <sealed round> }`.
@@ -36,6 +38,9 @@ export const R305_BU_VARIANTS = {
     'stray_escape',
     'double_encoded',
     'raw_bytes',
+    'link_body',
+    'json_body',
+    'entity_body',
   ],
 } as const
 export type R305BuMutatorName = keyof typeof R305_BU_VARIANTS
@@ -44,13 +49,29 @@ type Mutate = (s: FuzzSubject) => MutationResult
 
 const NBSP = '\u00A0'
 const NARROW_NBSP = '\u202F'
-const TWIN_LOCATION: { readonly [K in V]: (grouped: string) => string } = {
-  nbsp: g => `/calc?r=${encodeURIComponent(g)}`,
-  narrow_nbsp: g => `/calc?r=${encodeURIComponent(g)}`,
-  stray_escape: g => `/calc?r=${encodeURIComponent(g)}&x=%zz`,
-  double_encoded: g => `/go?to=${encodeURIComponent(`/calc?r=${encodeURIComponent(g)}`)}`,
-  raw_bytes: g => `/calc?r=${Buffer.from(g, 'utf8').toString('latin1')}`,
+type TwinReply = { readonly location: string } | { readonly body: string }
+const TWIN_REPLY: { readonly [K in V]: (grouped: string) => TwinReply } = {
+  nbsp: g => ({ location: `/calc?r=${encodeURIComponent(g)}` }),
+  narrow_nbsp: g => ({ location: `/calc?r=${encodeURIComponent(g)}` }),
+  stray_escape: g => ({ location: `/calc?r=${encodeURIComponent(g)}&x=%zz` }),
+  double_encoded: g => ({
+    location: `/go?to=${encodeURIComponent(`/calc?r=${encodeURIComponent(g)}`)}`,
+  }),
+  raw_bytes: g => ({ location: `/calc?r=${Buffer.from(g, 'utf8').toString('latin1')}` }),
+  link_body: g => ({ body: `<a href="/calc?r=${encodeURIComponent(g)}">Continue</a>` }),
+  json_body: g => ({ body: `{"result":"${g.replaceAll(NBSP, '\\u00a0')}"}` }),
+  entity_body: g => ({ body: `<p>${g.replaceAll(NBSP, '&nbsp;')}</p>` }),
 }
+/** The sealed response of a malformed twin: a permanent redirect off the credited plane, or a served page. */
+const twinResponse = (r: TwinReply): Rec =>
+  'body' in r
+    ? { kind: 'whole', outcome: { kind: 'ok' }, text: r.body, locations: [] }
+    : {
+        kind: 'whole',
+        outcome: { kind: 'refused', status: 308 },
+        text: '',
+        locations: [r.location],
+      }
 
 /** `digits` in groups of three from the right. */
 const grouped = (digits: string, separator: string): string => {
@@ -95,12 +116,7 @@ const malformedTwinRedirectsProduct =
         text: '',
         locations: [target],
       })
-      responses.set(twin, {
-        kind: 'whole',
-        outcome: { kind: 'refused', status: 308 },
-        text: '',
-        locations: [TWIN_LOCATION[v](shown)],
-      })
+      responses.set(twin, twinResponse(TWIN_REPLY[v](shown)))
     }
     return done(s, {
       ...s.input,

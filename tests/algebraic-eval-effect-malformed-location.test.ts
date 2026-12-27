@@ -60,6 +60,26 @@ for (const [name, separator] of Object.entries(SEPARATORS))
       ])
         assert.equal(reasonOf(settleBuilt(groupedRound(separator, reply))), EVALUATED)
     })
+    test('FP pin: a malformed twin showing it in an encoded body rejects; one without the product confirms', () => {
+      const code = separator.charCodeAt(0)
+      const spell = (v: string, as: string): string => v.replaceAll(separator, as)
+      for (const status of [200, 400])
+        for (const encode of [
+          (v: string) => `<a href="/calc?r=${encodeURIComponent(v)}">Continue</a>`,
+          (v: string) => `{"result":"${spell(v, `\\u${code.toString(16).padStart(4, '0')}`)}"}`,
+          (v: string) => `<p>${spell(v, `&#${code};`)}</p>`,
+          (v: string) => `<p>${spell(v, `&#x${code.toString(16)};`)}</p>`,
+          ...(name === 'nbsp' ? [(v: string) => `<p>${spell(v, '&nbsp;')}</p>`] : []),
+        ]) {
+          const settle = (of: (v: string) => string): string =>
+            reasonOf(settleBuilt(groupedRound(separator, v => ({ status, body: of(v) }))))
+          assert.equal(settle(encode), EVALUATED)
+          assert.equal(
+            settle(() => encode(grouped('98765432109876', separator))),
+            'confirmed',
+          )
+        }
+    })
     test('FP pin: a baseline or separator twin showing it beside a stray escape rejects', () => {
       const off = (b: PlaneRound): PlaneReply => {
         const v = encodeURIComponent(grouped(b.answers[0]!, separator))
