@@ -17,6 +17,9 @@ registerHooks({
         : new TextDecoder().decode(loaded.source ?? undefined)
     if (!VERSION_DECLARATION.test(source))
       throw new Error('prove-artifact-v2-hook: PROVE_ARTIFACT_VERSION declaration not found')
-    return { ...loaded, source: source.replace(VERSION_DECLARATION, (_all, head: string) => `${head}2`) }
+    return {
+      ...loaded,
+      source: source.replace(VERSION_DECLARATION, (_all, head: string) => `${head}2`),
+    }
   },
 })
