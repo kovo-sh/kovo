@@ -241,16 +241,21 @@ function releaseLoopbackPorts(ports: readonly number[]): void {
 
 /** QEMU could not bind a `hostfwd` port. A malformed rule, or any `guestfwd` error, reads differently. */
 const isHostfwdBindCollision = (err: unknown): boolean =>
-  /Could not set up host forwarding rule/i.test(errorText(err))
+  errorText(err).includes('Could not set up host forwarding rule')
 
 /**
  * QEMU's own error first, then the whole of `detail`: QEMU echoes the option it refused before saying why, and a
  * `-netdev` with its `guestfwd` relays is longer than what readers of the error keep.
  */
 function formatQemuExitError(detail: string): string {
-  const refusals = detail.split('\n').map(line => /: -[a-z]\S* .*?: (.+)$/.exec(line)?.[1])
-  const clause = refusals.findLast(refusal => refusal !== undefined)
-  return clause === undefined ? detail : `${clause} (${detail})`
+  // `<program>: -<option> <value>: <reason>`
+  const reasons = detail.split('\n').map(line => {
+    const option = line.indexOf(': -')
+    const end = option < 0 ? -1 : line.indexOf(': ', option + 1)
+    return end < 0 ? undefined : line.slice(end + 2)
+  })
+  const reason = reasons.findLast(found => found !== undefined)
+  return reason === undefined ? detail : `${reason} (${detail})`
 }
 
 export interface LaunchedVm {
