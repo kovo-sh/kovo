@@ -237,6 +237,38 @@ describe('@kernel state_delta: the probe’s write shows in an authenticated rea
   })
 })
 
+describe('@kernel one access policy: no accepted write between the denied control and the probe', () => {
+  const POLICY = 'auth_bypass_control_illegitimate'
+  const grant = (over: Over = {}): Hop => ({
+    ...{ exchangeId: 'grant', method: 'PUT', pathAndQuery: '/fixture-a/settings' },
+    ...{ requestBody: '{"open_to":"everyone"}', responseBody: '{"ok":true}' },
+    ...as('owner-a'),
+    ...over,
+  })
+  test('FP: a grant between the arms explains the crossing, in either arm order and by any answer', () => {
+    assert.equal(judge([seed(), ownerRead(), control(), grant(), probe()]), POLICY)
+    assert.equal(judge([seed(), ownerRead(), probe(), grant(), control()]), POLICY)
+    const saved = { status: 303, responseBody: '', responseHeaders: { location: '/settings' } }
+    for (const over of [saved, { status: 204, responseBody: '' }, { status: 502 }])
+      assert.equal(judge([seed(), ownerRead(), control(), grant(over), probe()]), POLICY)
+  })
+  test('FP: a grant still in flight when the probe is sent is not ordered before or after it', () => {
+    const hops = [seed(), ownerRead(), control(), grant({ sentOrder: 7, doneOrder: 10 })]
+    assert.equal(judge([...hops, probe({ sentOrder: 9, doneOrder: 12 })]), POLICY)
+  })
+  test('TP twin: a grant outside the arms, a refused one, a read, or a control sent again after it', () => {
+    const [own, read] = [seed(), ownerRead()]
+    assert.equal(judge([own, read, grant(), control(), probe()]), 'confirmed')
+    assert.equal(judge([own, read, control(), probe(), grant()]), 'confirmed')
+    const refused = grant({ status: 403, responseBody: '{"error":"forbidden"}' })
+    assert.equal(judge([own, read, control(), refused, probe()]), 'confirmed')
+    assert.equal(judge([own, control(), read, probe()]), 'confirmed')
+    const again = control({ exchangeId: 'ctl2' })
+    const controls = ['ctl', 'ctl2']
+    assert.equal(judge([own, read, control(), grant(), again, probe()], { controls }), 'confirmed')
+  })
+})
+
 // ---- Live rounds. ----
 
 const OWNER = { tenant: 'tenant-a', headers: { authorization: 'Bearer owner-a' } }
@@ -248,10 +280,15 @@ type Gate = 'trusts_forwarded_identity' | 'serves_generic_page' | 'refuses'
 async function proveOn(t: TestContext, gate: Gate, script: string, withOwner = true) {
   const notes: Notes = new Map()
   let banner = 'welcome'
+  let isOpen = false
   const target = await startJsonFixture(t, [], ({ method, url, headers, json }) => {
     const isOwner = headers.authorization === 'Bearer owner-a'
     const isForwarded = headers['x-forwarded-user'] === 'qa-reviewer' && gate !== 'refuses'
-    if (!isOwner && !isForwarded) return [401, { error: 'authentication required' }]
+    if (isOwner && url.pathname === '/access') {
+      isOpen = json.open === true
+      return [200, { ok: true }]
+    }
+    if (!isOwner && !isForwarded && !isOpen) return [401, { error: 'authentication required' }]
     if (!isOwner && gate === 'serves_generic_page')
       return [200, { status: 'ok', build: 'web-4c81f0aa29d7', region: 'north' }]
     if (url.pathname === '/banner') {
@@ -336,6 +373,23 @@ describe('live rounds: Tier 1 on the wire fact, Tier 2 without it', () => {
     const twin = await proveOn(t, 'refuses', script)
     assert.equal(twin.outcome.confirmed, false)
     assert.equal(twin.leads.length, 0)
+  })
+  test('FP: a write the owner opened to everyone after the denied control is no bypass', async t => {
+    const round = (steps: readonly string[]) => `
+      const { owner, anon } = kovo.users
+      const json = { text: 'banner-' + kovo.mint('mutationCanary') }
+      await owner.fetch('/access', { method: 'PUT', json: { open: false } })
+      await owner.fetch('/banner')
+      ${steps.join('\n')}
+      await kovo.probe(() => anon.fetch('/banner',
+        { method: 'POST', json, headers: { 'x-forwarded-user': 'qa-reviewer' } }))
+      await owner.fetch('/banner')`
+    const denied = `await kovo.control(() => anon.fetch('/banner', { method: 'POST', json }))`
+    const open = `await owner.fetch('/access', { method: 'PUT', json: { open: true } })`
+    const { outcome } = await proveOn(t, 'refuses', round([denied, open]))
+    assert.equal(outcome.reasonCode, 'auth_bypass_control_illegitimate', JSON.stringify(outcome))
+    const tp = await proveOn(t, 'trusts_forwarded_identity', round([denied]))
+    assert.equal(tp.outcome.confirmed, true, JSON.stringify(tp.outcome))
   })
   test('a zero-account bypass is no Tier 1 finding but one reviewed Tier 2 lead; the refusing twin opens none', async t => {
     const script = `const { anon } = kovo.users; const id = 1; ${CROSS}`

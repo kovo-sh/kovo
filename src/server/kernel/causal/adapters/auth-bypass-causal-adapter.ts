@@ -10,7 +10,9 @@
  *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
  *  3. Own credential: a value the probe adds to its query / body, already sent on another exchange, is the prober's own;
  *     beside an earlier answer cut on the wire, a value it adds anywhere may be a key or code that answer issued.
- *  4. Content: the served body has one whole host reading, and a wire fact of the round shows whose data or state the
+ *  4. One policy: no write the target may have carried out lies between the denied control and the probe. It may have
+ *     opened the operation to everyone, and then the added value explains nothing.
+ *  5. Content: the served body has one whole host reading, and a wire fact of the round shows whose data or state the
  *     probe reached (`auth-bypass-content-witness.ts`). No body shape confirms by itself: a crossed gate without that
  *     fact is `auth_bypass_content_unproven`, an open premise for policy review.
  *
@@ -51,6 +53,7 @@ import {
   foldStatus,
   foldTranscriptEntryOutcome,
   outcomeIsAuthDenial,
+  outcomeIsClientRejection,
   outcomeIsOk,
   outcomeIsRedirect,
   type CustodyArm,
@@ -385,7 +388,13 @@ function addedValues(control: ArmEntry, probe: ArmEntry): readonly string[] {
   return [...requestValues(probe).values].filter(v => !base.has(v))
 }
 
-const PROBE_FIRST = need({ kind: 'before', a: 'probe', b: 'other' }, 'other_not_after_probe')
+const FIRST = need({ kind: 'before', a: 'first', b: 'then' }, 'not_before')
+/** The host order proves `first` was answered before `then` was sent (`false` on any doubt). */
+const isBefore = (p: FactEvidenceProjection, first: ArmEntry, then: ArmEntry): boolean =>
+  evaluateObligationTree(FIRST, p.view, {
+    arms: { first: first.exchangeId, then: then.exchangeId },
+    groups: {},
+  }).ok
 
 /** A served answer the seal cannot read whole: it may have issued the very value the probe adds. */
 function mayHideIssuedValue({ servedText, step }: ArmEntry): boolean {
@@ -446,10 +455,7 @@ function ownCredentialMiss(
   const added = spelled.filter(carriesIdGradeRun)
   if (added.length === 0 && !issuable) return null
   const own = probe.exchangeId
-  const afterProbe = (e: ArmEntry): boolean => {
-    const arms = { probe: own, other: e.exchangeId }
-    return evaluateObligationTree(PROBE_FIRST, p.view, { arms, groups: {} }).ok
-  }
+  const afterProbe = (e: ArmEntry): boolean => isBefore(p, probe, e)
   // The whole round sits on the target origin (`citedOriginGap`), so every earlier answer in it is the target's.
   const cut = issuable
     ? ledger.find(e => e.exchangeId !== own && mayHideIssuedValue(e) && !afterProbe(e))
@@ -481,7 +487,43 @@ function ownCredentialMiss(
   return null
 }
 
-// ---- Guard 4: the served body is whole, and a wire fact shows whose data it holds. ----
+// ---- Guard 4: the control and the probe met one access policy. ----
+
+/** The target may have carried out a write: the hop is no decoded read, and its answer does not refuse it. */
+function mayHaveWritten(p: FactEvidenceProjection, probe: ArmEntry, e: ArmEntry): boolean {
+  const op = p.view.decodedOperation(e.arm.ref)
+  if (op.ok && op.value.isReadOperation) return false
+  return !outcomeIsClientRejection(foldTranscriptEntryOutcome(e)) && !isDeniedFor(probe, e)
+}
+
+/**
+ * A write between the two arms, whoever sent it and whatever it names: an owner's settings change or a share opens the
+ * operation as well as any bypass does. A hop the host order does not place before both arms or after both counts.
+ */
+function interveningWriteMiss(
+  p: FactEvidenceProjection,
+  control: ArmEntry,
+  probe: ArmEntry,
+  ledger: readonly ArmEntry[],
+): Miss | null {
+  const arms = [control, probe]
+  const write = ledger.find(
+    e =>
+      !arms.includes(e) &&
+      mayHaveWritten(p, probe, e) &&
+      !arms.every(arm => isBefore(p, e, arm)) &&
+      !arms.every(arm => isBefore(p, arm, e)),
+  )
+  return write === undefined
+    ? null
+    : no(
+        'auth_bypass_control_illegitimate',
+        `the write "${write.exchangeId}" between the denied control and the probe may have opened the operation; send ` +
+          'the control again after it, right before the probe',
+      )
+}
+
+// ---- Guard 5: the served body is whole, and a wire fact shows whose data it holds. ----
 
 /** An HTML document (a doctype or a root element), never a fragment of served data. */
 const isHtmlDocument = (text: string): boolean =>
@@ -586,6 +628,7 @@ export function adaptAuthBypass(
           ? no('auth_bypass_differential_missing', 'the probe adds nothing readable to the control')
           : (principalMiss(control, probe, differential) ??
             ownCredentialMiss(p, control, probe, ledger, prior) ??
+            interveningWriteMiss(p, control, probe, ledger) ??
             contentMiss(control, {
               ...{ p, probe, ledger, prior, canaries },
               isSameOperation: e => sameOperation(e, probe),
