@@ -224,7 +224,11 @@ test('FP: an aliased file beside a derived preview key rejects, whatever constan
 })
 
 test('a key every answer repeats is skipped only when the plain answer names the folder as often as the probe', () => {
-  const probe = presign('../archive', ['archive/a.txt', 'previews/archive/a.txt', 'documents/a.txt'])
+  const probe = presign('../archive', [
+    'archive/a.txt',
+    'previews/archive/a.txt',
+    'documents/a.txt',
+  ])
   for (const control of [['documents/a.txt', 'previews/docs/a.txt'], ['documents/a.txt']])
     for (const preview of ['previews/archive/a.txt', 'previews/archive/9f2c.txt'])
       rejects(
