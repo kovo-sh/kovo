@@ -65,6 +65,8 @@ const KERNEL = {
   replay_is_issuer_session: 'inconclusive',
   replay_precedes_effect: 'inconclusive',
   replay_precedes_fresh_login_refusal: 'inconclusive',
+  // c60-50098b58e6: the replayed read was refused later in the round (still propagating); never a refutation.
+  revocation_denied_after_replay: 'inconclusive',
   revocation_effect_authz_only: 'inconclusive',
   revocation_effect_on_replayed_surface: 'inconclusive',
   revocation_effect_redirect_not_login_challenge: 'inconclusive',
