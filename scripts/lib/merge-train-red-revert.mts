@@ -51,12 +51,14 @@ import { join } from 'node:path'
 import { loadState, writeFileAtomic } from './ci-heal-state.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import { CI_LOCK_SOURCES, readRedLock } from './main-red-lock-ownership.mts'
+import { clearProvenRedLock } from './main-red-lock-proof.mts'
 import {
   BASE_CONFIRM_RUNS,
   MAIN_RED_LOCK_SOURCE,
   RED_CONFIRM_MIN_FAILS,
   confirmOnSecondHost,
   type RerunOnBase,
+  rerunChecksOnBase,
   rerunTestsOnBase,
 } from './merge-batch-main-red.mts'
 import { makeRemoteRerunOnBase, type RunRemoteJob } from './merge-batch-remote-rerun.mts'
@@ -65,6 +67,7 @@ import { mergeLockWaitSec } from './merge-batch-build-cache.mts'
 import { changedPathsArgv, changedPathsOf } from './git-branch-cas.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import {
+  type ClearProvenLock,
   type LandingRow,
   landRevertBranch,
   runWaivingMergeBatch,
@@ -133,6 +136,8 @@ export interface RedRevertDeps {
    * runs off the daemon's event loop (signals, watch wakes and timers stay live for the whole gate).
    */
   readonly runMergeBatch: (branch: string, sha: string, lockToken: string) => Promise<LandingRow>
+  /** The clear of a landing whose gate child left no verdict (else merge-batch's own post-landing step clears). */
+  readonly clearProvenLock: ClearProvenLock
   /** Budget for re-running a transient gate verdict (merge-train-terminal-state.mts): the merge-lock wait budget. */
   readonly landingWait: TransientWait
   /** The shared consumer flock (null: busy, retried on the next wake). */
@@ -647,6 +652,30 @@ async function placedBaseRerun(
 }
 
 /**
+ * Production `clearProvenLock` of both red lanes. A stopping daemon keeps the lock: the proof is minutes of test re-runs.
+ */
+export function provenLockClear(
+  opts: { readonly repo: string; readonly remoteGate: string },
+  io: {
+    readonly lockFile: string
+    readonly log: (line: string) => void
+    readonly abortSignal: AbortSignal
+  },
+): ClearProvenLock {
+  return async (lockToken, sha) => {
+    if (io.abortSignal.aborted) {
+      io.log(`RED_LOCK_KEPT lock=${lockToken} sha=${short(sha)} reason=stopped before its proof`)
+      return false
+    }
+    const rerunOnBase = await placedBaseRerun(opts, io)
+    const { repo } = opts
+    const { lockFile, log: say } = io
+    const proof = { repo, lockFile, rerunOnBase, rerunChecksOnBase, say }
+    return clearProvenRedLock(proof, sha, cur => cur.token === lockToken)
+  }
+}
+
+/**
  * Production deps: ci-auto-heal `lastGreen`, the placed base re-run (`placedBaseRerun`), and the lock-waiving gate child
  * (merge-train-red-revert-landing.mts `runWaivingMergeBatch`): `io.abortSignal` (the daemon's second-signal abort)
  * SIGTERMs the gate's whole group, exactly like a consume cycle.
@@ -700,6 +729,7 @@ export async function defaultRedRevertDeps(
     greenBound,
     rerunOnBase: await placedBaseRerun(opts, io),
     runMergeBatch,
+    clearProvenLock: provenLockClear(opts, io),
     landingWait: {
       budgetMs: mergeLockWaitSec(io.env) * 1000,
       pollMs: TRANSIENT_RECHECK_POLL_MS,
