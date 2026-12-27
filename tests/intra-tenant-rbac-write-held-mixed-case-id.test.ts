@@ -1,9 +1,10 @@
 /**
  * @kernel
  * `recall-6ec41630fd`: a caller may pass a lowercased id hint, and `transcriptWriteHeld` compared it byte for byte with
- * the raw wire, so a recorded later write to a mixed-case id (a ULID, a global id) never ended the window. Ids now compare
- * case-folded in a decoded argument. A refused write, a write to another id and a value dropped with no recorded write
- * still reject. Synthetic apps only.
+ * the raw wire, so a recorded later write to a mixed-case id (a ULID, a global id) never ended the window. The id is now
+ * the raw spelling the probe carries, compared exactly in a decoded argument: a write to a sibling whose id differs only in
+ * letter case ends nothing (`kernel-r305-qa-complete-writ-2e15d51798d3-p0-d2d553ceb9`). A refused write, a write to
+ * another id and a value dropped with no recorded write still reject. Synthetic apps only.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -13,6 +14,8 @@ import { transcriptWriteHeld } from '../src/server/kernel/support/write-held.ts'
 
 const ULID = '01HXAbCdEfGhJkMnPqRsTvWxYz'
 const OTHER = '01HXZzCdEfGhJkMnPqRsTvWxYz'
+/** Other records whose case-sensitive ids equal the target's under a case fold. */
+const SIBLINGS = [ULID.toLowerCase(), ULID.toUpperCase(), ULID.replace('Ab', 'aB')]
 
 describe('transcriptWriteHeld: a lowercased hint against decoded arguments', () => {
   type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
@@ -63,5 +66,9 @@ describe('transcriptWriteHeld: a lowercased hint against decoded arguments', () 
     assert.equal(held(dropped), false)
     assert.equal(held(gql('owner', RESET, OTHER, 'old'), dropped), false)
     assert.equal(held({ ...gql('owner', RESET, ULID, 'old'), status: 403 }, dropped), false)
+  })
+  test('FP: a mutation naming a sibling id that differs only in letter case rejects', () => {
+    for (const id of SIBLINGS)
+      assert.equal(held(gql('owner', RESET, id, 'old'), dropped), false, id)
   })
 })

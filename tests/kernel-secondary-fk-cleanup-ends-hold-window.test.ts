@@ -130,6 +130,8 @@ describe('transcriptWriteHeld: which DELETE names the created row', () => {
   test('FP: a create whose answer names no single new row binds no DELETE', () => {
     assert.equal(held({ ok: true }, [remove('n7'), GONE]), false, 'no id')
     assert.equal(held({ id: 'n8' }, [remove('n8'), GONE]), false, 'an id the list never showed')
+    assert.equal(held({ id: 'N7' }, [remove('N7'), GONE]), false, 'listed only in another case')
+    assert.equal(held(ROW, [remove('N7'), GONE]), false, 'a DELETE of a case-different sibling')
     const listed = list(OLD_ROW, { ...ROW, text: 'old' })
     assert.equal(held(ROW, [remove('n7'), GONE], listed), false, 'a row listed before the probe')
     const page = send('GET', '/api/notes', null, {
