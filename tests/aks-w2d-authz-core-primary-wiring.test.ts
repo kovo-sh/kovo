@@ -133,7 +133,7 @@ describe('a foreign read on an attested fork', () => {
 
   test('a round the core refuses keeps its own settlement and its replayable capsules', async () => {
     const r = await proveOnForks({ ...round, script: singleRoute(true), guard: 'none' })
-    const refused = 'coding_prove.authz.authz_effect.refused.in_fork_intervening_mutation'
+    const refused = 'coding_prove.authz.authz_effect.refused.in_fork_intervening_safe_read'
     assert.ok((r.counters[refused] ?? 0) > 0, r.why)
     assert.equal(r.out.reasonCode, 'effect_policy_open', r.why)
     assert.equal(r.out.confirmed, false, r.why)
