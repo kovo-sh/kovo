@@ -360,13 +360,13 @@ async function liveRound(t: Pick<TestContext, 'after'>, route: (u: URL) => Reply
   return { confirmed: out.confirmed, reasonCode: out.confirmed ? null : out.reasonCode }
 }
 const OWNER_SETUP = `const v = kovo.mint('victimCanary')
-kovo.bind({ victimSetup: await kovo.http('principal_b', { method: 'POST', url: '/api/v1/loans', json: { title: v } }) })`
-const ANON = `await kovo.http('anonymous', { url: '${LOAN}' })`
-const get = (who: Pid, u: string) => `await kovo.http('${who}', { url: '${u}' })`
+await kovo.setup(() => kovo.user('principal_b').fetch('/api/v1/loans', { method: 'POST', json: { title: v } }))`
+const ANON = `await kovo.user('anonymous').fetch('${LOAN}')`
+const get = (who: Pid, u: string) => `await kovo.user('${who}').fetch('${u}')`
 const probe = (q: string, headers?: Record<string, string>) =>
-  `await kovo.diff({ probe: () => kovo.http('principal_a', { url: '${LOAN}${q}'${
-    headers ? `, headers: ${JSON.stringify(headers)}` : ''
-  } }) })`
+  `await kovo.probe(() => kovo.user('principal_a').fetch('${LOAN}${q}'${
+    headers ? `, { headers: ${JSON.stringify(headers)} }` : ''
+  }))`
 const appRoute =
   (perms: Record<string, string>, page: Record<string, string>, html = PAGE) =>
   (u: URL): Reply =>

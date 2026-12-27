@@ -75,8 +75,8 @@ describe(
         ...(mode ? { mode } : {}),
         script: `
         const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-        const get = path => kovo.http('anonymous', '/${board}/' + path)
-        const store = bio => kovo.http('anonymous', '/${board}/profile', { method: 'POST', json: { bio } })
+        const get = path => kovo.user('anonymous').fetch('/${board}/' + path)
+        const store = bio => kovo.user('anonymous').fetch('/${board}/profile', { method: 'POST', json: { bio } })
         ${script}
         await render(); await store(m.benign); await render(); await store(m.expr); await render()`,
       })

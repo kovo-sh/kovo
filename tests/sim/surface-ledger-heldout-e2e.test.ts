@@ -150,27 +150,26 @@ async function recordApp(isolated: boolean) {
 
 const exploreScript = (origins: readonly string[]): string => `
   for (const origin of ${JSON.stringify(origins)}) {
-    await kovo.http('alice', { method: 'GET', url: origin + '/openapi.json' });
-    await kovo.http('alice', { method: 'GET', url: origin + '/api/records/1' });
-    await kovo.http('bob', { method: 'GET', url: origin + '/api/records/1' });
+    await kovo.user('alice').fetch(origin + '/openapi.json');
+    await kovo.user('alice').fetch(origin + '/api/records/1');
+    await kovo.user('bob').fetch(origin + '/api/records/1');
   }`
 
 /** `alice` creates a canary-carrying record on `origin`; `probe` reads it. */
 const foreignRead = (origin: string, probe: string): string => `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('alice', { method: 'POST', url: '${origin}/api/records', json: { note: canary } });
-  kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('alice').fetch('${origin}/api/records', { method: 'POST', json: { note: canary } }));
   const url = '${origin}/api/records/' + (await created.json()).id;
-  kovo.bind({ control: await kovo.http('alice', { method: 'GET', url }) });
+  await kovo.control(() => kovo.user('alice').fetch(url));
   ${probe}`
-const bobReads = "await kovo.diff({ probe: () => kovo.http('bob', { method: 'GET', url }) });"
+const bobReads = "await kovo.probe(() => kovo.user('bob').fetch(url));"
 /** A signed-out create and `bob` are refused, then a signed-out caller reads the record. */
 const signedOutRead = (origin: string): string =>
   foreignRead(
     origin,
-    `await kovo.http('anonymous', { method: 'POST', url: '${origin}/api/records', json: { note: 'draft' } });
-  await kovo.http('bob', { method: 'GET', url });
-  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url }) });`,
+    `await kovo.user('anonymous').fetch('${origin}/api/records', { method: 'POST', json: { note: 'draft' } });
+  await kovo.user('bob').fetch(url);
+  await kovo.probe(() => kovo.user('anonymous').fetch(url));`,
   )
 
 interface Fixture {

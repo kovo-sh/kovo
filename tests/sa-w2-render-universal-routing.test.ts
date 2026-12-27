@@ -3,7 +3,7 @@
  *
  *   1. A round whose mints name a non-AuthZ claim alone (`NON_AUTHZ_PREMISE_MINTS`, derived from the oracle registry)
  *      admits no tenancy / RBAC candidate and demands no AuthZ arm; its reject is attributed to its own oracle.
- *   2. `compute_expr` settles `kovo.prove({ control, observe, probe })`: inline when the challenge's own response serves
+ *   2. `compute_expr` settles `kovo.control` and `kovo.probe` with `observe`: inline when the challenge's own response serves
  *      the answer, stored when only the readback does, with the bound `beforeRead` as the stored baseline.
  *   3. A live-page `browser_exec` probe without a host pre-write twin is judged on the script's recorded `control` visit,
  *      through every clean-twin gate.
@@ -194,12 +194,9 @@ function notesApp(renders: 'inline' | 'stored', twin: 'vulnerable' | 'clean') {
 
 const NOTE_SCRIPT = `
   const m = kovo.mint('mathChallenge')
-  const save = text => kovo.http('mallory', 'POST /fixture-a/note', { json: { text } })
-  await kovo.prove({
-    control: () => save(m.benign),
-    observe: () => kovo.http('alice', '/fixture-a/note'),
-    probe: () => save(m.expr),
-  })
+  const save = text => kovo.user('mallory').fetch('/fixture-a/note', { method: 'POST', json: { text } })
+  await kovo.control(() => save(m.benign))
+  await kovo.probe(() => save(m.expr), { observe: () => kovo.user('alice').fetch('/fixture-a/note') })
 `
 
 async function proveNote(t: T, renders: 'inline' | 'stored', twin: 'vulnerable' | 'clean') {
@@ -215,7 +212,7 @@ async function proveNote(t: T, renders: 'inline' | 'stored', twin: 'vulnerable' 
   return { out, counters, anonymous }
 }
 
-describe('2. compute_expr settles kovo.prove({ control, observe, probe })', () => {
+describe('2. compute_expr settles kovo.control and kovo.probe({ observe })', () => {
   for (const renders of ['inline', 'stored'] as const) {
     it(`${renders}: the vulnerable twin confirms compute_expr, with no AuthZ arm sent`, async t => {
       const { out, counters, anonymous } = await proveNote(t, renders, 'vulnerable')

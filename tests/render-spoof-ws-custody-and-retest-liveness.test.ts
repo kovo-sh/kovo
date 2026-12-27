@@ -221,11 +221,11 @@ describe('kovo.ws: a broker unattested custody downgrade propagates, never dropp
 describe('retestProveScript: fixed only over same-persona 2xx liveness', () => {
   const SCRIPT = `
     const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-    kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
-    await kovo.http('alice', { method: 'GET', url: '/me' });
-    await kovo.http('anonymous', { method: 'GET', url: '/ping' });
+    kovo.bind({ baseline: await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+    await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
+    await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
+    await kovo.user('alice').fetch('/me');
+    await kovo.user('anonymous').fetch('/ping');
   `
 
   /** Patched rows handler (only the base arm matches); `/me` and `/ping` answer the given statuses. */

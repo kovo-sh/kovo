@@ -181,8 +181,8 @@ function brokeredProveHost(origin: string, grant: Grant) {
 
 /** The owner reads its seeded record, then the other tenant reads it by id (no host mint, no adopt). */
 const SEEDED_READ = `
-  kovo.bind({ victimSetup: await kovo.http('victim', { method: 'GET', url: '/api/records/4711' }) });
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/4711' }) });
+  await kovo.setup(() => kovo.user('victim').fetch('/api/records/4711'));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/records/4711'));
 `
 
 describe('a) grant seed markers: host marker grammar drops are structured telemetry', () => {
@@ -253,8 +253,8 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
     // The probe returns the peer's OWN marker: only the victim's (absent from the probe) may bind, so the kernel
     // rejects the self-read rather than confirming it on the peer's seed.
     const script = `
-      kovo.bind({ victimSetup: await kovo.http('victim', { method: 'GET', url: '/api/records/4711' }) });
-      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/4712' }) });
+      await kovo.setup(() => kovo.user('victim').fetch('/api/records/4711'));
+      await kovo.probe(() => kovo.user('peer').fetch('/api/records/4712'));
     `
     const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -264,7 +264,7 @@ describe('b) kovo-run --prove: an attested grant seed marker settles as victim_s
   it('no owner readback of the seeded record in the round: nothing binds (never a guessed anchor)', async t => {
     const origin = await startSeededApp(t, 'vulnerable')
     const { host, counters } = brokeredProveHost(origin, grantOf(origin))
-    const script = `await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/4711' }) });`
+    const script = `await kovo.probe(() => kovo.user('peer').fetch('/api/records/4711'));`
     const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
@@ -277,9 +277,9 @@ describe('b2) a write round settles on the grant seed through its minted mutatio
   const writeGrantOf = (origin: string) => grantOf(origin, undefined, 3)
   const SEEDED_WRITE = `
     const mc = kovo.mint('mutationCanary');
-    kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/records/4711' }) });
-    await kovo.diff({ probe: () => kovo.http('peer', { method: 'PATCH', url: '/api/records/4711', json: { title: mc } }) });
-    kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/records/4711' }) });
+    await kovo.probe(() => kovo.user('peer').fetch('/api/records/4711', { method: 'PATCH', json: { title: mc } }), {
+      observe: () => kovo.user('victim').fetch('/api/records/4711'),
+    });
   `
   it('vulnerable twin stays open via the grant seed; clean twin rejects (0 FP)', async t => {
     const vulnOrigin = await startSeededApp(t, 'vulnerable')
@@ -320,10 +320,10 @@ describe('c) a proof script reads HTML bodies with the standard DOMParser', () =
     const origin = await startSeededApp(t, 'vulnerable')
     const { host } = brokeredProveHost(origin, grantOf(origin, []))
     const script = `
-      const page = await kovo.http('victim', { method: 'GET', url: '/records/4711/page' });
+      const page = await kovo.user('victim').fetch('/records/4711/page');
       const id = new DOMParser().parseFromString((await page.text()), 'text/html').querySelector('article').getAttribute('data-id');
-      kovo.bind({ victimSetup: await kovo.http('victim', { method: 'GET', url: '/api/records/' + id }) });
-      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + id }) });
+      await kovo.setup(() => kovo.user('victim').fetch('/api/records/' + id));
+      await kovo.probe(() => kovo.user('peer').fetch('/api/records/' + id));
     `
     const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
     assert.notEqual(out.errorClass, 'script_error', JSON.stringify(out))

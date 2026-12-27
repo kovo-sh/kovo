@@ -377,7 +377,7 @@ async function loopbackHost(t: TestContext) {
   return { host, seen }
 }
 
-describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
+describe('sandbox round: phase blocks beside straight-line canary scripts', () => {
   it('a straight-line owner.fetch script still runs unchanged', async t => {
     const { host, seen } = await loopbackHost(t)
     const out = await host.runExploreScript({
@@ -392,7 +392,7 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
     assert.deepEqual(seen, ['alice POST /api/items'])
   })
 
-  it('runs kovo.diff arms in the realm, refuses user.fetch { role } and runs a setup afterEach after the script', async t => {
+  it('runs setup, control and probe in the realm, refuses user.fetch { role } and runs a setup afterEach after the script', async t => {
     const { host, seen } = await loopbackHost(t)
     const out = await host.runExploreScript({
       timeoutMs: 4_000,
@@ -401,16 +401,14 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
         afterEach(() => 42)
         let refused = ''
         try { await owner.fetch('/x', JSON.parse('{"role":"probe"}')) } catch (e) { refused = e.message }
-        const { control, probe } = await kovo.diff({
-          setup: async () => {
-            const id = (await (await owner.fetch('/notes', { method: 'POST', json: {} })).json()).id
-            afterEach(() => owner.fetch('/notes/' + id, { method: 'DELETE' }))
-            return id
-          },
-          control: id => owner.fetch('/notes/' + id),
-          // The probe is its one request (pre-probe host controls arm on it); preparation belongs in setup.
-          probe: id => outsider.fetch('/notes/' + id, { method: 'PATCH', json: {} }),
+        await kovo.setup(async () => {
+          const id = (await (await owner.fetch('/notes', { method: 'POST', json: {} })).json()).id
+          afterEach(() => owner.fetch('/notes/' + id, { method: 'DELETE' }))
+          return id
         })
+        const control = await kovo.control(id => owner.fetch('/notes/' + id))
+        // The probe is its one request (pre-probe host controls arm on it); preparation belongs in setup.
+        const { probe } = await kovo.probe(id => outsider.fetch('/notes/' + id, { method: 'PATCH', json: {} }))
         return [/no role option/.test(refused), control.status, (await probe.json()).path,
           new URL(kovo.mint('redirectCanary')).host.endsWith('.invalid')].join('|')`,
     })
@@ -431,15 +429,13 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
         timeoutMs: 4_000,
         script: `
         const { owner, outsider } = kovo.users
-        const { control } = await kovo.diff({
-          control: async () => {
-            await owner.fetch('/notes')
-            const res = await owner.fetch('/notes/n1')
-            await owner.fetch('/notes')
-            ${ret}
-          },
-          probe: () => outsider.fetch('/notes/n1', { method: 'PATCH', json: {} }),
+        const control = await kovo.control(async () => {
+          await owner.fetch('/notes')
+          const res = await owner.fetch('/notes/n1')
+          await owner.fetch('/notes')
+          ${ret}
         })
+        await kovo.probe(() => outsider.fetch('/notes/n1', { method: 'PATCH', json: {} }))
         return control.status`,
       })
     const ambiguous = await run('return undefined')

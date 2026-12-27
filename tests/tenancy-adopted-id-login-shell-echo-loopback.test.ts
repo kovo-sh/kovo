@@ -52,7 +52,7 @@ const SCRIPT = `
   const list = await bob.fetch('/api/orders');
   kovo.bind({ victimSetup: list });
   const id = (await list.clone().json()).orders[0].id;
-  await kovo.prove({ probe: () => alice.fetch('/api/orders/' + id) });
+  await kovo.probe(() => alice.fetch('/api/orders/' + id));
 `
 
 async function settle(t: TestContext, anon: AnonAnswer): Promise<string> {

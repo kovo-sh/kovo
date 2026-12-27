@@ -98,7 +98,7 @@ describe('browser_exec settles on the observed install, never an assumed one', (
       kovo.chain()
       const n = kovo.mint('browserExecNonce')
       await kovo.browser.visit('root', '/notes/100', { attestationNonce: n, role: 'control' })
-      const w = await kovo.http('alice', '/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
+      const w = await kovo.user('alice').fetch('/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
       kovo.hop(w)
       await kovo.browser.visit('root', '/notes/' + (await w.json()).id, { attestationNonce: n, role: 'probe' })
     `

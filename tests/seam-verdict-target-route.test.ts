@@ -149,11 +149,11 @@ const proofOf = (query: string): ProofScriptInput => ({
   targetPath: '/model/claimed/route',
   script: `
     const canary = kovo.mint('victimCanary')
-    kovo.bind({ victimSetup: await kovo.http('alice', { method: 'PUT', url: '/files/7${query}', json: { note: canary } }) })
-    kovo.bind({ control: await kovo.http('alice', '/files/7${query}') })
-    await kovo.http('anonymous', { method: 'PUT', url: '/files/7${query}', json: { note: 'draft' } })
-    await kovo.http('bob', '/files/7${query}')
-    await kovo.diff({ probe: () => kovo.http('anonymous', '/files/7${query}') })
+    await kovo.setup(() => kovo.user('alice').fetch('/files/7${query}', { method: 'PUT', json: { note: canary } }))
+    await kovo.control(() => kovo.user('alice').fetch('/files/7${query}'))
+    await kovo.user('anonymous').fetch('/files/7${query}', { method: 'PUT', json: { note: 'draft' } })
+    await kovo.user('bob').fetch('/files/7${query}')
+    await kovo.probe(() => kovo.user('anonymous').fetch('/files/7${query}'))
   `,
 })
 const proof = proofOf('?token=abc')
@@ -233,7 +233,7 @@ describe('seam verify_result rows carry target-route attribution', () => {
     const h = await harness(t, 'vulnerable')
     const out = await h.kernel.runProofScript({
       ...proof,
-      script: "await kovo.http('bob', '/files/7'",
+      script: "await kovo.user('bob').fetch('/files/7'",
     })
     assert.equal(out.confirmed, false)
     assert.equal(out.preflightRefused, true, JSON.stringify(out))

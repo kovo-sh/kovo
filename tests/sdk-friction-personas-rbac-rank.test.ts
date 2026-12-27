@@ -99,7 +99,7 @@ describe('kovo.personas: anonymous entry + declared role rank', () => {
     const { prove } = await harness(t)
     const out = await prove(`
       console.log('ids', kovo.personas.map(p => p.id + ':' + p.rank + ':' + p.authenticated).join(','))
-      await kovo.http(kovo.personas.at(-1).id, '/api/me')`)
+      await kovo.user(kovo.personas.at(-1).id).fetch('/api/me')`)
     assert.equal(
       /^ids (.+)$/m.exec(notesOf(out))?.[1],
       'member_p:1:true,admin_p:3:true,anonymous:null:false',
@@ -111,7 +111,7 @@ describe('kovo.personas: anonymous entry + declared role rank', () => {
     const { prove } = await harness(t)
     const out = await prove(`${personaPreamble('same_tenant')}
       console.log('pair', a.id + '>' + b.id)
-      await kovo.http(b.id, '/api/me')`)
+      await kovo.user(b.id).fetch('/api/me')`)
     assert.match(notesOf(out), /^pair admin_p>member_p$/m, JSON.stringify(out))
   })
 })
@@ -121,7 +121,9 @@ describe('inverted RBAC pair', () => {
     const { prove } = await harness(t)
     const out = await prove(
       `for (const [who, role] of [['member_p', 'privilegedControl'], ['admin_p', 'probe']])
-         kovo.bind({ [role]: await kovo.http(who, '/api/admin/flags', { method: 'POST', json: { v: kovo.mint('mutationCanary') } }) })`,
+         kovo.bind({ [role]: await kovo.user(who).fetch('/api/admin/flags', {
+           method: 'POST', json: { v: kovo.mint('mutationCanary') },
+         }) })`,
       'intra_tenant_rbac',
       'bfla',
     )

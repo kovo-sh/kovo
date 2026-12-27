@@ -37,11 +37,11 @@ const race = (second: string, payAt = 'second'): string => `
   const second = '${second}'
   const user = kovo.user('member')
   await user.fetch(second + '/orders', { method: 'POST', json: {} })
-  await kovo.prove({
-    setup: async () => (await (await user.fetch(second + '/orders', { method: 'POST', json: {} })).json()).id,
-    observe: id => user.fetch(second + '/orders/' + id),
-    probe: id => kovo.sync([1, 2].map(() => () => user.fetch(${payAt} + '/orders/' + id + '/pay', { method: 'POST', json: {} }))),
-  })`
+  await kovo.setup(async () => (await (await user.fetch(second + '/orders', { method: 'POST', json: {} })).json()).id)
+  await kovo.probe(
+    id => kovo.sync([1, 2].map(() => () => user.fetch(${payAt} + '/orders/' + id + '/pay', { method: 'POST', json: {} }))),
+    { observe: id => user.fetch(second + '/orders/' + id) },
+  )`
 
 describe('a race on a second origin of a forkable lab', () => {
   for (const oracle of ['universal', 'protocol_state'])

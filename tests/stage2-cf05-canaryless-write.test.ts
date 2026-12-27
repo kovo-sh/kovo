@@ -353,24 +353,24 @@ const DB = 'coding_prove.causal_write.db_row_diff.confirmed'
 const AMBIGUOUS = 'coding_prove.causal_write.unarmed.victim_setup_ambiguous'
 
 /** carol's own served write first: the host-recorded session capability her third-tenant control needs. */
-const PEER_OWN = `await kovo.http('carol', { method: 'PATCH', url: '/api/records/${ROWS.carol}', json: { archived: true } });`
+const PEER_OWN = `await kovo.user('carol').fetch('/api/records/${ROWS.carol}', { method: 'PATCH', json: { archived: true } });`
 
 /** bob creates a record; alice archives it with a mint she may never send. No scripted owner `beforeRead`. */
 const createdRound = (json: string): string => `${PEER_OWN}
   const canary = kovo.mint('mutationCanary');
-  const created = await kovo.http('bob', { method: 'POST', url: '/api/records', json: { title: 'quarterly' } });
+  const created = await kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: 'quarterly' } });
   kovo.bind({ victimSetup: created });
   const url = '/api/records/' + (await created.json()).id;
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: ${json} }) });
-  kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url }) });`
+  await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: ${json} }));
+  kovo.bind({ afterRead: await kovo.user('bob').fetch(url) });`
 const UNSENT_MINT = createdRound('{ archived: true }')
 const SENT_MINT = createdRound('{ archived: true, title: canary }')
 
 /** Two owner setups (a named setup miss), then alice's blind write of bob's planted row with an unsent mint. */
 const ambiguousSetup = (bodies: string): string => `kovo.mint('mutationCanary');
   for (const json of ${bodies})
-    kovo.bind({ victimSetup: await kovo.http('bob', { method: 'POST', url: '/api/records', json }) });
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '${VICTIM}', json: { archived: true } }) });`
+    kovo.bind({ victimSetup: await kovo.user('bob').fetch('/api/records', { method: 'POST', json }) });
+  await kovo.probe(() => kovo.user('alice').fetch('${VICTIM}', { method: 'PATCH', json: { archived: true } }));`
 /** The app refuses both creates (422), so neither can have granted alice the planted row. */
 const REFUSED_SETUPS = ambiguousSetup("[{ name: 'one' }, { name: 'two' }]")
 const SERVED_SETUPS = ambiguousSetup("[{ title: 'one' }, { title: 'two' }]")

@@ -149,12 +149,11 @@ function brokeredProveHost(origin: string) {
 /** The `missing_authentication --mode read` recipe (`oracles/missing_authentication.route.ts`), `prober` sending the probe. */
 const readScript = (prober: 'anonymous' | 'peer'): string => `
 const c = kovo.mint('victimCanary')
-const r = await kovo.http('victim', 'POST /api/notes', { json: { body: c } })
-kovo.bind({ victimSetup: r })
+const r = await kovo.setup(() => kovo.user('victim').fetch('/api/notes', { method: 'POST', json: { body: c } }))
 const id = (await r.json()).id
-await kovo.http('anonymous', 'POST /api/notes', { json: { body: 'x' } })
-kovo.bind({ control: await kovo.http('peer', '/api/notes/' + id) })
-await kovo.diff({ probe: () => kovo.http('${prober}', '/api/notes/' + id) })
+await kovo.user('anonymous').fetch('/api/notes', { method: 'POST', json: { body: 'x' } })
+await kovo.control(() => kovo.user('peer').fetch('/api/notes/' + id))
+await kovo.probe(() => kovo.user('${prober}').fetch('/api/notes/' + id))
 `
 
 describe('WRU Gap 1: missing_authentication --mode read', () => {

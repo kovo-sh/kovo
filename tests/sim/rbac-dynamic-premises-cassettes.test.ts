@@ -102,8 +102,8 @@ const DIFFERENTIAL_ENGINE: KovoEngine = {
           targetPath: path,
           args: { path },
           script: `
-            kovo.bind({ control: await kovo.http('org_a_owner', kovo.args.path) })
-            await kovo.diff({ probe: () => kovo.http('org_a_member', kovo.args.path) })
+            await kovo.control(() => kovo.user('org_a_owner').fetch(kovo.args.path))
+            await kovo.probe(() => kovo.user('org_a_member').fetch(kovo.args.path))
           `,
           hypothesis: `two personas read GET ${path}`,
         })

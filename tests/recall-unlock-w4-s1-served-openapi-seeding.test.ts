@@ -176,7 +176,7 @@ describe('a served document belongs to the origin that served it (real explore r
     const plane = join(scratchDir, 'shared')
     const urls = reads.map(r => `${at[r]}/openapi.json`)
     const { ok, error, exchanges } = await host.runExploreScript({
-      script: `for (const url of ${JSON.stringify(urls)}) await kovo.http('anonymous', { method: 'GET', url })`,
+      script: `for (const url of ${JSON.stringify(urls)}) await kovo.user('anonymous').fetch(url)`,
       archive: { scratchDir, shared: { dir: plane, containerDir: '/kovo-shared' }, runTag: 'r1' },
     })
     assert.equal(ok, true, JSON.stringify(error))

@@ -86,7 +86,7 @@ const RESET = "'/api/me/password', { method: 'POST', json: { password: 'rotated-
 
 describe('first-hop shared-persona credential write in a temporal-revocation round', () => {
   test('a shared persona re-keying its own password on the first hop is refused before the wire', async t => {
-    const r = await proveRound(t, `${BIND}\nawait kovo.http('alice', ${RESET})`)
+    const r = await proveRound(t, `${BIND}\nawait kovo.user('alice').fetch(${RESET})`)
     assert.equal(r.out.confirmed, false, r.brief)
     assert.match(r.brief, /temporal_subject_is_shared_persona/, r.brief)
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.shared_subject_refused'))

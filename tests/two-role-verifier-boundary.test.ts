@@ -337,8 +337,8 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     [
       'public object, the anonymous read sealed last (CE2)',
       'read',
-      `kovo.bind({ probe: await kovo.http('member', '/api/catalog/${SEEDED.catalog}') });
-       await kovo.http('anonymous', '/api/catalog/${SEEDED.catalog}');`,
+      `await kovo.probe(() => kovo.user('member').fetch('/api/catalog/${SEEDED.catalog}'));
+       await kovo.user('anonymous').fetch('/api/catalog/${SEEDED.catalog}');`,
       'missing_host_victim_canary',
     ],
   ] as const)
@@ -522,9 +522,8 @@ describe('(e) a defect only the wire shows is still proved', () => {
 })
 
 describe('(f) one fork never pollutes another (CE7)', () => {
-  const member = `await kovo.http('member', '${INVOICE}');`
-  const transfer = `await kovo.http('owner',
-    { method: 'POST', url: '${INVOICE}/transfer', json: { tenant: 'tenant-b' } });`
+  const member = `await kovo.user('member').fetch('${INVOICE}');`
+  const transfer = `await kovo.user('owner').fetch('${INVOICE}/transfer', { method: 'POST', json: { tenant: 'tenant-b' } });`
   /** The app's own log of one universe as authority rows. */
   const rowsOfUniverse = ({ origin, forkId, hops }: CheckedOutFork) =>
     wireSummariesOf(

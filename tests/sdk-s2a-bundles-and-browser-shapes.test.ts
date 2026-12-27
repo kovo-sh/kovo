@@ -20,9 +20,9 @@ import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts
 import { CONFIGURE_PARAM_KINDS } from '../src/server/verify/coding-prove/prove-bind-param-kinds.ts'
 import {
   ARRAY_SLOTS,
-  normalizeConfigureInput,
   SINGLE_SLOTS,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+} from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
+import { normalizeConfigureInput } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-page-bundles.ts'
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'

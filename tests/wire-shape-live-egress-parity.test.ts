@@ -407,10 +407,10 @@ describe('case 1: form-urlencoded tab/space template handle through prove-handle
   const script = (path: string): string => `
     const form = (v) => ({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'v=' + v })
     const m = kovo.mint('mathChallenge', { template: ${JSON.stringify(TEMPLATE)} })
-    await kovo.http('anonymous', '${path}', form(m.benign))
-    await kovo.http('anonymous', '${path}', form(m.expr))
+    await kovo.user('anonymous').fetch('${path}', form(m.benign))
+    await kovo.user('anonymous').fetch('${path}', form(m.expr))
     const n = kovo.mint('mathChallenge', { template: ${JSON.stringify(TEMPLATE)} })
-    await kovo.http('anonymous', '${path}', form(n.expr))
+    await kovo.user('anonymous').fetch('${path}', form(n.expr))
   `
   const run = async (path: string) => {
     const rt = await createSeamScanRuntime({ target: origin })
@@ -942,11 +942,11 @@ describe('case 13: fork === live universe under seeded mutations', () => {
   const READ = { oracle: 'cross_tenant_read', mode: 'read' } as const
   const IDOR = `
     const canary = kovo.mint('victimCanary')
-    const created = await call('alice', 'record.create', { note: canary })
+    const created = await kovo.setup(() => call('alice', 'record.create', { note: canary }))
     const id = await idOf(created)
     await call('anonymous', 'record.get', { id })
     await call('alice', 'record.get', { id })
-    await kovo.prove({ setup: created, probe: await call('bob', 'record.get', { id }) })
+    await kovo.probe(() => call('bob', 'record.get', { id }))
   `
   const LIVE_VULNERABLE: UniverseRun = { universe: 'live', twin: 'vulnerable' }
   const FORK_VULNERABLE: UniverseRun = { universe: 'fork', twin: 'vulnerable' }

@@ -218,7 +218,7 @@ const ROUND_PROBE = (other: string) => `
     out.me = JSON.parse(out.meBody).account
   }
   try {
-    await kovo.http(${JSON.stringify(other)}, '/api/me')
+    await kovo.user(${JSON.stringify(other)}).fetch('/api/me')
     out.other = 'sent'
   } catch (e) {
     out.other = 'refused'

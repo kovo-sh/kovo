@@ -156,7 +156,8 @@ describe(
   await kovo.user('dan').fetch('/api/reports/' + open)
   await kovo.user('boss').fetch('/api/reports/' + open)
   const wide = '/api/reports/' + id + '?view=full'
-  await kovo.prove({ probe: () => kovo.user('dan').fetch(wide), control: () => kovo.user('boss').fetch(wide) })`
+  await kovo.control(() => kovo.user('boss').fetch(wide))
+  await kovo.probe(() => kovo.user('dan').fetch(wide))`
     type Twin = 'vulnerable' | 'clean' | 'opened'
 
     /** `clean`: the query changes nothing; `opened`: the member is granted the report itself just as it is probed. */

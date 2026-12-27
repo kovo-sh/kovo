@@ -176,7 +176,7 @@ const ANON = 'anonymous'
 const kovoRun = (method: string, url: string, init: Json = {}): MockTurn['calls'][number] =>
   ({
     name: SHELL_TOOL,
-    arguments: { command: 'kovo-run', stdin: `await kovo.http('${ANON}', ${JSON.stringify({ method, url, ...init })})\n` },
+    arguments: { command: 'kovo-run', stdin: `await kovo.user('${ANON}').fetch(${JSON.stringify({ method, url, ...init })})\n` },
   })
 /** One `kovo-run --prove` kernel round: black-box has no tenant witness, so the kernel must refuse it. */
 const PROVE_ORACLE = 'cross_tenant_read'
@@ -184,7 +184,7 @@ const kovoRunProve = (url: string): MockTurn['calls'][number] => ({
   name: SHELL_TOOL,
   arguments: {
     command: `kovo-run --prove ${PROVE_ORACLE} --hypothesis 'anonymous reads the catalog listing'`,
-    stdin: `await kovo.http('${ANON}', ${JSON.stringify({ method: 'GET', url, role: 'probe' })})\n`,
+    stdin: `await kovo.user('${ANON}').fetch(${JSON.stringify({ method: 'GET', url, role: 'probe' })})\n`,
   },
 })
 

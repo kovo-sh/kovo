@@ -97,13 +97,13 @@ function hostWith(sent: Sent[]) {
   })
 }
 
-describe('kovo.http header values: only host primitives are coerced', () => {
+describe('user.fetch header values: only host primitives are coerced', () => {
   const SPINNING_HEADERS = {
-    toString: `await kovo.http('alice', '/x', { headers: { 'x-a': { toString() { ${SPIN} } } } })`,
-    valueOf: `await kovo.http('alice', '/x', { headers: { 'x-a': { valueOf() { ${SPIN} } } } })`,
-    toPrimitive: `await kovo.http('alice', '/x', { headers: { 'x-a': { [Symbol.toPrimitive]() { ${SPIN} } } } })`,
-    callable: `await kovo.http('alice', '/x', { headers: { 'x-a': () => { ${SPIN} } } })`,
-    jsonToJSON: `await kovo.http('alice', '/x', { method: 'POST', json: { a: { toJSON() { ${SPIN} } } } })`,
+    toString: `await kovo.user('alice').fetch('/x', { headers: { 'x-a': { toString() { ${SPIN} } } } })`,
+    valueOf: `await kovo.user('alice').fetch('/x', { headers: { 'x-a': { valueOf() { ${SPIN} } } } })`,
+    toPrimitive: `await kovo.user('alice').fetch('/x', { headers: { 'x-a': { [Symbol.toPrimitive]() { ${SPIN} } } } })`,
+    callable: `await kovo.user('alice').fetch('/x', { headers: { 'x-a': () => { ${SPIN} } } })`,
+    jsonToJSON: `await kovo.user('alice').fetch('/x', { method: 'POST', json: { a: { toJSON() { ${SPIN} } } } })`,
   } as const
 
   for (const [name, script] of Object.entries(SPINNING_HEADERS)) {
@@ -124,7 +124,7 @@ describe('kovo.http header values: only host primitives are coerced', () => {
     await hostWith(sent).runProofScript({
       oracle: 'tenancy_canary',
       timeoutMs: 5_000,
-      script: `await kovo.http('alice', '/x', { headers: { 'x-s': 'v', 'x-n': 7, 'x-b': false } })`,
+      script: `await kovo.user('alice').fetch('/x', { headers: { 'x-s': 'v', 'x-n': 7, 'x-b': false } })`,
     })
     assert.equal(sent.length, 1)
     const h = sent[0]!.headers

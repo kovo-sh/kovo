@@ -13,7 +13,7 @@ const ORDER = `(await (await user.fetch('/orders', { method: 'POST', json: {} })
 const BIND = `kovo.bind({ params: { orderId: id } })`
 const USER = `const user = kovo.user('member')`
 const race = (bind: string): string => `
-  await kovo.prove({ setup: async () => { const id = ${ORDER}; ${bind}; return { id } },${racePayment('user')} })`
+  await kovo.setup(async () => { const id = ${ORDER}; ${bind}; return { id } })${racePayment('user')}`
 
 const BEFORE = `${USER}; { const id = ${ORDER}; ${BIND} } ${race('')}`
 const IN_SETUP = `${USER}; ${race(BIND)}`

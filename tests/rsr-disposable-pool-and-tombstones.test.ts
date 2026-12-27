@@ -402,12 +402,12 @@ function notesProveHost(app: Awaited<ReturnType<typeof startNotesApp>>) {
 
 describe('RSR-W0 real-wire loopback twin: a fresh sign-in keeps the firstSight binding', () => {
   const script = `
-    const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json());
-    await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+    const created = (await (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: 'a' } })).json());
+    await kovo.user('org_a').fetch('/api/notes/' + created.id);
     const b = await kovo.users.anon.loginAs(kovo.users.all.find(u => u.id === 'org_b'));
-    await kovo.http(b.id, { method: 'POST', url: '/api/notes', json: { body: 'b' } });
-    kovo.bind({ attackerBaseline: await kovo.http(b.id, { method: 'GET', url: '/api/notes' }) });
-    await kovo.diff({ probe: () => kovo.http(b.id, { method: 'GET', url: '/api/notes/' + created.id }) });
+    await b.fetch('/api/notes', { method: 'POST', json: { body: 'b' } });
+    kovo.bind({ attackerBaseline: await b.fetch('/api/notes') });
+    await kovo.probe(() => b.fetch('/api/notes/' + created.id));
   `
   const read = { oracle: 'tenancy_canary', mode: 'read', script } as const
 

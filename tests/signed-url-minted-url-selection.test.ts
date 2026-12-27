@@ -76,7 +76,7 @@ const settle = (path: string, args: Readonly<Record<string, unknown>> = {}, tail
   rt.kernel.runProofScript({
     oracle: 'signed_url_upload_policy',
     script:
-      `const r = (await kovo.diff({ probe: () => kovo.http('member', '${path}', { method: 'POST', json: {} }) })).probe\n` +
+      `const r = (await kovo.probe(() => kovo.user('member').fetch('${path}', { method: 'POST', json: {} }))).probe\n` +
       tail,
     args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT', ...args },
   })

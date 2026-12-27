@@ -98,23 +98,18 @@ async function startNotesApp(t: T, twin: Twin) {
 /** `user_b` seeds a private note; `user_a` warms its jar, lists its own collection, (switches), then reads the note. */
 const peerReadScript = (between: string) => `
   const v = kovo.mint('victimCanary');
-  const created = (await (await kovo.http('user_b', {
-    method: 'POST', url: '/api/notes', json: { body: v },
-  }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  await kovo.http('user_a', { method: 'GET', url: '/api/me' });
-  kovo.bind({ attackerBaseline: await kovo.http('user_a', { method: 'GET', url: '/api/notes' }) });
+  const created = (await (await kovo.setup(() => kovo.user('user_b').fetch('/api/notes', { method: 'POST', json: { body: v } }))).json());
+  await kovo.user('user_a').fetch('/api/me');
+  kovo.bind({ attackerBaseline: await kovo.user('user_a').fetch('/api/notes') });
   ${between}
-  await kovo.diff({ probe: () => kovo.http('user_a', { method: 'GET', url: '/api/notes/' + created.id }) });
+  await kovo.probe(() => kovo.user('user_a').fetch('/api/notes/' + created.id));
 `
 
 async function proveOn(t: T, twin: Twin) {
   const app = await startNotesApp(t, twin)
   const rt = await createSeamScanRuntime({ target: app.origin, personas: PERSONAS })
   t.after(() => rt.dispose())
-  const between =
-    twin === 'workspace_selector'
-      ? "await kovo.http('user_a', { method: 'GET', url: '/switch' });"
-      : ''
+  const between = twin === 'workspace_selector' ? "await kovo.user('user_a').fetch('/switch');" : ''
   const out = await rt.kernel.runProofScript({
     oracle: 'tenancy_canary',
     mode: 'read',

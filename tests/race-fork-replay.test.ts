@@ -28,13 +28,12 @@ import { loopbackProveHost } from './helpers/universal-prove-loopback.ts'
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const MET_RACE = `
-  const create = () => kovo.http('member', 'POST /coupons', { json: {} }).then(r => r.json())
-  const redeem = c => () => kovo.http('member', 'POST /redeem', { json: { code: c.code } })
+  const create = () => kovo.user('member').fetch('/coupons', { method: 'POST', json: {} }).then(r => r.json())
+  const redeem = c => () => kovo.user('member').fetch('/redeem', { method: 'POST', json: { code: c.code } })
   await create()
-  await kovo.prove({
-    setup: create,
-    observe: c => kovo.http('member', '/coupon?code=' + c.code),
-    probe: c => kovo.sync([redeem(c), redeem(c)]),
+  await kovo.setup(create)
+  await kovo.probe(c => kovo.sync([redeem(c), redeem(c)]), {
+    observe: c => kovo.user('member').fetch('/coupon?code=' + c.code),
   })`
 
 async function couponLab(t: TestContext, twin: Twin) {

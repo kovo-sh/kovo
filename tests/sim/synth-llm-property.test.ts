@@ -290,7 +290,7 @@ test('shell codec: virtual calls encode to kovo-run explore / --prove and decode
   const proof = {
     oracle: 'tenancy_canary',
     mode: 'read',
-    script: "await kovo.http('user-b', '/x')\n",
+    script: "await kovo.user('user-b').fetch('/x')\n",
   }
   const encoded = encodeShellCalls('bash', [
     { name: SHELL_HTTP_TOOL, arguments: probe, callId: 'c1' },

@@ -114,7 +114,7 @@ const THROTTLE_S = (DEFAULT_PROVE_ROUND_TIMEOUT_MS - WATCHDOG_REMAINDER_MS) / 1_
  */
 const spinScript = (collection: string): string =>
   [
-    `for (let i = 0; i < 2; i++) await kovo.http('member_a', '${collection}/throttled')`,
+    `for (let i = 0; i < 2; i++) await kovo.user('member_a').fetch('${collection}/throttled')`,
     'for (;;) await 0',
   ].join('\n')
 

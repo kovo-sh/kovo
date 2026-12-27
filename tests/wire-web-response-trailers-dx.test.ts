@@ -105,12 +105,12 @@ const ROUTES: Record<string, RuntimeHttpResponse> = {
 const respond = (path: string): RuntimeHttpResponse =>
   ROUTES[path] ?? { status: 404, headers: {}, body: '' }
 
-describe('kovo.http responses are a Web Platform Response', () => {
+describe('user.fetch responses are a Web Platform Response', () => {
   test('status / ok / url / headers.get / getSetCookie and the async text() / json() readers', async () => {
     const { host } = stubHost(respond)
     const out = await host.runExploreScript({
       script: `
-        const r = await kovo.http('alice', '/json')
+        const r = await kovo.user('alice').fetch('/json')
         const body = await r.json()
         return [r.status, r.ok, r.url, r.headers.get('ETAG'), r.headers.has('etag'), r.headers.getSetCookie(),
           await r.text(), body.id, await r.text() === await r.text(), r.bodyTruncated, typeof r.exchangeId]
@@ -136,11 +136,11 @@ describe('kovo.http responses are a Web Platform Response', () => {
     const { host } = stubHost(respond)
     const out = await host.runExploreScript({
       script: `
-        const x = await kovo.http('alice', '/xml')
+        const x = await kovo.user('alice').fetch('/xml')
         let parsed = 'unset'
         try { parsed = await x.json() } catch (e) { parsed = e.name }
         const doc = new DOMParser().parseFromString(await x.text(), 'text/xml')
-        const cut = await kovo.http('alice', '/cut')
+        const cut = await kovo.user('alice').fetch('/cut')
         let cutJson = 'unset'
         try { cutJson = await cut.json() } catch (e) { cutJson = e.name }
         return [x.ok, parsed, doc.querySelector('id').textContent, cut.bodyTruncated, cutJson]
@@ -154,7 +154,7 @@ describe('kovo.http responses are a Web Platform Response', () => {
     const { host } = stubHost(respond)
     const out = await host.runExploreScript({
       script: `
-        const r = await kovo.http('alice', '/png')
+        const r = await kovo.user('alice').fetch('/png')
         const bytes = await r.bytes()
         const buf = await r.arrayBuffer()
         return [bytes instanceof Uint8Array, Array.from(bytes), buf instanceof ArrayBuffer, buf.byteLength]
@@ -168,7 +168,7 @@ describe('kovo.http responses are a Web Platform Response', () => {
     const { host } = stubHost(respond)
     for (const member of ['location', 'cookies', 'header', 'match']) {
       const out = await host.runExploreScript({
-        script: `const r = await kovo.http('alice', '/json')\nreturn r['${member}']`,
+        script: `const r = await kovo.user('alice').fetch('/json')\nreturn r['${member}']`,
       })
       assert.equal(out.ok, false, member)
       assert.match(JSON.stringify(out.error), new RegExp(`no member \\\\"${member}\\\\"`), member)
@@ -213,8 +213,8 @@ describe('Fetch BodyInit byte carriers and the binary substitution guard', () =>
     const out = await host.runExploreScript({
       script: `
         const bytes = new Uint8Array([${[...PNG].join(',')}])
-        await kovo.http('alice', '/up-a', { method: 'POST', body: bytes.buffer })
-        await kovo.http('alice', '/up-b', { method: 'POST', body: new DataView(bytes.buffer, 2, 4) })
+        await kovo.user('alice').fetch('/up-a', { method: 'POST', body: bytes.buffer })
+        await kovo.user('alice').fetch('/up-b', { method: 'POST', body: new DataView(bytes.buffer, 2, 4) })
         return 'sent'
       `,
     })
@@ -276,7 +276,7 @@ describe('Fetch BodyInit byte carriers and the binary substitution guard', () =>
         const body = new Uint8Array(head.length + tail.length)
         body.set(head, 0)
         body.set(tail, head.length)
-        await kovo.diff({ probe: () => kovo.http('alice', '/up', { method: 'POST', body }) })
+        await kovo.probe(() => kovo.user('alice').fetch('/up', { method: 'POST', body }))
       `,
     })
     assert.notEqual(out.reasonCode, 'binary_substitution_length_mismatch', out.hint ?? '')
@@ -379,8 +379,8 @@ describe('response trailers (H1 chunked trailer section / H2 trailing HEADERS)',
     const { host } = stubHost(respond)
     const out = await host.runExploreScript({
       script: `
-        const r = await kovo.http('alice', '/trailed', { headers: { te: 'trailers' } })
-        const none = await kovo.http('alice', '/json')
+        const r = await kovo.user('alice').fetch('/trailed', { headers: { te: 'trailers' } })
+        const none = await kovo.user('alice').fetch('/json')
         return [r.trailers.get('GRPC-STATUS'), r.trailers.has('server-timing'), r.trailers.keys().length,
           none.trailers.keys().length, none.trailers.get('grpc-status')]
       `,

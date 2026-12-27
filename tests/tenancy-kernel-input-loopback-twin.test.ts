@@ -97,16 +97,16 @@ function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
 }
 
 const CROSS_TENANT = (reader: Handle): string => `
-      kovo.bind({ attackerBaseline: await kovo.http('${reader}', { method: 'GET', url: '/api/notes' }) });
+      kovo.bind({ attackerBaseline: await kovo.user('${reader}').fetch('/api/notes') });
       const { id } = await created.json();
-      await kovo.diff({ probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/notes/' + id }) });
+      await kovo.probe(() => kovo.user('${reader}').fetch('/api/notes/' + id));
     `
 /** The anonymous create and the outsider's read are refused, then the same item is read without a session. */
 const ANONYMOUS = `
       const { id } = await created.json();
-      await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: 'draft' } });
-      await kovo.http('outsider', { method: 'GET', url: '/api/notes/' + id });
-      await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + id }) });
+      await kovo.user('anonymous').fetch('/api/notes', { method: 'POST', json: { body: 'draft' } });
+      await kovo.user('outsider').fetch('/api/notes/' + id);
+      await kovo.probe(() => kovo.user('anonymous').fetch('/api/notes/' + id));
     `
 
 async function proveRead(t: T, twin: Twin, reads: string) {
@@ -175,9 +175,7 @@ async function proveRead(t: T, twin: Twin, reads: string) {
     mode: 'read',
     script: `
       const v = kovo.mint('victimCanary');
-      const created = await kovo.http('owner', {
-        method: 'POST', url: '/api/notes', json: { body: v },
-      }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { body: v } }));
       ${reads}
     `,
   })

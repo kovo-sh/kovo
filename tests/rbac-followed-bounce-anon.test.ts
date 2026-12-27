@@ -113,15 +113,12 @@ after(async () => {
 })
 
 const SCRIPT = `
-  const create = async title => (await (await kovo.http('boss',
-    { method: 'POST', url: '/api/items', json: { title } })).json()).id;
+  const create = async title => (await (await kovo.user('boss').fetch('/api/items', { method: 'POST', json: { title } })).json()).id;
   const twin = await create('twin');
   const url = '/api/items/' + await create('first');
-  await kovo.http('member', { method: 'GET', url: '/api/me' });
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'DELETE', url: '/api/items/' + twin }) });
-  kovo.bind({ beforeRead: await kovo.http('boss', { method: 'GET', url }) });
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'DELETE', url }) });
-  kovo.bind({ afterRead: await kovo.http('boss', { method: 'GET', url }) });
+  await kovo.user('member').fetch('/api/me');
+  kovo.bind({ privilegedControl: await kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }) });
+  await kovo.probe(() => kovo.user('member').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('boss').fetch(url) });
 `
 
 async function prove(over: Partial<App>) {

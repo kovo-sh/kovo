@@ -248,8 +248,8 @@ describe('RSR-W0 FP-2: a rate-limit proof never rotates its disposable account',
   })
 })
 
-describe('RSR-W0 kovo.http refuses unsubstituted secret placeholders (zero hops)', () => {
-  it('a raw kovo.http hop carrying a disposable placeholder fails closed; a clean hop still sends', async () => {
+describe('RSR-W0 user.fetch refuses unsubstituted secret placeholders (zero hops)', () => {
+  it('a raw user.fetch hop carrying a disposable placeholder fails closed; a clean hop still sends', async () => {
     const counters: string[] = []
     const host = createCodingProveHost(wireOptions(counters))
     const from = hits.length
@@ -258,13 +258,13 @@ describe('RSR-W0 kovo.http refuses unsubstituted secret placeholders (zero hops)
         const acct = kovo.users.disposable()
         let refused = 'sent'
         try {
-          await kovo.http('alice', { method: 'POST', url: '/signup', json: { email: acct.email, password: acct.password } })
+          await kovo.user('alice').fetch('/signup', { method: 'POST', json: { email: acct.email, password: acct.password } })
         } catch (e) { refused = String(e && e.message) }
         console.log('REFUSED ' + refused)
         try {
-          await kovo.http('alice', { method: 'GET', url: '/profile', headers: { 'x-email': acct.email } })
+          await kovo.user('alice').fetch('/profile', { headers: { 'x-email': acct.email } })
         } catch (e) { console.log('HEADER ' + String(e && e.message)) }
-        const ok = await kovo.http('alice', { method: 'GET', url: '/public' })
+        const ok = await kovo.user('alice').fetch('/public')
         console.log('PUBLIC ' + ok.status)
       `,
       timeoutMs: 10_000,

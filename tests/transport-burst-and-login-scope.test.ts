@@ -208,12 +208,12 @@ function loginScopeHarness() {
 
 const roundScript = (kind: string, revoker: string, eventPath: string) => `
 kovo.bind({ params: { revocationKind: '${kind}' } })
-kovo.bind({ baselineAuthRead: await kovo.http('alice', '/api/me') })
-kovo.bind({ effectBefore: await kovo.http('alice', '/api/settings') })
-kovo.bind({ revocationEvent: await kovo.http('${revoker}', '${eventPath}', { method: 'POST', json: {} }) })
-kovo.bind({ effectAfter: await kovo.http('alice', '/api/settings') })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/api/me') })
-kovo.bind({ postRevokeReplay: await kovo.http('alice', '/api/me') })
+kovo.bind({ baselineAuthRead: await kovo.user('alice').fetch('/api/me') })
+kovo.bind({ effectBefore: await kovo.user('alice').fetch('/api/settings') })
+kovo.bind({ revocationEvent: await kovo.user('${revoker}').fetch('${eventPath}', { method: 'POST', json: {} }) })
+kovo.bind({ effectAfter: await kovo.user('alice').fetch('/api/settings') })
+kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/api/me') })
+kovo.bind({ postRevokeReplay: await kovo.user('alice').fetch('/api/me') })
 `
 
 describe('temporal_revocation scopes isolated logins to the revoked subject', () => {

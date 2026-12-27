@@ -53,16 +53,16 @@ const serveApp = (leaky: boolean) => async (): Promise<AppCopy> => {
 /** Mia reads the notice Olga planted (the probe); `write`: her settings write is then refused, twice. */
 const script = (write: boolean): string => `
 const seen = String(kovo.mint('victimCanary'))
-await kovo.http('olga', '/api/notice', { method: 'PUT', json: { note: seen } })
-await kovo.diff({ probe: () => kovo.http('mia', '/api/notice') })
+await kovo.user('olga').fetch('/api/notice', { method: 'PUT', json: { note: seen } })
+await kovo.probe(() => kovo.user('mia').fetch('/api/notice'))
 ${
   write
     ? `
 const title = String(kovo.mint('mutationCanary'))
-const edit = () => kovo.http('mia', '/api/settings', { method: 'PUT', json: { title } })
+const edit = () => kovo.user('mia').fetch('/api/settings', { method: 'PUT', json: { title } })
 await edit()
 await edit()
-kovo.bind({ afterRead: await kovo.http('olga', '/api/settings') })`
+kovo.bind({ afterRead: await kovo.user('olga').fetch('/api/settings') })`
     : ''
 }
 `

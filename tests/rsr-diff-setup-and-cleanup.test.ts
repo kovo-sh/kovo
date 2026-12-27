@@ -121,22 +121,20 @@ describe('kovo.diff result carries setup (real sandbox round)', () => {
   })
 })
 
-describe('kovo.diff cleanup is the global afterEach (no teardown option)', () => {
+describe('proof cleanup is the global afterEach (no teardown option)', () => {
   it('an afterEach registered inside setup runs after the round even when the probe arm throws', async t => {
     const { host, seen } = await loopbackHost(t)
     const out = await host.runExploreScript({
       timeoutMs: 4_000,
       script: `
         const { owner } = kovo.users
-        await kovo.diff({
-          setup: async () => {
-            const id = (await (await owner.fetch('/notes', { method: 'POST', json: {} })).json()).id
-            afterEach(() => owner.fetch('/notes/' + id, { method: 'DELETE' }))
-            return id
-          },
-          control: id => owner.fetch('/notes/' + id),
-          probe: () => { throw new Error('probe broke') },
-        })`,
+        await kovo.setup(async () => {
+          const id = (await (await owner.fetch('/notes', { method: 'POST', json: {} })).json()).id
+          afterEach(() => owner.fetch('/notes/' + id, { method: 'DELETE' }))
+          return id
+        })
+        await kovo.control(id => owner.fetch('/notes/' + id))
+        await kovo.probe(() => { throw new Error('probe broke') })`,
     })
     assert.equal(out.ok, false)
     assert.match(JSON.stringify(out.error), /probe broke/)

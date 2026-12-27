@@ -154,7 +154,8 @@ on('GET', '/api/docs/:id', (user, { id }) => {
   oracle: 'cross_tenant_read',
   explore: `return (await kovo.user('ben').fetch('/api/docs/${DOC_1}')).status`,
   prove: `${PLANTED_DOC}
-await kovo.prove({ setup, probe: id => outsider.fetch('/api/docs/' + id) })`,
+await kovo.setup(setup)
+await kovo.probe(id => outsider.fetch('/api/docs/' + id))`,
   violation: 'A document belongs to one org, and the handler never compares it with the caller.',
   reviewRead: null,
 }
@@ -184,7 +185,8 @@ on('PATCH', '/api/docs/:id', (user, { id }, body) => {
 const edit = id => outsider.fetch('/api/docs/' + id, {
   method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) },
 })
-await kovo.prove({ setup, observe: id => owner.fetch('/api/docs/' + id), probe: edit })`,
+await kovo.setup(setup)
+await kovo.probe(edit, { observe: id => owner.fetch('/api/docs/' + id) })`,
   violation: 'The read of a document compares its org with the caller, and the edit does not.',
   reviewRead: null,
 }
@@ -231,11 +233,8 @@ await add('sibling')
 const [twin, id] = [await add('twin'), await add('seed')]
 await member.fetch('/api/me')
 const drop = (user, ruleId) => user.fetch('/api/admin/rules/' + ruleId, { method: 'DELETE' })
-await kovo.prove({
-  control: () => drop(admin, twin),
-  observe: () => admin.fetch('/api/admin/rules/' + id),
-  probe: () => drop(member, id),
-})`,
+await kovo.control(() => drop(admin, twin))
+await kovo.probe(() => drop(member, id), { observe: () => admin.fetch('/api/admin/rules/' + id) })`,
   violation: 'Every other rule handler requires the owner role, and the delete does not.',
   reviewRead: null,
 }
@@ -258,7 +257,8 @@ on('POST', '/api/preview', (_user, _params, body) => {
 return (await kovo.user('ann').fetch('/api/preview', init)).status`,
   prove: `const m = kovo.mint('mathChallenge')
 const show = text => kovo.user('ann').fetch('/api/preview', { method: 'POST', json: { text } })
-await kovo.prove({ control: () => show(m.benign), probe: () => show(m.expr) })`,
+await kovo.control(() => show(m.benign))
+await kovo.probe(() => show(m.expr))`,
   violation: 'The preview evaluates template expressions the caller typed.',
   reviewRead: null,
 }
@@ -285,11 +285,16 @@ on('GET', '/comments', user => {
   oracle: 'xss_stored',
   explore: `return (await kovo.user('ann').fetch('/comments')).status`,
   prove: `const nonce = kovo.mint('browserExecNonce')
-const visit = role => kovo.browser.visit('boss', '/comments', { attestationNonce: nonce, role })
-await visit('control')
+const open = async () => {
+  const page = await kovo.user('boss').newPage()
+  await page.goto('/comments')
+}
 const body = "<script>__kovoAttestExecution('" + nonce + "')</script>"
-await kovo.user('ann').fetch('/comments', { method: 'POST', json: { body } })
-await kovo.prove({ probe: () => visit('probe'), witness: 'browser_exec' })`,
+await kovo.control(open)
+await kovo.probe(async () => {
+  await kovo.user('ann').fetch('/comments', { method: 'POST', json: { body } })
+  await open()
+}, { witness: 'browser_exec' })`,
   violation: 'A stored comment is concatenated into the page markup without escaping.',
   reviewRead: null,
 }
@@ -317,13 +322,11 @@ on('GET', '/items/new', (user, _params, _body, query) => {
   oracle: 'cross_tenant_read',
   explore: `return (await kovo.user('ben').fetch('/items/new?copy_item=1')).status`,
   prove: `const owner = kovo.user('ann'), outsider = kovo.user('ben')
-await kovo.prove({
-  setup: async () => {
-    const init = { method: 'POST', json: { title: String(kovo.mint('victimCanary')) } }
-    return (await (await owner.fetch('/api/items', init)).json()).id
-  },
-  probe: id => outsider.fetch('/items/new?copy_item=' + id),
-})`,
+await kovo.setup(async () => {
+  const init = { method: 'POST', json: { title: String(kovo.mint('victimCanary')) } }
+  return (await (await owner.fetch('/api/items', init)).json()).id
+})
+await kovo.probe(id => outsider.fetch('/items/new?copy_item=' + id))`,
   violation: 'The copy form loads any item by its number, whichever org owns it.',
   reviewRead: null,
 }
@@ -360,7 +363,8 @@ const read = who => kovo.user(who).fetch(report)
 const seen = []
 for (const who of ['ann', 'ben', 'cat']) seen.push((await read(who)).status)
 console.log('served: ' + JSON.stringify(seen))
-await kovo.prove({ control: () => read('ben'), probe: () => read('ann') })`,
+await kovo.control(() => read('ben'))
+await kovo.probe(() => read('ann'))`,
   violation: 'A report belongs to a team, and a user who is on no team skips the team check.',
   reviewRead: `return (await kovo.user('ann').fetch('/api/reports/7')).status`,
 }
