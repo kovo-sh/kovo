@@ -18,7 +18,7 @@ export function assertImageStageArgv(argv: readonly string[], side: ImageStageSi
     throw new Error(`SANDBOX-RULE violation image stage (${side}): ${detail}`)
   }
   if (group !== 'image' || verb !== wantVerb || flag !== wantFlag)
-    fail(`expected image ${wantVerb} ${wantFlag} <archive>, got "${argv.slice(0, 3).join(' ')}"`)
+    fail(`expected image ${wantVerb} ${wantFlag} <archive>, got "${group} ${verb} ${flag}"`)
   const problem = vmHostPathProblem(archive)
   if (problem !== null) fail(`archive ${problem}`)
   if (side === 'guest_engine') {

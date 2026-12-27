@@ -50,8 +50,6 @@ function refuse(code: VmViolationCode, detail: string): never {
 
 // @syntactic-regex: wire-grammar host path free of QEMU option (`,`), shell-word (space, quote) and list (`:`) syntax
 const PLAIN_ABSOLUTE_PATH = /^\/[A-Za-z0-9._+/-]+$/
-// @syntactic-regex: wire-grammar canonical positive decimal
-const POSITIVE_DECIMAL = /^[1-9][0-9]*$/
 // @syntactic-regex: wire-grammar RFC 9562 UUID text form
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
@@ -103,7 +101,8 @@ const hostPath =
 const positive =
   (what: string): ValueCheck =>
   value => {
-    if (!POSITIVE_DECIMAL.test(value) || !Number.isSafeInteger(Number(value)))
+    const n = Number(value)
+    if (!Number.isSafeInteger(n) || n < 1 || String(n) !== value)
       refuse('malformed', `${what} "${value}" must be a positive integer`)
   }
 /** `<n>M`: one spelling of a RAM size, so `-m` and the backend compare as text. */
@@ -155,7 +154,11 @@ function checkPort(value: string, what: string): void {
   if (Number(value) > 65_535) refuse('malformed', `${what} "${value}" is not a TCP port`)
 }
 
-const LOADERS: readonly string[] = ['ld-musl-x86_64.so.1', 'ld-musl-aarch64.so.1']
+type MuslLoader = 'ld-musl-x86_64.so.1' | 'ld-musl-aarch64.so.1'
+const LOADERS: ReadonlySet<string> = new Set<MuslLoader>([
+  'ld-musl-x86_64.so.1',
+  'ld-musl-aarch64.so.1',
+])
 
 /** `tcp:10.0.2.<n>:<port>-cmd:<ld-musl> --library-path <dirs> <socat> - UNIX-CONNECT:<socket>` */
 const checkGuestForward: ValueCheck = value => {
@@ -174,12 +177,13 @@ const checkGuestForward: ValueCheck = value => {
   const words = target.slice('cmd:'.length).split(' ')
   const [loader = '', flag, libraryPath = '', socat = '', stdio, connect = ''] = words
   const unix = 'UNIX-CONNECT:'
+  const muslLoader = LOADERS.has(basename(loader))
   if (
     words.length !== 6 ||
     flag !== '--library-path' ||
     stdio !== '-' ||
     !connect.startsWith(unix) ||
-    !LOADERS.includes(basename(loader)) ||
+    !muslLoader ||
     basename(socat) !== 'socat'
   )
     refuse('forbidden_value', `guestfwd command "${target}" is not the ld-musl socat launcher`)
@@ -216,7 +220,12 @@ const USER_NET_ROWS: readonly OptionRow[] = [
   { key: 'guestfwd', check: checkGuestForward, arity: 'any' },
 ]
 
-const DEVICE_ROWS: ReadonlyMap<string, readonly OptionRow[]> = new Map([
+type VmDeviceDriver = 'virtio-blk-pci' | 'virtio-net-pci' | 'virtio-rng-pci' | 'vmgenid'
+/** Every VM has each of these exactly once. */
+const DEVICE_ROWS: ReadonlyMap<string, readonly OptionRow[]> = new Map<
+  VmDeviceDriver,
+  readonly OptionRow[]
+>([
   ['virtio-blk-pci', [one('drive', exactly('disk drive', VM_DISK_NODE))]],
   ['virtio-net-pci', [one('netdev', exactly('network device', VM_NET_ID))]],
   ['virtio-rng-pci', []],
@@ -230,8 +239,29 @@ const DEVICE_ROWS: ReadonlyMap<string, readonly OptionRow[]> = new Map([
   ],
 ])
 
-/** Every flag with one value and its check; all but `optional` ones must appear exactly once. */
-const VALUE_FLAGS: ReadonlyMap<string, { check: ValueCheck; arity: OptionRow['arity'] }> = new Map([
+type QemuValueFlag =
+  | '-machine'
+  | '-accel'
+  | '-cpu'
+  | '-smp'
+  | '-m'
+  | '-L'
+  | '-object'
+  | '-blockdev'
+  | '-netdev'
+  | '-device'
+  | '-qmp'
+  | '-serial'
+  | '-display'
+  | '-pidfile'
+  | '-incoming'
+interface FlagRow {
+  readonly check: ValueCheck
+  readonly arity: OptionRow['arity']
+}
+
+/** Every flag with one value and its check. */
+const VALUE_FLAGS: ReadonlyMap<string, FlagRow> = new Map<QemuValueFlag, FlagRow>([
   ['-machine', { check: exactly('machine', `q35,memory-backend=${VM_RAM_ID}`), arity: 'one' }],
   ['-accel', { check: exactly('accelerator', 'kvm'), arity: 'one' }],
   ['-cpu', { check: exactly('cpu', 'host'), arity: 'one' }],
@@ -248,7 +278,12 @@ const VALUE_FLAGS: ReadonlyMap<string, { check: ValueCheck; arity: OptionRow['ar
   ['-pidfile', { check: hostPath('pidfile'), arity: 'one' }],
   ['-incoming', { check: exactly('incoming', 'defer'), arity: 'optional' }],
 ])
-const BARE_FLAGS: readonly string[] = ['-nodefaults', '-no-user-config', '-daemonize']
+type QemuBareFlag = '-nodefaults' | '-no-user-config' | '-daemonize'
+const BARE_FLAGS: ReadonlySet<string> = new Set<QemuBareFlag>([
+  '-nodefaults',
+  '-no-user-config',
+  '-daemonize',
+])
 
 function options(what: string, rows: readonly OptionRow[]): ValueCheck {
   return value => void checkOptions(what, value.split(','), rows)
@@ -301,7 +336,7 @@ export function assertSandboxRuleVmArgv(argv: readonly string[]): void {
     const flag = argv[i] ?? ''
     const spec = VALUE_FLAGS.get(flag)
     if (spec === undefined) {
-      if (!BARE_FLAGS.includes(flag)) refuse('flag_not_allowlisted', flag)
+      if (!BARE_FLAGS.has(flag)) refuse('flag_not_allowlisted', flag)
       if (seen.has(flag)) refuse('repeated', flag)
       seen.set(flag, [])
       continue

@@ -32,24 +32,27 @@ export interface QmpEvent {
 }
 export type QmpEventResult = { readonly kind: 'ok'; readonly event: QmpEvent } | QmpFailure
 
-type NoArguments = Record<string, never>
+type QmpLiveCommand =
+  | 'query-status'
+  | 'query-migrate'
+  | 'stop'
+  | 'cont'
+  | 'quit'
+  | 'migrate-incoming'
 /** Every command a live session runs, with its exact arguments. */
-export interface QmpLiveCommands {
-  readonly 'query-status': NoArguments
-  readonly 'query-migrate': NoArguments
-  readonly stop: NoArguments
-  readonly cont: NoArguments
-  readonly quit: NoArguments
-  readonly 'migrate-incoming': { readonly uri: VmFileMigrationUri }
+export type QmpLiveCommands = {
+  readonly [K in QmpLiveCommand]: K extends 'migrate-incoming'
+    ? { readonly uri: VmFileMigrationUri }
+    : Record<string, never>
 }
-const LIVE_COMMANDS: { readonly [K in keyof QmpLiveCommands]: true } = {
-  'query-status': true,
-  'query-migrate': true,
-  stop: true,
-  cont: true,
-  quit: true,
-  'migrate-incoming': true,
-}
+const LIVE_COMMANDS: ReadonlySet<string> = new Set<QmpLiveCommand>([
+  'query-status',
+  'query-migrate',
+  'stop',
+  'cont',
+  'quit',
+  'migrate-incoming',
+])
 
 export interface QmpLiveSession {
   readonly state: 'live'
@@ -259,7 +262,12 @@ function aborted(signal: AbortSignal): QmpFailure {
   return { kind: 'error', reason: `QMP wait aborted: ${detail}`, poisoned: false }
 }
 
-const MIGRATION_ENDS: readonly unknown[] = ['completed', 'failed', 'cancelled']
+type MigrationEnd = 'completed' | 'failed' | 'cancelled'
+const MIGRATION_ENDS: ReadonlySet<unknown> = new Set<MigrationEnd>([
+  'completed',
+  'failed',
+  'cancelled',
+])
 
 async function migrate(
   qmp: CorrelatedQmp,
@@ -269,7 +277,7 @@ async function migrate(
   // Listen before asking: a small VM completes before the command's own reply is read.
   const waiting = new AbortController()
   const ended = qmp.waitFor(
-    e => e.event === 'MIGRATION' && MIGRATION_ENDS.includes(e.data.status),
+    e => e.event === 'MIGRATION' && MIGRATION_ENDS.has(e.data.status),
     AbortSignal.any([signal, waiting.signal]),
   )
   const started = await qmp.run('migrate', { uri })
@@ -307,7 +315,7 @@ function liveSession(qmp: CorrelatedQmp): QmpLiveSession {
     state: 'live',
     execute: async (command, args) => {
       if (migrated) return spent(command)
-      if (!Object.hasOwn(LIVE_COMMANDS, command))
+      if (!LIVE_COMMANDS.has(command))
         return { kind: 'error', reason: `QMP command ${command} is not allowed`, poisoned: false }
       if ('uri' in args) assertVmFileMigrationUri(String(args.uri))
       return qmp.run(command, args)

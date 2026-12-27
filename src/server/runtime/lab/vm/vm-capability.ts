@@ -54,17 +54,13 @@ export interface HostVmProbeInput {
 const errorCode = (err: unknown): string =>
   err instanceof Error ? ((err as NodeJS.ErrnoException).code ?? err.message) : String(err)
 
-/** Open the device read-write, exactly what QEMU does. */
-async function kvmProblem(
-  device: string,
-): Promise<{ reason: 'kvm_absent' | 'kvm_denied'; detail: string } | null> {
+/** Open the device read-write, exactly what QEMU does; the error code when that fails. */
+async function kvmOpenError(device: string): Promise<string | null> {
   try {
     await (await open(device, 'r+')).close()
     return null
   } catch (err) {
-    const code = errorCode(err)
-    const absent = code === 'ENOENT' || code === 'ENXIO' || code === 'ENODEV'
-    return { reason: absent ? 'kvm_absent' : 'kvm_denied', detail: `${device}: ${code}` }
+    return errorCode(err)
   }
 }
 
@@ -98,8 +94,11 @@ async function probe(input: HostVmProbeInput): Promise<HostVmCapability> {
     detail,
   })
   if (input.platform !== 'linux') return cold('non_linux', `host platform is ${input.platform}`)
-  const kvm = await kvmProblem(input.kvmDevice)
-  if (kvm !== null) return cold(kvm.reason, kvm.detail)
+  const kvm = await kvmOpenError(input.kvmDevice)
+  if (kvm !== null) {
+    const absent = kvm === 'ENOENT' || kvm === 'ENXIO' || kvm === 'ENODEV'
+    return cold(absent ? 'kvm_absent' : 'kvm_denied', `${input.kvmDevice}: ${kvm}`)
+  }
 
   const { artifactRoot: root, arch } = input
   const loader = join(root, 'lib', `ld-musl-${arch}.so.1`)

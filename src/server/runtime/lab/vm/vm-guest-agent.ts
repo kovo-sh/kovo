@@ -36,7 +36,7 @@ type VmGuestOperation =
 
 const helloSchema = z.strictObject({ v: z.literal(1), challenge: z.hex().min(32) })
 const sealedSchema = z.strictObject({ body: z.string(), mac: z.hex().length(64) })
-const nanoseconds = z.string().regex(/^[1-9][0-9]*$/)
+const nanoseconds = z.coerce.bigint().positive()
 const clockReply = z.strictObject({ ok: z.literal(true), realtimeNs: nanoseconds })
 const generationReply = z.strictObject({ ok: z.literal(true), generationId: z.guid() })
 const acceptedReply = z.strictObject({ ok: z.literal(true) })
@@ -170,7 +170,7 @@ async function clock(
   const hostBeforeNs = hostRealtimeNs()
   const reply = await ask(target, operation(hostBeforeNs), clockReply, signal)
   return {
-    guestRealtimeNs: BigInt(reply.realtimeNs),
+    guestRealtimeNs: reply.realtimeNs,
     hostBeforeNs,
     hostAfterNs: hostRealtimeNs(),
   }

@@ -4,11 +4,11 @@
  */
 import assert from 'node:assert/strict'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
-import { createServer } from 'node:net'
 import type { Socket } from 'node:net'
 import { connect } from 'node:net'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { assertImageStageArgv } from '../src/server/runtime/lab/sandbox-rule-image-stage.ts'
 import {
   SandboxRuleVmViolation,
@@ -23,6 +23,7 @@ import type {
 } from '../src/server/runtime/lab/vm/qmp-session.ts'
 import { buildCanonicalVmArgv } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import type { VmMachineSpec } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
+import { fromTest } from './helpers/disposable.ts'
 
 const RUN = '/data/runs/app-a'
 const ROOT = '/data/vm/root'
@@ -207,7 +208,7 @@ async function qmpServer(
   answer: (request: Request, send: (message: unknown) => void) => void,
 ): Promise<{ stream: Socket; requests: Request[] }> {
   const requests: Request[] = []
-  const server = createServer(socket => {
+  const serve = (socket: Socket): void => {
     const send = (message: unknown): void => void socket.write(`${JSON.stringify(message)}\r\n`)
     socket.on('error', () => socket.destroy())
     send({ QMP: { version: {}, capabilities: [] } })
@@ -223,14 +224,11 @@ async function qmpServer(
         else answer(request, send)
       }
     })
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as { port: number }
-  const stream = connect({ host: '127.0.0.1', port })
-  t.after(() => {
-    stream.destroy()
-    server.close()
-  })
+  }
+  const server = await listenDisposableStream(fromTest(t), serve, {})
+  assert.ok(server.kind === 'tcp')
+  const stream = connect({ host: '127.0.0.1', port: server.port })
+  t.after(() => stream.destroy())
   return { stream, requests }
 }
 

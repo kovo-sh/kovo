@@ -5,14 +5,17 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
-import { connect, createServer } from 'node:net'
+import { connect } from 'node:net'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
-import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
+import {
+  listenDisposable,
+  listenDisposableStream,
+} from '../src/server/runtime/disposable-handles.ts'
 import { resolveLabContainerCgroup } from '../src/server/runtime/lab/lab-cgroup-resolver.ts'
 import { labExtServicesBinding } from '../src/server/runtime/lab/lab-ext-binding.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
@@ -32,6 +35,7 @@ import {
   vmGuestDockerRunner,
   vmGuestMac,
 } from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
+import { fromTest } from './helpers/disposable.ts'
 
 const RUN_ID = 'run-vm-clones'
 /** Every clone's app container woke with this address. */
@@ -295,7 +299,7 @@ async function guestAgent(t: TestContext, key: Buffer, forge = false) {
   let clockNs = 1_000_000_000n
   // Frozen random state: every connection opens with the same challenge.
   const challenge = 'ab'.repeat(16)
-  const server = createServer(socket => {
+  const serve = (socket: Socket): void => {
     socket.on('error', () => socket.destroy())
     socket.write(`${JSON.stringify({ v: 1, challenge })}\n`)
     socket.once('data', (chunk: Buffer) => {
@@ -318,11 +322,10 @@ async function guestAgent(t: TestContext, key: Buffer, forge = false) {
       socket.write(`${JSON.stringify(sealed)}\n`)
       if (request.op === 'docker_forward') socket.on('data', data => socket.write(`echo ${data}`))
     })
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => server.close())
-  const { port } = server.address() as { port: number }
-  return { target: { hostPort: port, key }, refused, generationId }
+  }
+  const server = await listenDisposableStream(fromTest(t), serve, {})
+  assert.ok(server.kind === 'tcp')
+  return { target: { hostPort: server.port, key }, refused, generationId }
 }
 
 test('the guest agent steps the clock, reads vmgenid, and refuses a wrong key or a replayed reply', async t => {
