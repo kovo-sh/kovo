@@ -19,6 +19,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { bothRoles } from './helpers/review-offer.ts'
+import * as exploreIntake from '../src/server/verify/leads/explore-lead-admission.ts'
 import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -75,6 +76,7 @@ describe('real CLI', { concurrency: true }, () => {
       total: RECALL_MISS_CASES.length,
       tpPassed: RECALL_MISS_CASES.length,
       cleanTwinFps: 0,
+      retired: 0,
       failures: [],
     })
     assert.deepEqual(report.exportTwin, { vulnerableAdmitted: true, cleanTwinFps: 0, failures: [] })
@@ -188,6 +190,23 @@ function swapped(c: RecallMissCase, side: 'clean_is_vulnerable' | 'vulnerable_is
       return { ...c, ...pick(c.vulnerable, c.clean) }
   }
 }
+
+test('explore pairs are retired only when their intake is deleted; an intake that admits nothing is a recall miss', () => {
+  const of = (explore: Parameters<typeof recallMissReplay>[1]) =>
+    recallMissReplay(RECALL_MISS_CASES, explore)
+  const explorePairs = RECALL_MISS_CASES.filter(c => c.kind === 'explore_unproved').length
+  const n = RECALL_MISS_CASES.length
+  const live = recallMissReplay(RECALL_MISS_CASES)
+  assert.deepEqual([live.total, live.tpPassed, live.retired], [n, n, 0])
+  const deleted = of(null)
+  assert.deepEqual([deleted.tpPassed, deleted.retired], [n - explorePairs, explorePairs])
+  assert.deepEqual([deleted.total, deleted.failures], [n - explorePairs, []])
+  const blind = of({
+    ...exploreIntake,
+    selectUnprovedExploreLeads: () => ({ leads: [], drops: [] }) as never,
+  })
+  assert.deepEqual([blind.total, blind.retired, blind.failures.length], [n, 0, explorePairs])
+})
 
 test('non-vacuous: a vulnerable clean twin is an FP; a clean vulnerable twin is a recall miss', () => {
   const n = RECALL_MISS_CASES.length
