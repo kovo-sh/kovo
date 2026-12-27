@@ -160,9 +160,21 @@ export function roundCrossSiteRecordsOf(state: RoundState): readonly CrossSiteRo
   return roundRecords.get(state) ?? []
 }
 
-/** Keep one `kovo.diff` cross-site call's raw pages + `observe` exchanges for round settlement (dropped on teardown). */
+/**
+ * Keep one `kovo.diff` cross-site call's raw pages + `observe` exchanges for round settlement (dropped on teardown), and
+ * its window as a probe phase of the round.
+ */
 export function recordCrossSiteDiffInput(state: RoundState, input: CrossSiteDiffWindowInput): void {
   const known = roundDiffInputs.get(state)
+  state.phases.records.push({
+    phase: 'probe',
+    anchor: {
+      kind: 'cross_site_window',
+      windowId: `${state.session}:window:${known?.length ?? 0}`,
+    },
+    beforeRead: input.victimBefore?.exchangeId ?? null,
+    afterRead: input.victimAfter?.exchangeId ?? null,
+  })
   if (known !== undefined) return void known.push(input)
   roundDiffInputs.set(state, [input])
   state.deferred.push(() => roundDiffInputs.delete(state))

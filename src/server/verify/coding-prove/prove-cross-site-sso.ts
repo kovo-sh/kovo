@@ -557,13 +557,15 @@ function controlPreCallbackOf(
 interface AttackerCallbackCandidate {
   readonly browserContextId: string
   readonly callbackUrl: string
+  /** `location`: a `Location` answer named the URL; `visited`: the context only requested it. */
+  readonly minted: 'location' | 'visited'
   /** The recorded round exchange whose `Location` minted the callback (`null`: minted in a Chromium page). */
   readonly exchangeId: string | null
 }
 
 function collectAttackerCallbacks(
-  core: ProveHostCore,
-  state: RoundState,
+  { targetOrigin }: Pick<ProveHostCore, 'targetOrigin'>,
+  state: Pick<RoundState, 'exchanges' | 'session'>,
   pages: readonly SsoPageRef[],
 ): readonly AttackerCallbackCandidate[] {
   const out: AttackerCallbackCandidate[] = []
@@ -572,23 +574,24 @@ function collectAttackerCallbacks(
     browserContextId: string,
     rawUrl: string,
     base: string,
+    minted: AttackerCallbackCandidate['minted'],
     exchangeId: string | null,
   ): void => {
     const resolved = URL.parse(rawUrl, base)
-    if (resolved === null || resolved.origin !== core.targetOrigin) return
-    const key = `${browserContextId}\0${resolved.href}`
+    if (resolved === null || resolved.origin !== targetOrigin) return
+    const key = `${browserContextId}\0${minted}\0${resolved.href}`
     if (seen.has(key)) return
     seen.add(key)
-    out.push({ browserContextId, callbackUrl: resolved.href, exchangeId })
+    out.push({ browserContextId, callbackUrl: resolved.href, minted, exchangeId })
   }
   for (const page of pages) {
     if (!page.session.authenticated) continue
     for (const entry of witnessedExchangesOf(page.session.wireLog())) {
       const ex = entry.exchange
       for (const loc of headerValuesCI(ex.responseHeaders, 'location')) {
-        push(page.session.browserContextId, loc, ex.url, null)
+        push(page.session.browserContextId, loc, ex.url, 'location', null)
       }
-      push(page.session.browserContextId, ex.url, core.targetOrigin, null)
+      push(page.session.browserContextId, ex.url, targetOrigin, 'visited', null)
     }
   }
   for (const ex of state.exchanges) {
@@ -601,9 +604,26 @@ function collectAttackerCallbacks(
     const loc = Object.entries(ex.responseHeaders).find(
       ([k]) => k.toLowerCase() === 'location',
     )?.[1]
-    if (loc !== undefined) push(ctxId, loc.trim(), base, ex.exchangeId)
+    if (loc !== undefined) push(ctxId, loc.trim(), base, 'location', ex.exchangeId)
   }
   return out
+}
+
+/**
+ * Whether an unauthenticated page of the round requested a relying-party URL an authenticated context of it minted: the
+ * callback request {@link judgeCrossSiteSso3B} judges. Only a `Location` answer mints one here: a URL two pages merely
+ * both visited is no callback.
+ */
+export function replaysMintedCallback(
+  state: Pick<RoundState, 'exchanges' | 'session'>,
+  pages: readonly SsoPageRef[],
+): boolean {
+  return pages.some(page => {
+    if (page.session.authenticated) return false
+    const minted = collectAttackerCallbacks(page, state, pages).filter(c => c.minted === 'location')
+    const urls = new Set(minted.map(c => c.callbackUrl))
+    return witnessedExchangesOf(page.session.wireLog()).some(e => urls.has(e.exchange.url))
+  })
 }
 
 /** Judge SSO 3B (`sso_login_csrf`) from recorded round facts through `evaluateBrowserSso`. */

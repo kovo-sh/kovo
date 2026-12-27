@@ -448,16 +448,21 @@ describe('the cross-site candidate a round seals', () => {
     assert.deepEqual(candidatesOf(factsOf(NO_CROSS_SITE_SURFACE)), [])
   })
 
-  test('a kovo.prove call keeps its own claim: no cross-site oracle joins the set', () => {
+  test('a kovo.prove call never suppresses the recording: exactly its one oracle joins the set', () => {
+    const all: readonly string[] = SURFACES.map(([, oracle]) => oracle)
     for (const [surface, oracle] of SURFACES) {
-      const facts = factsOf(surface, { proveCalls: 1 })
-      assert.equal(candidatesOf(facts).includes(oracle), false, oracle)
+      const names = candidatesOf(factsOf(surface, { proveCalls: 1 }))
+      assert.deepEqual(
+        names.filter(n => all.includes(n)),
+        [oracle],
+      )
     }
   })
 
-  test('pages opened under a script-execution nonce are no SSO callback', () => {
+  test('pages opened under a script-execution nonce are no SSO callback and no forged request', () => {
     const mintKinds = new Set(['browserExecNonce'])
-    assert.deepEqual(candidatesOf(factsOf({ kind: 'sso_callback' }, { mintKinds })), [])
+    for (const [surface] of SURFACES.filter(([s]) => s.kind !== 'ws_upgrade'))
+      assert.deepEqual(candidatesOf(factsOf(surface, { mintKinds })), [], JSON.stringify(surface))
   })
 })
 

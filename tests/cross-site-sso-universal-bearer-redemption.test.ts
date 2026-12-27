@@ -1,8 +1,9 @@
 /**
  * A bare `kovo-run --prove` settles an SSO callback recording, so it must also admit the captured token the way a
  * declared `browser_sso` round does: `anon.fetch` presenting it as `Authorization: Bearer`, through the REAL run broker
- * and real Chromium. The clean twin, a forged token and a leaked vault credential never confirm, and a round that marks
- * a `kovo.prove` probe never turns the captured bearer into an anonymous-access finding (0 FP).
+ * and real Chromium. The clean twin, a forged token and a leaked vault credential never confirm. A `kovo.prove` probe
+ * marked before or after the redemption (the round's `ProbeAnchor`) changes neither: the recording confirms the leak
+ * alone, and the captured bearer never becomes an anonymous-access finding (0 FP).
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
@@ -22,11 +23,18 @@ import {
 const DENIED = /Header "Authorization" cannot be set directly/
 const REGISTERED = 'coding_prove.cross_site_token.registered'
 
-/** `FRAGMENT_BEARER_SCRIPT` with one statement replaced (a script edit that no longer applies fails the suite). */
-function scriptWith(statement: string, replacement: string): string {
-  assert.equal(FRAGMENT_BEARER_SCRIPT.split(statement).length, 2, statement)
-  return FRAGMENT_BEARER_SCRIPT.replace(statement, () => replacement)
+/** `script` with one statement replaced (a script edit that no longer applies fails the suite). */
+function scriptWith(
+  statement: string,
+  replacement: string,
+  script = FRAGMENT_BEARER_SCRIPT,
+): string {
+  assert.equal(script.split(statement).length, 2, statement)
+  return script.replace(statement, () => replacement)
 }
+
+/** The credential-free read the leak is judged against. */
+const ANON_BASELINE = "await anon.fetch('/api/me')\n"
 
 /** The redeemed read itself marked as the probe, beside the owner's served read and the refused anonymous one. */
 const MARKED_REDEMPTION_SCRIPT = scriptWith(
@@ -36,11 +44,19 @@ const MARKED_REDEMPTION_SCRIPT = scriptWith(
     await kovo.prove({ probe: me, control })`,
 )
 
-/** A probe marked before the cross-site page opens: the round's claim is that probe. */
+/** The same marked redemption with no credential-free baseline: the leak lacks its control, so only the probe is judged. */
+const MARKED_REDEMPTION_NO_BASELINE_SCRIPT = scriptWith(ANON_BASELINE, '', MARKED_REDEMPTION_SCRIPT)
+
+/** The credential-free baseline marked as the probe, before the cross-site page opens. */
 const MARKED_FIRST_SCRIPT = scriptWith(
-  "await anon.fetch('/api/me')\n",
+  ANON_BASELINE,
   "await kovo.prove({ probe: await anon.fetch('/api/me') })\n",
 )
+
+const MARKED_SCRIPTS = [
+  ['before the page opens', MARKED_FIRST_SCRIPT],
+  ['on the redeemed read', MARKED_REDEMPTION_SCRIPT],
+] as const
 
 describe('universal --prove: 3A bearer redemption through the real run broker (real Chromium)', () => {
   const apps: BearerApp[] = []
@@ -106,18 +122,52 @@ describe('universal --prove: 3A bearer redemption through the real run broker (r
     assert.ok(!out.counters.includes(REGISTERED))
   })
 
-  test('a round that already marked a probe registers nothing', async t => {
+  for (const [where, script] of MARKED_SCRIPTS) {
+    test(`a probe marked ${where} keeps the leak claim, and only that claim confirms`, async t => {
+      if (chromiumGap) return t.skip(chromiumGap)
+      const out = await run(BEARER_NO_DEFENSES, script)
+      assert.equal(out.result.confirmed, true, JSON.stringify(out.result, null, 2))
+      // Every settled round names the one confirming oracle: never an anonymous-access finding.
+      assert.equal(out.result.oracle, 'browser_sso')
+      const settled = out.counters.filter(c => c.startsWith('coding_prove.universal.settled.'))
+      assert.deepEqual(settled, Array(2).fill('coding_prove.universal.settled.browser_sso'))
+      assert.match(JSON.stringify(out.result.receipt), /"vulnClass":"sso_credential_leak"/)
+      assert.equal(out.admitted, 2, 'one broker admission per proof round')
+    })
+
+    test(`a probe marked ${where} never confirms on a twin that leaks nothing redeemable (0 FP)`, async t => {
+      if (chromiumGap) return t.skip(chromiumGap)
+      const clean = await run({ ...BEARER_NO_DEFENSES, registeredRedirectOnly: true }, script)
+      assert.equal(clean.notes['leaked'], 'no')
+      const vault = await run({ ...BEARER_NO_DEFENSES, tokenIsSessionId: true }, script)
+      assert.match(vault.notes['redeemed'] ?? '', DENIED)
+      assert.ok(!vault.counters.includes(REGISTERED))
+      const forged = await run(BEARER_NO_DEFENSES, script, { present: 'forged' })
+      assert.match(forged.notes['redeemed'] ?? '', DENIED)
+      for (const out of [clean, vault, forged]) {
+        assert.equal(out.result.confirmed, false, JSON.stringify(out.result, null, 2))
+        assert.equal(out.app.bearerReads.count, 0)
+        assert.equal(out.admitted, 0)
+      }
+    })
+  }
+
+  test('a round that declared another oracle registers nothing', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const out = await run(BEARER_NO_DEFENSES, MARKED_FIRST_SCRIPT)
-    assert.equal(out.result.confirmed, false, JSON.stringify(out.result, null, 2))
-    assert.equal(out.notes['leaked'], 'yes')
-    assert.match(out.notes['redeemed'] ?? '', DENIED)
-    assert.ok(!out.counters.some(c => c.startsWith('coding_prove.cross_site_token.')))
+    for (const [where, script] of MARKED_SCRIPTS) {
+      const out = await runBearerScript(apps, BEARER_NO_DEFENSES, script, {
+        oracle: 'missing_authentication',
+      })
+      assert.equal(out.result.confirmed, false, `${where}: ${JSON.stringify(out.result, null, 2)}`)
+      assert.equal(out.notes['leaked'], 'yes')
+      assert.match(out.notes['redeemed'] ?? '', DENIED)
+      assert.ok(!out.counters.some(c => c.startsWith('coding_prove.cross_site_token.')))
+    }
   })
 
   test('the redeemed read marked as the probe is never an anonymous-access finding (0 FP)', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const out = await run(BEARER_NO_DEFENSES, MARKED_REDEMPTION_SCRIPT)
+    const out = await run(BEARER_NO_DEFENSES, MARKED_REDEMPTION_NO_BASELINE_SCRIPT)
     assert.equal(out.notes['redeemed'], '200', JSON.stringify(out.result, null, 2))
     assert.ok(out.admitted > 0, 'the bearer really read the profile')
     assert.equal(out.result.confirmed, false, JSON.stringify(out.result, null, 2))

@@ -44,6 +44,7 @@ import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'
 import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import type { ProveCallRecord, UniversalSettlement } from './prove-sealed-round-facts.ts'
+import { newRoundPhaseLedger, type RoundPhaseLedger } from './prove-phase-ledger.ts'
 import type { EarlierRound } from './prove-own-earlier-round.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveOobMint } from './prove-host-ports.ts'
@@ -320,6 +321,8 @@ export interface RoundState {
   chain: RoundChainState
   /** Completed `kovo.prove` calls of the round (`prove-prove-api.ts`): the universal set settlement's witnesses. */
   readonly proveCalls: ProveCallRecord[]
+  /** The phases of the round's proof and what its probe is anchored on (`prove-phase-ledger.ts`; never a sub-round's). */
+  readonly phases: RoundPhaseLedger
   /** Every finished `kovo.settle` series of the round, in host order (`runRoundSettlePoll` seals each). */
   readonly settleSeries: SettleSeriesRecord[]
   /** What the round settles, from its declared oracle + resolved mode (the only input to host pre-probe arms). */
@@ -371,6 +374,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'openWsSockets'
   | 'chain'
   | 'proveCalls'
+  | 'phases'
   | 'settleSeries'
   | 'dbRowSnapshots'
   | 'fork'
@@ -391,6 +395,7 @@ export const newRoundExecLedgers = (): Pick<
   openWsSockets: new Set(),
   chain: { kind: 'undeclared' },
   proveCalls: [],
+  phases: newRoundPhaseLedger(),
   settleSeries: [],
   dbRowSnapshots: newDbBracketLedger(),
   fork: newSharedRoundForkLedger(),
@@ -409,7 +414,7 @@ type SubRoundLedgers = Pick<
  * THE sub-round constructor: `parent` under its `own` ledgers. The causal clock, jar-rotation listeners, secret
  * custody and WebSocket ledger are the parent's objects, so the copy shares them; `seq` is a plain number that several
  * channels increment in place, so it is bridged to the parent's (a copied value would mint colliding `seq` / `x<seq>`
- * ids). Its transcript is its own, so it opens with no adjudicated probe, no choreography and its own DB brackets (a
+ * ids). Its transcript is its own, so it opens with no adjudicated probe, no phases, no choreography and its own DB brackets (a
  * parent's bracket or settlement never answers for a hop the sub-round sent, nor the reverse).
  */
 export function subRoundOf(
@@ -421,6 +426,7 @@ export function subRoundOf(
     ...parent,
     ...own,
     probeAdjudication: null,
+    phases: newRoundPhaseLedger(),
     choreography: newRoundChoreographyState(),
     dbRowSnapshots: newDbBracketLedger(),
   }

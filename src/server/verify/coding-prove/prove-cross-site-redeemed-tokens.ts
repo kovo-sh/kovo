@@ -7,11 +7,11 @@
  * presenting a captured token as `Authorization: Bearer` is admitted on that ONE round and origin instead of
  * `forbidden_header`; any other token, round, run or origin stays refused.
  *
- * Scope: only a round whose claim is `browser_sso` registers: one that declared it, or a universal `kovo-run --prove`
- * round whose recording so far makes the SSO callback claim (`crossSiteClaimOf`, the fact its candidate settles on). A
- * universal round that already marked a `kovo.prove` probe or recorded a `kovo.diff` claims something else and registers
- * nothing. One that marks a probe after the redemption loses the SSO claim; the bearer stays on the recorded request, so
- * the other kernels read that exchange as credentialed, never as an anonymous one.
+ * Scope: a declared `browser_sso` round, or a universal `kovo-run --prove` round that opened a cross-site page; never a
+ * round that declared another oracle, nor one that minted a `browserExecNonce` (its pages deliver script-execution
+ * payloads). The round's claim is not guessed while it still runs: a marked probe or a recorded `kovo.diff` changes
+ * nothing here, since the bearer stays on the recorded request and every other kernel reads that exchange as credentialed,
+ * never as an anonymous one.
  *
  * Vault custody is never weakened: the host reads only host-witnessed callback facts (never a script value), and the
  * broker refuses every run custody digest (vault persona secrets, their history, isolated login generations, retired
@@ -24,17 +24,21 @@ import { roundCrossSitePagesOf } from './prove-cross-site-round-records.ts'
 import { trustedCrossSiteCallbackArtifacts, type SsoPageRef } from './prove-cross-site-sso.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
-import { crossSiteSurfaceOf } from './prove-cross-site-surface.ts'
 import { spec as BROWSER_SSO_ROUTE } from './oracles/browser_sso.route.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { ProveRedeemedTokenPort } from './prove-redeemed-token-custody.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { crossSiteClaimOf, roundMintKindsOf } from './prove-sealed-round-facts.ts'
+import { roundMintKindsOf } from './prove-sealed-round-facts.ts'
 
 const BROWSER_SSO_ORACLE = BROWSER_SSO_ROUTE.route[0]
 
 /** `origin\0digest` pairs already offered per round (keyed by the round object; dropped with it). */
 const OFFERED = new WeakMap<object, Set<string>>()
+
+/** The host facts the hook reads: the run's origin, its redeemed-token broker port and its counters. */
+type CrossSiteTokenHost = Pick<ProveHostCore, 'targetOrigin' | 'onCounter'> & {
+  readonly wire: Pick<ProveHostCore['wire'], 'redeemedTokens'>
+}
 
 /** The round facts one registration reads. */
 interface CrossSiteTokenRound {
@@ -83,25 +87,25 @@ function registerCrossSiteCallbackTokens(
   }
 }
 
-/** Whether the round's claim is `browser_sso` (module doc): declared, or a universal round's recording so far. */
-function claimsSsoCallback(oracle: string | undefined, round: RoundState): boolean {
-  if (oracle === undefined || !isUniversalProveOracle(oracle))
-    return resolveOracleRoute(oracle)?.canonical === BROWSER_SSO_ORACLE
-  const facts = {
-    proveCalls: round.proveCalls.length,
-    crossSite: crossSiteSurfaceOf(round),
-    mintKinds: roundMintKindsOf(round),
-  }
-  return crossSiteClaimOf(facts) === 'sso_callback'
+/** Whether the round may redeem a captured callback token (module doc). */
+function redeemsCallbacks(oracle: string | undefined, round: RoundState): boolean {
+  const admits =
+    (oracle !== undefined && isUniversalProveOracle(oracle)) ||
+    resolveOracleRoute(oracle)?.canonical === BROWSER_SSO_ORACLE
+  return (
+    admits &&
+    roundCrossSitePagesOf(round).length > 0 &&
+    !roundMintKindsOf(round).has('browserExecNonce')
+  )
 }
 
 /**
  * The sandbox `kovo.http` hook: before an anonymous dispatch on `on` (the round, or its post-verdict `afterEach`
  * sub-round) to `rawUrl`, offer the round's (`pagesOf`) trusted cross-site callback artifacts for that request origin.
- * A round that does not claim `browser_sso`, an authenticated persona or an unparseable URL registers nothing.
+ * A round out of scope (module doc), an authenticated persona or an unparseable URL registers nothing.
  */
 export function offerCrossSiteTokensBeforeDispatch(
-  core: Pick<ProveHostCore, 'wire' | 'targetOrigin' | 'onCounter'>,
+  core: CrossSiteTokenHost,
   oracle: string | undefined,
   pagesOf: RoundState,
   on: RoundState,
@@ -109,7 +113,7 @@ export function offerCrossSiteTokensBeforeDispatch(
   rawUrl: string,
 ): void {
   if (!isUnauthenticatedPersonaId(persona)) return
-  if (!claimsSsoCallback(oracle, pagesOf)) return
+  if (!redeemsCallbacks(oracle, pagesOf)) return
   const origin = URL.parse(rawUrl, core.targetOrigin)?.origin
   if (origin === undefined || origin === 'null') return
   const round = { key: on, session: on.session, pages: roundCrossSitePagesOf(pagesOf) }

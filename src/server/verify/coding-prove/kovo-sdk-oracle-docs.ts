@@ -12,7 +12,7 @@ import {
   type OracleSpec,
   type V8FamilyModeSpec,
 } from './oracle-spec-registry.ts'
-import { modeRoles } from './prove-explicit-binding-keys.ts'
+import { bindableSynonymsOf, modeRoles } from './prove-explicit-binding-keys.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 
 /** The per-oracle docs' directory under `/kovo-sdk`. */
@@ -34,7 +34,7 @@ function syntaxLine(m: OracleModeSpec): string | null {
 
 /** One registry mode: recipe, role synonyms, params, syntax, then the runnable example script. */
 function modeSection(canonical: string, m: OracleModeSpec): readonly string[] {
-  const synonyms = Object.entries(m.roleAliases).map(([r, syn]) => `${r} <- ${syn.join(', ')}`)
+  const synonyms = bindableSynonymsOf(m).map(([r, syn]) => `${r} <- ${syn.join(', ')}`)
   const syntax = syntaxLine(m)
   return [
     `## Mode ${code(m.mode)} (dialect ${code(m.dialectId)})`,

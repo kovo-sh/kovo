@@ -90,11 +90,35 @@ import {
 } from './prove-causal-slot-resolver.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import type { ProveSlotMap } from './prove-explicit-binding-keys.ts'
+import {
+  differentialOf,
+  newRoundPhaseLedger,
+  ownerPlantOf,
+  type DiffCallRecord,
+  type RoundPhaseLedger,
+} from './prove-phase-ledger.ts'
+import {
+  beforeReadbackOf,
+  hasAfterReadback,
+  NO_CONTROL,
+  NO_READBACKS,
+  runControlPhase,
+  runProbePhase,
+  runSetupPhase,
+  withoutBeforeReadback,
+  type AttributedPhase,
+  type PhaseLabel,
+  type PhaseReadbacks,
+  type PhaseRun,
+  type PhaseSpine,
+} from './prove-phase-runner.ts'
 import type { KovoPage } from './prove-playwright-page-wrap.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
+
+export type { DiffCallRecord }
 
 const DIFF_USAGE =
   'const { control, probe } = await kovo.diff({ setup?: () => s, observe?: s => owner.fetch(readUrl), ' +
@@ -102,9 +126,6 @@ const DIFF_USAGE =
   "cleanup: afterEach(() => owner.fetch(url, { method: 'DELETE' })) inside setup"
 
 const DIFF_KEYS = ['setup', 'observe', 'control', 'probe'] as const
-
-/** An attributed `kovo.diff` phase: the `kovo.bind` slot its one exchange is bound to. */
-type DiffArmLabel = 'control' | 'probe' | 'beforeRead' | 'afterRead'
 
 /** Every slot a `kovo.diff` call binds: exactly the keys of its {@link DiffCallRecord} (a tsc error otherwise). */
 const DIFF_BOUND_SLOT_KEYS: { readonly [K in keyof DiffCallRecord]: true } = {
@@ -122,19 +143,6 @@ const DIFF_BOUND_SLOT_KEYS: { readonly [K in keyof DiffCallRecord]: true } = {
 export const isDiffBoundSlot = (tag: string): tag is keyof DiffCallRecord =>
   Object.hasOwn(DIFF_BOUND_SLOT_KEYS, tag)
 
-/** One completed `kovo.diff` call: the recorded exchange id each bound slot holds (`null`: slot not bound). */
-export interface DiffCallRecord {
-  readonly victimSetup: string | null
-  /** `null`: the call declared no `control` (host-synthesized negative controls only). */
-  readonly control: string | null
-  readonly beforeRead: string | null
-  readonly probe: string
-  readonly afterRead: string | null
-}
-
-/** A `kovo.diff` phase: `setup` (unbound preparation) or an attributed arm. */
-type DiffPhase = 'setup' | DiffArmLabel
-
 /** One live page hop the round ledger committed for a page the phase opened. */
 interface DiffPageHop {
   readonly recorded: RecordedProveExchange
@@ -144,7 +152,7 @@ interface DiffPageHop {
 
 /** The active `kovo.diff` phase of the calling async context: its pages, claimable hop count and page ledger hops. */
 interface DiffArm {
-  readonly phase: DiffPhase
+  readonly phase: PhaseLabel
   readonly pages: KovoPage[]
   readonly crossSitePages: CrossSitePageRecord[]
   /** Claimable hops prepared in this phase (script, host-armed and state-changing page hops alike). */
@@ -287,27 +295,16 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
   readonly crossSite: DiffCrossSitePort
 }
 
-const PROBE_NOT_FIRST =
-  'probe sent a preparation request before its attributed request; the host arms its pre-probe negative ' +
-  "controls on the probe phase's first request: move preparation into setup"
-
 const NO_SLOTS: ProveSlotMap = Object.freeze({ single: {}, controls: [] })
 
 const misuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.diff: ${problem}`, DIFF_USAGE)
 
-/** One finished phase: its (unboxed) return value and every exchange it recorded. */
-interface DiffPhaseRun {
-  readonly value: unknown
-  /** The phase's `kovo.http` / `user.fetch` exchanges and its pages' committed hops, in host commit order (`seq`). */
-  readonly recorded: readonly RecordedProveExchange[]
+/** One finished phase of a differential, with the facts its attribution reads. */
+interface DiffPhaseRun extends PhaseRun {
   /** Page hop exchange id -> the exchange id Chromium redirected it from. */
   readonly redirects: ReadonlyMap<string, string>
-  /** Exchange ids of the phase's page hops (the rest are `kovo.http` / `user.fetch` hops). */
-  readonly pageHopIds: ReadonlySet<string>
   readonly unrecordedPageHops: number
-  /** Cross-site Mode 2 pages opened inside this phase (already drained and closed). */
-  readonly crossSitePages: readonly CrossSitePageRecord[]
 }
 
 /**
@@ -329,7 +326,7 @@ const NO_BROWSER_ARM: BrowserArmReceiptOf = () => NO_BROWSER_RECEIPT
 
 /** The one exchange a phase is attributed to (module doc); every refusal fails closed before any bind. */
 function attributedExchange(
-  label: DiffArmLabel,
+  label: AttributedPhase,
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
 ): RecordedProveExchange {
@@ -405,7 +402,7 @@ function pageHintOf(refusal: CausalSlotRefusal): string {
 
 /** Run one phase in its own arm context and an unforced recording scope; its pages close when it ends. */
 async function runDiffPhase(
-  phase: DiffPhase,
+  phase: PhaseLabel,
   fn: () => Promise<unknown>,
   onProbeHop: () => void,
   beforeCrossSiteClick: (() => Promise<void>) | null,
@@ -468,24 +465,23 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
     if (probe === null) throw misuse('probe is required')
     const [setup, control, observe] = [optional('setup'), optional('control'), optional('observe')]
     countPrimitiveCall(deps, 'diff')
-    return runDiffArms(deps, {
-      ...{ setup, control, before: observe, after: observe, probe },
+    // A `kovo.diff` marks no claim, so its phases never reach the round's own ledger.
+    return runDiffArms(deps, newRoundPhaseLedger(), {
+      setup,
+      control,
+      readbacks: observe === null ? NO_READBACKS : { kind: 'observe', observe },
+      probe,
       browserReceipt: NO_BROWSER_ARM,
     })
   }
 }
 
-/**
- * The script callbacks of one host-ordered differential: `setup > control? > before? > probe > after?`. `kovo.diff`
- * passes its one `observe` as both readbacks; `kovo.prove` passes its `before` / `after` thunks.
- */
+/** The script callbacks of one host-ordered differential: `setup > control? > before? > probe > after?`. */
 export interface DiffArmCallbacks {
   readonly setup: ScriptCallback | null
   readonly control: ScriptCallback | null
-  /** The owner readback run right before the probe (bound `beforeRead`; `null`: none). */
-  readonly before: ScriptCallback | null
-  /** The owner readback run right after the probe (bound `afterRead`; `null`: none). */
-  readonly after: ScriptCallback | null
+  /** The owner readbacks right around the probe (bound `beforeRead` / `afterRead`). */
+  readonly readbacks: PhaseReadbacks
   readonly probe: ScriptCallback
   /** Reads the `control` / `probe` receipt of a browser-execution arm ahead of the causal slot resolver. */
   readonly browserReceipt: BrowserArmReceiptOf
@@ -497,8 +493,10 @@ async function runEnrolledPhase(
   ...args: Parameters<typeof runDiffPhase>
 ): Promise<DiffPhaseRun> {
   const run = await runDiffPhase(...args)
-  if (run.crossSitePages.length > 0 && deps.crossSite.kind === 'bound')
+  if (run.crossSitePages.length > 0) {
+    if (deps.crossSite.kind !== 'bound') throw misuse('cross-site diff binding is unavailable')
     await deps.crossSite.enrol(run.crossSitePages)
+  }
   return run
 }
 
@@ -529,19 +527,41 @@ export function runDiffPhaseAlone(
 }
 
 /** Run one differential's phases in host order (module doc), binding each attributed exchange. */
-export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise<DiffResult> {
-  const { setup, control, after, probe } = arms
-  const before = arms.before !== null && deps.observesBeforeProbe() ? arms.before : null
-  let setupValue: unknown = undefined
-  const call = (fn: ScriptCallback) => () => deps.callScript(fn, [setupValue])
-  const runPhase = (...args: Parameters<typeof runDiffPhase>): Promise<DiffPhaseRun> =>
-    runEnrolledPhase(deps, ...args)
+export function runDiffArms(
+  deps: KovoDiffDeps,
+  ledger: RoundPhaseLedger,
+  arms: DiffArmCallbacks,
+): Promise<DiffResult> {
+  const { setup, control, probe } = arms
+  const readbacks =
+    beforeReadbackOf(arms.readbacks) !== null && !deps.observesBeforeProbe()
+      ? withoutBeforeReadback(arms.readbacks)
+      : arms.readbacks
   return deps.gate(async () => {
-    let planted: readonly RecordedProveExchange[] = []
+    const from = ledger.records.length
+    let setupValue: unknown = undefined
+    const spine: PhaseSpine<DiffPhaseRun> = {
+      run: (label, fn, hooks) =>
+        runEnrolledPhase(
+          deps,
+          label,
+          () => deps.callScript(fn, [setupValue]),
+          hooks.onProbeHop,
+          hooks.beforeCrossSiteClick,
+        ),
+      // A readback is always one attributed request: only the claim's own arms can be a browser execution.
+      attribute: (label, run) =>
+        attributedExchange(
+          label,
+          run,
+          label === 'control' || label === 'probe' ? arms.browserReceipt : NO_BROWSER_ARM,
+        ),
+      misuse,
+      ledger,
+    }
     if (setup !== null) {
-      const ran = await runPhase('setup', call(setup), () => {}, null)
-      setupValue = ran.value
-      planted = ran.recorded.filter(e => e.usedHandles.some(deps.isOwnerCanary))
+      const plants = (e: RecordedProveExchange) => e.usedHandles.some(deps.isOwnerCanary)
+      setupValue = (await runSetupPhase(spine, setup, plants)).value
     }
     // Slots resolved before the probe are staged, then bound in ONE call on the probe's claimed first hop (before
     // its pre-probe host arms read them), else together with the probe slot once the probe arm resolves.
@@ -553,64 +573,39 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
       if (staged !== NO_SLOTS) deps.bind(staged)
       staged = NO_SLOTS
     }
-    const runObserve = async (label: 'beforeRead' | 'afterRead') =>
-      attributedExchange(
-        label,
-        await runPhase(label, call(label === 'beforeRead' ? before! : after!), () => {}, null),
-        NO_BROWSER_ARM,
-      )
-    const crossSiteActive =
-      deps.crossSite.kind === 'bound' && deps.crossSite.hasOrigin() ? deps.crossSite : null
-    const twinBefore =
-      before !== null && control !== null && crossSiteActive !== null
-        ? await runObserve('beforeRead')
-        : null
-    let controlEx: RecordedProveExchange | null = null
-    let controlCrossSitePages: readonly CrossSitePageRecord[] = []
-    let twinAfter: RecordedProveExchange | null = null
-    if (control !== null) {
-      const controlRun = await runPhase('control', call(control), bindStaged, null)
-      if (controlRun.crossSitePages.length > 0) {
-        controlCrossSitePages = controlRun.crossSitePages
-        if (after !== null) twinAfter = await runObserve('afterRead')
-      } else {
-        controlEx = attributedExchange('control', controlRun, arms.browserReceipt)
-        staged = { ...staged, controls: [controlEx.exchangeId] }
-        await deps.afterControl(controlEx)
-      }
+    const crossSiteOpen = deps.crossSite.kind === 'bound' && deps.crossSite.hasOrigin()
+    const controlled =
+      control === null
+        ? NO_CONTROL
+        : await runControlPhase(spine, control, readbacks, crossSiteOpen)
+    if (controlled.kind === 'exchange') {
+      staged = { ...staged, controls: [controlled.exchange.exchangeId] }
+      await deps.afterControl(controlled.exchange)
     }
-    // The owner (the control's persona, else the planting persona itself) anchors settlement on its ONE
-    // canary-planting setup write; several (or another persona's) stay unbound.
-    const owner = controlEx?.actorPersona ?? planted[0]?.actorPersona
-    const victimSetup =
-      planted.length === 1 && planted[0]!.actorPersona === owner ? planted[0]!.exchangeId : null
+    const victimSetup = ownerPlantOf(ledger.records.slice(from))
     if (victimSetup !== null) stage({ victimSetup })
-    const beforeEx = before !== null ? await runObserve('beforeRead') : null
-    if (beforeEx !== null && controlCrossSitePages.length === 0)
-      stage({ beforeRead: beforeEx.exchangeId })
-    // The probe's FIRST cross-site click reads the owner state once more right before it dispatches (the
-    // framed-click stability readback); later clicks reuse it.
-    let preClickStabilityReadback: RecordedProveExchange | null = null
-    const beforeCrossSiteClick =
-      before !== null && crossSiteActive !== null
-        ? async () => {
-            preClickStabilityReadback ??= await runObserve('beforeRead')
-          }
-        : null
-    const probeRun = await runPhase('probe', call(probe), bindStaged, beforeCrossSiteClick)
-    if (probeRun.crossSitePages.length > 0) {
+    const probed = await runProbePhase(spine, probe, readbacks, controlled, {
+      onBeforeRead: ex => {
+        if (controlled.kind !== 'cross_site') stage({ beforeRead: ex.exchangeId })
+      },
+      onProbeHop: bindStaged,
+      onProbe: async ex => {
+        stage({ probe: ex.exchangeId })
+        bindStaged()
+        if (hasAfterReadback(readbacks)) await deps.afterProbe(ex)
+      },
+    })
+    if (probed.kind === 'cross_site') {
       if (deps.crossSite.kind !== 'bound') throw misuse('cross-site diff binding is unavailable')
-      if (control !== null && controlCrossSitePages.length === 0)
-        throw misuse('probe used kovo.crossSite() but control did not')
-      const afterEx = after !== null ? await runObserve('afterRead') : null
+      const twin = controlled.kind === 'cross_site' ? controlled : null
       const views = deps.crossSite.record({
-        twinBefore,
-        twinPages: controlCrossSitePages,
-        twinAfter,
-        victimBefore: beforeEx,
-        preClickStabilityReadback,
-        ownerPages: probeRun.crossSitePages,
-        victimAfter: afterEx,
+        twinBefore: twin?.before ?? null,
+        twinPages: twin?.pages ?? [],
+        twinAfter: twin?.after ?? null,
+        victimBefore: probed.before,
+        preClickStabilityReadback: probed.preClickStabilityReadback,
+        ownerPages: probed.pages,
+        victimAfter: probed.after,
       })
       return Object.freeze({
         setup: setupValue,
@@ -618,31 +613,15 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
         probe: views.probe,
       })
     }
-    if (controlCrossSitePages.length > 0)
-      throw misuse('control used kovo.crossSite() but probe did not')
-    const probeEx = attributedExchange('probe', probeRun, arms.browserReceipt)
-    // The armed hop is the phase's first claimable one: a script hop, or a state-changing page hop.
-    const claimable = probeRun.recorded.find(
-      e => !probeRun.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),
-    )
-    if (claimable !== undefined && claimable !== probeEx) throw misuse(PROBE_NOT_FIRST)
-    stage({ probe: probeEx.exchangeId })
+    const call = differentialOf(ledger.records.slice(from))
+    if (call === null) throw misuse('probe settled no attributed exchange')
+    if (call.afterRead !== null) stage({ afterRead: call.afterRead })
     bindStaged()
-    if (after !== null) await deps.afterProbe(probeEx)
-    const afterEx = after !== null ? await runObserve('afterRead') : null
-    if (afterEx !== null) stage({ afterRead: afterEx.exchangeId })
-    bindStaged()
-    deps.record({
-      victimSetup,
-      control: controlEx?.exchangeId ?? null,
-      beforeRead: beforeEx?.exchangeId ?? null,
-      probe: probeEx.exchangeId,
-      afterRead: afterEx?.exchangeId ?? null,
-    })
+    deps.record(call)
     return Object.freeze({
       setup: setupValue,
-      control: controlEx === null ? null : deps.view(controlEx),
-      probe: deps.view(probeEx),
+      control: controlled.kind === 'exchange' ? deps.view(controlled.exchange) : null,
+      probe: deps.view(probed.exchange),
     })
   })
 }

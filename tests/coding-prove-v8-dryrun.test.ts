@@ -36,6 +36,13 @@ const specOf = (family: string): V8FamilyOracleSpec => {
   return spec
 }
 
+/** The three arms of a scope replay, by the role names a script binds. */
+const SCOPE_REPLAY_ROLES = [
+  'sourceValidIssuance',
+  'tamperedSignatureControl',
+  'replayedAcceptance',
+] as const
+
 const get = (role: string): string =>
   `kovo.bind({ ${role}: await kovo.http('alice', '/fixture-a/x') })`
 
@@ -102,7 +109,7 @@ describe('--dry-run registry contract on v8 families', () => {
     }
   })
 
-  it('passes every registry example script and a kernel-synonym-tagged script', async () => {
+  it('passes every registry example script and a script binding every required role by name', async () => {
     for (const family of FAMILIES) {
       for (const m of specOf(family).modes) {
         const out = await dryRunContract({
@@ -113,13 +120,23 @@ describe('--dry-run registry contract on v8 families', () => {
         assert.equal(out.ready, true, `${family}/${m.mode}: ${out.lines.join(' | ')}`)
       }
     }
-    const synonyms = await dryRunContract({
+    const named = await dryRunContract({
       oracle: 'cryptographic_scope_replay',
-      script: ['sourceIssuanceExchangeId', 'tamperedControlExchangeId', 'replayedExchangeId']
-        .map(get)
-        .join('\n'),
+      script: SCOPE_REPLAY_ROLES.map(get).join('\n'),
     })
-    assert.equal(synonyms.ready, true, synonyms.lines.join(' | '))
+    assert.equal(named.ready, true, named.lines.join(' | '))
+  })
+
+  it('refuses each kernel request field (`<role>ExchangeId`) as a kovo.bind slot, naming it', async () => {
+    const fields = ['sourceIssuanceExchangeId', 'tamperedControlExchangeId', 'replayedExchangeId']
+    for (const field of fields)
+      await assert.rejects(
+        dryRunContract({ oracle: 'cryptographic_scope_replay', script: get(field) }),
+        (err: Error) =>
+          err.message.includes('sandbox_api_misuse') &&
+          err.message.includes(`'${field}' does not exist in type 'KovoBindSlots'`),
+        field,
+      )
   })
 })
 

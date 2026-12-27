@@ -28,6 +28,8 @@ import {
   runDiffPhaseAlone,
   type KovoDiffDeps,
 } from '../../src/server/verify/coding-prove/prove-diff.ts'
+import { newRoundPhaseLedger } from '../../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { NO_READBACKS } from '../../src/server/verify/coding-prove/prove-phase-runner.ts'
 import { ProveConsoleBuffer } from '../../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { ProveRoundClock } from '../../src/server/verify/coding-prove/prove-realm-microtasks.ts'
@@ -366,8 +368,8 @@ async function inArm(
   const browserReceipt = () => ({ kind: 'plant', exchange }) as const
   if (slot === 'control') await runDiffPhaseAlone(ARM_DEPS, 'control', fn, browserReceipt)
   else {
-    const none = { setup: null, control: null, before: null, after: null }
-    await runDiffArms(ARM_DEPS, { ...none, probe: fn, browserReceipt })
+    const none = { setup: null, control: null, readbacks: NO_READBACKS }
+    await runDiffArms(ARM_DEPS, newRoundPhaseLedger(), { ...none, probe: fn, browserReceipt })
   }
 }
 

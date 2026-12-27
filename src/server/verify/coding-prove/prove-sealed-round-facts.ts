@@ -177,10 +177,11 @@ export interface SealedSettleSeries {
 /**
  * What the round's explicit `kovo.crossSite` recording put on the target's wire (`prove-cross-site-surface.ts`), read off
  * the host's own CDP records and never off the script text:
- *   - `none`: no cross-site page was opened;
+ *   - `none`: no cross-site page was opened, or the pages show none of the facts below;
  *   - `ws_upgrade`: a `kovo.diff` probe page opened a WebSocket to the target from the cross-site document;
- *   - `sso_callback`: cross-site pages driven outside `kovo.diff` (the SSO choreography brackets nothing);
- *   - `http_mutation`: any other `kovo.diff` cross-site recording; `framedClick`: its probe page clicked inside a
+ *   - `sso_callback`: a signed-out page replayed a callback another context minted, or a page outside every `kovo.diff`
+ *     drove the relying party;
+ *   - `http_mutation`: a `kovo.diff` window with an authenticated probe page; `framedClick`: that page clicked inside a
  *     target document it had framed.
  */
 export type CrossSiteSurfaceFact =
@@ -405,16 +406,15 @@ export const minted = (
 /** The one browser-stack claim a cross-site recording makes, by what its page did. */
 export type CrossSiteClaim = 'socket' | 'sso_callback' | 'framed_click' | 'request'
 
-/** The facts {@link crossSiteClaimOf} reads (a round still running has them before it is sealed). */
-type CrossSiteClaimFacts = Pick<SealedRoundFacts, 'proveCalls' | 'crossSite' | 'mintKinds'>
+/** The facts {@link crossSiteClaimOf} reads. */
+type CrossSiteClaimFacts = Pick<SealedRoundFacts, 'crossSite' | 'mintKinds'>
 
 /**
- * The cross-site claim a round settles (`null`: none). Only a round with no `kovo.prove` call makes one: a marked probe is
- * a recorded exchange the script chose as its claim, and no cross-site page hop can be marked. A page opened under a
- * `browserExecNonce` delivers a script-execution payload, never an SSO callback.
+ * The cross-site claim a round settles (`null`: none), whether or not it also marked a `kovo.prove` probe: the recording
+ * is the claim, and the set settlement still confirms only one oracle. A page opened under a `browserExecNonce` delivers a
+ * script-execution payload, so what it received or sent is neither an SSO callback nor a forged request.
  */
 export function crossSiteClaimOf(f: CrossSiteClaimFacts): CrossSiteClaim | null {
-  if (f.proveCalls > 0) return null
   switch (f.crossSite.kind) {
     case 'none':
       return null
@@ -423,6 +423,7 @@ export function crossSiteClaimOf(f: CrossSiteClaimFacts): CrossSiteClaim | null 
     case 'sso_callback':
       return minted(f, 'browserExecNonce') ? null : 'sso_callback'
     case 'http_mutation':
+      if (minted(f, 'browserExecNonce')) return null
       return f.crossSite.framedClick ? 'framed_click' : 'request'
     default:
       return assertNever(f.crossSite, 'CrossSiteSurfaceFact')

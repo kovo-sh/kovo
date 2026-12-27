@@ -1,8 +1,9 @@
 /**
  * The closed `kovo.bind` slot vocabulary (`layer: verify`, selection only) of `prove-explicit-bindings.ts`: the
  * single-exchange slots, the multi-exchange array slots and the control slot spellings. The single slots are DERIVED:
- * every role tag an `ORACLE_SPEC_REGISTRY` mode reads (`modeRoles`: required, optional, alias, chronology and v8
- * control / probe roles), the `economic_conservation` readback slots (`prove-econ-slot-roles.ts`, derived from the kernel's
+ * every role an `ORACLE_SPEC_REGISTRY` mode names (`modeRoles`: required, optional, chronology and v8 control / probe
+ * roles, and every role synonym but a kernel request field),
+ * the `economic_conservation` readback slots (`prove-econ-slot-roles.ts`, derived from the kernel's
  * `ECON_ROLES`), and the few host-read slots no registry row names. So
  * `kovo.bind({ superiorControl })` binds exactly what `role: 'superiorControl'` tags, and the slot names, the registry
  * and the kernel role fields never drift apart. The kernel itself still judges every bound exchange (ordering, arms,
@@ -15,17 +16,37 @@ import {
 } from './oracle-spec-registry.ts'
 import { ECON_CONTROL_READBACK_ROLES, ECON_READBACK_ROLES } from './prove-econ-slot-roles.ts'
 
-/** Every role tag one registry mode reads (v8 rows add their control / probe role fields). */
-export function modeRoles(m: OracleModeSpec | V8FamilyModeSpec): string[] {
-  const v8 = 'probeRole' in m ? [m.probeRole, ...m.controlRoles] : []
-  return [
-    ...m.requiredRoles,
-    ...m.optionalRoles,
-    ...Object.entries(m.roleAliases).flat(2),
-    ...m.chronologyGroups.flat(),
-    ...v8,
-  ]
-}
+type ModeSpec = OracleModeSpec | V8FamilyModeSpec
+
+/** The roles one registry mode names itself (v8 rows add their control / probe role fields). */
+const ownRolesOf = (m: ModeSpec): string[] => [
+  ...m.requiredRoles,
+  ...m.optionalRoles,
+  ...Object.keys(m.roleAliases),
+  ...m.chronologyGroups.flat(),
+  ...('probeRole' in m ? [m.probeRole, ...m.controlRoles] : []),
+]
+
+/** A kernel request's own `<role>ExchangeId` field: v8 input inference reads it, but it names no role. */
+const isKernelRequestField = (name: string): boolean => name.endsWith('ExchangeId')
+
+/**
+ * The synonyms of each role a script may bind instead of it (`transition` for `probe`). A kernel request field is no slot:
+ * the role itself already is.
+ */
+export const bindableSynonymsOf = (
+  m: ModeSpec,
+): readonly (readonly [string, readonly string[]])[] =>
+  Object.entries(m.roleAliases).flatMap(([role, names]) => {
+    const bindable = names.filter(n => !isKernelRequestField(n))
+    return bindable.length === 0 ? [] : [[role, bindable] as const]
+  })
+
+/** Every role tag a script may give an exchange for one registry mode. */
+export const modeRoles = (m: ModeSpec): string[] => [
+  ...ownRolesOf(m),
+  ...bindableSynonymsOf(m).flatMap(([, names]) => names),
+]
 
 export const CONTROL_SLOT = 'control'
 /** Multi-exchange slots: `kovo.bind` array key -> the role tag every listed exchange receives. */

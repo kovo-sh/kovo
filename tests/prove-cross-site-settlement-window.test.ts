@@ -31,6 +31,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
@@ -45,6 +46,7 @@ function round() {
     hostClock: newRoundOrderClock(),
     exchanges: [] as RecordedProveExchange[],
     deferred: [],
+    phases: newRoundPhaseLedger(),
   } as unknown as RoundState
   let tick = 0
   const commit = (
