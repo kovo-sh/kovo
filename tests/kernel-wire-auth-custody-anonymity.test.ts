@@ -283,7 +283,7 @@ describe('existing_entity_anon_mutation: credential-free reads both credential p
     assert.equal(reason('header_plane'), 'control_not_anonymous')
     assert.equal(reason('custody_only'), 'anon_read_not_credential_free')
   })
-  // recall-cf7fe12448: a guest jar clears a public read only; anonymous-write credit stays strictly credential-free.
+  // A signed-out visitor's jar cookie is still a credential: anonymous-write credit stays strictly credential-free.
   test('a guest-bound write or denied read is never credential-free', () => {
     const reason = (round: AnonRound) => anonMutationReason('custody_only', round)
     assert.equal(reason({ writer: GUEST }), 'probe_not_credential_free')
