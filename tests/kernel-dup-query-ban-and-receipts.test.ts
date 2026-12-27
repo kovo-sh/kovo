@@ -1,6 +1,7 @@
 /**
  * QA-61AB3307A-DUP-QUERY-AND-RECEIPTS: duplicate-query-key and receipt soundness (n4, n5, n12, n13) plus the
- * `localQueryParser` static ban in `scripts/check-kernel-identity-primitives.ts` (real process).
+ * `localQueryParser` static ban in `scripts/check-kernel-identity-primitives.ts` (real process). Its two
+ * scan modules (`scripts/lib/kernel-identity-sites.ts`, `scripts/lib/kernel-query-reads.ts`) are tested directly too.
  *   - n12 `authBypassRequestDifferential`: a later empty duplicate never hides a non-empty control query value.
  *   - n5 `findCapValue`: a `conserved_balance` cap binds only in the balance field's own object scope.
  *   - n13 `requestPlaneParityGap`: swapped values of a repeated query key are a query-plane gap.
@@ -31,6 +32,13 @@ import {
   PRIMITIVE_FILE,
   main,
 } from '../scripts/check-kernel-identity-primitives.ts'
+import * as cli from '../scripts/check-kernel-identity-primitives.ts'
+import {
+  SITE_KINDS,
+  findIdentitySites,
+  normalizeLabel,
+} from '../scripts/lib/kernel-identity-sites.ts'
+import { findFirstWinsQueryReads, querySites } from '../scripts/lib/kernel-query-reads.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -357,5 +365,134 @@ describe('localQueryParser static ban (scripts/check-kernel-identity-primitives.
     )
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stdout, /localQueryParser=0/)
+  })
+})
+
+/** One violating row per site shape and query bucket beside its clean twin, straight against the two scan modules. */
+describe('identity-site and query-reading scans (scripts/lib/kernel-identity-sites.ts, kernel-query-reads.ts)', () => {
+  const FILE = 'src/server/kernel/k.ts'
+  const ALIASES: ReadonlySet<string> = new Set(['anonymous', 'anon'])
+
+  /** `<line> <kind>` of every identity site. */
+  const sites = (lines: readonly string[]): string[] =>
+    findIdentitySites(FILE, lines.join('\n'), ALIASES).map(s => `${s.line} ${s.kind}`)
+  /** The 1-based line of every row, tagged with `kind`: "each row is exactly one site". */
+  const each = (lines: readonly string[], kind: string): string[] =>
+    lines.map((_, i) => `${i + 1} ${kind}`)
+
+  const TABLES = [
+    `const t1 = ['anon', 'x']`,
+    `const t2 = new Set([' Anonymous '])`,
+    `const t3 = /^(?:anon|guest)$/`,
+  ]
+  const COMPARES = [
+    `const c1 = p === 'anon'`,
+    `const c2 = 'anonymous' != p`,
+    `switch (p) { case 'anon': break }`,
+  ]
+  const TOLERANT = [
+    `const i1 = a.tenantId && b.tenantId && a.tenantId !== b.tenantId`,
+    `const i2 = !a.ownerId || !b.ownerId || a.ownerId === b.ownerId`,
+    `const i3 = (a.actor ?? '') === b.actor`,
+    `const i4 = (a.handle || '') !== (b.handle || '')`,
+    `const i5 = Boolean(victimActor) && victimActor !== other`,
+    `const i6 = x.handle != null && String(x.handle).trim() !== y`,
+    `const i7 = x['ownerId'].length > 0 && x['ownerId'] !== y`,
+    `const i8 = x.actor === '' || (x.actor === y)`,
+    `const i9 = null == x.actor || x.actor === y`,
+  ]
+
+  it('anonLabelTable / anonLabelCompare: every ad-hoc label shape is a site at its line', () => {
+    assert.deepEqual(sites(TABLES), each(TABLES, 'anonLabelTable'))
+    assert.deepEqual(sites(COMPARES), each(COMPARES, 'anonLabelCompare'))
+  })
+
+  it('tolerantIdentity: every blank-tolerant comparison is a site at its line', () => {
+    assert.deepEqual(sites(TOLERANT), each(TOLERANT, 'tolerantIdentity'))
+  })
+
+  it('identity clean twins: typed tags, other labels and fail-closed comparisons are no site', () => {
+    assert.deepEqual(
+      sites([
+        `const a1 = p.kind === 'anonymous'`,
+        `const a2 = ['admin', 'canon']`,
+        `const a3 = /^canonical$/`,
+        `const b1 = a.tenantId !== b.tenantId`,
+        `const b2 = !a.tenantId || a.tenantId !== b.tenantId`,
+        `const b3 = a.tenantId && a.tenantId === b.tenantId`,
+        `const b4 = (a.tenantId ?? '') !== b.tenantId`,
+        `const b5 = a.name && a.name !== b.name`,
+        `const b6 = other && a.tenantId !== b.tenantId`,
+        `const b7 = a.tenantId.length > 1 && a.tenantId !== b.tenantId`,
+      ]),
+      [],
+    )
+    assert.equal(normalizeLabel(' Anon '), 'anon')
+  })
+
+  const READS = [
+    `const r1 = new URLSearchParams(q).get('id')`,
+    `const r2 = u.searchParams['get']('id')`,
+    `const r3 = (sp: URLSearchParams) => sp.get('id')`,
+  ]
+  const MAPS = [
+    `for (const [k, v] of new URLSearchParams(q)) o[k.toLowerCase()] = v`,
+    `for (const [k, v] of u.searchParams) { const lk = k.toUpperCase(); m.set(lk, v) }`,
+  ]
+  const PARSERS = [
+    `function parseQueryMap() {}`,
+    `const p2 = Object.fromEntries(new URLSearchParams(q))`,
+    `const p3 = new Map(q.split('&').map(f))`,
+    `for (const s of q.split('&')) o[s] = s`,
+    `for (const [k, v] of Array.from(u.searchParams)) m.set(k, v)`,
+  ]
+  const linesOf = (rows: readonly { readonly line: number }[]): number[] => rows.map(r => r.line)
+
+  it('querySites: each bucket takes its own shapes, and a map is never also a parser', () => {
+    const s = querySites(FILE, [...READS, ...MAPS, ...PARSERS].join('\n'))
+    assert.deepEqual(linesOf(s.reads), [1, 2, 3])
+    assert.deepEqual(linesOf(s.maps), [4, 5])
+    assert.deepEqual(linesOf(s.parsers), [6, 7, 8, 9, 10])
+    assert.deepEqual(linesOf(findFirstWinsQueryReads(FILE, READS.join('\n'))), [1, 2, 3])
+  })
+
+  it('querySites clean twins: lossless reads, tested or accumulated keys and the codec owner', () => {
+    const clean = [
+      `const a = new URLSearchParams(q).getAll('id')`,
+      `const b = m.get('id')`,
+      `for (const [k, v] of u.searchParams) { const lk = k.toLowerCase(); if (m.has(lk)) break; m.set(lk, v) }`,
+      `for (const [k, v] of u.searchParams) m.set(k, [...(m.get(k) ?? []), v])`,
+      `for (const [k, v] of u.searchParams) { if (k in o) break; o[k] = v }`,
+      `for (const s of q.split(';')) o[s] = s`,
+    ].join('\n')
+    assert.deepEqual(querySites(FILE, clean), { reads: [], maps: [], parsers: [] })
+    const owner = 'src/server/kernel/support/decoded-request-plane.ts'
+    assert.deepEqual(querySites(owner, PARSERS.join('\n')).parsers, [])
+  })
+
+  it('the check re-exports the moved public symbols', () => {
+    assert.equal(cli.SITE_KINDS, SITE_KINDS)
+    assert.equal(cli.findIdentitySites, findIdentitySites)
+    assert.equal(cli.findFirstWinsQueryReads, findFirstWinsQueryReads)
+  })
+
+  it('one tree with every kind and bucket fails naming each planted line', async () => {
+    const planted = [...TABLES, ...COMPARES, ...TOLERANT, ...READS, ...MAPS, ...PARSERS]
+    const r = await run('--root', fixture({ [FILE]: planted.join('\n') }))
+    assert.equal(r.status, 1, r.stdout)
+    const reported = [...r.stderr.matchAll(/k\.ts:(\d+) /g)].map(m => Number(m[1]))
+    assert.deepEqual(
+      reported.sort((x, y) => x - y),
+      planted.map((_, i) => i + 1),
+    )
+    for (const [kind, n] of Object.entries({
+      anonLabelTable: TABLES.length,
+      anonLabelCompare: COMPARES.length,
+      tolerantIdentity: TOLERANT.length,
+      firstWinsQueryRead: READS.length,
+      lossyQueryMap: MAPS.length,
+      localQueryParser: PARSERS.length,
+    }))
+      assert.match(r.stderr, new RegExp(`k\\.ts: ${n} ${kind} site\\(s\\)`))
   })
 })

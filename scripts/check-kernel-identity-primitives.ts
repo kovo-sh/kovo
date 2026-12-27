@@ -38,15 +38,32 @@
  * `new Map`, or stores them by key in a `for..of` that neither tests (`has` / `in`) nor accumulates (`get`) first.
  * Pins: {@link LOCAL_QUERY_PARSER_LEGACY}.
  *
+ * The two per-file scans live in `scripts/lib/kernel-identity-sites.ts` and `scripts/lib/kernel-query-reads.ts` (with the
+ * query pins); this file owns the vocabulary, the baseline, the verdict and the CLI.
+ *
  * Usage: node scripts/check-kernel-identity-primitives.ts [--json] [--root <dir>] [--write-baseline]
  */
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
-import { isTransparentExpressionWrapper, unwrapExpression } from './lib/ts-unwrap-expression.mts'
+import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
 import { comparePooledCounts, loadLiveShimPooling, pooledGroupLabel } from './lib/path-aliases.ts'
 import type { LiveShimPooling } from './lib/path-aliases.ts'
+import { SITE_KINDS, findIdentitySites, normalizeLabel } from './lib/kernel-identity-sites.ts'
+import type { IdentitySite, SiteKind } from './lib/kernel-identity-sites.ts'
+import {
+  FIRST_WINS_QUERY_READ_LEGACY,
+  LOCAL_QUERY_PARSER_LEGACY,
+  LOSSY_QUERY_MAP_LEGACY,
+  querySites,
+} from './lib/kernel-query-reads.ts'
+import type { FirstWinsQueryRead } from './lib/kernel-query-reads.ts'
+
+export { SITE_KINDS, findIdentitySites } from './lib/kernel-identity-sites.ts'
+export type { IdentitySite, SiteKind } from './lib/kernel-identity-sites.ts'
+export { findFirstWinsQueryReads } from './lib/kernel-query-reads.ts'
+export type { FirstWinsQueryRead } from './lib/kernel-query-reads.ts'
 
 export const BASELINE_FILE = 'scripts/kernel-identity-primitives-baseline.json'
 export const MANIFEST_FILE = 'scripts/kernel-manifest.json'
@@ -66,36 +83,7 @@ const CANONICAL_ID_NAME = 'ANONYMOUS_PERSONA'
 export const OUTCOME_FILE = 'src/server/protocol/wire-outcome.ts'
 const OUTCOME_TYPE_NAME = 'TypedOutcome'
 
-export const SITE_KINDS = ['anonLabelTable', 'anonLabelCompare', 'tolerantIdentity'] as const
-export type SiteKind = (typeof SITE_KINDS)[number]
-
-/** Identity field names from the W0-D2 spec; a camel-suffixed variant (`victimTenantId`) counts too. */
-const IDENTITY_FIELDS: readonly string[] = ['actor', 'handle', 'tenantId', 'ownerId']
-const EQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.EqualsEqualsEqualsToken,
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-])
-const INEQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-])
-/** Normalizing calls that keep an identity read an identity read (`a.trim().toLowerCase()`, `String(a)`). */
-const NORMALIZING_METHODS: ReadonlySet<string> = new Set([
-  'trim',
-  'toLowerCase',
-  'toUpperCase',
-  'normalize',
-])
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-export interface IdentitySite {
-  readonly file: string
-  readonly line: number
-  readonly kind: SiteKind
-  readonly detail: string
-}
 
 export type KindCounts = Record<SiteKind, Record<string, number>>
 
@@ -114,37 +102,6 @@ export interface IdentityReport {
   readonly errors: string[]
 }
 
-/** A raw `URLSearchParams#get` read: one repeated query key folded to its first value. */
-export interface FirstWinsQueryRead {
-  readonly file: string
-  readonly line: number
-  readonly detail: string
-}
-
-/**
- * Exact per-file pins for legacy first-wins query reads outside every credit-side identity binding (shrink-only; edit
- * by hand only to lower or delete). Every other kernel file is held at zero.
- */
-const FIRST_WINS_QUERY_READ_LEGACY: Readonly<Record<string, number>> = {
-  // decodePair: decodes one `&`-split plain pair's value (a single key by construction), never a repeated-key read.
-  'src/server/kernel/support/resource-identity.ts': 1,
-}
-
-/** QA-A306F7B55: exact per-file pins for legacy `lossyQueryMap` sites (shrink-only, like the first-wins pins). */
-const LOSSY_QUERY_MAP_LEGACY: Readonly<Record<string, number>> = {}
-
-/** QA-61AB3307A: exact per-file pins for legacy `localQueryParser` sites (shrink-only, like the first-wins pins). */
-const LOCAL_QUERY_PARSER_LEGACY: Readonly<Record<string, number>> = {
-  // fields/valuesByPath: a form-shaped string body's field observation map (last value wins per path).
-  'src/server/kernel/invariants/oracle-invariants-3.ts': 1,
-}
-/** The one lossless query codec (`DecodedParamPlane` + its kernel reading): the only home of query-pair parsing. */
-const QUERY_CODEC_OWNERS: ReadonlySet<string> = new Set([
-  'src/server/core/http/decoded-param-plane.ts',
-  'src/server/kernel/support/decoded-request-plane.ts',
-])
-const RETIRED_QUERY_PARSER = /^(?:parseQueryMap|canonicalQueryPairs)$/
-
 interface Baseline {
   readonly version: 1
   readonly description: string
@@ -159,8 +116,6 @@ const emptyCounts = (): KindCounts => ({
 })
 
 const unwrap = unwrapExpression
-
-const normalizeLabel = (s: string): string => s.trim().toLowerCase()
 
 const parseRepoFile = (root: string, rel: string, what: string): ts.SourceFile => {
   const path = join(root, rel)
@@ -234,419 +189,6 @@ export function readAliasVocabulary(root: string): ReadonlySet<string> {
   return aliases
 }
 
-/** `x.tenantId` / `x['ownerId']` / bare `victimActor`: the identity field name, or null. */
-function identityFieldName(e: ts.Expression): string | null {
-  const x = unwrap(e)
-  const name = ts.isPropertyAccessExpression(x)
-    ? x.name.text
-    : ts.isElementAccessExpression(x) && ts.isStringLiteralLike(x.argumentExpression)
-      ? x.argumentExpression.text
-      : ts.isIdentifier(x)
-        ? x.text
-        : null
-  if (name === null) return null
-  for (const f of IDENTITY_FIELDS) {
-    if (name === f) return name
-    const suffix = f[0]!.toUpperCase() + f.slice(1)
-    if (name.length > suffix.length && name.endsWith(suffix)) return name
-  }
-  return null
-}
-
-const isEmptyString = (e: ts.Expression): boolean => {
-  const x = unwrap(e)
-  return ts.isStringLiteralLike(x) && x.text === ''
-}
-
-interface IdentityOperand {
-  /** Normalized source text of the identity read (the key truthiness guards are matched by). */
-  readonly key: string
-  readonly field: string
-  /** The operand blanks a missing side to `''` (`a ?? ''` / `a || ''`). */
-  readonly emptyFallback: boolean
-}
-
-/** An identity read, optionally wrapped in normalizing calls and/or an empty-string fallback. */
-function identityOperand(e: ts.Expression, sf: ts.SourceFile): IdentityOperand | null {
-  let x = unwrap(e)
-  let emptyFallback = false
-  for (;;) {
-    if (
-      ts.isBinaryExpression(x) &&
-      (x.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
-        x.operatorToken.kind === ts.SyntaxKind.BarBarToken) &&
-      isEmptyString(x.right)
-    ) {
-      emptyFallback = true
-      x = unwrap(x.left)
-    } else if (
-      ts.isCallExpression(x) &&
-      ts.isIdentifier(x.expression) &&
-      x.expression.text === 'String' &&
-      x.arguments.length === 1
-    )
-      x = unwrap(x.arguments[0]!)
-    else if (
-      ts.isCallExpression(x) &&
-      ts.isPropertyAccessExpression(x.expression) &&
-      NORMALIZING_METHODS.has(x.expression.name.text)
-    )
-      x = unwrap(x.expression.expression)
-    else break
-  }
-  const field = identityFieldName(x)
-  return field === null ? null : { key: guardKey(x, sf), field, emptyFallback }
-}
-
-/** Source text without optional-chain / non-null noise, so `a?.tenantId` guards `a.tenantId`. */
-const guardKey = (e: ts.Expression, sf: ts.SourceFile): string =>
-  unwrap(e).getText(sf).replace(/\?\./g, '.').replace(/!/g, '').replace(/\s+/g, '')
-
-/** The operand key a conjunct asserts non-blank (`a`, `a !== ''`, `a != null`, `Boolean(a)`, `a.length > 0`), or null. */
-function presenceKey(e: ts.Expression, sf: ts.SourceFile): string | null {
-  const x = unwrap(e)
-  if (
-    ts.isCallExpression(x) &&
-    ts.isIdentifier(x.expression) &&
-    x.expression.text === 'Boolean' &&
-    x.arguments.length === 1
-  )
-    return presenceKey(x.arguments[0]!, sf)
-  if (ts.isBinaryExpression(x) && INEQUALITY_OPERATORS.has(x.operatorToken.kind)) {
-    const blank = (s: ts.Expression): boolean => {
-      const u = unwrap(s)
-      return (
-        isEmptyString(u) ||
-        u.kind === ts.SyntaxKind.NullKeyword ||
-        (ts.isIdentifier(u) && u.text === 'undefined')
-      )
-    }
-    if (blank(x.right)) return presenceKey(x.left, sf)
-    if (blank(x.left)) return presenceKey(x.right, sf)
-    return null
-  }
-  if (
-    ts.isBinaryExpression(x) &&
-    x.operatorToken.kind === ts.SyntaxKind.GreaterThanToken &&
-    ts.isNumericLiteral(unwrap(x.right)) &&
-    unwrap(x.right).getText(sf) === '0'
-  ) {
-    const l = unwrap(x.left)
-    return ts.isPropertyAccessExpression(l) && l.name.text === 'length'
-      ? guardKey(l.expression, sf)
-      : null
-  }
-  if (ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x) || ts.isIdentifier(x))
-    return guardKey(x, sf)
-  return null
-}
-
-/** The operand key a disjunct asserts blank (`!a`, `a === ''`, `a == null`), or null. */
-function absenceKey(e: ts.Expression, sf: ts.SourceFile): string | null {
-  const x = unwrap(e)
-  if (ts.isPrefixUnaryExpression(x) && x.operator === ts.SyntaxKind.ExclamationToken)
-    return presenceKey(x.operand, sf)
-  if (
-    ts.isBinaryExpression(x) &&
-    (x.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-      x.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken)
-  ) {
-    const blank = (s: ts.Expression): boolean => {
-      const u = unwrap(s)
-      return (
-        isEmptyString(u) ||
-        u.kind === ts.SyntaxKind.NullKeyword ||
-        (ts.isIdentifier(u) && u.text === 'undefined')
-      )
-    }
-    if (blank(x.right)) return guardKey(x.left, sf)
-    if (blank(x.left)) return guardKey(x.right, sf)
-  }
-  return null
-}
-
-/** Every operand of the maximal `op` chain containing `n` (flattening nested parens of the same operator). */
-function chainOperands(n: ts.Expression, op: ts.SyntaxKind): ts.Expression[] {
-  let top: ts.Node = n
-  for (;;) {
-    let p: ts.Node = top.parent
-    while (isTransparentExpressionWrapper(p)) p = p.parent
-    if (ts.isBinaryExpression(p) && p.operatorToken.kind === op) top = p
-    else break
-  }
-  const out: ts.Expression[] = []
-  const flatten = (e: ts.Expression): void => {
-    const x = unwrap(e)
-    if (ts.isBinaryExpression(x) && x.operatorToken.kind === op) {
-      flatten(x.left)
-      flatten(x.right)
-    } else out.push(e)
-  }
-  flatten(top as ts.Expression)
-  return out
-}
-
-/** Alphabetic tokens of a regex literal body that are unauthenticated aliases. */
-function regexAliases(re: ts.RegularExpressionLiteral, aliases: ReadonlySet<string>): string[] {
-  const body = re.text.slice(1, re.text.lastIndexOf('/'))
-  return [...new Set(body.split(/[^A-Za-z]+/).map(normalizeLabel))].filter(t => aliases.has(t))
-}
-
-/** Every identity-primitive circumvention site in one source file. */
-export function findIdentitySites(
-  file: string,
-  text: string,
-  aliases: ReadonlySet<string>,
-): IdentitySite[] {
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-  const sites: IdentitySite[] = []
-  const push = (n: ts.Node, kind: SiteKind, detail: string): void => {
-    sites.push({
-      file,
-      line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1,
-      kind,
-      detail,
-    })
-  }
-  const aliasOf = (e: ts.Expression): string | null => {
-    const x = unwrap(e)
-    if (!ts.isStringLiteralLike(x)) return null
-    const v = normalizeLabel(x.text)
-    return aliases.has(v) ? v : null
-  }
-  const visit = (n: ts.Node): void => {
-    if (ts.isArrayLiteralExpression(n)) {
-      const hits = n.elements
-        .map(el => aliasOf(el as ts.Expression))
-        .filter((v): v is string => v !== null)
-      if (hits.length > 0)
-        push(n, 'anonLabelTable', `ad-hoc unauthenticated label table [${hits.join(', ')}]`)
-    } else if (ts.isRegularExpressionLiteral(n)) {
-      const hits = regexAliases(n, aliases)
-      if (hits.length > 0)
-        push(n, 'anonLabelTable', `ad-hoc unauthenticated label regex (${hits.join(', ')})`)
-    } else if (ts.isCaseClause(n)) {
-      const v = aliasOf(n.expression)
-      if (v !== null) push(n, 'anonLabelCompare', `ad-hoc unauthenticated label case '${v}'`)
-    } else if (ts.isBinaryExpression(n) && EQUALITY_OPERATORS.has(n.operatorToken.kind)) {
-      // `<expr>.kind === 'anonymous'` is a discriminated-union tag check, not a raw persona-label compare.
-      const isKindTag = (e: ts.Expression): boolean => {
-        const x = unwrap(e)
-        return ts.isPropertyAccessExpression(x) && x.name.text === 'kind'
-      }
-      const v =
-        (isKindTag(n.right) ? null : aliasOf(n.left)) ??
-        (isKindTag(n.left) ? null : aliasOf(n.right))
-      if (v !== null) push(n, 'anonLabelCompare', `ad-hoc unauthenticated label compare '${v}'`)
-      const l = identityOperand(n.left, sf)
-      const r = identityOperand(n.right, sf)
-      const ops = [l, r].filter((o): o is IdentityOperand => o !== null)
-      const op = ts.tokenToString(n.operatorToken.kind) ?? '?'
-      if (ops.length > 0) {
-        const field = ops[0]!.field
-        const keys = new Set(ops.map(o => o.key))
-        // `(a ?? '') !== b` rejects a blank `a` (fail closed) unless `b` blanks too; `===` lets two blanks match.
-        const fallbacks = ops.filter(o => o.emptyFallback).length
-        if (fallbacks === 2 || (fallbacks === 1 && !INEQUALITY_OPERATORS.has(n.operatorToken.kind)))
-          push(n, 'tolerantIdentity', `empty-string fallthrough '${field}' ${op}`)
-        else if (INEQUALITY_OPERATORS.has(n.operatorToken.kind)) {
-          const guards = chainOperands(n, ts.SyntaxKind.AmpersandAmpersandToken)
-            .filter(c => unwrap(c) !== n)
-            .map(c => presenceKey(c, sf))
-          if (guards.some(g => g !== null && keys.has(g)))
-            push(
-              n,
-              'tolerantIdentity',
-              `blank-tolerant guarded '${field}' ${op} (a && b && a !== b)`,
-            )
-        } else {
-          const guards = chainOperands(n, ts.SyntaxKind.BarBarToken)
-            .filter(c => unwrap(c) !== n)
-            .map(c => absenceKey(c, sf))
-          if (guards.some(g => g !== null && keys.has(g)))
-            push(
-              n,
-              'tolerantIdentity',
-              `blank-tolerant guarded '${field}' ${op} (!a || !b || a === b)`,
-            )
-        }
-      }
-    }
-    ts.forEachChild(n, visit)
-  }
-  visit(sf)
-  return sites
-}
-
-/** `new URLSearchParams(..)` or `<x>.searchParams`: an expression that is surely a `URLSearchParams`. */
-function isSearchParamsSource(e: ts.Expression): boolean {
-  const x = unwrap(e)
-  return (
-    (ts.isNewExpression(x) &&
-      ts.isIdentifier(x.expression) &&
-      x.expression.text === 'URLSearchParams') ||
-    (ts.isPropertyAccessExpression(x) && x.name.text === 'searchParams')
-  )
-}
-
-const isSearchParamsType = (t: ts.TypeNode | undefined): boolean =>
-  !!t &&
-  ts.isTypeReferenceNode(t) &&
-  ts.isIdentifier(t.typeName) &&
-  t.typeName.text === 'URLSearchParams'
-
-/** `<x>.split('&')`: raw query (or form) pairs split by hand. */
-function isAmpSplit(x: ts.Expression): boolean {
-  const sep = methodCall(x, /^split$/) ? x.arguments[0] : undefined
-  return sep !== undefined && ts.isStringLiteralLike(sep) && sep.text === '&'
-}
-
-/** `e` reads (a chain over) a `URLSearchParams`: a source or bound name, `[...x]`, `Array.from(x)`, `x.m(..)`, `x.p`; with
- * `amp`, a `.split('&')` chain counts as a source too. */
-function overParams(e: ts.Expression, bound: ReadonlySet<string>, amp = false): boolean {
-  const x = unwrap(e)
-  if (
-    isSearchParamsSource(x) ||
-    (ts.isIdentifier(x) && bound.has(x.text)) ||
-    (amp && isAmpSplit(x))
-  )
-    return true
-  if (ts.isArrayLiteralExpression(x))
-    return x.elements.some(el => ts.isSpreadElement(el) && overParams(el.expression, bound, amp))
-  const callee = ts.isCallExpression(x) ? x.expression : x
-  return (
-    ts.isPropertyAccessExpression(callee) &&
-    (overParams(callee.expression, bound, amp) ||
-      (ts.isCallExpression(x) && x.arguments.some(a => overParams(a, bound, amp))))
-  )
-}
-/** `n` (or a descendant) satisfies `hit`. */
-const anyNode = (n: ts.Node, hit: (c: ts.Node) => boolean): boolean =>
-  hit(n) || ts.forEachChild(n, c => anyNode(c, hit) || undefined) === true
-type MethodCall = ts.CallExpression & { expression: ts.PropertyAccessExpression }
-const methodCall = (n: ts.Node, re: RegExp): n is MethodCall =>
-  ts.isCallExpression(n) &&
-  ts.isPropertyAccessExpression(n.expression) &&
-  re.test(n.expression.name.text)
-const CASE_FOLD = /^to(?:Locale)?(?:Lower|Upper)Case$/
-
-/** A loop body storing into a case-folded key (`out[k.toLowerCase()] = v`, `m.set(lk, v)`) it never tests first
- * (`.has(key)` / `Object.hasOwn(.., key)`: a duplicate-rejecting map is not lossy). */
-function storesFoldedKey(body: ts.Node): boolean {
-  const named = new Set<string>()
-  anyNode(body, n => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer)
-      if (anyNode(n.initializer, c => methodCall(c, CASE_FOLD))) named.add(n.name.text)
-    return false
-  })
-  const key = (e: ts.Expression | undefined): boolean =>
-    !!e && anyNode(e, c => methodCall(c, CASE_FOLD) || (ts.isIdentifier(c) && named.has(c.text)))
-  const stored = anyNode(
-    body,
-    n =>
-      (ts.isBinaryExpression(n) &&
-        n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        ts.isElementAccessExpression(n.left) &&
-        key(n.left.argumentExpression)) ||
-      (methodCall(n, /^set$/) && key(n.arguments[0])),
-  )
-  return stored && !anyNode(body, n => methodCall(n, /^(?:has|hasOwn)$/) && n.arguments.some(key))
-}
-
-/** QA-61AB3307A: a loop body storing by a computed key (`o[k] = v`, `m.set(k, v)`) it neither tests nor accumulates. */
-const storesKeyLossily = (body: ts.Node): boolean =>
-  anyNode(
-    body,
-    n =>
-      (ts.isBinaryExpression(n) &&
-        n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        ts.isElementAccessExpression(n.left) &&
-        !ts.isLiteralExpression(n.left.argumentExpression)) ||
-      (methodCall(n, /^set$/) && n.arguments.length === 2),
-  ) &&
-  !anyNode(
-    body,
-    n =>
-      methodCall(n, /^(?:has|hasOwn|get)$/) ||
-      (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InKeyword),
-  )
-
-/** `n` declares a retired parser name or folds raw query pairs into a keyed object (QA-61AB3307A). */
-function localQueryParser(n: ts.Node, bound: ReadonlySet<string>): string | null {
-  const name = ts.isFunctionDeclaration(n) || ts.isVariableDeclaration(n) ? n.name : undefined
-  if (name && ts.isIdentifier(name) && RETIRED_QUERY_PARSER.test(name.text))
-    return `retired local query parser ${name.text}`
-  const folded =
-    (methodCall(n, /^fromEntries$/) &&
-      ts.isIdentifier(n.expression.expression) &&
-      n.expression.expression.text === 'Object') ||
-    (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'Map')
-  const arg = folded ? (n as ts.CallExpression | ts.NewExpression).arguments?.[0] : undefined
-  if (arg && overParams(arg, bound, true)) return 'raw query pairs folded into a keyed object'
-  if (
-    ts.isForOfStatement(n) &&
-    overParams(n.expression, bound, true) &&
-    storesKeyLossily(n.statement)
-  )
-    return 'raw query pairs stored by key (last value wins)'
-  return null
-}
-
-/**
- * Raw first-wins `URLSearchParams#get` reads (`reads`), QA-A306F7B55 `lossyQueryMap` sites (`maps`) and QA-61AB3307A
- * `localQueryParser` sites (`parsers`; never in a codec owner, never double-counted as a map) of one source file
- * (syntax only; local bindings by name).
- */
-function querySites(file: string, text: string): Record<QueryBucket, FirstWinsQueryRead[]> {
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-  const bound = new Set<string>()
-  const bind = (n: ts.Node): void => {
-    if (
-      (ts.isVariableDeclaration(n) || ts.isParameter(n)) &&
-      ts.isIdentifier(n.name) &&
-      (isSearchParamsType(n.type) ||
-        (n.initializer !== undefined &&
-          (isSearchParamsSource(n.initializer) || isAmpSplit(unwrap(n.initializer)))))
-    )
-      bound.add(n.name.text)
-    ts.forEachChild(n, bind)
-  }
-  bind(sf)
-  const out: Record<QueryBucket, FirstWinsQueryRead[]> = { reads: [], maps: [], parsers: [] }
-  const push = (to: QueryBucket, n: ts.Node, detail: string): void => {
-    out[to].push({ file, line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1, detail })
-  }
-  anyNode(sf, n => {
-    if (ts.isCallExpression(n)) {
-      const callee = unwrap(n.expression)
-      const [recv, name] = ts.isPropertyAccessExpression(callee)
-        ? [callee.expression, callee.name.text]
-        : ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression)
-          ? [callee.expression, callee.argumentExpression.text]
-          : [null, null]
-      const r = recv && unwrap(recv)
-      if (
-        r &&
-        name === 'get' &&
-        (isSearchParamsSource(r) || (ts.isIdentifier(r) && bound.has(r.text)))
-      )
-        push('reads', n, `first-wins query read ${r.getText(sf)}.get(..)`)
-    }
-    const map =
-      ts.isForOfStatement(n) && overParams(n.expression, bound) && storesFoldedKey(n.statement)
-    if (map) push('maps', n, 'last-wins case-folded query map')
-    const parser = map || QUERY_CODEC_OWNERS.has(file) ? null : localQueryParser(n, bound)
-    if (parser) push('parsers', n, parser)
-    return false
-  })
-  return out
-}
-
-/** Every raw first-wins `URLSearchParams#get` read in one source file (syntax only; local bindings by name). */
-export const findFirstWinsQueryReads = (file: string, text: string): FirstWinsQueryRead[] =>
-  querySites(file, text).reads
-
-type QueryBucket = 'reads' | 'maps' | 'parsers'
 type QueryRule = readonly [kind: string, pins: Readonly<Record<string, number>>, remedy: string]
 /** Errors for query sites above their legacy pin (default 0) or a stale pin on an existing scanned file. */
 function judgeQuerySites(
