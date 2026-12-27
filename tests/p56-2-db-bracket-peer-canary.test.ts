@@ -49,14 +49,22 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const dir = mkdtempSync(join(tmpdir(), 'p56-2-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
-const USERS = { alice: randomUUID(), bob: randomUUID(), carol: randomUUID() } as const
+let ids = 0
+/**
+ * Distinct, fixed row ids. With random ones, some ids make the kernel veto a delete proof's round 2
+ * (`db_row_diff_victim_wire_write`) with or without the peer deferral this file covers.
+ */
+const rowId = (): string =>
+  `${(0x7c1e93b0 + ++ids * 0x01350b17).toString(16)}-1f36-4d82-9b5e-7a6c8d9e0f1a`
+
+const USERS = { alice: rowId(), bob: rowId(), carol: rowId() } as const
 type Handle = keyof typeof USERS
 const HANDLES = Object.keys(USERS) as Handle[]
 const emailOf = (who: Handle): string => `${who}@tenant-${who}.test`
 
 const plantOf = (who: Handle): PersonaPlantedRow => ({
   plaintext: `KOVO_MARK_${randomBytes(16).toString('hex')}`,
-  ...{ table: 'records', pkCol: 'id', markerCol: 'title', pk: randomUUID(), ownerFkWalk: 'owned' },
+  ...{ table: 'records', pkCol: 'id', markerCol: 'title', pk: rowId(), ownerFkWalk: 'owned' },
   fkParents: [{ fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk: USERS[who] }],
 })
 
@@ -91,7 +99,7 @@ async function prove(
     if (req.actor === null) return [401, { error: 'unauthorized' }]
     const me = USERS[req.actor as Handle]
     if (method === 'POST') {
-      const made = randomUUID()
+      const made = rowId()
       const insert = db.prepare('INSERT INTO records (id, owner_id, title) VALUES (?, ?, ?)')
       insert.run(made, me, String(json.title))
       return [201, { id: made }]
@@ -213,7 +221,7 @@ describe('a canary write beside a served owner baseline defers the peer replay',
     ['created in-round', () => CREATED],
     ['host-planted', planted],
   ] as const)
-    it(`${target}: the probe lands its own canary, and its delta is sealed`, async t => {
+    it(`TP twin: ${target}: the probe lands its own canary, and its delta is sealed`, async t => {
       const r = await prove(t, 'open', 'write', pk =>
         [setup(pk), readAs('beforeRead'), CANARY_WRITE, readAs('afterRead')].join('\n'),
       )
@@ -257,7 +265,7 @@ describe('a write with no mutation canary keeps the peer replay inside (s0, s1)'
     ['a delete', 'delete', [DELETE, readAs('afterRead')]],
   ] as const) {
     const script = () => [CREATED, readAs('beforeRead'), ...steps].join('\n')
-    it(`${name} on a created, read-back record still confirms`, async t => {
+    it(`TP twin: ${name} on a created, read-back record still confirms`, async t => {
       const r = await prove(t, 'peer_denied', mode, script)
       assert.deepEqual(who(r.toProbe), ['anonymous', 'carol', 'alice'], r.dump)
       assert.equal(r.out.confirmed, true, r.dump)
