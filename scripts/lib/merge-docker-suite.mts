@@ -65,7 +65,11 @@ const RUN_SUITE = [
   `    { echo "image $image is missing on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   'done',
   // An inherited node:test context makes `node --test` skip the file and exit 0 (a silent pass).
-  'exec env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test "$suite"',
+  'out="$(env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test "$suite" 2>&1)"; rc=$?',
+  'printf "%s\\n" "$out" >&2',
+  // The caller keeps the last lines only: the failing cases and their errors become one of them.
+  '[ "$rc" = 0 ] || printf "%s\\n" "${out##*failing tests:}" | grep -vE "^ +at |^$" | paste -sd "|" - >&2',
+  'exit "$rc"',
 ].join('\n')
 
 function main(argv: readonly string[]): number {
@@ -93,8 +97,9 @@ function main(argv: readonly string[]): number {
   const fail = toolFail(runRowTool(tool, resolve(root), process.env))
   if (fail === null) return 0
   const isVerdict = fail.kind === 'violation'
+  const why = (isVerdict ? fail.note : fail.detail).replace(tool.argv.join(' '), 'the suite')
   process.stderr.write(
-    `merge-docker-suite: ${test} ${isVerdict ? `failed: ${fail.note}` : `no verdict: ${fail.detail}`}\n`,
+    `merge-docker-suite: ${test} ${isVerdict ? 'failed' : 'no verdict'}: ${why}\n`,
   )
   return isVerdict ? 1 : INFRA_FAULT_EXIT
 }

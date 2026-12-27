@@ -131,6 +131,7 @@ put(
   join(tools, 'node'),
   `#!/usr/bin/env bash
 echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*\${KOVO_WORKER_IMAGE:+ image=$KOVO_WORKER_IMAGE}\${KOVO_REQUIRE_KVM_TESTS:+ kvm=$KOVO_REQUIRE_KVM_TESTS}" >>"$CALLS"
+[[ "$*" == *"${WARM_SUITE}" && -n "$WARM_OUT" ]] && printf '%s\\n' "$WARM_OUT"
 [[ "$*" == *"${WARM_SUITE}" ]] && exit "$WARM_RC"
 [[ "$*" == *"${MYSQL_SUITE}" ]] && exit "$MYSQL_RC"
 [[ "$*" == *"${POOL_SUITE}" ]] && exit "$POOL_RC"
@@ -318,6 +319,15 @@ test('the pool runner reads the suite exit; a missing daemon or image is no verd
           IMAGE: h.image,
           ENGINES: h.engines,
           WARM_RC: String(h.warmRc),
+          WARM_OUT: [
+            '✔ a',
+            '✖ b (3ms)',
+            '✖ failing tests:',
+            '',
+            '✖ b (3ms)',
+            '  Error: the cause',
+            ...Array.from({ length: 9 }, (_, i) => `      at f${i} (x.ts:1:1)`),
+          ].join('\n'),
           FIDELITY_RC: '0',
         },
       },
@@ -331,6 +341,13 @@ test('the pool runner reads the suite exit; a missing daemon or image is no verd
     const got = run({ warmRc })
     assert.equal(got.rc, warmRc, got.err)
     assert.deepEqual(got.suites, [WARM_RUN])
+    const report = got.err.split('\n').find(l => l.startsWith('merge-docker-suite: '))
+    if (warmRc === 0) assert.equal(report, undefined)
+    else
+      assert.match(
+        report ?? '',
+        /: the suite exited 1: .*✖ b \(3ms\)\|  Error: the cause(?! *\| *at )/,
+      )
   }
   for (const [host, why] of [
     [{ docker: 'down' }, /no Docker daemon/],
