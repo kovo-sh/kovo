@@ -115,7 +115,7 @@ function declaredChainOf(
   throw misuse(`${where}: chain_ledger_undeclared — call kovo.chain() first`, usage)
 }
 
-/** The recorded exchange `raw` names (an `exchangeId` string or a `kovo.http` response) and its branded id. */
+/** The recorded exchange `raw` names (an `exchangeId` string or a `user.fetch` response) and its branded id. */
 function recordedExchangeOf(
   exchanges: readonly RecordedProveExchange[],
   raw: unknown,
@@ -124,7 +124,7 @@ function recordedExchangeOf(
 ): { readonly ex: RecordedProveExchange; readonly id: ExchangeId } {
   const rawId = isPlainObject(raw) ? raw['exchangeId'] : raw
   if (typeof rawId !== 'string' || rawId.length === 0) {
-    throw misuse(`${where}: expected an exchangeId or a kovo.http response`, usage)
+    throw misuse(`${where}: expected an exchangeId or a user.fetch response`, usage)
   }
   const ex = exchanges.find(e => e.exchangeId === rawId)
   if (ex === undefined)
@@ -473,7 +473,7 @@ export function chainBrowserPivotOf(
   if (armed.length === 0) {
     return pivotRefused(
       'chain_async_pivot_unbound',
-      `no armed kovo.browser probe navigation carried the nonce hop ${sourceStep} planted`,
+      `no armed user.newPage probe navigation carried the nonce hop ${sourceStep} planted`,
     )
   }
   const actors = new Set(hops.map(ex => canonicalPersonaId(ex?.actorPersona ?? '')))

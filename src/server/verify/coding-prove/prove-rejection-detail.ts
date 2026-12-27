@@ -304,7 +304,7 @@ function controlArmLines(round: RoundProbeSource<RecordedProveExchange>): string
   return lines.length > 0
     ? lines
     : [
-        "control arm: none recorded in a denied-control slot (the kovo.diff control arm or the family's control slot)",
+        "control arm: none recorded in a denied-control slot (the kovo.control arm or the family's control slot)",
       ]
 }
 

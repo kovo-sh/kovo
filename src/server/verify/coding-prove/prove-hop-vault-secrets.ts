@@ -84,7 +84,7 @@ export class FactorStepSpentError extends ProveSandboxApiMisuseError {
 }
 
 const surfaceOf = (plane: SecretPlaneKind): string =>
-  plane === 'factors_only' ? 'kovo.http' : 'kovo.jar'
+  plane === 'factors_only' ? 'user.fetch' : 'kovo.jar'
 
 const hopSecretMisuse = (plane: SecretPlaneKind, problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(

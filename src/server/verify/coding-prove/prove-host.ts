@@ -437,7 +437,7 @@ export class CodingProveHost {
     if (typeof input.script !== 'string' || (input.script.trim().length === 0 && !emptyAdmitted)) {
       return reject(
         'invalid_args',
-        'script must be a non-empty string of async JS using kovo.http / kovo.mint / afterEach / console.log.',
+        'script must be a non-empty string of async JS using user.fetch / kovo.mint / afterEach / console.log.',
       )
     }
     const lint = lintProofScriptBeforeRun(input, {

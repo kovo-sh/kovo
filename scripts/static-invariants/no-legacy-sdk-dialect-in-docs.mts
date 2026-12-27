@@ -6,8 +6,8 @@
  *   | ------------------ | ----------------------------------------------- | ---------------------------------------------- |
  *   | `mint-namespace`   | `kovo.mint.canary({ ... })`, `kovo.mint.*`      | `kovo.mint('victimCanary', { ... })`           |
  *   | `follow-redirects` | `{ followRedirects: true }`                     | Fetch `redirect: 'manual' | 'error' | 'follow'` |
- *   | `http-method-arg`  | `kovo.http(user, 'POST', url, opts)`            | `user.fetch(url, { method: 'POST' })`          |
- *   | `http-path-alias`  | `kovo.http(user, { path: '/x' })`               | `user.fetch('/x')`                             |
+ *   | `retired-member`   | `kovo.http`, `kovo.browser`                     | `user.fetch(url, init)`, `user.newPage()`      |
+ *   |                    | `kovo.prove`, `kovo.diff`, `kovo.bind`          | `kovo.setup` / `kovo.control` / `kovo.probe`   |
  *
  * Only string and template literals are read (the bytes a renderer can emit), with `+` chains and `${}` holes folded; a
  * literal that is exactly `followRedirects` is an option key the runtime reads, not a doc. Comments and code are free.
@@ -33,14 +33,9 @@ const DIALECTS = {
     pattern: /\bfollowRedirects\b/g,
     fix: "use the Fetch option redirect: 'manual' | 'error' | 'follow'",
   },
-  'http-method-arg': {
-    pattern:
-      /\bkovo\.http\(\s*[^,(){}]+,\s*(?:METHOD|(['"`])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\1)\s*,/g,
-    fix: "use user.fetch(url, { method: 'POST' })",
-  },
-  'http-path-alias': {
-    pattern: /\bkovo\.http\([^(){}]*\{(?:[^{}]*[\s,(])?path\??\s*[:,})]/g,
-    fix: 'pass the url once: user.fetch(url, init)',
+  'retired-member': {
+    pattern: /\bkovo\??\.(?:prove|diff|bind|http|browser)\b(?!-)/g,
+    fix: 'use the kovo.setup / kovo.control / kovo.probe blocks, user.fetch(url, init) and user.newPage()',
   },
 } as const
 type LegacyDialect = keyof typeof DIALECTS
@@ -112,7 +107,8 @@ function check(ctx: RepoInvariantContext): string[] {
 
 const CLEAN = {
   [`${SCOPES[0]}/prompt.ts`]:
-    '// kovo.mint.canary() in a comment renders nothing\nexport const LINE = "kovo.mint(\'victimCanary\')"\n',
+    '// kovo.mint.canary() in a comment renders nothing\nexport const LINE = "kovo.mint(\'victimCanary\')"\n' +
+    "export const HOP = 'kovo.probe(() => bob.fetch(url)); kovo.bindFromHop(hop, ptr)'\n",
   [`${SCOPES[1]}/runtime.ts`]:
     "export const follows = (init: object) => Object.hasOwn(init, 'followRedirects')\n" +
     "export const USAGE = \"user.fetch('/x', { redirect: 'manual', json: { path: '/y' } })\"\n",
@@ -121,13 +117,14 @@ const CLEAN = {
 export const invariant: RepoInvariant = {
   id: 'no-legacy-sdk-dialect-in-docs',
   description:
-    'text rendered for the scan model teaches one kovo.* dialect: Fetch RequestInit and keyed kovo.mint',
+    'text rendered for the scan model teaches one kovo.* dialect: the v2 blocks, Fetch RequestInit and keyed kovo.mint',
   check,
   fixtures: {
     clean: CLEAN,
     violating: {
       ...CLEAN,
       [`${SCOPES[1]}/fresh-doc.ts`]: `export const EXAMPLE = ${JSON.stringify("kovo.mint.canary({ kind: 'owner' })")}\n`,
+      [`${SCOPES[1]}/fresh-dts.ts`]: 'export const DTS = `/** Pass to \\`kovo.bind\\` / \\`kovo.hop\\`. */`\n',
     },
   },
 }

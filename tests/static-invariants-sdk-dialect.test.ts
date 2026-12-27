@@ -40,18 +40,27 @@ describe('no-legacy-sdk-dialect-in-docs', () => {
       ["kovo.mint.canary({ kind: 'owner' })", 'mint-namespace'],
       ['the typed `kovo.mint.*` methods', 'mint-namespace'],
       ["owner.fetch('/x', { followRedirects: true })", 'follow-redirects'],
-      ["kovo.http(owner, 'POST', '/x', { json })", 'http-method-arg'],
-      ['kovo.http(persona, METHOD, url, options?)', 'http-method-arg'],
-      ["kovo.http(owner, { path: '/x' })", 'http-path-alias'],
-      ["kovo.http({ persona: a.id, path: '/x' })", 'http-path-alias'],
+      ["kovo.http(owner, 'POST', '/x', { json })", 'retired-member'],
+      ['kovo.http(persona, METHOD, url, options?)', 'retired-member'],
+      ["kovo.http(owner, { path: '/x' })", 'retired-member'],
+      ["kovo.http({ persona: a.id, path: '/x' })", 'retired-member'],
+      ["kovo.http(owner, '/x', { method: 'POST', json: { path: '/y' } })", 'retired-member'],
+      ["kovo.http(a.id, 'PATCH ' + me, { json: {} })", 'retired-member'],
+      ...['prove', 'diff', 'bind', 'http', 'browser'].flatMap(m => [
+        [`await kovo.${m}(x)`, 'retired-member'] as const,
+        [`Pass it to \`kovo.${m}\`.`, 'retired-member'] as const,
+        [`kovo.${m}: unknown option`, 'retired-member'] as const,
+      ]),
+      ["kovo.browser.visit('/x')", 'retired-member'],
     ]
     for (const [text, dialect] of retired) assert.deepEqual(legacyDialectsIn(text), [dialect], text)
     for (const text of [
       "kovo.mint('victimCanary', { format: 'slug' })",
       'Mint values with kovo.mint. Then send them.',
       "owner.fetch('/x', { redirect: 'follow' })",
-      "kovo.http(owner, '/x', { method: 'POST', json: { path: '/y' } })",
-      "kovo.http(a.id, 'PATCH ' + me, { json: {} })",
+      "owner.fetch('/x', { method: 'POST', json: { path: '/y' } })",
+      "await kovo.control('victimSetup', () => a.fetch(me)); await kovo.probe(() => b.fetch(me))",
+      'kovo.setup, kovo.sync([...]), kovo.bindFromHop(hop, ptr), kovo.users.owner, user.newPage()',
     ])
       assert.deepEqual(legacyDialectsIn(text), [], text)
   })
@@ -65,6 +74,7 @@ describe('no-legacy-sdk-dialect-in-docs', () => {
     )
     assert.match(added("export const D = 'use kovo.' + 'mint.expr()'\n").join(), /fresh\.ts: 1 /)
     assert.match(added('export const D = `kovo.mint.${m}()`\n').join(), /fresh\.ts: 1 /)
+    assert.match(added('export const D = `/** Pass to \\`kovo.bind\\`. */`\n').join(), /fresh\.ts: 1 /)
     assert.match(added("f(`${x ? 'kovo.mint.expr()' : ''}`)\n").join(), /fresh\.ts: 1 /)
   })
 })

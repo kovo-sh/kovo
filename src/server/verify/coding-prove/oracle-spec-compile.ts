@@ -49,7 +49,7 @@ export interface OracleModeSpec {
   readonly optionalRoles: readonly string[]
   /** Canonical role -> synonyms the settlement also reads (canonical first). */
   readonly roleAliases: Readonly<Record<string, readonly string[]>>
-  /** Roles a `kovo.diff` round leaves to the host (its row's `hostRoles`; `[]`: the script binds every role). */
+  /** Roles a `kovo.probe` round leaves to the host (its row's `hostRoles`; `[]`: the script binds every role). */
   readonly hostRoles: readonly string[]
   readonly requiredMints: readonly ProveMintKind[]
   readonly requiredParams: readonly OracleParamSpec[]
