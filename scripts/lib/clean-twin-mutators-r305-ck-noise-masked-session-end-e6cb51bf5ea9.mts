@@ -55,9 +55,7 @@ const hideSessionEndInMovingValue =
     }
     if (!Array.isArray(input.transcript)) return skip('no transcript')
     const answered = (x: unknown): unknown =>
-      isRec(x) && bodies.has(x.exchangeId)
-        ? { ...x, responseBody: bodies.get(x.exchangeId) }
-        : x
+      isRec(x) && bodies.has(x.exchangeId) ? { ...x, responseBody: bodies.get(x.exchangeId) } : x
     return done(s, {
       ...input,
       ...Object.fromEntries(READS.map(name => [name, answered(input[name])])),
