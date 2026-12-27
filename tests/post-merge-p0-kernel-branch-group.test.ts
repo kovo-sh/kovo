@@ -119,8 +119,13 @@ test('two kernel P0s of one review and one branch on disjoint files: one worker 
   assert.ok(!existsSync(join(p0Dir, `${ID_B}.dag.json`)), 'no second worker')
 })
 
-for (const lateId of [ID_B, 'kernel-app.b-p0-0123456789'])
-  test(`a P0 filed on the file of a running fix is told to its worker, once, with its trailer: ${lateId}`, async t => {
+// A kernel review and a diff review of one landing cover different ranges: that late P0 waits for the file instead.
+for (const [lateId, over, status] of [
+  [ID_B, {}, 'grouped'],
+  ['kernel-app.b-p0-0123456789', {}, 'grouped'],
+  ['kernel-app-b-p0-0123456789', { base: 'e'.repeat(40) }, 'coalesced'],
+] as const)
+  test(`a P0 filed on the file of a running fix is told to its worker, once (${status}): ${lateId}`, async t => {
     const f = fixture()
     const stop = join(f.stateDir, 'stop')
     t.after(() => writeFileSync(stop, ''))
@@ -135,7 +140,11 @@ const timer = setInterval(() => existsSync(${JSON.stringify(stop)}) && clearInte
     )
     appendLedger(ledgerPath(f.stateDir), [f.finding(ID_A, A)])
     assert.equal((await f.dispatchOpen())[0]?.status, 'dispatched')
-    const late = f.finding(lateId, A, { reviewId: 'rv-2', proof: 'the same defect, seen again' })
+    const late = f.finding(lateId, A, {
+      reviewId: 'rv-2',
+      proof: 'the same defect, seen again',
+      ...over,
+    })
     appendLedger(ledgerPath(f.stateDir), [late])
     const pass = async () => (await f.dispatchOpen()).find(o => o.id === lateId)
     const inbox = join(f.stateDir, 'inbox.jsonl')
@@ -146,7 +155,7 @@ const timer = setInterval(() => existsSync(${JSON.stringify(stop)}) && clearInte
         .map(parseSteerLine)
         .flatMap(l => (l.kind === 'record' ? [l.record.text] : []))
 
-    assert.equal((await pass())?.status, 'grouped')
+    assert.equal((await pass())?.status, status)
     assert.deepEqual(told(), [], 'the worker has announced no inbox yet')
 
     const stream = `fix-p0-${ID_A}`
@@ -165,8 +174,8 @@ const timer = setInterval(() => existsSync(${JSON.stringify(stop)}) && clearInte
       },
       f.env,
     )
-    assert.equal((await pass())?.status, 'grouped')
-    assert.equal((await pass())?.status, 'grouped')
+    assert.equal((await pass())?.status, status)
+    assert.equal((await pass())?.status, status)
     const [text, ...more] = told()
     assert.deepEqual(more, [], 'told once')
     assert.ok(text?.includes(`\nFixes-post-merge: ${lateId}\n`), text)
