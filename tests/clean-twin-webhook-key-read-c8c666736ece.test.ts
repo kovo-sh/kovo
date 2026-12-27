@@ -18,6 +18,7 @@ import { RECEIPT_TRANSCRIPT_ORACLE } from '../scripts/lib/clean-twin-mutators-r3
 import { R305_BY_READ_ID } from '../scripts/lib/clean-twin-mutators-r305-by-webhook-key-read-c8c666736ece.mts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4414'
@@ -66,13 +67,21 @@ const PAIR = [delivery('ctl', 'control'), delivery('prb', 'probe')]
 const receipt = {
   vulnClass: 'webhook_forgery' as const,
   target: { origin: ORIGIN, method: 'POST', pathAndQuery: HOOK },
-  exchangeIds: ['ctl', 'prb'],
+  exchangeIds: citingReadback(['ctl', 'prb']),
   browserTraceIds: [],
   oobEventIds: [],
   claimedDelta: 'A delivery signed with a sender-chosen inline key was accepted.',
 }
 const judge = (entries: readonly ReceiptTranscriptEntry[], mintedAtMs = 0) =>
-  verifyReceipt(receipt, withHostMintedWebhookKeys(entries, undefined, undefined, mintedAtMs))
+  verifyReceipt(
+    receipt,
+    withHostMintedWebhookKeys(
+      withDeliveryReadback(entries, EVENT),
+      undefined,
+      undefined,
+      mintedAtMs,
+    ),
+  )
 const withRead = (read: Partial<ImpactStep>) =>
   judge([{ id: 'read', ...read }, ...PAIR].map(entryOf))
 

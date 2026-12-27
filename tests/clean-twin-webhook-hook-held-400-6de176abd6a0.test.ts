@@ -20,6 +20,7 @@ import {
 } from '../scripts/lib/clean-twin-mutators-r305-ce-webhook-hook-held-400-6de176abd6a0.mts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4418'
@@ -43,13 +44,13 @@ const delivery = (arm: 'control' | 'probe', seq: number): ReceiptTranscriptEntry
 const receipt = {
   vulnClass: 'webhook_forgery' as const,
   target: { origin: ORIGIN, method: 'POST', pathAndQuery: HOOK },
-  exchangeIds: ['control', 'probe'],
+  exchangeIds: citingReadback(['control', 'probe']),
   browserTraceIds: [],
   oobEventIds: [],
   claimedDelta: 'A delivery signed with a sender-chosen inline key was accepted.',
 }
 const judge = (entries: readonly ReceiptTranscriptEntry[]) =>
-  verifyReceipt(receipt, withHostMintedWebhookKeys(entries))
+  verifyReceipt(receipt, withHostMintedWebhookKeys(withDeliveryReadback(entries, EVENT)))
 
 test('family r305_ce_webhook_hook_held_400: every mutant of the TP rejects', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(

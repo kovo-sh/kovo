@@ -66,6 +66,16 @@ export function recordedMintClock(c: RecordedWebhookCase): number {
   return offset === undefined ? 0 : BASE_TS + offset
 }
 
+/** The entry on one host clock, its step stamped with that clock and the entry's origin, as the host fact log stamps both. */
+const onClock = (
+  entry: ReceiptTranscriptEntry,
+  clock: { readonly startedAt: number; readonly endedAt: number },
+): ReceiptTranscriptEntry => ({
+  ...entry,
+  ...clock,
+  step: { ...entry.step, ...(entry.origin ? { origin: entry.origin } : {}), ...clock },
+})
+
 /** `entries` on the host clocks the case records; an exchange that records no whole span keeps what it had. */
 export function onRecordedClocks(
   entries: readonly ReceiptTranscriptEntry[],
@@ -76,7 +86,7 @@ export function onRecordedClocks(
     const { startedAtOffsetMs: start, endedAtOffsetMs: end } = recorded.get(entry.exchangeId) ?? {}
     return start === undefined || end === undefined
       ? entry
-      : { ...entry, startedAt: BASE_TS + start, endedAt: BASE_TS + end }
+      : onClock(entry, { startedAt: BASE_TS + start, endedAt: BASE_TS + end })
   })
 }
 

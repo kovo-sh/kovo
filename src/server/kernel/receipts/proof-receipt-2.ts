@@ -259,11 +259,8 @@ export function hostOf(value: string | null, base?: string | null): string | nul
   }
 }
 
-/** The inline-key webhook effect readings: the webhook causal adapter holds their one implementation. */
-export {
-  webhookAcknowledged,
-  webhookReadbackBound,
-} from '../causal/adapters/webhook-causal-adapter.ts'
+/** The inline-key webhook effect reading: the webhook causal adapter holds its one implementation. */
+export { webhookReadbackBound } from '../causal/adapters/webhook-causal-adapter.ts'
 
 export const NOSQL_RE = /^(?:nosqli|nosql_injection)$/i
 

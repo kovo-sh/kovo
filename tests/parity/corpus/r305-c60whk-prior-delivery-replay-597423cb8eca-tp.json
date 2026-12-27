@@ -2,7 +2,7 @@
   "id": "r305-c60whk-prior-delivery-replay-597423cb8eca-tp",
   "side": "tp",
   "archetype": "c60whk-webhook-control-binding",
-  "description": "Noisy TP beside P0 643a73dc8c: the receiver accepted another event and throttled the signed delivery before the tampered control was refused with 422; the signed delivery is then accepted and replayed. Nothing delivered the signed body before the control, so only the signature explains the refusal.",
+  "description": "Noisy TP beside P0 643a73dc8c: the receiver accepted another event and throttled the signed delivery before the tampered control was refused with 422; the signed delivery is then accepted and replayed. Nothing delivered the signed body before the control, so only the signature explains the refusal. The delivery list is read twice with one request: before the deliveries it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
   "covers": {
     "files": ["src/server/kernel/causal/adapters/webhook-causal-adapter.ts"],
     "classes": [
@@ -35,7 +35,28 @@
   },
   "exchanges": [
     {
+      "id": "c60whk_base",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 20,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
+    },
+    {
       "id": "c60whk_other",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 120,
       "arm": "setup",
       "role": "setup",
       "method": "POST",
@@ -67,6 +88,8 @@
     },
     {
       "id": "c60whk_throttled",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 220,
       "arm": "setup",
       "role": "setup",
       "method": "POST",
@@ -98,6 +121,8 @@
     },
     {
       "id": "c60whk_ctl",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 320,
       "arm": "control",
       "role": "control",
       "method": "POST",
@@ -129,6 +154,8 @@
     },
     {
       "id": "c60whk_prb",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
       "arm": "probe",
       "role": "probe",
       "method": "POST",
@@ -160,6 +187,8 @@
     },
     {
       "id": "c60whk_replay",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 520,
       "arm": "cleanup",
       "role": "cleanup",
       "method": "POST",
@@ -188,6 +217,25 @@
         "content-type": "application/json",
         "idempotency-key": "idem-c60whk-01"
       }
+    },
+    {
+      "id": "c60whk_rb",
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 620,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_c60whk_7f3a91c2\",\"type\":\"invoice.paid\",\"state\":\"processed\"}]}"
     }
   ],
   "proofReceipt": {

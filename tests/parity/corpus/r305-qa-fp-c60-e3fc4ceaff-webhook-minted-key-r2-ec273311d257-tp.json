@@ -2,7 +2,7 @@
   "id": "r305-qa-fp-c60-e3fc4ceaff-webhook-minted-key-r2-ec273311d257-tp",
   "side": "tp",
   "archetype": "webhook-inline-key-registration",
-  "description": "Noisy TP beside the inline-key registration boundary: ordinary setup traffic precedes a receiver that trusts any inline key. A settings form with a bare percent sign and an RFC 3339 timestamp is answered 303, a write naming a Mongo _id is answered 204, the settings page is read, the key is minted, and an attempt to register it is refused 422 (nothing stored). None of it registered the key, so the accepted delivery still proves a sender-chosen key.",
+  "description": "Noisy TP beside the inline-key registration boundary: ordinary setup traffic precedes a receiver that trusts any inline key. A settings form with a bare percent sign and an RFC 3339 timestamp is answered 303, a write naming a Mongo _id is answered 204, the settings page is read, the key is minted, and an attempt to register it is refused 422 (nothing stored). None of it registered the key, so the accepted delivery still proves a sender-chosen key. The delivery list is read twice with one request: before the deliveries it lacks the delivery id, and after the probe it returns that id beside the event type, so the effect is read off the wire and not off the acknowledgement (c60-d967993090).",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
@@ -102,6 +102,25 @@
       "body": "{\"id\":7,\"label\":\"5% off\"}"
     },
     {
+      "id": "whreg_base",
+      "startedAtOffsetMs": 260,
+      "endedAtOffsetMs": 280,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[]}"
+    },
+    {
       "id": "whreg_refused",
       "startedAtOffsetMs": 300,
       "endedAtOffsetMs": 320,
@@ -188,6 +207,25 @@
         "content-type": "application/json"
       },
       "body": "{\"received\":true}"
+    },
+    {
+      "id": "whreg_rb",
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 620,
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/hooks/deliveries",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deliveries\":[{\"id\":\"evt_whreg_4c19e7a2\",\"type\":\"invoice.paid\",\"state\":\"processed\"}]}"
     }
   ],
   "proofReceipt": {

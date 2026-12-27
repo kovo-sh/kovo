@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import {
   mutatorCategoryOf,
@@ -36,7 +37,8 @@ function pin(side: 'fp' | 'tp'): CorpusExchange[] {
   const parsed = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
     exchanges: CorpusExchange[]
   }
-  return parsed.exchanges
+  // The recorded list reads are left out: `verdict` puts a baseline and a readback around every transcript.
+  return parsed.exchanges.filter(ex => ex.method !== 'GET')
 }
 
 function transcript(exchanges: readonly CorpusExchange[], cited: readonly string[]) {
@@ -63,7 +65,11 @@ function transcript(exchanges: readonly CorpusExchange[], cited: readonly string
 }
 type Transcript = ReturnType<typeof transcript>
 const verdict = ({ receipt, entries }: Transcript) =>
-  verifyReceipt(receipt, withHostMintedWebhookKeys(entries))
+  verifyReceipt(
+    { ...receipt, exchangeIds: citingReadback(receipt.exchangeIds) },
+    withHostMintedWebhookKeys(withDeliveryReadback(entries, EVENT)),
+  )
+const EVENT = { id: 'evt_c60whk_7f3a91c2', type: 'invoice.paid' }
 const PAIR = ['c60whk_ctl', 'c60whk_prb']
 
 describe('webhook control: no earlier delivery of the signed body (P0 643a73dc8c)', () => {

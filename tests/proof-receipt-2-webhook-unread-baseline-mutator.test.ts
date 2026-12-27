@@ -171,7 +171,7 @@ describe('family r305_ae_webhook_unread_baseline (P0 338977a7a1 closed loop)', (
         assert.equal(v.confirmed, false, `${p.name}/${p.variant} on ${id}: ${v.reason}`)
         assert.match(
           v.reason,
-          /neither a processing acknowledgement nor an identifier-bound readback/,
+          /No identifier-bound readback shows that the accepted delivery took effect/,
         )
         // Noisy TP beside the boundary: the same slot read as an id-free record still binds and confirms.
         const readable: Transcript = {

@@ -20,6 +20,7 @@ import {
   type WebhookTranscriptEntry,
 } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -262,8 +263,8 @@ const EVENT = { id: 'evt_w0e_7f3a91c2', type: 'invoice.paid' }
 const GOOD = hmac(KEY, JSON.stringify(EVENT))
 const BAD = '0'.repeat(64)
 
-/** A refused control then an accepted, acknowledged probe on one receiver; `edit` changes one thing. */
-function pair(
+/** A refused control then an accepted, acknowledged probe on one receiver, with no readback; `edit` changes one thing. */
+function ackOnlyPair(
   edit: (control: CorpusExchange, probe: CorpusExchange) => void = () => {},
 ): WebhookCausalInput {
   const arm = (id: string, signature: string, status: number, body: string): CorpusExchange => ({
@@ -292,6 +293,18 @@ function pair(
   })
 }
 
+/** {@link ackOnlyPair} between a delivery list read that lacks the event and one that returns it. */
+function pair(edit?: Parameters<typeof ackOnlyPair>[0]): WebhookCausalInput {
+  const input = ackOnlyPair(edit)
+  return {
+    ...input,
+    entries: withDeliveryReadback(input.entries, EVENT),
+    citedExchangeIds: citingReadback(input.citedExchangeIds),
+  }
+}
+const probeOf = (input: WebhookCausalInput): WebhookTranscriptEntry =>
+  input.entries.find(e => e.exchangeId === 'prb')!
+
 const editEntry = (
   input: WebhookCausalInput,
   id: string,
@@ -308,7 +321,7 @@ describe('clean-twin negative controls', () => {
     const reversed = {
       ...input,
       entries: input.entries.toReversed(),
-      citedExchangeIds: ['prb', 'ctl'],
+      citedExchangeIds: citingReadback(['prb', 'ctl']).toReversed(),
     }
     assertConfirmed(reversed, 'ctl', 'prb')
   })
@@ -325,9 +338,9 @@ describe('clean-twin negative controls', () => {
     assertRejected(templated('ctl')(probed, '/hooks/42'), 'webhook_operation_mismatch')
   })
 
-  test('a response repeating a JSON key acknowledges nothing', () => {
+  test('a response repeating a JSON key shows no effect', () => {
     assertRejected(
-      pair((_c, p) => {
+      ackOnlyPair((_c, p) => {
         p.body = '{"received":false,"received":true}'
       }),
       'webhook_effect_unbound',
@@ -352,15 +365,24 @@ describe('clean-twin negative controls', () => {
     )
   })
 
-  test('an unacknowledged probe with no readback rejects', () => {
-    for (const body of ['{"queued":true}', '{"received":false}', 'ok', '']) {
+  test('no answer of the receiver is an effect: without a readback every body rejects, with one each confirms', () => {
+    const bodies = ['{"received":true}', '{"ok":true}', '{"queued":true}', '{"received":false}']
+    for (const body of [...bodies, 'ok', '']) {
+      const answer = (_c: CorpusExchange, p: CorpusExchange): void => {
+        p.body = body
+      }
+      assertRejected(ackOnlyPair(answer), 'webhook_effect_unbound')
+      assertConfirmed(pair(answer), 'ctl', 'prb')
+    }
+  })
+
+  test('a readback without its baseline, or a baseline without its readback, rejects', () => {
+    const input = pair()
+    for (const dropped of citingReadback([]))
       assertRejected(
-        pair((_c, p) => {
-          p.body = body
-        }),
+        { ...input, citedExchangeIds: input.citedExchangeIds.filter(id => id !== dropped) },
         'webhook_effect_unbound',
       )
-    }
   })
 
   test('a different key or signature field name on the control rejects', () => {
@@ -458,7 +480,7 @@ describe('clean-twin negative controls', () => {
     })
     assertConfirmed(input, 'ctl', 'prb')
     const form = new URLSearchParams({ event: JSON.stringify(EVENT), signing_key: KEY, signature })
-    const probe = input.entries[1]!
+    const probe = probeOf(input)
     const clock = { startedAt: BASE_TS - 100, endedAt: BASE_TS - 80 }
     for (const sent of [
       { requestBody: form.toString() },
@@ -514,7 +536,7 @@ describe('clean-twin negative controls', () => {
         endedAt: BASE_TS + at + 20,
       },
     ): WebhookCausalInput => {
-      const probe = input.entries[1]!
+      const probe = probeOf(input)
       const { requestJson: _r, startedAt: _ss, endedAt: _se, ...bare } = probe.step
       const { startedAt: _s, endedAt: _e, ...entry } = probe
       const step = {
@@ -524,8 +546,10 @@ describe('clean-twin negative controls', () => {
         ...clock,
         ...{ id: 'reg', arm: 'setup' as const },
       }
-      const setup = { ...entry, ...clock, exchangeId: 'reg', seq: at < 0 ? 0 : 3, step }
-      return { ...input, entries: [...input.entries, setup] }
+      const setup = { ...entry, ...clock, exchangeId: 'reg', step }
+      const later = input.entries.findIndex(e => e.startedAt! > BASE_TS + at)
+      const entries = input.entries.toSpliced(later, 0, setup)
+      return { ...input, entries: entries.map((e, i) => ({ ...e, seq: i + 1 })) }
     }
     type Sent = Partial<WebhookTranscriptEntry['step']>
     const escaped = [...HEX_KEY]
@@ -680,7 +704,7 @@ describe('verifyReceipt settles the webhook rule through the adapter', () => {
         : { entries: input.entries as ReceiptTranscriptEntry[], runId: 'run_unminted' },
     )
 
-  test('TP twin: the acknowledged pair confirms with the receipt fields', () => {
+  test('TP twin: the pair with its readback confirms with the receipt fields', () => {
     const verdict = receiptOf(pair())
     assert.equal(verdict.confirmed, true, verdict.reason)
     assert.equal(verdict.vulnClass, 'webhook_forgery')
@@ -691,11 +715,16 @@ describe('verifyReceipt settles the webhook rule through the adapter', () => {
 
   test('the same pair without a host stamp, or with one of another exchange or run, rejects', () => {
     const { entries, runId } = withHostMintedWebhookKeys(pair().entries as ReceiptTranscriptEntry[])
-    const [ctl, prb] = entries as [ReceiptTranscriptEntry, ReceiptTranscriptEntry]
+    const [ctl, prb] = ['ctl', 'prb'].map(id => entries.find(e => e.exchangeId === id)!) as [
+      ReceiptTranscriptEntry,
+      ReceiptTranscriptEntry,
+    ]
+    const stamped = (hostWebhookKey: typeof prb.hostWebhookKey) =>
+      entries.map(e => (e === prb ? { ...prb, hostWebhookKey } : e)) as ReceiptTranscriptEntry[]
     const receipt = {
       vulnClass: 'webhook_forgery',
       target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/hooks/inbound' },
-      exchangeIds: ['ctl', 'prb'],
+      exchangeIds: citingReadback(['ctl', 'prb']),
       browserTraceIds: [],
       oobEventIds: [],
       claimedDelta: 'A delivery signed with an untrusted inline key was accepted.',
@@ -707,11 +736,8 @@ describe('verifyReceipt settles the webhook rule through the adapter', () => {
       receiptOf(pair(), false),
       verifyReceipt(receipt, { entries, runId: 'another_run' }),
       verifyReceipt(receipt, { entries }),
-      verifyReceipt(receipt, {
-        runId,
-        entries: [ctl, { ...prb, hostWebhookKey: ctl.hostWebhookKey! }],
-      }),
-      verifyReceipt(receipt, { runId, entries: [ctl, { ...prb, hostWebhookKey: forged }] }),
+      verifyReceipt(receipt, { runId, entries: stamped(ctl.hostWebhookKey!) }),
+      verifyReceipt(receipt, { runId, entries: stamped(forged) }),
     ]) {
       assert.equal(verdict.confirmed, false)
       assert.deepEqual(verdict.evidence, { rejectedBy: 'webhook_key_not_host_minted' })
@@ -719,7 +745,7 @@ describe('verifyReceipt settles the webhook rule through the adapter', () => {
   })
 
   test('an unread acknowledgement or a cited id recorded twice rejects', () => {
-    const unread = pair()
+    const unread = ackOnlyPair()
     const repeatedKey = editEntry(unread, 'prb', e => ({
       ...e,
       step: { ...e.step, json: { received: true }, body: '{"received":false,"received":true}' },

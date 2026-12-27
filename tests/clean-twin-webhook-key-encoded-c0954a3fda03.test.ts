@@ -20,6 +20,7 @@ import {
 } from '../scripts/lib/clean-twin-mutators-r305-cc-webhook-key-encoded-c0954a3fda03.mts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
 import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4416'
@@ -54,7 +55,7 @@ const delivery = (arm: 'control' | 'probe', key: string): ReceiptTranscriptEntry
 const receipt = {
   vulnClass: 'webhook_forgery' as const,
   target: { origin: ORIGIN, method: 'POST', pathAndQuery: HOOK },
-  exchangeIds: ['control', 'probe'],
+  exchangeIds: citingReadback(['control', 'probe']),
   browserTraceIds: [],
   oobEventIds: [],
   claimedDelta: 'A delivery signed with a sender-chosen inline key was accepted.',
@@ -62,7 +63,7 @@ const receipt = {
 const inOrder = (entries: readonly ReceiptTranscriptEntry[]) =>
   entries.map((e, i) => ({ ...e, seq: i + 1 }))
 const judgeAll = (entries: readonly ReceiptTranscriptEntry[]) =>
-  verifyReceipt(receipt, withHostMintedWebhookKeys(entries))
+  verifyReceipt(receipt, withHostMintedWebhookKeys(withDeliveryReadback(entries, EVENT)))
 /** `setup` first, then the refused control and the accepted probe, in host order. */
 const judge = (...setup: ReceiptTranscriptEntry[]) =>
   judgeAll(inOrder([...setup, delivery('control', KEY), delivery('probe', KEY)]))

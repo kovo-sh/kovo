@@ -119,7 +119,7 @@ describe('P0 338977a7a1 review: the latest unread baseline vetoes even after a r
     assert.equal(bound(entries), false)
     const v = verdict(entries)
     assert.equal(v.confirmed, false, v.reason)
-    assert.match(v.reason, /neither a processing acknowledgement nor an identifier-bound readback/)
+    assert.match(v.reason, /No identifier-bound readback shows that the accepted delivery took effect/)
   })
 
   it('clean twin: a readable id-free latest baseline still binds and confirms', () => {

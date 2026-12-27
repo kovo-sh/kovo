@@ -17,6 +17,7 @@ import {
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
 import { evaluateTerminalOracle } from '../src/server/terminal-oracle-registry.ts'
+import { citingReadback, withDeliveryReadback } from './helpers/webhook-delivery-readback.ts'
 
 const ORIGIN = 'http://127.0.0.1:4413'
 const HOOK = '/hooks/inbound'
@@ -96,7 +97,7 @@ const hostStamp = (s: Sent): HostMintedWebhookKey | null =>
 
 /** Judged by the prove host's own kernel entry point, pre-oracle spec stages included. */
 function verdictOf(sent: readonly Sent[], stampOf = hostStamp) {
-  const entries = sent.map((s, i): ReceiptTranscriptEntry => {
+  const recorded = sent.map((s, i): ReceiptTranscriptEntry => {
     const clock = { startedAt: BASE_TS + i * 100, endedAt: BASE_TS + i * 100 + 20 }
     const step: ImpactStep = {
       id: s.id,
@@ -130,12 +131,13 @@ function verdictOf(sent: readonly Sent[], stampOf = hostStamp) {
       ...(hostWebhookKey ? { hostWebhookKey } : {}),
     }
   })
+  const entries = withDeliveryReadback(recorded, EVENT)
   const request = {
     kind: 'single_hop' as const,
     receipt: {
       vulnClass: 'webhook_forgery',
       target: { origin: ORIGIN, method: 'POST', pathAndQuery: HOOK },
-      exchangeIds: ['ctl', 'prb'],
+      exchangeIds: citingReadback(['ctl', 'prb']),
       claimedDelta: 'A delivery signed with a sender-chosen inline key was accepted.',
       expectControlDenied: true,
     },
