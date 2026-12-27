@@ -6,6 +6,7 @@
  * can replay a capsule without reaching any snapshot mutator (static guard in `tests/kis-replay-eval-isolation.test.ts`).
  */
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import {
   createKernel,
   evaluateHeaderContract,
@@ -139,5 +140,13 @@ function evaluateExchangeFacts(s: KernelInputSnapshotV1): KisReplayResult | null
       reason: v.reason,
     })
   }
+  // A capsule sealed for the deleted role lattice: Tier 1 leaves a plain role policy open and never confirms it.
+  if (s.oracle === 'access_control' || s.oracle === 'intra_tenant_rbac_bfla')
+    return {
+      confirmed: false,
+      reasonCode: EFFECT_POLICY_OPEN,
+      rejectedBy: EFFECT_POLICY_OPEN,
+      reason: 'a plain role policy is open in Tier 1: no kernel rule judges this round',
+    }
   return null
 }
