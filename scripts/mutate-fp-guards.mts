@@ -19,8 +19,8 @@
  *
  * Targets are read-only: only the scratch copy is mutated. A directory stands for every `.ts` module under it. Default
  * targets (`DEFAULT_TARGETS`): policy corroboration, the kernel, the proof kernel, broker admission and fact HMAC
- * custody; that is a long sweep, so narrow it with `--target` / `--limit`. `--hops 1` = direct importers. Never wired
- * into `worker-gate.sh`.
+ * custody; that is a long sweep, so narrow it with `--target` / `--limit`. `--hops 1` = direct importers, a sibling that
+ * only re-exports others being no hop. Never wired into `worker-gate.sh`.
  * `KOVO_FAST_TEST_JOBS` sets `node --test --test-concurrency`.
  * Survivors and uncovered mutants are listed last, each as `file:line:column [operator]` plus its diff.
  * Exit: 0 = every selected mutant killed; 1 = a survivor or uncovered mutant; 2 = usage error or red baseline.
@@ -42,7 +42,13 @@ import {
 import { dirname, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { applyMutant, generateMutants, mutantDiff, type Mutant } from './lib/fp-guard-mutants.mts'
+import {
+  applyMutant,
+  generateMutants,
+  isReExportFacade,
+  mutantDiff,
+  type Mutant,
+} from './lib/fp-guard-mutants.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { buildImportGraph, buildReverseEdges, listFastTests } from './lib/test-impact.ts'
 
@@ -127,7 +133,11 @@ function expandTarget(root: string, target: string): string[] {
   return found
 }
 
-/** Fast tests reaching each target within `hops` reverse `import` edges (BFS over the shared test-impact graph). */
+/**
+ * Fast tests reaching each target within `hops` reverse `import` edges (BFS over the shared test-impact graph). A
+ * re-export facade beside the file costs no hop, so a guard module split into siblings behind its old path keeps the
+ * tests of the old path. A facade in another directory is an aggregate hub: a hop, or it would map to every suite.
+ */
 function mappedTests(
   root: string,
   targets: readonly string[],
@@ -136,6 +146,15 @@ function mappedTests(
   const { universe } = listFastTests(root)
   const { reverseImport } = buildReverseEdges(buildImportGraph(root, universe))
   const isTest = new Set(universe)
+  const facades = new Map<string, boolean>()
+  const isFacade = (file: string): boolean => {
+    const known = facades.get(file)
+    if (known !== undefined) return known
+    const facade =
+      /\.[cm]?ts$/.test(file) && isReExportFacade(file, readFileSync(join(root, file), 'utf8'))
+    facades.set(file, facade)
+    return facade
+  }
   const out = new Map<string, string[]>()
   for (const target of targets) {
     const depth = new Map<string, number>([[target, 0]])
@@ -145,8 +164,11 @@ function mappedTests(
       if (d >= hops) continue
       for (const importer of reverseImport.get(file) ?? [])
         if (!depth.has(importer)) {
-          depth.set(importer, d + 1)
-          queue.push(importer)
+          const free = dirname(importer) === dirname(file) && isFacade(importer)
+          depth.set(importer, free ? d : d + 1)
+          // Ahead of every farther file, so each file is still first reached at its least depth.
+          if (free) queue.unshift(importer)
+          else queue.push(importer)
         }
     }
     out.set(target, [...depth.keys()].filter(f => isTest.has(f)).sort())
