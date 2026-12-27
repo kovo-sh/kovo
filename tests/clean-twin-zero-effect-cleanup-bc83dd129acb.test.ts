@@ -89,7 +89,16 @@ test('@kernel clean twin: a zero receipt vetoes in any shape, beside the row or 
 })
 
 test('@kernel TP twin: an answer that attests no zero effect still explains the missing row', () => {
-  for (const body of [null, {}, { ok: true }, { deleted: 1 }, { deleted: ['n-2'] }, ROW, [ROW], { ...ROW, at: 1 }])
+  for (const body of [
+    null,
+    {},
+    { ok: true },
+    { deleted: 1 },
+    { deleted: ['n-2'] },
+    ROW,
+    [ROW],
+    { ...ROW, at: 1 },
+  ])
     assert.equal(verdictOf(body), null, JSON.stringify(body))
   for (const range of ['*/1', '0-0/1', '0-0/*', '*/*'])
     assert.equal(verdictOf(null, { 'content-range': range }), null, range)
