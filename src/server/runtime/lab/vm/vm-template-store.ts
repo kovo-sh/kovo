@@ -65,10 +65,44 @@ export type TemplateStorage =
   | { readonly kind: 'btrfs_uncompressed' }
   | { readonly kind: 'btrfs_compression_unchanged'; readonly detail: string }
 
-/** Ready `dir` for a capture: compression off on btrfs (its files inherit it), and an empty RAM file of full size. */
+/**
+ * Where a guest's RAM is while it is captured. The mapping is shared, so on a disk every page the guest dirties is
+ * written back and faulted in again, over and over: a capture took minutes there, and seconds in memory.
+ */
+export const VM_RAM_STAGE = '/dev/shm'
+
+/** Create the empty RAM file of a capture in `dir`; throws unless its file system holds the whole of it now. */
+export async function createCaptureRam(dir: string, memoryMiB: number): Promise<string> {
+  const { bavail, bsize } = await statfs(dir)
+  const bytes = memoryMiB * MIB
+  if (bavail * bsize < bytes)
+    throw new Error(`${dir} has ${bavail * bsize} bytes left, the guest's RAM needs ${bytes}`)
+  const { ram: path } = templateFiles(dir)
+  const ram = await open(path, 'wx', 0o600)
+  try {
+    await ram.truncate(bytes)
+  } finally {
+    await ram.close()
+  }
+  return path
+}
+
+/** Copy the RAM an exited capture left at `from` into the template, which clones map from the disk. */
+export const keepCapturedRam = (
+  from: string,
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<void> =>
+  runHostTool(
+    ['cp', '--sparse=always', '--', from, templateFiles(dir).ram],
+    { PATH: env.PATH },
+    signal,
+  )
+
+/** Ready `dir` for a template: compression off on btrfs (its files inherit it). */
 export async function prepareTemplateDir(
   dir: string,
-  memoryMiB: number,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
 ): Promise<TemplateStorage> {
@@ -82,12 +116,6 @@ export async function prepareTemplateDir(
       signal.throwIfAborted()
       storage = { kind: 'btrfs_compression_unchanged', detail: errorText(err) }
     }
-  }
-  const ram = await open(templateFiles(dir).ram, 'wx', 0o600)
-  try {
-    await ram.truncate(memoryMiB * MIB)
-  } finally {
-    await ram.close()
   }
   return storage
 }

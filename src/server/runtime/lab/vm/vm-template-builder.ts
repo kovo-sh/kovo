@@ -3,8 +3,8 @@
  * offline, load the run's images, let the caller bring its stack up and digest it, then stop the machine and write its
  * whole state with the one `migrate` a session has.
  *
- * The capture maps `template.ram` shared, so the guest's RAM is that file; clones map the same file private. QEMU exits
- * before anything is sealed. Whatever fails leaves no file, process or claim, and the run forks by cold Docker.
+ * The capture maps its RAM file shared, so the guest's RAM is that file; clones map the template's copy of it private.
+ * The capture's own file is in memory (`VM_RAM_STAGE`) until QEMU has exited, and nothing is sealed before that. Whatever fails leaves no file, process or claim, and the run forks by cold Docker.
  *
  * Each step that waits on the target (machine start, guest boot, healthy `S_0`, snapshot) gets the target's own
  * `healthTimeoutMs`, and a QMP reply its own timeout. Staging images is the host's work and says nothing about the
@@ -35,8 +35,15 @@ import type {
   VmGuestEngine,
   VmHostPorts,
 } from './vm-guest-engine.ts'
-import { stageImagesIntoGuest } from './vm-image-stage.ts'
-import { prepareTemplateDir, sealTemplate, templateFiles } from './vm-template-store.ts'
+import { assertGuestImageIntact, stageImagesIntoGuest } from './vm-image-stage.ts'
+import {
+  VM_RAM_STAGE,
+  createCaptureRam,
+  keepCapturedRam,
+  prepareTemplateDir,
+  sealTemplate,
+  templateFiles,
+} from './vm-template-store.ts'
 import type { VmTemplate } from './vm-template-store.ts'
 
 const captured = channel('lab.fork.vm_template_captured')
@@ -83,6 +90,19 @@ async function awaitGuestAgent(agent: VmGuestAgentTarget, signal: AbortSignal): 
 /** Pause between two dials of a booting guest. */
 const AGENT_RETRY_PAUSE_MS = 100
 
+/** Claim a directory of the run's template under `base` and create it; `scope` removes it, then drops the claim. */
+function claimTemplateDir(scope: RunScope, ports: VmHostPorts, base: string): string {
+  const templateDir = labVmDir(base, randomUUID())
+  const claim = { kind: 'vm_template', templateDir, scope: 'base' } as const
+  ports.custody.claimArtifact(ports.runId, claim)
+  scope.defer(() => {
+    rmSync(templateDir, { recursive: true, force: true })
+    ports.custody.releaseArtifact(ports.runId, claim, 'removed')
+  })
+  mkdirSync(templateDir, { mode: 0o700 })
+  return templateDir
+}
+
 async function capture(input: CaptureTemplateInput, templateDir: string): Promise<VmTemplate> {
   const { ports, guest, s0Epoch } = input
   const { host } = ports
@@ -93,7 +113,10 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
   const healthy = (): AbortSignal =>
     AbortSignal.any([input.signal, AbortSignal.timeout(input.target.healthTimeoutMs)])
   const { memoryMiB } = guest.shape
-  const storage = await prepareTemplateDir(templateDir, memoryMiB, ports.env, input.signal)
+  const storage = await prepareTemplateDir(templateDir, ports.env, input.signal)
+  await using ramScope = new RunScope()
+  const ramFile = await createCaptureRam(claimTemplateDir(ramScope, ports, VM_RAM_STAGE), memoryMiB)
+  await assertGuestImageIntact(host.guestImage, input.signal)
   const backing = host.guestImage.path
   await createOverlayDisk(host.qemuImg, { path: files.disk, backing }, input.signal)
 
@@ -104,10 +127,10 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
     const { overlayDir, socketDir: socketBaseDir } = vm
     const relays = await ports.openRelays({ forkId: templateId, socketBaseDir, overlayDir })
     machineScope.defer(() => relays.close())
-    const { qmp, agent, topologyDigest } = await launchVm(machineScope, {
+    const { qmp, agent, appHostPort, topologyDigest } = await launchVm(machineScope, {
       ...{ host, vm, guest, relays, signal: healthy() },
       machine: {
-        ...{ mode: 'capture', ramFile: files.ram, ramWrites: 'to_file' },
+        ...{ mode: 'capture', ramFile, ramWrites: 'to_file' },
         ...{ overlayDisk: files.disk, backingDisk: backing, generationId: templateGenId },
       },
     })
@@ -115,7 +138,8 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
     // The engine's streams end before the machine stops: none may be frozen into the snapshot.
     const { frozenDbDigest } = await RunScope.run(async engineScope => {
       const engine = await openGuestEngine(engineScope, {
-        ...{ cloneId: templateId, agent, socketDir: relays.socketDir, env: ports.env },
+        ...{ cloneId: templateId, agent, appHostPort },
+        ...{ socketDir: relays.socketDir, env: ports.env },
       })
       const { images } = input
       const [hostEnv, scratchDir, { signal }] = [ports.env, overlayDir, input]
@@ -132,6 +156,7 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
   } finally {
     await machineScope.dispose()
   }
+  await keepCapturedRam(ramFile, templateDir, ports.env, input.signal)
   const identity = { templateId, templateGenId, s0Epoch, ...facts }
   const template = await sealTemplate(templateDir, identity, guest, input.signal)
   captured.publish({
@@ -149,14 +174,7 @@ export async function captureTemplate(
   signal.throwIfAborted()
   const files = new RunScope()
   try {
-    const templateDir = labVmDir(ports.scratchBaseDir, randomUUID())
-    const claim = { kind: 'vm_template', templateDir, scope: 'base' } as const
-    ports.custody.claimArtifact(ports.runId, claim)
-    files.defer(() => {
-      rmSync(templateDir, { recursive: true, force: true })
-      ports.custody.releaseArtifact(ports.runId, claim, 'removed')
-    })
-    mkdirSync(templateDir, { mode: 0o700 })
+    const templateDir = claimTemplateDir(files, ports, ports.scratchBaseDir)
     const template = await capture(input, templateDir)
     return { kind: 'captured', template, dispose: () => files.dispose() }
   } catch (err) {

@@ -139,7 +139,7 @@ async function restore(input: RestoreCloneInput, scope: RunScope): Promise<Pause
   const serve = async (gates: CloneGatesReceipt): Promise<ServingClone> => {
     const { socketDir } = relays
     const engine = await openGuestEngine(scope, {
-      ...{ cloneId: forkId, agent, socketDir, env: ports.env },
+      ...{ cloneId: forkId, agent, appHostPort, socketDir, env: ports.env },
     })
     const { templateId } = identity
     served.publish({
@@ -148,7 +148,7 @@ async function restore(input: RestoreCloneInput, scope: RunScope): Promise<Pause
     })
     return {
       ...{ ...base, phase: 'serving', gates, engine },
-      appOrigin: `http://127.0.0.1:${appHostPort}`,
+      appOrigin: engine.appOrigin,
       entropy: {
         ...{ kind: 'template_clone', templateId, cloneId: forkId },
         vmgenidUuid: gates.cloneGenId,

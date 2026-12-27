@@ -28,6 +28,7 @@ import type {
 import { topologyDigestOf } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import {
   checkTemplate,
+  createCaptureRam,
   prepareTemplateDir,
   sealTemplate,
   templateFiles,
@@ -132,7 +133,8 @@ describe('template identity', () => {
   async function sealed(t: TestContext) {
     const dir = mkdtempSync('/var/tmp/kovo-vm-template-')
     t.after(() => rmSync(dir, { recursive: true, force: true }))
-    await prepareTemplateDir(dir, guest.shape.memoryMiB, process.env, NEVER)
+    await prepareTemplateDir(dir, process.env, NEVER)
+    await createCaptureRam(dir, guest.shape.memoryMiB)
     const files = templateFiles(dir)
     writeFileSync(files.disk, 'disk')
     writeFileSync(files.vmstate, 'vmstate')

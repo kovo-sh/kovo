@@ -57,7 +57,7 @@ import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/la
 import { bootedLabForks } from './runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkCoordinatorDeps, LabForkPort } from './runtime/lab/lab-fork-coordinator.ts'
 import { hostForkIo } from './runtime/lab/lab-fork-cloned-server.ts'
-import { HOST_FORK_SNAPSHOTS } from './runtime/lab/lab-fork-snapshot-host.ts'
+import { HOST_FORK_SNAPSHOTS, snapshotsWithoutServices } from './runtime/lab/lab-fork-snapshot-host.ts'
 import { discoverLabForkLiveDbs } from './runtime/lab/lab-fork-universe-discovery.ts'
 import { AttachLabForks, discoverAttachLiveDbs, labSensorContainers, type LabRunAttachScope } from './runtime/lab/lab-fork-adapter-attach.ts'
 import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
@@ -256,7 +256,7 @@ export class LabRunner extends LabRunnerBase {
   private readonly s0 = new S0Ledger()
   private readonly forkDeps: LabForkCoordinatorDeps = {
     ...hostForkIo({ docker: this.docker, exec: this.forkExec, supervisor: this.supervisor }), s0: this.s0,
-    snapshots: HOST_FORK_SNAPSHOTS,
+    snapshots: snapshotsWithoutServices(HOST_FORK_SNAPSHOTS, id => this.extServices.planeCapturesFor(id).kind === 'bound'),
     relayImage: labForkRelayImage(this.env), fsSentinelFor: id => this.fsSentinelMountFor(id),
     watchForkSensors: (runId, container, signal) => this.extServices.watchFork(runId, container, signal),
   }

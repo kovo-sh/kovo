@@ -12,22 +12,26 @@
  */
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
+import { assertNever } from '../../../shared/run-status.ts'
 import { bindForkDbSnapshotPort } from './lab-db-snapshot-binding.ts'
 import type {
   ForkTarget,
   LabForkCoordinatorDeps,
   LaunchedForkUniverse,
+  RunS0,
 } from './lab-fork-coordinator.ts'
+import type { ForkIo } from './lab-fork-cloned-server.ts'
 import { openForkLifetime, readForkVitality } from './lab-fork-lifetime.ts'
 import { measureVmClonePrivateBytes } from './lab-fork-memory.ts'
 import type { ForkEntropyGrade, LabForkRssLedger } from './lab-fork-memory.ts'
 import { forkOriginAt } from './lab-fork-origin.ts'
 import type { ForkTemplateKey, PoolLaunchOutcome } from './lab-fork-pool-types.ts'
+import type { IsolatedForkAdmission } from './lab-fork-pg-route.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 import { untilAborted } from './until-aborted.ts'
 import { openCloneIngress, restoreClone } from './vm/vm-clone-materializer.ts'
 import type { ServingClone } from './vm/vm-clone-materializer.ts'
-import { openCloneRelays } from './vm/vm-clone-relays.ts'
+import { openCloneRelays, openSealedVm } from './vm/vm-clone-relays.ts'
 import { createGuestDbExecutor, errorText } from './vm/vm-guest-engine.ts'
 import type {
   ColdDockerFallback,
@@ -42,24 +46,30 @@ import type { CapturedTemplate } from './vm/vm-template-builder.ts'
 /** One message per run that stops cloning (or never could), and why: `{ by, runId, detail }`. */
 const coldDockerOnly = channel('lab.fork.snapshot_cold_docker_only')
 
-/** The run's stack as a guest's engine runs it. */
-interface SnapshotPod {
-  readonly guest: VmGuestContract
-  /** Images of the stack, present in the host's engine. */
-  readonly images: readonly string[]
+/** A started stack: every clone of its guest wakes with exactly these. */
+export interface RunningPod {
   /** The app's container first, then every other one a fork needs. */
   readonly containers: readonly [string, ...string[]]
   /** Its databases, index-aligned with the live ones they stand for. */
   readonly connections: LabUniverseMembers
-  /** Start it from the run's `S_0` and resolve once it is healthy; nothing may write to its databases afterwards. */
-  start(engine: VmGuestEngine, signal: AbortSignal): Promise<void>
 }
 
-/** The run's services every guest VM of it gets its own relays to. */
-type RelayedServices = Omit<
-  Parameters<typeof openCloneRelays>[0],
-  keyof Parameters<VmRelayOpener>[0] | 'runId'
->
+/** The run's stack as a guest's engine runs it. */
+export interface SnapshotPod {
+  readonly guest: VmGuestContract
+  /** Images of the stack, present in the host's engine. */
+  readonly images: readonly string[]
+  /** Start it from the run's `S_0` and resolve once it is healthy; nothing may write to its databases afterwards. */
+  start(engine: VmGuestEngine, signal: AbortSignal): Promise<RunningPod>
+}
+
+/** What every guest VM of the run reaches on the host: its own relays to the run's services, or nothing at all. */
+export type RelayedServices =
+  | { readonly kind: 'none' }
+  | ({ readonly kind: 'run_services' } & Omit<
+      Parameters<typeof openCloneRelays>[0],
+      keyof Parameters<VmRelayOpener>[0] | 'runId'
+    >)
 
 /** What a run is captured and cloned with. */
 export interface SnapshotPlan extends Pick<
@@ -82,16 +92,33 @@ export const VM_SNAPSHOT_ENGINE: SnapshotEngine = {
   restore: restoreClone,
 }
 
+/** A run with a frozen `S_0`: everything a snapshot of its stack would be made of. */
+export interface SnapshotCandidate {
+  readonly runId: string
+  readonly key: ForkTemplateKey
+  readonly target: ForkTarget
+  readonly live: LabUniverseMembers
+  readonly s0: RunS0
+  /** The host's engine and the run's ledger, as a cold fork launches through them. */
+  readonly io: ForkIo
+  readonly env: NodeJS.ProcessEnv
+  /** The image of every copy helper. */
+  readonly relayImage: string
+  /** What the stack may use at most: the primary's own limit and one database server's per server. */
+  readonly memoryBytes: number
+  /** The primary's own CPU quota. */
+  readonly cpus: number
+  /** Whether the run's cold forks each hold a filesystem sentinel directory of the host. */
+  readonly sentinel: 'armed' | 'not_armed'
+  /** The admission of a cold fork now, with the live peers its bridge would carry. */
+  readonly admit: () => Promise<IsolatedForkAdmission>
+  readonly signal: AbortSignal
+}
+
 /** Whether (and with what) this host clones the target of a run. */
 export interface ForkSnapshots {
   readonly engine: SnapshotEngine
-  eligibilityOf(run: {
-    readonly runId: string
-    readonly key: ForkTemplateKey
-    readonly target: ForkTarget
-    readonly live: LabUniverseMembers
-    readonly signal: AbortSignal
-  }): Promise<EligibleRun | ColdDockerFallback>
+  eligibilityOf(run: SnapshotCandidate): Promise<EligibleRun | ColdDockerFallback>
 }
 
 /** A target this host clones, on the one template key its `S_0` was frozen for. */
@@ -111,6 +138,8 @@ interface RunForkTemplateInput {
   readonly eligibility: EligibleRun | ColdDockerFallback
 }
 
+type CapturedPod = CapturedTemplate & { readonly running: RunningPod }
+
 const COLD_AFTER_CLOSE = { kind: 'cold_docker_only', detail: 'the run is over' } as const
 
 /** The one VM template of a run and every clone of it. */
@@ -119,7 +148,7 @@ export class RunForkTemplate {
   readonly #closing = new AbortController()
   readonly #clones = new Set<string>()
   #standing: EligibleRun | ColdDockerFallback
-  #capture: Promise<CapturedTemplate | ColdDockerFallback> | null = null
+  #capture: Promise<CapturedPod | ColdDockerFallback> | null = null
 
   constructor(input: RunForkTemplateInput) {
     this.#input = input
@@ -148,7 +177,7 @@ export class RunForkTemplate {
     const { plan } = standing
     const captured = await untilAborted(this.#captured(plan, target), signal)
     if (captured.kind === 'cold_docker_only') return captured
-    const { template } = captured
+    const { template, running } = captured
     const { templateId, frozenDbDigest } = template.identity
     this.#input.rss.chargeTemplateRam(this.#input.runId, templateId, template.ramBytes)
     const forkId = `kovo-vmfork-${randomBytes(8).toString('hex')}`
@@ -173,7 +202,7 @@ export class RunForkTemplate {
       signal.throwIfAborted()
       return this.#goCold(`VM clone gate: ${errorText(error)}`)
     }
-    return { kind: 'launched', lease: this.#leaseOf(plan, target, serving, remove) }
+    return { kind: 'launched', lease: this.#leaseOf(running, target, serving, remove) }
   }
 
   /** End the capture and remove the template; rejects while a clone of it is left, and the next call tries again. */
@@ -192,13 +221,12 @@ export class RunForkTemplate {
   }
 
   #leaseOf(
-    plan: SnapshotPlan,
+    { containers, connections }: RunningPod,
     target: ForkTarget,
     clone: ServingClone,
     remove: () => Promise<void>,
   ): Extract<PoolLaunchOutcome<LaunchedForkUniverse>, { readonly kind: 'launched' }>['lease'] {
     const { forkId, engine, entropy, heap } = clone
-    const { containers, connections } = plan.pod
     const lifetime = openForkLifetime(forkId, async () => {
       await remove()
       return { kind: 'gone', faults: [] }
@@ -225,7 +253,7 @@ export class RunForkTemplate {
   #captured(
     plan: SnapshotPlan,
     target: ForkTarget,
-  ): Promise<CapturedTemplate | ColdDockerFallback> {
+  ): Promise<CapturedPod | ColdDockerFallback> {
     if (this.#capture !== null) return this.#capture
     const capture = this.#captureOnce(plan, target)
     capture.catch(() => undefined) // each clone reads it, and `close` does
@@ -236,29 +264,32 @@ export class RunForkTemplate {
   async #captureOnce(
     plan: SnapshotPlan,
     target: ForkTarget,
-  ): Promise<CapturedTemplate | ColdDockerFallback> {
+  ): Promise<CapturedPod | ColdDockerFallback> {
     const s0Epoch = this.#input.s0EpochOf()
     if (s0Epoch === undefined) return this.#goCold('the run has no attested S_0')
     if (target.originBase.bind !== '127.0.0.1')
       return this.#goCold(`a guest's app answers on 127.0.0.1, not ${target.originBase.bind}`)
     const { pod } = plan
+    let running: RunningPod | null = null
     const captured = await this.#input.engine.capture({
       ...{ ports: this.#portsOf(plan), guest: pod.guest, s0Epoch, images: pod.images },
       target: { healthTimeoutMs: target.healthTimeoutMs },
       bringUpS0: async (engine, signal) => {
-        await pod.start(engine, signal)
-        return { frozenDbDigest: await frozenDbDigestOf(engine, pod.connections, signal) }
+        running = await pod.start(engine, signal)
+        return { frozenDbDigest: await frozenDbDigestOf(engine, running.connections, signal) }
       },
       signal: this.#closing.signal,
     })
-    return captured.kind === 'captured' ? captured : this.#goCold(captured.detail)
+    if (captured.kind === 'cold_docker_only') return this.#goCold(captured.detail)
+    if (running === null) throw new Error('a VM template was captured without its stack')
+    return { ...captured, running }
   }
 
   #portsOf({ host, scratchBaseDir, socketBaseDir, env, relayed }: SnapshotPlan): VmHostPorts {
     const { runId, custody } = this.#input
     return {
       ...{ runId, custody, host, scratchBaseDir, socketBaseDir, env },
-      openRelays: vm => openCloneRelays({ ...relayed, ...vm, runId }),
+      openRelays: vm => openRelays(relayed, vm, runId),
     }
   }
 
@@ -273,6 +304,23 @@ export class RunForkTemplate {
 
   #report({ detail }: ColdDockerFallback): void {
     coldDockerOnly.publish({ by: 1, runId: this.#input.runId, detail })
+  }
+}
+
+function openRelays(
+  relayed: RelayedServices,
+  vm: Parameters<VmRelayOpener>[0],
+  runId: string,
+): ReturnType<VmRelayOpener> {
+  switch (relayed.kind) {
+    case 'none':
+      return openSealedVm(vm)
+    case 'run_services': {
+      const { kind: _, ...services } = relayed
+      return openCloneRelays({ ...services, ...vm, runId })
+    }
+    default:
+      return assertNever(relayed)
   }
 }
 

@@ -49,6 +49,15 @@ export interface VmCloneRelays {
 const contains = (parent: string, child: string): boolean =>
   child === parent || child.startsWith(`${parent}/`)
 
+/** The socket directory of a VM that reaches nothing on the host: QEMU's own sockets, and no `guestfwd` at all. */
+export async function openSealedVm(input: {
+  readonly socketBaseDir: string
+}): Promise<Pick<VmCloneRelays, 'socketDir' | 'guestForwards' | 'close'>> {
+  const { socketBaseDir: baseDir } = input
+  const dir = createLabSocketDir({ baseDir, access: { kind: 'owner_only' } })
+  return { socketDir: dir.dir, guestForwards: [], close: async () => dir.remove() }
+}
+
 /** Bind every host stream of one clone; a failure leaves nothing listening and no directory behind. */
 export async function openCloneRelays(input: {
   readonly runId: string

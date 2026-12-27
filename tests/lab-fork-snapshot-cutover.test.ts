@@ -9,7 +9,8 @@
  *   (2) `cold_docker_only`: the same proof confirms with no VM call at all, and explore reuse is reported as zero;
  *   (3) a checkout is matched to the grade it asked for, whatever else is ready;
  *   (4) a refused capture, restore or gate turns the run cold, once, and leaves nothing;
- *   (5) a fork's databases are read on the engine that runs them.
+ *   (5) a fork's databases are read on the engine that runs them;
+ *   (6) this host's own eligibility: a plan of the run's real stack, or cold Docker with what a clone would lose.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -25,6 +26,11 @@ import {
   labForkDbSnapshots,
   runForkUniverseBinding,
 } from '../src/server/orchestration/run-fork-prewarm.ts'
+import {
+  eligibleOn,
+  hostForkSnapshots,
+  snapshotsWithoutServices,
+} from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { LabUniverseMembers } from '../src/server/runtime/lab/lab-runner-types.ts'
 import type { LaunchedForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { vmGuestDockerRunner } from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
@@ -34,6 +40,7 @@ import type { VmGuestEngine } from '../src/server/runtime/lab/vm/vm-guest-engine
 import type {
   EligibleRun,
   ForkSnapshots,
+  SnapshotCandidate,
   SnapshotEngine,
   SnapshotPlan,
 } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
@@ -124,6 +131,8 @@ function kvmHost(t: TestContext, fault: Fault = 'none') {
       DOCKER_HOST: `unix://${socketOf(cloneId)}`,
     },
     lifetime,
+    appOrigin: 'http://127.0.0.1:9',
+    routeApp: () => assert.fail('the scripted pod routes nothing'),
   })
 
   const vmstateSha256 = 'a'.repeat(64)
@@ -198,14 +207,14 @@ function kvmHost(t: TestContext, fault: Fault = 'none') {
       ...{ socat: { argv: [], env: {} }, guestImage: { path: file, sha256: vmstateSha256 } },
     },
     ...{ scratchBaseDir: dir, socketBaseDir: dir, env: {} },
-    relayed: {} as SnapshotPlan['relayed'],
+    relayed: { kind: 'none' },
     pod: {
       guest: {
         ...{ shape: { cpus: 1, memoryMiB: 1024 }, agentPort: 7000, appPort: 8080 },
         agentKey: Buffer.alloc(32),
       },
-      ...{ images: ['app-a:1'], containers: ['guest-app'], connections: pod },
-      start: async () => {},
+      images: ['app-a:1'],
+      start: async () => ({ containers: ['guest-app'], connections: pod }),
     },
   }
   const snapshots: ForkSnapshots = {
@@ -389,5 +398,92 @@ describe('a cold_docker_only host', () => {
     // @ts-expect-error no epoch past zero is ever handed out
     const dirty: LaunchedForkUniverse['heap']['heapEpoch'] = 1
     assert.ok([forged, dirty].every(Boolean))
+  })
+})
+
+describe('the eligibility of a run on this host', () => {
+  /** The real candidate of the attached lab's run, as its coordinator makes it. */
+  async function candidateOf(t: TestContext) {
+    const seen: SnapshotCandidate[] = []
+    const { snapshots } = coldHost()
+    const lab = await attachedSqliteLab(t, RUN, sequentialApp(), {
+      engine: snapshots.engine,
+      eligibilityOf: candidate => {
+        seen.push(candidate)
+        return snapshots.eligibilityOf(candidate)
+      },
+    })
+    assert.equal((await lab.port.fork(signal(), FRESH_STATE)).kind, 'forked')
+    return seen[0] ?? assert.fail('the coordinator asked for no eligibility')
+  }
+  const launcher = { argv: [], env: {} }
+  const host: Parameters<typeof eligibleOn>[0] = {
+    kind: 'cloning_host',
+    vm: {
+      kind: 'kvm_snapshot',
+      ...{ qemu: launcher, qemuImg: launcher, socat: launcher },
+      ...{ firmwareDir: '/fw', guestImage: { path: '/guest.qcow2', sha256: 'a'.repeat(64) } },
+    },
+    agentKey: Buffer.alloc(32, 7),
+  }
+
+  it('plans the pod of the run from its target, its frozen S_0 and its limits', async t => {
+    const candidate = await candidateOf(t)
+    const out = await eligibleOn(host, candidate)
+    assert.ok(out.kind === 'eligible', JSON.stringify(out))
+    assert.equal(out.key, candidate.key)
+    const { host: vm, pod, relayed, scratchBaseDir } = out.plan
+    assert.deepEqual([vm, relayed], [host.vm, { kind: 'none' }])
+    assert.equal(scratchBaseDir, candidate.io.supervisor.stateDir)
+    assert.deepEqual(pod.images, [candidate.target.image, candidate.relayImage])
+    assert.equal(pod.guest.agentKey, host.agentKey)
+    assert.ok(pod.guest.shape.memoryMiB * 1024 ** 2 > candidate.memoryBytes)
+  })
+
+  it('stays on cold Docker for whatever a clone would lose', async t => {
+    const candidate = await candidateOf(t)
+    const peer = { container: 'c'.repeat(64), name: 'app-a-relay', aliases: ['relay'] }
+    const spec = {} as Extract<SnapshotCandidate['target']['resolver'], { spec: unknown }>['spec']
+    const losses: readonly (readonly [RegExp, Partial<SnapshotCandidate>])[] = [
+      [/^fs_sentinel/, { sentinel: 'armed' }],
+      [/^sinkhole/, { target: { ...candidate.target, resolver: { kind: 'fork_sinkhole', spec } } }],
+      [
+        /^origin/,
+        { target: { ...candidate.target, originBase: { scheme: 'http', host: '[::1]', bind: '::1' } } },
+      ],
+      [/^bridged_peer: app-a-relay/, { admit: async () => ({ kind: 'admitted', peers: [peer] }) }],
+      [
+        /^fork_mounts_unattested: gone/,
+        {
+          admit: async () => ({
+            ...{ kind: 'unavailable', reason: 'fork_mounts_unattested', detail: 'gone' },
+          }),
+        },
+      ],
+    ]
+    for (const [detail, change] of losses) {
+      const out = await eligibleOn(host, { ...candidate, ...change })
+      assert.match(out.kind === 'cold_docker_only' ? out.detail : out.kind, detail)
+    }
+    const eligible: ForkSnapshots = {
+      engine: coldHost().snapshots.engine,
+      eligibilityOf: run => eligibleOn(host, run),
+    }
+    const without = snapshotsWithoutServices(eligible, runId => runId === 'run-with-services')
+    assert.equal((await without.eligibilityOf(candidate)).kind, 'eligible')
+    const served = await without.eligibilityOf({ ...candidate, runId: 'run-with-services' })
+    assert.match(served.kind === 'cold_docker_only' ? served.detail : served.kind, /^external_serv/)
+  })
+
+  it('starts no VM where the guest image was never provisioned', async t => {
+    const home = mkdtempSync(join(tmpdir(), 'kovo-vm-home-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const captured = published(t, 'lab.fork.vm_template_captured')
+    const why = published(t, 'lab.fork.snapshot_cold_docker_only')
+    const lab = await attachedSqliteLab(t, RUN, sequentialApp(), hostForkSnapshots(home))
+    const out = await lab.port.fork(signal(), FRESH_STATE)
+    assert.equal(out.kind === 'forked' && out.fork.entropy.kind, 'independent_boot')
+    assert.match(String(why[0]?.detail), /^(?:guest_image_missing|cpu_unsupported)/)
+    assert.deepEqual([why.length, captured.length], [1, 0])
   })
 })

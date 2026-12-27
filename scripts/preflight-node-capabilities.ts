@@ -82,6 +82,7 @@ import {
   spillOversizedOutput,
   type SpillScratch,
 } from '../src/server/engine/coding-swarm/spill-output.ts'
+import { readVmGuestImage } from '../src/server/runtime/lab/vm/vm-guest-image.ts'
 import { resolveWorkerSharedGid } from '../src/server/runtime/sandbox/worker-backend-docker.ts'
 import {
   ensureWorkerReadablePath,
@@ -584,10 +585,16 @@ async function checkSnapshotHostReadiness(): Promise<Check> {
   const path = join(CHECKOUT_ROOT, rel)
   if (!existsSync(path)) return skipped(`${rel} absent in this checkout`)
   const vm = (await import(pathToFileURL(path).href)) as VmArtifactsModule
-  const r = await vm.checkSnapshotHost({ fs: fsPromises }, { kovoHome: join(homedir(), '.kovo') })
+  const kovoHome = join(homedir(), '.kovo')
+  const r = await vm.checkSnapshotHost({ fs: fsPromises }, { kovoHome })
   switch (r.kind) {
-    case 'kvm_snapshot':
-      return pass({ mode: r.kind })
+    case 'kvm_snapshot': {
+      const image = await readVmGuestImage(kovoHome)
+      if (image.kind === 'provisioned') return pass({ mode: r.kind })
+      const [reason, { detail }] = ['guest_image_not_provisioned', image]
+      const gaps = [{ reason, detail }]
+      return { status: 'drift', mode: 'cold_docker_only', reason, detail, gaps }
+    }
     case 'cold_docker_only':
       return {
         status: 'drift',

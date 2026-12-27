@@ -170,7 +170,7 @@ function phaseClock(runId: string, forkId: string) {
 }
 
 /** The env a fork launches with, the connections of its own databases, and how they mount. */
-interface BoundForkDb {
+export interface BoundForkDb {
   readonly rewrite: LabForkDbEnvLaunch
   readonly connections: LabUniverseMembers
   readonly volume: AttachForkVolumeMount
@@ -309,9 +309,16 @@ async function readForkBoot(
 export const LAUNCHED_FORK_FORMAT = '[{{json .Id}},{{json .State.StartedAt}}]'
 
 /** The fork's own copy of the run's SQLite `S_0`: a clone of its volume, or a host file the fork mounts. */
-async function copySqliteS0(
-  deps: LabForkCoordinatorDeps,
-  { target, forkId, build, signal }: ForkLaunch,
+export async function copySqliteS0(
+  deps: ForkIo,
+  {
+    target,
+    forkId,
+    build,
+    signal,
+  }: Pick<ForkLaunch, 'target' | 'forkId' | 'signal'> & {
+    readonly build: Pick<ForkBuild, 'runId' | 'containerName' | 'clones'>
+  },
   { s0, staging }: Extract<ForkDb, { readonly kind: 'sqlite' }>,
 ): Promise<BoundForkDb> {
   const { runId, containerName, clones } = build
@@ -352,7 +359,11 @@ async function copySqliteS0(
 }
 
 /** The fork's cloned servers, bound in place of the live ones once they answer. */
-function bindClonedServers(target: ForkTarget, db: ForkDb, isolation: ForkIsolation): BoundForkDb {
+export function bindClonedServers(
+  target: ForkTarget,
+  db: ForkDb,
+  isolation: ForkIsolation,
+): BoundForkDb {
   if (db.kind !== 'cloned_server') throw new Error('lab fork: a SQLite fork has no cloned server')
   const { env, extraEnv, primary: primaryContainer } = target
   const { live } = db

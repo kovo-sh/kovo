@@ -52,7 +52,7 @@ const limitBytes = (limit: string): number => {
 }
 
 /** The limit-only estimate of a fork set: what an unmeasured run sizes its standbys by. */
-function limitEstimateBytes(primaryLimit: string, pg: PgForkRunServers): number {
+export function limitEstimateBytes(primaryLimit: string, pg: PgForkRunServers): number {
   const servers = pg.kind === 'frozen' ? pg.servers.length : 0
   return limitBytes(primaryLimit) + servers * limitBytes(DEFAULT_LAB_MEMORY_LIMIT)
 }

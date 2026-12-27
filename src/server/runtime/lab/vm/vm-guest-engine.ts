@@ -36,8 +36,12 @@ import { openCorrelatedQmpSession } from './qmp-session.ts'
 import type { QmpLiveSession, QmpResult } from './qmp-session.ts'
 import type { HostVmCapability } from './vm-capability.ts'
 import type { VmCloneRelays } from './vm-clone-relays.ts'
-import { forwardVmGuestDockerSocket, vmGuestDockerRunner } from './vm-guest-agent.ts'
-import type { VmGuestAgentTarget } from './vm-guest-agent.ts'
+import {
+  forwardVmGuestDockerSocket,
+  routeVmGuestApp,
+  vmGuestDockerRunner,
+} from './vm-guest-agent.ts'
+import type { VmGuestAgentTarget, VmGuestAppRoute } from './vm-guest-agent.ts'
 import { buildCanonicalVmArgv } from './vm-machine-spec.ts'
 import type { VmLauncher, VmMachineShape, VmMachineSpec } from './vm-machine-spec.ts'
 
@@ -54,12 +58,15 @@ export interface VmGuestContract {
   readonly appPort: number
 }
 
-/** Binds the host streams of one VM (`openCloneRelays` over the run's services). */
+/** What a VM is launched with of its host streams. */
+type VmRelayEnds = Pick<VmCloneRelays, 'socketDir' | 'guestForwards' | 'close'>
+
+/** Binds the host streams of one VM (`openCloneRelays` over the run's services, or none of them). */
 export type VmRelayOpener = (vm: {
   readonly forkId: string
   readonly socketBaseDir: string
   readonly overlayDir: string
-}) => Promise<VmCloneRelays>
+}) => Promise<VmRelayEnds>
 
 /** Everything a guest VM of one run needs from its host. */
 export interface VmHostPorts {
@@ -200,7 +207,7 @@ export async function launchVm(
     readonly host: KvmSnapshotHost
     readonly vm: VmCloneArtifact
     readonly guest: VmGuestContract
-    readonly relays: VmCloneRelays
+    readonly relays: VmRelayEnds
     readonly machine: Pick<
       VmMachineSpec,
       'mode' | 'ramFile' | 'ramWrites' | 'overlayDisk' | 'backingDisk' | 'generationId'
@@ -259,8 +266,12 @@ type GuestEngineEndpoint = Extract<EngineEndpoint, { readonly kind: 'guest' }>
 export interface VmGuestEngine {
   readonly endpoint: GuestEngineEndpoint
   readonly docker: VmGuestDockerRunner
+  /** Where the host reaches the guest's app port. */
+  readonly appOrigin: string
   /** The CLI environment that reaches this engine and no other. */
   readonly env: NodeJS.ProcessEnv
+  /** Point the guest's app port at one of its containers. */
+  readonly routeApp: (route: VmGuestAppRoute, signal: AbortSignal) => Promise<void>
   /** Aborts when the guest goes away. */
   readonly lifetime: AbortSignal
 }
@@ -271,6 +282,7 @@ export async function openGuestEngine(
   input: {
     readonly cloneId: string
     readonly agent: VmGuestAgentTarget
+    readonly appHostPort: number
     readonly socketDir: string
     readonly env: NodeJS.ProcessEnv
   },
@@ -296,7 +308,11 @@ export async function openGuestEngine(
       ),
     cloneId,
   )
-  return { endpoint: { kind: 'guest', cloneId, engineSocketPath }, docker, env, lifetime }
+  const endpoint = { kind: 'guest', cloneId, engineSocketPath } as const
+  const routeApp: VmGuestEngine['routeApp'] = (route, signal) =>
+    routeVmGuestApp(agent, route, AbortSignal.any([signal, lifetime]))
+  const appOrigin = `http://127.0.0.1:${input.appHostPort}`
+  return { endpoint, docker, appOrigin, routeApp, env, lifetime }
 }
 
 /** A DB executor whose containers are the guest's: its endpoint travels with it. */

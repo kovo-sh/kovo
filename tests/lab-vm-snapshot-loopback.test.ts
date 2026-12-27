@@ -4,22 +4,25 @@
  * asserted; restore latency and memory are printed as diagnostics.
  *
  * Gate: runs only with `KOVO_REQUIRE_KVM_TESTS=1`, where a missing `/dev/kvm`, Docker or `postgres:16-alpine` FAILS it.
- * The pinned QEMU/socat bundle and the guest image (built by `docker build`, no container is run on the host) are cached
- * under `~/.cache/kovo/vm-loopback`.
+ * The production QEMU/socat bundle and guest image are provisioned under `~/.cache/kovo/vm-loopback`
+ * (`helpers/vm-host-artifacts.ts`). A run's whole stack in a guest: `ffr-warm-resets-pg-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { subscribe, unsubscribe } from 'node:diagnostics_channel'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync } from 'node:fs'
-import { rmSync, writeFileSync } from 'node:fs'
-import * as fs from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
+import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { labForkDbSnapshots } from '../src/server/orchestration/run-fork-prewarm.ts'
+import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import { hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { labExtServicesBinding } from '../src/server/runtime/lab/lab-ext-binding.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import {
@@ -28,7 +31,6 @@ import {
 } from '../src/server/runtime/lab/lab-fork-memory.ts'
 import { LabRunExtServices } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import { parseLabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
-import { probeHostVmCapability } from '../src/server/runtime/lab/vm/vm-capability.ts'
 import {
   openCloneIngress,
   restoreClone,
@@ -36,169 +38,37 @@ import {
 import { openCloneRelays } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import { createGuestDbExecutor } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import type { VmGuestEngine, VmHostPorts } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
+import { VM_GUEST_PORTS } from '../src/server/runtime/lab/vm/vm-guest-image.ts'
 import { captureTemplate } from '../src/server/runtime/lab/vm/vm-template-builder.ts'
-import { sha256OfFile, templateFiles } from '../src/server/runtime/lab/vm/vm-template-store.ts'
+import {
+  VM_RAM_STAGE,
+  sha256OfFile,
+  templateFiles,
+} from '../src/server/runtime/lab/vm/vm-template-store.ts'
 import {
   ContainerSupervisor,
   readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
+import {
+  REQUIRE_KVM,
+  VM_CACHE,
+  provisionedCloningHost,
+  published,
+} from './helpers/vm-host-artifacts.ts'
 
-const REQUIRE_KVM = process.env.KOVO_REQUIRE_KVM_TESTS === '1'
-const CACHE = join(homedir(), '.cache', 'kovo', 'vm-loopback')
 const RUN_ID = 'run-vm-loopback'
 const DB_IMAGE = 'postgres:16-alpine'
-const AGENT_PORT = 7000
-const APP_PORT = 8080
-/** Baked into the guest image; the VM is reachable from this host's loopback only while the test runs. */
-const AGENT_KEY = createHash('sha256').update('kovo-vm-loopback').digest()
-
-/** The guest's end of `vm-guest-agent.ts`, and a one-page app on {@link APP_PORT}. */
-const AGENT = String.raw`
-import hashlib, hmac, http.server, json, mmap, os, secrets, socket, socketserver, struct, threading, time, uuid
-KEY = bytes.fromhex("${AGENT_KEY.toString('hex')}")
-def mac(direction, parts):
-    text = json.dumps(["kovo-vm-guest/1", direction, *parts], separators=(",", ":"), ensure_ascii=False)
-    return hmac.new(KEY, text.encode(), hashlib.sha256).hexdigest()
-def generation():
-    with open("/sys/firmware/qemu_fw_cfg/by_name/etc/vmgenid_addr/raw", "rb") as f:
-        at = struct.unpack("<Q", f.read(8))[0]
-    fd = os.open("/dev/mem", os.O_RDONLY)
-    base = at & ~4095
-    page = mmap.mmap(fd, 4096, mmap.MAP_SHARED, mmap.PROT_READ, offset=base)
-    raw = page[at - base:at - base + 16]
-    page.close(); os.close(fd)
-    return str(uuid.UUID(bytes_le=raw))
-def pump(a, b):
-    try:
-        while (data := a.recv(65536)): b.sendall(data)
-    except OSError: pass
-    try: b.shutdown(socket.SHUT_WR)
-    except OSError: pass
-class Agent(socketserver.StreamRequestHandler):
-    def handle(self):
-        challenge = secrets.token_hex(32)
-        self.wfile.write((json.dumps({"v": 1, "challenge": challenge}) + "\n").encode())
-        sealed = json.loads(self.rfile.readline())
-        if not hmac.compare_digest(sealed["mac"], mac("request", [challenge, sealed["body"]])): return
-        req = json.loads(sealed["body"]); reply = {"ok": True}; engine = None
-        if req["op"] == "clock_step": time.clock_settime_ns(time.CLOCK_REALTIME, int(req["realtimeNs"]))
-        if req["op"] in ("clock_step", "clock_read"): reply["realtimeNs"] = str(time.time_ns())
-        if req["op"] == "vmgenid_read": reply["generationId"] = generation()
-        if req["op"] == "docker_forward":
-            engine = socket.socket(socket.AF_UNIX); engine.connect("/var/run/docker.sock")
-        body = json.dumps(reply)
-        out = {"body": body, "mac": mac("reply", [challenge, req["nonce"], body])}
-        self.wfile.write((json.dumps(out) + "\n").encode())
-        if engine is not None:
-            up = threading.Thread(target=pump, args=(self.connection, engine)); up.start()
-            pump(engine, self.connection); up.join(); engine.close()
-class App(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200); self.send_header("content-length", "3"); self.end_headers(); self.wfile.write(b"app")
-    def log_message(self, *args): pass
-class Server(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True; daemon_threads = True
-while not os.path.exists("/var/run/docker.sock"): time.sleep(0.05)
-threading.Thread(target=Server(("0.0.0.0", ${APP_PORT}), App).serve_forever, daemon=True).start()
-Server(("0.0.0.0", ${AGENT_PORT}), Agent).serve_forever()
-`
-
-const INIT = `#!/bin/sh
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
-mount -t proc proc /proc; mountpoint -q /sys || mount -t sysfs sys /sys; mount -o remount,rw /
-mkdir -p /dev/pts /dev/shm; mount -t devpts pts /dev/pts; mount -t tmpfs shm /dev/shm
-mount -t tmpfs run /run; mount -t tmpfs tmp /tmp; mount -t cgroup2 cgroup /sys/fs/cgroup
-for m in virtio_net virtio_rng overlay qemu_fw_cfg vmgenid; do modprobe $m; done
-ip link set lo up; ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; ip route add default via 10.0.2.2
-dockerd --bridge=none --iptables=false --ip6tables=false >/var/log/dockerd.log 2>&1 &
-exec python3 /agent.py >/var/log/agent.log 2>&1
-`
-
-const SYSLINUX = `DEFAULT kovo
-PROMPT 0
-TIMEOUT 0
-LABEL kovo
-  LINUX vmlinuz
-  INITRD initrd
-  APPEND root=/dev/vda2 rootfstype=ext4 rw modules=virtio_pci,virtio_blk,ext4 init=/guest-init quiet
-`
-
-/** An MBR disk: a FAT boot partition with syslinux and the kernel, and the ext4 root. Built without privileges. */
-const DOCKERFILE = `FROM alpine:3.24.0 AS root
-RUN apk add --no-cache linux-virt python3 docker-engine containerd runc iproute2 kmod
-RUN . /etc/os-release && kver=$(ls /lib/modules) && \\
-  mkinitfs -F "base ext4 virtio" -o /boot/kovo-initrd "$kver"
-COPY agent.py /agent.py
-COPY guest-init /guest-init
-RUN chmod 755 /guest-init && rm -f /var/run/docker.sock
-FROM alpine:3.24.0 AS disk
-RUN apk add --no-cache syslinux mtools dosfstools e2fsprogs qemu-img sfdisk
-COPY --from=root / /rootfs/
-COPY syslinux.cfg /syslinux.cfg
-RUN set -e; mkdir -p /out; img=/out/raw; truncate -s 4G $img; \\
-  printf 'label: dos\\nstart=2048,size=262144,type=c,bootable\\nstart=264192,type=83\\n' | sfdisk -q $img; \\
-  dd if=/usr/share/syslinux/mbr.bin of=$img conv=notrunc bs=440 count=1; \\
-  truncate -s 128M /fat; mkfs.vfat /fat; \\
-  mcopy -i /fat /rootfs/boot/vmlinuz-virt ::vmlinuz; mcopy -i /fat /rootfs/boot/kovo-initrd ::initrd; \\
-  mcopy -i /fat /syslinux.cfg ::syslinux.cfg; \\
-  dd if=/fat of=$img conv=notrunc bs=1M seek=1; syslinux -t 1048576 -i $img; \\
-  mke2fs -q -t ext4 -d /rootfs -E offset=135266304 $img 3900M; \\
-  qemu-img convert -O qcow2 $img /out/guest.qcow2; rm $img
-FROM scratch
-COPY --from=disk /out/guest.qcow2 /guest.qcow2
-`
+const APP_PORT = 3000
 
 const exec = promisify(execFile)
 const docker = async (args: readonly string[], env: NodeJS.ProcessEnv = process.env) =>
   (await exec('docker', [...args], { env, maxBuffer: 64 * 1024 * 1024 })).stdout.trim()
 
-async function guestImage(): Promise<{ readonly path: string; readonly sha256: string }> {
-  const files = {
-    ...{ 'agent.py': AGENT, 'guest-init': INIT },
-    ...{ 'syslinux.cfg': SYSLINUX, Dockerfile: DOCKERFILE },
-  }
-  const id = createHash('sha256').update(JSON.stringify(files)).digest('hex')
-  const path = join(CACHE, `guest-${id}.qcow2`)
-  if (!existsSync(path)) {
-    const work = mkdtempSync(join(CACHE, 'build-'))
-    try {
-      for (const [name, text] of Object.entries(files)) writeFileSync(join(work, name), text)
-      const out = join(work, 'out')
-      await docker(['build', '--quiet', '--output', `type=local,dest=${out}`, work])
-      renameSync(join(out, 'guest.qcow2'), path)
-    } finally {
-      rmSync(work, { recursive: true, force: true })
-    }
-  }
-  return { path, sha256: await sha256OfFile(path, new AbortController().signal) }
-}
-
-async function snapshotHost() {
-  const artifacts = new URL('../packages/cli/src/runtime/vm-artifacts.mjs', import.meta.url).href
-  const { ensureSnapshotHost } = (await import(artifacts)) as {
-    ensureSnapshotHost(
-      ctx: { fs: typeof fs; fetch: typeof fetch; log: () => void },
-      opts: { kovoHome: string; onProgress: () => void },
-    ): Promise<{ kind: 'ready'; firmware: string } | { kind: 'failed'; reason: string }>
-  }
-  const installed = await ensureSnapshotHost(
-    { fs, fetch, log: () => {} },
-    { kovoHome: CACHE, onProgress: () => {} },
-  )
-  assert.ok(installed.kind === 'ready', JSON.stringify(installed))
-  const host = await probeHostVmCapability({
-    ...{ platform: process.platform, arch: 'x86_64', kvmDevice: '/dev/kvm' },
-    artifactRoot: join(installed.firmware, '..', '..', '..'),
-    guestImage: await guestImage(),
-  })
-  assert.ok(host.kind === 'kvm_snapshot', JSON.stringify(host))
-  return host
-}
-
 /** The run's real relays, supervisor and directories. */
 async function hostPorts(scope: RunScope) {
-  mkdirSync(CACHE, { recursive: true })
-  const scratchBaseDir = mkdtempSync(join(CACHE, 'run-'))
+  mkdirSync(VM_CACHE, { recursive: true })
+  const scratchBaseDir = mkdtempSync(join(VM_CACHE, 'run-'))
   const socketBaseDir = mkdtempSync('/var/tmp/kvs-')
   for (const dir of [scratchBaseDir, socketBaseDir])
     scope.defer(() => rmSync(dir, { recursive: true, force: true }))
@@ -229,8 +99,10 @@ async function hostPorts(scope: RunScope) {
   assert.ok(sinkhole.kind === 'admitted')
   const stateDir = join(scratchBaseDir, 'state')
   const custody = new ContainerSupervisor({ docker: async () => '', stateDir, env: {} })
+  const { vm: host, agentKey } = await provisionedCloningHost(scope.signal)
+  assert.equal(host.kind, 'kvm_snapshot')
   const ports: VmHostPorts = {
-    ...{ runId: RUN_ID, host: await snapshotHost(), custody, scratchBaseDir, socketBaseDir },
+    ...{ runId: RUN_ID, host, custody, scratchBaseDir, socketBaseDir },
     env: process.env,
     openRelays: vm =>
       openCloneRelays({
@@ -238,7 +110,9 @@ async function hostPorts(scope: RunScope) {
         ...{ env: {}, emit: () => {} },
       }),
   }
+  const staged = new Set(readdirSync(VM_RAM_STAGE))
   const left = (): string[] => [
+    ...readdirSync(VM_RAM_STAGE).filter(name => name.startsWith('kovo-lab-vm-') && !staged.has(name)),
     ...readdirSync(scratchBaseDir).filter(name => name.startsWith('kovo-lab-vm-')),
     ...readdirSync(socketBaseDir).filter(name => name.startsWith('kovo-lab-vm-')),
     ...readdirSync('/proc').filter(pid => {
@@ -250,7 +124,7 @@ async function hostPorts(scope: RunScope) {
       }
     }),
   ]
-  return { ports, left, record: () => readLabRunRecord(stateDir, RUN_ID) }
+  return { ports, agentKey, left, record: () => readLabRunRecord(stateDir, RUN_ID) }
 }
 
 const DB = 'app-a-db'
@@ -284,17 +158,15 @@ async function bringUpS0(engine: VmGuestEngine, signal: AbortSignal) {
       await new Promise(resolve => setTimeout(resolve, 200))
     }
   }
+  // A one-page app beside the server, answering inside its container alone.
+  const page = 'HTTP/1.1 200 OK\\r\\nContent-Length: 3\\r\\nConnection: close\\r\\n\\r\\napp'
+  const serve = `while :; do printf '${page}' | nc -l -p ${APP_PORT}; done`
+  await docker(['exec', '--detach', DB, 'sh', '-c', serve], engine.env)
+  const pid = Number(await docker(['inspect', '--format', '{{.State.Pid}}', DB], engine.env))
+  await engine.routeApp({ pid, ip: '127.0.0.1', port: APP_PORT }, signal)
   const rows = "INSERT INTO notes SELECT i, 'note ' || i FROM generate_series(1, 5000) i"
   await db.run(psql(`CREATE TABLE notes (id int PRIMARY KEY, body text); ${rows}`), signal)
   return { frozenDbDigest: await dbDigest(engine, signal) }
-}
-
-function countOf(t: TestContext, name: string): () => number {
-  let count = 0
-  const listener = (): void => void (count += 1)
-  subscribe(name, listener)
-  t.after(() => void unsubscribe(name, listener))
-  return () => count
 }
 
 test(
@@ -304,26 +176,26 @@ test(
     const scope = new RunScope()
     t.after(() => scope.dispose())
     const { signal } = scope
-    const { ports, left, record } = await hostPorts(scope)
+    const { ports, agentKey, left, record } = await hostPorts(scope)
     const seen = {
-      captured: countOf(t, 'lab.fork.vm_template_captured'),
-      bracket: countOf(t, 'lab.fork.vm_clone_clock_bracket_attested'),
-      served: countOf(t, 'lab.fork.vm_clone_served'),
-      measured: countOf(t, 'lab.fork.standby_sized.vm_private_measured'),
+      captured: published(t, 'lab.fork.vm_template_captured'),
+      bracket: published(t, 'lab.fork.vm_clone_clock_bracket_attested'),
+      served: published(t, 'lab.fork.vm_clone_served'),
+      measured: published(t, 'lab.fork.standby_sized.vm_private_measured'),
     }
     const captureStartedAt = performance.now()
     const captured = await captureTemplate({
       ...{ ports, s0Epoch: 'epoch-1', images: [DB_IMAGE], bringUpS0, signal },
       guest: {
-        ...{ shape: { cpus: 2, memoryMiB: 1536 }, agentPort: AGENT_PORT, appPort: APP_PORT },
-        agentKey: AGENT_KEY,
+        ...{ shape: { cpus: 2, memoryMiB: 1536 }, ...VM_GUEST_PORTS },
+        agentKey,
       },
       target: { healthTimeoutMs: 180_000 },
     })
     assert.ok(captured.kind === 'captured', JSON.stringify(captured))
     scope.defer(captured.dispose)
     t.diagnostic(`capture ${Math.round(performance.now() - captureStartedAt)} ms`)
-    assert.equal(seen.captured(), 1)
+    assert.equal(seen.captured.length, 1)
     const { template } = captured
     const { identity } = template
     assert.equal(record()?.vmTemplates?.length, 1)
@@ -344,8 +216,8 @@ test(
     }
     const [a, b] = await Promise.all([wake('f1'), wake('f2')])
     assert.equal(record()?.vmClones?.length, 2)
-    assert.equal(seen.bracket(), 2)
-    assert.equal(seen.served(), 2)
+    assert.equal(seen.bracket.length, 2)
+    assert.equal(seen.served.length, 2)
 
     const ids = [identity.templateGenId, a.gates.cloneGenId, b.gates.cloneGenId]
     assert.equal(new Set(ids).size, 3)
@@ -371,7 +243,7 @@ test(
       assert.ok(reading.bytes < template.ramBytes, `${reading.bytes} private bytes`)
       t.diagnostic(`peak private ${reading.bytes} of ${template.ramBytes} template bytes`)
     }
-    assert.equal(seen.measured(), 2)
+    assert.equal(seen.measured.length, 2)
 
     const stale = { s0Epoch: 'epoch-2', frozenDbDigest: identity.frozenDbDigest }
     const refused = await restoreClone({ ports, template, binding: stale, forkId: 'f3', signal })
@@ -399,9 +271,9 @@ test(
   async t => {
     const scope = new RunScope()
     t.after(() => scope.dispose())
-    const { ports, left, record } = await hostPorts(scope)
+    const { ports, agentKey, left, record } = await hostPorts(scope)
     const guest = {
-      ...{ shape: { cpus: 1, memoryMiB: 512 }, agentPort: AGENT_PORT, appPort: APP_PORT },
+      ...{ shape: { cpus: 1, memoryMiB: 512 }, ...VM_GUEST_PORTS },
       agentKey: randomBytes(32), // not the guest's: its replies never verify
     }
     const input = { ports, guest, s0Epoch: 'epoch-1', images: [], bringUpS0 }
@@ -416,7 +288,129 @@ test(
     })
     setTimeout(() => caller.abort(new Error('run stopped')), 1_500)
     await assert.rejects(aborted, /run stopped/)
+    const { host } = ports
+    const altered = { ...host, guestImage: { ...host.guestImage, sha256: '0'.repeat(64) } }
+    const refused = await captureTemplate({
+      ...{ ...input, target, ports: { ...ports, host: altered }, signal: scope.signal },
+    })
+    assert.ok(refused.kind === 'cold_docker_only')
+    assert.match(refused.detail, /guest image .* SHA-256/, 'altered bytes are never booted')
     assert.deepEqual(left(), [])
     assert.equal(record(), null)
   },
 )
+
+/** Counts the notes of its SQLite file beside one uploaded file; `POST` adds a note and rewrites the upload. */
+const SQLITE_APP = `
+import http.server, os, sqlite3
+def db(): return sqlite3.connect(os.environ["DB_FILE"])
+class App(http.server.BaseHTTPRequestHandler):
+    def answer(self):
+        with db() as c: rows = c.execute("SELECT count(*) FROM notes").fetchone()[0]
+        body = ("%d %s" % (rows, open("/uploads/seed").read())).encode()
+        self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self): self.answer()
+    def do_POST(self):
+        with db() as c: c.execute("INSERT INTO notes (body) VALUES ('probe')")
+        open("/uploads/seed", "w").write("changed"); self.answer()
+if not os.path.exists(os.environ["DB_FILE"]):
+    with db() as c: c.executescript("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes (body) VALUES ('first')")
+    open("/uploads/seed", "w").write("seed")
+http.server.ThreadingHTTPServer(("0.0.0.0", 3000), App).serve_forever()
+`
+
+for (const [where, dbFile] of [
+  ['on a volume', '/data/app.db'],
+  ['on its own rootfs', '/srv/app.db'],
+] as const)
+  test(
+    `an attached app with SQLite ${where} and a mounted directory is cloned whole`,
+    { skip: REQUIRE_KVM ? false : 'KOVO_REQUIRE_KVM_TESTS is not set' },
+    async t => {
+      await provisionedCloningHost(t.signal)
+      const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
+      const served = published(t, 'lab.fork.vm_clone_served')
+      const runId = `vmsqlite-${process.pid}-${Date.now().toString(36)}`
+      const label = ['--label', `dev.kovo.test=${runId}`]
+      const dir = mkdtempSync(join(VM_CACHE, 'app-'))
+      const image = `kovo-vm-sqlite-app:${runId}`
+      const [uploads, data, net] = [`${runId}-uploads`, `${runId}-data`, `${runId}-net`]
+      t.after(async () => {
+        await docker(['rm', '--force', runId]).catch(() => '')
+        await docker(['volume', 'rm', '--force', uploads, data])
+        await docker(['network', 'rm', net]).catch(() => '')
+        await docker(['image', 'rm', '--force', image]).catch(() => '')
+        rmSync(dir, { recursive: true, force: true })
+      })
+      mkdirSync(join(dir, 'context'))
+      writeFileSync(join(dir, 'context', 'app.py'), SQLITE_APP)
+      const own = 'mkdir /data /uploads && chown 1000:1000 /data /uploads /srv'
+      const from = `FROM alpine:3.24.0\nRUN apk add --no-cache python3 sqlite && ${own}\nCOPY --chmod=644 app.py /\n`
+      writeFileSync(join(dir, 'context', 'Dockerfile'), from)
+      await docker(['build', '--quiet', '--tag', image, join(dir, 'context')])
+      await docker(['network', 'create', ...label, net])
+      await docker([
+        ...['run', '--detach', '--name', runId, ...label, '--network', net],
+        ...['--label', `com.docker.compose.project=${runId}`],
+        ...['--label', 'com.docker.compose.service=web', '--label', 'com.docker.compose.oneoff=False'],
+        ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
+        ...['--memory', '256m', '--publish', '127.0.0.1::3000', '--env', `DB_FILE=${dbFile}`],
+        ...['--volume', `${uploads}:/uploads`],
+        ...(dbFile.startsWith('/data/') ? ['--volume', `${data}:/data`] : []),
+        ...[image, 'python3', '/app.py'],
+      ])
+      const published3000 = await docker(['port', runId, '3000/tcp']).catch(async () =>
+        assert.fail((await exec('docker', ['logs', runId])).stderr),
+      )
+      const origin = `http://${published3000}`
+      const ask = async (at: string, method = 'GET') => (await fetch(at, { method })).text()
+      while ((await ask(origin).catch(() => '')) !== '1 seed')
+        await new Promise(resolve => setTimeout(resolve, 100))
+
+      const engine: DockerRunner = (argv, signal, role) =>
+        runEngineArgv(argv, signal, role ?? 'lab', process.env)
+      const run: DbPlantExecutor = {
+        run: (argv, signal) => engine([...argv], signal),
+        readSession: { kind: 'startup_one_shot' },
+      }
+      const stateDir = join(dir, 'state')
+      const router = hostAttachForks({
+        ...{ docker: engine, exec: run, env: process.env, healthTimeoutMs: 60_000 },
+        ...{ s0: new S0Ledger(), relayImage: { kind: 'lab_proxy_default' } },
+        ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
+        discover: (at, signal, peers) => discoverAttachLiveDbs(run, at, signal, peers),
+        supervisor: new ContainerSupervisor({ docker: engine, stateDir, ownerPid: process.pid }),
+        snapshots: hostForkSnapshots(VM_CACHE),
+      })
+      t.after(() => router.disposeAll())
+      const port = router.portFor(runId, origin)
+      const open = async () => {
+        const out = await port.fork(t.signal, FRESH_STATE)
+        return out.kind === 'forked' ? out.fork : assert.fail(JSON.stringify(out))
+      }
+      const [a, b] = [await open(), await open()]
+      assert.deepEqual(cold, [])
+      assert.deepEqual([a.entropy.kind, b.entropy.kind], ['template_clone', 'template_clone'])
+      assert.deepEqual([await ask(a.origin), await ask(b.origin)], ['1 seed', '1 seed'])
+      assert.equal(await ask(a.origin, 'POST'), '2 changed')
+      assert.deepEqual([await ask(b.origin), await ask(origin)], ['1 seed', '1 seed'])
+      await a.dispose()
+      const next = await open()
+      assert.equal(await ask(next.origin), '1 seed')
+      const digests = await Promise.all(
+        [b, next].map(async fork => {
+          const db = labForkDbSnapshots(fork)
+          const read = db.kind === 'bound' ? await db.digestScope(t.signal) : assert.fail(db.reason)
+          return read.kind === 'attested' ? read.digest : assert.fail(JSON.stringify(read))
+        }),
+      )
+      assert.equal(new Set(digests).size, 1)
+      assert.ok(served.length >= 3)
+      await router.disposeRun(runId)
+      const ours = `label=dev.kovo.run=${runId}`
+      for (const listing of [['ps', '--all'], ['volume', 'ls'], ['network', 'ls']])
+        assert.equal(await docker([...listing, '--quiet', '--filter', ours]), '', listing.join(' '))
+      assert.equal(readLabRunRecord(stateDir, runId), null)
+    },
+  )

@@ -28,10 +28,18 @@ export interface VmGuestAgentTarget {
   readonly key: Buffer
 }
 
+/** Where the guest's app port leads: `ip:port` inside the network namespace of the guest process `pid`. */
+export interface VmGuestAppRoute {
+  readonly pid: number
+  readonly ip: string
+  readonly port: number
+}
+
 type VmGuestOperation =
   | { readonly op: 'clock_step'; readonly realtimeNs: string }
   | { readonly op: 'clock_read' }
   | { readonly op: 'vmgenid_read' }
+  | ({ readonly op: 'app_route' } & VmGuestAppRoute)
   | { readonly op: 'docker_forward' }
 
 const helloSchema = z.strictObject({ v: z.literal(1), challenge: z.hex().min(32) })
@@ -198,6 +206,15 @@ export async function readVmGuestGenerationId(
 ): Promise<string> {
   const reply = await ask(target, { op: 'vmgenid_read' }, generationReply, signal)
   return reply.generationId.toLowerCase()
+}
+
+/** Point the guest's app port at one container; clones of the guest wake with the same route. */
+export async function routeVmGuestApp(
+  target: VmGuestAgentTarget,
+  { pid, ip, port }: VmGuestAppRoute,
+  signal: AbortSignal,
+): Promise<void> {
+  await ask(target, { op: 'app_route', pid, ip, port }, acceptedReply, signal)
 }
 
 /**

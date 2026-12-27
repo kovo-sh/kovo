@@ -325,6 +325,17 @@ export function checkSnapshotHost(ctx, { kovoHome }) {
 }
 
 /**
+ * Read-only: why the QEMU and socat bundle Kovo would launch here differs from its pins (empty: it does not).
+ * @param {Pick<VmArtifactsCtx, 'fs'>} ctx @param {{ kovoHome: string }} opts @returns {Promise<SnapshotGap[]>}
+ */
+export async function snapshotBundleGaps(ctx, { kovoHome }) {
+  const arch = vmArch(osArch())
+  if (arch === null) return [{ reason: 'unsupported_arch', detail: unsupportedArch() }]
+  const manifest = SNAPSHOT_HOST_MANIFESTS[arch]
+  return bundleGaps(ctx, snapshotHostRoot(kovoHome, manifest), manifest, manifest.launchers)
+}
+
+/**
  * @param {Pick<VmArtifactsCtx, 'fs'>} ctx @param {{ kovoHome: string, kvmPath: string }} opts
  * @param {SnapshotHostManifest} manifest @returns {Promise<SnapshotHostReadiness>}
  */

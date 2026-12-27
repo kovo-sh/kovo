@@ -30,7 +30,7 @@ import type {
   ForkOwnMount,
   StagedForkMount,
 } from './lab-attach-fork-launch.ts'
-import { forkVolumeIo } from './lab-fork-cloned-server.ts'
+import { forkVolumeIo, relayImageOf } from './lab-fork-cloned-server.ts'
 import type {
   ClonedServerS0,
   ForkIo,
@@ -42,13 +42,14 @@ import type { ForkIngressBinding } from './lab-fork-ingress-proxy.ts'
 import { reapForkBuild, runLaunchPipeline } from './lab-fork-launch-pipeline.ts'
 import type { ForkBuild, ForkDb } from './lab-fork-launch-pipeline.ts'
 import { openForkLifetime } from './lab-fork-lifetime.ts'
-import { LabForkRssLedger, measureForkSetRss } from './lab-fork-memory.ts'
+import { LabForkRssLedger, limitEstimateBytes, measureForkSetRss } from './lab-fork-memory.ts'
 import type { ForkEntropyGrade } from './lab-fork-memory.ts'
 import { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { readHostAvailMemBytes } from '../sandbox/worker-backend-docker.ts'
 import type { ForkOriginBase } from './lab-fork-origin.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import {
+  admitIsolatedFork,
   dropClonedForkServers,
   findForkIsolation,
   freezeClonedForkServers,
@@ -71,7 +72,8 @@ import type { FrozenSqliteS0, SqliteS0 } from './lab-fork-sqlite-s0.ts'
 import type { AttestedCleanS0Heap } from './vm/vm-clone-gates.ts'
 import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
 import { RunForkTemplate } from './lab-fork-snapshot.ts'
-import type { ForkSnapshots } from './lab-fork-snapshot.ts'
+import type { ForkSnapshots, SnapshotCandidate } from './lab-fork-snapshot.ts'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
 import type { EngineEndpoint } from '../../core/ports/engine-endpoint.ts'
 import type {
   CheckedOutForkEntropy,
@@ -247,7 +249,7 @@ export interface LabForkCoordinatorDeps extends ForkIo {
 }
 
 /** What a run's forks are made from: every live server's frozen volume, or the one frozen SQLite file. */
-type RunS0 =
+export type RunS0 =
   | {
       readonly kind: 'cloned_server'
       readonly pg: Extract<PgForkRunServers, { readonly kind: 'frozen' }>
@@ -442,8 +444,9 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     }
     const pg = await freezeClonedForkServers(metered, { runId, live, networkName, fronts, signal })
     if (pg.kind === 'frozen') {
-      const template = await this.#templateOf(runId, facts, live, signal)
-      return { kind: 'ready', live, s0: { kind: 'cloned_server', pg }, facts, template }
+      const s0: RunS0 = { kind: 'cloned_server', pg }
+      const template = await this.#templateOf(runId, facts, live, s0, signal)
+      return { kind: 'ready', live, s0, facts, template }
     }
     const standing = (reason: 'engine_unforkable' | 'db_connections_ambiguous') =>
       standingOnPrimary(exec, { runId, primary, refusal: { proof: 'primary', reason }, signal })
@@ -456,15 +459,16 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const { target: primaryNow, staging } = planned
     const from = { primaryId: primaryNow.primary.id, imageName: primaryNow.image }
     try {
-      const frozen = await this.#sqlite.freeze(forkVolumeIo(metered), {
+      const copied = await this.#sqlite.freeze(forkVolumeIo(metered), {
         runId,
         s0,
         staging,
         ...from,
         signal,
       })
-      const template = await this.#templateOf(runId, facts, live, signal)
-      return { kind: 'ready', live, s0: { kind: 'sqlite', s0: frozen }, facts, template }
+      const frozen: RunS0 = { kind: 'sqlite', s0: copied }
+      const template = await this.#templateOf(runId, facts, live, frozen, signal)
+      return { kind: 'ready', live, s0: frozen, facts, template }
     } catch (error) {
       if (!(error instanceof LabVolumeCloneError)) throw error
       return unsettled('fork_volume_clone_failed', error.message)
@@ -476,21 +480,42 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     runId: string,
     facts: Facts,
     live: LabUniverseMembers,
+    s0: RunS0,
     signal: AbortSignal,
   ): Promise<RunForkTemplate> {
     const key = this.#adapter.keyOf(runId)
     const target = this.#targetNow(runId, facts)
+    const { live: engine, pod, supervisor, relayImage } = this.#deps
+    const candidateOf = (key: K, primaryNow: ForkTarget): SnapshotCandidate => ({
+      ...{ runId, key, target: primaryNow, live, s0, signal, env: runtimeConfigEnv() },
+      ...{ io: { live: engine, pod, supervisor }, relayImage: relayImageOf(relayImage) },
+      memoryBytes: limitEstimateBytes(this.#adapter.memoryLimitOf(facts, key), serversOf(s0)),
+      cpus: Number(this.#adapter.cpuLimitOf(facts, key)),
+      sentinel: this.#deps.fsSentinelFor(runId) === undefined ? 'not_armed' : 'armed',
+      admit: () => {
+        const servers = s0.kind === 'cloned_server' ? s0.pg.servers : []
+        const cloned = s0.kind === 'sqlite' ? this.#clonedNow(primaryNow, s0.s0) : null
+        const admission = this.#admission(runId, primaryNow, servers, cloned, signal)
+        return admitIsolatedFork(this.#deps, admission)
+      },
+    })
     const template = new RunForkTemplate({
       ...{ runId, engine: this.#deps.snapshots.engine, custody: this.#deps.supervisor },
       ...{ rss: this.#rss, s0EpochOf: () => this.#s0EpochOf(runId) },
       eligibility:
         key === undefined || target.kind === 'unsettled'
           ? { kind: 'cold_docker_only', detail: 'the run has no live primary to snapshot now' }
-          : await this.#deps.snapshots.eligibilityOf({ runId, key, target, live, signal }),
+          : await this.#deps.snapshots.eligibilityOf(candidateOf(key, target)),
     })
     const held = this.#templates.get(runId) ?? new Set<RunForkTemplate>()
     this.#templates.set(runId, held.add(template))
     return template
+  }
+
+  /** The live volume each fork of `target` gets its own copy of, for its SQLite file. */
+  #clonedNow(target: ForkTarget, s0: SqliteS0): LabPrimaryVolume | null {
+    const plan = target.planDb(sqliteS0Pairs(s0), 's0')
+    return plan.kind === 'launch' ? clonedVolumeOf(plan.staging.rewrite) : null
   }
 
   /** The epoch of the `S_0` frozen for the run's current target. */
@@ -641,7 +666,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
 }
 
 /** What one fork's databases are copied from, or why `target` is no longer the one `S_0` was frozen from. */
-function forkDbOf(
+export function forkDbOf(
   { live, s0: from }: Pick<ReadyStart<unknown>, 'live' | 's0'>,
   target: ForkTarget,
   forkId: string,
