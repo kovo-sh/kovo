@@ -26,6 +26,7 @@
  * database's introspected catalog is kept and reused by `locateDbCanaries` (no re-introspection per locate).
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { DbConnection, DbPlant, DbPlantExecutor, DbSchemaGraph } from './db-plant.ts'
 import { drainReadSessions } from './db-plant-read-session.ts'
 import { scopeDigester, unattestedDigest } from './db-row-digest-stream.ts'
@@ -33,7 +34,7 @@ import { locateAddressedRow, locateOwnedRowKeys, scanGrantRowsOf } from './db-ro
 import { locateDbCanaries } from './db-row-canary-locate.ts'
 import {
   captureDbRowSnapshot,
-  captureDbScopeSnapshot,
+  captureDbScopeWithKeyless,
   type AddressedRowLocation,
   type CanaryLocation,
   type CreatePlant,
@@ -268,19 +269,23 @@ function bindSnapshotPort(
       return captureDbRowSnapshot(only.one.plant, targets, ownership, signal, only.one.graph)
     },
     // KU-3: every row of every tabled lab database, each its own read. One that is not read whole, or a skipped
-    // candidate (it may be the one the app writes), refuses them all.
+    // candidate (it may be the one the app writes), refuses them all. Keyless rows ride beside the keyed ones: a
+    // database whose keyless tables were not read has no entry, for the reader that needs them to refuse.
     captureScope: async (signal): Promise<DbScopeRead> => {
       const r = await everyPlant(signal)
       if (r.kind !== 'plants') return failedRead(r)
       const reads = await Promise.all(
-        r.plants.map(p => captureDbScopeSnapshot(p.plant, p.graph, signal)),
+        r.plants.map(p => captureDbScopeWithKeyless(p.plant, p.graph, signal)),
       )
       const byPlant = new Map<number, DbSnapshotReadOutcome>()
+      const keylessByPlant = new Map<number, readonly DbRowObservation[]>()
       for (const [i, read] of reads.entries()) {
-        if (read.capture.kind !== 'complete') return read.capture
-        byPlant.set(r.plants[i]!.plantIndex, read)
+        if (read.kind !== 'read') return read
+        const { plantIndex } = r.plants[i]!
+        byPlant.set(plantIndex, read.keyed)
+        if (read.keyless.kind === 'complete') keylessByPlant.set(plantIndex, read.keyless.rows)
       }
-      return { kind: 'complete', byPlant }
+      return { kind: 'complete', byPlant, keylessByPlant }
     },
     digestScope,
     drainSessions: scope => drainReadSessions(args.exec, scope),

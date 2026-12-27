@@ -130,7 +130,13 @@ export async function scanGrantRowsOf(
     plants.map(async p => ({
       at: p.plantIndex,
       graph: p.graph,
-      read: await readTableRows(p.plant, p.graph, [...p.graph.tables.keys()], signal),
+      read: await readTableRows(
+        p.plant,
+        p.graph,
+        [...p.graph.tables.keys()],
+        'deduplicate',
+        signal,
+      ),
     })),
   )
   const rows: DbRowObservation[] = []

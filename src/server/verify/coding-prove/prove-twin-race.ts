@@ -34,7 +34,7 @@
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { type RaceFirstArm, withSyncTwinMode, type SyncTwinMode } from './prove-actor-surface.ts'
-import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
+import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
 import * as H from '../../kernel/oracles/protocol-state-helpers.ts'
 import { foldRequestKey } from '../../kernel/support/protocol-state-fresh-state.ts'
 import type { SetupStateChange } from '../../kernel/support/twin-state-binding.ts'
@@ -449,6 +449,31 @@ const unread = (reason: string): Extract<ForkRows, { readonly kind: 'unread' }> 
   reason,
 })
 
+/**
+ * The rows of a fork's keyless tables, each under a key two reads of the twins' forks compare by: its cell tuple with
+ * every instant read alike (`NULL` stays apart: no clock explains it), numbered among the rows of that tuple, so a
+ * second copy is a row of its own. The NUL prefix keeps the key from ever spelling an id a setup served.
+ */
+function keyedKeylessRows(rows: readonly DbRowObservation[]): DbRowObservation[] {
+  const seen = new Map<string, number>()
+  const cellsText = (r: DbRowObservation): string => JSON.stringify([r.table, r.cells])
+  const sorted = rows
+    .map(r => [cellsText(r), r] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return sorted.map(([, row]) => {
+    const tuple = JSON.stringify(
+      row.cells.map(c => {
+        if (c.value.kind === 'null') return [c.column, null]
+        return [c.column, c.valueClass === 'temporal' ? 'instant' : c.value.spelling]
+      }),
+    )
+    const group = JSON.stringify([row.table, tuple])
+    const occurrence = seen.get(group) ?? 0
+    seen.set(group, occurrence + 1)
+    return { ...row, pk: `\u0000keyless:${occurrence}:${tuple}` }
+  })
+}
+
 async function forkRowsOf(
   deps: Pick<TwinProveDeps, 'core' | 'state'>,
   db: ProveDbSnapshotPort,
@@ -461,8 +486,11 @@ async function forkRowsOf(
   for (const [database, { capture }] of scope.byPlant) {
     if (capture.kind !== 'complete') return unread(`fork_db_${capture.kind}`)
     // A table the read left out may hold what tells the twins' objects apart.
-    if (capture.omittedTables.length > 0) return unread('fork_db_table_unread')
-    for (const row of capture.rows)
+    const keyless = scope.keylessByPlant.get(database)
+    const readKeyless = (t: DbOmittedTable) =>
+      t.reason === 'no_primary_key' && keyless !== undefined
+    if (!capture.omittedTables.every(readKeyless)) return unread('fork_db_table_unread')
+    for (const row of [...capture.rows, ...keyedKeylessRows(keyless ?? [])])
       rows.set(JSON.stringify([database, row.table, row.pk]), [database, row])
   }
   return { kind: 'read', rows }

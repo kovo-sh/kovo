@@ -150,9 +150,17 @@ export type OwnedRowKeys =
   | { readonly kind: 'complete'; readonly pks: readonly string[] }
   | DbLocateFailure
 
-/** One whole-scope read of every lab database holding a table, by plant index (`complete`: every one read whole). */
+/**
+ * One whole-scope read of every lab database holding a table, by plant index (`complete`: every keyed table read whole).
+ * `keylessByPlant`: every row of that database's tables declaring no primary key, identical rows each on their own, from
+ * the same transaction as its `byPlant` read; a database whose keyless tables could not be read has no entry.
+ */
 export type DbScopeRead =
-  | { readonly kind: 'complete'; readonly byPlant: ReadonlyMap<number, DbSnapshotReadOutcome> }
+  | {
+      readonly kind: 'complete'
+      readonly byPlant: ReadonlyMap<number, DbSnapshotReadOutcome>
+      readonly keylessByPlant: ReadonlyMap<number, readonly DbRowObservation[]>
+    }
   | DbLocateFailure
 
 /**
@@ -173,7 +181,7 @@ export type DbSnapshotPort =
         signal: AbortSignal,
         cells: CanaryCellPolicy,
       ) => Promise<readonly CanaryLocation[]>
-      /** KU-3: one whole-scope read of every lab database holding a table (`captureDbScopeSnapshot` each). */
+      /** KU-3: one whole-scope read of every lab database holding a table (`captureDbScopeWithKeyless` each). */
       readonly captureScope: (signal: AbortSignal) => Promise<DbScopeRead>
       /** P40: every row of EVERY verified lab database as one host-only digest (`db-row-digest-stream.ts`). */
       readonly digestScope: (signal: AbortSignal) => Promise<DbScopeDigest>
@@ -406,16 +414,22 @@ export async function captureDbRowSnapshot(
 }
 
 /**
+ * How a table declaring no primary key reads its identical rows: as one observation (`deduplicate`), or each on its own
+ * under the same key (`multiset`), for a reader that must see a second copy appear.
+ */
+type KeylessRowMode = 'deduplicate' | 'multiset'
+
+/**
  * Every row of `tables` in one snapshot, each cell typed by the engine catalog's `DbValueClass` (never a column name),
  * keyed by `readRowKey` and sorted by `(table, pk)`. A table declaring no primary key is keyed by its whole cell tuple:
- * its identical rows are one observation (a copy carries no cell the first does not). A null or repeated declared key is
- * refused. Row custody is not classified (no persona plane is read): every row is `owner_identity_unresolved`.
+ * its identical rows follow `mode` ({@link KeylessRowMode}). A null or repeated declared key is refused. Row custody is not classified (no persona plane is read): every row is `owner_identity_unresolved`.
  * Never throws (a `refused` read naming the error; an aborted read is `truncated`).
  */
 export async function readTableRows(
   plant: DbPlant,
   graph: DbSchemaGraph,
   tables: readonly string[],
+  mode: KeylessRowMode,
   signal: AbortSignal,
 ): Promise<DbRowRead> {
   const unreadable = unreadableTablesOf(graph)
@@ -449,8 +463,8 @@ export async function readTableRows(
       i > 0 && r.table === rows[i - 1]!.table && r.pk === rows[i - 1]!.pk
     if (rows.some((r, i) => repeats(r, i) && graph.tables.get(r.table)!.primaryKey.length !== 0))
       return { kind: 'refused', reason: 'key_not_unique' }
-    const distinct = rows.filter((r, i) => !repeats(r, i))
-    return { kind: 'complete', rows: distinct, links: [], omittedTables: [], fkEdges: [] }
+    const kept = mode === 'multiset' ? rows : rows.filter((r, i) => !repeats(r, i))
+    return { kind: 'complete', rows: kept, links: [], omittedTables: [], fkEdges: [] }
   } catch (err) {
     if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
     return { kind: 'refused', reason: `read_failed: ${errText(err)}` }
@@ -474,7 +488,7 @@ export async function captureDbScopeSnapshot(
   const omittedTables = all
     .filter(t => !keyedTable(t))
     .map((table): DbOmittedTable => ({ table, reason: 'no_primary_key' }))
-  const read = await readTableRows(plant, graph, tables, signal)
+  const read = await readTableRows(plant, graph, tables, 'deduplicate', signal)
   return {
     catalogDigest: catalogDigestOf(graph, tables),
     tables,
@@ -482,5 +496,36 @@ export async function captureDbScopeSnapshot(
     capture: read.kind === 'complete' ? { ...read, omittedTables } : read,
     ownerProofs: new Map(),
     unresolvedParties: [],
+  }
+}
+
+/** {@link captureDbScopeSnapshot}, beside every keyless row of the same transaction (or why those were not read). */
+type DbScopeWithKeyless =
+  | { readonly kind: 'read'; readonly keyed: DbSnapshotReadOutcome; readonly keyless: DbRowRead }
+  | DbLocateFailure
+
+/**
+ * The whole-scope read plus every row of the tables it names `no_primary_key`, identical rows kept apart, all inside ONE
+ * snapshot transaction (a view's own `readSnapshot` rides the transaction it views). The keyless rows are a second
+ * answer: failing to read them never changes the keyed one. Never throws.
+ */
+export async function captureDbScopeWithKeyless(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  signal: AbortSignal,
+): Promise<DbScopeWithKeyless> {
+  const keylessTables = [...graph.tables]
+    .flatMap(([name, t]) => (t.primaryKey.length === 0 ? [name] : []))
+    .sort(byText)
+  try {
+    return await plant.readSnapshot(signal, async (view): Promise<DbScopeWithKeyless> => {
+      const keyed = await captureDbScopeSnapshot(view, graph, signal)
+      if (keyed.capture.kind !== 'complete') return keyed.capture
+      const keyless = await readTableRows(view, graph, keylessTables, 'multiset', signal)
+      return { kind: 'read', keyed, keyless }
+    })
+  } catch (err) {
+    if (signal.aborted) return { kind: 'truncated', cause: 'read_aborted' }
+    return { kind: 'refused', reason: `read_failed: ${errText(err)}` }
   }
 }
