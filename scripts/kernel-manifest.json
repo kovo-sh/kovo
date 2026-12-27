@@ -4660,7 +4660,6 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts::settleAlgebraicEvalRound",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },

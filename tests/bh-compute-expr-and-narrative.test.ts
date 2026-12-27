@@ -471,9 +471,17 @@ describe('compute_expr round: search page echoing the query apart from the evalu
   const code = (body: (expr: string, out: string) => string, only?: number) =>
     reasonOf(settleBuilt(round(body, only)))
 
-  it('confirms two distinct challenges whose outputs sit apart from the echoed query', () => {
+  // c60-f4ab45d982: a clean calculator can show its formula in a far link too, so distance never clears an echo.
+  it('pinned kernel FN: outputs that sit apart from the echoed query are not exempt', () => {
     assert.equal(
       code((e, o) => searchPage(o, e)),
+      'raw_expression_echoed',
+    )
+  })
+
+  it('confirms the same page when its link does not repeat the query', () => {
+    assert.equal(
+      code((_e, o) => searchPage(o, 'saved')),
       'confirmed',
     )
   })
