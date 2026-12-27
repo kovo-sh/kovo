@@ -245,7 +245,7 @@ describe('worker sessions', () => {
       },
     }
     let turns = 0
-    const command = "kovo-run <<'EOF'\nawait kovo.prove('bola', async () => {})\nEOF"
+    const command = "kovo-run <<'EOF'\nawait kovo.probe(async () => {})\nEOF"
     const llm: SwarmLlmPort = {
       model: 'mock',
       calls: () => turns,

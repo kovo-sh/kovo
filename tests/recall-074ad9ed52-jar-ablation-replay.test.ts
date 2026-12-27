@@ -59,12 +59,12 @@ const scriptOf = (between: string, method: 'PUT' | 'DELETE'): string => `
   const mc = kovo.mint('mutationCanary');
   const created = await kovo.setup(() => kovo.user('owner').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.user('owner').fetch('/api/docs/' + id) });
+  await kovo.control('beforeRead', () => kovo.user('owner').fetch('/api/docs/' + id));
   ${between}
   await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id, {
     method: '${method}'${method === 'PUT' ? ', json: { title: mc }' : ''},
   }));
-  kovo.bind({ afterRead: await kovo.user('owner').fetch('/api/docs/' + id) });
+  await kovo.control('afterRead', () => kovo.user('owner').fetch('/api/docs/' + id));
 `
 
 /** Document app: `PUT /api/docs/:id` is not tenant-checked, except on the `tenant_selector` clean twin. */

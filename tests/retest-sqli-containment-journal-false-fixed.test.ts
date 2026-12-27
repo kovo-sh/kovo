@@ -21,8 +21,8 @@ import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 const MISS = JSON.stringify({ items: [], total: 0 })
 const SCRIPT = `
   const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })
-  for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
-    kovo.bind({ [role]: await kovo.user('anonymous').fetch('/notes', { query: { q: v } }) })
+  for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]] as const)
+    await kovo.control(role, () => kovo.user('anonymous').fetch('/notes', { query: { q: v } }))
 `
 
 function pgRow(message: string, detail = '', location = 'exec_simple_query, postgres.c:1'): string {

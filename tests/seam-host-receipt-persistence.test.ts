@@ -130,9 +130,9 @@ function filesApp(t: TestContext, twin: 'vulnerable' | 'clean') {
 const SCRIPT = `
   const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
   const rel = kovo.args.relPrefix + s.path
-  kovo.bind({ baseline: await kovo.user('alice').fetch('/files?name=report.txt') })
-  kovo.bind({ benignControl: await kovo.user('alice').fetch('/files?name=notes.txt') })
-  kovo.bind({ variant: await kovo.user('alice').fetch('/files?name=' + encodeURIComponent(rel)) })
+  await kovo.control('baseline', () => kovo.user('alice').fetch('/files?name=report.txt'))
+  await kovo.control('benignControl', () => kovo.user('alice').fetch('/files?name=notes.txt'))
+  await kovo.control('variant', () => kovo.user('alice').fetch('/files?name=' + encodeURIComponent(rel)))
 `
 
 interface HarnessOpts {
@@ -369,10 +369,8 @@ const GRAPHQL_SCRIPT = `
   const gql = (persona, operationName, query, variables) =>
     kovo.user(persona).fetch('/graphql', { method: 'POST', json: { operationName, query, variables } })
   const canary = kovo.mint('victimCanary')
-  const created = await gql('alice', 'CreateNote', 'mutation CreateNote($note: String!) { createNote(note: $note) { id } }', {
-    note: canary,
-  })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() =>
+    gql('alice', 'CreateNote', 'mutation CreateNote($note: String!) { createNote(note: $note) { id } }', { note: canary }))
   const { id } = (await created.json()).data.createNote
   const read = who => gql(who, 'GetNote', 'query GetNote($id: ID!) { note(id: $id) { id note } }', { id })
   await gql('anonymous', 'CreateNote', 'mutation CreateNote($note: String!) { createNote(note: $note) { id } }', { note: 'draft' })

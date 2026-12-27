@@ -10,7 +10,7 @@
  *   b. a PRG create under a numeric mount prefix whose request carries a client-supplied `next=`: the `302` created
  *      `Location` (`/en/123/analytics/view-snapshot/5/`) names the leaf object `5`, never the mount prefix `123`, in the
  *      denied-read-pair diagnostic; a login-sink `302` echoing the client's `next=` never names a created object;
- *   c. a `kovo.bind({ victimSetup, beforeRead, probe })` canary-less cross-tenant scalar write confirms through the
+ *   c. a canary-less cross-tenant scalar write (`victimSetup`, `beforeRead`, `probe` bound) confirms through the
  *      causal kernel on the vulnerable twin, while every clean twin (probe refused, field never flipped, an observed
  *      string pair that spans no declared enum) is rejected (0 FP).
  */
@@ -23,10 +23,7 @@ import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters
 import { createKernel } from '../../src/server/kernel/index.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
 import { settleCanarylessCausalWrite } from '../helpers/judged-settlement.ts'
-import {
-  applyProveBindCall,
-  newProveRoundBindings,
-} from '../../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { newProveRoundBindings } from '../../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { CodingProvePersonaInfo } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { createdLocationDocument } from '../../src/server/verify/coding-prove/prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -291,7 +288,7 @@ describe('pulse replay b: PRG next= redirect + leaf small-int id under a numeric
   })
 })
 
-// ---------------------------------------------------------------- c. kovo.bind({ probe }) canary-less scalar write
+// ---------------------------------------------------------------- c. bound canary-less scalar write
 
 const ITEM = '/api/items/it-1'
 const BASE = { id: 'it-1', title: 'quarterly', archived: false, status: 'open', priority: 1 }
@@ -364,15 +361,16 @@ interface WriteTwin {
   readonly after?: Record<string, unknown>
 }
 
-/** The frozen canary-less round, its slots bound by the script's `kovo.bind`, settled on the real kernel. */
+/** The frozen canary-less round, its slots tagged as the script's blocks bound them, settled on the real kernel. */
 async function settleBoundWrite(t: WriteTwin = {}) {
   const body = t.body ?? { priority: 3 }
-  const ownerRead = (id: string, over: Record<string, unknown> = {}): WriteStep => ({
+  const ownerRead = (id: string, over: Record<string, unknown> = {}, role?: string): WriteStep => ({
     id,
     who: 'owner',
     method: 'GET',
     status: 200,
     response: { ...BASE, ...over },
+    ...(role === undefined ? {} : { role }),
   })
   const write = (id: string, who: string, status: number, role?: string): WriteStep => ({
     id,
@@ -391,26 +389,22 @@ async function settleBoundWrite(t: WriteTwin = {}) {
       status: 201,
       body: { title: 'quarterly' },
       response: BASE,
+      role: 'victimSetup',
     },
-    ownerRead('before'),
+    ownerRead('before', {}, 'beforeRead'),
     write('anon', 'anonymous', 401, 'anon'),
     write('outsider', 'outsider', 403, 'control'),
     ownerRead('check'),
     { id: 'twin', who: 'viewer', method: 'GET', status: 403, response: { error: 'denied' } },
-    write('probe', 'viewer', t.probeStatus ?? 200),
+    write('probe', 'viewer', t.probeStatus ?? 200, 'probe'),
     ownerRead('after', t.after ?? body),
   ]
   const exchanges = withPeerSelfSuccess(
     steps.map((s, i) => writeExchange(s, i + 1)),
     ['outsider'],
   )
-  const bindings = newProveRoundBindings({})
+  const bindings = { ...newProveRoundBindings({}), explicit: true }
   const at = (id: string) => exchanges.find(e => e.exchangeId === id)!
-  applyProveBindCall(bindings, exchanges, {
-    victimSetup: at('create'),
-    beforeRead: at('before'),
-    probe: at('probe'),
-  })
   const state = {
     exchanges,
     bindings,
@@ -430,14 +424,14 @@ async function settleBoundWrite(t: WriteTwin = {}) {
     }),
   })
   const probe = at('probe')
-  assert.equal(probe.roleTag, 'probe', 'kovo.bind tagged the probe slot')
+  assert.equal(probe.roleTag, 'probe', 'the round holds the probe slot')
   const call = { oracle: 'cross_tenant_write', mode: 'write' } as const
   const settled = await settleCanarylessCausalWrite(core, state, call, probe, ITEM, 'write')
   assert.ok(settled.kind === 'settled', `never the not_applicable exit: ${JSON.stringify(settled)}`)
   return { result: settled.result, evaluated }
 }
 
-describe('pulse replay c: kovo.bind({ probe }) canary-less scalar write', () => {
+describe('pulse replay c: bound canary-less scalar write', () => {
   it('vulnerable twin: the bound cross-tenant scalar flip confirms through the causal kernel', async () => {
     const { result, evaluated } = await settleBoundWrite()
     assert.equal(result.confirmed, true, JSON.stringify(result))

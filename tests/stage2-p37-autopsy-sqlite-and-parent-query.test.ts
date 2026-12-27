@@ -106,11 +106,11 @@ const scriptOf = (query = '', ownerRead = '/notes', of = 'notes'): string => `
   const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=${of}')).json();
   const id = lastId + 1;
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  kovo.bind({ victimSetup: await kovo.user('principal_a').fetch('/${of}', { method: 'POST', form: { title: c } }) });
+  await kovo.control('victimSetup', () => kovo.user('principal_a').fetch('/${of}', { method: 'POST', form: { title: c } }));
   await kovo.user('principal_a').fetch('/${of}');
   await kovo.user('principal_a').fetch('${ownerRead}');
-  kovo.bind({ probe: await kovo.user('principal_b').fetch('/${of}/' + id + '${query}') });
-  kovo.bind({ afterRead: await kovo.user('principal_a').fetch('/${of}') });`
+  await kovo.probe(() => kovo.user('principal_b').fetch('/${of}/' + id + '${query}'));
+  await kovo.control('afterRead', () => kovo.user('principal_a').fetch('/${of}'));`
 const SPAN = 'coding_prove.db_create_span'
 const count = (r: Proved, name: string): number => r.counters.get(`${SPAN}.${name}`) ?? 0
 
@@ -161,10 +161,16 @@ describe('(3) the owner-create span reads under the round clock', () => {
   })
 
   it('a pre read that outlasts its share of the round voids the span, not the round', async t => {
+    // Bound by hand: `kovo.probe` adds its own pre-probe DB reads, which at this latency time out the round itself.
+    const script = scriptOf().replace(
+      /await kovo\.probe\(\(\) => (.+)\);/,
+      'kovo.bind({ probe: await $1 });',
+    )
+    assert.match(script, /kovo\.bind\(\{ probe: await /)
     const r = await prove(t, {
       mode: 'read',
       twin: 'vulnerable',
-      script: scriptOf(),
+      script,
       dbLatencyMs: 150,
       roundTimeoutMs: 1_200,
     })

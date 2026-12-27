@@ -20,8 +20,8 @@ import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' })
-  for (const [role, v] of [['baseline', bp.base], ['trueArm', bp.trueArm], ['falseArm', bp.falseArm]])
-    kovo.bind({ [role]: await kovo.user('anonymous').fetch('/rows', { query: { id: v } }) })
+  for (const [role, v] of [['baseline', bp.base], ['trueArm', bp.trueArm], ['falseArm', bp.falseArm]] as const)
+    await kovo.control(role, () => kovo.user('anonymous').fetch('/rows', { query: { id: v } }))
 `
 
 /** The status the app answers one `id` with; `200` runs the interpolated (vulnerable) filter. */

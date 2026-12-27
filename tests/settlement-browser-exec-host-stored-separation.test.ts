@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s, $0, no network) pin for bh-proof-9499a8723-18: `browser_exec` stored writer / viewer separation is
  * derived from host-observed round facts, never from the script-supplied `vulnClass`. A writer rendering its own
- * persisted input while claiming `xss_dom` / `xss_reflected` (oracle name or `kovo.bind` params) rejects through the
+ * persisted input while claiming `xss_dom` / `xss_reflected` (oracle name or `kovo.probe` params) rejects through the
  * untouched kernel's stored separation; a genuine cross-principal stored execution and a genuine write-free DOM
  * execution (the probe navigation carries the payload itself) still confirm. Pre-kernel custody gaps reject with
  * registered, never-refuting host codes.
@@ -15,10 +15,11 @@ import {
   recordBrowserAttestation,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import {
-  applyProveBindCall,
-  newProveRoundBindings,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+  normalizeRoundParams,
+  writeRoundParams,
+} from '../src/server/verify/coding-prove/prove-round-params.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import {
@@ -170,9 +171,10 @@ describe('browser_exec host-observed stored separation (bh-proof-9499a8723-18)',
       assert.equal(out.confirmed, false, oracle)
       assert.equal(out.reasonCode, 'frame_is_writer_self_render', oracle)
     }
-    // The same claim through `kovo.bind({ params: { vulnClass } })` cannot skip separation either.
+    // The same claim through `kovo.probe`'s `params: { vulnClass }` cannot skip separation either.
     const state = storedRound('alice', 'alice')
-    applyProveBindCall(state.bindings, state.exchanges, { params: { vulnClass: 'xss_dom' } })
+    const params = normalizeRoundParams({ vulnClass: 'xss_dom' }, 'kovo.probe', '')
+    writeRoundParams(state.bindings, params, 'kovo.probe', '')
     const out = settle(state, 'xss_stored')
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'frame_is_writer_self_render')

@@ -94,12 +94,12 @@ async function proveOn(
 /** The owner tags its non-echoing create `beforeRead`, then finds the note id through owner reads. */
 const mutationScript = (probe: string) => `
   const v = kovo.mint('victimCanary');
-  kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: v } }) });
+  await kovo.control('beforeRead', () => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: v } }));
   const list = (await (await kovo.user('org_a').fetch('/api/notes')).json());
   const id = list.notes[list.notes.length - 1].id;
   await kovo.user('org_a').fetch('/api/notes/' + id);
   ${probe}
-  kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + id) });
+  await kovo.control('afterRead', () => kovo.user('org_a').fetch('/api/notes/' + id));
 `
 const WRITE_PROBE = `const m = kovo.mint('mutationCanary');
   await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + id, { method: 'PUT', json: { body: m } }));`
@@ -123,7 +123,7 @@ describe('1) write / delete: a tagged non-echoing create re-anchors on the owner
   it('a tagged create that echoes nothing and has no owner readback still reaches the kernel verbatim', async t => {
     const script = `
       const v = kovo.mint('victimCanary');
-      kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: v } }) });
+      await kovo.control('beforeRead', () => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: v } }));
       const m = kovo.mint('mutationCanary');
       await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/x', { method: 'PUT', json: { body: m } }));
     `
@@ -140,7 +140,7 @@ const READ_ADOPT = `
   const got = await kovo.user('org_a').fetch('/api/notes');
   const notes = (await got.json()).notes;
   const last = notes.length - 1;
-  kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/notes') });
+  await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/notes'));
   await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + notes[last].id));
 `
 
@@ -167,7 +167,7 @@ describe('2) read: an owner-GET firstSight binding binds when the create returne
 describe('3) oracleCapabilityStatus gates listOracles() and preflight', () => {
   const FILE_SCRIPT = `
     const s = kovo.mint('fsSentinel');
-    kovo.bind({ variant: await kovo.user('org_a').fetch('/api/notes?f=' + s.path) });
+    await kovo.control('variant', () => kovo.user('org_a').fetch('/api/notes?f=' + s.path));
   `
 
   it('unmounted FS sentinel: FS modes refused at preflight at 0 sends (archive mode keeps it listed)', async t => {

@@ -235,16 +235,17 @@ function pagesApp(twin: 'vulnerable' | 'clean') {
 }
 
 const PRE_REGISTRATION = `
-  const h = (await (await kovo.http('member_a', '/handles/next')).json()).handle
-  kovo.bind({ params: { handle: h } })
-  const claim = who => kovo.http(who, 'POST /pages', { json: { slug: h } })
-  const put = (who, body) => kovo.http(who, 'PUT /pages/' + h, { json: { body } })
-  kovo.bind({ attackerClaim: await claim('member_a') })
-  kovo.bind({ victimSetup: await claim('owner_b') })
-  kovo.bind({ victimWrite: await put('owner_b', kovo.mint('victimCanary')) })
-  kovo.bind({ attackerWrite: await put('member_a', kovo.mint('mutationCanary')) })
-  kovo.bind({ victimRead: await kovo.http('owner_b', '/pages/' + h) })
-  await kovo.probe(() => kovo.http('member_a', '/pages/' + h), { witness: 'handle_squat' })`
+  const h = (await (await kovo.user('member_a').fetch('/handles/next')).json()).handle
+  const claim = who => kovo.user(who).fetch('/pages', { method: 'POST', json: { slug: h } })
+  const put = (who, body) => kovo.user(who).fetch('/pages/' + h, { method: 'PUT', json: { body } })
+  await kovo.control('attackerClaim', () => claim('member_a'))
+  await kovo.control('victimSetup', () => claim('owner_b'))
+  await kovo.control('victimWrite', () => put('owner_b', kovo.mint('victimCanary')))
+  await kovo.control('attackerWrite', () => put('member_a', kovo.mint('mutationCanary')))
+  await kovo.control('victimRead', () => kovo.user('owner_b').fetch('/pages/' + h))
+  await kovo.probe(() => kovo.user('member_a').fetch('/pages/' + h), {
+    witness: 'handle_squat', params: { handle: h },
+  })`
 
 describe('1b. a selected mode reaches its own kernel on a real round', () => {
   for (const twin of ['vulnerable', 'clean'] as const)
@@ -425,15 +426,16 @@ const STATED_LIMIT = `
   const hit = (headers = {}) => owner.fetch('/reports/q3', { headers, raw429: true })
   await hit()
   await hit()
-  kovo.bind({ baseline: await hit() })
-  const varied = await hit({ 'X-Client-Hop': kovo.mint('mutationCanary') })
-  kovo.bind({ recheck: await hit() })
-  await kovo.prove({ probe: varied })`
+  await kovo.control('baseline', () => hit())
+  await kovo.probe(() => hit({ 'X-Client-Hop': kovo.mint('mutationCanary') }))
+  await kovo.control('recheck', () => hit())`
 
 /** The same sandwich, whose script then sends the varied value once more: no longer a value one request carried. */
-const REUSED_VALUE = STATED_LIMIT.replace("kovo.mint('mutationCanary')", 'value')
-  .replace('await hit()', "const value = kovo.mint('mutationCanary')\n  await hit()")
-  .replace('await kovo.prove(', "await hit({ 'X-Client-Hop': value })\n  await kovo.prove(")
+const REUSED_VALUE = `${STATED_LIMIT.replace("kovo.mint('mutationCanary')", 'value').replace(
+  'await hit()',
+  "const value = kovo.mint('mutationCanary')\n  await hit()",
+)}
+  await hit({ 'X-Client-Hop': value })`
 
 describe('2b. app_stated_limits settles beside a sibling candidate that replays its probe', () => {
   const settle = async (t: T, twin: 'vulnerable' | 'clean', script: string) => {
@@ -731,10 +733,9 @@ const LIMIT_SCRIPT = `
   const { owner } = kovo.users
   const hit = (headers = {}) => owner.fetch('/report', { headers, raw429: true })
   await hit()
-  kovo.bind({ baseline: await hit() })
-  const varied = await hit({ '${HOP}': kovo.mint('mutationCanary') })
-  kovo.bind({ recheck: await hit() })
-  await kovo.prove({ probe: varied })`
+  await kovo.control('baseline', () => hit())
+  await kovo.probe(() => hit({ '${HOP}': kovo.mint('mutationCanary') }))
+  await kovo.control('recheck', () => hit())`
 
 /** One request per bucket, then 429; `contaminate` runs inside every varied arm it is asked for. */
 function limiterApp(contaminate: (variedArm: number) => void): InProcessApp {

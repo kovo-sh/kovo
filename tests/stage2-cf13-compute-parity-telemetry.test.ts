@@ -83,13 +83,13 @@ describe(
     }
     const UNTAGGED = `const render = () => get('profile')`
     const HOP = `const render = async () => {
-    kovo.bind({ afterRead: await get('saved') })
-    kovo.bind({ afterRead: await get('profile') })
+    await get('saved')
+    await get('profile')
   }`
     for (const [name, script, mode] of [
       ['untagged reads, no mode', UNTAGGED, undefined],
       ['untagged reads, mode stored', UNTAGGED, 'stored'],
-      ['an intermediate afterRead hop before the render', HOP, 'stored'],
+      ['an intermediate read hop before the render', HOP, 'stored'],
     ] as const)
       it(`${name}: evaluating twin confirms, echo twin rejects`, async t => {
         const [vulnerable, clean] = await Promise.all([

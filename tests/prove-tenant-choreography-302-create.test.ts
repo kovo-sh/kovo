@@ -122,7 +122,7 @@ const failedSetupScript = (setup: string, reads: string) => `
   const v = kovo.mint('victimCanary');
   const created = await kovo.setup(() => kovo.user('org_a').fetch(${setup}));
   ${reads}
-  kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes') });
+  await kovo.control('beforeRead', () => kovo.user('org_a').fetch('/api/notes'));
   const m = kovo.mint('mutationCanary');
   await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/missing', { method: 'PUT', json: { body: m } }));
 `

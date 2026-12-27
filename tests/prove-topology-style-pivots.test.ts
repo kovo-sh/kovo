@@ -140,8 +140,8 @@ function itemsServer(vulnerable: boolean): Server {
 
 const QUOTE_SCRIPT = `
   const m = kovo.mint('booleanPair', { baseValue: '42', style: 'single_quote' })
-  for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
-    kovo.bind({ [role]: await kovo.user('anonymous').fetch('/items', { query: { id: v } }) })
+  for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]] as const)
+    await kovo.control(role, () => kovo.user('anonymous').fetch('/items', { query: { id: v } }))
 `
 
 describe('(b) query_differential untried boolean style auto-replay', () => {

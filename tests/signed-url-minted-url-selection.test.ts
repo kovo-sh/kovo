@@ -72,12 +72,10 @@ after(async () => {
   for (const dispose of disposers) dispose()
 })
 
-const settle = (path: string, args: Readonly<Record<string, unknown>> = {}, tail = '') =>
+const settle = (path: string, args: Readonly<Record<string, unknown>> = {}) =>
   rt.kernel.runProofScript({
     oracle: 'signed_url_upload_policy',
-    script:
-      `const r = (await kovo.probe(() => kovo.user('member').fetch('${path}', { method: 'POST', json: {} }))).probe\n` +
-      tail,
+    script: `await kovo.probe(() => kovo.user('member').fetch('${path}', { method: 'POST', json: {} }))`,
     args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT', ...args },
   })
 const brief = (o: { reasonCode?: string; hint?: string }) => `${o.reasonCode}: ${o.hint}`
@@ -105,11 +103,7 @@ describe('signed_url_upload_policy: minted URL selection', () => {
       /minted_url_ambiguous: .* 2 cloud-storage URLs .*kovo\.args\.mintedUrl/,
     )
     assert.doesNotMatch(open.hint ?? '', /X-Amz-Signature/, 'a presigned URL is a credential')
-    const bound = await settle(
-      '/several',
-      {},
-      'kovo.bind({ params: { mintedUrl: (await r.json()).uploadUrl } })',
-    )
+    const bound = await settle('/several', { mintedUrl: UPLOAD })
     assert.equal(bound.confirmed, true, brief(bound))
   })
 

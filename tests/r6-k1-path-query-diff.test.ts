@@ -215,13 +215,13 @@ async function app(t: TestContext, mode: 'interpolated' | 'parsed') {
 const SCRIPTS = {
   booleanPair: `
     const m = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' })
-    kovo.bind({ baseline: await kovo.user('anonymous').fetch('/items/' + m.base) })
+    await kovo.control('baseline', () => kovo.user('anonymous').fetch('/items/' + m.base))
     await kovo.user('anonymous').fetch('/items/' + m.trueArm)
     await kovo.user('anonymous').fetch('/items/' + m.falseArm)
   `,
   booleanOperands: `
     const ops = kovo.mint('booleanOperands', { format: 'numeric' })
-    kovo.bind({ baseline: await kovo.user('anonymous').fetch('/items/1') })
+    await kovo.control('baseline', () => kovo.user('anonymous').fetch('/items/1'))
     await kovo.user('anonymous').fetch('/items/' + encodeURIComponent('1 AND ' + ops.a + '=' + ops.bEqual))
     await kovo.user('anonymous').fetch('/items/' + encodeURIComponent('1 AND ' + ops.a + '=' + ops.bUnequal))
   `,

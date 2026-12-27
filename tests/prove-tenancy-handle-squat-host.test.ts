@@ -95,6 +95,30 @@ const exampleOf = (witness: Witness): string => {
   return m.exampleScript
 }
 
+const USERS = `const a = kovo.user('member_a'), b = kovo.user('owner_b')`
+/** The predicted-id witness through the phase blocks: `commit` runs a's early read, `params` is the probe's option bag. */
+const sequentialScript = (
+  o: { readonly commit?: string; readonly beforeSeed?: string; readonly opts?: string } = {},
+): string => `${USERS}
+const items = '/fixture-a/items/'
+const p = String(Number((await (await a.fetch('/fixture-a/items', { method: 'POST', json: {} })).json()).id) + 1)
+${o.commit ?? "await kovo.control('commit', () => a.fetch(items + p))"}
+${o.beforeSeed ?? ''}
+await kovo.setup(() => b.fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
+await kovo.probe(() => a.fetch(items + p), ${o.opts ?? '{ params: { handle: p } }'})`
+/** The pre-claimed key witness: b's claim (`victimSetup`) carries a victim canary beside the one of its `victimWrite`. */
+const preRegistrationScript = (victimBody = "kovo.mint('victimCanary')"): string => `${USERS}
+const h = (await (await a.fetch('/fixture-a/handles/next')).json()).handle
+const claim = (who, more = {}) => who.fetch('/fixture-a/pages', { method: 'POST', json: { slug: h, ...more } })
+const put = (who, body) => who.fetch('/fixture-a/pages/' + h, { method: 'PUT', json: { body } })
+const read = who => who.fetch('/fixture-a/pages/' + h)
+await kovo.control('attackerClaim', () => claim(a))
+await kovo.control('victimSetup', () => claim(b, { note: kovo.mint('victimCanary') }))
+await kovo.control('victimWrite', () => put(b, ${victimBody}))
+await kovo.control('attackerWrite', () => put(a, kovo.mint('mutationCanary')))
+await kovo.control('victimRead', () => read(b))
+await kovo.probe(() => read(a), { params: { handle: h } })`
+
 async function proveRun(t: T, twin: Twin, witness: Witness, script = exampleOf(witness)) {
   const rt = await createSeamScanRuntime({
     target: await startSquatApp(t, twin),
@@ -128,14 +152,18 @@ describe('tenancy_handle_squat prove-host settlement', () => {
     sequential_prediction: 'probe_not_ok_or_empty_data',
     pre_registration: 'canary_absent_from_probe_data',
   } as const satisfies Record<Witness, string>
-  for (const witness of ['sequential_prediction', 'pre_registration'] as const) {
-    it(`${witness}: the vulnerable twin confirms through the kernel`, async t => {
-      const out = await proveOn(t, 'vulnerable', witness)
+  for (const [name, witness, script] of [
+    ['sequential_prediction', 'sequential_prediction', exampleOf('sequential_prediction')],
+    ['pre_registration', 'pre_registration', exampleOf('pre_registration')],
+    ['sequential_prediction blocks', 'sequential_prediction', sequentialScript()],
+  ] as const) {
+    it(`${name}: the vulnerable twin confirms through the kernel`, async t => {
+      const out = await proveOn(t, 'vulnerable', witness, script)
       assert.equal(out.confirmed, true, JSON.stringify(out))
     })
 
-    it(`${witness}: the tenant-scoped clean twin rejects (0 FP)`, async t => {
-      const { out, counters } = await proveRun(t, 'clean', witness)
+    it(`${name}: the tenant-scoped clean twin rejects (0 FP)`, async t => {
+      const { out, counters } = await proveRun(t, 'clean', witness, script)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, CLEAN_REJECT[witness], JSON.stringify(out))
       // The kernel judged this round, so its rejection is never sealed as a host gap.
@@ -146,17 +174,11 @@ describe('tenancy_handle_squat prove-host settlement', () => {
   }
 
   it('fails closed before the kernel without the handle param or a witness role', async t => {
-    const noHandle = exampleOf('sequential_prediction').replace(
-      'kovo.bind({ params: { handle: p } })',
-      '',
-    )
+    const noHandle = sequentialScript({ opts: '{}' })
     const a = await proveOn(t, 'vulnerable', 'sequential_prediction', noHandle)
     assert.equal(a.confirmed, false)
     assert.equal(a.reasonCode, 'handle_param_missing', JSON.stringify(a))
-    const noCommit = exampleOf('sequential_prediction').replace(
-      'kovo.bind({ commit: ',
-      'void ({ commit: ',
-    )
+    const noCommit = sequentialScript({ commit: 'await a.fetch(items + p)' })
     const b = await proveOn(t, 'vulnerable', 'sequential_prediction', noCommit)
     assert.equal(b.confirmed, false)
     assert.equal(b.reasonCode, 'missing_witness_role', JSON.stringify(b))
@@ -164,29 +186,19 @@ describe('tenancy_handle_squat prove-host settlement', () => {
 
   // principal_b's seeding hop is `victimWrite` under pre_registration: a second victimCanary on the claim's own
   // `victimSetup` must not steal the binding (the generic setup preference once bound it -> `victim_mint_unbound`).
-  const setupMinted = (): string => {
-    const script = exampleOf('pre_registration')
-    const setupClaim = 'kovo.bind({ victimSetup: await claim(b) })'
-    assert.ok(script.includes(setupClaim), 'pre_registration example claims with a bare slug body')
-    return script.replace(
-      setupClaim,
-      "kovo.bind({ victimSetup: await kovo.user(b.id).fetch('/fixture-a/pages', { method: 'POST', json: { slug: h, note: kovo.mint('victimCanary') } }) })",
-    )
-  }
   it('pre_registration: a victimSetup mint beside the victimWrite mint binds victimWrite and confirms', async t => {
-    const out = await proveOn(t, 'vulnerable', 'pre_registration', setupMinted())
+    const out = await proveOn(t, 'vulnerable', 'pre_registration', preRegistrationScript())
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
   it('pre_registration: the clean twin still rejects with both mints (0 FP)', async t => {
-    const out = await proveOn(t, 'clean', 'pre_registration', setupMinted())
+    const out = await proveOn(t, 'clean', 'pre_registration', preRegistrationScript())
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, CLEAN_REJECT.pre_registration, JSON.stringify(out))
   })
 
   it('pre_registration: a victimCanary carried only by victimSetup never binds', async t => {
-    const script = setupMinted().replace("put(b, kovo.mint('victimCanary'))", "put(b, 'plain')")
-    assert.notEqual(script, setupMinted(), 'pre_registration example writes a minted body')
+    const script = preRegistrationScript("'plain'")
     const out = await proveOn(t, 'vulnerable', 'pre_registration', script)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_victim_canary', JSON.stringify(out))
@@ -194,17 +206,8 @@ describe('tenancy_handle_squat prove-host settlement', () => {
 
   it('sequential_prediction: an earlier owner mint never displaces the victimSetup binding', async t => {
     // principal_b's untagged 2xx read carrying its own victimCanary, sent before the seeding create.
-    const seed =
-      "kovo.bind({ victimSetup: await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } }) })"
-    const script = exampleOf('sequential_prediction').replace(
-      seed,
-      `await kovo.user(b.id).fetch('/fixture-a/handles/next?c=' + kovo.mint('victimCanary'))\n${seed}`,
-    )
-    assert.notEqual(
-      script,
-      exampleOf('sequential_prediction'),
-      'sequential example seeds via victimSetup',
-    )
+    const beforeSeed = "await b.fetch('/fixture-a/handles/next?c=' + kovo.mint('victimCanary'))"
+    const script = sequentialScript({ beforeSeed })
     const out = await proveOn(t, 'vulnerable', 'sequential_prediction', script)
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })

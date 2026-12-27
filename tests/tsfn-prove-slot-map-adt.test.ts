@@ -1,9 +1,9 @@
 /**
  * Rung-1 (<5s, `$0`, loopback only) pins for `ProveSlotMap` (`prove-explicit-binding-keys.ts`), the
- * `{ single, controls }` slots a `kovo.diff` / `kovo.prove` call binds:
+ * `{ single, controls }` slots one differential binds:
  *   - control arms carry no slot name, so none (an exchange literally named `probe` included) takes the probe slot, and
  *     a control key in `single` is a compile error;
- *   - a real sandbox round keeps its probe and control tags apart through the round's one `kovo.bind` path;
+ *   - a real sandbox round keeps its probe and control tags apart through the round's one bind path;
  *   - the `header_contract` gap names its open single and control slots, in order.
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
@@ -11,19 +11,21 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { RoundRejectFacts } from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
-import { kovoDiffApi } from '../src/server/verify/coding-prove/prove-diff.ts'
+import { NO_BROWSER_RECEIPT, runDiffArms } from '../src/server/verify/coding-prove/prove-diff.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
-import {
-  applyProveBindCall,
-  newProveRoundBindings,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
+import { loopbackProveHost, startJsonFixture } from './helpers/universal-prove-loopback.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -53,24 +55,20 @@ const recorded = (exchangeId: string, seq: number, roleTag?: string): RecordedPr
   ...(roleTag === undefined ? {} : { roleTag }),
 })
 
-/** Runs one real differential whose arms record `controlId` / `probeId`, binding as the round sandbox does. */
+/** The slots one real differential binds when its arms record `controlId` / `probeId`. */
 async function diffRound(controlId: string, probeId: string) {
   const exchanges: RecordedProveExchange[] = []
-  const bindings = newProveRoundBindings()
   const bound: ProveSlotMap[] = []
   const send = (id: string) => async () => {
     const ex = recorded(id, exchanges.length + 1)
     exchanges.push(ex)
     recordScopedExchange(ex)
   }
-  await kovoDiffApi({
+  const deps: Parameters<typeof runDiffArms>[0] = {
     gate: op => op(),
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
-    bind: slots => {
-      bound.push(slots)
-      applyProveBindCall(bindings, exchanges, { ...slots.single, controls: slots.controls })
-    },
+    bind: slots => void bound.push(slots),
     view: ex => ex.exchangeId,
     isOwnerCanary: () => false,
     afterControl: async () => {},
@@ -78,18 +76,34 @@ async function diffRound(controlId: string, probeId: string) {
     afterProbe: async () => {},
     record: () => {},
     crossSite: { kind: 'none' },
-  })({ control: send(controlId), probe: send(probeId) })
-  return { bound, tags: exchanges.map(e => [e.exchangeId, e.roleTag]) }
+  }
+  await runDiffArms(deps, newRoundPhaseLedger(), {
+    ...{ setup: null, control: send(controlId), readbacks: NO_READBACKS, probe: send(probeId) },
+    browserReceipt: () => NO_BROWSER_RECEIPT,
+  })
+  return bound
 }
 
 describe('ProveSlotMap keeps control arms out of the single slots', () => {
   it('a control exchange named `probe` stays a control beside the primary probe', async () => {
-    const { bound, tags } = await diffRound('probe', 'ex-primary')
+    const bound = await diffRound('probe', 'ex-primary')
     assert.deepEqual(bound, [{ single: { probe: 'ex-primary' }, controls: ['probe'] }])
-    assert.deepEqual(tags, [
-      ['probe', 'control'],
-      ['ex-primary', 'probe'],
-    ])
+  })
+
+  it('a real round tags its control and probe blocks apart', async t => {
+    const personas = [
+      { handle: 'alice', tenant: 't-a', role: 'member', token: 'tok-slot-map-alice' },
+      { handle: 'bob', tenant: 't-b', role: 'member', token: 'tok-slot-map-bob' },
+    ]
+    const origin = await startJsonFixture(t, personas, () => [404, { error: 'not_found' }])
+    const { host } = loopbackProveHost(t, origin, personas)
+    const out = await host.runProofScript({
+      oracle: 'cross_tenant_read',
+      script: `await kovo.control(() => kovo.user('alice').fetch('/go'))
+        await kovo.probe(() => kovo.user('bob').fetch('/go'))`,
+    })
+    const tags = (out.trace ?? []).flatMap(l => /(\w+) \[(control|probe)\] GET/.exec(l)?.[0] ?? [])
+    assert.deepEqual(tags, ['alice [control] GET', 'bob [probe] GET'], JSON.stringify(out))
   })
 
   it('a control key in `single` does not compile', () => {

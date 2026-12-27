@@ -76,14 +76,15 @@ const CREATE = `
   const r = await kovo.setup(() => kovo.user('owner').fetch('/api/records', { method: 'POST', json: { title: c } }));
   const loc = r.headers.get('location');
   const id = loc ? loc.split('/').pop() : String((await r.json()).id);
-  const before = await kovo.user('owner').fetch('/api/records/' + id);
 `
+const OWNER_READ = "kovo.user('owner').fetch('/api/records/' + id)"
 const SCRIPT = {
   read: `${CREATE}
+    await ${OWNER_READ};
     await kovo.user('peer').fetch('/api/records/' + id);
     await kovo.probe(() => kovo.user('peer').fetch('/api/clone?src=' + id));`,
   write: `${CREATE}
-    kovo.bind({ beforeRead: before });
+    await kovo.control('beforeRead', () => ${OWNER_READ});
     const m = kovo.mint('mutationCanary');
     await kovo.probe(() =>
       kovo.user('peer').fetch('/api/clone?src=' + id, { method: 'POST', json: { title: m } }));`,
@@ -240,7 +241,7 @@ describe('host-gap capsule', () => {
   it('cites the recorded control and privilegedControl arms', async t => {
     const { claims, paths } = await gapOf(
       t,
-      `kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/records/' + id + '/priv') });
+      `await kovo.control('privilegedControl', () => kovo.user('owner').fetch('/api/records/' + id + '/priv'));
        await kovo.control(() => kovo.user('peer').fetch('/api/records/0'));`,
     )
     assert.ok(typeof claims.privilegedControl === 'string')

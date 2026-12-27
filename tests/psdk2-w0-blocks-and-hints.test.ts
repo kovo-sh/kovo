@@ -192,7 +192,7 @@ describe('a round without kovo.sync runs its blocks on one fork', () => {
     await kovo.control(() => write(alice, 'second'))
     await kovo.probe(() => write(bob, title))
     await write(bob, title)
-    kovo.bind({ afterRead: await alice.fetch('/fixture-a/settings') })`
+    await kovo.control('afterRead', () => alice.fetch('/fixture-a/settings'))`
   const WRITES = ['alice', 'alice', 'bob', 'bob'].map(user => `${user} PUT /fixture-a/settings`)
 
   for (const [twin, rounds, verdict] of [

@@ -1,7 +1,7 @@
 /**
- * Rung-1 (<5s, `$0`, loopback only) guards for the SDK v2 `kovo.diff` cutover:
- *   1. `kovo.diff({ setup, observe, control, probe })` records each phase in its own async context, binds the
- *      attributed exchanges through `kovo.bind` (a multi-request arm: its one state-changing request), returns
+ * Rung-1 (<5s, `$0`, loopback only) guards for the SDK v2 differential:
+ *   1. the engine behind `kovo.setup` / `kovo.control` / `kovo.probe` (`runDiffArms`) records each phase in its own async context, binds the
+ *      attributed exchanges to their slots (a multi-request arm: its one state-changing request), returns
  *      `{ setup, control, probe }` and closes the pages an arm opened when the arm ends (a blank browser context per
  *      arm); cleanup is the global `afterEach` registered inside `setup` (`rsr-diff-setup-and-cleanup.test.ts`);
  *   2. `kovo.mint('redirectCanary')` is one host url whose other spellings come from the Web `URL` API;
@@ -16,8 +16,18 @@ import ts from 'typescript-v6'
 
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
-import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
-import { kovoDiffApi, type KovoDiffDeps } from '../src/server/verify/coding-prove/prove-diff.ts'
+import {
+  recordScopedExchange,
+  type ScriptCallback,
+} from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
+import {
+  type DiffArmCallbacks,
+  type KovoDiffDeps,
+  NO_BROWSER_RECEIPT,
+  runDiffArms,
+} from '../src/server/verify/coding-prove/prove-diff.ts'
+import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { KovoPage } from '../src/server/verify/coding-prove/prove-playwright-page.ts'
@@ -27,7 +37,7 @@ import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
-/** A host-side `kovo.diff` round: every request is recorded on the enclosing exchange scopes, like the round framer. */
+/** A host-side differential round: every request is recorded on the enclosing exchange scopes, like the round framer. */
 function diffRound() {
   const log: string[] = []
   const bound: ProveSlotMap[] = []
@@ -56,7 +66,22 @@ function diffRound() {
     record: () => {},
     crossSite: { kind: 'none' },
   }
-  return { diff: kovoDiffApi(deps), send, log, bound }
+  /** One differential on the engine `kovo.probe` runs on (`runDiffArms`). */
+  const diff = (arms: {
+    readonly setup?: DiffArmCallbacks['setup']
+    readonly observe?: ScriptCallback
+    readonly control?: ScriptCallback
+    readonly probe: ScriptCallback
+  }) =>
+    runDiffArms(deps, newRoundPhaseLedger(), {
+      setup: arms.setup ?? null,
+      control: arms.control ?? null,
+      readbacks:
+        arms.observe === undefined ? NO_READBACKS : { kind: 'observe', observe: arms.observe },
+      probe: arms.probe,
+      browserReceipt: () => NO_BROWSER_RECEIPT,
+    })
+  return { diff, send, log, bound }
 }
 
 function fakePage(name: string, closed: string[]): KovoPage {
@@ -69,7 +94,7 @@ function fakePage(name: string, closed: string[]): KovoPage {
 
 const EXPLORE_VIEW = { custody: 'shared_any', exploreSendable: true, plantedRowCount: 0 } as const
 
-describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result and per-arm pages', () => {
+describe('runDiffArms: AsyncLocalStorage arms, slot attribution, setup result and per-arm pages', () => {
   it('binds each phase to its one state-changing (else only) request and returns { setup, control, probe }', async () => {
     const r = diffRound()
     const out = await r.diff({
@@ -114,7 +139,7 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
     assert.deepEqual(r.bound, [])
   })
 
-  it('fails closed on ambiguous, empty and malformed arms before any bind', async () => {
+  it('fails closed on ambiguous and empty arms before any bind', async () => {
     const r = diffRound()
     const twoWrites = r.diff({
       control: async () => (await r.send('POST', '/a'), r.send('POST', '/b')),
@@ -134,12 +159,6 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
       r.diff({ control: () => r.send('GET', '/a'), probe: () => 1 }),
       /probe must await at least one request/,
     )
-    assert.throws(() => r.diff({ control: () => 1 }), /kovo\.diff: probe is required/)
-    assert.throws(
-      () => r.diff({ control: () => 1, probe: () => 1, role: 'x' }),
-      /unknown option "role"/,
-    )
-    assert.throws(() => r.diff({ control: () => 1, probe: 'x' }), /probe must be a function/)
     assert.deepEqual(r.bound, [])
   })
 
@@ -207,7 +226,11 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
       "the control arm's page closed before the probe arm ran",
     )
     assert.deepEqual(closed, ['alice#2', 'bob#3'])
-    assert.equal(outside.isClosed(), false, 'a page opened outside kovo.diff is never closed by it')
+    assert.equal(
+      outside.isClosed(),
+      false,
+      'a page opened outside the differential is never closed by it',
+    )
   })
 })
 
@@ -298,7 +321,7 @@ function compile(files: Readonly<Record<string, string>>): string[] {
     .map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
 }
 
-describe('kovo.d.ts: kovo.diff, the redirect canary and the widened afterEach type-check', () => {
+describe('kovo.d.ts: the phase blocks, the redirect canary and the widened afterEach type-check', () => {
   it('compiles the SDK v2 surface and refuses user.fetch { role }', () => {
     const script = `
       export async function proof(): Promise<void> {
@@ -307,26 +330,28 @@ describe('kovo.d.ts: kovo.diff, the redirect canary and the widened afterEach ty
         afterEach(() => 42)
         afterEach(async () => 'restored')
         afterEach(() => {})
-        const { control, probe } = await kovo.diff({
-          setup: async () => (await (await owner.fetch('/items', { method: 'POST', json: {} })).json()) as { id: string },
-          observe: s => owner.fetch('/items/' + s.id),
-          control: s => owner.fetch('/items/' + s.id, { method: 'PATCH', json: {} }),
-          probe: s => outsider.fetch('/items/' + s.id, { method: 'PATCH', json: {} }),
-        })
+        const made = await kovo.setup(
+          async () => (await (await owner.fetch('/items', { method: 'POST', json: {} })).json()) as { id: string },
+        )
+        const id: string = made.id
+        const control = await kovo.control(s => owner.fetch('/items/' + s.id, { method: 'PATCH', json: {} }))
+        const { probe, before } = await kovo.probe(
+          s => outsider.fetch('/items/' + s.id, { method: 'PATCH', json: {} }),
+          { observe: s => owner.fetch('/items/' + s.id) },
+        )
         const statuses: number[] = [control.status, probe.status]
         const urls: string[] = [kovo.mint('redirectCanary'), new URL(kovo.mint('redirectCanary')).host]
         // @ts-expect-error: the redirect canary takes no option
         kovo.mint('redirectCanary', { format: 'path' })
-        // @ts-expect-error: user.fetch takes no role (kovo.diff binds arms)
+        // @ts-expect-error: user.fetch takes no role (the blocks bind arms)
         await owner.fetch('/x', { method: 'POST', role: 'probe' })
-        // @ts-expect-error: probe is required
-        await kovo.diff({ control: () => owner.fetch('/x') })
-        // No control arm: host-synthesized negative controls only, so the result's control is null.
-        const hostOnly = await kovo.diff({ probe: () => outsider.fetch('/x', { method: 'DELETE' }) })
-        const none: null = hostOnly.control
-        // @ts-expect-error: a host-control-only diff returns no control response
+        // @ts-expect-error: the probe thunk is required
+        await kovo.probe({ observe: () => owner.fetch('/x') })
+        // No control block: host-synthesized negative controls only, so the result's control may be null.
+        const hostOnly = await kovo.probe(() => outsider.fetch('/x', { method: 'DELETE' }))
+        // @ts-expect-error: a probe without a control block returns no control response
         void hostOnly.control.status
-        void [statuses, urls, none]
+        void [statuses, urls, id, before]
       }
     `
     assert.deepEqual(
@@ -422,6 +447,26 @@ describe('sandbox round: phase blocks beside straight-line canary scripts', () =
     ])
     assert.deepEqual(out.cleanupWarnings ?? [], [])
   })
+
+  it('refuses an unknown option and a probe that is no function before any request', async t => {
+    const { host, seen } = await loopbackHost(t)
+    for (const [args, says] of [
+      [
+        `() => kovo.users.owner.fetch('/x'), JSON.parse('{"role":"x"}')`,
+        /unknown option .{0,2}role/,
+      ],
+      [`JSON.parse('"x"')`, /kovo\.probe: expected a function/],
+    ] as const) {
+      const out = await host.runExploreScript({
+        timeoutMs: 4_000,
+        script: `await kovo.probe(${args})`,
+      })
+      assert.equal(out.ok, false, args)
+      assert.match(JSON.stringify(out.error), says)
+    }
+    assert.deepEqual(seen, [])
+  })
+
   it('a multi-read arm returning its user.fetch() response resolves Tier 1 in the realm', async t => {
     const { host, seen } = await loopbackHost(t)
     const run = (ret: string) =>

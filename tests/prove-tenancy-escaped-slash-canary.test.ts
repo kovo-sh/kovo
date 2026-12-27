@@ -61,10 +61,8 @@ const READ = (format: string) => `${setup(format)}
   await kovo.probe(() => alice.fetch(path));
 `
 const WRITE = `${setup('httpsUrl')}
-  const before = await bob.fetch(path);
-  const probe = await alice.fetch(path, { method: 'PATCH', ...body(kovo.mint('mutationCanary', { format: 'httpsUrl' })) });
-  const after = await bob.fetch(path);
-  kovo.bind({ beforeRead: before, probe, afterRead: after });
+  const link = kovo.mint('mutationCanary', { format: 'httpsUrl' });
+  await kovo.probe(() => alice.fetch(path, { method: 'PATCH', ...body(link) }), { observe: () => bob.fetch(path) });
 `
 
 async function run(

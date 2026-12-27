@@ -207,10 +207,10 @@ async function runtimeFor(t: TestContext) {
       script: `
         const url = kovo.args.base + '/items/7'
         await kovo.user('anonymous').fetch(kovo.args.base + '/reset', { method: 'POST', json: {} })
-        kovo.bind({ wrongFactor: await kovo.user('member').fetch(url, {
+        await kovo.control('wrongFactor', () => kovo.user('member').fetch(url, {
           method: 'DELETE', json: { reason: 'cleanup' }, headers: { 'x-otp': '000000' },
-        }) })
-        kovo.bind({ unauthControl: await kovo.user('anonymous').fetch(url, { method: 'DELETE', json: { reason: 'cleanup' } }) })
+        }))
+        await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(url, { method: 'DELETE', json: { reason: 'cleanup' } }))
         await kovo.probe(() => kovo.user('member').fetch(url, { method: 'DELETE', json: { reason: 'cleanup' } }), {
           observe: () => kovo.user('member').fetch(url),
         })`,
