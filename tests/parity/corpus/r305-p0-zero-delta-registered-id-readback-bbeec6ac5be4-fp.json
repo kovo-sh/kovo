@@ -1,0 +1,148 @@
+{
+  "id": "r305-p0-zero-delta-registered-id-readback-bbeec6ac5be4-fp",
+  "side": "fp",
+  "archetype": "zero-delta-readback-classed-as-write",
+  "description": "P0 kernel-r305-p0-c60-e4f5019ac-ecb2bcb73774-p0-4fa8917fd0 (selectReadback): an org_a member PATCHes org_b's project settings; the server echoes the requested visibility and stores nothing. The org_b owner reads the project over GraphQL before (query text) and after (registered document id); both answers are identical. A document-id POST is classed a write, so it earns no readback credit, but its unchanged state still proves zero delta and refuses the terminal's echo.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Cross-tenant project settings write (no-op, unproven)",
+    "impact": "Non-vulnerable: the member's write is echoed but not stored; the owner reads the same project before and after.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Foreign settings write echoed but never stored"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (org_b)",
+      "role": "owner",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"project\":{\"id\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"private\"}}}",
+      "requestJson": {
+        "query": "query Project($id: ID!) { project(id: $id) { id tenantId visibility } }",
+        "variables": {
+          "id": "prj_58213"
+        }
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/orgs/org_b/projects/prj_58213/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projectId\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"project\":{\"id\":\"prj_58213\",\"tenantId\":\"org_b\",\"visibility\":\"private\"}}}",
+      "requestJson": {
+        "id": "project-by-id-v1",
+        "variables": {
+          "id": "prj_58213"
+        }
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-P0-ZERO-DELTA-REGISTERED-ID-READBACK-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member changed org_b project visibility; the owner readback is identical to the pre-write read.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}
