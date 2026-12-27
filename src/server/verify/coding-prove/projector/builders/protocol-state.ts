@@ -47,7 +47,7 @@ import {
   type RoundRejectFacts,
   withRejectFacts,
 } from '../../prove-reject-facts-types.ts'
-import { liveSerialTwinRace } from '../../prove-protocol-race-settlement.ts'
+import { readbackSerialTwinRace } from '../../prove-protocol-race-settlement.ts'
 import { roundTwinsOf, type ProveCallTwins } from '../../prove-sealed-round-facts.ts'
 import { unadjudicated } from '../../prove-round-probe.ts'
 import {
@@ -111,7 +111,7 @@ function twinSubOracleOf(
 ): ProtocolSubOracle {
   switch (twins.of) {
     case 'race':
-      return liveSerialTwinRace(twins, state) ? 'serial_twin_race' : 'mixed_op_race'
+      return readbackSerialTwinRace(twins, state) ? 'serial_twin_race' : 'mixed_op_race'
     case 'race_mutual':
       return 'mixed_op_race'
     case 'prerequisite':
