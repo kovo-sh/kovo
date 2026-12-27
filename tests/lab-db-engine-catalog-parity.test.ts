@@ -55,10 +55,7 @@ const tableOf = (graph: DbSchemaGraph, name: string): DbTableSchema =>
 /** `column -> [numericScale, isFloatingPoint, mysqlTinyint1]`. */
 const numericFacts = (t: DbTableSchema) =>
   Object.fromEntries(
-    [...t.columns].map(([name, c]) => [
-      name,
-      [c.numericScale, c.isFloatingPoint, c.mysqlTinyint1],
-    ]),
+    [...t.columns].map(([name, c]) => [name, [c.numericScale, c.isFloatingPoint, c.mysqlTinyint1]]),
   )
 
 const fillsOf = (t: DbTableSchema) =>
@@ -175,10 +172,7 @@ describe('SQLite', () => {
     const row = db
       .prepare('SELECT typeof(r) r, typeof(f) f, typeof(dp) dp, typeof(fp) fp, typeof(n) n FROM t')
       .get()
-    assert.deepEqual(
-      { ...row },
-      { r: 'real', f: 'real', dp: 'real', fp: 'integer', n: 'integer' },
-    )
+    assert.deepEqual({ ...row }, { r: 'real', f: 'real', dp: 'real', fp: 'integer', n: 'integer' })
   })
 
   test('only the rowid alias is an engine-filled key', async () => {
@@ -206,7 +200,10 @@ describe('SQLite', () => {
   })
 
   test('foreign keys every row holds are ok; a NULL component references nothing', async () => {
-    assert.deepEqual(await sqliteLab(TENANCY).checkForeignKeys(signal), { kind: 'probed', ok: true })
+    assert.deepEqual(await sqliteLab(TENANCY).checkForeignKeys(signal), {
+      kind: 'probed',
+      ok: true,
+    })
   })
 
   test('a dangling row is named once per child and parent, single or composite', async () => {
@@ -262,7 +259,14 @@ const LIVE = [
     ],
     items: {
       ...{ id: PLAIN, amount: [6, false, false], dom: [6, false, false] },
-      ...{ soft_ref: [0, false, false], bare: PLAIN, f4: FLOAT, f8: FLOAT, flag: PLAIN, many: PLAIN },
+      ...{
+        soft_ref: [0, false, false],
+        bare: PLAIN,
+        f4: FLOAT,
+        f8: FLOAT,
+        flag: PLAIN,
+        many: PLAIN,
+      },
     },
   },
   ...(['mariadb', 'mysql'] as const).map(engine => ({
