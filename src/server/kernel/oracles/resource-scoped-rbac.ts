@@ -51,6 +51,7 @@ import * as epochs from '../support/prior-grant-epoch.ts'
 import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 import { wireBodyIdentity } from '../support/wire-body-identity.ts'
 import { writeAcknowledgement } from '../support/write-ack.ts'
+import { transcriptWriteHeld } from '../support/write-held.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/rbac.ts` must classify (it fails `tsc` on a gap). */
 export type ResourceScopedRbacRejectCode =
@@ -729,7 +730,8 @@ function controlTwin(v: V, sup: Fx, p: Fx, marker: string): boolean {
 /**
  * Durable effect of the probe; returns the closing arm of the quiesce window (or a reject code). A read serves
  * principal_b's object byte-for-byte; a write's fresh marker is absent from principal_b's baseline read of `R2` before
- * the probe and present in the same read after it, and every other fact naming it is a non-committing denial.
+ * the probe and present in the same read after it, and every other fact naming it is a non-committing denial, or a read
+ * sent after the probe that only shows it. The marker holds over principal_b's later reads (`support/write-held.ts`).
  */
 function durableClose(c: Ctx, sup: Fx): Fx | string {
   const d = c.i.durable,
@@ -755,11 +757,27 @@ function durableClose(c: Ctx, sup: Fx): Fx | string {
     return 'readback_unbound'
   if (!v.before(sup, base) || !v.before(base, p) || !v.before(p, rb)) return 'readback_unbound'
   if (!(requestLeaves(v, p)?.has(d.marker) ?? false)) return 'write_marker_not_in_probe'
-  const others = c.g.exchanges.filter(x => x !== p && x !== rb && names(v, x, d.marker))
+  const onlyShows = (x: Fx): boolean =>
+    x.isReadOperation && v.before(p, x) && !mentions(v, x, d.marker)
+  const others = c.g.exchanges.filter(
+    x => x !== p && x !== rb && names(v, x, d.marker) && !onlyShows(x),
+  )
   const stale = (x: Fx): boolean =>
     mutationMayHaveCommitted(x) || !sameTarget(v, x, p) || !v.before(x, base)
   if (others.some(stale)) return 'write_marker_not_fresh'
-  return leaves(rb.responseJson)?.has(d.marker) ? rb : 'write_marker_not_read_back'
+  const shows = (x: Fx): boolean => leaves(x.responseJson)?.has(d.marker) === true
+  const held =
+    shows(rb) &&
+    transcriptWriteHeld({
+      exchanges: c.g.exchanges,
+      probe: p,
+      before: base,
+      readback: rb,
+      targetId: c.r2.id,
+      controls: [sup, get(c, c.i.anonDeniedId)],
+      stillShown: shows,
+    })
+  return held ? rb : 'write_marker_not_read_back'
 }
 
 /**

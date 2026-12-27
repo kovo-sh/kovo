@@ -8,8 +8,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import type { ProtocolStateSealExchange } from '../src/server/kernel/evidence-view/types.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { transcriptWriteHeld } from '../src/server/kernel/support/write-held.ts'
+import {
+  protocolStateWriteHeld,
+  transcriptWriteHeld,
+} from '../src/server/kernel/support/write-held.ts'
 
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
 const DOC = '/api/docs/d42'
@@ -133,8 +137,85 @@ describe('a recorded later write to the target ends the window', () => {
   })
 })
 
+describe('per-write headers never select a resource (recall-7833be7a19)', () => {
+  const edit = (headers: Readonly<Record<string, string>>, who = 'owner', title = OLD): Raw =>
+    write(who, title, {
+      requestHeaders: { accept: 'application/json', cookie: `sid=${who}`, ...headers },
+    })
+  const PER_WRITE = {
+    'If-Match': '"v2"',
+    'If-None-Match': '*',
+    'If-Modified-Since': 'Sun, 27 Dec 2026 00:00:00 GMT',
+    'If-Unmodified-Since': 'Sun, 27 Dec 2026 00:00:00 GMT',
+    Prefer: 'return=minimal',
+    'Idempotency-Key': 'k-1',
+  }
+  test('TP: a later write carrying any of them still ends the window', () => {
+    for (const [name, value] of Object.entries(PER_WRITE))
+      assert.equal(held([edit({ [name]: value }), REVERTED]), true, name)
+    assert.equal(held([edit(PER_WRITE), REVERTED]), true)
+  })
+  test('FP: beside one, another selector header, query, id case or child still addresses a sibling', () => {
+    assert.equal(held([edit({ ...PER_WRITE, 'X-Env': 'staging' }), REVERTED]), false)
+    for (const pathAndQuery of [`${DOC}?lang=de`, '/api/docs/D42', `${DOC}/comments`])
+      assert.equal(held([{ ...edit(PER_WRITE), pathAndQuery }, REVERTED]), false, pathAndQuery)
+  })
+  test('FP: a replay of the probe under a fresh idempotency key is still a replay', () => {
+    assert.equal(held([edit({ 'Idempotency-Key': 'k-2' }, 'prober', NEW), REVERTED]), false)
+  })
+})
+
+describe('protocolStateWriteHeld: the same predicate over one sealed run of protocol-state arms', () => {
+  type Arm = ProtocolStateSealExchange
+  const arm = (n: number, method: string, title: string, over: Partial<Arm> = {}): Arm => ({
+    exchangeId: `p${n}`,
+    seq: n,
+    origin: 'https://app-a.example.test',
+    method,
+    pathAndQuery: DOC,
+    status: 200,
+    requestHeaders: { cookie: 'sid=owner' },
+    ...(method === 'GET' ? {} : { requestBody: JSON.stringify({ title }) }),
+    responseHeaders: JSON_HDR,
+    responseBody: JSON.stringify({ id: 'd42', title }),
+    ...over,
+  })
+  const [before, probe, readback] = [arm(1, 'GET', OLD), arm(2, 'PATCH', NEW), arm(3, 'GET', NEW)]
+  const holds = (later: readonly Arm[], controls: readonly Arm[] = []): boolean =>
+    protocolStateWriteHeld({
+      probe,
+      before,
+      readback,
+      controls,
+      // A cited arm may recur in the round's transcript.
+      transcript: [before, { ...probe }, readback, ...later],
+      neverOwnerRead: x => x.method !== 'GET',
+      stillShown: x => (x.responseBody ?? '').includes(NEW),
+      writesTarget: x => x.method !== 'GET' && x.pathAndQuery === DOC,
+    })
+  test('TP: no later read, a read that shows it, or a drop after a later write holds', () => {
+    assert.equal(holds([]), true)
+    assert.equal(holds([arm(4, 'GET', NEW)]), true)
+    assert.equal(holds([arm(4, 'PATCH', OLD), arm(5, 'GET', OLD)]), true)
+  })
+  test('FP: a drop with no write, after a probe replay or after a control arm does not hold', () => {
+    assert.equal(holds([arm(4, 'GET', OLD)]), false)
+    assert.equal(holds([arm(4, 'PATCH', NEW), arm(5, 'GET', OLD)]), false)
+    assert.equal(holds([arm(5, 'GET', OLD)], [arm(4, 'PATCH', OLD)]), false)
+  })
+  test('an unanswered arm, or two exchanges under one id, fails closed', () => {
+    assert.equal(holds([arm(4, 'GET', NEW, { status: null })]), false)
+    assert.equal(holds([arm(4, 'GET', NEW, { exchangeId: 'p3' })]), false)
+  })
+})
+
 test('every write-credit site routes through the one predicate', () => {
   const root = join(import.meta.dirname, '../src/server/kernel')
-  for (const file of ['authz/authz-effect-witness.ts', 'causal/evaluator.ts'])
+  for (const file of [
+    'authz/authz-effect-witness.ts',
+    'causal/evaluator.ts',
+    'oracles/resource-scoped-rbac.ts',
+    'oracles/same-tenant-refused-then-done.ts',
+  ])
     assert.match(readFileSync(join(root, file), 'utf8'), /\b(?:writeHeld|transcriptWriteHeld)\(\{/)
 })
