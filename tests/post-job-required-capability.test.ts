@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -93,4 +93,30 @@ test('the pick names the required capability, and no node with it is no placemen
   assert.equal(args[args.indexOf('--require-cap') + 1], 'podman')
   assert.deepEqual([out.where, out.where === 'unplaced' && out.cause], ['unplaced', 'routing'])
   assert.ok(!pickFor(null).args.includes('--require-cap'))
+})
+
+test('the remote probe counts only scan locks whose process is alive', t => {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-scan-locks-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const locks = () => {
+    const r = spawnSync('sh', ['-c', REMOTE_PROBE_SCRIPT], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: home },
+    })
+    assert.equal(r.status, 0, r.stderr)
+    return parseRemoteProbe(r.stdout)?.scanLocks
+  }
+  const lock = (app: string, pid: string) => {
+    const dir = join(home, '.cache/kovo/node-locks', `${app}.lock`)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'pid'), pid)
+  }
+  assert.equal(locks(), 0, 'no lock directory')
+  const gone = spawnSync('true').pid
+  lock('dead', `${gone}\n`)
+  lock('empty', '')
+  lock('junk', '1; exit 1\n')
+  assert.equal(locks(), 0)
+  lock('live', `${process.pid}\n`)
+  assert.equal(locks(), 1)
 })

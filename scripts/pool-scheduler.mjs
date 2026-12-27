@@ -19,7 +19,7 @@
  *    and heavy process trees classified by executable, grouped by ppid ancestry (+ pgid), weighted per kind with a
  *    45s launch ramp (scripts/lib/pool-heavy-procs.mjs).
  *  - remote: ONE `ssh -o ConnectTimeout=3 -o BatchMode=yes -- <host> <probe>` call. It prints `load1 load5 nproc
- *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [psiCpu psiMem [hasPodman [bench]]]]]]`
+ *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [scanLocks -1 [hasPodman [bench]]]]]]`
  *    (`heavy` = a bare total from legacy probes, or the per-kind `total:counts:cores` breakdown).
  *  - capabilities (CAPS: claude, codex, docker, kvm, podman): scripts/lib/pool-capabilities.mts. `codex` runs on attested
  *    nodes (CODEX-REMOTE-NODES): `local` or an attested remote node (`codexAttested`) advertises it when the codex CLI
@@ -321,7 +321,7 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
       String(n.nproc),
       `${(n.memAvailKb / KB_PER_GB).toFixed(1)}/${(n.memTotalKb / KB_PER_GB).toFixed(1)}G`,
       `${pct(h.effectiveFreeRatio)} (cpu ${pct(h.freeCpuRatio)} ram ${pct(h.freeRamRatio)})`,
-      `${n.heavyProcs ? `${n.heavyProcs.total} (${h.heavyBurstCores}c)` : '-'}${n.benchmarkProcs > 0 ? ` +${n.benchmarkProcs}bench` : ''}`,
+      `${n.heavyProcs ? `${n.heavyProcs.total} (${h.heavyBurstCores}c)` : '-'}${n.benchmarkProcs > 0 ? ` +${n.benchmarkProcs}bench` : ''}${n.scanLocks > 0 ? ` +${n.scanLocks}scan` : ''}`,
       `cpu ${psi(n.pressure?.cpu?.peak)} mem ${psi(n.pressure?.memory?.peak)} io ${psi(n.pressure?.io?.peak)}`,
       Number.isFinite(n.diskAvailGb) ? `${Math.round(n.diskAvailGb)}G` : '-',
       ctrs(n),

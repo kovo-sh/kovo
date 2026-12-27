@@ -131,6 +131,8 @@ export const HEADLESS_GATE_FLOOR = Object.freeze({ ratio: 0.15, cores: 4, ramGb:
  * it first, at their probed weight); `selectShardFloorNode` then adds every other eligible node, weighted at this floor.
  */
 export const SHARD_GATE_MIN_HEADROOM = 0.05
+/** A static check on a `gateDisabled` node that runs a warm-farm scan: the check would skew the scan's timings. */
+const SCAN_RUNNING_REASON = 'scan_running'
 /**
  * Admission refusals that clear on their own (an SSH probe miss, disk freed by GC, active containers exiting):
  * the refused node may take the job on a later probe. Every other refusal (missing capability, `headless_only`)
@@ -142,6 +144,7 @@ export const TRANSIENT_REFUSAL_REASONS = Object.freeze([
   'containers_saturated',
   'gates_saturated',
   GATE_CORES_RESERVED_REASON,
+  SCAN_RUNNING_REASON,
 ])
 /**
  * Transient capacity waits: callers wait / apply their progress floor instead of failing the job.
@@ -577,6 +580,9 @@ export function admissionRefusal(node, prof) {
   if (prof.requiresDocker && !node.hasDocker) return 'requires_docker'
   if (prof.requiresKvm && !node.hasKvm) return 'requires_kvm'
   if (prof.headlessOnly && node.interactive) return 'headless_only'
+  // The gate nodes run scans and checks side by side; only the node kept out of landings waits for its scan to end.
+  if (node.gateDisabled === true && prof.workloadClass === 'static-check' && node.scanLocks > 0)
+    return SCAN_RUNNING_REASON
   return diskAdmission(node, prof) ?? (prof.requiresDocker ? dockerAdmission(node) : null)
 }
 

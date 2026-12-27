@@ -213,6 +213,38 @@ test('real process: a gateDisabled node takes no merge gate but takes static che
   }
 })
 
+test('real process: a gateDisabled node with a live scan takes no static check until the scan ends', t => {
+  const sb = sandbox(t, [{ name: 'kovo-test-slow', gateDisabled: true }, 'kovo-test-fast'])
+  // `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker hasKvm heavy diskKb containers rssKb standing scanLocks`
+  const scanning = (locks: number) =>
+    `0.1 0.1 32 134217728 125829120 1 1 1 0 524288000 0 0 0 ${locks} -1 1 0`
+  const withScans = (locks: number): Sandbox => ({
+    ...sb,
+    env: {
+      ...sb.env,
+      KOVO_POOL_PROBE_FIXTURE: probeFixture({
+        local: null,
+        'kovo-test-slow': scanning(locks),
+        'kovo-test-fast': scanning(locks),
+      }),
+    },
+  })
+  const there = ['--node-name', 'kovo-test-slow']
+  const busy = withScans(2)
+  for (const job of ['pre-enqueue-check', 'worker-gate']) {
+    const held = pick(busy, job, there)
+    assert.deepEqual([held.out.action, held.out.reason], ['wait', 'nodes_unavailable'], job)
+    assert.match(JSON.stringify(held.out.rejected), /"kovo-test-slow","reason":"scan_running"/)
+    assert.equal(
+      pick(busy, job).out.node,
+      'kovo-test-fast',
+      `${job}: a gate node takes it beside a scan`,
+    )
+    assert.equal(pick(withScans(0), job, there).out.action, 'place', job)
+  }
+  assert.equal(pick(busy, 'coding-worker', there).out.action, 'place')
+})
+
 test('real process: a quarantined gateDisabled node takes no pre-enqueue check', t => {
   const sb = sandbox(t, [{ name: 'kovo-test-slow', gateDisabled: true }, 'kovo-test-fast'])
   const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString()
