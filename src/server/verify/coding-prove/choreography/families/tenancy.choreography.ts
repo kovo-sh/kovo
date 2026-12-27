@@ -329,7 +329,8 @@ async function settleBoundTenancy(
   // DJ-DBOP G3b: a canary-less write / delete probe (no probe-carried mutationCanary) shows no write of its own over
   // HTTP; its bracketed DB row diff is judged FIRST, before any host post-probe arm below lands ahead of the peer's
   // own-row run (`db_row_diff_window_intruded`). So is a canary write whose bracket shows it moved a cell the DB row diff
-  // may credit. Only a confirm returns here: a miss or no bracket leaves the standing.
+  // may credit. A miss or no bracket leaves the standing, except on a `required` replay: it exists for this verdict alone,
+  // and its owner readback would land behind the peer's own-row run.
   const canarylessWrite = !mutationMint && (mode === 'write' || mode === 'delete')
   let db: CanarylessWriteSettlement | null | undefined
   if (
@@ -337,7 +338,8 @@ async function settleBoundTenancy(
     ((mode === 'write' || mode === 'delete') && probeMovedCreditableCell(state))
   ) {
     db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
-    if (db?.kind === 'settled' && db.result.confirmed) return db.result
+    if (db?.kind === 'settled' && (db.result.confirmed || state.bracketPeer === 'required'))
+      return db.result
   }
   // A canary-less write on a bound owner mint (an enum / state-transition command) is a causal claim on that owner's
   // setup. With no bracket (`null`: a judged one is never judged twice) the causal kernel judges it; only a confirm

@@ -407,8 +407,8 @@ async function runIsolatedRound(
  * replay's kernel verdict is the round's. An upstream-cancelled run never replays, nor does a round the SC-4 dry check
  * proves would still reject on a quiet wire (`dry_quiesce_ineligible`: the replay could not change the verdict).
  * A round rejected over its own non-read pre-probe `observe` is replayed once without it (`prove-read-observe.ts`).
- * A round that settled an open policy with its DB bracket's peer left out is replayed once with it, and that replay counts
- * only when it confirms (`prove-db-peer-deferral.ts`).
+ * A judged round that did not confirm, its creditable DB bracket lacking only its peer, is replayed once with it, and that
+ * replay counts only when it confirms (`prove-db-peer-deferral.ts`).
  * A Round 2 after a confirmed Round 1 that ended on a transient timeout is retried once ({@link retryRound2OnTimeout}).
  */
 export async function runRoundInQuietWindow(

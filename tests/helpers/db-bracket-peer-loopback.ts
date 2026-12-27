@@ -15,11 +15,14 @@ import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snaps
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { bindProberIdentityPort } from '../../src/server/verify/fact-log-prober-identity.ts'
+import { thinWireEffectOf } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { FORK_IDLE, FRESH_FORK_POD } from './fork-db-ports.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { WIRE_ONLY } from './review-offer.ts'
 import {
+  loopbackKisCapture,
   loopbackProveHost,
   startJsonFixture,
   type FixtureReply,
@@ -54,6 +57,20 @@ const plantOf = (who: Handle): PersonaPlantedRow => ({
 /** Who may write another tenant's record: anyone, every tenant but carol (the flaw a peer denial proves), or nobody. */
 export type Guard = 'open' | 'peer_denied' | 'owner_only'
 
+/** What differs from the plain app, whoever may write; the same in every twin. */
+export interface AppShape {
+  /** `echoes_write`: a served write answers with the note it wrote. */
+  readonly writeReply?: 'bare_ok' | 'echoes_write'
+  /** `hides_note`: no read ever shows the written text column. */
+  readonly noteColumn?: 'shown' | 'hides_note'
+  /** `refused`: the app refuses carol's writes to her own records too. */
+  readonly carolOwnWrites?: 'served' | 'refused'
+  /** `accepts_and_ignores`: an anonymous write is answered `200` and changes nothing. */
+  readonly anonymousWrites?: 'refused' | 'accepts_and_ignores'
+  /** `unresolved`: the host holds no login identity of alice, so the lab DB pins her to no user row. */
+  readonly aliceIdentity?: 'resolved' | 'unresolved'
+}
+
 /** One write the app received: who sent which bytes, its answer, and whether it moved a row. */
 export interface Write {
   readonly who: string
@@ -69,6 +86,13 @@ export async function prove(
   mode: 'write' | 'delete',
   script: (bobRow: string) => string,
   ownerGet: 'shows_title' | 'hides_title' = 'shows_title',
+  {
+    writeReply = 'bare_ok',
+    noteColumn = 'shown',
+    carolOwnWrites = 'served',
+    anonymousWrites = 'refused',
+    aliceIdentity = 'resolved',
+  }: AppShape = {},
 ) {
   const bob = plantOf('bob')
   const carols = [plantOf('carol'), plantOf('carol'), plantOf('carol')]
@@ -83,7 +107,10 @@ export async function prove(
 
   const serve = (db: DatabaseSync, req: FixtureRequest): FixtureReply => {
     const { method, url, json } = req
-    if (req.actor === null) return [401, { error: 'unauthorized' }]
+    if (req.actor === null)
+      return anonymousWrites === 'accepts_and_ignores' && method !== 'GET'
+        ? [200, { ok: true }]
+        : [401, { error: 'unauthorized' }]
     const me = USERS[req.actor as Handle]
     if (method === 'POST') {
       const made = rowId()
@@ -100,11 +127,13 @@ export async function prove(
         ? [
             200,
             {
-              ...{ id, note: row.note, exported: row.exported },
+              ...{ id, exported: row.exported },
+              ...(noteColumn === 'shown' ? { note: row.note } : {}),
               ...(ownerGet === 'shows_title' ? { title: row.title } : {}),
             },
           ]
         : [403, { error: 'forbidden' }]
+    if (req.actor === 'carol' && carolOwnWrites === 'refused') return [403, { error: 'forbidden' }]
     const allowed = mine || guard === 'open' || (guard === 'peer_denied' && req.actor !== 'carol')
     if (!allowed) return [403, { error: 'forbidden' }]
     if (method === 'DELETE') db.prepare('DELETE FROM records WHERE id = ?').run(id)
@@ -112,7 +141,7 @@ export async function prove(
       db.prepare('UPDATE records SET note = ? WHERE id = ?').run(String(json.note), id)
     if (json.exported !== undefined)
       db.prepare('UPDATE records SET exported = ? WHERE id = ?').run(Number(json.exported), id)
-    return [200, { ok: true }]
+    return [200, writeReply === 'echoes_write' ? { ok: true, note: json.note } : { ok: true }]
   }
 
   const universe = async () => {
@@ -178,20 +207,31 @@ export async function prove(
       },
     },
   }
-  const ports = { dbSnapshots: live.dbSnapshots, forkUniverse }
+  const kis = loopbackKisCapture(live.origin, personas)
+  const ports = { dbSnapshots: live.dbSnapshots, forkUniverse, kernelSnapshots: kis.port }
   const { host, counters, factLog } = loopbackProveHost(t, live.origin, personas, ports)
-  bindProberIdentityPort(factLog, new Map(HANDLES.map(h => [h, [emailOf(h)]])))
-  const out = await host.runProofScript({
+  const attested = HANDLES.filter(h => h !== 'alice' || aliceIdentity === 'resolved')
+  bindProberIdentityPort(factLog, new Map(attested.map(h => [h, [emailOf(h)]])))
+  const out = await kis.prove(host, {
     ...{ oracle: 'tenancy_canary', mode, script: script(bob.pk) },
   })
   const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
   const first = universes[0] ?? []
   /** The first round's writes up to and including the probe (alice's one write). */
   const toProbe = first.slice(0, first.findIndex(w => w.who === 'alice') + 1)
-  const dump = JSON.stringify([out.confirmed, out.reasonCode, out.hint, universes, [...counters]])
+  /** What the Tier 2 intake reads off HTTP alone in every capsule the run sealed (no DB sensor bound). */
+  const httpEffects = kis.rows.map(row => {
+    const snapshot = kis.read(row)
+    if (snapshot === null) return 'unreadable'
+    const settled = thinWireEffectOf(snapshot, WIRE_ONLY)
+    return settled.kind === 'live_effect' ? settled.effect.kind : settled.kind
+  })
+  const dump = JSON.stringify([
+    ...[out.confirmed, out.reasonCode, out.hint, universes, httpEffects, [...counters]],
+  ])
   assert.deepEqual(live.writes, [], dump)
   assert.equal(toProbe.at(-1)?.who, 'alice', dump)
-  return { out, count, toProbe, universes, dump }
+  return { out, count, toProbe, universes, httpEffects, dump }
 }
 
 export const CREATED = `

@@ -628,8 +628,8 @@ function bracketTargetRowOf(state: RoundState, phase: DbBracketPhase, target: Db
 }
 
 /**
- * Arm the round's DB row-diff claim on `probe` (module doc): reads `s2PostProbe` (when the probe's dispatch did not)
- * and `s3Persist`, cites every round exchange strictly inside `(s0, s1)` as a control, and seals the request on the
+ * Arm the round's DB row-diff claim on `probe` (module doc): reads `s2PostProbe` (when the probe's dispatch did not),
+ * judges every precondition, only then reads `s3Persist` and sends the peer's own-row run, cites every round exchange strictly inside `(s0, s1)` as a control, and seals the request on the
  * round's own host axis (the prior run rides `runWide`, unstamped on that axis, with its host-attested tenant).
  * `not_applicable`: no bracket around this probe.
  */
@@ -668,31 +668,10 @@ export async function armDbRowDiffRequest(
     after: bracketTargetRowOf(state, 's2PostProbe', scope.target),
   })
   if (window.kind === 'refused') return { kind: 'unarmed', reason: window.reason }
-  await captureRoundDbSnapshot(core, state, 's3Persist', signal)
-  const own = await sendPeerOwnRun(core, state, scope, (name, delta) =>
-    core.onCounter?.(name, delta),
-  )
-  // A deleted target never earns a state transition.
-  // Rule E: a body-value write, a delete too, credits only on its peer twin's own move, read by the window's first read.
-  const windowed =
-    scope.slot === 'body_value' || bracketTargetRowOf(state, 's3Persist', scope.target) !== null
-  if (own !== null && windowed) await sendPeerTransitionWindow(core, state, own, signal)
+  // Every precondition is judged before `s3Persist` and the peer's own-row run: a round the bracket cannot arm sends no
+  // peer write, so the owner's HTTP readback still shows the probe's effect alone.
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
-  // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
-  const peer = selectDischargingPeer(
-    core,
-    scope,
-    liveOwnedIn(state, ['s0PreControl']),
-    probe.actorPersona,
-  )
-  const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
-  if (peer === null || outsider === undefined) {
-    // Only the peer this round left out is missing: the runner may replay it with that peer (`replaysWithBracketPeer`).
-    if (state.bracketPeer === 'deferred' && isReplayCreditable(state, probe))
-      state.bracketPeer = 'deferred_creditable'
-    return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }
-  }
   const owner = scope.target.owner
   const ownerPersona =
     owner === null
@@ -705,6 +684,30 @@ export async function armDbRowDiffRequest(
   // CE-2 / CE-8: an actor the live plane cannot pin to one identity row may be linked to the row unseen.
   if (first === undefined || actorUnresolved(first.plane, probe.actorPersona))
     return { kind: 'unarmed', reason: 'db_bracket_actor_identity_unresolved' }
+  // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
+  const peer = selectDischargingPeer(
+    core,
+    scope,
+    liveOwnedIn(state, ['s0PreControl']),
+    probe.actorPersona,
+  )
+  const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
+  if (peer === null || outsider === undefined) {
+    // Only the peer this round left out is missing: the runner may replay it with that peer (`replaysWithBracketPeer`).
+    // A served anonymous control never discharges, so no peer could make that round confirm.
+    const isCreditable = isWireRefusedWrite(anon) && isReplayCreditable(state, probe)
+    if (state.bracketPeer === 'deferred' && isCreditable) state.bracketPeer = 'deferred_creditable'
+    return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }
+  }
+  await captureRoundDbSnapshot(core, state, 's3Persist', signal)
+  const own = await sendPeerOwnRun(core, state, scope, (name, delta) =>
+    core.onCounter?.(name, delta),
+  )
+  // A deleted target never earns a state transition.
+  // Rule E: a body-value write, a delete too, credits only on its peer twin's own move, read by the window's first read.
+  const windowed =
+    scope.slot === 'body_value' || bracketTargetRowOf(state, 's3Persist', scope.target) !== null
+  if (own !== null && windowed) await sendPeerTransitionWindow(core, state, own, signal)
   const sealed = sealedRoundLedgerOf(core, state, scope.cursor)
   if (sealed.kind === 'unarmed') return sealed
   if (sealed.raced) core.onCounter?.('coding_prove.db_row_bracket.quiesce_raced')
