@@ -3,7 +3,8 @@
  * registry-row reconciliation, signal-hook arming, synchronous crash reaping, and graceful stop.
  * Label scans and orphan recovery live in the `ContainerSupervisor` facade class.
  */
-import { existsSync } from 'node:fs'
+import { channel } from 'node:diagnostics_channel'
+import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Server as TcpServer, Socket } from 'node:net'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -14,15 +15,18 @@ import {
 import { LAB_LABELS, LAB_PATHS, safeRemoveLabTempDir, spawnDockerSync } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
-import { LAB_DOCKER_ARGV_BATCH_SIZE } from './container-supervisor-contract.ts'
+import { LAB_DOCKER_ARGV_BATCH_SIZE, LAB_VM_DIR_PREFIX } from './container-supervisor-contract.ts'
 import type {
   DockerRemovalOutcome,
   LabArtifactCleanup,
   LabContainerStore,
   LabRecoveryResult,
+  LabVmCloneRecord,
+  LabVmTemplateRecord,
+  LedgerClaim,
   PersistedLabContainerRef,
-  RunArtifact,
   SupervisedTargetState,
+  VmProcessTable,
 } from './container-supervisor-contract.ts'
 import {
   detachRunNetworkEndpoints,
@@ -30,7 +34,12 @@ import {
   removeDockerArtifact,
 } from './container-supervisor-proxy-denial.ts'
 import { removeLabRunRecord } from './container-supervisor-records.ts'
-import { ContainerSupervisorRegistry, errorText } from './container-supervisor-registry.ts'
+import {
+  ContainerSupervisorRegistry,
+  errorText,
+  readLabRunRecord,
+} from './container-supervisor-registry.ts'
+import { readProcStartTicks } from './worker-backend-owner.ts'
 import {
   dockerArgvBatches,
   exitReapDeadline,
@@ -150,16 +159,193 @@ export async function closeForwarderBounded(
   return (await waitGrace()) ? 'forced' : 'abandoned'
 }
 
-/** Claim names by the engine verb that removes them. */
-function claimedNames(claims: readonly RunArtifact[]) {
-  const named = (kind: 'container' | 'volume' | 'fork_network'): string[] =>
-    claims.flatMap(c => (c.kind === kind ? [c.name] : []))
-  return {
-    containers: named('container'),
-    volumes: named('volume'),
-    forkNetworks: named('fork_network'),
-    proxyDirs: claims.flatMap(c => (c.kind === 'proxy_dir' ? [c.path] : [])),
+/** Claims by what removes them. */
+function claimedNames(claims: readonly LedgerClaim[]) {
+  const containers: string[] = []
+  const volumes: string[] = []
+  const forkNetworks: string[] = []
+  const proxyDirs: string[] = []
+  const vmTemplates: LabVmTemplateRecord[] = []
+  const vmClones: LabVmCloneRecord[] = []
+  for (const claim of claims) {
+    switch (claim.kind) {
+      case 'container':
+        containers.push(claim.name)
+        break
+      case 'volume':
+        volumes.push(claim.name)
+        break
+      case 'fork_network':
+        forkNetworks.push(claim.name)
+        break
+      case 'proxy_dir':
+        proxyDirs.push(claim.path)
+        break
+      case 'vm_template':
+        vmTemplates.push({ templateDir: claim.templateDir, pidNs: claim.pidNs })
+        break
+      case 'vm_clone': {
+        const { vmToken, overlayDir, socketDir, pidNs } = claim
+        vmClones.push({ vmToken, overlayDir, socketDir, pidNs })
+        break
+      }
+      default:
+        assertNever(claim)
+    }
   }
+  return { containers, volumes, forkNetworks, proxyDirs, vmTemplates, vmClones }
+}
+
+/** `read()`, or `fallback` when the process is gone or another user's (never one of our VMs). */
+function procRead<T>(read: () => T, fallback: T): T {
+  try {
+    return read()
+  } catch (err) {
+    switch ((err as NodeJS.ErrnoException).code) {
+      case 'ENOENT':
+      case 'ESRCH':
+      case 'EACCES':
+      case 'EPERM':
+        return fallback
+      default:
+        throw err
+    }
+  }
+}
+
+/** The host's `/proc`. */
+export const PROC_VM_PROCESSES: VmProcessTable = {
+  pids: () => readdirSync('/proc').map(Number).filter(Number.isSafeInteger),
+  cmdline: pid => procRead(() => readFileSync(`/proc/${pid}/cmdline`, 'utf8'), ''),
+  identity: pid => {
+    const pidNs = procRead(() => readlinkSync(`/proc/${pid}/ns/pid`), null)
+    const stat = procRead(() => readFileSync(`/proc/${pid}/stat`, 'utf8'), '')
+    // `pid (comm) state ppid pgrp ...`: comm may itself hold spaces and parentheses.
+    const [state = '', , pgrp = ''] = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+    if (pgrp === '') return null
+    const exited = state === 'Z' || state === 'X'
+    return { pidNs, startTicks: readProcStartTicks(pid), pgid: Number(pgrp), exited }
+  },
+  killGroup: pgid => {
+    try {
+      process.kill(-pgid, 'SIGKILL')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
+    }
+  },
+}
+
+const vmCloneReaped = channel('lab.supervisor.vm_clone_reaped')
+
+/** Pause between two looks at a killed VM that has not exited yet. */
+const VM_EXIT_POLL_MS = 10
+
+type VmCustody = {
+  readonly vmTemplates: readonly LabVmTemplateRecord[]
+  readonly vmClones: readonly LabVmCloneRecord[]
+}
+/** `vmTemplates` / `vmClones`: what is left. */
+type VmReap = VmCustody & { readonly dirsRemoved: number }
+
+/**
+ * SIGKILL the process group of `pid` if, read twice, it is still the same process of this pid namespace and still carries
+ * `token`. Returns the signalled group, `null` for a pid that exited or was recycled (spared; the next scan decides), and
+ * throws when a live carrier of the token may not be signalled.
+ */
+function killVmGroup(
+  table: VmProcessTable,
+  pid: number,
+  token: string,
+  pidNs: string,
+): number | null {
+  const first = table.identity(pid)
+  if (!first || !table.cmdline(pid).includes(token)) return null
+  const now = table.identity(pid)
+  if (!now || now.exited || now.startTicks !== first.startTicks || now.pidNs !== first.pidNs)
+    return null
+  if (now.pidNs !== pidNs || now.startTicks === null)
+    throw new Error(`pid ${pid} carries its token but has another or unreadable identity`)
+  if (now.pgid <= 1 || now.pgid === table.identity(process.pid)?.pgid)
+    throw new Error(`pid ${pid} shares process group ${now.pgid} with this process or init`)
+  table.killGroup(now.pgid)
+  return now.pgid
+}
+
+/**
+ * Kill `vms`' processes and, only once a scan proves them gone, remove their dirs. Yields whenever it needs a pause, so
+ * recovery awaits it and the exit pass blocks on it. Whatever stays unproven at `deadlineAtMs` is returned as left.
+ */
+function* reapVms(
+  runId: string,
+  vms: VmCustody,
+  table: VmProcessTable,
+  ownPidNs: string | null,
+  deadlineAtMs: number,
+): Generator<void, VmReap> {
+  let dirsRemoved = 0
+  const removeDir = (dir: string): boolean => {
+    if (safeRemoveLabTempDir(dir, [LAB_VM_DIR_PREFIX])) dirsRemoved += 1
+    return !existsSync(dir)
+  }
+  const keep = (what: string, why: string): void =>
+    console.warn(`[container-supervisor] lab run ${runId}: ${what} retained: ${why}`)
+  const groups = new Map<string, Set<number>>()
+  /** Whether any process of the clone is left, after signalling all that are; throws when it cannot be reaped. */
+  const isLive = ({ vmToken, pidNs }: LabVmCloneRecord): boolean => {
+    if (pidNs !== ownPidNs) throw new Error(`claimed in pid namespace ${pidNs}`)
+    const signalled = groups.get(vmToken) ?? new Set<number>()
+    groups.set(vmToken, signalled)
+    let live = false
+    for (const pid of table.pids()) {
+      if (table.cmdline(pid).includes(vmToken)) {
+        live = true
+        const pgid = killVmGroup(table, pid, vmToken, pidNs)
+        if (pgid !== null) signalled.add(pgid)
+      } else if (signalled.size > 0) {
+        const member = table.identity(pid)
+        if (member && !member.exited && signalled.has(member.pgid)) live = true
+      }
+    }
+    return live
+  }
+  const vmClones: LabVmCloneRecord[] = []
+  let waiting = vms.vmClones
+  while (waiting.length > 0) {
+    const live: LabVmCloneRecord[] = []
+    for (const clone of waiting) {
+      try {
+        if (isLive(clone)) live.push(clone)
+        else if (removeDir(clone.overlayDir) && removeDir(clone.socketDir))
+          vmCloneReaped.publish({ runId })
+        else throw new Error('its dirs could not be removed')
+      } catch (err) {
+        vmClones.push(clone)
+        keep(`VM clone ${clone.vmToken}`, errorText(err))
+      }
+    }
+    waiting = live
+    if (waiting.length === 0) break
+    if (Date.now() >= deadlineAtMs) {
+      for (const clone of waiting) keep(`VM clone ${clone.vmToken}`, 'still running after SIGKILL')
+      vmClones.push(...waiting)
+      break
+    }
+    yield
+  }
+  const vmTemplates = vms.vmTemplates.filter(({ templateDir, pidNs }) => {
+    try {
+      if (vmClones.length > 0) throw new Error('a clone of the run is left')
+      if (pidNs !== ownPidNs) throw new Error(`claimed in pid namespace ${pidNs}`)
+      const user = table.pids().find(pid => table.cmdline(pid).includes(templateDir))
+      if (user !== undefined) throw new Error(`pid ${user} still names it`)
+      if (!removeDir(templateDir)) throw new Error('it could not be removed')
+      return false
+    } catch (err) {
+      keep(`VM template ${templateDir}`, errorText(err))
+      return true
+    }
+  })
+  return { vmTemplates, vmClones, dirsRemoved }
 }
 
 export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegistry {
@@ -182,6 +368,29 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       persistedContainers?: ReadonlyArray<PersistedLabContainerRef>
     },
   ): Promise<LabRecoveryResult[]>
+
+  /** {@link reapVms} for the async paths, under the same bound as one container removal. */
+  protected async drainVms(runId: string, vms: VmCustody): Promise<VmReap> {
+    const deadlineAtMs = Date.now() + LAB_CONTAINER_RM_TIMEOUT_MS
+    const pass = reapVms(runId, vms, this.vmProcesses, this.ownerPidNs, deadlineAtMs)
+    let step = pass.next()
+    while (!step.done) {
+      await delay(VM_EXIT_POLL_MS)
+      step = pass.next()
+    }
+    return step.value
+  }
+
+  private drainVmsSync(runId: string, vms: VmCustody, deadlineAtMs: number): VmReap {
+    const pass = reapVms(runId, vms, this.vmProcesses, this.ownerPidNs, deadlineAtMs)
+    const pause = new Int32Array(new SharedArrayBuffer(4))
+    let step = pass.next()
+    while (!step.done) {
+      Atomics.wait(pause, 0, 0, VM_EXIT_POLL_MS)
+      step = pass.next()
+    }
+    return step.value
+  }
 
   protected override onArtifactClaimed(): void {
     registerExitReaper(this)
@@ -466,7 +675,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   /**
    * Synchronous best-effort reaping used from SIGINT/SIGTERM/SIGHUP/exit handlers where async cleanup
    * cannot run: the containers of every active run and every ledgered claim (attach-only runs, forks) go first in
-   * shared batches, then each run's artifacts.
+   * shared batches, then each run's artifacts. VM clones are signalled even past the deadline (no engine call).
    * No engine command starts past `deadlineAtMs`. `spawnDockerSync` yields `''` on any failure, so a
    * network/volume counts as removed only when Docker echoes its name back; otherwise the crash record is
    * kept so the next `recoverAll` reaps it (and its `/28` subnet) instead of leaking it unrecorded.
@@ -502,7 +711,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       if (args[1] === 'rm') for (const name of out.trim().split(/\s+/)) containersGone.add(name)
       return out
     })
-    const claimGone = (claim: RunArtifact): boolean => {
+    const claimGone = (claim: LedgerClaim, vmsLeft: VmCustody): boolean => {
       switch (claim.kind) {
         case 'container':
           return containersGone.has(claim.name)
@@ -516,12 +725,17 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         case 'proxy_dir':
           safeRemoveLabTempDir(claim.path, [LAB_PATHS.proxyPrefix])
           return !existsSync(claim.path)
+        case 'vm_template':
+          return !vmsLeft.vmTemplates.some(vm => vm.templateDir === claim.templateDir)
+        case 'vm_clone':
+          return !vmsLeft.vmClones.some(vm => vm.vmToken === claim.vmToken)
         default:
           return assertNever(claim)
       }
     }
     for (const [runId, { state, claims }] of runs) {
-      const claimsGone = claims.filter(claimGone)
+      const vmsLeft = this.drainVmsSync(runId, claimedNames(claims), deadlineAtMs)
+      const claimsGone = claims.filter(claim => claimGone(claim, vmsLeft))
       const claimsLeft = claims.length - claimsGone.length
       if (!state) {
         for (const claim of claimsGone) this.releaseArtifact(runId, claim, 'removed')
@@ -558,9 +772,10 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     const state = this.active.get(runId)
     if (!state) {
       // A booting run's write-ahead record is owned by the boot, and one naming live claims by the forks that hold
-      // them: neither is dropped by a stray stop.
-      if (!this.inFlightBootIds.has(runId) && !this.hasOwnedArtifacts(runId))
-        removeLabRunRecord(this.stateDir, runId)
+      // them: neither is dropped by a stray stop. Nor is one naming VMs, which no engine label would find again.
+      if (this.inFlightBootIds.has(runId) || this.hasOwnedArtifacts(runId)) return
+      const record = readLabRunRecord(this.stateDir, runId)
+      if (!record?.vmClones && !record?.vmTemplates) removeLabRunRecord(this.stateDir, runId)
       return
     }
     this.active.delete(runId)
@@ -583,6 +798,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     )
     const sweep = await this.sweepOrphanContainersForRun(runId)
     const labelledImages = await this.labelListing('image', runId)
+    const vms = await this.drainVms(runId, claimed)
     const bridges = await this.drainNetworks(claimed.forkNetworks, new Set())
     const leftover = await this.cleanupDockerArtifacts({
       runId,
@@ -608,6 +824,8 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         forkNetworks: bridges.remaining,
         volumes: leftover.volumes,
         images: leftover.images,
+        vmTemplates: vms.vmTemplates,
+        vmClones: vms.vmClones,
         listingIncomplete: labelledImages.kind === 'unlisted' || sweep.kind === 'unproven',
       },
       {

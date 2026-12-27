@@ -17,7 +17,6 @@ import {
   type LeadWireRow,
 } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
-import { postWireFactLead } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { WorkerDispatchQueue } from '../src/server/engine/coding-swarm/worker-dispatch-queue.ts'
 import type { WorkerStopCause } from '../src/server/engine/coding-swarm/worker-stop-cause.ts'
@@ -70,25 +69,9 @@ function harness() {
       ...{ kind: 'floor', workerId, oracle: ORACLE, receiptId: 'rcpt-1' },
       ...{ operationKey: ROUTE, origin: ORIGIN },
     })
-  /** One bound wire anomaly on its own route, posted as the engine posts it. */
-  const wireFact = (n: number): void =>
-    postWireFactLead(
-      {
-        rt: { kernel: testKernelPort() },
-        ...{ board, workerId: 'host', area: 'whole-target', sources },
-      },
-      {
-        kind: 'principal_split',
-        route: operationKey(`GET /api/r${n}`),
-        servedBy: { origin: ORIGIN, target: true },
-        detail: 'alice 200, bob 403',
-        exchangeIds: [`e${n}`],
-        origin: { kind: 'round', workerId: 'w1', roundId: 'r1' },
-      },
-    )
   const stop = (workerId: string, cause: WorkerStopCause = FINISHED) =>
     board.recordWorkerLifecycle(workerId, { phase: 'stopped', cause })
-  return { board, leads, host, cancelled, queue, post, wireFact, spawn, ok, acquit, confirm, stop }
+  return { board, leads, host, cancelled, queue, post, spawn, ok, acquit, confirm, stop }
 }
 
 describe('one Prover per leadId', () => {
@@ -172,114 +155,6 @@ describe('one Prover per leadId', () => {
     assert.deepEqual(h.queue(), [])
     h.stop('w5')
     assert.deepEqual(h.queue(), [a])
-  })
-})
-
-describe('a host wire fact never gets a Prover', () => {
-  const TEN = Array.from({ length: 10 }, (_, i) => i)
-
-  it('10 wire facts stay readable and queue nothing; a session-authored lead beside them queues once', () => {
-    const h = harness()
-    for (const n of TEN) h.wireFact(n)
-    assert.deepEqual(h.queue(), [])
-    assert.deepEqual(
-      h.leads.openRows().map(r => r.origin),
-      TEN.map(() => ({ kind: 'wire_fact', anomaly: 'principal_split' })),
-    )
-    assert.equal(h.ok('w1', 'leads').match(/\[wire_fact principal_split\]/g)?.length, 10)
-    const own = h.post('the read skips the owner check')
-    assert.deepEqual(h.queue(), [own])
-    assert.equal(h.spawn('w2', own), 'claimed')
-  })
-
-  /** The production dispatcher over the harness board, with free slots; `launched` lists the sessions it started. */
-  function dispatcher(h: ReturnType<typeof harness>) {
-    const launched: string[] = []
-    let ids = 1
-    const queue = new WorkerDispatchQueue({
-      board: h.board,
-      host: {
-        launch: spec => void launched.push(spec.workerId),
-        stopWorker: () => assert.fail('nothing to stop'),
-        activeChildren: () => launched.length,
-        activeModes: () => ({ finder: 0, prover: launched.length }),
-        counter: () => {},
-      },
-      leadPacket: () => null,
-      readWire: h.host.readWire,
-      nextWorkerId: () => `w${++ids}`,
-      liveMaxChildren: () => ({ maxChildren: 20, bound: 'topology' }),
-      admitting: () => true,
-    })
-    return { launched, drain: () => queue.drain() }
-  }
-
-  it('dispatching 10 wire facts beside 2 session-authored leads starts 2 Provers and trips no contract', () => {
-    const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
-    withContractScope(scope, () => {
-      const h = harness()
-      for (const n of TEN) h.wireFact(n)
-      const own = [h.post('no owner check'), h.post('prefill param')]
-      const d = dispatcher(h)
-      d.drain()
-      assert.equal(d.launched.length, own.length)
-      const claimed = h.leads.rows().filter(r => r.state.kind === 'claimed')
-      assert.deepEqual(
-        claimed.map(r => r.lead.seq),
-        own,
-      )
-    })
-    scope.assertClean()
-  })
-
-  /** `run` puts wire fact #1 on the Prover path: the contract trips once, and no session holds the lead after it. */
-  function assertWireLeadTrips(h: ReturnType<typeof harness>, run: () => unknown): void {
-    const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
-    withContractScope(scope, () => assert.throws(run, ContractViolationError))
-    assert.deepEqual(
-      scope.trips().map(t => [t.first.id, t.first.severity, t.first.facts, t.count]),
-      [
-        [
-          'engine.swarm.wire_lead_in_prover_queue',
-          'hard_abort',
-          { seq: 1, anomaly: { kind: 'token', token: 'principal_split' } },
-          1,
-        ],
-      ],
-    )
-    assert.equal(h.leads.rows()[0]!.state.kind, 'open')
-  }
-
-  it('claiming a wire fact for a spawn trips the contract', () => {
-    const h = harness()
-    h.wireFact(0)
-    assertWireLeadTrips(h, () => h.spawn('w2', 1))
-  })
-
-  it('a queue that lets a wire fact through trips the contract before any session starts', () => {
-    const h = harness()
-    h.wireFact(0)
-    h.leads.proverQueue = () => h.leads.openRows() as ReturnType<typeof h.leads.proverQueue>
-    const d = dispatcher(h)
-    assertWireLeadTrips(h, d.drain)
-    assert.deepEqual(d.launched, [])
-  })
-
-  it('a wire fact a worker claimed and gave back is open again, still unqueued', () => {
-    const h = harness()
-    h.wireFact(0)
-    h.ok('w5', 'claim', '1')
-    h.stop('w5')
-    assert.deepEqual([h.leads.openRows().length, h.queue()], [1, []])
-  })
-
-  it('a wire fact that closes cancels no Prover', () => {
-    const h = harness()
-    h.post('fact')
-    h.leads.bindWireFact(1, 'multi_persona_write')
-    h.confirm('w9')
-    assert.equal(h.leads.rows()[0]!.state.kind, 'settled_confirmed')
-    assert.deepEqual(h.cancelled, [])
   })
 })
 

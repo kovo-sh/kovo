@@ -6,6 +6,7 @@
 #                             [--targets <csv>] [--ref <guardian-ref>] [--foundry-ref <foundry-ref>]
 #                             [--repo-dir <guardian-checkout>] [--with-creds] [--allow-ahead] [--register-only] [--dry-run]
 #   bash scripts/pool-join.sh --setup-bench-slice   # step 3's user-slice + rootless Podman setup on THIS host only
+#   bash scripts/pool-join.sh --unpack-snapshot-host | --check   # snapshot-host bundle on THIS host only
 #
 #   <ssh-target>   passwordless SSH alias of the box (Tailscale MagicDNS name / ~/.ssh/config Host). It is also
 #                  the pool entry's `host`, so it must satisfy the scheduler's node-name charset (no user@).
@@ -27,15 +28,19 @@
 #   --register-only  only step 4 (pool registration); no SSH at all.
 #   --dry-run      print the ordered step plan + the generated pool entry; no SSH, no local writes.
 #   --setup-bench-slice  run scripts/lib/kovo-bench-slice.sh here (no SSH, no registry) and exit with its status.
+#   --unpack-snapshot-host  download, SHA-256 verify and unpack the pinned QEMU, musl socat launcher and guest image into
+#                  ~/.kovo/vm here (no sudo, no SSH; a verified bundle is a no-op). Exit 1 when it cannot.
+#   --check        read-only: /dev/kvm access + SHA-256 of that bundle and guest image here -> one SNAPSHOT_HOST line
+#                  (kvm_snapshot | cold_docker_only reason=<code>). Writes nothing. Exit 0 only for kvm_snapshot.
 #
 # Steps (each re-runnable; a converged node is a no-op). Every remote step prepends pool-scheduler REMOTE_PATH_PREFIX
 # (~/.local/bin + mise shims) to PATH, the same PATH pool jobs run with.
 #   1. preflight  ONE BatchMode SSH probe; fatal: CPU/RAM below the floor (the heaviest headless JOB_PROFILES job on
 #                 top of the headless RESERVES), `docker info`, node (>= package.json engines), git, rsync, claude,
-#                 loginctl linger, /dev/kvm read+write, qemu-system-x86_64, ~/.npmrc (ignore-scripts + min-release-age)
+#                 loginctl linger, /dev/kvm read+write, ~/.npmrc (ignore-scripts + min-release-age)
 #                 and ~/.config/uv/uv.toml (exclude-newer). Root-only gaps (packages, docker/kvm groups, linger, kvm
 #                 module) also print ONE copy-paste `ssh -t <node> 'sudo ...'` REMEDIATE line. Reflink CoW of the
-#                 remote $HOME is advisory (WARN). Codex is local-only (CODEX-LOCAL-ONLY): no remote codex probe.
+#                 remote $HOME and a system qemu-system-x86_64 are advisory (WARN). No remote codex probe (CODEX-LOCAL-ONLY).
 #                 SANDBOX-RULE runtime (advisory): rootless Podman, cgroup v2 + memory/cpu/pids delegated to the user
 #                 manager, user namespaces, subuid/subgid -> one `SANDBOX runtime=<SandboxRuntime>` line (classified by
 #                 scripts/lib/pool-registry.mts; step 6 records it as the entry's `sandboxRuntime`) and, for any gap, a
@@ -58,7 +63,8 @@
 #                 label != the worker/ hash. Then scripts/lib/kovo-bench-slice.sh (idempotent, user-level, no root):
 #                 kovo.slice children at 8:1 CPUWeight (gates 800, workers 100, advisory 50, kovo-bench 50) and rootless
 #                 Podman in kovo-bench.slice (containers.conf cgroup_manager=systemd, podman.service/.socket Slice=,
-#                 KOVO_BENCH_SLICE) -> one BENCH_SLICE line.
+#                 KOVO_BENCH_SLICE) -> one BENCH_SLICE line. Then `--unpack-snapshot-host` on the node; a failure only
+#                 WARNs, since such a node still runs cold Docker (step 4 reports it as cold_docker_only).
 #   4. node-check `sync-warm-farm.sh --host <ssh-target> --checks-only --browser-parity --preflight` (no second sync:
 #                 Playwright headless-shell parity + scripts/preflight-node-capabilities.ts in the remote checkout as
 #                 step 2 left it, incl. an --allow-ahead newer checkout); any failure -> NOT_READY.
@@ -107,6 +113,28 @@ fail() {
   emit "FAILED $*"
   exit 1
 }
+# shellcheck disable=SC2016 # JavaScript source, not shell
+SNAPSHOT_HOST_JS='
+import * as fs from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+const [mode, artifactsPath] = process.argv.slice(1)
+const { checkSnapshotHost, ensureSnapshotHost } = await import(pathToFileURL(artifactsPath).href)
+const kovoHome = join(homedir(), ".kovo")
+if (mode === "unpack") {
+  const r = await ensureSnapshotHost({ fs, fetch, log: (l) => console.error(l) }, { kovoHome, onProgress: () => {} })
+  if (r.kind === "failed") { console.log(`pool-join: FAILED step=snapshot-host reason=${r.reason}`); process.exit(1) }
+}
+const r = await checkSnapshotHost({ fs }, { kovoHome })
+const ready = r.kind === "kvm_snapshot"
+console.log(`pool-join: SNAPSHOT_HOST status=${r.kind}${ready ? "" : ` reason=${r.reason}`}`)
+if (!ready) for (const g of r.gaps) console.log(`pool-join:   GAP ${g.reason} ${g.detail}`)
+if (mode === "check" && !ready) process.exitCode = 1
+'
+snapshot_host() { # $1 = unpack|check
+  exec node --input-type=module -e "$SNAPSHOT_HOST_JS" "$1" "$SCRIPT_DIR/../packages/cli/src/runtime/vm-artifacts.mjs"
+}
 need_value() { [[ $# -ge 2 && -n "$2" ]] || die_usage "$1 requires a value"; }
 
 while [[ $# -gt 0 ]]; do
@@ -123,6 +151,8 @@ while [[ $# -gt 0 ]]; do
     --register-only) REGISTER_ONLY=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --setup-bench-slice) [[ $# -eq 1 ]] || die_usage "--setup-bench-slice takes no other argument"; exec bash "$SCRIPT_DIR/lib/kovo-bench-slice.sh" ;;
+    --unpack-snapshot-host) [[ $# -eq 1 ]] || die_usage "$1 takes no other argument"; snapshot_host unpack ;;
+    --check) [[ $# -eq 1 ]] || die_usage "$1 takes no other argument"; snapshot_host check ;;
     -h | --help) usage; exit 0 ;;
     -*) die_usage "unknown option: $1" ;;
     *)
@@ -351,8 +381,8 @@ frozen_targets_warning() {
 print_plan() {
   emit "PLAN node=${NAME} host=${TARGET} pool-config=${POOL_CONFIG} foundry-dir=${FOUNDRY_DIR}"
   emit "  1. preflight  ssh -o BatchMode=yes ${TARGET} (PATH+=${PATH_PREFIX}): cpus>=${CPU_FLOOR}, ram>=${RAM_FLOOR_GB}G," \
-    "docker info, node>=${NODE_MIN}, git>=${GIT_MIN}, rsync, claude, linger, /dev/kvm rw, qemu-system-x86_64, ~/.npmrc, uv.toml;" \
-    "btrfs/reflink CoW (advisory); rootless podman + cgroup v2 memory/cpu/pids delegation + userns + subuid/subgid" \
+    "docker info, node>=${NODE_MIN}, git>=${GIT_MIN}, rsync, claude, linger, /dev/kvm rw, ~/.npmrc, uv.toml;" \
+    "system qemu-system-x86_64, btrfs/reflink CoW (advisory); rootless podman + cgroup v2 memory/cpu/pids delegation + userns + subuid/subgid" \
     "-> sandboxRuntime (advisory, print-only REMEDIATE)"
   emit "  2. bootstrap  mkdir+chmod 700 ${REMOTE_REPO} ${REMOTE_FOUNDRY} ${REMOTE_DATA}/credentials;" \
     "git init -b ${GUARDIAN_BRANCH:-<default>}/${FOUNDRY_BRANCH:-<default>} where absent;" \
@@ -363,7 +393,8 @@ print_plan() {
   emit "  3. deps       npm ci iff node_modules missing or package-lock.json sha256 changed;" \
     "npm ci --prefix worker iff worker/node_modules/just-bash missing or worker/package-lock.json sha256 changed;" \
     "build kovo-worker:v4 iff missing or kovo.worker.source_hash != worker/ hash;" \
-    "scripts/lib/kovo-bench-slice.sh (kovo.slice 8:1 CPUWeight + rootless Podman Slice=kovo-bench.slice)"
+    "scripts/lib/kovo-bench-slice.sh (kovo.slice 8:1 CPUWeight + rootless Podman Slice=kovo-bench.slice);" \
+    "unpack the SHA-256-verified snapshot-host bundle into ~/.kovo/vm (no sudo; failure only WARNs)"
   emit "  4. node-check scripts/sync-warm-farm.sh --host ${TARGET} --checks-only --browser-parity --preflight" \
     "(PREFLIGHT_FAILED -> NOT_READY)"
   emit "  5. creds      ${CREDS_STEP}"
@@ -482,7 +513,6 @@ fi
 [[ "$NPMRC" == "ok" ]] || problems+=("npmrc-missing(ignore-scripts=true,min-release-age=7)")
 [[ "$UVTOML" == "ok" ]] || problems+=("uv-toml-missing(exclude-newer)")
 [[ "$RSYNC" == "ok" ]] || { problems+=("rsync-missing"); pkgs+=(rsync); }
-[[ "$QEMU" == "ok" ]] || { problems+=("qemu-system-x86_64-missing"); pkgs+=(qemu-system-x86); }
 case "$KVM" in
   rw) ;;
   denied) problems+=("kvm-not-rw"); groups+=(kvm) ;;
@@ -507,6 +537,8 @@ emit "PREFLIGHT node=${NAME} cpus=${CPUS} ram_gb=$((RAM_KB / 1048576)) docker=${
   "git=${GIT_V:-none} rsync=${RSYNC:-missing} claude=${CLAUDE:-missing} linger=${LINGER:-unknown} kvm=${KVM:-absent}" \
   "qemu=${QEMU:-missing} npmrc=${NPMRC:-missing} uv_toml=${UVTOML:-missing} fstype=${FSTYPE:-unknown} cow=${COW:-none}"
 [[ "$COW" == "reflink" ]] || emit "WARN node=${NAME} no reflink CoW on remote \$HOME (fstype=${FSTYPE:-unknown}); warm-farm clones fall back to full copies"
+# Snapshot forks run the pinned bundle of step 3; the scheduler's `kvm` capability probe gates jobs that need this one.
+[[ "$QEMU" == "ok" ]] || emit "WARN node=${NAME} no system qemu-system-x86_64; the release VM smoke cannot run there"
 if ((${#root_fix[@]} > 0)); then
   emit "REMEDIATE node=${NAME} root-only prerequisites missing; run this once, then re-run pool-join:"
   fix="$(printf '%s && ' "${root_fix[@]}")"
@@ -677,6 +709,7 @@ want="$(bash scripts/worker-source-hash.sh --print-hash)"
 have="$(docker image inspect -f "{{ index .Config.Labels \"kovo.worker.source_hash\" }}" kovo-worker:v4 2>/dev/null || true)"
 if [ "$have" = "$want" ]; then echo image=fresh; else bash scripts/worker-source-hash.sh --tag kovo-worker:v4 --tag kovo-worker:local >&2; echo image=built; fi
 echo "worker_hash=$want"
+if bash scripts/pool-join.sh --unpack-snapshot-host >&2; then echo snapshot_host=unpacked; else echo snapshot_host=failed; fi
 bash scripts/lib/kovo-bench-slice.sh'
 remote_step deps "$DEPS_SH"
 WORKER_HASH="$(kv worker_hash)"
@@ -684,6 +717,9 @@ emit "DEPS node=${NAME} npm=$(kv npm) worker_npm=$(kv worker_npm) image=$(kv ima
 emit "BENCH_SLICE node=${NAME} slice=$(kv bench_slice) gate_floor=$(kv gate_floor) changed=$(kv changed)" \
   "containers_conf=$(kv containers_conf) daemon_reload=$(kv daemon_reload)"
 case "$(kv daemon_reload)" in ok | skipped) ;; *) emit "WARN node=${NAME} user systemd not reloaded; slice config applies next login" ;; esac
+
+emit "SNAPSHOT_HOST node=${NAME} bundle=$(kv snapshot_host)"
+[[ "$(kv snapshot_host)" != "failed" ]] || emit "WARN node=${NAME} snapshot-host bundle not unpacked; cold Docker only"
 
 # 4. node-check: step 2 settled the checkout (synced, or --allow-ahead left it newer), so only the checks run here.
 nc_out="" nc_rc=0

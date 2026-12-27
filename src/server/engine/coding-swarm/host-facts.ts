@@ -59,10 +59,9 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unproved_delete_beside_collection_403:
     'item DELETE operations with no kernel prove yet whose parent collection answered a persona 403',
   unsent_mutating_ops: 'discovered state-changing operations no request has reached',
-  get_only_paths:
-    'paths GET was sent to and no state-changing method was, as <path> [<GET statuses>]',
+  get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
-    'paths whose 405 / OPTIONS Allow header named methods no request used there, as <path> [<methods>]',
+    'paths whose 405 / OPTIONS Allow header named methods no request used there',
   idle_worker_slots: 'finders you can still spawn (provers never take these)',
   max_children: 'live sub-worker ceiling',
   uncollected_reports: 'reports wait_for_workers has not delivered',
@@ -92,8 +91,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unvisited_graph_files: 'the same, by file',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
-    'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each unproved_* row and ' +
-    'each unanchored_sibling_files / unvisited_graph_* path (jq it)',
+    'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each unproved_*, get_only_paths and ' +
+    'unsent_allowed_methods row, each unanchored_sibling_files / unvisited_graph_* path (jq it)',
 }
 
 /** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */
@@ -105,10 +104,9 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
-    'Each [host progress] line appends your footer: the first carries every fact, later ones only left, non-zero ' +
-    'open_leads, unproved_*, unsent_mutating_ops, get_only_paths, unsent_allowed_methods and idle_worker_slots, ' +
-    'and changed facts ' +
-    '(one that drops out reads <key>=none: now zero / cleared); other zero or empty facts are omitted; host notices ' +
+    'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
+    'route_coverage and changed facts (one that drops out reads <key>=none: now zero / cleared); ' +
+    'other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
   )
 }

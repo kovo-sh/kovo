@@ -1,6 +1,6 @@
 /**
  * The wire anomalies the run's surface shows (`RunSurfaceAdapter` finds them): what one is, which differentials an
- * operation's answers hold, which posted anomalies the run's settled proves answer, and the lead text of one. A verdict
+ * operation's answers hold, and which handed-off anomalies the run's settled proves answer. A verdict
  * (`confirmed` / operation-scoped `not_applicable`, fed solely by `proveDispositionOf`) retires the anomalies in its
  * scope; a prove that settled nothing (a gap, a refused actor, a transient failure) retires nothing.
  */
@@ -268,22 +268,4 @@ export function renderSighting(s: SurfaceAnswer): string {
   const auth = s.authenticated ? 'auth' : 'unauth'
   const to = s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`
   return `${s.persona}:${auth} ${s.status}${to} ${s.workerId}:${s.roundId} ex=${s.exchangeId}`
-}
-
-/**
- * The host-authored board lead text of one anomaly: kind, route, serving origin, raw detail, the exchange ids it rests on
- * and the replay handle (`--from w<N>:r<M>`, the worker round that showed it, or the browser capture line).
- */
-export function renderWireAnomaly(a: WireAnomaly): string {
-  const head =
-    `[wire_fact ${a.kind}] ${a.route} · origin=${a.servedBy.origin} · ${a.detail} · ` +
-    `exchanges=${a.exchangeIds.join(',')}`
-  switch (a.origin.kind) {
-    case 'round':
-      return `${head} · round ${a.origin.workerId}:${a.origin.roundId} · a proof replays it with --from ${a.origin.workerId}:${a.origin.roundId}`
-    case 'browser':
-      return `${head} · capture ${a.origin.visit}#L${a.origin.line} (never sent by an explore round)`
-    default:
-      return assertNever(a.origin, 'WireAnomalyOrigin')
-  }
 }

@@ -8,6 +8,7 @@ import { isDeepestSmallIntPathSlot } from '../causal/db-row-ownership.ts'
 import { hasShareOrGrantInput, isObjectIdKey } from '../fact-graph/predicates.ts'
 import type { ReceiptTranscriptEntry } from '../ir/proof-receipt-types.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
+import { isDecimalIntKey } from '../support/carries-token.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
 import { readbackStateFingerprint } from '../support/json-leaves.ts'
 import {
@@ -114,6 +115,22 @@ export const sameMember = (
 ): boolean =>
   readbackStateFingerprint({ json: { [k]: a[k] } }) ===
   readbackStateFingerprint({ json: { [k]: b[k] } })
+/** The runs of ASCII digits of `v`, each without its leading zeros: the numerals a reader may take from it. */
+const numeralsIn = (v: string): readonly string[] =>
+  Array.from(v, ch => (ch >= '0' && ch <= '9' ? ch : ' '))
+    .join('')
+    .split(' ')
+    .map(run => run.slice([...run].findIndex(ch => ch !== '0')))
+/**
+ * Whether the answered leaf `v` carries `id`. A decimal id is a numeral: it is carried where it stands whole (`41`, `/s/41`,
+ * `inv41x`, `0041`), never by digits of a longer run (`1412`), of another JSON number or of an ISO instant. Any other id is
+ * carried by any text that holds it, in any case: a credential spelled in another case than the id is the same value.
+ */
+const carriesId = (v: unknown, id: string): boolean => {
+  if (!isDecimalIntKey(id)) return String(v).toLowerCase().includes(id.toLowerCase())
+  if (typeof v !== 'string') return String(v) === id
+  return !isIsoInstant(v) && numeralsIn(v).includes(id)
+}
 /**
  * Whether `e` answers `id` as an object's own id: every leaf that carries it is that id whole, under an id member. A bare
  * `key` names an access key as often as an object, so it is no id here. A longer leaf counts only as an `isOwnLink`.
@@ -128,9 +145,7 @@ export function answersAsObjectId(
   const isId = (key: string): boolean => isObjectIdKey(key) && key.toLowerCase() !== 'key'
   const add = (v: unknown, key: string): void => {
     if (typeof v === 'string' && v !== id && isOwnLink(v)) return
-    // A credential spelled in another case than the id is the same value.
-    if (String(v).toLowerCase().includes(id.toLowerCase()))
-      readings.push(String(v) === id && isId(key))
+    if (carriesId(v, id)) readings.push(String(v) === id && isId(key))
   }
   const whole = reading.kind === 'parsed' && walkJson(reading.value, add) === 'complete'
   return whole && readings.length > 0 && readings.every(Boolean)
@@ -280,16 +295,24 @@ export function askedBy(e: Entry): AskedOperation | null {
   const whole = call.decodeSucceeded && walk === 'complete'
   return whole ? { transport, surface, address, args, isVerbatim: false } : null
 }
-/** The `ids` the request names as its exact leaf target; a REST body only references an object. */
+/**
+ * The `ids` the request names as its exact leaf target; a REST body only references an object, so one that repeats the id of
+ * its own path (`PUT /notes/41` with `{"id":41}`) neither adds a target nor takes the path's away.
+ */
 export function targetsOf(asked: AskedOperation, ids: readonly string[]): readonly string[] {
   const { transport, surface, address, args, isVerbatim } = asked
   const isQuery = (v: string): boolean =>
     surface.kind === 'decoded' &&
     surface.slots.some(s => s.exact === v && s.carrier.plane === 'query')
+  const isBody = (plane: string): boolean => plane === 'body_json' || plane === 'form'
+  const unechoed: RequestAddressSurface =
+    surface.kind === 'decoded'
+      ? { ...surface, slots: surface.slots.filter(s => !isBody(s.carrier.plane)) }
+      : surface
   return ids.filter(v => {
     if (transport !== 'rest' || isVerbatim) return args.includes(v)
     const once = address.filter(x => x === v).length === 1
-    return once && (isQuery(v) || isDeepestSmallIntPathSlot(surface, v))
+    return once && (isQuery(v) || isDeepestSmallIntPathSlot(unechoed, v))
   })
 }
 

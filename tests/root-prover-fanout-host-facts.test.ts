@@ -52,9 +52,9 @@ describe('the Root over a real code graph', () => {
       [second!, 2],
     ] as const)
       assert.ok(at(line, ` unproved_source_routes=${n} `) < at(line, ' unvisited_graph_dirs='))
-    // Nothing changed on this turn: the open work repeats, the file counts do not.
-    at(idle!, ' unproved_source_routes=1 ')
-    assert.doesNotMatch(idle!, /unvisited_graph/)
+    // Nothing changed on this turn: only the coverage file pointer repeats, no count does.
+    at(idle!, ' route_coverage=')
+    assert.doesNotMatch(idle!, /unproved_|unvisited_graph/)
     assert.deepEqual(
       coverage[3]!.unproved_source_routes.map(r => r.op),
       ['GET /admin', 'GET /users/:id'],
@@ -147,7 +147,7 @@ describe('the unproved facts', () => {
     assert.equal(adapter.tally().unproved.deleteBesideCollection403, 0)
   })
 
-  it('render in priority order ahead of the graph counts, repeat while open, and state a zero once', () => {
+  it('render in priority order ahead of the graph counts, once while unchanged, and state a zero once', () => {
     const { adapter, answer, prove } = surface()
     adapter.bindCodeGraph(() => ({ kind: 'ready', files: ['src/a.x', 'src/b.x'] }))
     adapter.declareSource([{ method: 'DELETE', pathTemplate: '/keys/{id}' }])
@@ -169,24 +169,20 @@ describe('the unproved facts', () => {
       surface: adapter.tally(),
     })
     const open =
-      `unproved_source_routes=1 (${TARGET}: DELETE /keys/:id) ` +
-      `unproved_cross_persona_2xx=1 (reads=0 writes=1) (${TARGET}: DELETE /keys/:id write [alice,bob]) ` +
-      `unproved_delete_beside_collection_403=1 (${TARGET}: DELETE /keys/:id [/keys 403: bob])`
+      'unproved_source_routes=1 unproved_cross_persona_2xx=1 (reads=0 writes=1) ' +
+      'unproved_delete_beside_collection_403=1'
     // The collection only `GET` tried stands beside them: no verdict on the item closes it.
-    const getOnly = `get_only_paths=1 (${TARGET}: /keys [403])`
+    const getOnly = 'get_only_paths=1'
     const first = renderRootFooterDelta(rootFooterSegments(facts()), FRESH_ROOT_FOOTER)
     assert.ok(first.text.includes(` ${open} ${getOnly} idle_worker_slots=0 `), first.text)
     assert.ok(first.text.indexOf(open) < first.text.indexOf('unvisited_graph_files=2/2'))
     const left = 'left=$10.00 (100%) / none'
     const again = renderRootFooterDelta(rootFooterSegments(facts()), first.state)
-    assert.equal(again.text, `${left} ${open} ${getOnly}`)
+    assert.equal(again.text, left)
     prove('DELETE', '/keys/7')
     const closed = renderRootFooterDelta(rootFooterSegments(facts()), again.state)
     const none = ['source_routes', 'cross_persona_2xx', 'delete_beside_collection_403']
-    assert.equal(closed.text, `${left} ${getOnly} ${none.map(k => `unproved_${k}=none`).join(' ')}`)
-    assert.equal(
-      renderRootFooterDelta(rootFooterSegments(facts()), closed.state).text,
-      `${left} ${getOnly}`,
-    )
+    assert.equal(closed.text, `${left} ${none.map(k => `unproved_${k}=none`).join(' ')}`)
+    assert.equal(renderRootFooterDelta(rootFooterSegments(facts()), closed.state).text, left)
   })
 })

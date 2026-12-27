@@ -24,7 +24,7 @@ import { RunReplayStore } from '../src/server/engine/coding-swarm/run-replay-sto
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { renderWireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
@@ -186,14 +186,31 @@ describe('run-wide <worker>:r<N> replay', () => {
     assert.deepEqual(store.viewOf('w1').get('r1')?.state, { kind: 'unreadable', error })
   })
 
-  it('a wire lead cites the qualified id', () => {
-    const lead = renderWireAnomaly({
-      ...{ kind: 'principal_split', route: operationKey('GET /api/a'), detail: 'd' },
-      servedBy: { origin: toCanonicalOrigin('http://app-a.test')!, target: true },
-      exchangeIds: ['x1'],
-      origin: { kind: 'round', workerId: 'w1', roundId: 'r3' },
+  it('a wire anomaly names the round a peer replays by its qualified id', t => {
+    const plane = mkdtempSync(join(tmpdir(), 'kovo-anomaly-round-'))
+    t.after(() => rmSync(plane, { recursive: true, force: true }))
+    const posted: WireAnomaly[] = []
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
+      target: 'http://app-a.test',
+      counter: () => {},
+      personas: [{ id: 'alice', authenticated: true }],
+      onAnomaly: a => void posted.push(a),
     })
-    assert.match(lead, / · a proof replays it with --from w1:r3$/)
+    ledger.foldExplore({
+      ...{ workerId: 'w1', roundId: 'r3', personaCount: 1, plane },
+      exchanges: [
+        {
+          ...{ exchangeId: 'x1', persona: 'alice', method: 'GET', path: '/api/a', status: 302 },
+          ...{ bytes: 0, preview: '', bodyDigest: 'sha256:0', foreignCanaryHits: [] },
+          redirectCanaryOrigin: 'http://canary.invalid',
+        },
+      ],
+    })
+    assert.deepEqual(
+      posted.map(a => [a.kind, a.route, a.exchangeIds, a.origin]),
+      [['redirect_canary', 'GET /api/a', ['x1'], { kind: 'round', workerId: 'w1', roundId: 'r3' }]],
+    )
   })
 })
 

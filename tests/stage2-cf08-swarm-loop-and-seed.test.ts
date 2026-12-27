@@ -220,7 +220,10 @@ describe('(f) a board post that used up the Root wait never strands finish_scan'
         const lead = {
           command: "kovo-board lead items --route 'GET /items' 'answers every persona'",
         }
-        return turn === 0 ? reply('', 'bash', lead) : reply('items covered')
+        if (turn === 0) return reply('', 'bash', lead)
+        // The lead alone never wakes the Root's wait; this note does.
+        if (turn === 1) return reply('', 'bash', { command: 'kovo-board note items half read' })
+        return reply('items covered')
       }
       if (id === 'w2') return reply('lead left open') // the prover the host starts on that lead
       if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
@@ -230,7 +233,7 @@ describe('(f) a board post that used up the Root wait never strands finish_scan'
       else held.push(tool)
       return finish()
     }, 1)
-    assert.match(waited, /"board_post"/, 'the only wait woke on the lead')
+    assert.match(waited, /"board_post"/, 'the only wait woke on the note')
     assert.match(waited, /"reports": \[\]/, 'before the child settled')
     assert.equal(held.length, 2, 'one held finish_scan per worker, never one per poll')
     assert.match(held[0]!, /finish_scan not applied: .*wait_for_workers delivers them/)

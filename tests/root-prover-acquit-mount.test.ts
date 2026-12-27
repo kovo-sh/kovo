@@ -22,6 +22,8 @@ import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-boar
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type { WireAnomalyKind } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import { operationKey } from './helpers/branded-seams.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { discoveredRoutes } from './helpers/route-coverage.ts'
 import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
@@ -266,19 +268,32 @@ describe('board acquittals', () => {
     assert.equal(h.wire('w2', '1', 'r9'), 0)
   })
 
-  it('on source: a rejected proof does not block it, a standing wire anomaly does', t => {
+  it('on source: a rejected proof does not block it, a wire anomaly on its route does', t => {
     const h = harness(t)
     h.post('thin check')
     h.run('w2', 'claim', '1')
     h.board.leads.observeProof('w2', ['r1'], OPEN_REJECT)
     assert.equal(h.source('1').exitCode, 0)
+    const anomaly = (kind: WireAnomalyKind) =>
+      h.board.leads.observeAnomaly({
+        ...{ kind, route: operationKey(ROUTE), detail: 'split', exchangeIds: ['x1'] },
+        servedBy: { origin: ORIGIN, target: true },
+        origin: { kind: 'round', workerId: 'w1', roundId: 'r1' },
+      })
+    // A coverage fact bars nothing.
+    anomaly('unexplored_template')
     h.post('second hypothesis')
     h.run('w2', 'claim', '2')
-    h.post('host fact')
-    h.board.leads.bindWireFact(3, 'principal_split')
-    const blocked = h.source('2')
+    assert.equal(h.source('2').exitCode, 0)
+    h.post('third hypothesis')
+    h.run('w2', 'claim', '3')
+    anomaly('principal_split')
+    const blocked = h.source('3')
     assert.equal(blocked.exitCode, 2)
-    assert.match(blocked.text, /already answered anomalously on .* \(lead #3\)/)
+    assert.match(
+      blocked.text,
+      /already answered anomalously on .* \(principal_split exchanges=x1\)/,
+    )
   })
 })
 
