@@ -64,7 +64,7 @@ test('the longest wait counts, other origins never do, and a later accepted sign
     status,
     requestHeaders: { 'content-type': 'application/json' },
     responseHeaders: headers,
-    requestBody: JSON.stringify({ email: value }),
+    requestBody: { kind: 'text', text: JSON.stringify({ email: value }) },
   })
   const read = exchanges =>
     signInRateLimit({
