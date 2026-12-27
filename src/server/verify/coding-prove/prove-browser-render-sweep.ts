@@ -341,11 +341,17 @@ export interface RenderSweepHost {
   readonly emitCounter: (name: string) => void
 }
 
+/** A pre-write twin visit that gave no render, by why (a halt ends the capture: it counts once, for every URL left). */
+const countDroppedTwin = (
+  host: RenderSweepHost,
+  reason: RenderSweepInconclusive | Exclude<RenderSweepHalt, 'complete'>,
+): void => host.emitCounter(`coding_prove.browser_render_sweep.prewrite_twin_dropped.${reason}`)
+
 /**
  * Capture every distinct viewer's clean twins before the write (the sweep renders as each, and a live page may judge
  * any), only on read templates whose exact URL (so the same route template) the ledger shows that viewer fetched
  * 2xx before the write: the twin renders a page that viewer already renders, whatever its path parameters. A template
- * whose twin visit is unsafe, failed, or out of budget gets none.
+ * whose twin visit is unsafe, failed, or out of budget gets none, and is counted by that reason.
  */
 export async function capturePrewriteTwins(
   host: RenderSweepHost,
@@ -364,8 +370,19 @@ export async function capturePrewriteTwins(
     for (const url of urls) {
       if (!fetchedBeforeWriteBy(viewer, url)) continue
       const settled = await visitSafely(host, viewer, url)
-      if (settled.kind === 'halted') break capture
-      if (settled.kind === 'rendered') twins.set(url, settled.render)
+      switch (settled.kind) {
+        case 'rendered':
+          twins.set(url, settled.render)
+          break
+        case 'inconclusive':
+          countDroppedTwin(host, settled.reason)
+          break
+        case 'halted':
+          countDroppedTwin(host, settled.halt)
+          break capture
+        default:
+          assertNever(settled, 'VisitSettlement')
+      }
     }
   }
   return new PrewriteTwins(writer, host.exchanges.length, byViewer)
