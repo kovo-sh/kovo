@@ -309,6 +309,24 @@ function wireLeaves(root: unknown, canaries: Set<string>): ReadonlySet<string> |
   return out
 }
 
+/**
+ * One case-uniform ASCII-letter token (all lower, all upper, or first-upper-rest-lower): the shape of a word of running
+ * text. A digit, a delimiter or an inner case change makes it an id candidate. Free text only, never a JSON leaf.
+ */
+function isPlainProseWord(v: string): boolean {
+  let lower = 0
+  let upper = 0
+  for (let i = 0; i < v.length; i += 1) {
+    const c = v.charCodeAt(i)
+    if (c >= 97 && c <= 122) lower += 1
+    else if (c >= 65 && c <= 90) upper += 1
+    else return false
+  }
+  if (lower === 0 || upper === 0) return true
+  const first = v.charCodeAt(0)
+  return upper === 1 && first >= 65 && first <= 90
+}
+
 /** The `ID_CHAR_RE` runs, whole dotted / colon ids and mailboxes of a text that is no JSON document. */
 const idRuns = (text: string): readonly string[] => [
   // @syntactic-regex: lexer `ID_CHAR_RE` — splits on its complement
@@ -318,26 +336,34 @@ const idRuns = (text: string): readonly string[] => [
   ...extractMailboxes(text),
 ]
 /**
+ * Event data is its JSON document (every copy of a repeated key), else each of its lines read the same way (one event may
+ * hold one document per line), else its bare id runs and mailboxes. Only malformed text is prose whose plain words name
+ * nobody (recall-7568e8449c: `Connected to notifications`): a document cut short keeps every run (fail closed).
+ */
+function eventDataPlane(text: string): unknown {
+  const doc = parseWireJsonText(text)
+  if (doc.kind === 'unique') return doc.value
+  if (doc.kind === 'duplicate_key') return orderedJsonReading(doc)
+  if (doc.reason === 'truncated') return idRuns(text)
+  if (text.includes('\n'))
+    return text
+      .split('\n')
+      .filter(line => line !== '')
+      .map(eventDataPlane)
+  return doc.reason === 'malformed' ? idRuns(text).filter(v => !isPlainProseWord(v)) : idRuns(text)
+}
+
+/**
  * P0 c0dd4fba83 (WCC-03): the leaf plane of one response, as {@link wireLeaves} walks it. A decoded body is its own plane.
  * An event stream has no decoded body, so every event is read, a push beside the reply included, and so is an event the
- * bytes end inside: an unread event would hide a minted value (fail closed). Event data is its JSON document (every copy of
- * a repeated key), else its bare id runs and mailboxes. The closing empty `data` event reads the id of a last event that
- * carried no data. Any other text holds no event and adds no leaf.
+ * bytes end inside: an unread event would hide a minted value (fail closed). The closing empty `data` event reads the id of
+ * a last event that carried no data. Any other text holds no event and adds no leaf.
  */
 function leafPlane(x: ProvenanceExchange): unknown {
   if (x.responseJson !== undefined || x.responseText === null) return x.responseJson
   return new SseStreamParser()
     .push(`${x.responseText}\n\ndata\n\n`)
-    .map(({ data, lastEventId }) => {
-      const doc = parseWireJsonText(data)
-      const read =
-        doc.kind === 'unique'
-          ? doc.value
-          : doc.kind === 'duplicate_key'
-            ? orderedJsonReading(doc)
-            : idRuns(data)
-      return [lastEventId, read]
-    })
+    .map(({ data, lastEventId }) => [lastEventId, eventDataPlane(data)])
 }
 
 /** M5 + H2 causal grant provenance over one sealed timeline: the first veto, or `null` when the wire grants nothing. */
