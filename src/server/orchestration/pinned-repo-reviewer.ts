@@ -10,11 +10,16 @@
  *     same export onto the pass's own plane; a graph that cannot be built fails open to `rg`;
  *   - the conversation ends when the caller's `ReviewSubmissions` accept a verdict call (or on a second text-only
  *     turn: the first gets ONE `[host notice]` asking for a tool call, and a reply cut at the output ceiling continues);
+ *   - it also ends `unfinished` on zero progress: a rejection repeated with no `bash` call in between
+ *     (`verdict-submissions.ts`), or more than `SWARM_EMPTY_RESPONSE_RETRIES` cut replies in a row without a tool call;
+ *   - every conversation and span-claim check of the pass shares one turn-driver substrate, so one stall or dead profile
+ *     is seen by all, and a lone profile's transient failures are re-sent `defaultMaxTransportRetries` times;
  *   - once the pass wall enters its wrap-up window ONE `[host notice]` is appended (earlier turns untouched); no turn
  *     or call count is ever capped: the operator budget (`checkRunLimit`) and the pass wall are the only limits.
  * It imports no tier's verdict, gate or store (`scripts/static-invariants/tier3-source-evidence-isolation.mts`): the
  * caller passes its brief and submission handling in, and settles the returned end itself.
  */
+import { SWARM_EMPTY_RESPONSE_RETRIES } from '../core/budgets/run-safety-budgets-swarm.ts'
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { Tier2AttorneyConfig } from '../core/config/index.ts'
 import { assertTier2AttorneyNotAnthropic } from '../core/config/schema.ts'
@@ -28,7 +33,11 @@ import { LENGTH_CONTINUATION_NOTICE } from '../engine/coding-swarm/worker-turn-s
 import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
 import { resolveLiveSandboxReplCapacity } from '../engine/live-adapters.ts'
 import { assertRunLimit, checkRunLimit } from '../engine/live-egress.ts'
-import { createV9TurnDriver } from '../engine/live-turn-driver.ts'
+import {
+  createTurnDriverSubstrate,
+  createV9TurnDriver,
+  type V9TurnDriverDeps,
+} from '../engine/live-turn-driver.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
 import { resolveSwarmContextBudget } from '../engine/swarm-worker.ts'
 import { createWorkerShellPool } from '../engine/worker-shell-pool.ts'
@@ -38,6 +47,8 @@ import {
 } from '../provider-runtime-policy.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { resolveProfilePoolForRole } from '../runtime/llm/model-settings.ts'
+import { defaultMaxTransportRetries } from '../runtime/llm/provider-core-options.ts'
+import type { ReviewWallEnd } from '../verify/policy-corroboration/host-review-fault.ts'
 import { exportPinnedTree, type PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
 import type { PriorExchangeBody } from '../verify/policy-corroboration/prior-exchange-bodies.ts'
 import { packetOf } from '../verify/policy-corroboration/review-packet.ts'
@@ -49,7 +60,7 @@ import {
   createPinnedCodeGraph,
 } from './judged-attorney-shell.ts'
 import type { RunSession } from './run-session.ts'
-import { ReviewWallExhaustedError, withRefusalCause } from './review-failure.ts'
+import { orWallEnd, ReviewWallExhaustedError, withRefusalCause } from './review-failure.ts'
 import { openReviewerConversations } from './reviewer-conversation.ts'
 import { liveSpanClaimCheckOf, type SpanClaimMessages } from './run-session-span-claims.ts'
 
@@ -84,6 +95,8 @@ export function reviewEvent(
 export interface ReviewWall {
   readonly signal: Phase2AbortSignal
   readonly deadlineMs: number
+  /** Abort the wall now if its deadline passed: the limit checks see the deadline a tick before the timer fires. */
+  readonly expireIfDue: () => void
   readonly end: () => void
 }
 
@@ -94,14 +107,14 @@ export function openReviewWall(
 ): ReviewWall {
   const wall = new AbortController()
   const deadlineMs = parent.runtime.wallNow() + maxWallMs
-  const timer = parent.runtime.schedule(
-    maxWallMs,
-    () => wall.abort(new ReviewWallExhaustedError()),
-    'ref',
-  )
+  const expire = (): void => wall.abort(new ReviewWallExhaustedError())
+  const timer = parent.runtime.schedule(maxWallMs, expire, 'ref')
   return {
     signal: brandPhase2AbortSignal(AbortSignal.any([parent.signal, wall.signal])),
     deadlineMs,
+    expireIfDue: () => {
+      if (parent.runtime.wallNow() >= deadlineMs) expire()
+    },
     end: () => {
       timer.dispose()
       wall.abort(new Error('Post-loop review ended'))
@@ -132,6 +145,8 @@ export interface ReviewPassWindow {
   readonly leadCount: number
   readonly signal: Phase2AbortSignal
   readonly deadlineMs: number
+  /** The wall's own `expireIfDue`. */
+  readonly expireWallIfDue: () => void
   readonly maxWallMs: number
   /** Records the pass; it adds nothing to a brief or a message. */
   readonly timeline: ReviewTimeline
@@ -168,6 +183,8 @@ export interface ReviewSubmissions<End> {
   ) =>
     | { readonly kind: 'accepted'; readonly end: End }
     | { readonly kind: 'rejected'; readonly toolResult: string }
+  /** One turn's tool calls are all answered; `explored`: a `bash` call was among them. */
+  readonly turnEnded: (explored: boolean) => void
   /** What the conversation settles with when it ends without an accepted call. */
   readonly unfinished: () => End
 }
@@ -187,7 +204,7 @@ export interface BoundPinnedRepoReviewer {
     brief: PinnedReviewBrief,
     submissions: ReviewSubmissions<End>,
     signal: AbortSignal,
-  ) => Promise<End>
+  ) => Promise<End | ReviewWallEnd>
   /** The fresh-context span-claim check on the same pool (`messagesOf` states the claims). */
   readonly spanClaimsOf: (
     messagesOf: (input: SpanClaimCheckInput) => SpanClaimMessages,
@@ -360,11 +377,22 @@ export function bindPinnedRepoReviewer(
   const { runtime: hostRuntime, storage } = graph
   const limits = { signal, storage, runtime: hostRuntime }
   const deadline = (): number => horizon.deadlineMs
+  /** The pass's limits; a passed deadline aborts the shared wall on the same tick, so every sibling settles with it. */
+  const checkLimit = (): ReturnType<typeof checkRunLimit> => {
+    const reason = checkRunLimit(limits, run.id, metrics, deadline)
+    if (reason === 'timed_out') input.expireWallIfDue()
+    return reason
+  }
+  const assertLimit = (): void => {
+    checkLimit()
+    assertRunLimit(limits, run.id, metrics, deadline)
+  }
+  const substrate = createTurnDriverSubstrate({ storage, run, runtime: hostRuntime, metrics })
   const bashTool = ATTORNEY_BASH_TOOL
   const bashPiTool = attorneyBashPiToolOf(bashTool)
   /** One LLM port over the attorney pool whose turn driver declares exactly `tools` (reviewer or span-claim check). */
   const llmOf = (
-    tools: Parameters<typeof createV9TurnDriver>[0]['tools'],
+    { tools, purpose }: Required<Pick<V9TurnDriverDeps, 'tools' | 'purpose'>>,
     callSignal: AbortSignal,
   ): ReturnType<typeof createSeamLlmPort> => {
     const port = createSeamLlmPort(
@@ -379,8 +407,11 @@ export function bindPinnedRepoReviewer(
           metrics,
           horizon,
           tools,
-          checkRunLimit: () => checkRunLimit(limits, run.id, metrics, deadline),
-          assertRunLimit: () => assertRunLimit(limits, run.id, metrics, deadline),
+          purpose,
+          substrate,
+          maxTransportRetries: defaultMaxTransportRetries,
+          checkRunLimit: checkLimit,
+          assertRunLimit: assertLimit,
         }),
         model: runtime.model,
         contextWindow: resolveSwarmContextBudget(runtime.contextBudget).effectiveContextWindow,
@@ -403,15 +434,15 @@ export function bindPinnedRepoReviewer(
     runtime: hostRuntime,
     timeline: input.timeline,
   })
-  const review = async <End>(
+  const converse = async <End>(
     brief: PinnedReviewBrief,
     submissions: ReviewSubmissions<End>,
     callSignal: AbortSignal,
   ): Promise<End> => {
     // A spent operator budget opens no review: the refusal is the conversation's failure.
-    assertRunLimit(limits, run.id, metrics, deadline)
+    assertLimit()
     const verdictTool = brief.verdictTool
-    const llm = llmOf([bashPiTool, verdictTool], callSignal)
+    const llm = llmOf({ tools: [bashPiTool, verdictTool], purpose: 'worker' }, callSignal)
     const bash = await shell.open(brief.priorBodies)
     const conversation = conversations.open(packetOf(brief))
     const tell = (content: string): void => {
@@ -426,6 +457,7 @@ export function bindPinnedRepoReviewer(
       const conversationId = `${reviewerId}.${brief.leadId}`
       let wrapUpNoticed = false
       let textOnlyNoticed = false
+      let cutStreak = 0
       for (let turn = 0; ; turn++) {
         const notice = wrapUpNoticed
           ? null
@@ -456,14 +488,18 @@ export function bindPinnedRepoReviewer(
         if (res.toolCalls.length === 0) {
           // Cut at the provider's output ceiling: nothing was concluded, so the reply continues (never a text-only turn).
           if (res.finishReason === 'length') {
+            cutStreak += 1
+            if (cutStreak > SWARM_EMPTY_RESPONSE_RETRIES) return submissions.unfinished()
             tell(LENGTH_CONTINUATION_NOTICE)
             continue
           }
+          cutStreak = 0
           if (textOnlyNoticed) return submissions.unfinished()
           tell(reviewTextOnlyNoticeOf(bashTool.function.name, verdictTool.name))
           textOnlyNoticed = true
           continue
         }
+        cutStreak = 0
         for (const call of res.toolCalls) {
           const { name, arguments: raw } = call.function
           let content: string
@@ -485,6 +521,7 @@ export function bindPinnedRepoReviewer(
           messages.push({ role: 'tool', tool_call_id: call.id, content })
           conversation.toolResult(call, content)
         }
+        submissions.turnEnded(res.toolCalls.some(c => c.function.name === bashTool.function.name))
       }
     } finally {
       conversation.end()
@@ -493,8 +530,14 @@ export function bindPinnedRepoReviewer(
   return {
     kind: 'bound',
     model: lead!.model,
-    review,
-    spanClaimsOf: messagesOf => liveSpanClaimCheckOf((tool, s) => llmOf([tool], s), messagesOf),
+    review: (brief, submissions, callSignal) =>
+      orWallEnd(() => converse(brief, submissions, callSignal)),
+    // One question, one report: a judge's windows, never a coding worker's.
+    spanClaimsOf: messagesOf =>
+      liveSpanClaimCheckOf(
+        (tool, s) => llmOf({ tools: [tool], purpose: 'dedupe-judge' }, s),
+        messagesOf,
+      ),
     spendUsd: () => metrics.costUsd,
     poolStats: () => {
       const { created, dedicated, waiting } = shells.stats()

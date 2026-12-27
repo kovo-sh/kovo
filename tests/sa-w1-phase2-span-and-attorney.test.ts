@@ -22,6 +22,7 @@ import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { prepareCalls, serverResponseSink, writeSseReply } from '../scripts/lib/synth-llm/wire.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { SWARM_EMPTY_RESPONSE_RETRIES } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { bindPinnedRepoReviewer } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -255,6 +256,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
     leadCount: 1,
     signal: brandPhase2AbortSignal(signal),
     deadlineMs: Date.now() + 600_000,
+    expireWallIfDue: () => undefined,
     maxWallMs: 600_000,
     reviewerId: 'tier2-attorney',
     sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
@@ -283,6 +285,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
       },
       {
         submit: () => ({ kind: 'accepted', end: 'verdict' }),
+        turnEnded: () => undefined,
         unfinished: () => 'unfinished',
       },
       signal,
@@ -311,6 +314,15 @@ describe('F-13: the reviewer recovers from a turn without a tool call', () => {
     assert.match(notices[1]!, /cut off at the output-token limit/)
     assert.match(notices[2]!, /Call bash to keep reading or submit_verdict/)
     assert.doesNotMatch(notices[2]!, /VIOLATED|INTENTIONALLY|INSUFFICIENT/)
+  })
+
+  test('a model that only ever gets cut off ends unfinished after the registered streak', async t => {
+    const run = await reviewerOver(t, () => ({
+      text: 'The handler',
+      fault: { kind: 'incomplete_truncated' },
+    }))
+    assert.equal(await run.review(), 'unfinished')
+    assert.equal(run.bodies.length, SWARM_EMPTY_RESPONSE_RETRIES + 1)
   })
 
   test('the second text-only turn ends the review without a verdict', async t => {

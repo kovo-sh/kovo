@@ -65,7 +65,9 @@ function cutProbeJsonOf(probe: SpanClaimProbe, scope: CutScope, chars: number): 
   return JSON.stringify(
     {
       ...cutSides(probe, claimChars),
-      timeline: probe.timeline.map(t => cutSides(t, t.slot === 'prior' ? chars : claimChars)),
+      timeline: probe.timeline.map(t =>
+        'same_as_top_level_probe' in t ? t : cutSides(t, t.slot === 'prior' ? chars : claimChars),
+      ),
       actorIdentity: probe.actorIdentity.map(read => cutSides(read, chars)),
     },
     null,

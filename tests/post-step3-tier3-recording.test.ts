@@ -317,6 +317,7 @@ test('every message to a reviewer and the fact checker is byte-identical with re
       }),
       ...{ config: { kind: 'run_pool' }, repo, leadCount: 1, signal, timeline },
       ...{ deadlineMs: Date.now() + 600_000, maxWallMs: 600_000 },
+      expireWallIfDue: () => undefined,
     })
     assert.ok(binding.kind === 'bound')
     const summary = await runTier2JudgedPass({

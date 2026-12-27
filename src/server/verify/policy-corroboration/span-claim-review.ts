@@ -79,7 +79,9 @@ export async function checkSpanClaims(
       pass.signal,
       checking.watch,
     )
-    checking.ended(finding)
+    if (finding.kind === 'wall_exhausted')
+      checking.failed(new Error('The review wall ended before the check answered.'))
+    else checking.ended(finding)
     return finding
   } catch (err) {
     checking.failed(err)

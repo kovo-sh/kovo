@@ -4,12 +4,35 @@ import type { V9TerminationReason } from '../engine/live-bootstrap.ts'
 import { RunLimitError, runLimitErrorOf } from '../engine/run-limit-error.ts'
 import { isRunRefusal } from '../core/budgets/turn-gate.ts'
 import { BudgetExceededError, ProviderFailureError } from '../runtime/llm/provider.ts'
+import {
+  REVIEW_WALL_END,
+  type ReviewWallEnd,
+} from '../verify/policy-corroboration/host-review-fault.ts'
 
 /** The review pass's one registered wall ran out. */
 export class ReviewWallExhaustedError extends Error {
   override readonly name = 'ReviewWallExhaustedError'
   constructor() {
     super('Post-loop review wall budget exhausted')
+  }
+}
+
+const isDurationLimit = (error: unknown): boolean =>
+  error instanceof RunLimitError && error.code === 'run_duration_limit'
+
+/** Whether the pass's wall ended the step that threw `error`: a spent budget, an abort and every real fault are not it. */
+export function isWallExhaustedError(error: unknown): boolean {
+  if (error instanceof ReviewWallExhaustedError || isDurationLimit(error)) return true
+  return isRunRefusal(error) && error instanceof Error && isDurationLimit(error.cause)
+}
+
+/** `step`, ending `wall_exhausted` instead of throwing when the pass wall is what stopped it. */
+export async function orWallEnd<T>(step: () => Promise<T>): Promise<T | ReviewWallEnd> {
+  try {
+    return await step()
+  } catch (error) {
+    if (isWallExhaustedError(error)) return REVIEW_WALL_END
+    throw error
   }
 }
 

@@ -12,6 +12,9 @@
  * ends the conversation without a verdict (it abstains). Only an acquittal or `INSUFFICIENT_EVIDENCE` may follow, so the
  * fact can never be flipped until the same conviction passes.
  *
+ * A rejection repeated word for word in a later turn, with no `bash` call since the first, is zero progress: the model
+ * neither read more nor fixed what it was told, so the conversation ends `unfinished`.
+ *
  * A structurally valid verdict that the host gate would settle `abstain.span_unverified` (every other condition met,
  * one or more cited spans fail to resolve at the pinned intake commit) is answered once with a tool result naming each
  * rejected `path:start-end`, the attestor's reason and, for an out-of-range span, the committed file's line count. The
@@ -51,6 +54,8 @@ export interface VerdictSubmissions {
    * conversation, `rejected` is its tool result.
    */
   readonly submit: (turnToolCalls: number, rawArguments: string) => SubmitVerdictCall
+  /** One turn's tool calls are all answered; `explored`: a `bash` call was among them. */
+  readonly turnEnded: (explored: boolean) => void
   /** What the conversation settles with when it ends without an accepted call. */
   readonly unfinished: () => AttorneyInvocation
 }
@@ -109,6 +114,11 @@ export function createVerdictSubmissions(
   let lastRejected: AttorneyInvocation | null = null
   let spanRetry: SpanRetry = 'available'
   let admission: Admission = { kind: 'none' }
+  /** The rejection this turn got, and the one an earlier turn got with no exploration since (`null`: none). */
+  let turnRejection: string | null = null
+  let standingRejection: string | null = null
+  const unfinished = (): AttorneyInvocation =>
+    lastRejected ?? { kind: 'no_verdict', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` }
   const read = (rawArguments: string) => {
     const checked = checkSubmitVerdictCall(brief, rawArguments)
     const decoded =
@@ -117,46 +127,58 @@ export function createVerdictSubmissions(
         : null
     return { checked, decoded, admitted: decoded === null ? null : selfContradictionOf(decoded) }
   }
+  const check = (turnToolCalls: number, rawArguments: string): SubmitVerdictCall => {
+    const { checked, decoded, admitted } = read(rawArguments)
+    if (turnToolCalls !== 1) {
+      if (admitted !== null && admission.kind === 'none')
+        admission = { kind: 'admitted', detail: admitted }
+      return notSoleCall(turnToolCalls)
+    }
+    // A conviction that only lacks a citation role is still a conviction (nothing else earns that reason).
+    const convicts =
+      (decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED') ||
+      (decoded?.kind === 'fact_rejected' && decoded.fault === 'missing_role')
+    if (admission.kind === 'admitted' && (admitted !== null || convicts))
+      return stickyContradiction(admission.detail)
+    if (admitted !== null) admission = { kind: 'admitted', detail: admitted }
+    if (checked.kind === 'rejected') {
+      lastRejected = checked.invocation
+      return checked
+    }
+    // The decoder leaves a conviction citing nothing to the host gate (`no_citation`); while the model can still
+    // answer, it is told which roles are missing, exactly like a conviction citing one side.
+    const uncited =
+      decoded?.kind === 'parsed' ? missingRoleRejectionOf(decoded.reply, brief.scope) : null
+    if (uncited !== null) {
+      const { invocation } = checked
+      lastRejected = invocation
+      return {
+        kind: 'rejected',
+        toolResult: submitVerdictRejectionText(uncited, brief),
+        invocation,
+      }
+    }
+    if (spanRetry === 'spent' || checked.invocation.kind !== 'submitted') return checked
+    const retry = spanRetryTextOf(brief, source, checked.invocation.args)
+    if (retry === null) return checked
+    spanRetry = 'spent'
+    lastRejected = checked.invocation
+    return { kind: 'rejected', toolResult: retry, invocation: checked.invocation }
+  }
   return {
     submit: (turnToolCalls, rawArguments) => {
-      const { checked, decoded, admitted } = read(rawArguments)
-      if (turnToolCalls !== 1) {
-        if (admitted !== null && admission.kind === 'none')
-          admission = { kind: 'admitted', detail: admitted }
-        return notSoleCall(turnToolCalls)
-      }
-      // A conviction that only lacks a citation role is still a conviction (nothing else earns that reason).
-      const convicts =
-        (decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED') ||
-        (decoded?.kind === 'fact_rejected' && decoded.fault === 'missing_role')
-      if (admission.kind === 'admitted' && (admitted !== null || convicts))
-        return stickyContradiction(admission.detail)
-      if (admitted !== null) admission = { kind: 'admitted', detail: admitted }
-      if (checked.kind === 'rejected') {
-        lastRejected = checked.invocation
-        return checked
-      }
-      // The decoder leaves a conviction citing nothing to the host gate (`no_citation`); while the model can still
-      // answer, it is told which roles are missing, exactly like a conviction citing one side.
-      const uncited =
-        decoded?.kind === 'parsed' ? missingRoleRejectionOf(decoded.reply, brief.scope) : null
-      if (uncited !== null) {
-        const { invocation } = checked
-        lastRejected = invocation
-        return {
-          kind: 'rejected',
-          toolResult: submitVerdictRejectionText(uncited, brief),
-          invocation,
-        }
-      }
-      if (spanRetry === 'spent' || checked.invocation.kind !== 'submitted') return checked
-      const retry = spanRetryTextOf(brief, source, checked.invocation.args)
-      if (retry === null) return checked
-      spanRetry = 'spent'
-      lastRejected = checked.invocation
-      return { kind: 'rejected', toolResult: retry, invocation: checked.invocation }
+      const call = check(turnToolCalls, rawArguments)
+      if (call.kind === 'accepted') return call
+      if (call.toolResult === standingRejection)
+        return { kind: 'accepted', invocation: unfinished() }
+      turnRejection = call.toolResult
+      return call
     },
-    unfinished: () =>
-      lastRejected ?? { kind: 'no_verdict', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` },
+    turnEnded: explored => {
+      if (explored) standingRejection = null
+      else standingRejection = turnRejection ?? standingRejection
+      turnRejection = null
+    },
+    unfinished,
   }
 }

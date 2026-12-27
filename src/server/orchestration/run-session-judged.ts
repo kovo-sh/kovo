@@ -147,7 +147,7 @@ export const TIER2_JUDGED_EVENT = {
   skipped: 'policy.tier2_judged.skipped',
   leadAbstained: 'policy.tier2_judged.lead_abstained',
   leadJudged: 'policy.tier2_judged.lead_judged',
-  /** `{ leadId, reviewedAs, probeExchangeId }`: another lead's review argues the same probe exchange. */
+  /** `{ leadId, reviewedAs, probeExchangeId }`: another lead's review covers that shared probe exchange. */
   leadDeduplicated: 'policy.tier2_judged.lead_deduplicated',
 } as const
 
@@ -304,7 +304,7 @@ export const providerStrainOf =
 
 /** Everything one review pass decides on: the run's open leads, and every stored board lead (excluded, one timeline row each). */
 export interface Tier2JudgedPlan extends ReviewedRun {
-  /** The reviewable leads of `leadSet`, one per argued probe exchange (never empty). */
+  /** The reviewable leads of `leadSet`, one per overlapping probe evidence (never empty). */
   readonly leads: readonly StoredVerificationLead[]
   readonly boardLeads: readonly BoardLeadPost[]
   /** The pass's one registered wall (`resolveTier2JudgedWallMs` over the run wall and `leads`; opened after the seal). */
@@ -366,7 +366,7 @@ const sealedEffectsOf = ({ run, graph }: Tier2JudgedSession): SealedEffectSource
 })
 
 /**
- * `open` with one lead per probe exchange its review would argue (`oneReviewPerProbeExchange`). Each folded lead stays an
+ * `open` with one lead per overlapping probe evidence (`oneReviewPerProbeExchange`). Each folded lead stays an
  * internal one and leaves a `lead_deduplicated` event naming the review that covers it. A lead an earlier close acquitted
  * at `intakeHeadSha` covers none. A single lead reads nothing.
  */
@@ -394,7 +394,7 @@ function distinctReviewsOf(
     reviewEvent(
       session,
       TIER2_JUDGED_EVENT.leadDeduplicated,
-      'Another review argues the same probe exchange.',
+      'Another review covers a probe exchange of this lead.',
       { leadId: lead.id, reviewedAs: reviewedAs.id, probeExchangeId, ciExitPolicy: 0 },
     )
   return leads
@@ -498,6 +498,7 @@ export async function startTier2JudgedPass(
         leadCount: caseCount,
         signal,
         deadlineMs,
+        expireWallIfDue: wall.expireIfDue,
         maxWallMs,
         timeline,
       })
@@ -697,6 +698,7 @@ export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBi
             ? { kind: 'accepted', end: checked.invocation }
             : { kind: 'rejected', toolResult: checked.toolResult }
         },
+        turnEnded: submissions.turnEnded,
         unfinished: submissions.unfinished,
       },
       signal,

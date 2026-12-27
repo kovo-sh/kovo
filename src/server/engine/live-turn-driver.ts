@@ -10,7 +10,9 @@
  * stall trip preempts sibling attempts still waiting on the same profile without any streamed content.
  */
 import { normalizeContext, type Tool } from '@earendil-works/pi-ai'
-import { overflowHalveWindow, providerOptionsFor, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
+import {
+  overflowHalveWindow, type ProviderCallPurpose, providerOptionsFor, resolveProviderRuntimePolicy,
+} from '../provider-runtime-policy.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { BudgetExceededError, classifyProviderFailure, ProviderFailureError } from '../runtime/llm/provider.ts'
@@ -24,7 +26,7 @@ import { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
 import type { Run, Store } from '../store.ts'
 import { createKvPrefixGuard, type KvPrefixTelemetry } from './live-turn-kv-prefix.ts'
 import { createCassetteRecorder } from './cassette.ts'
-import { computeProviderRetryBackoffMs } from '../runtime/llm/retry-backoff.ts'
+import { computeProviderRetryBackoffMs, shouldRetryProviderTransport } from '../runtime/llm/retry-backoff.ts'
 import { v9SessionKey } from './v9-session-key.ts'
 import type { ContextTurnUsage } from './swarm-worker.ts'
 import { estimatePromptTokens } from './prompt-budget.ts'
@@ -39,6 +41,7 @@ import type { ContextMessage, Option7TurnDriver, Option7TurnRequest } from './en
 import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from '../runtime/llm/provider-circuit.ts'
 import { runProviderCircuit } from './run-provider-circuit.ts'
+import { RunLimitError } from './run-limit-error.ts'
 import {
   hopCauseOf, hopFailoverCounter, type InFlightAttempt, PREEMPTED_MESSAGE, PROVIDER_FAILOVER_SIBLING_PREEMPTED_COUNTER,
   preemptSilentSiblings,
@@ -100,6 +103,30 @@ export interface V9TurnDriverDeps {
   readonly assertRunLimit: () => void
   /** Caller-owned provider tool surface (`kovo seed synthesize`); absent: `OPTION7_PI_TOOLS` (every scan caller). */
   readonly tools?: readonly Tool[]
+  /** What the turns are for, when the tool surface does not say it (a one-shot judge offering its report tool). */
+  readonly purpose?: ProviderCallPurpose
+  /** Re-sends of one turn to a lone profile after a transient failure; absent: until the run horizon ends. */
+  readonly maxTransportRetries?: number
+  /** Provider state shared with the sibling drivers of one pass; absent: this driver's own. */
+  readonly substrate?: TurnDriverSubstrate
+}
+
+/** What concurrent drivers of one pass must agree on: who is in flight, which profiles are dead, and unpersisted spend. */
+export interface TurnDriverSubstrate {
+  readonly inFlight: Map<string, Set<InFlightAttempt>>
+  /** Auth / quota-dead profiles: routed around while a non-hard sibling remains (one 402 never ends a turn). */
+  readonly hardFailed: HardFailedProfiles
+  readonly spend: LlmSpendLedger
+}
+
+export function createTurnDriverSubstrate(
+  deps: Pick<V9TurnDriverDeps, 'storage' | 'run' | 'runtime' | 'metrics'>,
+): TurnDriverSubstrate {
+  return {
+    inFlight: new Map(),
+    hardFailed: new HardFailedProfiles(deps.runtime),
+    spend: createLlmSpendLedger(deps.storage, deps.run.id, f => bumpTraceCounter(deps, LLM_SPEND_PERSIST_FAILED_COUNTER, f)),
+  }
 }
 
 /** True for empty-tool turns whose prompts must never poison normal exploration turns. */
@@ -145,7 +172,9 @@ const TRACE_COUNTER_EVENT = 'v9.turn.trace_counter'
  * Bump a C17 live-trace counter on `metrics.traceCounters` and surface it as a durable {@link TRACE_COUNTER_EVENT}: every
  * truncation (rare; carries the clipped field) and every power-of-two milestone of other counters (log-bounded volume).
  */
-function bumpTraceCounter(deps: V9TurnDriverDeps, key: string, detail: Readonly<Record<string, unknown>> = {}): void {
+function bumpTraceCounter(
+  deps: Pick<V9TurnDriverDeps, 'storage' | 'run' | 'metrics'>, key: string, detail: Readonly<Record<string, unknown>> = {},
+): void {
   const counters = deps.metrics.traceCounters ??= {}
   const count = counters[key] = (counters[key] ?? 0) + 1
   if (key !== ASSISTANT_OUTPUT_TRUNCATED_COUNTER && (count & (count - 1)) !== 0) return
@@ -213,7 +242,7 @@ async function runCandidateAttempt(
   const attemptStartMs = attempt.startedAtMs
   const oneShotPlanner = isOneShotPlannerRequest(req)
   const timeouts = resolveV9TurnTimeouts(candidate, remainingMs, deps.turnTimeouts, {
-    isOneShotPlanner: oneShotPlanner, hasBackup, uncachedPromptTokens: prefill.uncachedPromptTokens,
+    ...(deps.purpose ? { purpose: deps.purpose } : {}), isOneShotPlanner: oneShotPlanner, hasBackup, uncachedPromptTokens: prefill.uncachedPromptTokens,
     rollingLatencyP99Ms: prefill.rollingLatencyP99Ms,
   })
   let usage: ContextTurnUsage | undefined
@@ -253,7 +282,7 @@ async function runCandidateAttempt(
       providerFailure: typed, elapsedMs,
     }
   }
-  const options = providerOptionsFor(deps.run.id, 'tactical', 'worker', {
+  const options = providerOptionsFor(deps.run.id, 'tactical', deps.purpose ?? 'worker', {
     runtime: deps.runtime, signal: attemptSignal, secrets: deps.secrets,
     // An aborted / preempted attempt bills this profile's warm served prefix at the cached rate, not the full prompt.
     ...(prefill.cachedPromptTokens > 0 ? { estimatedCachedInputTokens: prefill.cachedPromptTokens } : {}),
@@ -339,6 +368,8 @@ async function runCandidateAttempt(
   } catch (err) {
     const elapsedMs = Math.round(deps.runtime.monotonicNow() - attemptStartMs)
     if (err instanceof BudgetExceededError) { deps.metrics.terminationReason = 'budget_exhausted'; return { ok: false, terminated: true, elapsedMs } }
+    // `assertRunLimit` already latched why: the run refused this send, the provider never failed it.
+    if (err instanceof RunLimitError) return { ok: false, terminated: true, elapsedMs }
     if (deps.signal.aborted || deps.horizon.remainingMs() <= 0) {
       deps.metrics.terminationReason = deps.horizon.remainingMs() <= 0 ? 'timed_out' : 'aborted'
       return { ok: false, terminated: true, elapsedMs }
@@ -400,7 +431,7 @@ function resolveCassetteOrigins(deps: V9TurnDriverDeps): string[] {
 
 /** Build the resilient Option 7 turn driver with circuit-breaker failover and bounded turn timeouts. */
 export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
-  const spend = createLlmSpendLedger(input.storage, input.run.id, f => bumpTraceCounter(input, LLM_SPEND_PERSIST_FAILED_COUNTER, f))
+  const { inFlight, hardFailed, spend } = input.substrate ?? createTurnDriverSubstrate(input)
   const deps: V9TurnDriverDeps = { ...input, ...spend.guardRunLimits(input) }
   const { llmCassettePlaybackPath: playbackPath, llmCassetteRecordPath: recordPath } = readEngineRunConfig()
   if (playbackPath) throw new Error('KOVO_LLM_CASSETTE_PLAYBACK in-process playback is retired: replay cassettes over the real /v1/responses SSE wire with Synth-LLM replayCassettePolicy.')
@@ -417,9 +448,6 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
   const kvPrefix = createKvPrefixGuard()
   /** Estimated prompt tokens of each conversation's last served request per profile (bounded by conversations x pool). */
   const servedPromptTokens = new Map<string, number>()
-  const inFlight = new Map<string, Set<InFlightAttempt>>()
-  /** Run-scoped auth / quota-dead profiles: routed around while a non-hard sibling remains (one 402 never ends a turn). */
-  const hardFailed = new HardFailedProfiles(deps.runtime)
   /** Failback demotion lives in the run-shared circuit (ONE state machine); this sink only reports its transitions. */
   const failback: FailbackTelemetrySink = {
     storage: deps.storage, run: deps.run, bumpCounter: (key, detail) => bumpTraceCounter(deps, key, detail),
@@ -473,8 +501,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     noteFailbackDemotedLead(failback, req, failbackDemoted)
     noteFailbackPinReleased(failback, req, failbackReleased)
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
-    // A lone-profile pool re-sends every transient failure to it, bounded only by the run horizon, aborts and backoff;
-    // a multi-profile pool walks its routed hops, then waits (horizon-bounded) for any untried cooling sibling before
+    // A lone-profile pool re-sends every transient failure to it, bounded by the run horizon, aborts, backoff and the
+    // caller's `maxTransportRetries`; a multi-profile pool walks its routed hops, then waits (bounded) for any untried cooling sibling before
     // exhausting them throws the typed failure the engine isolates.
     const single = deps.pool.length === 1
     const plan = [...ordered]
@@ -587,7 +615,11 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       const transient = outcome.retryable === true && outcome.hard !== true && (outcome.providerFailure != null || kind === 'stall_timeout')
       // Every profile has the same request size limit, so an oversized turn is not sent to the next one either.
       if (kind === 'request_size_limit' || (single && !transient)) break
-      if (single) plan.push(candidate) // horizon-bounded: the loop head ends the re-sends at the deadline / abort
+      // The loop head ends the re-sends at the deadline / abort; a caller's retry budget ends them with the typed failure.
+      if (single && (deps.maxTransportRetries === undefined || shouldRetryProviderTransport({
+        retryable: transient, hard: outcome.hard === true, isLastCandidate: true, transientAttempts: i,
+        maxTransportRetries: deps.maxTransportRetries,
+      }))) plan.push(candidate)
       const nextCandidate = plan[i + 1]
       // A single-profile plan re-sends to the SAME profile (a retry); a multi-profile plan hops to the next one. A
       // preempted hop is one coordinated switch off the sibling's single fault (the cascade counts as ONE failover).
@@ -613,6 +645,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         } catch { /* telemetry is additive; the ledger's effective deadline stays authoritative */ }
       }
       if (single) {
+        if (!nextCandidate) break // retry budget spent: nothing left to back off for
         const waitedMs = await waitSingleProfileRetry(deps, req, candidate.id, kind, outcome.retryAfterMs ?? null, i + 1)
         tally.bump(LLM_COUNTERS.retryWaitMs, waitedMs)
       } else if (!nextCandidate && (transient || outcome.hard === true)) {
