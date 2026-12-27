@@ -1303,9 +1303,11 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # suite.
 # A container-pool diff (CONTAINER_POOL_PATHS_RE) then runs CONTAINER_POOL_TEST the same way, on a pool node too when
 # this host's kovo-worker image is missing or stale.
+# A failure leaves the suites that failed in DOCKER_FAILED_SUITES (none: the diff itself was refused before a suite ran).
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
   local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched wf_touched pool_touched
+  DOCKER_FAILED_SUITES=()
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
     return 75
@@ -1452,6 +1454,7 @@ run_docker_fidelity() {
       wait "${pids[$i]}" || suite_rc=$?
       (( suite_rc != 0 )) || continue
       echo "merge-stream: warm-fork docker resets (${suites[$i]}) exited ${suite_rc}" >&2
+      (( suite_rc == 75 )) || DOCKER_FAILED_SUITES+=("${suites[$i]}")
       # A suite's own failure outranks another's missing verdict (75).
       (( rc != 0 && rc != 75 )) || rc="$suite_rc"
     done
@@ -1462,10 +1465,12 @@ run_docker_fidelity() {
     run_docker_suite "$CONTAINER_POOL_TEST" kovo-worker:tree || rc=$?
     if (( rc != 0 )); then
       echo "merge-stream: container pool reuse (${CONTAINER_POOL_TEST}) exited ${rc}" >&2
+      DOCKER_FAILED_SUITES=("$CONTAINER_POOL_TEST")
       return "$rc"
     fi
   fi
   [[ -n "$touched" ]] || return 0
+  DOCKER_FAILED_SUITES=("$DOCKER_FIDELITY_TEST") # read only when the call below fails
   if (( has_docker == 0 )); then
     echo "== merge-stream: docker boundary fidelity (${touched}) on a pool node" >&2
     run_docker_suite "$DOCKER_FIDELITY_TEST" kovo-worker:tree
@@ -2398,7 +2403,7 @@ df_rc=0
 run_docker_fidelity "$WORKTREE_DIR" "$BASE_SHA" "$MERGED_SHA" || df_rc=$?
 if (( df_rc != 0 )); then
   fail_check "$df_rc" "$NODE_TEST_EXITS_REF" "GATE_FAILED" \
-    "docker boundary fidelity (${DOCKER_FIDELITY_TEST}, or a warm-fork reset suite on a warm-fork diff)"
+    "docker landing suites (${DOCKER_FAILED_SUITES[*]:-none ran})"
 fi
 
 # 4.5 Independent kernel review lane check (R3-05).

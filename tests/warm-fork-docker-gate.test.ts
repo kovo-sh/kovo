@@ -9,7 +9,8 @@
  * `docker` and `node` shims that log each call (< 5s, no Docker daemon).
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import {
   accessSync,
   chmodSync,
@@ -119,7 +120,7 @@ put(join(scriptDir, 'lib/merge-docker-suite.mts'), RUNNER_STUB)
 // The PATH holds only the shims and the tools the function needs, so a host docker is never found.
 const tools = join(tmp, 'tools')
 mkdirSync(tools)
-for (const tool of ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk']) {
+for (const tool of ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk', 'flock', 'mkdir']) {
   const found = (process.env.PATH ?? '')
     .split(delimiter)
     .map(dir => join(dir, tool))
@@ -148,6 +149,7 @@ echo "docker $*" >>"$CALLS"
 [[ "$1" == info ]] && exit "$INFO_RC"
 [[ "$IMAGE" == missing && "$*" == *kovo-worker* ]] && exit 1
 [[ "$ENGINES" == missing && "$*" != *kovo-worker* ]] && exit 1
+[[ "$1" == images ]] && printf '%s\\n' $BUILT
 [[ "$*" == *'-f '* ]] && { [[ "$IMAGE" == fresh ]] && echo ${workerHash} || echo stale; }
 exit 0
 `,
@@ -200,7 +202,8 @@ function gate(
 text="$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$MS")"
 eval "\${text//$DEV_KVM/$KVM}"
 rc=0; run_docker_fidelity "$REPO" "$BASE" "$TIP" || rc=$?
-echo "rc=$rc"`
+echo "rc=$rc"
+(( rc == 0 )) || echo "failed=\${DOCKER_FAILED_SUITES[*]}"`
   const r = spawnSync(join(tools, 'bash'), ['-c', script], {
     encoding: 'utf8',
     env: {
@@ -226,6 +229,7 @@ echo "rc=$rc"`
   const log = readFileSync(calls, 'utf8').split('\n').filter(Boolean)
   return {
     rc: Number(/^rc=(\d+)$/m.exec(r.stdout)?.[1] ?? -1),
+    failed: /^failed=(.*)$/m.exec(r.stdout)?.[1],
     err: `${r.stdout}${r.stderr}`,
     calls: log,
     suites: log.filter(line => line.startsWith('node ')),
@@ -246,14 +250,14 @@ for (const file of WARM_FILES) {
 }
 
 test('one suite failing outranks the other giving no verdict; no verdict alone is 75', () => {
-  for (const [warmRc, mysqlRc, rc] of [
-    [75, 1, 1],
-    [1, 75, 1],
-    [75, 0, 75],
-    [0, 75, 75],
+  for (const [warmRc, mysqlRc, rc, failed] of [
+    [75, 1, 1, MYSQL_SUITE],
+    [1, 75, 1, WARM_SUITE],
+    [75, 0, 75, ''],
+    [0, 75, 75, ''],
   ] as const) {
     const got = gate([WARM_FILES[0]!], { warmRc, mysqlRc })
-    assert.equal(got.rc, rc, got.err)
+    assert.deepEqual([got.rc, got.failed], [rc, failed], got.err)
   }
 })
 
@@ -401,6 +405,37 @@ test("the tree's worker image is the node's own when fresh, else one built under
   assert.match(broken.err, /no worker image of this tree/)
 })
 
+test("another tree's image goes only when no suite on the node may be about to start it", async () => {
+  const [own, other] = [`kovo-worker:src-${workerHash.slice(0, 12)}`, 'kovo-worker:src-0ther']
+  const removals = () => {
+    writeFileSync(calls, '')
+    const argv = ['--root', repo, '--images', 'kovo-worker:tree', '--test', FIDELITY_SUITE]
+    const env = {
+      ...process.env,
+      PATH: `${dockerBin}${delimiter}${tools}`,
+      ...{ HOME: tmp, KOVO_STATE_DIR: join(tmp, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
+      ...{ INFO_RC: '0', IMAGE: 'fresh', FIDELITY_RC: '0' },
+      BUILT: `kovo-worker:v4 ${own} ${other}`,
+    }
+    const r = spawnSync(process.execPath, [SUITE_RUNNER, ...argv], { encoding: 'utf8', env })
+    assert.equal(r.status, 0, r.stderr)
+    const log = readFileSync(calls, 'utf8').split('\n')
+    return log.filter(l => l.startsWith('docker image rm'))
+  }
+  git('checkout', '-q', '--detach', base)
+  // A suite of another landing, from the choice of its image to its end.
+  const lock = join(tmp, '.cache/kovo/worker-src-images.lock')
+  mkdirSync(dirname(lock), { recursive: true })
+  const running = spawn('flock', ['--shared', lock, 'sh', '-c', 'echo held; exec cat'], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  await once(running.stdout, 'data')
+  assert.deepEqual(removals(), [])
+  running.stdin.end()
+  await once(running, 'exit')
+  assert.deepEqual(removals(), [`docker image rm ${other}`])
+})
+
 const GUEST_SUITE = 'tests/guest-clone-docker.test.ts'
 const RUNNER = join(scriptDir, 'lib/merge-docker-suite.mts')
 
@@ -490,7 +525,7 @@ test('no tagged suite at either end fails closed', () => {
   for (const suite of [WARM_SUITE, MYSQL_SUITE]) rmSync(join(repo, suite))
   git('commit', '-qam', 'no suites')
   const got = gate([WARM_FILES[0]!], {}, [], {}, git('rev-parse', 'HEAD'))
-  assert.equal(got.rc, 1, got.err)
+  assert.deepEqual([got.rc, got.failed], [1, ''], got.err)
   assert.deepEqual(got.suites, [])
   assert.match(got.err, /no test carries '@landing-docker-images '/)
 })
@@ -510,7 +545,7 @@ test('with a fresh worker image the boundary suite runs after the isolation suit
   assert.equal(warm.rc, 1, warm.err)
   assert.deepEqual(warm.suites.toSorted(), WARM_RUNS)
   const fidelity = gate([WARM_FILES[0]!], { image: 'fresh', fidelityRc: 1 })
-  assert.equal(fidelity.rc, 1, fidelity.err)
+  assert.deepEqual([fidelity.rc, fidelity.failed], [1, FIDELITY_SUITE], fidelity.err)
 })
 
 for (const [file, boundary] of POOL_FILES) {
@@ -518,6 +553,7 @@ for (const [file, boundary] of POOL_FILES) {
     for (const poolRc of [0, 1, 75]) {
       const here = gate([file], { image: 'fresh', poolRc })
       assert.equal(here.rc, poolRc, here.err)
+      if (poolRc === 1) assert.equal(here.failed, POOL_SUITE)
       const then = boundary && poolRc === 0 ? [FIDELITY_RUN] : []
       assert.deepEqual(here.suites, [POOL_RUN, ...then])
       assert.ok(here.err.includes(`container pool reuse (${file})`), here.err)
