@@ -17,6 +17,7 @@ import {
   webhookReadbackBound,
 } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 
 const CASE_ID = 'r305-p0-338977a7a1-review-latest-bom-array-unread-baseline-fp'
 const ORIGIN = 'http://127.0.0.1:4412'
@@ -101,7 +102,7 @@ const verdict = (entries: ReceiptTranscriptEntry[]) =>
       oobEventIds: [],
       claimedDelta: corpus.proofReceipt.claimedDelta,
     },
-    { entries },
+    withHostMintedWebhookKeys(entries),
   )
 
 describe('P0 338977a7a1 review: the latest unread baseline vetoes even after a readable id-free one', () => {

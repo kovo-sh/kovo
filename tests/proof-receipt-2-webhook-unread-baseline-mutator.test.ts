@@ -23,6 +23,7 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
   type FuzzSubject,
 } from '../scripts/lib/clean-twin-mutator.mts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import { RECEIPT_TRANSCRIPT_ORACLE } from '../scripts/lib/clean-twin-mutators-r305-ae-webhook-unread-baseline.mts'
 
 const PINS = [
@@ -119,7 +120,8 @@ const bound = ({ entries }: Transcript): boolean => {
   const probeIndex = steps.findIndex(s => s.arm === 'probe')
   return webhookReadbackBound(steps, probeIndex, steps[probeIndex]!.requestJson)
 }
-const verdict = ({ receipt, entries }: Transcript) => verifyReceipt(receipt, { entries })
+const verdict = ({ receipt, entries }: Transcript) =>
+  verifyReceipt(receipt, withHostMintedWebhookKeys(entries))
 const unreadOf = (t: Transcript): ReceiptTranscriptEntry => {
   const hit = t.entries.find(e => e.exchangeId.endsWith('__r305_ae_unread'))
   assert.ok(hit, 'mutant carries no unread baseline')

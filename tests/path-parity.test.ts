@@ -74,6 +74,7 @@ import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-al
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecPins, type CausalEvalExecPin } from './helpers/parity-causal-eval-exec-pin.ts'
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -248,6 +249,8 @@ interface ParityCase {
       delayMs: number
     }
     mintRedirectCanary?: boolean
+    /** The inline webhook key the recorded deliveries carry is one the host minted (absent: unminted). */
+    hostMintedWebhookKey?: true
     mintBooleanPair?: {
       baseValue: string
       param: string
@@ -1440,7 +1443,7 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
 
     const transcript: ReceiptTranscript = {
       runId,
-      entries,
+      entries: pr.hostMintedWebhookKey ? withHostMintedWebhookKeys(entries, oracle, runId).entries : entries,
       oobEvents,
       browserTraces,
       ...(hostTimingChallenge ? { hostTimingChallenge } : {}),

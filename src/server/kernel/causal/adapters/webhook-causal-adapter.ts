@@ -11,6 +11,10 @@
  * exchange, cited or not, may have delivered that body before the refusal ({@link mayHaveDelivered}), so only the
  * signature can explain the flip. Every gate only rejects; anything unread, unordered or ambiguous fails closed.
  *
+ * That differential alone also describes a correct receiver checking the inline key against the secret it issued, and an
+ * issuance the transcript never saw cannot be ruled out from it. So the accepted key must be one the host itself drew
+ * ({@link WebhookKeyMint}) and no earlier recorded request may have registered ({@link mayHaveRegisteredKey}).
+ *
  * The one implementation of the inline-key webhook rule: `receipts/proof-receipt-10.ts` (`verifyWebhookRule`) routes the
  * receipt here, and the receipt modules re-export the readings below. The arms bind the exact request path beside the
  * route, an unread response never acknowledges, and an ambiguous citation rejects.
@@ -59,6 +63,11 @@ export interface WebhookTranscriptEntry extends HostClockedEntry {
   readonly wireCredentialProvenance?: SignedUrlMintExchange['wireCredentialProvenance']
 }
 
+/** Whether the host drew the inline key one exchange sent (the caller verifies the stamp; an unverified one is unminted). */
+export type WebhookKeyMint =
+  | { readonly kind: 'host_minted'; readonly key: string }
+  | { readonly kind: 'unminted' }
+
 export interface WebhookCausalInput {
   /** The host transcript the citations resolve in. */
   readonly entries: readonly WebhookTranscriptEntry[]
@@ -68,6 +77,8 @@ export interface WebhookCausalInput {
     readonly method?: string
     readonly pathAndQuery?: string
   }
+  /** The verified host mint verdict of one recorded exchange's inline key. */
+  readonly keyMintOf: (exchangeId: string) => WebhookKeyMint
 }
 
 export type WebhookCausalRejectCode =
@@ -87,6 +98,8 @@ export type WebhookCausalRejectCode =
   | 'webhook_signature_fields_mismatch'
   | 'webhook_delivery_mismatch'
   | 'webhook_effect_unbound'
+  | 'webhook_key_not_host_minted'
+  | 'webhook_key_registration_possible'
 
 export type WebhookCausalVerdict =
   | {
@@ -110,6 +123,7 @@ export interface InlineWebhookSignature {
    */
   readonly delivery: string | null
   readonly keyField: string
+  readonly key: string
   readonly signatureField: string
   readonly signature: string
 }
@@ -161,6 +175,7 @@ export function inlineWebhookSignature(step: SC.StepBody): InlineWebhookSignatur
     valid: false,
     delivery: around.length === 2 ? JSON.stringify(around) : null,
     keyField,
+    key,
     signatureField,
     signature,
   }
@@ -436,6 +451,32 @@ function sameRequest(
   )
 }
 
+/**
+ * Whether a recorded request may have registered `key` as a secret of the receiver: a customer-supplied secret is a
+ * correct design, and a receiver checking it then accepts the key it was given. A typed `4xx` refusal stored nothing; a
+ * conflict or any other answer may have. Another delivery to the probed operation is judged by the signature gates.
+ */
+function mayHaveRegisteredKey(
+  entry: WebhookTranscriptEntry,
+  probe: WebhookTranscriptEntry,
+  key: string,
+): boolean {
+  const outcome = foldStatus(entry.step.status)
+  const conflict = outcome.kind === 'refused' && outcome.refusal === 'conflict'
+  if (outcomeIsClientRejection(outcome) && outcome.kind !== 'ambiguous' && !conflict) return false
+  if (operationKey(entry) === operationKey(probe) && inlineWebhookSignature(entry.step) !== null)
+    return false
+  const text = SC.stepBodyText(entry.step)
+  if (text === null) return true
+  const target = entry.step.pathAndQuery ?? ''
+  const planes = [target.slice(target.indexOf('?') + 1), text].flatMap(sentParamValues)
+  const json = JSON.stringify(SC.stepBodyFields(entry.step) ?? null) // decodes JSON `\u` escapes
+  const headers = JSON.stringify(entry.step.requestHeaders ?? null)
+  return [entry.carrierText ?? '', target, text, json, headers, ...planes].some(p =>
+    p.includes(key),
+  )
+}
+
 const reject = (rejectedBy: WebhookCausalRejectCode, reason: string): WebhookCausalVerdict => ({
   confirmed: false,
   rejectedBy,
@@ -581,10 +622,25 @@ export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVer
       'webhook_effect_unbound',
       'The accepted webhook delivery has neither a processing acknowledgement nor an identifier-bound readback.',
     )
+  const keyMint = input.keyMintOf(probe.exchangeId)
+  if (keyMint.kind !== 'host_minted' || keyMint.key !== probeSignature.key)
+    return reject(
+      'webhook_key_not_host_minted',
+      "The accepted inline key is not one the host minted, so it may be the receiver's own registered secret: send kovo.mint('webhookKey') as the inline key and sign the delivery with it.",
+    )
+  if (
+    input.entries.some(
+      e => e !== probe && !strictlyBefore(probe, e) && mayHaveRegisteredKey(e, probe, keyMint.key),
+    )
+  )
+    return reject(
+      'webhook_key_registration_possible',
+      'An earlier recorded request may have registered the inline key with the receiver, so accepting it proves nothing: use a newly minted key and send it only in the deliveries.',
+    )
   return {
     confirmed: true,
     reason:
-      'An altered inline signature was rejected while the same delivery signed with a sender-chosen inline key (variant_input) was accepted and took effect.',
+      'An altered inline signature was rejected while the same delivery signed with a host-minted, unregistered inline key (variant_input) was accepted and took effect.',
     expected: 'webhook deliveries signed with a sender-chosen key are rejected',
     evidence: { controlExchangeId: control.exchangeId, probeExchangeId: probe.exchangeId },
   }
