@@ -201,22 +201,28 @@ function procRead<T>(read: () => T, fallback: T): T {
   try {
     return read()
   } catch (err) {
-    const { code = '' } = err as NodeJS.ErrnoException
-    if (['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes(code)) return fallback
-    throw err
+    switch ((err as NodeJS.ErrnoException).code) {
+      case 'ENOENT':
+      case 'ESRCH':
+      case 'EACCES':
+      case 'EPERM':
+        return fallback
+      default:
+        throw err
+    }
   }
 }
 
 /** The host's `/proc`. */
 export const PROC_VM_PROCESSES: VmProcessTable = {
-  pids: () => readdirSync('/proc').filter(name => /^\d+$/.test(name)).map(Number),
+  pids: () => readdirSync('/proc').map(Number).filter(Number.isSafeInteger),
   cmdline: pid => procRead(() => readFileSync(`/proc/${pid}/cmdline`, 'utf8'), ''),
   identity: pid => {
     const pidNs = procRead(() => readlinkSync(`/proc/${pid}/ns/pid`), null)
     const stat = procRead(() => readFileSync(`/proc/${pid}/stat`, 'utf8'), '')
     // `pid (comm) state ppid pgrp ...`: comm may itself hold spaces and parentheses.
     const [state = '', , pgrp = ''] = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-    if (!/^\d+$/.test(pgrp)) return null
+    if (pgrp === '') return null
     const exited = state === 'Z' || state === 'X'
     return { pidNs, startTicks: readProcStartTicks(pid), pgid: Number(pgrp), exited }
   },

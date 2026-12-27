@@ -20,7 +20,7 @@ import {
   LAB_OWNER_SESSION_LABEL,
   LAB_OWNER_START_TIME_LABEL,
   LAB_VM_DIR_PREFIX,
-  LAB_VM_TOKEN_RE,
+  isLabVmToken,
 } from './container-supervisor-contract.ts'
 import type {
   DockerRemovalOutcome,
@@ -325,7 +325,9 @@ export abstract class ContainerSupervisorRegistry {
     const clones = (record.vmClones ?? []).map(
       vm => ({ kind: 'vm_clone', ...vm, scope: 'base' }) as const,
     )
-    const residual = [...bridges, ...templates, ...clones].filter(b => !claims.some(h => isSameArtifact(h, b)))
+    const residual = [...bridges, ...templates, ...clones].filter(
+      b => !claims.some(h => isSameArtifact(h, b)),
+    )
     this.setClaims(runId, [...claims, ...residual])
   }
 
@@ -590,7 +592,7 @@ function ledgerClaim(artifact: RunArtifact, ownerPidNs: string | null): LedgerCl
     case 'vm_template':
       return claimedVm(artifact, [artifact.templateDir])
     case 'vm_clone':
-      if (!LAB_VM_TOKEN_RE.test(artifact.vmToken))
+      if (!isLabVmToken(artifact.vmToken))
         throw new Error('vm_clone token must be 32 lowercase hex characters')
       return claimedVm(artifact, [artifact.overlayDir, artifact.socketDir])
     default:
@@ -698,7 +700,7 @@ function isVmCloneRecord(raw: unknown): raw is LabVmCloneRecord {
   const vm = raw as Partial<LabVmCloneRecord> | null
   return (
     typeof vm?.vmToken === 'string' &&
-    LAB_VM_TOKEN_RE.test(vm.vmToken) &&
+    isLabVmToken(vm.vmToken) &&
     isVmDir(vm.overlayDir) &&
     isVmDir(vm.socketDir) &&
     typeof vm.pidNs === 'string'

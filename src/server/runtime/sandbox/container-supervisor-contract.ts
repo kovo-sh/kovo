@@ -23,11 +23,17 @@ export const LAB_DOCKER_ARGV_BATCH_SIZE = 50
 /** Basename prefix of every snapshot-VM scratch dir: recovery deletes no other recorded path. */
 export const LAB_VM_DIR_PREFIX = 'kovo-lab-vm-'
 
+/** Random bytes behind a clone's `vmToken` (written as lowercase hex). */
+const LAB_VM_TOKEN_BYTES = 16
+
 /**
- * A clone's `vmToken`: 128 random bits as fixed-length hex. It is searched for inside process command lines, so a short,
- * empty or variable-length token could name an unrelated process or a sibling clone.
+ * Whether `token` is a clone's `vmToken`: fixed-length lowercase hex. It is searched for inside process command lines, so
+ * a short, empty or variable-length token could name an unrelated process or a sibling clone.
  */
-export const LAB_VM_TOKEN_RE = /^[a-f0-9]{32}$/
+export function isLabVmToken(token: string): boolean {
+  const bytes = Buffer.from(token, 'hex')
+  return bytes.length === LAB_VM_TOKEN_BYTES && bytes.toString('hex') === token
+}
 
 /**
  * Narrow structural view of the merged v6 Store lab-container registry. Every member is required:
