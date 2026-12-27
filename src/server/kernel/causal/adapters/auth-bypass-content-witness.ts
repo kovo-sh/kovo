@@ -12,6 +12,7 @@
  * A disclosed value counts only when the probe's side never sent it and no denied or anonymous answer shows it.
  */
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
+import { decodeHtmlWireCharRefs } from '../../../core/http/html-wire-codec.ts'
 import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import type { WireCredentialProvenance } from '../../../core/ports/kernel-host-ports.ts'
@@ -86,6 +87,8 @@ const NON_ID_CHARS = /[^A-Za-z0-9_.:-]+/
 const NON_BASE64_CHARS = /[^A-Za-z0-9_+/-]+/
 // @syntactic-regex: rfc RFC 3986 §2.1 a run of pct-encoded octets
 const PERCENT_RUN = /(?:%[0-9A-Fa-f]{2})+/g
+// @syntactic-regex: rfc RFC 8259 §7 a run of string escapes
+const JSON_ESCAPES = /(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))+/g
 
 const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 /** A letter that no ISO 8601 date or time spells (`T`, `W` and `Z` are its designators). */
@@ -158,6 +161,15 @@ function sends(hop: RunEntry, value: string): boolean {
 
 const holds = (text: string, value: string): boolean =>
   text.toLowerCase().includes(value.toLowerCase())
+
+/** Whether an answer shows `value` in any spelling: raw, or out of JSON escapes, HTML references or CSV quotes. */
+const shows = (text: string, value: string): boolean =>
+  [
+    text,
+    text.replace(JSON_ESCAPES, run => String(JSON.parse(`"${run}"`))),
+    decodeHtmlWireCharRefs(text),
+    text.replaceAll('""', '"'),
+  ].some(t => holds(t, value))
 
 // ---- Order, outcome and identity of a hop. ----
 
@@ -242,10 +254,10 @@ function isKnownOutside(round: ContentRound, value: string): boolean {
     isAnonymousHop(e) || (actor !== null && e.step.actor.handle === actor)
   if ([probe, ...ledger, ...prior].some(e => isOutsider(e) && sends(e, value))) return true
   const shown = (e: ArmEntry, served: string): boolean =>
-    isShownTo(round, e) && holds(served, value)
+    isShownTo(round, e) && shows(served, value)
   return (
     ledger.some(e => e.exchangeId !== probe.exchangeId && shown(e, e.servedText ?? '')) ||
-    prior.some(e => shown(e, e.step.body ?? JSON.stringify(e.step.json ?? null)))
+    prior.some(e => shown(e, e.step.body ?? ''))
   )
 }
 
@@ -329,7 +341,7 @@ function changesState(round: ContentRound): boolean {
           servedReading(before) !== null &&
           landed.some(
             v =>
-              !holds(before.servedText ?? v, v) &&
+              !shows(before.servedText ?? v, v) &&
               ledger.every(
                 e =>
                   e.exchangeId === probe.exchangeId ||

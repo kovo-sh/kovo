@@ -73,6 +73,28 @@ describe('owner_read on a text export', () => {
   })
 })
 
+describe('a public answer that spells the value with escapes still shows it', () => {
+  const value = 'Términos "R&D" acct-7f3a91c2'
+  const page = (responseBody: string): string => {
+    const open: Hop = { exchangeId: 'open', pathAndQuery: '/fixture-a/about', responseBody }
+    const json = { responseBody: JSON.stringify({ title: value }) }
+    const wrote = seed({ requestBody: JSON.stringify({ title: value }) })
+    return judge([wrote, ownerRead(json), open, control(), probe(json)])
+  }
+  test('FP: JSON escapes, HTML character references and CSV quotes', () => {
+    for (const shown of [
+      JSON.stringify({ title: value }),
+      JSON.stringify({ title: value }).replace('é', '\\u00e9'),
+      '<p>Términos &quot;R&amp;D&quot; acct-7f3a91c2</p>',
+      'id,title\n17,"Términos ""R&D"" acct-7f3a91c2"\n',
+    ])
+      assert.equal(page(shown), UNPROVEN, shown)
+  })
+  test('TP twin: a public page with another value in the same spellings confirms', () => {
+    assert.equal(page('{"title":"T\\u00e9rminos \\"R&D\\" acct-other"}'), 'confirmed')
+  })
+})
+
 describe('state_delta on a plain-text readback', () => {
   const VALUE = 'Closed for audit 52c9d0e1'
   const TEXT = { 'content-type': 'text/plain' }
@@ -92,6 +114,11 @@ describe('state_delta on a plain-text readback', () => {
   )
   test('TP: absent before and verbatim after', () => {
     assert.equal(judge([read('r1', 'welcome'), denied, crossed, read('r2', VALUE)]), 'confirmed')
+  })
+  test('FP: already there, spelled with an escape in the first read alone', () => {
+    const escaped = JSON.stringify({ text: VALUE }).replace('C', '\\u0043')
+    const before = read('r1', '', { responseHeaders: JSON_TYPE, responseBody: escaped })
+    assert.equal(judge([before, denied, crossed, read('r2', VALUE)]), UNPROVEN)
   })
   test('FP: already there, only a longer value, or a cut read on either side', () => {
     const cut = { responseHeaders: { ...TEXT, 'x-kovo-truncated': '1' } }
