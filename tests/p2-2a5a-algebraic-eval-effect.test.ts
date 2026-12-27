@@ -24,6 +24,7 @@ import {
 } from '../src/server/kernel/causal/effects/algebraic-eval-effect.ts'
 import type { EffectContext } from '../src/server/kernel/causal/effects/effect-module-contract.ts'
 import { CAUSAL_EFFECT_REGISTRY } from '../src/server/kernel/causal/effects/generated-effects-index.ts'
+import { outcomeOf } from './helpers/algebraic-eval-round-kit.ts'
 import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
 
 type Draft<T> = T extends string | number | boolean | bigint | null
@@ -125,7 +126,7 @@ function build(o: Opts = {}): Built {
               ],
               planes: [ROUTE, JSON.stringify({ title: 'hello', tpl: slot })],
             },
-      response: { kind: 'whole', outcome, text },
+      response: { kind: 'whole', outcome: outcomeOf(outcome), text, locations: [] },
     }
     return a
   }
@@ -291,14 +292,14 @@ describe('algebraic_eval: ported compute-expr guards (clean twins reject)', () =
         ...structuredClone(src),
         exchangeId: 'x-replay',
         span: { orderEpochId: EPOCH, startNs: String(end), endNs: String(end + 5n) },
-        response: { kind: 'whole', outcome: 'auth_denied', text: 'login required' },
+        response: { kind: 'whole', outcome: { kind: 'auth_denied' }, text: 'login required', locations: [] },
       }
       b.input.actorBoundary = {
         actor: 'privileged',
         lowerReplay: { kind: 'observed', privilege: 'low', arm: replay },
       }
       rejects(b, 'privileged_actor_arithmetic_only', 'causal_boundary_uncontrolled')
-      replay.response = { kind: 'whole', outcome: 'ok', text: `<p>${b.answers[1]}</p>` }
+      replay.response = { kind: 'whole', outcome: { kind: 'ok' }, text: `<p>${b.answers[1]}</p>`, locations: [] }
       assert.equal(reasonOf(run(b)), 'confirmed')
     })
   }
@@ -429,7 +430,7 @@ describe('algebraic_eval: a delayed physical-sensor sink fails closed', () => {
     }
     b.input.challenges.forEach((c, k) => {
       for (const a of [obs(c.delivery), obs((c.separatorTwin as { delivery: Delivery }).delivery)])
-        a.response = { kind: 'whole', outcome: 'ok', text: '{"queued":true}' }
+        a.response = { kind: 'whole', outcome: { kind: 'ok' }, text: '{"queued":true}', locations: [] }
       const sent = BigInt(req(c.delivery).span.startNs)
       const sepEnd = BigInt(obs((c.separatorTwin as { delivery: Delivery }).delivery).span.endNs)
       const badEnd = BigInt(obs((c.malformedTwin as { delivery: Delivery }).delivery).span.endNs)
@@ -531,7 +532,7 @@ function serve(b: Built, app: (slot: string) => string): void {
     const a = req(d)
     const r = a.request as Extract<Arm['request'], { kind: 'decoded' }>
     const slot = r.leaves.find(l => l.path === SLOT)!.value
-    a.response = { kind: 'whole', outcome: 'ok', text: `<p>${app(slot)}</p>` }
+    a.response = { kind: 'whole', outcome: { kind: 'ok' }, text: `<p>${app(slot)}</p>`, locations: [] }
   }
 }
 /** The answer of the round's challenge whose bare `left + separator + right` the slot carries, else `null`. */
