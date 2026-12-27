@@ -9,14 +9,20 @@
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { decodeRecordedBody } from '../../core/http/body-observation.ts'
+import {
+  orderedJsonReading,
+  parseWireJsonText,
+  type WireJsonNode,
+} from '../../core/json/wire-json.ts'
 import { decodeMultipartEnvelope } from '../../protocol/multipart-envelope.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
+import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { KernelHandleUniverse } from '../primitives/obligation-types.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import type { HostUniverseStamp } from './shared-authz-bedrock.ts'
 import { allDigits, idValue, percentDecode } from './tenancy-grant-scope-helpers.ts'
-import { identityHeaders, shortItemId } from './tenancy-handover-planes.ts'
+import { shortItemId } from './tenancy-handover-planes.ts'
 import { CAPABILITY_FLOOR_CHARS } from './tenancy-visibility-helpers.ts'
 
 export type { HostUniverseStamp } from './shared-authz-bedrock.ts'
@@ -144,31 +150,98 @@ const bareNumeral = (t: string): boolean =>
 export const opaqueRun = (t: string): boolean =>
   !bareNumeral(t) && (idValue(t) || t.length >= CAPABILITY_FLOOR_CHARS)
 
-/** The runs of `t` between URL, JSON, form and header delimiters; `.`, `-`, `+` and `\\` stay inside a run (fail closed). */
-function presentedRuns(t: string): string[] {
-  const cut = [...t].map(c => (c.trim() === '' || '/?&#=,;:"\'<>()[]{}'.includes(c) ? ' ' : c))
-  return cut.join('').split(' ').filter(Boolean)
+/** What one request presents: whole decoded `values`, and the `names` that label one. */
+interface Presented {
+  readonly values: string[]
+  readonly names: string[]
+}
+
+/** The non-empty percent-decoded segments of a bare route. */
+const routeSegments = (route: string): string[] =>
+  route.split('/').filter(Boolean).map(percentDecode)
+
+/** The `name=value` pairs of a query or form text; a name that labels nothing is itself a value. */
+function addPairs(text: string, out: Presented): void {
+  for (const pair of text.split('&').filter(Boolean)) {
+    const eq = pair.indexOf('='),
+      name = percentDecode(eq < 0 ? pair : pair.slice(0, eq)),
+      value = eq < 0 ? '' : percentDecode(pair.slice(eq + 1))
+    if (value === '') out.values.push(name)
+    else {
+      out.names.push(name)
+      out.values.push(value)
+    }
+  }
+}
+
+/**
+ * Every string and number leaf of `n`, and every member name (a repeated one too). As in {@link addPairs}, a name over no
+ * such leaf (`{"codes":{"xkqvb":true}}`, `null`, `{}`) labels nothing, so it is itself a value.
+ */
+function addJson(n: WireJsonNode, out: Presented): void {
+  if (n === null || typeof n === 'boolean') return
+  if (typeof n !== 'object') out.values.push(String(n))
+  else if (!('members' in n)) for (const v of n) addJson(v, out)
+  else
+    for (const [name, v] of n.members) {
+      const before = out.values.length
+      addJson(v, out)
+      if (out.values.length === before) out.values.push(name)
+      else out.names.push(name)
+    }
 }
 
 /** A credential the host's vault put on the wire: no script typed it, and `handsNoCredential` covers who issued it. */
 const vaultStamp = (v: string): boolean => v.startsWith('kovo-credential:vault:')
 
-/** Every request plane of `h` that could carry a value on (`null`: one the host cannot read). */
-function presentedTexts({ f, path, body }: PresentingHop): string[] | null {
-  const typed = Object.entries(f.requestHeaders).filter(([, v]) => !vaultStamp(v.trim()))
-  const heads = identityHeaders(Object.fromEntries(typed), 'request')
-  if (body === null || heads === null || !f.hasRecordedRequestPlane) return null
-  // A digit-bearing header name may itself be a handle; a wordy one is schema.
-  const names = typed.map(([k]) => k).filter(idValue)
-  return [path, f.pathAndQuery, body, ...heads, ...names]
+/** What `h` presents under each recorded spelling of its target (`null`: a plane the host cannot read). */
+function presentedBy({ f, path, body }: PresentingHop): Presented[] | null {
+  const typed = Object.entries(f.requestHeaders).filter(([, v]) => !vaultStamp(v.trim())),
+    heads = wireHeaderValues(Object.fromEntries(typed))
+  if (body === null || heads.malformed || !f.hasRecordedRequestPlane) return null
+  const rest: Presented = { values: [], names: [] }
+  for (const [name, values] of heads.values) {
+    if (isTransportHeaderKey(name)) continue
+    rest.values.push(...values.map(v => v.trim()).filter(Boolean))
+    // A digit-bearing header name may itself be a handle; a wordy one is schema.
+    if (idValue(name)) rest.values.push(name)
+  }
+  const json = parseWireJsonText(body)
+  if (json.kind === 'invalid_or_truncated') addPairs(body, rest)
+  else addJson(orderedJsonReading(json), rest)
+  return [path, f.pathAndQuery].map(target => {
+    const cut = target.indexOf('?'),
+      route = cut < 0 ? target : target.slice(0, cut),
+      all = { values: [...routeSegments(route), ...rest.values], names: [...rest.names] }
+    if (cut >= 0) addPairs(target.slice(cut + 1), all)
+    return all
+  })
+}
+
+/** A short word without a digit, `@` or space: a parameter or member name of the app's schema, never a code. */
+const schemaName = (t: string): boolean =>
+  t.length < CAPABILITY_FLOOR_CHARS && [...t].every(c => c.trim() !== '' && !idValue(c))
+
+/**
+ * Whole values decide, never their pieces: a passphrase or code grouped by any delimiter is short words or numerals piece
+ * by piece, and a letters-only code of any length reads like a word. So every value must be `known`, but for one bare
+ * numeral per request (two may be the groups of one code).
+ */
+function presentsNothing({ values, names }: Presented, known: ReadonlySet<string>): boolean {
+  const unknown = values.filter(v => !known.has(v))
+  return (
+    unknown.length <= 1 &&
+    unknown.every(bareNumeral) &&
+    names.every(n => known.has(n) || schemaName(n))
+  )
 }
 
 /**
  * P54: the settling round presents nothing a foreign-fork hop could have handed the prober, whatever that hop displayed
- * (so a hop the host could not fully read is covered too). Every hop outside the foreign forks sends only `known` runs
- * (the route and id of the proof object), bare numerals and short words; a value relayed through further foreign-fork
- * hops must still end on one of these requests. A credential rides unseen in a host jar, so any foreign-fork hop that
- * handed one out keeps the veto unless it surely completed before the judged hop.
+ * (so a hop the host could not fully read is covered too). Every hop outside the foreign forks sends only `known` values
+ * (the route and id of the proof object) and at most one bare numeral ({@link presentsNothing}); a value relayed through
+ * further foreign-fork hops must still end on one of these requests. A credential rides unseen in a host jar, so any
+ * foreign-fork hop that handed one out keeps the veto unless it surely completed before the judged hop.
  */
 export const roundPresentsNothing = (
   hops: readonly PresentingHop[],
@@ -176,16 +249,9 @@ export const roundPresentsNothing = (
 ): boolean =>
   hops.every(h => {
     if (h.foreign) return h.settled || handsNoCredential(h.f)
-    const texts = presentedTexts(h)
-    return (
-      texts !== null &&
-      texts
-        .flatMap(t => [t, percentDecode(t)])
-        .flatMap(presentedRuns)
-        .every(t => known.has(t) || !opaqueRun(t))
-    )
+    return presentedBy(h)?.every(p => presentsNothing(p, known)) ?? false
   })
 
-/** The runs a round names its own proof object by: the anchor's bare route and the object id. */
+/** The values a round names its own proof object by: the segments of the anchor's bare route and the object id. */
 export const proofObjectRuns = (anchor: FactExchange, objectId: string): ReadonlySet<string> =>
-  new Set([...presentedRuns(anchor.pathAndQuery.split('?', 1)[0]!), objectId])
+  new Set([...routeSegments(anchor.pathAndQuery.split('?', 1)[0]!), objectId])
