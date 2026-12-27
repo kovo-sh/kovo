@@ -18,6 +18,7 @@ const MERGE_BATCH_STEPS = [
   'scripts/lib/merge-batch-run-state.mts',
   'scripts/lib/merge-batch-red-waiver.mts',
   'scripts/lib/merge-batch-preflight.mts',
+  'scripts/lib/merge-batch-group-gate.mts',
 ]
 
 const NO_STATUS_AS_EXIT_1 = ['status ?? 1', 'status || 1']
@@ -66,7 +67,7 @@ test('merge-batch reads merge-tree / preflight merge verdicts only through merge
   }
   for (const [rel, used] of [
     ['scripts/lib/merge-batch-preflight.mts', 'preflightMergeStep('],
-    ['scripts/merge-batch.mjs', 'built.faults'],
+    ['scripts/lib/merge-batch-group-gate.mts', 'built.faults'],
   ] as const)
     assert.ok(src(rel).includes(used), `${rel} must route through ${used}`)
   assert.ok(buildTip.includes('composeMergeStep('), 'buildTip must route through composeMergeStep(')

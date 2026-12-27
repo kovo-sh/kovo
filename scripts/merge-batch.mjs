@@ -53,8 +53,9 @@ import { spawnSync } from 'node:child_process'
 import { TRAIN_KERNEL_REVIEW_CLI, reviewRangeInChild } from './lib/merge-train-kernel-review-child.mts'
 import { buildTipInChild } from './lib/merge-train-compose-child.mts'
 import { landingReviewDecision } from './lib/merge-batch-kernel-isolation.mts'
-import { assertNever, blameVerdict, faultOutcome, foldInfraVerdict, gateResultOutcome, infraFaultLine, reviewOutcome }
+import { assertNever, blameVerdict, faultOutcome, foldInfraVerdict, infraFaultLine, reviewOutcome }
   from './lib/merge-infra-verdict.mts'
+import { createGroupGate } from './lib/merge-batch-group-gate.mts'
 import { createRunState, short } from './lib/merge-batch-run-state.mts'
 import { createPreflight } from './lib/merge-batch-preflight.mts'
 import { existsSync, readFileSync } from 'node:fs'
@@ -92,7 +93,7 @@ import { createGateHealthRecorder } from './lib/gate-worker-health-evidence.mts'
 import { createFlakyTracker } from './lib/merge-batch-flaky.mts'
 import { defaultFlakyDispatchDeps } from './lib/flaky-test-dispatch.mts'
 import { isKernelOrCriticalTestFileWithTags } from './test-tiers.ts'
-import { landingTurns, runBinarySplit, runBlameEjection, runSoloFanout, serialLanding } from './lib/merge-batch-solo-fanout.mts'
+import { runBinarySplit, runBlameEjection, runSoloFanout, serialLanding } from './lib/merge-batch-solo-fanout.mts'
 import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { composedTip, createStaticAttribution, redGateOf } from './lib/merge-batch-static-attribution.mts'
@@ -103,15 +104,11 @@ import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPost
   from './lib/merge-batch-publish.mts'
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
 import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
-import { gateRunMs, planRegate } from './lib/merge-batch-regate.mts'
-import { DEFAULT_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
 import { processCodeFreshness } from './lib/merge-train-code-freshness.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, resolveBatchPush, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { adaptiveCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
-import { composeConflictMessage } from './lib/merge-conflict-message.mts'
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
-import { blameBranchDefect } from './lib/merge-batch-defect-blame.mts'
 import { defaultBisectHosts, defaultSoloFanoutHosts, localGateState, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
 export { DEFAULT_GATE_CMD, USAGE, buildReusable, fastForward, formatTable, parseArgs, runPostLandingHooks }
 export { isWaivedRedLock, snapshotRedLock } from './lib/merge-batch-red-waiver.mts'
@@ -138,7 +135,6 @@ const ancestry = (repo, a, b) => {
 const landingCommitOf = (repo, sha, ref) =>
   git(repo, ['rev-list', '--first-parent', '--ancestry-path', '--reverse', `${sha}..${ref}`], { allowFail: true })
     .out.split('\n').find(Boolean) || sha
-const slug = (s) => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)
 
 /**
  * R3-05 kernel review: the ONE entry point for every merge-batch run (merge train, CLI, --fast-lane, repair
@@ -275,60 +271,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   // --- Step 2/3: speculative gate + parallel binary bisect ----------------------------------------
   state.base = startBase
   const ledger = createBatchDecisionLedger({ ...opts, batchId: `${short(startBase)}-${t0}`, now, base: () => state.base })
-  const label = (group) => `merge-batch-${group.length}-${slug(group[0].name)}`
-  const composeTurn = landingTurns() // one compose at a time, in call order: gates start in the order their groups were formed
-  /** `regate` (lib/merge-batch-regate.mts): earlier gate runs' wall -> LANDING_TIMING `regate`, worker-gate cmd override. */
-  async function test(group, hint, host, regate = null) {
-    const rec = regate ? { regate: regate.priorMs } : {} // LANDING_TIMING compose + gate of this group
-    let baseSha // read on this group's turn: an earlier group may have landed while it waited
-    const built = await composeTurn(() => timing.timeAsync(rec, 'compose', () => buildTipInChild(repo, baseSha = state.base, group)))
-    for (const c of built.conflicts)
-      set(c.name, 'CONFLICT_DEFERRED', c.sha, composeConflictMessage(short(baseSha), c.reason))
-    for (const c of built.faults) fault([c], 'compose', c.fault, `compose on ${short(baseSha)} faulted: ${c.detail}`)
-    if (!built.included.length) return { group: [], pass: false }
-    const blame = built.generatedReset.kind === 'branch_defect' // a culprit's own commits broke a train-owned row
-      ? blameBranchDefect(built.included, built.generatedReset.culprits) : null // the origin carry is never blamed
-    for (const b of blame?.kind === 'blame' ? blame.blamed : []) set(b.name, 'GATE_FAILED', b.sha, built.generatedReset.line)
-    if (blame?.kind === 'blame') return test(blame.rest, hint, host, regate) // batchmates re-compose
-    if (blame || built.generatedReset.kind === 'infra_fault') { // own regen / carry-only defect: never blame the branch
-      fault(built.included, 'gate', 'setup', built.generatedReset.line)
-      return { group: [], pass: false }
-    }
-    if (built.tip === baseSha) {
-      for (const b of built.included) set(b.name, 'NOOP', b.sha, `already in ${opts.base}`)
-      return { group: [], pass: false }
-    }
-    state.gateCalls += 1
-    const names = built.included.map((b) => b.name)
-    let onStarted
-    const started = new Promise((res) => { onStarted = res })
-    const gated = timing.timeAsync(rec, 'gate', () => gate({
-      baseSha, tipSha: built.tip, label: label(built.included), hint, ...(host ? { host } : {}), branches: names, onStarted,
-      priorityLane: 'landing', // GATE-CPU-PRIORITY: the head / bisect / solo gate of the batch being landed
-      shardRequest: regate ? regate.request : DEFAULT_SHARD_REQUEST }))
-    // The tip's post-gate checks start once the gate child runs (off the critical path; land() awaits them) — never
-    // before it, so their blocking spawns cannot delay the gate. A gate that never signals start: after it settles; a
-    // reused speculative verdict brings the checks started beside ITS gate (land() re-checks base, tip and refs).
-    const checks = Promise.race([started.then(() => null), gated.then((g) => g.checks ?? null, () => null)])
-      .then((pre) => pre ?? postGateChecks(baseSha, built.tip, names, rec)).catch(() => null)
-    const g = await gated
-    health.gate({ host: g.host || '', sha: g.gatedTip || built.tip, logPath: g.logPath || '',
-      unavailable: gateResultOutcome(g).kind === 'infra_fault' })
-    rec.gate_place = (rec.gate_place ?? 0) + (g.placeMs ?? 0)
-    // gatedTip: a reused speculative verdict lands its exact gated commit (same base + tree, checked by the wrapper).
-    const outcome = gateResultOutcome(g)
-    return { group: built.included, baseSha, tip: g.gatedTip || built.tip, pass: outcome.kind === 'pass', passedAt: now(),
-      outcome, logPath: g.logPath || '', host: g.host || '', timing: rec, checks }
-  }
-  /** Pre-landing checks of the exact (base, tip, members) (lib/merge-batch-spec-checks.mts): the merge-stream.sh parity
-   *  lanes + R3-05 bound to the tip. The only lease held is the early Layer-1 pool placement: a lapse is `fault: 'infra'`. */
-  const tipChecks = createTipChecks({ repo, integration: opts.integration, stateDir: opts.stateDir, landingChecks, kernelReview })
-  const postGateChecks = (baseSha, tip, refs, rec) => tipChecks(baseSha, tip, refs, (phase, run) => timing.timeAsync(rec, phase, run))
+  const { test, postGateChecks, regateOf } = createGroupGate({ repo, opts, rawOpts, state, gate, health, timing, landingChecks,
+    kernelReview, now, say, set, fault })
   const opusNote = (b) => (opusCleared.has(b.sha) ? `; opus=${opusCleared.get(b.sha)}` : '')
-  /** One REGATE line + the re-gate plan of `res` (last gated on res.baseSha) re-gating on `to`. */
-  const regateOf = (res, reason, { to = state.base, sameGroup = true } = {}) => planRegate({ reason, from: res.baseSha, to,
-    sameGroup, priorMs: gateRunMs(res.timing || {}), say,
-    git: (args) => git(repo, args, { allowFail: true }), tickets: () => readQueue(rawOpts.trainQueueFile || queuePath()).entries })
   // lib serialLanding: concurrent gates (eject lead + riders, split halves, rolling groups) land one turn at a time.
   const land = serialLanding(landNow)
   async function landNow(res, externalRetries) {
