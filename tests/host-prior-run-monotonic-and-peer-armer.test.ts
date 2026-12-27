@@ -1,10 +1,9 @@
 /**
  * Host proving pins (<5s, `$0`, no kernel edits):
  *
- * - `proveCausalRunLedger` monotonic prior run: a refused (`4xx`) replay-safe read the run logged inside the round's
- *   ledger window (a concurrent warmup `GET / 404`) is no prior-run exchange, so `[...prior, ...ledger]` stays strictly
- *   monotonic (the kernel's `nonMonotonicSeqIds` never fires) while every genuine earlier prior-run write stays. Clean
- *   twin (fail closed): an in-window write is never hidden from the kernel (the unsealable ledger still rejects).
+ * - `proveCausalRunLedger` hands the kernel every other run exchange, one the run logged inside the round's ledger window
+ *   included (a concurrent warmup `GET / 404`, a sibling write), at its own `seq`; `mergeRunLedger` orders both lists into
+ *   one timeline whose integrity holds. An in-window write is never hidden from the kernel (P56-4b).
  * - `thirdTenantPeerOf`: an equal-rank peer (host-custodied role equal to the prober's) is picked ahead of a
  *   lexicographically earlier higher-ranked peer of the same third tenant; roles compare by value only.
  * - `armPeerForgeryPlane` `session_capability`: the peer's own 2xx sent on its host-custodied (vault Basic) credential
@@ -15,6 +14,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { mergeRunLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -29,7 +29,7 @@ import {
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
-describe('proveCausalRunLedger: [...prior, ...ledger] stays monotonic', () => {
+describe('proveCausalRunLedger: every run exchange reaches one monotonic timeline', () => {
   const dir = {
     personaInfoOf: (p: string) => ({ tenant: `tenant-${p}`, role: 'member' }),
     onCounter: () => undefined,
@@ -87,29 +87,28 @@ describe('proveCausalRunLedger: [...prior, ...ledger] stays monotonic', () => {
     )
     assert.equal(out.kind, 'run_window')
     if (out.kind !== 'run_window') throw new Error('unreachable')
-    const sealed = buildEvidenceFactGraph({ exchanges: [...out.priorRunExchanges, ...out.ledger] })
-    return { prior: out.priorRunExchanges.map(x => x.exchangeId), integrity: sealed.integrity }
+    const merged = mergeRunLedger(out.priorRunExchanges, out.ledger)
+    assert.ok(merged)
+    return {
+      prior: out.priorRunExchanges.map(x => x.exchangeId),
+      merged: merged.map(x => x.exchangeId),
+      integrity: buildEvidenceFactGraph({ exchanges: merged }).integrity,
+    }
   }
 
-  it('an in-window warmup GET / 404 is no prior-run exchange; the earlier prior write stays', () => {
-    const { prior, integrity } = run({ method: 'GET', status: 404 })
-    assert.deepEqual(prior, ['prior_write'])
-    assert.deepEqual(integrity.nonMonotonicSeqIds, [])
-  })
-
-  it('clean twin: an in-window write (or a served read) is never hidden; the ledger still fails closed', () => {
+  it('an in-window read or write, refused or served, is never hidden and lands at its own place', () => {
     for (const extra of [
+      { method: 'GET', status: 404 },
       { method: 'POST', status: 201 },
       { method: 'POST', status: 403 },
       { method: 'GET', status: 200 },
       { method: 'GET', status: 500 },
     ]) {
-      const { prior, integrity } = run(extra)
-      assert.deepEqual(prior, ['prior_write', 'warmup'], `${extra.method} ${extra.status} stays`)
-      assert.ok(
-        integrity.nonMonotonicSeqIds.length > 0,
-        `${extra.method} ${extra.status} fails closed`,
-      )
+      const label = `${extra.method} ${extra.status}`
+      const { prior, merged, integrity } = run(extra)
+      assert.deepEqual(prior, ['prior_write', 'warmup'], `${label} stays`)
+      assert.deepEqual(merged, ['prior_write', 'r_create', 'warmup', 'r_probe'], label)
+      assert.equal(integrity.ok, true, label)
     }
   })
 })

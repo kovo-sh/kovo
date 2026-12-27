@@ -722,7 +722,8 @@ export function originQuiesceInputOf(
 /**
  * PGT-E1 run-wide causal ledger: the settling round's raw fact inputs restamped on the run-wide axis (fact-log `seq` +
  * dispatch-ledger span, the same axis as {@link provePriorRunGrants}), plus every other run fact-log exchange as a raw
- * prior-run input (none dropped: a dropped hop would hide a poisoning grant from the kernel's sealed run).
+ * prior-run input (none dropped: a dropped hop would hide a poisoning grant from the kernel's sealed run; a hop that landed
+ * between two round hops keeps its own stamps, and the kernel's `mergeRunLedger` orders both lists).
  * `single_worker_transcript`: no run log is bound (the round-scoped request stands); `round_unstamped`: a round exchange
  * has no matching fact (a forged id), so a mixed-axis ledger is never handed to the kernel (fail closed).
  */
@@ -750,22 +751,6 @@ function priorRunFactInput(
   return { ...projectKernelExchange(f).raw, seq: f.seq, sentOrder, doneOrder, tenant, role }
 }
 
-/**
- * A run fact on or after the round's first ledger `seq` that is a refused (`4xx`) replay-safe read (RFC 9110: no state
- * change, no served body): not a prior-run exchange, and it carries neither a grant nor a served-read veto, so it is
- * left out of `priorRunExchanges` (an in-window warmup `GET / 404` would otherwise break `[...prior, ...ledger]`
- * monotonicity). Every other in-window fact stays (the kernel fails the unsealable ledger closed, never hiding a write).
- */
-function isInWindowRefusedRead(f: Readonly<HostExchangeFact>, windowStart: number): boolean {
-  return (
-    f.seq >= windowStart &&
-    isReplaySafeReadMethod(f.method) &&
-    f.status !== null &&
-    f.status >= 400 &&
-    f.status < 500
-  )
-}
-
 export function proveCausalRunLedger(
   evidence: ProveEvidenceBinding,
   round: readonly RecordedProveExchange[],
@@ -786,10 +771,9 @@ export function proveCausalRunLedger(
     restamped.push({ ...raw, seq: fact.seq, sentOrder, doneOrder })
   }
   const own = new Set(ledger.map(raw => raw.exchangeId))
-  const windowStart = restamped.reduce((min, raw) => Math.min(min, raw.seq), Infinity)
   const priorRunExchanges = factLog
     .orderedExchanges()
-    .filter(f => !own.has(f.exchangeId) && !isInWindowRefusedRead(f, windowStart))
+    .filter(f => !own.has(f.exchangeId))
     .map(f => priorRunFactInput(factLog, f, dir))
   return { kind: 'run_window', ledger: restamped, priorRunExchanges }
 }
