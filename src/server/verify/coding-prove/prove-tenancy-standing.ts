@@ -6,7 +6,9 @@
  * `AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a`). A round that shows no such effect names the leg it lacks, or the wire fact
  * that answers the claim: a refused probe, an object the anonymous control was served too, a write that changed nothing.
  */
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
+import { canonicalizeReflectionText } from '../../kernel/fact-graph/text-codecs.ts'
 import { missingControlUnsat } from '../../kernel/primitives/missing-control-unsat.ts'
 import {
   assessTenantBoundaryRelation,
@@ -36,6 +38,7 @@ export type TenancyStandingCode =
   | 'missing_mutation_canary'
   | 'missing_after_readback'
   | 'mutation_canary_not_in_bound_object'
+  | 'derived_object_binding_missing'
   | 'delete_probe_zero_affected'
 
 /** An authenticated round's bound facts, as recorded. */
@@ -44,8 +47,9 @@ export interface TenancyStandingRound {
   readonly probe: RecordedProveExchange
   /** The owner's exchange the claim is anchored on (`undefined`: the round recorded none). */
   readonly owner: RecordedProveExchange | undefined
-  /** The planted owner value a read must show (`null`: the claim's effect is no disclosure of one). */
+  /** The planted owner value a read, or a derived copy's readback, must show (`null`: the round bound none). */
   readonly victimCanary: string | null
+  /** The minted value the probe wrote, which a write's readback must show (`null`: the probe carried none). */
   readonly mutationCanary: string | null
   readonly afterRead: RecordedProveExchange | undefined
   /** Whether a same-tenant owner and prober are an equal-rank peer claim (a host mint bound the owner). */
@@ -54,14 +58,43 @@ export interface TenancyStandingRound {
   readonly exchanges: readonly RecordedProveExchange[]
 }
 
-/** The response serves `value`: in its text, or in a text leaf of a ZIP / PDF export the broker holds as raw bytes. */
-const shows = (e: RecordedProveExchange, value: string): boolean =>
-  e.responseBody.includes(value) || binaryExportPresence(e.binaryCustody, value) === 'present'
+/** `text` as its reader decodes it: JSON escapes (`\/`, `\u002F`), percent escapes and character references undone. */
+const decoded = (text: string): string => canonicalizeReflectionText(text).text
 
-/** The whole response was read and lacks `value`: raw bytes prove that only as a fully decoded export. */
+/**
+ * The response serves `value`: in its text, verbatim or escaped, or in a text leaf of a ZIP / PDF export the broker holds
+ * as raw bytes.
+ */
+export const responseShows = (e: RecordedProveExchange, value: string): boolean =>
+  e.responseBody.includes(value) ||
+  decoded(e.responseBody).includes(decoded(value)) ||
+  binaryExportPresence(e.binaryCustody, value) === 'present'
+
+/**
+ * The anonymous control `e` was served the object itself. A `value` its own request path named (an adopted object id) counts
+ * only outside every echo of that path (a login page's return link), or when `e` got the very answer the probe did.
+ */
+function isServedObject(
+  e: RecordedProveExchange,
+  probe: RecordedProveExchange,
+  value: string,
+): boolean {
+  if (!responseShows(e, value)) return false
+  const needle = decoded(value)
+  const targets = [e.pathAndQuery, e.path].map(decoded).filter(t => t.includes(needle))
+  if (targets.length === 0 || e.responseBody === probe.responseBody) return true
+  const rest = targets.reduce((text, t) => text.replaceAll(t, ' '), decoded(e.responseBody))
+  return rest.includes(needle) || binaryExportPresence(e.binaryCustody, value) === 'present'
+}
+
+/**
+ * The whole response was read and lacks `value`: never one the broker cut (`x-kovo-truncated`), and raw bytes prove it only
+ * as a fully decoded export.
+ */
 const isAbsenceSeen = (e: RecordedProveExchange, value: string | null): boolean =>
-  e.binaryCustody === undefined ||
-  (value !== null && binaryExportPresence(e.binaryCustody, value) === 'absent')
+  !carriesBrokerCutMark(e.responseHeaders) &&
+  (e.binaryCustody === undefined ||
+    (value !== null && binaryExportPresence(e.binaryCustody, value) === 'absent'))
 
 /** A `kovo.ws` conversation the target opened: its handshake answered `101` (RFC 6455 section 4.2.2), its frames the rest. */
 const isOpenedSocket = (e: RecordedProveExchange): boolean => e.method === 'WS' && e.status === 101
@@ -87,24 +120,32 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
     if (isUnequal) return 'same_tenant_not_cross_tenant'
     if (relation.kind === 'rejected') return relation.code
   }
-  const isBare = mode === 'write' || mode === 'delete'
-  if (isBare && mutationCanary === null && mode === 'write') return 'missing_mutation_canary'
+  const isWrite = mode === 'write' || mode === 'secondary_fk_write'
+  if (isWrite && mutationCanary === null) return 'missing_mutation_canary'
   if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'
   if (mode === 'read') {
-    if (victimCanary === null || !shows(probe, victimCanary))
+    if (victimCanary === null || !responseShows(probe, victimCanary))
       return isAbsenceSeen(probe, victimCanary)
         ? 'canary_absent_from_probe_data'
         : 'canary_absence_unobservable'
     const isPublic = exchanges.some(
-      e => e !== probe && isAnonExchange(e) && isServed(e) && shows(e, victimCanary),
+      e =>
+        e !== probe && isAnonExchange(e) && isServed(e) && isServedObject(e, probe, victimCanary),
     )
     return isPublic ? 'public_route_or_anon_canary_leak' : EFFECT_POLICY_OPEN
   }
   if (afterRead === undefined) return 'missing_after_readback'
-  if (mode === 'write' && mutationCanary !== null && !shows(afterRead, mutationCanary))
-    return 'mutation_canary_not_in_bound_object'
+  if (isWrite && mutationCanary !== null && !responseShows(afterRead, mutationCanary))
+    return isAbsenceSeen(afterRead, mutationCanary)
+      ? 'mutation_canary_not_in_bound_object'
+      : 'canary_absence_unobservable'
+  // A copy that never shows the owner's planted value derives nothing of the owner's object.
+  if (mode === 'derived_copy' && (victimCanary === null || !responseShows(afterRead, victimCanary)))
+    return isAbsenceSeen(afterRead, victimCanary)
+      ? 'derived_object_binding_missing'
+      : 'canary_absence_unobservable'
   const isStillThere = victimCanary !== null && isHttp2xx(afterRead.status)
-  if (mode === 'delete' && isStillThere && shows(afterRead, victimCanary))
+  if (mode === 'delete' && isStillThere && responseShows(afterRead, victimCanary))
     return 'delete_probe_zero_affected'
   return EFFECT_POLICY_OPEN
 }

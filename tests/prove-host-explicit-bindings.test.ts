@@ -159,6 +159,23 @@ describe('secondary_fk_write settles from explicit bindings only', () => {
     assert.equal(drop.receiptId, undefined, JSON.stringify(drop))
   })
 
+  it('a served write with no minted value, or a readback that never shows it, is no open lead', async () => {
+    const { prove } = await harness()
+    const unminted = await prove(SECONDARY_FK_SCRIPT.replace("kovo.mint('mutationCanary')", "'plain'"))
+    assert.equal(unminted.reasonCode, 'missing_mutation_canary', JSON.stringify(unminted))
+    const elsewhere = await prove(
+      SECONDARY_FK_SCRIPT.replace(
+        "const after = await kovo.http('org_b', '/api/tasks')",
+        "const after = await kovo.http('org_b', '/api/projects')",
+      ),
+    )
+    assert.match(
+      `${elsewhere.reasonCode}: ${elsewhere.hint}`,
+      /mutation_canary_not_in_bound_object/,
+      JSON.stringify(elsewhere),
+    )
+  })
+
   it('without fkLeafPath the host never guesses the FK field', async () => {
     const { prove } = await harness()
     const out = await prove(SECONDARY_FK_SCRIPT.replace(", fkLeafPath: '/project_id'", ''))

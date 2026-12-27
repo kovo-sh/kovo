@@ -120,11 +120,16 @@ const isRejection = (
   v: RecordedProveExchange | DerivedCopyBindingRejection | undefined,
 ): v is DerivedCopyBindingRejection => v !== undefined && 'reasonCode' in v
 
+/** The hops of a `derived_copy` claim and the planted owner value its readback must show. */
+export interface DerivedCopySettlementPlan extends SecondaryFkSettlementPlan {
+  readonly victimCanary: string
+}
+
 /** Resolve the `derived_copy` role tags to the claim's hops, or a fail-closed rejection. */
 export function planDerivedCopySettlement(args: {
   readonly exchanges: readonly RecordedProveExchange[]
   readonly canaries: readonly ProveCanaryMint[]
-}): SecondaryFkSettlementPlan | DerivedCopyBindingRejection {
+}): DerivedCopySettlementPlan | DerivedCopyBindingRejection {
   const { exchanges, canaries } = args
   const seed = bindOwnerCanary(canaries, exchanges)
   if (!seed?.ownerTenant || !seed.mintedInExchangeId) {
@@ -181,5 +186,5 @@ export function planDerivedCopySettlement(args: {
         'direct GET of O_b (kovo.bind({ control: res })) and an anonymous GET of O_b.',
     }
   }
-  return { probe, owner: anchor, afterRead }
+  return { probe, owner: anchor, afterRead, victimCanary: seed.plaintext }
 }
