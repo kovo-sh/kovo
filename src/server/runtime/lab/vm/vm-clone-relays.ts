@@ -6,9 +6,13 @@
  * The sockets live in their own short directory, never in the clone's disk directory: a run's overlay path is long, and
  * `sun_path` holds 107 bytes. The relay (socat) runs as this uid, so the directory is 0700.
  */
+import { chmodSync } from 'node:fs'
+import { connect } from 'node:net'
+import type { Socket } from 'node:net'
 import { posix } from 'node:path'
 import type { ConfigEnv } from '../../../core/config/index.ts'
 import { RunScope } from '../../../core/fx/run-scope.ts'
+import { listenDisposableStream } from '../../disposable-handles.ts'
 import { bindVmCloneSinkholeHost } from '../lab-net-sinkhole-sidecar.ts'
 import {
   LAB_EGRESS_SINK_PORT,
@@ -35,10 +39,48 @@ export const VM_GUEST_RELAY_PORTS = {
   http: 8093,
 } as const
 
+/** One TCP endpoint of a host-attested live peer, on the bridge the live primary dials it on. */
+export interface ClonePeerTarget {
+  readonly name: string
+  readonly ip: string
+  readonly port: number
+}
+
+/** The first guest port of the peers' streams. */
+const PEER_RELAY_BASE_PORT = 8100
+const LAST_TCP_PORT = 65_535
+
+/** One guest port per target, in order: the capture and every clone of it get the same rows. */
+function peerRelayPorts(
+  peers: readonly ClonePeerTarget[],
+): readonly { readonly target: ClonePeerTarget; readonly guestPort: number }[] {
+  const taken = new Set<number>(Object.values(VM_GUEST_RELAY_PORTS))
+  let next = PEER_RELAY_BASE_PORT
+  return peers.map(target => {
+    while (taken.has(next)) next += 1
+    if (next > LAST_TCP_PORT) throw new Error(`no guest port is left for peer ${target.name}`)
+    return { target, guestPort: next++ }
+  })
+}
+
+/** Splice one connection of a guest to `target`; each direction ends on its own, and an error ends both. */
+function splicePeer(client: Socket, { ip, port }: ClonePeerTarget): void {
+  const peer = connect({ host: ip, port, allowHalfOpen: true })
+  client.on('error', () => client.destroy())
+  peer.on('error', () => client.destroy())
+  client.once('close', () => peer.destroy())
+  // A peer that ended its side already ended the client's, whose last bytes may still be on their way.
+  peer.once('close', () => {
+    if (!peer.readableEnded) client.destroy()
+  })
+  client.pipe(peer)
+  peer.pipe(client)
+}
+
 export interface VmCloneRelays {
   readonly clone: VmCloneListener
   readonly socketDir: string
-  /** The clone's `guestfwd` rows: one per stream the run has, and an egress row only with a canary relay. */
+  /** The clone's `guestfwd` rows: one per stream the run has and per peer endpoint; egress only with a canary relay. */
   readonly guestForwards: readonly VmGuestForward[]
   /** Stop every listener and remove the socket directory. Idempotent. */
   close(): Promise<void>
@@ -56,7 +98,7 @@ export async function openSealedVm(input: {
   return { socketDir: dir.dir, guestForwards: [], close: async () => dir.remove() }
 }
 
-/** What a run serves its clones: each arm is `null` where the run has none (with neither, {@link openSealedVm}). */
+/** What a run serves its clones: each arm is `null` (or empty) where the run has none (with none, {@link openSealedVm}). */
 export interface CloneRelaySources {
   /** The address the run's sinkhole answers foreign names with. */
   readonly sinkholeIp: LabBridgeIpv4 | null
@@ -64,6 +106,8 @@ export interface CloneRelaySources {
     readonly host: LabExtCloneHost
     readonly services: Pick<LabRunExtServices, 'bindClone'>
   } | null
+  /** Every endpoint of the live peers the operator's sensors descriptor attests: nothing else of the host is relayed. */
+  readonly peers: readonly ClonePeerTarget[]
 }
 
 /** Bind every host stream the run has for one clone; a failure leaves nothing listening and no directory behind. */
@@ -132,6 +176,14 @@ export async function openCloneRelays(
         by: 1,
         containerId,
       })
+    }
+
+    for (const { target, guestPort } of peerRelayPorts(input.peers)) {
+      const socketPath = dir.socketPath(`peer-${guestPort}.sock`)
+      const onConnection = (client: Socket): void => splicePeer(client, target)
+      await listenDisposableStream(scope, onConnection, { socketPath, allowHalfOpen: true })
+      chmodSync(socketPath, 0o600)
+      forwards.push({ guestIp: VM_GUEST_RELAY_IP, guestPort, socketPath })
     }
     return {
       clone,

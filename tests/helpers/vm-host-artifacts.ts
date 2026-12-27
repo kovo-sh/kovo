@@ -18,8 +18,9 @@ export const REQUIRE_KVM = process.env.KOVO_REQUIRE_KVM_TESTS === '1'
 /** Laid out like `~/.kovo`. */
 export const VM_CACHE = join(homedir(), '.cache', 'kovo', 'vm-loopback')
 
-/** The relays of a run with neither a sinkhole nor external services. */
+/** The relays of a run with neither a sinkhole nor external services, whose guests route to no live peer. */
 export const NO_RUN_RELAYS: RunRelayLookup = {
+  peerRoute: { kind: 'none' },
   sinkholeIpFor: () => undefined,
   extServices: new LabRunExtServices(),
 }

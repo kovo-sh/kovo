@@ -36,6 +36,7 @@ import type {
   VmHostPorts,
 } from './vm-guest-engine.ts'
 import { assertGuestImageIntact, stageImagesIntoGuest } from './vm-image-stage.ts'
+import type { GuestImages } from './vm-image-stage.ts'
 import {
   VM_RAM_STAGE,
   createCaptureRam,
@@ -56,12 +57,13 @@ export interface CaptureTemplateInput {
   /** Images of the stack, present in the host's engine. */
   readonly images: readonly string[]
   /**
-   * Start the stack on the guest's engine and resolve once it is healthy, with the digest of its databases. Nothing may
-   * write to them afterwards: the machine stops as soon as this resolves.
+   * Start the stack on the guest's engine, each image by its ref in `guestImages`, and resolve once it is healthy, with
+   * the digest of its databases. Nothing may write to them afterwards: the machine stops as soon as this resolves.
    */
   readonly bringUpS0: (
     engine: VmGuestEngine,
     signal: AbortSignal,
+    guestImages: GuestImages,
   ) => Promise<{ readonly frozenDbDigest: string }>
   readonly signal: AbortSignal
 }
@@ -143,8 +145,9 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
       })
       const { images } = input
       const [hostEnv, scratchDir, { signal }] = [ports.env, overlayDir, input]
-      await stageImagesIntoGuest({ images, guest: engine, hostEnv, scratchDir, signal })
-      return input.bringUpS0(engine, healthy())
+      const staged = { images, guest: engine, hostEnv, scratchDir, signal }
+      const guestImages = await stageImagesIntoGuest(staged)
+      return input.bringUpS0(engine, healthy(), guestImages)
     }, input.signal)
     qmpValue('stop', await qmp.execute('stop', {}))
     const snapshotting = healthy()

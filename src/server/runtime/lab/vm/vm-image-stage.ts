@@ -2,8 +2,10 @@
  * What a snapshot-fork guest is made of, before it runs: the image it boots, hashed again right before every capture
  * ({@link assertGuestImageIntact}: the capability probe is only read once per process), and the run's container images.
  *
- * Offline image staging into a snapshot-fork guest: the host engine writes one archive and the guest's engine loads it
- * over its forwarded socket, so a guest without internet never pulls. Both argv pass `sandbox-rule-image-stage.ts`.
+ * Offline image staging into a snapshot-fork guest: the host engine writes one archive per image and the guest's engine
+ * loads it over its forwarded socket, so a guest without internet never pulls. Both argv pass
+ * `sandbox-rule-image-stage.ts`. Two engines may name one image differently (a rootless Podman image id is not the id
+ * Docker gives the same image), so nothing in the guest is run by a host ref: only by what its own engine loaded.
  */
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -13,7 +15,8 @@ import {
 } from '../../sandbox/worker-backend-portability.ts'
 import { assertImageStageArgv } from '../sandbox-rule-image-stage.ts'
 import type { ImageStageSide } from '../sandbox-rule-image-stage.ts'
-import { runHostTool } from './vm-guest-engine.ts'
+import { assertSafeLabImageReference } from '../lab-proxy-spec.ts'
+import { runHostToolCapture } from './vm-guest-engine.ts'
 import type { KvmSnapshotHost, VmGuestEngine } from './vm-guest-engine.ts'
 import { sha256OfFile } from './vm-template-store.ts'
 
@@ -32,29 +35,58 @@ async function stage(
   side: ImageStageSide,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<string> {
   assertImageStageArgv(argv, side)
   const cliEnv = workerDockerCliEnv(env, resolveWorkerDockerHost(env))
   if (!cliEnv.DOCKER_HOST?.startsWith('unix:///'))
     throw new Error('image staging needs an engine on a local Unix socket')
-  await runHostTool(['docker', ...argv], cliEnv, signal)
+  return runHostToolCapture(['docker', ...argv], cliEnv, signal)
 }
 
-/** Copy `images` from the host's engine into the guest's; the archive in `scratchDir` is gone afterwards. */
+/** The guest's own ref of every staged image, by the ref the host's engine knows it under. */
+export type GuestImages = ReadonlyMap<string, string>
+
+/** The guest's ref of `image`; throws for one that was never staged. */
+export function guestImageOf(images: GuestImages, image: string): string {
+  const loaded = images.get(image)
+  if (loaded === undefined) throw new Error(`image ${image} was never staged into the guest`)
+  return loaded
+}
+
+/** The one image `docker image load` says it loaded; none, or several, throws. */
+function loadedImage(output: string, image: string): string {
+  const refs = new Set(
+    output.split('\n').flatMap(line => {
+      const [what, ref = ''] = line.split(': ')
+      return what === 'Loaded image' || what === 'Loaded image ID' ? [ref.trim()] : []
+    }),
+  )
+  const [ref = '', ...others] = refs
+  if (ref === '' || others.length > 0)
+    throw new Error(`image ${image}: the guest loaded ${JSON.stringify([...refs])}, not one image`)
+  assertSafeLabImageReference(ref, 'guest')
+  return ref
+}
+
+/** Copy `images` from the host's engine into the guest's, one archive in `scratchDir` at a time (gone afterwards). */
 export async function stageImagesIntoGuest(input: {
   readonly images: readonly string[]
   readonly guest: Pick<VmGuestEngine, 'env'>
   readonly hostEnv: NodeJS.ProcessEnv
   readonly scratchDir: string
   readonly signal: AbortSignal
-}): Promise<void> {
+}): Promise<GuestImages> {
   const { images, guest, hostEnv, signal } = input
-  if (images.length === 0) return
-  const archive = join(input.scratchDir, 'images.tar')
-  try {
-    await stage(['image', 'save', '--output', archive, ...images], 'host_engine', hostEnv, signal)
-    await stage(['image', 'load', '--input', archive], 'guest_engine', guest.env, signal)
-  } finally {
-    await rm(archive, { force: true })
+  const loaded = new Map<string, string>()
+  const archive = join(input.scratchDir, 'image.tar')
+  for (const image of new Set(images)) {
+    try {
+      await stage(['image', 'save', '--output', archive, image], 'host_engine', hostEnv, signal)
+      const load = ['image', 'load', '--input', archive]
+      loaded.set(image, loadedImage(await stage(load, 'guest_engine', guest.env, signal), image))
+    } finally {
+      await rm(archive, { force: true })
+    }
   }
+  return loaded
 }

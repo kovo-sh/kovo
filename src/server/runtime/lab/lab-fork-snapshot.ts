@@ -40,6 +40,7 @@ import type {
   VmHostPorts,
   VmRelayOpener,
 } from './vm/vm-guest-engine.ts'
+import type { GuestImages } from './vm/vm-image-stage.ts'
 import { captureTemplate } from './vm/vm-template-builder.ts'
 import type { CapturedTemplate } from './vm/vm-template-builder.ts'
 
@@ -59,8 +60,11 @@ export interface SnapshotPod {
   readonly guest: VmGuestContract
   /** Images of the stack, present in the host's engine. */
   readonly images: readonly string[]
-  /** Start it from the run's `S_0` and resolve once it is healthy; nothing may write to its databases afterwards. */
-  start(engine: VmGuestEngine, signal: AbortSignal): Promise<RunningPod>
+  /**
+   * Start it from the run's `S_0`, each of {@link images} by its ref in `guestImages`, and resolve once it is healthy;
+   * nothing may write to its databases afterwards.
+   */
+  start(engine: VmGuestEngine, signal: AbortSignal, guestImages: GuestImages): Promise<RunningPod>
 }
 
 /** What every guest VM of the run reaches on the host: its own relays to the run's services, or nothing at all. */
@@ -271,8 +275,8 @@ export class RunForkTemplate {
     const captured = await this.#input.engine.capture({
       ...{ ports: this.#portsOf(plan), guest: pod.guest, s0Epoch, images: pod.images },
       target: { healthTimeoutMs: target.healthTimeoutMs },
-      bringUpS0: async (engine, signal) => {
-        running = await pod.start(engine, signal)
+      bringUpS0: async (engine, signal, guestImages) => {
+        running = await pod.start(engine, signal, guestImages)
         return { frozenDbDigest: await frozenDbDigestOf(engine, running.connections, signal) }
       },
       signal: this.#closing.signal,

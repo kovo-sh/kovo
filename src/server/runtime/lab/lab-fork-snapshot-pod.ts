@@ -3,8 +3,10 @@
  * clones of the primary's mounts and the primary's own `docker run` as a cold fork, through the same primitives, with the
  * guest as the {@link ForkIo} pod.
  *
- *   - Data crosses once, before anything starts: each volume is streamed `tar` to `tar` between one unprivileged reader
- *     on the host's engine and one writer on the guest's, under the name it has on the host.
+ *   - Data crosses once, before anything starts: each volume is streamed `tar` to `tar` between one read-only reader on the
+ *     host's engine ({@link volumeReaderArgv}) and one unprivileged writer on the guest's, under the name it has on the
+ *     host. Whatever uid owned an entry, the guest's copy is the fork user's.
+ *   - Every image runs by the ref the guest's own engine loaded it under, never by the host's.
  *   - App mounts are first cloned on the host exactly as a cold fork's (`lab-fork-app-mounts.ts`); those clones are gone
  *     again once they are in the guest.
  *   - A read-only volume nothing writes, which a cold fork shares with the primary, is copied in as it stands. The run's
@@ -49,14 +51,16 @@ import {
 } from './lab-fork-volume-clone.ts'
 import { releaseLabNetworkSubnet } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
-import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+import { assertSandboxRuleArgv, sandboxRuleRunImageIndex } from './sandbox-rule.ts'
 import { errorText } from './vm/vm-guest-engine.ts'
 import type { VmGuestContract, VmGuestEngine } from './vm/vm-guest-engine.ts'
 import { VM_GUEST_STAGE_DIR } from './vm/vm-guest-image.ts'
+import { guestImageOf } from './vm/vm-image-stage.ts'
+import type { GuestImages } from './vm/vm-image-stage.ts'
 
 const FROM_DIR = '/kovo-from'
 /** `tar` leaves at the end marker, before the padding: read that too, or the reader dies of a closed pipe. */
-const UNPACK = 'tar -C "$1" -xf - && cat > /dev/null'
+const UNPACK = 'tar -C "$1" --no-same-owner -xf - && cat > /dev/null'
 /** Host clones are removed whatever ended the start. */
 const TEARDOWN_SIGNAL = new AbortController().signal
 
@@ -97,11 +101,11 @@ const HELPER = [
   ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only'],
 ]
 
-/** One volume to copy, as `user` reads it on the host and owns it in the guest. */
+/** One volume to copy, as `user` owns it in the guest. */
 interface VolumeImport {
   readonly volume: string
   readonly user: string
-  /** Where the fresh volume takes its root's owner and mode from: the directory the image ships there. */
+  /** Where the fresh volume takes its root's owner and mode from: the directory the image (a host ref) ships there. */
   readonly seed: { readonly image: string; readonly dir: string }
   /** The entry of `mountedAt` to copy (`.`: all of it). */
   readonly entry: string
@@ -109,15 +113,63 @@ interface VolumeImport {
   readonly mountedAt: string
 }
 
+/**
+ * The host container that streams `entry` of `volume` as `tar`. It is root with `DAC_READ_SEARCH` and nothing else, since
+ * a live volume may hold `0600` entries of any uid: the one shape the sandbox rule admits so, with no network and
+ * nothing but the `readonly` volume mounted.
+ */
+export function volumeReaderArgv(
+  { volume, mountedAt, entry }: Pick<VolumeImport, 'volume' | 'mountedAt' | 'entry'>,
+  as: { readonly image: string; readonly name: string; readonly labels: readonly string[] },
+): string[] {
+  return [
+    ...[
+      ...HELPER,
+      '--cap-add',
+      'DAC_READ_SEARCH',
+      '--user',
+      '0:0',
+      '--name',
+      as.name,
+      ...as.labels,
+    ],
+    ...['--mount', `type=volume,source=${volume},target=${mountedAt},readonly`],
+    ...['--entrypoint', 'tar', '--', as.image, '-C', FROM_DIR, '-cf', '-', entry],
+  ]
+}
+
+/** A `docker run` argv of `image` with the guest's ref in its place; every other word stays, even one that equals it. */
+export function runOnGuestImage(
+  argv: readonly string[],
+  image: string,
+  images: GuestImages,
+): string[] {
+  const at = sandboxRuleRunImageIndex(argv, 'lab')
+  if (argv[at] !== image) throw new Error(`the pod runs ${argv[at]}, not its target's ${image}`)
+  return argv.with(at, guestImageOf(images, image))
+}
+
 class PodTransfer {
   readonly #candidate: SnapshotCandidate
   readonly #engine: VmGuestEngine
+  readonly #images: GuestImages
   readonly #signal: AbortSignal
 
-  constructor(candidate: SnapshotCandidate, engine: VmGuestEngine, signal: AbortSignal) {
+  constructor(
+    candidate: SnapshotCandidate,
+    engine: VmGuestEngine,
+    images: GuestImages,
+    signal: AbortSignal,
+  ) {
     this.#candidate = candidate
     this.#engine = engine
+    this.#images = images
     this.#signal = signal
+  }
+
+  /** The image of every writer, as the guest knows it. */
+  get #writerImage(): string {
+    return guestImageOf(this.#images, this.#candidate.relayImage)
   }
 
   /** Copy one host volume into a new guest volume of the same name. */
@@ -130,28 +182,25 @@ class PodTransfer {
     const into = `type=volume,source=${volume},target=${seed.dir}`
     const seeding = [
       ...[...HELPER, '--user', user, '--mount', into],
-      ...['--entrypoint', 'sh', '--', seed.image, '-c', ':'],
+      ...['--entrypoint', 'sh', '--', guestImageOf(this.#images, seed.image), '-c', ':'],
     ]
     assertSandboxRuleArgv(seeding, 'lab')
     await docker(seeding, signal)
     await using scope = new RunScope(signal)
     const name = `kovo-lab-volread-${randomBytes(6).toString('hex')}`
-    const owned = labVolumeCloneLabels(runId, {
+    const labelled = labVolumeCloneLabels(runId, {
       [LAB_LABELS.role]: 'fork',
       ...io.supervisor.ownerExtraLabels(),
     })
-    const reader = [
-      ...[...HELPER, '--name', name, ...owned, '--user', user],
-      ...['--mount', `type=volume,source=${volume},target=${mountedAt},readonly`],
-      ...['--entrypoint', 'tar', '--', relayImage, '-C', FROM_DIR, '-cf', '-', entry],
-    ]
+    const as = { image: relayImage, name, labels: labelled }
+    const reader = volumeReaderArgv({ volume, mountedAt, entry }, as)
     try {
       const source = spawnEngineArgv(scope, reader, 'lab', this.#candidate.env)
       source.child.stdin?.end()
       const { stdout } = source.child
       if (stdout === null) throw new Error(`volume ${volume}: its reader has no output`)
       const unpack = ['-c', UNPACK, 'kovo-unpack', seed.dir]
-      const sink = ['--entrypoint', 'sh', '--', relayImage, ...unpack]
+      const sink = ['--entrypoint', 'sh', '--', this.#writerImage, ...unpack]
       await settleForkSteps(
         [exited(source, `read of volume ${volume}`), this.#write(scope, stdout, user, into, sink)],
         `copy of volume ${volume} into the guest`,
@@ -168,7 +217,7 @@ class PodTransfer {
   async file(hostFile: string, user: string): Promise<string> {
     const guestFile = posix.join(VM_GUEST_STAGE_DIR, posix.basename(hostFile))
     const into = `type=bind,source=${VM_GUEST_STAGE_DIR},target=${VM_GUEST_STAGE_DIR}`
-    const write = ['--entrypoint', 'sh', '--', this.#candidate.relayImage]
+    const write = ['--entrypoint', 'sh', '--', this.#writerImage]
     await using scope = new RunScope(this.#signal)
     const script = ['-c', 'cat > "$1"', 'kovo-stage', guestFile]
     await this.#write(scope, createReadStream(hostFile), user, into, [...write, ...script])
@@ -205,10 +254,11 @@ async function startPod(
   candidate: SnapshotCandidate,
   engine: VmGuestEngine,
   signal: AbortSignal,
+  images: GuestImages,
 ): Promise<RunningPod> {
-  const { runId, target, io: host, s0, live, relayImage } = candidate
+  const { runId, target, io: host, s0, live } = candidate
   const guest = guestForkIo(host, engine)
-  const transfer = new PodTransfer(candidate, engine, signal)
+  const transfer = new PodTransfer(candidate, engine, images, signal)
   const nonce = randomBytes(6).toString('hex')
   const [forkId, containerName] = [`kovo-vmpod-${nonce}`, `kovo-lab-fork-${nonce}`]
   const db = forkDbOf({ live, s0 }, target, forkId)
@@ -229,7 +279,12 @@ async function startPod(
   const isolated = {
     ...{ runId, peers: [], signal },
     resolver: { kind: 'engine_internal' },
-    servers: db.kind === 'cloned_server' ? db.servers : [],
+    servers:
+      db.kind === 'cloned_server'
+        ? db.servers.map(({ spec, ...s0 }) => {
+            return { ...s0, spec: { ...spec, image: guestImageOf(images, spec.image) } }
+          })
+        : [],
     readyTimeoutMs: target.healthTimeoutMs,
   } as const
   const isolate = async (): Promise<ForkIsolation> => {
@@ -242,16 +297,18 @@ async function startPod(
     signal,
   )
   const build = { runId, containerName, clones: [] }
+  const inGuest = { ...target, image: guestImageOf(images, target.image) }
   const bound =
     db.kind === 'sqlite'
-      ? await copySqliteS0(guest, { target, forkId, build, signal }, db)
+      ? await copySqliteS0(guest, { target: inGuest, forkId, build, signal }, db)
       : bindClonedServers(target, db, isolation)
   const { rewrite, volume, connections } = bound
-  const argv = target.runArgs({
+  const launch = target.runArgs({
     ...{ runId, containerName, rewrite, isolation, volume, ownMounts, droppedMounts },
     staged: await stageInGuest(transfer, bound, target.forkUser),
     ...{ addedMounts: [], owner: host.supervisor.ownerExtraLabels() },
   })
+  const argv = runOnGuestImage(launch, target.image, images)
   assertSandboxRuleArgv(argv, 'lab')
   await engine.docker(argv, signal)
   await routeApp(engine, containerName, target.internalPort, signal)
@@ -303,7 +360,7 @@ async function importAppMounts(
     await transfer.volume({
       ...{ volume: volume.volumeName, user: forkUser, seed, entry, mountedAt: FROM_DIR },
     })
-  // The guest's copy of a shared volume is laid out as a clone's; content the fork's user cannot read fails it.
+  // The guest's copy of a shared volume is laid out as a clone's.
   const shared = new Set(own.flatMap(mount => sharedLiveVolumeOf(mount)?.name ?? []))
   const mountedAt = posix.join(FROM_DIR, entry)
   for (const volume of shared)
@@ -385,6 +442,6 @@ export function snapshotPodOf(candidate: SnapshotCandidate, guest: VmGuestContra
   return {
     guest,
     images: [...new Set([target.image, ...servers, relayImage])],
-    start: (engine, signal) => startPod(candidate, engine, signal),
+    start: (engine, signal, images) => startPod(candidate, engine, signal, images),
   }
 }
