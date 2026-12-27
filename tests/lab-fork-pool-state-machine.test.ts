@@ -186,7 +186,9 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
       if (!sim.universe) violations.push(`${name} launched without a universe`)
       containers.set(name, { state: 'running', readers: 0, readAt: 0, diedAt: 0 })
       const lifetime = openForkLifetime(name, () => remove(name))
-      rss.sampleWithin(runId, 'independent_boot', lifetime, s => measureForkSetRss(docker, [name], s))
+      rss.sampleWithin(runId, 'independent_boot', lifetime, s =>
+        measureForkSetRss(docker, [name], s),
+      )
       return {
         kind: 'launched',
         lease: {

@@ -74,7 +74,9 @@ function deviceTopology(shape: VmMachineShape): readonly (readonly [string, stri
 
 /** The device part of every VM of `shape`, as the running builder makes it. */
 export const topologyDigestOf = (shape: VmMachineShape): string =>
-  createHash('sha256').update(JSON.stringify(deviceTopology(shape))).digest('hex')
+  createHash('sha256')
+    .update(JSON.stringify(deviceTopology(shape)))
+    .digest('hex')
 
 export function buildCanonicalVmArgv(spec: VmMachineSpec): CanonicalVmArgv {
   const topology = deviceTopology(spec.shape)

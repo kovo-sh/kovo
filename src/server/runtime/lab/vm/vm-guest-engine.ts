@@ -80,7 +80,8 @@ export interface ColdDockerFallback {
   readonly detail: string
 }
 
-export const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+export const errorText = (err: unknown): string =>
+  err instanceof Error ? err.message : String(err)
 
 /** A `kovo-lab-vm-*` path under `base`: the only names recovery deletes. */
 export const labVmDir = (base: string, name: string): string =>
@@ -122,9 +123,7 @@ const carries = (cmdline: string, vm: VmCloneArtifact): string | undefined =>
   [vm.vmToken, vm.socketDir].find(name => cmdline.includes(name))
 
 const vmPids = (vm: VmCloneArtifact): number[] =>
-  PROC_VM_PROCESSES.pids().filter(
-    pid => carries(PROC_VM_PROCESSES.cmdline(pid), vm) !== undefined,
-  )
+  PROC_VM_PROCESSES.pids().filter(pid => carries(PROC_VM_PROCESSES.cmdline(pid), vm) !== undefined)
 
 /** SIGKILL every process of the VM until none is left; throws when one outlives the removal bound. */
 async function killVm(vm: VmCloneArtifact): Promise<void> {

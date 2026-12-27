@@ -231,7 +231,10 @@ test('measured RSS sizes standby depth instead of the cgroup limit, and falls ba
 
   const docker = engine([['stats --no-stream --no-trunc --format', stats]])
   ledger.sample('run-1', 'independent_boot', () => measureForkSetRss(docker.run, set, NO_SIGNAL))
-  ledger.sample('run-1', 'independent_boot', async () => ({ kind: 'measured', bytes: 100 * 1024 ** 2 }))
+  ledger.sample('run-1', 'independent_boot', async () => ({
+    kind: 'measured',
+    bytes: 100 * 1024 ** 2,
+  }))
   await ledger.drop('run-2') // another run's drop never touches run-1
   await new Promise(resolve => setImmediate(resolve))
   const measured = ledger.forkMemoryBytes('run-1', 'independent_boot', '4g', none)

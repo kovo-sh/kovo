@@ -52,7 +52,10 @@ function sizings(t: TestContext): LabForkStandbySized[] {
 describe('1. standby depth of a heavy fork set', () => {
   const heavy = async (): Promise<LabForkRssLedger> => {
     const ledger = new LabForkRssLedger(() => {})
-    await ledger.sample('run-a', 'independent_boot', async () => ({ kind: 'measured', bytes: 4.5 * GIB }))
+    await ledger.sample('run-a', 'independent_boot', async () => ({
+      kind: 'measured',
+      bytes: 4.5 * GIB,
+    }))
     return ledger
   }
   const busy = {

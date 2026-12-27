@@ -29,7 +29,10 @@ import {
 import { LabRunExtServices } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import { parseLabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
 import { probeHostVmCapability } from '../src/server/runtime/lab/vm/vm-capability.ts'
-import { openCloneIngress, restoreClone } from '../src/server/runtime/lab/vm/vm-clone-materializer.ts'
+import {
+  openCloneIngress,
+  restoreClone,
+} from '../src/server/runtime/lab/vm/vm-clone-materializer.ts'
 import { openCloneRelays } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import { createGuestDbExecutor } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import type { VmGuestEngine, VmHostPorts } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
@@ -388,28 +391,32 @@ test(
   },
 )
 
-test('an aborted or impossible capture leaves no VM, file or claim', {
-  skip: REQUIRE_KVM ? false : 'KOVO_REQUIRE_KVM_TESTS is not set',
-}, async t => {
-  const scope = new RunScope()
-  t.after(() => scope.dispose())
-  const { ports, left, record } = await hostPorts(scope)
-  const guest = {
-    ...{ shape: { cpus: 1, memoryMiB: 512 }, agentPort: AGENT_PORT, appPort: APP_PORT },
-    agentKey: randomBytes(32), // not the guest's: its replies never verify
-  }
-  const input = { ports, guest, s0Epoch: 'epoch-1', images: [], bringUpS0 }
-  const target = { healthTimeoutMs: 3_000 }
-  const failed = await captureTemplate({ ...input, target, signal: scope.signal })
-  assert.ok(failed.kind === 'cold_docker_only')
-  assert.match(failed.detail, /guest agent never answered/)
-  const caller = new AbortController()
-  const aborted = captureTemplate({
-    ...{ ...input, target: { healthTimeoutMs: 60_000 } },
-    signal: caller.signal,
-  })
-  setTimeout(() => caller.abort(new Error('run stopped')), 1_500)
-  await assert.rejects(aborted, /run stopped/)
-  assert.deepEqual(left(), [])
-  assert.equal(record(), null)
-})
+test(
+  'an aborted or impossible capture leaves no VM, file or claim',
+  {
+    skip: REQUIRE_KVM ? false : 'KOVO_REQUIRE_KVM_TESTS is not set',
+  },
+  async t => {
+    const scope = new RunScope()
+    t.after(() => scope.dispose())
+    const { ports, left, record } = await hostPorts(scope)
+    const guest = {
+      ...{ shape: { cpus: 1, memoryMiB: 512 }, agentPort: AGENT_PORT, appPort: APP_PORT },
+      agentKey: randomBytes(32), // not the guest's: its replies never verify
+    }
+    const input = { ports, guest, s0Epoch: 'epoch-1', images: [], bringUpS0 }
+    const target = { healthTimeoutMs: 3_000 }
+    const failed = await captureTemplate({ ...input, target, signal: scope.signal })
+    assert.ok(failed.kind === 'cold_docker_only')
+    assert.match(failed.detail, /guest agent never answered/)
+    const caller = new AbortController()
+    const aborted = captureTemplate({
+      ...{ ...input, target: { healthTimeoutMs: 60_000 } },
+      signal: caller.signal,
+    })
+    setTimeout(() => caller.abort(new Error('run stopped')), 1_500)
+    await assert.rejects(aborted, /run stopped/)
+    assert.deepEqual(left(), [])
+    assert.equal(record(), null)
+  },
+)

@@ -153,7 +153,8 @@ export async function checkTemplate(
   const expected: TemplateIdentity = { ...template.identity, ...want }
   const actual: TemplateIdentity = { ...stored, vmstateSha256 }
   const field =
-    IDENTITY_FIELDS.find(name => stored[name] !== expected[name] || actual[name] !== stored[name]) ??
-    (await sealBreach(template))
+    IDENTITY_FIELDS.find(
+      name => stored[name] !== expected[name] || actual[name] !== stored[name],
+    ) ?? (await sealBreach(template))
   return field === null ? { kind: 'match', vmstateSha256 } : { kind: 'mismatch', field }
 }

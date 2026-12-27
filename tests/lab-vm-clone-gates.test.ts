@@ -90,7 +90,10 @@ describe('clone gates', () => {
     refusedAs('clock_outside_bracket', clockAt(hostBeforeNs - 1n))
     refusedAs('clock_outside_bracket', clockAt(hostAfterNs + TICK))
     for (const inside of [hostBeforeNs, hostAfterNs, hostAfterNs + TICK - 1n])
-      assert.equal(attestCloneGates({ ...PASSING, ...clockAt(inside) }).clock.guestRealtimeNs, inside)
+      assert.equal(
+        attestCloneGates({ ...PASSING, ...clockAt(inside) }).clock.guestRealtimeNs,
+        inside,
+      )
     // A host clock set back between its two readings brackets nothing.
     refusedAs('clock_outside_bracket', {
       clock: { hostBeforeNs, guestRealtimeNs: hostBeforeNs, hostAfterNs: hostBeforeNs - 2n * TICK },
@@ -107,7 +110,10 @@ describe('clone gates', () => {
           return Promise.resolve({ phase: 'serving' } as ServingClone)
         },
       }) as unknown as GatedClone
-    await assert.rejects(openCloneIngress(at('restored_paused'), NEVER), /restored_paused, not gated/)
+    await assert.rejects(
+      openCloneIngress(at('restored_paused'), NEVER),
+      /restored_paused, not gated/,
+    )
     await assert.rejects(openCloneIngress(at('serving'), NEVER), /serving, not gated/)
     assert.equal(opened, 0)
     assert.equal((await openCloneIngress(at('gated'), NEVER)).phase, 'serving')

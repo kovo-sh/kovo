@@ -292,12 +292,18 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       start: (runId, signal, meter) => this.#start(runId, signal, meter),
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
       sizing: (runId, { s0, facts }, key, demand) =>
-        this.#rss.sizing(runId, 'independent_boot', adapter.memoryLimitOf(facts, key), serversOf(s0), {
-          ...demand,
-          hostAvailableBytes: readHostAvailMemBytes(),
-          hostCpus: availableParallelism(),
-          forkCpus: Number(adapter.cpuLimitOf(facts, key)),
-        }),
+        this.#rss.sizing(
+          runId,
+          'independent_boot',
+          adapter.memoryLimitOf(facts, key),
+          serversOf(s0),
+          {
+            ...demand,
+            hostAvailableBytes: readHostAvailMemBytes(),
+            hostCpus: availableParallelism(),
+            forkCpus: Number(adapter.cpuLimitOf(facts, key)),
+          },
+        ),
       launch: (runId, started, key, signal) => this.#launch(runId, started, key, signal),
       dropStarted: (runId, started) => this.#dropStarted(runId, started),
     })
