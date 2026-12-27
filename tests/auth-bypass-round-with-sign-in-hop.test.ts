@@ -127,6 +127,18 @@ describe('auth_bypass round with host sign-in hops', () => {
     })
   }
 
+  for (const [carrier, signIn] of Object.entries(SIGN_IN)) {
+    it(`a ${carrier} sign-in keeps its place on the run order: refused between the arms, harmless after them`, async t => {
+      const mode = 'trusts_forwarded_identity'
+      const between = ownerSteps('/admin') + CONTROL + signIn + HEADER_PROBE
+      const out = await prove(t, mode, between)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'auth_bypass_control_illegitimate', JSON.stringify(out))
+      const after = await prove(t, mode, ownerSteps('/admin') + CONTROL + HEADER_PROBE + signIn)
+      assert.equal(after.confirmed, true, JSON.stringify(after))
+    })
+  }
+
   it('a script cannot name the sign-in role, so no script exchange escapes the fact-log check', async t => {
     // An untyped options value reaches the round's own check, past the `kovo.d.ts` preflight.
     const forged = `await kovo.users.anon.fetch('/status', JSON.parse('{"role":"auth_handshake"}'));`

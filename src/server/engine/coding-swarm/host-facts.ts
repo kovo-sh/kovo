@@ -11,6 +11,7 @@ export type RootFooterKey =
   | 'open_leads'
   | 'unproved_source_routes'
   | 'unproved_cross_persona_2xx'
+  | 'unproved_single_persona_2xx'
   | 'unproved_delete_beside_collection_403'
   | 'unsent_mutating_ops'
   | 'get_only_paths'
@@ -49,9 +50,13 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unproved_source_routes: 'kovo-board route operations with no kernel prove yet',
   unproved_cross_persona_2xx:
     'operations with no kernel prove yet that answered two or more personas 2xx',
+  unproved_single_persona_2xx:
+    'the same with one persona; untried_by_others: no other persona was answered there (listed first)',
   unproved_delete_beside_collection_403:
     'open assigned formal proves: unproved item DELETEs whose collection answered some persona 403',
-  unsent_mutating_ops: 'discovered state-changing operations no request has reached',
+  unsent_mutating_ops:
+    'discovered state-changing operations no request has reached; sibling_2xx: the path answered a persona not ' +
+    'declared admin 2xx (listed first)',
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there',

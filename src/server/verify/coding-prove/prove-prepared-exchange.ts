@@ -51,7 +51,10 @@ export interface PreparedExchange {
   readonly hopRole: string | undefined
   /** P27-KU1: whether the round's DB write bracket opened on this hop (its landing reads `s2PostProbe`, E8). */
   readonly dbPreWindow: DbWriteBracketOpening
-  /** DJ-AFL S3b: the host readback bracket's raw `Cookie` custody / frozen-fork swap (`none`: every other hop). */
+  /**
+   * DJ-AFL S3b: the host readback bracket's raw `Cookie` custody / frozen-fork swap, or the one vault credential a
+   * session read presents alone (`hopVaultAtomOf`); `none` on every other hop.
+   */
   readonly hostCookieCustody: { readonly kind: 'none' } | RuntimeHostCookieCustody
 }
 

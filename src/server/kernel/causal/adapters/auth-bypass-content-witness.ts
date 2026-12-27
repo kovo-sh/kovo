@@ -39,14 +39,14 @@ import {
 } from '../../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
 
-/** One exchange of the run as the reject-only scans read it: a sealed round arm, or a prior-run transcript entry. */
+/** One exchange of the run as the reject-only scans read it. */
 export interface RunEntry {
   readonly exchangeId: string
   readonly origin?: string
   readonly step: ImpactStep
   /** The request body text (`''`: none; `null`: cut, or kept only as a pre-parsed record). */
   readonly sentText: string | null
-  /** The recorded request envelope of a prior-run entry, for a body kept nowhere else. */
+  /** The request headers of an exchange outside the round, which its reject-only scans search as text. */
   readonly carrierText?: string
   readonly wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null
 }
@@ -55,7 +55,7 @@ export interface RunEntry {
 export interface ArmEntry extends RunEntry {
   readonly arm: CustodyArm
   readonly origin: string
-  /** The sealed response body text, as `sentText`. */
+  /** The sealed response body text (`''`: an empty answer; `null`: cut, or never kept). */
   readonly servedText: string | null
   readonly wireCredentialProvenance: WireCredentialProvenance | null
 }
@@ -64,8 +64,8 @@ export interface ContentRound {
   readonly p: FactEvidenceProjection
   readonly probe: ArmEntry
   readonly ledger: readonly ArmEntry[]
-  /** Every other exchange of the run (reject-only). */
-  readonly prior: readonly RunEntry[]
+  /** Every other exchange of the run, sealed on the round's own host order (reject-only). */
+  readonly prior: readonly ArmEntry[]
   /** The host's canary ledger of the round (`[]`: no host mint is attested). */
   readonly canaries: readonly MintedCanaryInput[]
   /** The hop is on the probe's method, route and decoded operation. */
@@ -212,7 +212,7 @@ const isRead = (p: FactEvidenceProjection, { arm }: ArmEntry): boolean => {
   return op.ok && op.value.isReadOperation
 }
 /** A decoded write; the seal decodes no operation of a recorded multipart form, which a state-changing method sends. */
-const isWrite = (p: FactEvidenceProjection, { arm, step, sentText }: ArmEntry): boolean => {
+export const isWrite = (p: FactEvidenceProjection, { arm, step, sentText }: ArmEntry): boolean => {
   const op = p.view.decodedOperation(arm.ref)
   if (op.ok) return !op.value.isReadOperation
   return isStateChangingMethod(step.method) && hostPartFields(sentText ?? '') !== null
@@ -271,6 +271,10 @@ function isKnownOutside(round: ContentRound, value: string): boolean {
   )
 }
 
+/** `e` may show a value to outsiders and the seal cannot read it whole, so it proves no value absent from it. */
+const mayShowUnread = (round: ContentRound, e: ArmEntry): boolean =>
+  e.origin === round.probe.origin && e.servedText === null && isShownTo(round, e)
+
 /** The hop rides an authenticated persona other than the probe's own. */
 const isThirdParty = ({ probe }: ContentRound, hop: ArmEntry): boolean => {
   const persona = personaOf(hop)
@@ -278,7 +282,7 @@ const isThirdParty = ({ probe }: ContentRound, hop: ArmEntry): boolean => {
 }
 
 function servesCanary(round: ContentRound): boolean {
-  const { p, probe, ledger, canaries } = round
+  const { p, probe, ledger, prior, canaries } = round
   return canaries.some(({ value, mintExchangeId }) => {
     const plant = ledger.find(e => e.exchangeId === mintExchangeId)
     return (
@@ -289,16 +293,18 @@ function servesCanary(round: ContentRound): boolean {
       isAccepted(plant) &&
       isBefore(p, plant, probe) &&
       !isKnownOutside(round, value) &&
-      // Its absence is part of the proof: an answer the seal cannot read whole shows none, unless it came before the mint.
-      ledger.every(e => e.servedText !== null || !isShownTo(round, e) || isBefore(p, e, plant))
+      // Its absence is part of the proof: an unread answer shows none, unless it came before the host drew the mint.
+      [...ledger, ...prior].every(e => !mayShowUnread(round, e) || isBefore(p, e, plant))
     )
   })
 }
 
 function servesOwnerValue(round: ContentRound): boolean {
-  const { p, probe, ledger, isSameOperation } = round
+  const { p, probe, ledger, prior, isSameOperation } = round
   const served = servedValues(probe)
   if (served === null) return false
+  // The host drew no value here, so it may have been public before its owner wrote it: no unread page is exempt.
+  if ([...ledger, ...prior].some(e => mayShowUnread(round, e))) return false
   return ledger.some(read => {
     if (read.exchangeId === probe.exchangeId || !isThirdParty(round, read)) return false
     if (!isServed(read) || !isSameOperation(read)) return false

@@ -146,7 +146,7 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
   // Summaries keep the prove host's (tenant, role) topology so prompts can attribute every persona.
   const summaries = [
     { id: ANONYMOUS_PERSONA, authenticated: false, tenant: null, role: null },
-    ...prove.map(({ id, tenant, role }): SeamSwarmPersona => {
+    ...prove.map(({ id, tenant, role, privilege, platformScope }): SeamSwarmPersona => {
       const grant = grantPersonas?.get(id)
       const originAllowlist = normalizeOriginAllowlist(
         grant?.originAllowlist ?? principals.get(id)?.originAllowlist,
@@ -158,6 +158,8 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
         authenticated: true,
         tenant,
         role,
+        ...(privilege ? { privilege } : {}),
+        ...(platformScope === true ? { platformScope } : {}),
         ...(originAllowlist ? { originAllowlist } : {}),
         ...(canaryMarkers.length > 0 ? { canaryMarkers } : {}),
         ...(signIn.kind === 'none' ? {} : { signIn }),

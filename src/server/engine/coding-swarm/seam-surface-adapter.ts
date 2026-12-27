@@ -62,6 +62,7 @@ import {
   wasSent,
   type GetOnlyPathRow,
   type MethodSiblings,
+  type SiblingPersona,
   type UnsentAllowedRow,
   type UnsentMutatingRow,
 } from './method-sibling-frontier.ts'
@@ -88,6 +89,7 @@ import {
   unprovedTallyOf,
   type CrossPersonaRow,
   type RefusedCollectionRow,
+  type SinglePersonaRow,
   type UnprovedOperationRow,
   type UnprovedTally,
 } from './unproved-operations.ts'
@@ -125,6 +127,7 @@ export interface SurfaceCoverage {
   /** `UnprovedOperations`, spelled as the footer spells each count. */
   readonly unproved_source_routes: readonly UnprovedOperationRow[]
   readonly unproved_cross_persona_2xx: readonly CrossPersonaRow[]
+  readonly unproved_single_persona_2xx: readonly SinglePersonaRow[]
   readonly unproved_delete_beside_collection_403: readonly RefusedCollectionRow[]
   /** `MethodSiblings`: writes nobody sent, paths only `GET` tried, and server-declared methods nobody tried. */
   readonly unsent_mutating_ops: readonly UnsentMutatingRow[]
@@ -211,8 +214,8 @@ export interface RunSurfaceAdapterOptions {
   /** The run's one surface ledger: the adapter records into it and never keeps a copy. */
   readonly ledger: RunSurfaceLedger
   readonly counter: (name: string, delta?: number) => void
-  /** The run's attested persona roster (`SwarmFloorPersona`): tags each sighting `authenticated`. */
-  readonly personas: readonly { readonly id: string; readonly authenticated: boolean }[]
+  /** The run's attested persona roster (`SwarmFloorPersona`): tags sightings `authenticated`, tells admins apart. */
+  readonly personas: readonly SiblingPersona[]
   /** Receives each bound, unretired anomaly exactly once. */
   readonly onAnomaly: (anomaly: WireAnomaly) => void
 }
@@ -272,7 +275,7 @@ export class RunSurfaceAdapter {
   /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
   private readonly priors: RoutePriorIndex
   private readonly codeGraph = new CodeGraphFrontier()
-  private readonly siblings = new MethodSiblingFrontier()
+  private readonly siblings: MethodSiblingFrontier
   private readonly graphql = new DeclaredGraphqlSurface()
   private readonly counter: (name: string, delta?: number) => void
   private readonly authenticated: ReadonlySet<string>
@@ -293,6 +296,7 @@ export class RunSurfaceAdapter {
     }
     this.counter = o.counter
     this.settlement = new RouteLedgerSettlement(target, o.counter)
+    this.siblings = new MethodSiblingFrontier(o.personas)
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.onAnomaly = o.onAnomaly
   }
@@ -563,6 +567,7 @@ export class RunSurfaceAdapter {
       mounts,
       unproved_source_routes: unproved.sourceRoutes,
       unproved_cross_persona_2xx: unproved.crossPersona2xx,
+      unproved_single_persona_2xx: unproved.singlePersona2xx,
       unproved_delete_beside_collection_403: unproved.deleteBesideCollection403,
       unsent_mutating_ops: unsentMutating,
       get_only_paths: getOnlyPaths,

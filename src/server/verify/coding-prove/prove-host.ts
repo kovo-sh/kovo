@@ -23,6 +23,7 @@ import {
 import { type DecisiveProof, type DecisiveSlot } from './prove-host-gap.ts'
 import { preflightScriptFactsOf } from './prove-ts-typecheck.ts'
 import { queryRbacPremiseOnHost } from './choreography/families/rbac.choreography.ts'
+import { proveOnOneVaultAtom, withVaultAtomCandidates } from './prove-vault-atom-isolation.ts'
 import { freshPeerTenancyProofOf } from './oracles/intra-tenant-rbac/tenant-wide.variant.ts'
 import {
   probeExchangeOf as probeExchange,
@@ -71,6 +72,7 @@ import {
   scrubMintedSecretsFromBody,
   type RoundExecutionResult,
   type RoundState,
+  type VaultAtomReads,
 } from './prove-round-state.ts'
 import {
   lintProofScriptBeforeRun,
@@ -357,9 +359,11 @@ export class CodingProveHost {
     this.core = buildProveHostCore(opts)
     this.rounds = {
       core: this.core,
+      vaultAtomReads: { kind: 'whole_login' },
       scriptPhase: runRoundScriptPhase,
       // Every proof round settles through the shared settlement core (sys-contract-canary 5d pin).
-      settle: (core, state, input, used) => settleRound(core, state, input, used),
+      settle: async (core, state, input, used) =>
+        withVaultAtomCandidates(core, state, input, await settleRound(core, state, input, used)),
     }
     this.defaultRoundTimeoutMs = Math.max(
       DEFAULT_PROVE_ROUND_TIMEOUT_MS,
@@ -656,6 +660,7 @@ export class CodingProveHost {
     rawInput: ProofScriptInput,
     decisive: DecisiveSlot,
     cancel: AbortSignal | null,
+    rounds: ProveRoundRunner = this.rounds,
   ): Promise<ProofScriptOutcome> {
     decisive.hostGap = null // a fresh re-proof supersedes the rejection it retries
     this.core.onCounter?.('coding_prove.calls')
@@ -684,17 +689,19 @@ export class CodingProveHost {
     const rejected = (
       r: RoundExecutionResult,
       notes: Map<string, ProveScriptNote>,
-      rounds: RejectedProofRounds,
+      record: RejectedProofRounds,
       hostGap: DecisiveSlot['hostGap'],
     ) => {
-      const recorded = rounds.round === 2 ? rounds.round2 : rounds.round1
+      const recorded = record.round === 2 ? record.round2 : record.round1
       const { exchanges, probeAdjudication } = recorded
       this.core.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
       decisive.probe = probeExchange(recorded)?.exchangeId ?? null
       decisive.hostGap = hostGap
-      this.onRejected?.(roundRejection(input, rounds.round, r, recorded))
+      // A lone-credential re-proof that fails leaves round 1's rejection, already reported, as the answer.
+      if (rounds.vaultAtomReads.kind === 'whole_login')
+        this.onRejected?.(roundRejection(input, record.round, r, recorded))
       return rejectedProofOutcome({
-        ...rounds,
+        ...record,
         input,
         result: r,
         notes,
@@ -711,7 +718,7 @@ export class CodingProveHost {
       })
     }
     const attempt1 = await runRoundInQuietWindow(
-      this.rounds,
+      rounds,
       { round: 1 },
       input,
       usedPlaintexts,
@@ -724,14 +731,19 @@ export class CodingProveHost {
     if (!r1.confirmed) {
       const settledR1 = rejected(r1, attempt1.notes, { round: 1, round1 }, attempt1.hostGap)
       // C93 M4: an RBAC peer pivot on bound peer owner custody re-proves as a FRESH 2-round tenancy proof.
-      const fresh = freshPeerTenancyProofOf(rawInput, r1, n => this.core.onCounter?.(n))
-      if (fresh === null) return withCleanupWarnings(settledR1, cleanupRows(attempt1))
-      const re = await this.settleProofScript(fresh, decisive, cancel)
+      const count = (n: string) => this.core.onCounter?.(n)
+      const fresh = freshPeerTenancyProofOf(rawInput, r1, count)
+      const alone = (vaultAtomReads: VaultAtomReads) =>
+        this.settleProofScript(rawInput, decisive, cancel, { ...rounds, vaultAtomReads })
+      const re = fresh
+        ? await this.settleProofScript(fresh, decisive, cancel)
+        : await proveOnOneVaultAtom(r1, settledR1, decisive, alone, count)
+      if (re === null) return withCleanupWarnings(settledR1, cleanupRows(attempt1))
       return withCleanupWarnings(re, [...cleanupRows(attempt1), ...(re.cleanupWarnings ?? [])])
     }
 
     const attempt2 = await runRoundInQuietWindow(
-      this.rounds,
+      rounds,
       { round: 2, priorRound1: attempt1 },
       input,
       usedPlaintexts,

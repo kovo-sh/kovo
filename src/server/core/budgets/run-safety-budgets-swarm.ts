@@ -31,3 +31,11 @@ export const SWARM_EMPTY_RESPONSE_RETRIES = 2
  */
 // kovo-cap: physical:EMPTY_TURN_GLITCH_BOUND (provider glitch recovery; a sub-worker never resets)
 export const SWARM_ROOT_EMPTY_RESPONSE_RESETS = 2
+
+/**
+ * Operations one Root footer segment names beside its exact total (`unproved_single_persona_2xx`,
+ * `unsent_mutating_ops`): the footer is resent every turn. Never silent: the rest read `+N more`, and
+ * `route-coverage.json` holds every row.
+ */
+// kovo-cap: render:lane=root_host_facts (a sample of a complete on-disk list)
+export const ROOT_FOOTER_SAMPLE_OPS = 5

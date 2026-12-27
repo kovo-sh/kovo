@@ -1,5 +1,7 @@
 /**
- * @kernel recall-257ed3ef5b: a cut setup page refuses only a probe that adds a value the page may have issued.
+ * @kernel recall-257ed3ef5b: a cut setup page refuses only a probe that adds a value the page may have issued. The owner's
+ * value is a host mint drawn after that page, so the cut page cannot have shown it; a value the owner chose has no such
+ * proof (`auth-bypass-unread-page-and-uncited-grant.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -43,7 +45,7 @@ const OWNER = {
   attestedAuthHeaders: ['authorization'],
   requestHeaders: { ...ACCEPT, authorization: 'Bearer owner-a-token-0001' },
 }
-/** An owner writes the seed every whole answer of the app shows and reads it back, right before the denied control. */
+/** An owner plants the mint every whole answer of the app shows and reads it back, right before the denied control. */
 const withOwner = (hops: readonly Hop[]): readonly Hop[] =>
   hops.flatMap((hop): Hop[] =>
     hop.exchangeId === 'ctl'
@@ -57,11 +59,17 @@ const withOwner = (hops: readonly Hop[]): readonly Hop[] =>
         ]
       : [hop],
   )
-const judge = (...hops: readonly Hop[]): AuthBypassCausalVerdict =>
+const MINT = { value: SEED, persona: 'owner-a', mintExchangeId: 'seed' }
+const judge = (...hops: readonly Hop[]): AuthBypassCausalVerdict => judgeWith([MINT], ...hops)
+const judgeWith = (
+  canaries: readonly (typeof MINT)[],
+  ...hops: readonly Hop[]
+): AuthBypassCausalVerdict =>
   settleAuthBypassLedger({
     targetOrigin: ORIGIN,
     priorRun: [],
-    canaries: [],
+    keptAnswers: new Map(),
+    canaries,
     ledger: withOwner(hops).map(seat),
     controls: ['ctl'],
     probes: ['prb'],
@@ -95,6 +103,12 @@ describe('@kernel auth_bypass: a cut answer refuses only what it may have issued
     assert.equal(codeOf(judge(page, DENIED, forwarded('qa-reviewer'))), 'confirmed')
     assert.equal(codeOf(judge(cutRedirect, DENIED, flagged)), 'confirmed')
   })
+  test('FP: beside the same cut page, a value the owner chose may have been public all along', () => {
+    for (const cut of [page, cutRedirect, { ...page, status: 403 }])
+      assert.equal(codeOf(judgeWith([], cut, DENIED, flagged)), 'auth_bypass_content_unproven')
+    const whole = { ...page, responseHeaders: JSON_TYPE }
+    assert.equal(codeOf(judgeWith([], whole, DENIED, flagged)), 'confirmed')
+  })
   for (const [name, probe] of [
     ['query', keyed],
     ['header', ISSUABLE],
@@ -107,7 +121,9 @@ describe('@kernel auth_bypass: a cut answer refuses only what it may have issued
       const whole = { ...page, responseHeaders: JSON_TYPE }
       assert.equal(codeOf(judge(whole, DENIED, probe)), 'confirmed')
       assert.equal(codeOf(judge({ ...page, status: 403 }, DENIED, probe)), 'confirmed')
-      assert.equal(codeOf(judge(DENIED, probe, page)), 'confirmed')
+      // The later cut page is the owner's own: an anonymous one might show the mint.
+      assert.equal(codeOf(judge(DENIED, probe, { ...page, ...OWNER })), 'confirmed')
+      assert.equal(codeOf(judge(DENIED, probe, page)), 'auth_bypass_content_unproven')
     })
   }
   test('FP: an unread request body still refuses the round, whatever the probe adds', () => {

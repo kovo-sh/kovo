@@ -81,7 +81,7 @@ function harness() {
 }
 
 describe('unsent mutating operations, GET-only paths and unsent Allow methods', () => {
-  it('render their counts, leave the rows to the coverage file, and elide at zero', () => {
+  it('render their counts, leave every row to the coverage file, and elide at zero', () => {
     const h = harness()
     assert.deepEqual(h.shown(), [])
     h.declare('GET', '/reports') // an unsent read is no mutating operation
@@ -93,7 +93,7 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     h.hop('GET', `${B}/jobs`, 200)
     h.hop('OPTIONS', `${A}/orders`, 204, { allow: 'GET, POST, OPTIONS' })
     assert.deepEqual(h.shown(), [
-      'unsent_mutating_ops=3',
+      `unsent_mutating_ops=3 (sibling_2xx=1) [PATCH /items/:id @${A}; POST /items @${A}; DELETE /jobs/:id @${B}]`,
       'get_only_paths=2',
       'unsent_allowed_methods=1',
     ])
@@ -111,18 +111,20 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
       [[A, '/orders', ['GET', 'POST']]],
     )
     assert.deepEqual(coverage.unsent_mutating_ops, [
-      { op: 'POST /items', origin: A },
-      { op: 'DELETE /jobs/:id', origin: B },
-      { op: 'PATCH /items/:id', origin: A },
+      // The one on a path that already answered a persona 2xx leads; the others keep first-seen order.
+      { op: 'PATCH /items/:id', origin: A, sibling2xxPersonas: ['alice'] },
+      { op: 'POST /items', origin: A, sibling2xxPersonas: [] },
+      { op: 'DELETE /jobs/:id', origin: B, sibling2xxPersonas: [] },
     ])
     assert.deepEqual(siblings.unsentMutating, coverage.unsent_mutating_ops)
     assert.deepEqual(siblings.getOnlyPaths, coverage.get_only_paths)
     assert.deepEqual(siblings.unsentAllowed, coverage.unsent_allowed_methods)
     assert.deepEqual(
-      siblings.unsentMutating.map(r => r.op),
+      siblings.unsentMutating.map(r => r.op).sort(),
       coverage.operations
         .filter(o => o.state === 'unsent' && !o.op.startsWith('GET '))
-        .map(o => o.op),
+        .map(o => o.op)
+        .sort(),
     )
   })
 

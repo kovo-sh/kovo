@@ -45,6 +45,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'secretCustody',
     'settleSeries',
     'standingSettlement',
+    'vaultAtomReads',
     'webhookKeys',
     'wsLedger',
   ])

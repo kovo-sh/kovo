@@ -103,6 +103,8 @@
  * upload-then-extract example re-pinned egress_exfil, file_boundary and xss_stored.
  * The queued-job note re-pinned compute_expr; the step_up_bypass `effect` summary marking credential_rotation as not
  * settleable, and its `statePath` summary limiting each readback to one read, re-pinned protocol_state.
+ * The `singleHopSealedAs` declaration (a single-hop round is judged and sealed as `auth_bypass`) re-pinned
+ * auth_state_machine, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -132,7 +134,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:compute_expr', '3b2fd98d98bbe145'],
   ['route:oob_custody', '7d0df30d58c8f80d'],
   ['route:file_boundary', 'ed8fec5cd44841d1'],
-  ['route:auth_state_machine', '00891bb18277967c'],
+  ['route:auth_state_machine', 'c7a2bd8c5d9953cc'],
   ['route:header_contract', '21dc8aca4d5fa9cb'],
   ['route:missing_authentication', 'fc46043630d482e1'],
   ['route:exported_artifact_download', 'b0645d661f20a85e'],
@@ -159,7 +161,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '3e3e58427acab6c05604a358a519dc4e8dd99ba138a42dc98cc63a9109c80c6c'
+const PRE_SPLIT_REGISTRY_SHA256 = '729dd713a8a0ea412447a7345a167cf418ad7df96717b60bfab35c0429ba9978'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
