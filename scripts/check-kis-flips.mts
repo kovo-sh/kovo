@@ -8,6 +8,10 @@
  * Inputs: `--sqlite <db...>` and/or `--runs-dir <dir>` (every `kovo.sqlite` below it); with neither, the most recently
  * modified canary directory (`lib/kis-canary-runs-dir.mts`). Exit 0 ok, 1 regression under `--fail-on-regression`, 1 any
  * drift under `--fail-on-drift` (a flip, regression or veto shift, or a snapshot that no longer reads), 2 error.
+ *
+ * `--db-link-census` instead counts, over the parity corpus plus any `--capsules` / `--sqlite` / `--runs-dir` recording,
+ * how many DB brackets the kernel's `actorLinked` guard links, and how many each schema-typing rule would unlink (see
+ * `lib/db-link-census.mts`). It edits no kernel and gives no verdict: an unlinked bracket still faces every later guard.
  */
 import { lstatSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
@@ -18,11 +22,14 @@ import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactua
 import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { sqliteKisExchangeResolvers } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { runDirOf } from './bench-trajectory-digest.mts'
-import { latestCanaryRunsDir, runSqliteFiles } from './lib/kis-canary-runs-dir.mts'
+import { dbLinkCensus, renderCensus } from './lib/db-link-census.mts'
+import { hasTable, latestCanaryRunsDir, runSqliteFiles } from './lib/kis-canary-runs-dir.mts'
 
 const USAGE =
   'Usage: node scripts/check-kis-flips.mts [--sqlite <db...>] [--runs-dir <dir>] [--json] ' +
-  '[--fail-on-regression] [--fail-on-drift]'
+  '[--fail-on-regression] [--fail-on-drift]\n' +
+  '       node scripts/check-kis-flips.mts --db-link-census [--capsules <file|dir|glob>...] [--sqlite <db...>] ' +
+  '[--runs-dir <dir>] [--json]'
 
 interface KisFlipChange {
   readonly kind: 'flip' | 'regression' | 'veto_shift'
@@ -59,10 +66,6 @@ function tally() {
   }
 }
 type Tally = ReturnType<typeof tally>
-
-const hasTable = (db: DatabaseSync, table: string): boolean =>
-  db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table) !==
-  undefined
 
 function replayDatabase(path: string, t: Tally, changes: KisFlipChange[]): void {
   using db = new DatabaseSync(path, { readOnly: true })
@@ -248,6 +251,8 @@ function main(): number {
       json: { type: 'boolean' },
       'fail-on-regression': { type: 'boolean' },
       'fail-on-drift': { type: 'boolean' },
+      'db-link-census': { type: 'boolean' },
+      capsules: { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h' },
     },
     allowPositionals: true,
@@ -261,6 +266,15 @@ function main(): number {
   // `--sqlite a b` (shell-glob friendly): bare positionals are sqlite paths too.
   const sqlite = [...(values.sqlite ?? []), ...positionals]
   let runsDir = values['runs-dir'] ?? null
+  if (values['db-link-census']) {
+    if (values['fail-on-regression'] || values['fail-on-drift'])
+      throw new Error('--db-link-census reports counts only: it takes no --fail-on-* gate')
+    const paths = [...sqlite, ...(runsDir === null ? [] : [runsDir]), ...(values.capsules ?? [])]
+    const census = dbLinkCensus(paths)
+    process.stdout.write(`${values.json ? JSON.stringify(census) : renderCensus(census)}\n`)
+    return 0
+  }
+  if (values.capsules !== undefined) throw new Error('--capsules needs --db-link-census')
   if (sqlite.length === 0 && runsDir === null) {
     runsDir = latestCanaryRunsDir()
     if (runsDir === null)
