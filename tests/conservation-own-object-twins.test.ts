@@ -2,7 +2,7 @@
  * Own-object race twins of `economic_conservation` (@kernel): each fork twin creates its own object and the server names
  * it with a random id.
  *   - Kernel: every pin of `tests/parity/corpus/conservation-own-object-*-tp.json` and of the rejecting
- *     `r305-own-object-twins-not-created-*` case, through the evaluator itself.
+ *     `r305-own-object-*` cases, through the evaluator itself.
  *   - KIS: a persisted, sanitized capsule replays to the live verdict and code.
  *   - Live (<5s, unmocked loopback): `runProofScript` -> fork twins -> producer -> kernel; the vulnerable card confirms,
  *     its atomic clean twin never does, and both count `coding_prove.conservation.own_object_twins`. Neither does an
@@ -48,6 +48,7 @@ const PINS = [
   'conservation-own-object-path-id-tp',
   'conservation-own-object-body-id-tp',
   'r305-own-object-twins-not-created-7947fcaaa7ed-fp',
+  'r305-own-object-temporal-null-state-c72942440fa4-fp',
 ].flatMap(id => {
   const url = new URL(`parity/corpus/${id}.json`, import.meta.url)
   return (JSON.parse(readFileSync(url, 'utf8')) as { readonly c23Pins: readonly Pin[] }).c23Pins

@@ -192,7 +192,8 @@ export function mintFreshStatePairs(
 
 /**
  * The state one twin's setup left behind, its own token read as the placeholder: every changed row on both sides, as
- * one comparable text (temporal cells excluded: two setups never share a clock). `null` unless the setup created the
+ * one comparable text (a temporal cell only as `NULL` or some instant: two setups never share a clock, but no clock
+ * explains an instant beside `NULL`, e.g. a boost window only one object holds). `null` unless the setup created the
  * object the token names: exactly one row it inserted is keyed by the token, and nothing on the fork spelled that key
  * before. An assigned existing resource inserts no such row, or its key was already held.
  */
@@ -205,9 +206,10 @@ function createdStateOf(created: SetupStateChange, forkId: ForkId, token: string
   const side = (cells: readonly DbCellObservation[] | null): readonly unknown[] | null =>
     cells === null
       ? null
-      : cells
-          .filter(c => c.valueClass !== 'temporal')
-          .map(c => [c.column, c.value.kind === 'null' ? null : spelled(c.value.spelling)])
+      : cells.map(c => {
+          if (c.value.kind === 'null') return [c.column, null]
+          return [c.column, c.valueClass === 'temporal' ? 'instant' : spelled(c.value.spelling)]
+        })
   return JSON.stringify(
     created.rows
       .map(r => JSON.stringify([r.database, r.table, spelled(r.pk), side(r.before), side(r.after)]))
