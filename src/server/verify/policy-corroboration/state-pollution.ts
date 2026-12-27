@@ -29,6 +29,7 @@ import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
+import { NO_DECLARED_ROUTES, type DeclaredRouteReader } from './declared-route-words.ts'
 import { mayHaveReached, ranOnForeignFork } from './fork-universe-scope.ts'
 import {
   claimReferencedIds,
@@ -115,6 +116,13 @@ const sealedFactOf = (f: KisFact) => {
   return buildOracleFactGraph([exchange]).exchangesById.get(oracleFactId(exchange))
 }
 
+/** `f` is a share or an effective grant, or the host cannot tell (fail closed). */
+export function isGrantOnWire(f: KisFact): boolean {
+  if (f.isShareOrGrantMutation === true || f.shareGrant !== undefined) return true
+  const sealed = sealedFactOf(f)
+  return sealed === undefined || isEffectiveGrant(sealed, f.isShareOrGrantMutation)
+}
+
 /**
  * The sealed exchanges behind `SEALED_GRANT_BEFORE_PROBE`: each is an effective grant (the kernel's own `isEffectiveGrant`) that is
  * not provably sent after the probe and either names the probe actor, names the probed object, or landed inside the
@@ -197,6 +205,7 @@ function restsOnRanks(
 function windowGrantsOf(
   snapshot: KernelInputSnapshotV1,
   candidates: readonly KisFact[],
+  routes: DeclaredRouteReader,
 ): readonly KisFact[] {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (candidates.length === 0 || probe === undefined) return candidates
@@ -205,9 +214,10 @@ function windowGrantsOf(
     mayHaveReached(
       g,
       own.filter(r => r !== g),
+      routes,
     )
   const movedBy = (g: KisFact): readonly KisFact[] =>
-    foreignRanks.filter(r => r !== g && mayHaveReached(g, [r]))
+    foreignRanks.filter(r => r !== g && mayHaveReached(g, [r], routes))
   const moved = [...new Set(candidates.flatMap(movedBy))]
   const ranksCount = restsOnRanks(snapshot, probe, moved)
   return candidates.filter(g => reachedOwn(g) || (ranksCount && movedBy(g).length > 0))
@@ -245,7 +255,7 @@ function capsulePollutionOf(
       ? []
       : citedFactsOf(snapshot).filter(f => f.exchangeId !== snapshot.claims.probe)
   const candidates = cited.length > 0 ? [] : grantCandidatesOf(snapshot)
-  const behind = cited.length > 0 ? cited : windowGrantsOf(snapshot, candidates)
+  const behind = cited.length > 0 ? cited : windowGrantsOf(snapshot, candidates, run.declaredRoute)
   if (code === undefined && behind.length === 0) {
     if (candidates.length > 0) run.onForkScoped(snapshot.claims.probe)
     return null
@@ -258,12 +268,15 @@ export interface RunAuthority {
   readonly flips: AuthorityFlipReader
   /** Told of a probe that kept its own settlement because the grant that would have polluted it ran on another fork. */
   readonly onForkScoped: (probeExchangeId: string) => void
+  /** The declared route a recorded read names: the words it spells out are no token another fork leaked. */
+  readonly declaredRoute: DeclaredRouteReader
 }
 
 /** The authority of a capsule read on its own, with no run recorded around it. */
 export const NO_RUN_AUTHORITY: RunAuthority = {
   flips: () => ({ kind: 'none' }),
   onForkScoped: () => undefined,
+  declaredRoute: NO_DECLARED_ROUTES,
 }
 
 function flipPollutionOf({ flips }: RunAuthority, facts: readonly KisFact[]): PollutionFact | null {
