@@ -10,13 +10,7 @@
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import { LabTapStatementLog } from '../src/server/runtime/lab/lab-tap-statement-log.ts'
-import {
-  couponApp,
-  couponForkPort,
-  listen,
-  MEMBER,
-  type Twin,
-} from './helpers/coupon-fork-lab.ts'
+import { couponApp, couponForkPort, listen, MEMBER, type Twin } from './helpers/coupon-fork-lab.ts'
 import { boundForkUniverse } from './helpers/fork-db-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { loopbackProveHost } from './helpers/universal-prove-loopback.ts'

@@ -41,11 +41,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import {
-  roundTwinsOf,
-  type ProveCallTwins,
-  type ProveTwinRun,
-} from './prove-sealed-round-facts.ts'
+import { roundTwinsOf, type ProveCallTwins, type ProveTwinRun } from './prove-sealed-round-facts.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { sealRoundExchange } from './support/seal-round-exchange.ts'
 
