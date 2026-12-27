@@ -2,6 +2,7 @@
  * `missing_authentication` custody builder (`layer: verify`, synchronous, zero sends). The settlement kind's canonical
  * routes each settle what their preparation sealed (`preparations/missing-authentication.ts`): `anti_abuse_parity`
  * (`projector/anti-abuse-settlement.ts`) and `exported_artifact_download` (`projector/exported-artifact-settlement.ts`);
+ * `auth_bypass` through the denied-control causal adapter (`projector/auth-bypass-settlement.ts`);
  * `xff_ratelimit_bypass` and `app_stated_limits` settle the recorded transcript through their own route modules
  * ({@link recordedRouteOf}); every other round through the CWE-306 anonymous-create kernel
  * (`prove-missing-auth-settlement.ts`). A `--mode read` round commits the tenancy read kernel's evaluations.
@@ -20,6 +21,7 @@ import {
 import { resolveOracleRoute } from '../../prove-oracle-routing.ts'
 import type { RoundExecutionResult, RoundState } from '../../prove-round-state.ts'
 import { settleXffRateLimitRound, XFF_RATELIMIT_ORACLE } from '../../prove-xff-ratelimit-route.ts'
+import { settleAuthBypassRound } from '../auth-bypass-settlement.ts'
 import { settlePreparedAntiAbuse, type PreparedAntiAbuse } from '../anti-abuse-settlement.ts'
 import {
   settlePreparedExportedArtifact,
@@ -48,6 +50,7 @@ export const recordedRouteOf = (input: Pick<ProofScriptInput, 'oracle'>): Record
 export type MissingAuthenticationEvidence =
   | { readonly kind: 'anti_abuse'; readonly round: PreparedAntiAbuse }
   | { readonly kind: 'exported_artifact'; readonly artifact: PreparedExportedArtifact }
+  | { readonly kind: 'auth_bypass' }
   | { readonly kind: 'recorded'; readonly route: RecordedRoute }
   | { readonly kind: 'tenancy_read'; readonly round: SealedRound }
   | { readonly kind: 'anonymous_create'; readonly create: PreparedAnonymousCreate }
@@ -57,12 +60,15 @@ export const settle: ProjectorSettle<MissingAuthenticationEvidence> = ({
   state,
   input,
   prepared,
+  envelope,
 }) => {
   switch (prepared.kind) {
     case 'anti_abuse':
       return settlePreparedAntiAbuse(core, prepared.round)
     case 'exported_artifact':
       return settlePreparedExportedArtifact(core, prepared.artifact)
+    case 'auth_bypass':
+      return settleAuthBypassRound(core, envelope, input)
     case 'recorded':
       return prepared.route(core, state, input)
     case 'tenancy_read':

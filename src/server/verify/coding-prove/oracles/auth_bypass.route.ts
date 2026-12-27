@@ -1,10 +1,13 @@
-/** The `auth_bypass` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
+/**
+ * The `auth_bypass` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). It settles as
+ * a sub-route of the anonymous-access arm, through the `auth_bypass` causal adapter (`projector/auth-bypass-settlement.ts`).
+ */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
 
 export const spec: RouteRow = {
   personas: 'any',
-  route: ['auth_bypass', 'terminal', 'auth_bypass'],
+  route: ['auth_bypass', 'missing_authentication', 'auth_bypass'],
   summary: 'A client-supplied identity header / cookie turns an anonymous denial into a 2xx.',
   note:
     'Single-request bypass: a `control` the target denies anonymously (401/403, or a 3xx redirect leaving ' +

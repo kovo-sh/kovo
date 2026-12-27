@@ -1,0 +1,628 @@
+/**
+ * LKD W1a: the `auth_bypass` causal adapter (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM). A request the target
+ * denies is served once the caller adds a value the target never issued: the caller, not a credential, opened the door.
+ *
+ * The proof is one differential over two sealed arms of one projection. Every guard only rejects:
+ *  1. `R4-H-7`: the denied control is a `401` / `403` (or an attested anonymous login wall) on the probe's own method,
+ *     route and decoded operation, it satisfies the control-legitimacy contract, and no recorded exchange shows the
+ *     operation is open to a bare anonymous caller.
+ *  2. `L7-Row7`: the probe strictly adds a header, query pair or body field. A control that already carries a principal,
+ *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
+ *  3. Own credential: a value the probe adds to its query / body, already sent on another exchange, is the prober's own.
+ *  4. Substance: the served body has one whole host reading and holds data beyond the REST envelope grammar.
+ *
+ * Every arm, and the ledger guards 1 and 3 scan, is the projection's: a fact the seal refused, or a body it cannot read
+ * whole, rejects the proof, so missing evidence never reads as absence. The substance guard reads the registered envelope and volatile-metadata
+ * grammars and leaf shapes; this module adds no key vocabulary of its own.
+ */
+import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
+import { htmlTokens } from '../../../core/http/html-wire-codec.ts'
+import { isNonTransportRequestHeader } from '../../../core/http/rfc-transport-headers.ts'
+import {
+  creditReading,
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../../core/json/wire-json.ts'
+import type { WireCredentialProvenance } from '../../../core/ports/kernel-host-ports.ts'
+import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../../oracle-spec.ts'
+import {
+  assertLegitimateControl,
+  authBypassControlPrincipal,
+  authBypassDenies,
+  differentialCookiePairs,
+  isAnonymousPathLeavingRedirect,
+  transcriptEntryToControlExchange,
+} from '../../../proof-kernel/control-legitimacy.ts'
+import { normalizeRoutePath } from '../../../proof-kernel/control-route-template.ts'
+import { bodyProbeAdditions } from '../../../proof-kernel/reflection.ts'
+import { classifyErrorEnvelope, ENVELOPE_SLOT_FOLD } from '../../../protocol/operation-ir.ts'
+import { isRecordIdKey } from '../../support/tenancy-record-id-keys.ts'
+import type { RawFactExchangeInput } from '../../fact-graph/types.ts'
+import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
+import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
+import {
+  collectJsonLeavesBounded,
+  leafVisitor,
+  walkJsonBounded,
+  type BoundedJsonResult,
+} from '../../support/bounded-json-walk.ts'
+import { decodeUrlencodedPlane, type DecodedPair } from '../../support/decoded-request-plane.ts'
+import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
+import { readStepJson } from '../../support/json-leaves.ts'
+import {
+  foldStatus,
+  foldTranscriptEntryOutcome,
+  outcomeIsAuthDenial,
+  outcomeIsOk,
+  outcomeIsRedirect,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../../support/typed-outcome.ts'
+import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
+import { isVolatileMetadataLeaf } from '../../support/volatile-state-keys.ts'
+import { sealedBodyText } from '../../wire-leaves.ts'
+import { sealLedger } from './authz-causal-bridge.ts'
+
+export interface AuthBypassCausalInput {
+  /** The declared denied controls and served probes, each an arm this projection minted. */
+  readonly controls: readonly CustodyArm[]
+  readonly probes: readonly CustodyArm[]
+}
+
+export type AuthBypassCausalReject =
+  | 'auth_bypass_arms_missing'
+  | 'auth_bypass_arm_foreign'
+  | 'auth_bypass_ledger_unsealed'
+  | 'auth_bypass_control_not_denied'
+  | 'auth_bypass_probe_not_served'
+  | 'auth_bypass_operation_mismatch'
+  | 'auth_bypass_control_illegitimate'
+  | 'auth_bypass_differential_missing'
+  | 'auth_bypass_principal_unchanged'
+  | 'auth_bypass_own_credential'
+  | 'auth_bypass_request_unread'
+  | 'auth_bypass_body_trivial'
+  | 'auth_bypass_body_matches_denial'
+  | 'auth_bypass_handle_stub'
+  | 'auth_bypass_body_unread'
+  | 'auth_bypass_html_document'
+  | 'auth_bypass_no_private_data'
+
+export type AuthBypassDifferential = 'header' | 'query' | 'body'
+
+export type AuthBypassCausalVerdict =
+  | {
+      readonly confirmed: true
+      readonly controlExchangeId: string
+      readonly probeExchangeId: string
+      readonly differential: AuthBypassDifferential
+    }
+  | {
+      readonly confirmed: false
+      readonly rejectedBy: AuthBypassCausalReject
+      readonly reason: string
+    }
+
+type Miss = Extract<AuthBypassCausalVerdict, { readonly confirmed: false }>
+const no = (rejectedBy: AuthBypassCausalReject, reason: string): Miss =>
+  Object.freeze({ confirmed: false, rejectedBy, reason })
+
+// ---- One sealed arm in the entry shape the shared control-legitimacy and evidence-binding readers take. ----
+
+interface ArmEntry {
+  readonly arm: CustodyArm
+  readonly exchangeId: string
+  readonly origin: string
+  readonly step: ImpactStep
+  /** The sealed request and response body text (`''`: none; `null`: cut, or kept only as a pre-parsed record). */
+  readonly sentText: string | null
+  readonly servedText: string | null
+  readonly wireCredentialProvenance: WireCredentialProvenance | null
+}
+
+/** Names of the credentials the broker put on a persona hop (`null`: an anonymous hop attests none). */
+function personaProvenance({ fact }: CustodyArm): WireCredentialProvenance | null {
+  if (fact.canonicalActor === null) return null
+  const custody = fact.wireAuthCustody
+  const atoms = custody?.wireCredentialAtoms ?? []
+  const binding = custody?.hostPersonaBinding
+  const bound = new Set<string>(binding?.kind === 'persona' ? binding.atomHmacs : [])
+  const names = (carrier: 'header' | 'cookie', vault: boolean | null): string[] =>
+    atoms
+      .filter(a => a.carrier === carrier && (vault === null || bound.has(a.valueHmac) === vault))
+      .map(a => a.name)
+  return {
+    authenticated: true,
+    source: 'persona_vault',
+    sources: ['persona_vault'],
+    personaHandle: fact.canonicalActor,
+    session: null,
+    headerNames: [...new Set([...names('header', null), ...fact.attestedAuthHeaders])],
+    cookieNames: names('cookie', null),
+    vaultCookieNames: names('cookie', true),
+    jarCookieNames: names('cookie', false),
+    vaultHeaderNames: names('header', true),
+    callerAuthHeaderNames: names('header', false),
+    authMutated: (custody?.livenessAblatedAtomHmac ?? null) !== null,
+  }
+}
+
+function entryOf(p: FactEvidenceProjection, arm: CustodyArm, role: ImpactStep['arm']): ArmEntry {
+  const { fact } = arm
+  const sentText = sealedBodyText(p.view, arm.ref, 'request')
+  const servedText = sealedBodyText(p.view, arm.ref, 'response')
+  const json = servedText === null ? undefined : creditReading(parseWireJsonText(servedText))?.value
+  return {
+    arm,
+    exchangeId: fact.exchangeId,
+    origin: fact.origin,
+    sentText,
+    servedText,
+    wireCredentialProvenance: personaProvenance(arm),
+    step: {
+      id: fact.exchangeId,
+      arm: role,
+      method: fact.method,
+      pathAndQuery: fact.pathAndQuery,
+      route: fact.pathAndQuery.split('?')[0]!,
+      status: fact.status,
+      actor: {
+        handle: fact.canonicalActor,
+        role: null,
+        tenant: fact.tenant,
+        auth: 'unknown',
+        sameSite: null,
+      },
+      ...(json === undefined ? {} : { json }),
+      ...(servedText === null ? {} : { body: servedText }),
+      ...(sentText ? { requestBody: sentText } : {}),
+      requestHeaders: { ...fact.requestHeaders },
+      responseHeaders: { ...fact.responseHeaders },
+    },
+  }
+}
+
+// ---- Guard 1 (R4-H-7): a legitimate denied control of a gated operation. ----
+
+const sameOperation = (control: ArmEntry, probe: ArmEntry): boolean =>
+  control.step.method.toUpperCase() === probe.step.method.toUpperCase() &&
+  normalizeRoutePath(control.step.pathAndQuery) === normalizeRoutePath(probe.step.pathAndQuery) &&
+  bindEvidence([entryOperationRequirement(probe, control)]).bound
+
+function controlMiss(control: ArmEntry, probe: ArmEntry, ledger: readonly ArmEntry[]): Miss | null {
+  if (!sameOperation(control, probe))
+    return no(
+      'auth_bypass_operation_mismatch',
+      "the denied control is not the probe's method, route and decoded operation",
+    )
+  const spec = DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')
+  if (!spec) return no('auth_bypass_control_illegitimate', 'no registered auth_bypass spec')
+  const legit = assertLegitimateControl({
+    spec,
+    control: transcriptEntryToControlExchange(control),
+    probe: transcriptEntryToControlExchange(probe),
+    allEntries: ledger.map(transcriptEntryToControlExchange),
+    requireAnonymousAblation: true,
+  })
+  return legit.ok ? null : no('auth_bypass_control_illegitimate', legit.reason)
+}
+
+// ---- Guard 2 (L7-Row7): what the probe changed, and under which principal. ----
+
+type Values = ReadonlyMap<string, readonly string[]>
+function groupPairs(pairs: readonly DecodedPair[], fold: boolean): Values {
+  const out = new Map<string, string[]>()
+  for (const [k, v] of pairs) {
+    const key = fold ? k.trim().toLowerCase() : k
+    out.set(key, [...(out.get(key) ?? []), v])
+  }
+  return out
+}
+
+/** Whether the probe only adds filled pairs; `null` once a filled control pair changed or a changed key repeats. */
+function strictAdditions(control: Values, probe: Values): boolean | null {
+  let added = false
+  for (const key of new Set([...control.keys(), ...probe.keys()])) {
+    const c = control.get(key) ?? []
+    const q = probe.get(key) ?? []
+    if (c.length === q.length && c.every((v, i) => v === q[i])) continue
+    if (c.some(v => v.trim() !== '') || q.length > 1) return null
+    if (key.trim() !== '' && (q[0] ?? '').trim() !== '') added = true
+  }
+  return added
+}
+
+/** {@link strictAdditions} of the query under both `+` readings and both key foldings; an unreadable plane is `null`. */
+function queryAdditions(control: string, probe: string): boolean | null {
+  const raw = (target: string): string | null => {
+    const at = target.indexOf('?')
+    const query = at < 0 ? '' : target.slice(at + 1)
+    return target.includes('#') || query.includes(';') || query.startsWith('?') ? null : query
+  }
+  const [c, q] = [raw(control), raw(probe)]
+  if (c === null || q === null) return null
+  let added = true
+  for (const plus of ['form', 'literal'] as const) {
+    const [cp, qp] = [decodeUrlencodedPlane(c, plus), decodeUrlencodedPlane(q, plus)]
+    if (cp.kind !== 'pairs' || qp.kind !== 'pairs') return null
+    for (const fold of [false, true]) {
+      const r = strictAdditions(groupPairs(cp.pairs, fold), groupPairs(qp.pairs, fold))
+      if (r === null) return null
+      added &&= r
+    }
+  }
+  return added
+}
+
+function differentialOf(control: ArmEntry, probe: ArmEntry): AuthBypassDifferential | null {
+  const query = queryAdditions(control.arm.fact.pathAndQuery, probe.arm.fact.pathAndQuery)
+  const body = bodyProbeAdditions(control.step, probe.step)
+  if (query === null || body === null) return null
+  // Every copy of a name counts, though graph integrity already refused a repeated one.
+  const valuesOf = (e: ArmEntry, name: string): string =>
+    Object.entries(e.arm.fact.requestHeaders)
+      .filter(([k]) => k.trim().toLowerCase() === name)
+      .map(([, v]) => v.trim())
+      .join('\n')
+  const header = Object.entries(probe.arm.fact.requestHeaders).some(([raw, value]) => {
+    const name = raw.trim().toLowerCase()
+    if (!isNonTransportRequestHeader(name)) return false
+    const base = valuesOf(control, name)
+    return name === 'cookie'
+      ? differentialCookiePairs(base, value).length > 0
+      : value.trim() !== '' && value.trim() !== base
+  })
+  return header ? 'header' : query ? 'query' : body ? 'body' : null
+}
+
+/** An anonymous login wall: a path-leaving `3xx` whose target the codec reads as an auth sink (the `3xx` of a `401`). */
+function isLoginWall(control: ArmEntry, probe: ArmEntry): boolean {
+  const o = foldTranscriptEntryOutcome(control)
+  return (
+    o.kind === 'redirect' &&
+    o.redirect === 'auth_sink' &&
+    isAnonymousPathLeavingRedirect(
+      transcriptEntryToControlExchange(control),
+      transcriptEntryToControlExchange(probe),
+    )
+  )
+}
+
+function principalMiss(
+  control: ArmEntry,
+  probe: ArmEntry,
+  differential: AuthBypassDifferential,
+): Miss | null {
+  const principal = authBypassControlPrincipal(
+    transcriptEntryToControlExchange(control),
+    transcriptEntryToControlExchange(probe),
+    control.arm.fact.canonicalActor !== null,
+  )
+  const unauthenticated =
+    foldStatus(control.step.status).kind === 'unauthenticated' || isLoginWall(control, probe)
+  const ordinary =
+    (differential !== 'header' && !unauthenticated) ||
+    (principal.authenticated && (differential !== 'header' || !principal.probeChanges))
+  return ordinary
+    ? no(
+        'auth_bypass_principal_unchanged',
+        `an authenticated or forbidden control and a ${differential} change under the same principal is an ` +
+          'authorization or ordinary request difference',
+      )
+    : null
+}
+
+// ---- Guard 3: a value the prober itself already sent elsewhere is its own credential. ----
+
+// @syntactic-regex: rfc RFC 8259 number: signed integer part, fraction, exponent
+const JSON_NUMERAL = /^(-?(?:0|[1-9][0-9]*)(?:\.([0-9]+))?)(?:[eE]([+-]?[0-9]+))?$/
+// @syntactic-regex: rfc RFC 8259 zeros an integer part never leads with
+const LEADING_ZEROS = /^(-?)0+(?=[0-9])/
+// @syntactic-regex: rfc RFC 8259 runs of characters no number holds
+const NON_NUMERAL_CHARS = /[^0-9eE.+-]+/
+// @syntactic-regex: wire-grammar kernel entity-id alphabet (`value-provenance.ts` BASELINE_ID_RE)
+const NON_ID_CHARS = /[^A-Za-z0-9_.:-]+/
+const carriesIdGradeRun = (v: string): boolean =>
+  v.split(NON_ID_CHARS).some(isValidBaselineObjectId)
+
+/** `spelled`, plus the plain digits of an integer spelled with a fraction or exponent (`1.5e1` is `15`), off the text. */
+function leafReadings(spelled: string): readonly string[] {
+  const m = JSON_NUMERAL.exec(spelled)
+  if (m === null) return [spelled]
+  const digits = m[1]!.replace('.', '')
+  const shift = Number(m[3] ?? 0) - (m[2]?.length ?? 0)
+  let end = digits.length
+  while (end > 1 && digits[end - 1] === '0') end -= 1
+  const trailingZeros = shift + digits.length - end
+  // Three trailing zeros are no id (`isValidBaselineObjectId`), so a larger exponent is never expanded.
+  if (trailingZeros < 0 || trailingZeros > 2) return [spelled]
+  const plain = shift < 0 ? digits.slice(0, shift) : digits.padEnd(digits.length + shift, '0')
+  return [spelled, plain.replace(LEADING_ZEROS, '$1')]
+}
+
+interface RequestValues {
+  readonly values: ReadonlySet<string>
+  /** `false`: a plane has no whole, lossless reading, so `values` may miss one. */
+  readonly whole: boolean
+}
+
+/** Every query and body value of a request as spelled, each urlencoded plane under both `+` readings. */
+function requestValues(e: ArmEntry): RequestValues {
+  const values = new Set<string>()
+  let whole = true
+  const readPlane = (text: string): void => {
+    for (const plus of ['form', 'literal'] as const) {
+      const plane = decodeUrlencodedPlane(text, plus)
+      if (plane.kind === 'unreadable') whole = false
+      const pairs = plane.kind === 'pairs' ? plane.pairs : plane.segmentPairs
+      for (const [, v] of pairs) values.add(v)
+    }
+  }
+  const { pathAndQuery } = e.arm.fact
+  const at = pathAndQuery.indexOf('?')
+  if (at >= 0) readPlane(pathAndQuery.slice(at + 1))
+  if (e.sentText === null) return { values, whole: false }
+  const text = e.sentText.trim()
+  if (text === '') return { values, whole }
+  const wire = parseWireJsonText(text)
+  if (wire.kind === 'unique') {
+    const leaves = collectJsonLeavesBounded(spelledJsonReading(wire))
+    if (leaves.kind === 'exhausted') return { values, whole: false }
+    for (const { value } of leaves.value) {
+      const spelled = typeof value === 'string' ? readSpelledLeaf(value)?.spelling : String(value)
+      if (spelled === undefined) whole = false
+      else values.add(spelled)
+    }
+    return { values, whole }
+  }
+  values.add(text)
+  if (wire.kind !== 'invalid_or_truncated' || wire.reason !== 'malformed') whole = false
+  else if (text.includes('=')) readPlane(text)
+  return { values, whole }
+}
+
+const PROBE_FIRST = need({ kind: 'before', a: 'probe', b: 'other' }, 'other_not_after_probe')
+
+/**
+ * The exchange that already carried a value the probe adds: neither denied, nor provably after the probe, nor the
+ * probe's own request again. Any doubt (unordered, a body with no single reading) keeps the exchange as a source.
+ */
+function ownCredentialMiss(
+  p: FactEvidenceProjection,
+  control: ArmEntry,
+  probe: ArmEntry,
+  ledger: readonly ArmEntry[],
+): Miss | null {
+  const [sent, base] = [requestValues(probe), requestValues(control)]
+  if (!sent.whole || !base.whole)
+    return no('auth_bypass_request_unread', "an arm's request body has no whole reading")
+  const added = [...sent.values]
+    .filter(v => !base.values.has(v))
+    .flatMap(leafReadings)
+    .filter(carriesIdGradeRun)
+  if (added.length === 0) return null
+  const own = probe.arm.fact
+  for (const e of ledger) {
+    const { fact } = e.arm
+    if (fact.exchangeId === own.exchangeId || fact.exchangeId === control.exchangeId) continue
+    if (fact.origin !== own.origin) continue
+    if (outcomeIsAuthDenial(foldTranscriptEntryOutcome(e)) || authBypassDenies(e, probe)) continue
+    const replay =
+      fact.method === own.method &&
+      fact.pathAndQuery === own.pathAndQuery &&
+      e.sentText === probe.sentText &&
+      bindEvidence([entryOperationRequirement(probe, e)]).bound
+    if (replay) continue
+    const arms = { probe: own.exchangeId, other: fact.exchangeId }
+    if (evaluateObligationTree(PROBE_FIRST, p.view, { arms, groups: {} }).ok) continue
+    // The raw text too: a repeated-key or lossy body has no leaves, and an embedded document is one opaque leaf.
+    const raw = `${fact.pathAndQuery}\n${e.sentText}`
+    const seen = new Set(
+      [...requestValues(e).values, ...raw.split(NON_NUMERAL_CHARS)].flatMap(leafReadings),
+    )
+    if (added.some(v => seen.has(v) || raw.includes(v)))
+      return no(
+        'auth_bypass_own_credential',
+        `the probe re-sends a value exchange "${fact.exchangeId}" already sent (the prober's own credential)`,
+      )
+  }
+  return null
+}
+
+// ---- Guard 4: the served body is whole, and holds data beyond its envelope. ----
+
+/** An HTML document (a doctype or a root element), never a fragment of served data. */
+const isHtmlDocument = (text: string): boolean =>
+  text.toLowerCase().startsWith('<!doctype html') || htmlTokens(text).some(t => t.name === 'html')
+
+/** One bare word of letters: a state such as a health probe answers, never a value. */
+const isBareWord = (v: DataLeaf['value']): boolean =>
+  typeof v === 'boolean' ||
+  (typeof v === 'string' && [...v].every(ch => ch.toLowerCase() !== ch.toUpperCase()))
+
+/** One unbroken word, such as an id, a reference or a flag. */
+const isToken = (v: DataLeaf['value']): boolean =>
+  typeof v === 'boolean' || (typeof v === 'string' && !v.trim().includes(' '))
+
+/** The member rides an envelope slot (`status`, `message`, `requestId`, ...) or is volatile metadata. */
+const isEnvelopeMember = (key: string): boolean =>
+  ENVELOPE_SLOT_FOLD.has(key.toLowerCase()) || isVolatileMetadataLeaf(key)
+
+interface DataLeaf {
+  readonly key: string
+  readonly value: string | number | boolean
+}
+
+/** Every filled leaf outside the envelope members; a nested error envelope is an error, never data, and is not walked. */
+function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
+  const out: DataLeaf[] = []
+  const walk = walkJsonBounded(
+    json,
+    leafVisitor(
+      (value, key) => {
+        if (key !== '' && !isEnvelopeMember(key) && String(value).trim() !== '')
+          out.push({ key, value })
+      },
+      {
+        skipObject: o => o !== json && classifyErrorEnvelope(o) !== null,
+        onEntry: (key, v) =>
+          v !== null && typeof v === 'object' && classifyErrorEnvelope({ [key]: v }) !== null
+            ? 'skip'
+            : 'descend',
+      },
+    ),
+  )
+  if (walk.kind === 'complete') return { kind: 'ok', value: out }
+  // The unread rest may be the job or handle an id list belongs to, so only a leaf that names nothing is conclusive.
+  const conclusive = out.filter(l => !isRecordIdKey(l.key) && !isToken(l.value))
+  return conclusive.length > 0
+    ? { kind: 'ok', value: conclusive }
+    : { kind: 'exhausted', reason: walk.ceiling }
+}
+
+function documentMiss(json: unknown): Miss | null {
+  const leaves = dataLeaves(json)
+  if (leaves.kind === 'exhausted')
+    return no(
+      'auth_bypass_body_unread',
+      `the served JSON passed the walk ceiling (${leaves.reason})`,
+    )
+  const data = leaves.value
+  const [only] = data
+  if (only === undefined || (data.length === 1 && isBareWord(only.value)))
+    return no(
+      'auth_bypass_no_private_data',
+      'the served JSON holds only envelope and status members',
+    )
+  return data.every(l => isRecordIdKey(l.key))
+    ? no(
+        'auth_bypass_handle_stub',
+        'the served JSON holds only a handle, never the object it names',
+      )
+    : null
+}
+
+function substanceMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
+  const unread = no(
+    'auth_bypass_body_unread',
+    'the served body has no single whole reading (cut, repeated key, malformed or guarded JSON)',
+  )
+  if (probe.servedText === null) return unread
+  const text = probe.servedText.trim()
+  if (text.length < 12)
+    return no('auth_bypass_body_trivial', 'the served body is empty or trivially short')
+  if (text === (control.servedText ?? '').trim())
+    return no('auth_bypass_body_matches_denial', "the served body is the denied control's own body")
+  if (probe.arm.fact.isJobStub)
+    return no('auth_bypass_handle_stub', 'the served body only acknowledges a queued job')
+  const reading = readStepJson(probe.step)
+  switch (reading.kind) {
+    case 'unread':
+      return unread
+    case 'parsed':
+      return documentMiss(reading.value)
+    case 'absent': {
+      const wire = parseWireJsonText(text)
+      if (carriesBrokerCutMark(probe.step.responseHeaders)) return unread
+      if (wire.kind !== 'invalid_or_truncated' || wire.reason !== 'malformed') return unread
+      if (isHtmlDocument(text))
+        return no('auth_bypass_html_document', 'the served body is an HTML document, not data')
+      return text.length < 24
+        ? no('auth_bypass_body_trivial', 'the served text is trivially short')
+        : null
+    }
+    default:
+      return assertNever(reading)
+  }
+}
+
+/** A served answer the seal cannot read whole: it may have issued the very value the probe adds. */
+function mayHideIssuedValue({ servedText, step }: ArmEntry): boolean {
+  const o = foldStatus(step.status)
+  return servedText === null && (outcomeIsOk(o) || outcomeIsRedirect(o))
+}
+
+/** Settles the round's `auth_bypass` differential: the first control / probe pair every guard passes, else the last miss. */
+export function adaptAuthBypass(
+  { controls, probes }: AuthBypassCausalInput,
+  p: FactEvidenceProjection,
+): AuthBypassCausalVerdict {
+  if (controls.length === 0 || probes.length === 0)
+    return no('auth_bypass_arms_missing', 'the proof needs one denied control and one served probe')
+  if (![...controls, ...probes].every(p.owns))
+    return no('auth_bypass_arm_foreign', 'an arm was not minted by this projection')
+  const ledger: ArmEntry[] = []
+  const probeIds = new Set(probes.map(a => a.fact.exchangeId))
+  const controlIds = new Set(controls.map(a => a.fact.exchangeId))
+  for (const fact of p.facts) {
+    const arm = p.arm(fact)
+    if (arm === null)
+      return no('auth_bypass_ledger_unsealed', `exchange "${fact.exchangeId}" did not seal`)
+    const id = fact.exchangeId
+    const role = controlIds.has(id) ? 'control' : probeIds.has(id) ? 'probe' : 'setup'
+    const entry = entryOf(p, arm, role)
+    if (entry.sentText === null)
+      return no('auth_bypass_request_unread', `the request body of "${id}" has no whole reading`)
+    if (role !== 'probe' && mayHideIssuedValue(entry))
+      return no('auth_bypass_ledger_unsealed', `the served body of "${id}" has no whole reading`)
+    ledger.push(entry)
+  }
+  const served = ledger.filter(
+    e => probeIds.has(e.exchangeId) && outcomeIsOk(foldTranscriptEntryOutcome(e)),
+  )
+  if (served.length === 0) return no('auth_bypass_probe_not_served', 'no probe was served a 2xx')
+  let miss = no(
+    'auth_bypass_control_not_denied',
+    'no control was denied (401, 403 or an anonymous login redirect) for a served probe',
+  )
+  for (const probe of served) {
+    for (const control of ledger) {
+      if (!controlIds.has(control.exchangeId) || !authBypassDenies(control, probe)) continue
+      const differential = differentialOf(control, probe)
+      const pairMiss =
+        controlMiss(control, probe, ledger) ??
+        (differential === null
+          ? no('auth_bypass_differential_missing', 'the probe adds nothing readable to the control')
+          : (principalMiss(control, probe, differential) ??
+            ownCredentialMiss(p, control, probe, ledger) ??
+            substanceMiss(control, probe)))
+      if (pairMiss === null && differential !== null)
+        return Object.freeze({
+          confirmed: true,
+          controlExchangeId: control.exchangeId,
+          probeExchangeId: probe.exchangeId,
+          differential,
+        })
+      if (pairMiss !== null) miss = pairMiss
+    }
+  }
+  return miss
+}
+
+/** One round by host exchange id: every recorded exchange, and the ids of its declared controls and probes. */
+export interface AuthBypassRound {
+  readonly ledger: readonly RawFactExchangeInput[]
+  readonly controls: readonly string[]
+  readonly probes: readonly string[]
+}
+
+/** Seals the round's whole ledger into one projection, resolves its arms there and settles them. */
+export function settleAuthBypassLedger(round: AuthBypassRound): AuthBypassCausalVerdict {
+  const sealed = sealLedger(round.ledger)
+  if (sealed === null)
+    return no(
+      'auth_bypass_ledger_unsealed',
+      'a round exchange repeats a header name or has no order',
+    )
+  const armsOf = (ids: readonly string[]): readonly CustodyArm[] =>
+    ids.flatMap(id => sealed.arms.get(id) ?? [])
+  const [controls, probes] = [armsOf(round.controls), armsOf(round.probes)]
+  return controls.length === round.controls.length && probes.length === round.probes.length
+    ? adaptAuthBypass({ controls, probes }, sealed.p)
+    : no('auth_bypass_arms_missing', 'a declared arm is not in the round ledger')
+}
+
+function assertNever(x: never): never {
+  throw new TypeError(`unknown auth_bypass body reading ${JSON.stringify(x)}`)
+}
