@@ -349,7 +349,9 @@ function sdkRefusedLiteral(
     const got = JSON.stringify(arg.text)
     // An overload takes the value itself, so the refusal is about the arguments beside it.
     if (values.has(got))
-      return { note: `${got} is taken here, but not with these arguments: ${paramsOf(checker, call)}` }
+      return {
+        note: `${got} is taken here, but not with these arguments: ${paramsOf(checker, call)}`,
+      }
     const taken =
       values.size === 0 ? 'no string is taken here' : `values: ${[...values].join(', ')}`
     return { note: `got ${got}; ${taken}` }

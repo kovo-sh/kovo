@@ -381,7 +381,10 @@ describe('the type preflight', () => {
   })
 
   it('refuses an unknown option of a named control and of the probe', () => {
-    assert.match(refusalOf(`await kovo.control('commit', ${READ}, { observ: ${READ} })`), /keys: observe\)/)
+    assert.match(
+      refusalOf(`await kovo.control('commit', ${READ}, { observ: ${READ} })`),
+      /keys: observe\)/,
+    )
     const probe = refusalOf(`await kovo.probe(${READ}, { befor: ${READ} })`)
     assert.match(probe, /keys: observe, before, after, witness, params, raw429/)
   })
