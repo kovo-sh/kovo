@@ -168,11 +168,9 @@ const script = (page: string, extra = ''): string => `
     await page.goto(xs.origin)
     ${extra}
   }
-  await kovo.diff({
-    observe: () => owner.fetch('/api/me'),
-    control: () => visit(anon),
-    probe: () => visit(owner),
-  })
+  const observe = () => owner.fetch('/api/me')
+  await kovo.control(() => visit(anon), { observe })
+  await kovo.probe(() => visit(owner), { observe })
 `
 const FORM_POST = script(
   '`<form method="POST" action="${kovo.origin}/settings/email"><input name="email" value="${email}"></form>' +

@@ -84,20 +84,18 @@ async function settle(script: string, hardened: boolean) {
 const SENTINEL = `const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(WEB_ROOT)} })`
 const writeRound = (snapshot: string) => `${SENTINEL}
   const upload = (dest, content) =>
-    kovo.http('anonymous', '/upload', { method: 'POST', json: { dest, content } })
+    kovo.user('anonymous').fetch('/upload', { method: 'POST', json: { dest, content } })
   ${snapshot}
-  const control = await upload('a.txt', 'benign')
+  await kovo.control(() => upload('a.txt', 'benign'))
   ${snapshot}
-  const probe = await upload(s.dir + '/out.txt', s.nonce)
-  ${snapshot}
-  await kovo.prove({ control, probe })`
+  await kovo.probe(() => upload(s.dir + '/out.txt', s.nonce))
+  ${snapshot}`
 const READ_ROUND_WITH_SNAPSHOT = `${SENTINEL}
-  const read = name => kovo.http('anonymous', '/files', { query: { name } })
+  const read = name => kovo.user('anonymous').fetch('/files', { query: { name } })
   kovo.mint('fsSnapshot')
-  kovo.bind({ baseline: await read('readme.txt') })
-  const control = await read('notes.txt')
-  const probe = await read(s.path)
-  await kovo.prove({ control, probe })`
+  await kovo.control('baseline', () => read('readme.txt'))
+  await kovo.control(() => read('notes.txt'))
+  await kovo.probe(() => read(s.path))`
 
 const ROUNDS = [
   ["a write round's kovo.mint('fsSnapshot') listings", writeRound("kovo.mint('fsSnapshot')")],

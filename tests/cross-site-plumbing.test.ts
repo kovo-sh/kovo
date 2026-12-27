@@ -6,7 +6,7 @@
  *
  * Each vulnerable twin confirms under its own oracle; each public twin (the anonymous arm has the same effect) never
  * confirms and is sealed `kernel_direct`, so its `target_safe` reading refutes. A script with no recording, one with a
- * `kovo.prove` call, and one whose pages prove script execution never reach a cross-site oracle. The live cases skip on a
+ * `kovo.probe` call, and one whose pages prove script execution never reach a cross-site oracle. The live cases skip on a
  * node without Playwright Chromium; the routing cases run everywhere.
  */
 import assert from 'node:assert/strict'
@@ -176,11 +176,9 @@ const SCRIPTS = {
       '/': '<script>location.assign("' + kovo.origin + '/items/delete")</script>',
     })
     const visit = async who => (await xs.newPage(who)).goto(xs.origin)
-    await kovo.diff({
-      observe: () => owner.fetch('/api/me'),
-      control: () => visit(anon),
-      probe: () => visit(owner),
-    })`,
+    const observe = () => owner.fetch('/api/me')
+    await kovo.control(() => visit(anon), { observe })
+    await kovo.probe(() => visit(owner), { observe })`,
   browser_clickjacking: `${USERS}
     const xs = await kovo.crossSite({
       '/': '<iframe src="' + kovo.origin + '/frame" width="400" height="160"></iframe>',
@@ -190,11 +188,9 @@ const SCRIPTS = {
       await page.goto(xs.origin)
       await page.frameLocator('iframe').getByRole('button', { name: 'Archive' }).click()
     }
-    await kovo.diff({
-      observe: () => owner.fetch('/api/me'),
-      control: () => click(anon),
-      probe: () => click(owner),
-    })`,
+    const observe = () => owner.fetch('/api/me')
+    await kovo.control(() => click(anon), { observe })
+    await kovo.probe(() => click(owner), { observe })`,
   browser_cswsh: `${USERS}${SEED}
     const wsUrl = kovo.origin.replace('http://', 'ws://') + '/live'
     const xs = await kovo.crossSite({
@@ -207,7 +203,8 @@ const SCRIPTS = {
       await page.goto(xs.origin)
       await page.waitForURL(u => u.hash === '#done')
     }
-    await kovo.diff({ control: () => run(anon), probe: () => run(owner) })`,
+    await kovo.control(() => run(anon))
+    await kovo.probe(() => run(owner))`,
   browser_sso: `${USERS}${SEED}
     const xs = await kovo.crossSite()
     const redirect_uri = xs.origin + '/cb'
@@ -450,7 +447,7 @@ describe('the cross-site candidate a round seals', () => {
     assert.deepEqual(candidatesOf(factsOf(NO_CROSS_SITE_SURFACE)), [])
   })
 
-  test('a kovo.prove call never suppresses the recording: exactly its one oracle joins the set', () => {
+  test('a kovo.probe call never suppresses the recording: exactly its one oracle joins the set', () => {
     const all: readonly string[] = SURFACES.map(([, oracle]) => oracle)
     for (const [surface, oracle] of SURFACES) {
       const names = candidatesOf(factsOf(surface, { proveCalls: 1 }))

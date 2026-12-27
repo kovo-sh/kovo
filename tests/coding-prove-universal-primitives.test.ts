@@ -164,20 +164,6 @@ const RACE = `
   })
 `
 
-/** The same two twins with every arm tagged by the script (serial first): a `kovo.probe` race refuses stale state earlier. */
-const TAGGED_RACE = `
-  const principal = kovo.personas.find(p => p.authenticated)
-  const twin = async (role, send) => {
-    const code = (await (await principal.fetch('/coupons', {
-      method: 'POST', json: {} }).then(x => (kovo.bind({ freshState: x }), x))).json()).code
-    kovo.bind({ beforeRead: await principal.fetch('/coupon?code=' + code) })
-    kovo.bind({ [role]: await send(() => principal.fetch('/redeem', { method: 'POST', json: { code } })) })
-    kovo.bind({ afterRead: await principal.fetch('/coupon?code=' + code) })
-  }
-  await twin('serial', async redeem => { const out = []; for (let i = 0; i < 3; i++) out.push(await redeem()); return out })
-  await twin('parallel', redeem => kovo.sync([redeem, redeem, redeem]))
-`
-
 describe('serial vs kovo.sync parallel twin cadence on served fresh state (kernel judges)', () => {
   for (const twin of ['vulnerable', 'clean'] as const) {
     it(`${twin} twin ${twin === 'vulnerable' ? 'confirms' : 'never confirms (0 FP)'}`, async t => {
@@ -203,17 +189,12 @@ describe('serial vs kovo.sync parallel twin cadence on served fresh state (kerne
       },
     })
     t.after(() => rt.dispose())
-    const shared = TAGGED_RACE.replace(
-      "await send(() => principal.fetch('/redeem', { method: 'POST', json: { code } }))",
-      "await send(() => principal.fetch('/redeem', { method: 'POST', json: { code: 'shared' } }))",
-    )
-    assert.notEqual(shared, TAGGED_RACE)
-    const out = await rt.kernel.runProofScript({
-      oracle: 'serial_twin_race',
-      args: { statePath: '/coupon/balance' },
-      script: shared,
-    })
+    const shared = RACE.replace('json: { code }', "json: { code: 'shared' }")
+    assert.notEqual(shared, RACE)
+    const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: shared })
     assert.equal(out.confirmed, false)
-    assert.match(out.reasonCode ?? '', /race_fresh_state_unbound/, JSON.stringify(out))
+    // The race block's own custody refuses it before any settlement reads a twin.
+    assert.equal(out.reasonCode, 'fork_unavailable', JSON.stringify(out))
+    assert.match(out.hint ?? '', /twin's setup minted no fresh state its requests address/)
   })
 })

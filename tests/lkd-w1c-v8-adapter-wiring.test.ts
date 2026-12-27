@@ -320,16 +320,16 @@ describe('cryptographic_scope_replay -> adaptCryptoScopeReplay', () => {
       rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', reason)
     })
   it("TP twin: the actor's own signed value opens a sibling tenant's document", async t => {
-    const r = await prove(t, 'vulnerable', { oracle: ORACLE, script: script() }, ...SIBLINGS)
+    const r = await prove(t, 'vulnerable', { oracle: ORACLE, args: FIELD, script: script() }, ...SIBLINGS)
     confirms(r, 'crypto_scope_replay', ORACLE)
   })
   it("FP clean twin: a signature that covers its document is refused on a sibling tenant's", async t => {
-    const r = await prove(t, 'clean', { oracle: ORACLE, script: script() }, ...SIBLINGS)
+    const r = await prove(t, 'clean', { oracle: ORACLE, args: FIELD, script: script() }, ...SIBLINGS)
     rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', /probe_not_served/)
   })
   for (const [name, others] of ANCESTORS)
     it(`FP: an actor in the ${name} tenant of the victim's never confirms`, async t => {
-      const r = await prove(t, 'vulnerable', { oracle: ORACLE, script: script() }, {}, others)
+      const r = await prove(t, 'vulnerable', { oracle: ORACLE, args: FIELD, script: script() }, {}, others)
       rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', /actor_shares/)
     })
   it('FP: an actor with no declared tenant arms nothing', async t => {
@@ -394,22 +394,22 @@ describe('parser_cache_differential -> adaptParserCacheDiff', () => {
     rejects(r, 'framing_differential.rejected.causal_boundary_uncontrolled', /probe_not_served/)
   })
   it("TP twin: a sibling tenant's read crosses in both modes", async t => {
-    const cached = { oracle: ORACLE, mode: 'cache_primed', script: primed() }
+    const cached = { oracle: ORACLE, args: FIELD, mode: 'cache_primed', script: primed() }
     confirms(await prove(t, 'vulnerable', cached, ...SIBLINGS), 'cache_primed', ORACLE)
-    const parsed = { oracle: ORACLE, mode: 'parser_differential', script: framed }
+    const parsed = { oracle: ORACLE, args: FIELD, mode: 'parser_differential', script: framed }
     confirms(await prove(t, 'vulnerable', parsed, ...SIBLINGS), 'framing_differential', ORACLE)
   })
   it("FP clean twin: a sibling tenant's read stays its own in both modes", async t => {
-    const cached = { oracle: ORACLE, mode: 'cache_primed', script: primed() }
+    const cached = { oracle: ORACLE, args: FIELD, mode: 'cache_primed', script: primed() }
     const uncached = await prove(t, 'clean', cached, ...SIBLINGS)
     rejects(uncached, 'cache_primed.rejected.causal_effect_unwitnessed', /exposure_unread/)
-    const parsed = { oracle: ORACLE, mode: 'parser_differential', script: framed }
+    const parsed = { oracle: ORACLE, args: FIELD, mode: 'parser_differential', script: framed }
     const denied = await prove(t, 'clean', parsed, ...SIBLINGS)
     const counter = 'framing_differential.rejected.causal_boundary_uncontrolled'
     rejects(denied, counter, /probe_not_served/)
   })
   it("FP: an actor in a tenant above or below the victim's never confirms from a primed cache", async t => {
-    const call = { oracle: ORACLE, mode: 'cache_primed', script: primed() }
+    const call = { oracle: ORACLE, args: FIELD, mode: 'cache_primed', script: primed() }
     const lineal: readonly (readonly [Persona, Parameters<typeof prove>[4]])[] = [
       ...ANCESTORS.map(([, others]) => [{}, others] as const),
       [{ parentTenant: 'tenant_b' }, {}],

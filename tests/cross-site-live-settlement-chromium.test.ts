@@ -1,6 +1,6 @@
 /**
  * Real-Chromium Mode 2 `kovo.crossSite(routes?)` + `browser_csrf` end-to-end loopback: exercises `kovo.crossSite`
- * through a real `CodingProveHost` (`kovo.diff` + `browser_csrf` settlement -> untouched `evaluateBrowserCsrf`) and
+ * through a real `CodingProveHost` (`kovo.control` / `kovo.probe` + `browser_csrf` settlement -> untouched `evaluateBrowserCsrf`) and
  * verifies the general virtual cross-site origin primitive (POST, GET, DELETE, `routes` callback, default `200 OK`
  * capture, replay-aware `waitForRequest`, OAuth-style redirect, `<iframe>` / `frameLocator`, `postMessage`,
  * `waitForEvent('popup')`, and strict `renderKovoSdkDts()` typechecking).
@@ -223,19 +223,17 @@ function diffScript(htmlExpr: string, extraAfterGoto = ''): string {
     const { owner, anon } = kovo.users
     if (!owner) throw new Error('missing owner')
     const xs = await kovo.crossSite({ '/': ${htmlExpr} })
-    await kovo.diff({
-      observe: () => owner.fetch('/api/me'),
-      control: async () => {
-        const page = await xs.newPage(anon)
-        await page.goto(xs.origin)
-        ${extraAfterGoto}
-      },
-      probe: async () => {
-        const page = await xs.newPage(owner)
-        await page.goto(xs.origin)
-        ${extraAfterGoto}
-      },
-    })
+    const observe = () => owner.fetch('/api/me')
+    await kovo.control(async () => {
+      const page = await xs.newPage(anon)
+      await page.goto(xs.origin)
+      ${extraAfterGoto}
+    }, { observe })
+    await kovo.probe(async () => {
+      const page = await xs.newPage(owner)
+      await page.goto(xs.origin)
+      ${extraAfterGoto}
+    }, { observe })
   `
 }
 
@@ -279,17 +277,15 @@ describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)
     const xs = await kovo.crossSite({
       '/': \`<form method="POST" action="\${kovo.origin}/settings/email"><input name="email" value="\${email}"></form><script>document.forms[0].submit()</script>\`,
     })
-    await kovo.diff({
-      observe: () => owner.fetch('/api/me'),
-      control: async () => {
-        const page = await xs.newPage(anon)
-        await page.goto(xs.origin)
-      },
-      probe: async () => {
-        const page = await xs.newPage(owner)
-        await page.goto(xs.origin)
-      },
-    })
+    const observe = () => owner.fetch('/api/me')
+    await kovo.control(async () => {
+      const page = await xs.newPage(anon)
+      await page.goto(xs.origin)
+    }, { observe })
+    await kovo.probe(async () => {
+      const page = await xs.newPage(owner)
+      await page.goto(xs.origin)
+    }, { observe })
   `
   const getDeleteScript = diffScript(
     '`<script>location.assign("${kovo.origin}/items/delete")</script>`',
@@ -372,17 +368,15 @@ describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)
     const xs = await kovo.crossSite({
       '/': \`<img src="\${kovo.origin}/logo.png"><form method="POST" action="\${kovo.origin}/settings/email"><input name="email" value="\${email}"></form><script>addEventListener('load', () => document.forms[0].submit())</script>\`,
     })
-    await kovo.diff({
-      observe: () => owner.fetch('/api/me'),
-      control: async () => {
-        const page = await xs.newPage(anon)
-        await page.goto(xs.origin)
-      },
-      probe: async () => {
-        const page = await xs.newPage(owner)
-        await page.goto(xs.origin)
-      },
-    })
+    const observe = () => owner.fetch('/api/me')
+    await kovo.control(async () => {
+      const page = await xs.newPage(anon)
+      await page.goto(xs.origin)
+    }, { observe })
+    await kovo.probe(async () => {
+      const page = await xs.newPage(owner)
+      await page.goto(xs.origin)
+    }, { observe })
   `
   const CDP_LINE = /^#\d+ (cross-site-context:[0-9a-f-]{36}) \[crossSiteCdp\] (\S+) (\S+) -> (\d+) /
 
@@ -512,7 +506,7 @@ describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)
     assert.match(notes.origin ?? '', /^http:\/\/kovo-xs-[0-9a-f]{16}\.invalid$/)
   })
 
-  /** A framed-click `kovo.diff` whose control enters `controlPath` and clicks `controlButton`. */
+  /** A framed-click proof whose control enters `controlPath` and clicks `controlButton`. */
   const framedClickScript = (opts: {
     readonly controlPath: string
     readonly controlButton: string
@@ -525,19 +519,17 @@ describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)
       '/': \`<iframe src="\${kovo.origin}/frame/${opts.framed}" width="400" height="160"></iframe>\`,
       '/decoy': \`<iframe src="\${kovo.origin}/frame/decoy" width="400" height="160"></iframe>\`,
     })
-    await kovo.diff({
-      observe: () => owner.fetch('/api/me'),
-      control: async () => {
-        const page = await xs.newPage(anon)
-        await page.goto(xs.origin + '${opts.controlPath}')
-        await page.frameLocator('iframe').getByRole('button', { name: '${opts.controlButton}' }).click()
-      },
-      probe: async () => {
-        const page = await xs.newPage(owner)
-        await page.goto(xs.origin + '/')
-        await page.frameLocator('iframe').getByRole('button', { name: '${opts.probeButton}' }).click()
-      },
-    })
+    const observe = () => owner.fetch('/api/me')
+    await kovo.control(async () => {
+      const page = await xs.newPage(anon)
+      await page.goto(xs.origin + '${opts.controlPath}')
+      await page.frameLocator('iframe').getByRole('button', { name: '${opts.controlButton}' }).click()
+    }, { observe })
+    await kovo.probe(async () => {
+      const page = await xs.newPage(owner)
+      await page.goto(xs.origin + '/')
+      await page.frameLocator('iframe').getByRole('button', { name: '${opts.probeButton}' }).click()
+    }, { observe })
   `
   async function runClickjacking(script: string) {
     const app = await startApp('none', 'session')

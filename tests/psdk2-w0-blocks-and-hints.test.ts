@@ -263,12 +263,12 @@ describe('a misused block fails closed', () => {
       says: /kovo\.setup: ran after kovo\.control: the order is setup, control, probe/,
     },
     {
-      name: 'a control name used twice',
+      name: 'the unnamed control used twice',
       oracle: 'compute_expr',
       script:
-        `${PREVIEW}\nfor (const text of [m.benign, m.benign]) await kovo.control('benignControl', () => render('a', text))\n` +
+        `${PREVIEW}\nfor (const text of [m.benign, m.benign]) await kovo.control(() => render('a', text))\n` +
         "await kovo.probe(() => render('a', m.expr))",
-      says: /kovo\.control: benignControl already ran/,
+      says: /kovo\.control: the unnamed control already ran: a script has one/,
     },
   ] as const
   for (const { name, oracle, script, says } of cases)
@@ -278,6 +278,16 @@ describe('a misused block fails closed', () => {
       assert.deepEqual(rejectionOf(out), [false, 'sandbox_api_misuse'], JSON.stringify(out))
       assert.match(out.hint ?? '', says)
     })
+
+  it('a control name used twice adds its own exchange, and the round still confirms', async t => {
+    const { prove } = await labOf(t, 'vulnerable')
+    const out = await prove(
+      'compute_expr',
+      `${PREVIEW}\nfor (const text of [m.benign, m.benign]) await kovo.control('benignControl', () => render('a', text))\n` +
+        "await kovo.probe(() => render('a', m.expr))",
+    )
+    assert.deepEqual(rejectionOf(out), [true, 'confirmed'], JSON.stringify(out))
+  })
 
   it('named controls before one probe confirm like an unnamed one', async t => {
     const { prove } = await labOf(t, 'vulnerable')

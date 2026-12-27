@@ -196,11 +196,9 @@ const FORGED = `
   const xs = await kovo.crossSite({ '/': \`<form method="POST" action="\${kovo.origin}/settings/email">
     <input name="email" value="\${email}"></form><script>document.forms[0].submit()</script>\` })
   const post = user => async () => { await (await xs.newPage(user)).goto(xs.origin) }
-  await kovo.diff({
-    observe: () => kovo.user('alice').fetch('/api/me'),
-    control: post(kovo.users.anon),
-    probe: post(kovo.user('alice')),
-  })`
+  const observe = () => kovo.user('alice').fetch('/api/me')
+  await kovo.control(post(kovo.users.anon), { observe })
+  await kovo.probe(post(kovo.user('alice')), { observe })`
 
 const PROOFS = [
   ['stored script a visit renders', { oracle: 'xss_stored', script: STORED }, 'POST /posts'],

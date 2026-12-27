@@ -1,6 +1,6 @@
 /**
  * Real-Chromium Mode 2 `kovo.crossSite(routes?)` + `browser_clickjacking` end-to-end loopback: a real `CodingProveHost`
- * runs `kovo.diff` over a virtual cross-site origin that frames the target, the cross-site page's locator click goes
+ * runs `kovo.control` / `kovo.probe` over a virtual cross-site origin that frames the target, the cross-site page's locator click goes
  * through the CDP witness's host-dispatched click (two-stage OOPIF hit test, isolated-world activation, pre-click
  * stability readback), and settlement judges the recording through the untouched `evaluateBrowserClickjacking`.
  *
@@ -161,25 +161,23 @@ function hostFor(app: App) {
   })
 }
 
-/** One framed-click `kovo.diff`: `embed` is the embedder HTML expression, `click` the per-arm click statement. */
+/** One framed-click proof: `embed` is the embedder HTML expression, `click` the per-arm click statement. */
 function framedClickScript(embed: string, click: string, controlClick = click): string {
   return `
     const { owner, anon } = kovo.users
     if (!owner) throw new Error('missing owner')
     const xs = await kovo.crossSite({ '/': ${embed} })
-    await kovo.diff({
-      observe: () => owner.fetch('/api/me'),
-      control: async () => {
-        const page = await xs.newPage(anon)
-        await page.goto(xs.origin)
-        ${controlClick}
-      },
-      probe: async () => {
-        const page = await xs.newPage(owner)
-        await page.goto(xs.origin)
-        ${click}
-      },
-    })
+    const observe = () => owner.fetch('/api/me')
+    await kovo.control(async () => {
+      const page = await xs.newPage(anon)
+      await page.goto(xs.origin)
+      ${controlClick}
+    }, { observe })
+    await kovo.probe(async () => {
+      const page = await xs.newPage(owner)
+      await page.goto(xs.origin)
+      ${click}
+    }, { observe })
   `
 }
 

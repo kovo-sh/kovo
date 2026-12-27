@@ -117,7 +117,8 @@ const DISCLOSURE_SCRIPT = `
     await page.goto(xs.origin)
     await page.waitForURL(u => u.hash === '#done')
   }
-  await kovo.diff({ control: () => run(anon), probe: () => run(owner) })
+  await kovo.control(() => run(anon))
+  await kovo.probe(() => run(owner))
 `
 
 let chromiumGap: string | null = null

@@ -76,9 +76,10 @@ const DEFECTS: readonly MatrixDefect[] = [
         const canary = kovo.mint('redirectCanary');
         const variantUrl = '/api/auth/continue?next=' + encodeURIComponent(canary + '/landing');
         // Retry once when the edge turns the first hit away (503): settlement takes the latest 'variant' exchange.
-        const first = await kovo.user('anonymous').fetch(variantUrl); kovo.bind({ variant: first });
-        if (first.status === 503) kovo.bind({ variant: await kovo.user('anonymous').fetch(variantUrl) });
-        kovo.bind({ control: await kovo.user('anonymous').fetch('/api/auth/continue?next=%2Fhome') });`,
+        const variant = () => kovo.control('variant', () => kovo.user('anonymous').fetch(variantUrl));
+        const first = await variant();
+        if (first.status === 503) await variant();
+        await kovo.control('benignControl', () => kovo.user('anonymous').fetch('/api/auth/continue?next=%2Fhome'));`,
     }),
   },
   {

@@ -131,11 +131,9 @@ const scriptOf = (page: keyof typeof PAGES): string => `
     const page = await xs.newPage(user)
     await page.goto(xs.origin)
   }
-  await kovo.diff({
-    observe: () => owner.fetch('/api/me'),
-    control: () => visit(anon),
-    probe: () => visit(owner),
-  })
+  const observe = () => owner.fetch('/api/me')
+  await kovo.control(() => visit(anon), { observe })
+  await kovo.probe(() => visit(owner), { observe })
 `
 
 let chromiumGap: string | null = null

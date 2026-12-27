@@ -182,8 +182,9 @@ describe('timing_dose worked example carries its zero-dose baseline', () => {
   const examples = ORACLE_SPEC_REGISTRY.filter(s => s.canonicalName === 'timing_dose').flatMap(s =>
     s.modes.map(m => m.exampleScript),
   )
+  /** The `id` literal an arm hands the example's `report(id)` request helper. */
   const queryOf = (line: string | undefined): string =>
-    /query: \{ id: '([^']*)'/.exec(line ?? '')?.[1] ?? assert.fail(`no id query in ${line}`)
+    /\breport\('([^']*)'/.exec(line ?? '')?.[1] ?? assert.fail(`no report id in ${line}`)
   const req = (id: string) => ({
     method: 'GET',
     pathAndQuery: `/fixture-b/report?id=${encodeURIComponent(id)}`,
@@ -194,6 +195,10 @@ describe('timing_dose worked example carries its zero-dose baseline', () => {
     assert.ok(examples.length >= 5, `found ${examples.length} timing_dose examples`)
     for (const ex of examples) {
       const lines = ex.split('\n')
+      assert.ok(
+        lines.some(l => l.includes("const report = id => ") && l.includes('query: { id }')),
+        'the arms differ only in the id query',
+      )
       const baseline = lines.find(l => /\bkovo\.\w+\(\W*baseline\b/.test(l))
       const probe =
         lines.find(l => /\bkovo\.(?:probe\(|\w+\(\W*probe\b)/.test(l)) ??

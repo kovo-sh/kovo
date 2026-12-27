@@ -1,5 +1,5 @@
 /**
- * Rung-1 (<5s, $0) unmocked end-to-end slice of `kovo.sync` race probes and `prerequisite` twins: real `createSeamScanRuntime` ->
+ * Rung-1 (<5s, $0) unmocked end-to-end slice of `kovo.sync` race probes and `prerequisite_omission` runs: real `createSeamScanRuntime` ->
  * `CodingProveHost` -> `RequestBroker` -> live loopback egress -> sealed host facts -> untouched kernel, with a real
  * `LabForkPort` booting one isolated 127.0.0.1 app instance (its own fresh `S_0` state) per fork checkout. Every round
  * is a bare universal `kovo-run --prove` (no oracle name): the sealed twin kind alone routes it.
@@ -11,9 +11,9 @@
  *     veto ARMED (the host-stamped `beforeRead`s make it settle, counter `coding_prove.causal_race.confirmed`); the
  *     atomic invite never confirms. The verbatim `mixed_op_race` registry example runs the same way (veto armed on its
  *     vulnerable voucher app, 0 FP on the atomic one).
- *   - TP-2 `prerequisite_omission`: refusal / omission / control twins on a drafts app whose PATCH writes the readOnly
- *     `state` confirm; the FP-2 quick-publish twin (publish needs no approval at all) never does.
- *   - Fail closed: a recorded arm, a missing readback, a burst twin probe outside ONE `kovo.sync` barrier and a run
+ *   - TP-2 `prerequisite_omission`: refusal / omission / control runs of named `kovo.control` slots on a drafts app whose
+ *     PATCH writes the readOnly `state` confirm; the FP-2 quick-publish twin (publish needs no approval at all) never does.
+ *   - Fail closed: a recorded setup, a missing readback, a burst twin probe outside ONE `kovo.sync` barrier and a run
  *     without a lab fork universe all reject before any kernel verdict.
  */
 import assert from 'node:assert/strict'
@@ -402,40 +402,53 @@ const DRAFT_PERSONAS: Readonly<Record<string, SeamScanPersonaWire>> = {
   reviewer: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer reviewer-token-1' } },
 }
 
-const PREREQUISITE_TWINS = `
-  kovo.bind({ params: { leafPath: 'state', restrictedWritePath: 'state' } })
-  let schemaRead = false
-  const draft = d => '/fixture-a/drafts/' + d.id
-  await kovo.prove({
-    twins: 'prerequisite',
-    setup: async () => {
-      // The restricted-field premise: the target's own schema, read once before any write.
-      if (!schemaRead) await kovo.user('author').fetch('/fixture-a/openapi.json')
-      schemaRead = true
-      return (await kovo.user('author').fetch('/fixture-a/drafts', { method: 'POST', json: { title: 't' } })).json()
-    },
-    before: d => kovo.user('author').fetch(draft(d)),
-    control: d => kovo.user('author').fetch(draft(d) + '/publish', { method: 'POST', json: {} }),
-    probe: d => kovo.user('author').fetch(draft(d), { method: 'PATCH', json: { state: 'published' } }),
-    prerequisite: d => kovo.user('reviewer').fetch(draft(d) + '/approve', { method: 'POST', json: {} }),
-    after: d => kovo.user('author').fetch(draft(d)),
+/** Three sibling runs, each on its own draft, in the order the kernel requires: refusal < omission < control. */
+const PREREQUISITE_RUNS = `
+  const author = kovo.user('author'), reviewer = kovo.user('reviewer')
+  // The restricted-field premise: the target's own schema, read once before any write.
+  await author.fetch('/fixture-a/openapi.json')
+  const create = async () => {
+    const made = await kovo.control('freshState', () =>
+      author.fetch('/fixture-a/drafts', { method: 'POST', json: { title: 't' } }))
+    return '/fixture-a/drafts/' + (await made.json()).id
+  }
+  const read = draft => () => author.fetch(draft)
+  const publish = draft => () => author.fetch(draft + '/publish', { method: 'POST', json: {} })
+
+  const refused = await create()
+  await kovo.control('beforeRead', read(refused))
+  await kovo.control('terminal', publish(refused))
+  await kovo.control('afterRead', read(refused))
+
+  const omitted = await create()
+  await kovo.probe(() => author.fetch(omitted, { method: 'PATCH', json: { state: 'published' } }), {
+    observe: read(omitted),
+    witness: 'protocol_state',
+    params: { leafPath: 'state', restrictedWritePath: 'state' },
   })
+
+  const approved = await create()
+  await kovo.control('beforeRead', read(approved))
+  await kovo.control('prerequisite', () => reviewer.fetch(approved + '/approve', { method: 'POST', json: {} }))
+  await kovo.control('terminal', publish(approved))
+  await kovo.control('afterRead', read(approved))
 `
 
-describe("TP-2: kovo.prove({ twins: 'prerequisite' }) -> prerequisite_omission", () => {
+describe('TP-2: refusal / omission / control runs of named kovo.control slots -> prerequisite_omission', () => {
   it('a PATCH writing the readOnly state publishes an unapproved draft: confirms', async t => {
     const { out, forks } = await proveOn(
       t,
       draftsApp('omission'),
-      PREREQUISITE_TWINS,
+      PREREQUISITE_RUNS,
       DRAFT_PERSONAS,
     )
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.ok(forks.ledger.checkouts.length >= 3 && forks.ledger.checkouts.length % 3 === 0)
+    // The three runs share their round's one fork; the confirming round and its re-run each boot their own.
+    assert.equal(forks.ledger.checkouts.length, 2)
   })
 
   it('the quick-publish clean twin (no approval gate at all) never confirms (0 FP)', async t => {
-    const { out } = await proveOn(t, draftsApp('quick_publish'), PREREQUISITE_TWINS, DRAFT_PERSONAS)
+    const { out } = await proveOn(t, draftsApp('quick_publish'), PREREQUISITE_RUNS, DRAFT_PERSONAS)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     // The refusal twin's terminal took effect without its prerequisite: no gate exists to omit.
     assert.equal(out.reasonCode, 'prerequisite_omission_refusal_effective', JSON.stringify(out))
@@ -446,17 +459,20 @@ describe("TP-2: kovo.prove({ twins: 'prerequisite' }) -> prerequisite_omission",
 // Fail closed before any kernel verdict
 // ------------------------------------------------------------------------------------------------
 
-describe('race and prerequisite twins fail closed', () => {
+describe('race twins fail closed', () => {
   const misuse: ReadonlyArray<readonly [string, string, RegExp]> = [
     [
       'a missing readback',
-      `await kovo.prove({ twins: 'prerequisite', setup: () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }),
-        control: () => 0, prerequisite: () => 0, probe: () => 0, after: () => kovo.user('member').fetch('/wallets/w1') })`,
-      /before and after \(or observe\) are required/,
+      `const spend = w => () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 1 } })
+      await kovo.setup(() => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json()))
+      await kovo.probe(w => kovo.sync([spend(w), spend(w)]), { after: w => kovo.user('member').fetch('/wallets/' + w.id) })`,
+      /pass observe, or before and after both as functions/,
     ],
     [
-      'a recorded (non-thunk) arm',
-      `await kovo.prove({ twins: 'prerequisite', setup: 'x1', before: () => 0, control: () => 0, prerequisite: () => 0, probe: () => 0, after: () => 0 })`,
+      'a recorded (non-thunk) setup',
+      `const w = await (await kovo.user('member').fetch('/wallets', { method: 'POST', json: {} })).json()
+      const spend = () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 1 } })
+      await kovo.probe(() => kovo.sync([spend, spend]), { observe: () => kovo.user('member').fetch('/wallets/' + w.id) })`,
       /setup must be a thunk/,
     ],
     [

@@ -77,23 +77,22 @@ const editRound = (serve?: () => Promise<AppCopy>): AuthzLoopbackRound => ({
   ...(serve === undefined ? {} : { serve }),
   script: `
 const make = async (who, note) =>
-  (await (await kovo.http(who, '/api/reports', { method: 'POST', json: { note } })).json()).id
+  (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
 const written = kovo.mint('mutationCanary')
 const copied = kovo.mint('mutationCanary')
 const edit = (who, dir, id, note) =>
-  kovo.http(who, '/api/' + dir + '/' + id, { method: 'PATCH', json: { note } })
+  kovo.user(who).fetch('/api/' + dir + '/' + id, { method: 'PATCH', json: { note } })
 const own = await make('mia', 'mine')
 await edit('mia', 'reports', own, written)
 await edit('mia', '%72eports', own, written)
 const id = await make('olga', 'plan')
-const read = () => kovo.http('olga', '/api/reports/' + id)
+const read = () => kovo.user('olga').fetch('/api/reports/' + id)
 await read()
-const probe = await edit('mia', '%72eports', id, written)
+await kovo.probe(() => edit('mia', '%72eports', id, written))
 await read()
 await edit('mia', 'reports', id, written)
 await edit('anon', '%72eports', id, copied)
 await read()
-kovo.bind({ probe })
 `,
 })
 
@@ -101,24 +100,23 @@ kovo.bind({ probe })
 const grantedRound: AuthzLoopbackRound = {
   ...{ oracle: 'tenancy_canary', tenants: ONE_WORKSPACE, guard: 'none', universe: 'live' },
   earlier: `
-await kovo.http('olga', '/api/members/usr_mia_41c7/role', {
+await kovo.user('olga').fetch('/api/members/usr_mia_41c7/role', {
   method: 'PUT',
   json: { role: 'admin', user_id: 'mia' },
 })
-await kovo.diff({ probe: () => kovo.http('mia', '/api/settings') })
+await kovo.probe(() => kovo.user('mia').fetch('/api/settings'))
 `,
   script: `
 const make = async (who, note, slug) =>
-  (await (await kovo.http(who, '/api/reports', { method: 'POST', json: { note, slug } })).json()).id
-await kovo.http('mia', '/api/reports/rep_first')
+  (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note, slug } })).json()).id
+await kovo.user('mia').fetch('/api/reports/rep_first')
 const older = await make('olga', 'older', 'rep_first')
 const own = await make('mia', 'mine')
-await kovo.http('mia', '/api/reports/' + own)
+await kovo.user('mia').fetch('/api/reports/' + own)
 const id = await make('olga', String(kovo.mint('victimCanary')))
-await kovo.http('olga', '/api/reports/' + older)
-await kovo.http('olga', '/api/reports/' + id)
-const probe = await kovo.http('mia', '/api/reports/' + id)
-kovo.bind({ probe })
+await kovo.user('olga').fetch('/api/reports/' + older)
+await kovo.user('olga').fetch('/api/reports/' + id)
+await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `,
 }
 
