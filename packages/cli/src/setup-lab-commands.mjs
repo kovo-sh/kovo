@@ -1,5 +1,4 @@
 // `kovo lab boot` and `kovo lab down`.
-import { dropOutdatedReady, peekJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
@@ -18,11 +17,11 @@ import { onboardingCommand } from './setup-envelope.mjs'
 import { labSource } from './setup-windows.mjs'
 import { normalizeRemediation, remediation } from './setup-recovery.mjs'
 import {
+  dropReadyOfDownLab,
   JOB_WAIT_MS,
   LAB_BOOT,
   labData,
   labJobName,
-  labLiveness,
   labOutcome,
   liveLabBoot,
   pollLabTask,
@@ -62,23 +61,6 @@ function openHereText(result) {
   if (labOnly.length === 0) return open
   return `${open} Pages that call any of these work only through Kovo's own browser, because they answer only inside the lab: ` +
     `${labOnly.join(', ')}.`
-}
-
-/**
- * Before a boot hands out the "ready" an earlier job left unread: when that lab is down by now (e.g. a reboot), forget it,
- * so this call boots again. That "ready" proves `repo`'s lab was booted even where setup recorded no boot of it (another
- * `--repo`, or a first boot nobody polled to its end), so {@link labLiveness} is asked about `repo` as a booted app.
- * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} repo
- * @param {import('./setup-jobs.mjs').JobDeps} deps @param {number} deadline
- */
-async function dropReadyOfDownLab(ctx, home, state, repo, deps, deadline) {
-  const name = labJobName(repo)
-  const left = peekJob(home, name, ctx.now())
-  if (left?.kind !== 'finished' || left.result.kind !== 'ready') return
-  const at = new Date(ctx.now()).toISOString()
-  const steps = { ...state.steps, lab_boot: { status: 'done', at } }
-  const live = await labLiveness(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline)
-  if (live.kind === 'down' || live.kind === 'unrecorded') dropOutdatedReady(home, name, ctx.now())
 }
 
 export async function cmdLabBoot(ctx, flags, overrides = {}) {
