@@ -3,8 +3,8 @@
  *   - `kovo.fetchPageBundles` rejects unknown `opts` keys fail-closed before any wire call;
  *   - the browser grant binder echoes the canonical camelCase step `kind` and surfaces `domHtml`,
  *     `domHtmlTruncated` and `exchangesOmitted` beside the legacy `domText`;
- *   - `kovo.bind` key tables are the single source of the rendered `.d.ts` `KovoBindSlots` and the
- *     settlement-param errors no longer point at the nonexistent `kovo.configure`.
+ *   - the settlement-slot and param key tables are the single source of the rendered `.d.ts` slot names and
+ *     `KovoBindParamKeys`, and the param errors never point at the nonexistent `kovo.configure`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -145,16 +145,12 @@ describe('browser grant result shape', () => {
   })
 })
 
-describe('kovo.bind key tables', () => {
-  test('the rendered .d.ts KovoBindSlots lists every binder slot and param', () => {
+describe('settlement slot and param key tables', () => {
+  test('the rendered .d.ts names every settlement slot and param', () => {
     const dts = renderKovoSdkDts()
-    // Slots in `KovoBindSlots`; the top-level param keys in the `KovoBindParamKeys` it extends.
-    const slots =
-      /interface KovoBindSlots extends KovoBindParamKeys, [^{]+\{([\s\S]*?)\n\}/.exec(dts)?.[1] ??
-      ''
     const params = /interface KovoBindParamKeys \{([\s\S]*?)\n\}/.exec(dts)?.[1] ?? ''
-    const lines = new Set(`${slots}\n${params}`.split('\n').map(l => l.trim()))
-    // Single slots: `Partial<Record<KovoBindSlot, ..>>` = every `KovoExchangeRole` minus the excluded non-slot tags.
+    const lines = params.split('\n').map(l => l.trim())
+    // Single slots: `KovoBindSlot` = every `KovoExchangeRole` minus the excluded non-slot tags.
     const union = (src: string | undefined) =>
       (src ?? '').split(' | ').map(t => JSON.parse(t) as string)
     const roles = union(/^type KovoExchangeRole = (.+)$/m.exec(dts)?.[1])
@@ -164,22 +160,25 @@ describe('kovo.bind key tables', () => {
     assert.deepEqual(new Set(roles.filter(r => !nonSlot.has(r))), SINGLE_SLOTS)
     for (const k of ['superiorControl', 'twinProbe', 'switchDenied', 'probe'])
       assert.ok(SINGLE_SLOTS.has(k), k)
-    for (const k of ARRAY_SLOTS.keys()) assert.ok(lines.has(`${k}?: readonly KovoExchangeRef[]`), k)
+    for (const role of ARRAY_SLOTS.values())
+      assert.ok(roles.includes(role) && nonSlot.has(role), `${role} is a role, never a single slot`)
     for (const k of CONFIGURE_PARAM_KINDS.keys()) {
       assert.ok(
-        [...lines].some(l => l.startsWith(`${k}?: `)),
+        lines.some(l => l.startsWith(`${k}?: `)),
         k,
       )
     }
-    assert.match(slots, /params\?: KovoBindParams/)
+    assert.match(dts, /^type KovoControlRole = Exclude<KovoBindSlot, 'probe'>$/m)
+    assert.match(dts, /^interface KovoBindParams extends KovoBindParamKeys \{/m)
+    assert.match(dts, /^  readonly params\?: KovoBindParams \| /m)
   })
 
-  test('param errors name kovo.bind, never the nonexistent kovo.configure', () => {
+  test('param errors name kovo.probe, never the nonexistent kovo.configure', () => {
     assert.throws(
       () => normalizeConfigureInput(null),
       (err: Error) =>
         err instanceof ProveSandboxApiMisuseError &&
-        err.message.startsWith('kovo.bind params:') &&
+        err.message.startsWith('kovo.probe params:') &&
         !JSON.stringify(err).includes('kovo.configure') &&
         !err.message.includes('kovo.configure'),
     )

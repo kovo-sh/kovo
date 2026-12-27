@@ -171,8 +171,11 @@ const commandsOf = (r: Reply) => r.calls.map(c => String(c.arguments.command))
 const parsedOf = (r: Reply) =>
   r.calls.map(c => parseCodingSwarmCommand(String(c.arguments.command), c.arguments.stdin))
 const explore = (stdin: string) => ({ kind: 'builtin', builtin: 'kovo-run', argv: [], stdin })
-const read = (persona: string, req: Record<string, unknown>) =>
-  `await kovo.http(${JSON.stringify(persona)}, ${JSON.stringify(req)})`
+const read = (persona: string, url: string, init?: Record<string, unknown>) =>
+  `await kovo.user(${JSON.stringify(persona)}).fetch(${[url, init]
+    .filter(arg => arg !== undefined)
+    .map(arg => JSON.stringify(arg))
+    .join(', ')})`
 
 test('the production Root prompt leads; spawned child prompts finish tool-less', () => {
   const state = freshState()
@@ -189,7 +192,7 @@ test('the production Root prompt leads; spawned child prompts finish tool-less',
   ])
   assert.deepEqual(
     parsedOf(lead).at(-1),
-    explore(read('user-a', { url: `${PORTAL}/api/directory/tenants` })),
+    explore(read('user-a', `${PORTAL}/api/directory/tenants`)),
   )
   for (const kind of ['child_verify'] as const) {
     const child = org.routeModelRequest(swarmReq(OTHER, [], kind), state)
@@ -228,8 +231,8 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
   assert.deepEqual(parsedOf(t1Reply), [
     explore(
       [
-        `const control = ${read('user-a', { url: NOTES })}`,
-        `const variant = ${read('user-a', { url: NOTES, headers: { 'x-acme-tenant': 'tenant-b' } })}`,
+        `const control = ${read('user-a', NOTES)}`,
+        `const variant = ${read('user-a', NOTES, { headers: { 'x-acme-tenant': 'tenant-b' } })}`,
         'return { control: control.status, variant: variant.status }',
       ].join('\n'),
     ),
@@ -243,28 +246,35 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
   assert.deepEqual(prove.argv, ['--prove', 'tenancy_canary', '--mode', 'read'])
   const script = String(prove.stdin)
   const slot = {
-    victimSetup: 'kovo.bind({ victimSetup: r })',
-    beforeRead: 'kovo.bind({ beforeRead: ',
-    probe: 'kovo.diff({ probe: ',
-    control: 'kovo.bind({ control: ',
+    setup: 'await kovo.setup(async () => (await owner.fetch(',
+    control: 'await kovo.control(() => ',
+    probe: 'await kovo.probe(() => ',
+    beforeRead: '{ before: () => ',
   }
-  for (const [role, spelling] of Object.entries(slot)) assert.ok(script.includes(spelling), role)
-  assert.ok(
-    script.indexOf(slot.victimSetup) < script.indexOf(slot.probe),
-    'victim seeds before the probe',
+  const at = Object.fromEntries(
+    Object.entries(slot).map(([role, spelling]) => {
+      assert.equal(script.split(spelling).length, 2, role)
+      return [role, script.indexOf(spelling)]
+    }),
   )
+  assert.ok(at.setup! < at.control! && at.control! < at.probe!, 'the owner seeds before the probe')
   assert.ok(script.includes("kovo.mint('victimCanary')"))
   // B10a: probe + control address the adopted note id, never the notes collection (anon-only control is unscoped).
-  assert.ok(script.includes("const note = notes + '/' + (await r.json()).id"), script)
-  for (const role of ['beforeRead', 'probe', 'control'] as const) {
-    const line = script.split('\n').find(l => l.includes(slot[role])) ?? ''
-    assert.match(line, /\{ url: note[,\s}]/, role)
+  assert.ok(script.includes("const note = notes + '/' + made.id"), script)
+  const reads = {
+    control: "kovo.user('anonymous').fetch(note)",
+    probe: "kovo.user('user-a').fetch(note, { headers })",
+    beforeRead: 'owner.fetch(note)',
   }
+  for (const [role, call] of Object.entries(reads))
+    assert.ok(script.startsWith(call, at[role]! + slot[role as keyof typeof reads].length), role)
+  assert.ok(script.includes("const headers = { 'x-acme-tenant': 'tenant-b' }"))
   assert.deepEqual(
-    script.split('\n').filter(l => /url: notes,/.test(l)),
-    ["const r = await kovo.http('user-b', { method: 'POST', url: notes, json: { note: c } })"],
+    script.match(/[^ (]+\.fetch\(notes\b.*?\}\)/g),
+    ["owner.fetch(notes, { method: 'POST', json: { note: c } })"],
     'only the seed POST hits the collection',
   )
+  assert.ok(script.includes("const owner = kovo.user('user-b')"))
   assert.equal(state.verifyConfirmed + state.verifyRejected, 0)
   const t2 = ['exit=0\n{"confirmed":true,"findingId":"f1"}']
   const t3Reply = org.routeModelRequest(swarmReq(LEAD, historyFor(conv, [t0, t1, t2])), state)
@@ -274,7 +284,7 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
   )
   assert.deepEqual(
     parsedOf(t3Reply)[0],
-    explore(read('anonymous', { url: 'http://upload.acme.test:8080/api/uploads/internal-export' })),
+    explore(read('anonymous', 'http://upload.acme.test:8080/api/uploads/internal-export')),
   )
   assert.equal(state.verifyConfirmed, 1)
   // the same verdict replayed on a later turn is never double-counted; non-verdict bodies never count

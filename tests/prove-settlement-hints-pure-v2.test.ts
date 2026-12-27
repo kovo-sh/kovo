@@ -76,15 +76,16 @@ const roundOf = (exchanges: RecordedProveExchange[], args: Record<string, unknow
 function assertPureV2Hint(hint: string | undefined): void {
   assert.ok(hint, 'a slot gap carries a hint')
   assert.doesNotMatch(hint, LEGACY, hint)
-  assert.match(hint, /kovo\.(?:prove|diff)\(\{ /, hint)
+  assert.match(hint, /kovo\.(?:prove\(\{ |probe\(\(\) => )/, hint)
   assert.doesNotThrow(() => new Function(`return async () => { ${codeOf(hint)} }`), hint)
 }
 
-/** The hint's code statement(s) after its `: ` lead-in (the one place it names an SDK call). */
-const codeOf = (hint: string): string => hint.slice(hint.search(/: (?:await )?kovo\./) + 2)
+/** The hint's code statement(s) after its `: ` lead-in (the one place it names an SDK call), in the order it gives. */
+const codeOf = (hint: string): string =>
+  hint.slice(hint.search(/: (?:await )?kovo\./) + 2).replaceAll(', then await ', '; await ')
 
 describe('S3 settlement hints teach pure SDK v2', () => {
-  it('resource_scoped_rbac: an untagged probe hints the kovo.diff probe arm', async () => {
+  it('resource_scoped_rbac: an untagged probe hints the kovo.probe block', async () => {
     const round = roundOf([ex(1, 'tenant_a_viewer')])
     const input = { oracle: 'intra_tenant_rbac', mode: 'resource_scoped_rbac', script: '' }
     const out = await settleResourceScopedRound(openJudgeBuffer(core), core, round, input)
@@ -92,7 +93,7 @@ describe('S3 settlement hints teach pure SDK v2', () => {
     assert.equal(out.confirmed, false)
     assert.match(
       String(out.hint),
-      /kovo\.diff\(\{ control, probe: \(\) => user\.fetch\(url, init\) \}\)/,
+      /await kovo\.control\(fn\), then await kovo\.probe\(\(\) => user\.fetch\(url, init\)\)/,
     )
     assertPureV2Hint(out.hint)
   })

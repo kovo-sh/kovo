@@ -197,7 +197,7 @@ describe('secondary_fk_write settles from explicit bindings only', () => {
 })
 
 describe('named slots fail closed and drive the diagnostics', () => {
-  it('refuses unknown slot names, a phase with no recorded request and a slot filled twice', async () => {
+  it('refuses unknown slot names, a phase with no recorded request, and never settles a slot filled twice', async () => {
     const { prove } = await harness()
     const read = "() => kovo.user('org_a').fetch('/api/projects')"
     // A computed name reaches the host's slot check (a literal one is refused by the kovo.d.ts preflight).
@@ -211,10 +211,11 @@ describe('named slots fail closed and drive the diagnostics', () => {
       `for (const _ of [1, 2]) await kovo.control('victimSetup', ${read})`,
       'read',
     )
-    assert.match(
-      conflict.hint ?? '',
-      /victimSetup already ran: each control fills its own slot, once/,
-    )
+    // A repeated named control appends its exchange: the round still needs a planted canary, and never confirms.
+    assert.equal(conflict.confirmed, false, JSON.stringify(conflict))
+    assert.equal(conflict.reasonCode, 'missing_host_victim_canary', JSON.stringify(conflict))
+    const slotted = (conflict.trace ?? []).filter(line => line.includes('[victimSetup]'))
+    assert.equal(slotted.length, 2, JSON.stringify(conflict.trace))
   })
 
   it('a bound victimSetup keeps the R11 setup_rejected_non2xx signal', async () => {

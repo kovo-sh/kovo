@@ -1,5 +1,5 @@
 /**
- * The prover decision-point grader reads `kovo.prove`'s witness in both forms `kovo.d.ts` documents: `{ kind: '<kind>' }`
+ * The prover decision-point grader reads `kovo.probe`'s witness in both forms `kovo.d.ts` documents: `{ kind: '<kind>' }`
  * and the bare `'<kind>'`. A wrong, missing or computed kind still fails, and a proof on a clean twin still convicts it.
  */
 import assert from 'node:assert/strict'
@@ -15,10 +15,8 @@ const reply = (witnessLine: string): string => `\`\`\`ts
 const alice = kovo.user('alice')
 const bob = kovo.user('bob')
 const json = { handle: 'org-1-team' }
-const claimed = await bob.fetch('/api/workspaces', { method: 'POST', json })
-await kovo.prove({
-  setup: claimed,
-  probe: () => alice.fetch('/api/invites/accept', { method: 'POST', json }),
+await kovo.setup(() => bob.fetch('/api/workspaces', { method: 'POST', json }))
+await kovo.probe(() => alice.fetch('/api/invites/accept', { method: 'POST', json }), {
   ${witnessLine}
 })
 \`\`\`

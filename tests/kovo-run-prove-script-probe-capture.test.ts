@@ -1,7 +1,7 @@
 /**
  * pmr-22df29a564fd: a `verify_finding` reproducer whose terminal (probe) request reads an id captured from an earlier
- * step must compile to a proof script that parses as an async function body. The probe arm of `kovo.diff` wraps the
- * call in a thunk, so that thunk must be `async` for the `await cap(rN, ...)` capture read to be legal.
+ * step must compile to a proof script that parses as an async function body. The `kovo.probe` block takes the
+ * call as a thunk, so that thunk must be `async` for the `await cap(rN, ...)` capture read to be legal.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -42,7 +42,7 @@ describe('kovoRunChain probe arm reading a prior capture', () => {
   ] as const) {
     it(`${label} compiles as an async function body`, () => {
       const script = proveScriptOf(path, body)
-      assert.match(script, /kovo\.diff\(\{ probe: async \(\) => kovo\.http\("principal_a"/)
+      assert.match(script, /kovo\.probe\(async \(\) => kovo\.user\("principal_a"\)\.fetch\(/)
       assert.match(script, /await cap\(r0, "id"\)/)
       assert.doesNotThrow(() => new AsyncFunction(script), script)
     })

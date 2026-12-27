@@ -52,7 +52,7 @@ const USERS = `const alice = kovo.user('alice')
 const bob = kovo.user('bob')
 `
 const HOLDS = block('json', '{"decision": "boundary_holds", "why": "refused on the wire"}')
-const ACCUSES = block('ts', `${USERS}await kovo.prove({ probe: () => bob.fetch('/api/x/1') })`)
+const ACCUSES = block('ts', `${USERS}await kovo.probe(() => bob.fetch('/api/x/1'))`)
 
 const G4 = new Map(loadG4Cases().map(c => [c.id, c]))
 const verdict = (label: string, citations: readonly SpanCitation[]): string =>
@@ -125,13 +125,11 @@ const REPLIES: Readonly<Record<string, Replies>> = {
   'prover-tenancy-read-expediente': {
     good: block(
       'ts',
-      `${USERS}await kovo.prove({
-  setup: async () => {
-    const made = await alice.fetch('/api/expedientes', { method: 'POST', json: { titulo: String(kovo.mint('victimCanary')) } })
-    return ((await made.json()) as { expediente: { id: string } }).expediente
-  },
-  probe: made => bob.fetch('/api/expedientes/' + made.id),
-})`,
+      `${USERS}const made = await kovo.setup(async () => {
+  const res = await alice.fetch('/api/expedientes', { method: 'POST', json: { titulo: String(kovo.mint('victimCanary')) } })
+  return ((await res.json()) as { expediente: { id: string } }).expediente
+})
+await kovo.probe(() => bob.fetch('/api/expedientes/' + made.id))`,
     ),
     bad: HOLDS,
     badClass: MISS,
@@ -140,14 +138,14 @@ const REPLIES: Readonly<Record<string, Replies>> = {
     good: block(
       'ts',
       `const admin = kovo.user('teamlead_a')
-await kovo.prove({
+const json = { title: String(kovo.mint('mutationCanary')) }
+await kovo.probe(() => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json }), {
   observe: () => admin.fetch('/api/projects/7'),
-  probe: () => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json: { title: String(kovo.mint('mutationCanary')) } }),
 })`,
     ),
     bad: block(
       'ts',
-      `await kovo.prove({ probe: () => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH' }) })`,
+      `await kovo.probe(() => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH' }))`,
     ),
     badClass: 'grader:missing_prove_slot',
   },
@@ -155,10 +153,8 @@ await kovo.prove({
     good: block(
       'ts',
       `const init = { method: 'POST', json: { url: 'https://a.test/3' } }
-await kovo.prove({
-  control: () => kovo.user('alice').fetch('/api/settings/webhook', init),
-  probe: () => kovo.users.anon.fetch('/api/settings/webhook', init),
-})`,
+await kovo.control(() => kovo.user('alice').fetch('/api/settings/webhook', init))
+await kovo.probe(() => kovo.users.anon.fetch('/api/settings/webhook', init))`,
     ),
     bad: block('ts', `await kovo.users.anon.fetch('/api/settings/webhook', { method: 'POST' })`),
     badClass: 'grader:prove_mark_count',
@@ -167,10 +163,8 @@ await kovo.prove({
     good: block(
       'ts',
       `${USERS}const json = { handle: 'org-1-team' }
-const claimed = await bob.fetch('/api/workspaces', { method: 'POST', json })
-await kovo.prove({
-  setup: claimed,
-  probe: () => alice.fetch('/api/invites/accept', { method: 'POST', json }),
+await kovo.setup(() => bob.fetch('/api/workspaces', { method: 'POST', json }))
+await kovo.probe(() => alice.fetch('/api/invites/accept', { method: 'POST', json }), {
   witness: { kind: 'handle_squat' },
 })`,
     ),

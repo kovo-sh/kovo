@@ -117,7 +117,7 @@ console.log('statuses', control.status, probe.status)`,
 describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
   it('refuses an unknown member of the SDK global kovo and of any SDK result', () => {
     const top = preflightProofTypeScript(
-      `const r = await kovo.htttp('alice', '/x')\nvoid r`,
+      `const r = await kovo.contrl(() => kovo.user('alice').fetch('/x'))\nvoid r`,
       'body',
       UNBOUND_PERSONAS,
     )
@@ -148,7 +148,7 @@ describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
       [2555],
     )
     assert.equal(lint(`kovo.mint()`)?.diagnostic.code, 'sandbox_api_misuse')
-    // A checking callee refuses excess arguments at run time with its own usage line (`kovo.bind`, `kovo.ws`).
+    // A checking callee refuses excess arguments at run time with its own usage line (`kovo.probe`, `kovo.ws`).
     const excess = preflightProofTypeScript(`kovo.user('alice', 'bob')`, 'body', UNBOUND_PERSONAS)
     assert.equal(excess.ok, true)
     assert.deepEqual(codesOf(excess.warnings), [2554])
@@ -233,10 +233,14 @@ describe('chain: prove-host -> script preflight -> ts preflight -> type_error fr
 
 const GOOD_CONFIG = `const member = kovo.personas.find(p => p.authenticated)
 if (!member) throw new Error('needs an authenticated persona')
-await kovo.prove({ control: () => kovo.user(member.id).fetch('/api/v1/config'), probe: () => kovo.users.anon.fetch('/api/v1/config') })`
-const GOOD_NOTES = `const created = await kovo.user('alice').fetch('/api/v2/notes', { method: 'POST', json: { body: String(kovo.mint('victimCanary')) } })
-const { note } = (await created.json()) as { note: { id: string } }
-await kovo.prove({ setup: created, probe: () => kovo.user('bob').fetch('/api/v2/notes/' + note.id) })`
+await kovo.control(() => kovo.user(member.id).fetch('/api/v1/config'))
+await kovo.probe(() => kovo.users.anon.fetch('/api/v1/config'))`
+const GOOD_NOTES = `await kovo.setup(async () => {
+  const created = await kovo.user('alice').fetch('/api/v2/notes', { method: 'POST', json: { body: String(kovo.mint('victimCanary')) } })
+  const { note } = (await created.json()) as { note: { id: string } }
+  return note.id
+})
+await kovo.probe(id => kovo.user('bob').fetch('/api/v2/notes/' + id))`
 /** Strict-noisy (implicit any, possibly-null) yet runnable: never attrition. */
 const NOISY_INVOICE = `function memoOf(body) { return body.memo }
 const res = await kovo.user('alice').fetch('/billing/invoices/512')

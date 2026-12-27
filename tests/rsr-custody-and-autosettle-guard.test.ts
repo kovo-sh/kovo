@@ -193,7 +193,7 @@ async function loopbackStoreHost(t: Pick<TestContext, 'after'>, leaky: boolean) 
 }
 
 /**
- * Host facts of one write-shaped `kovo.diff` (synthetic fill shaped like a recorded leaky write diff): a bound
+ * Host facts of one write-shaped `kovo.probe` (synthetic fill shaped like a recorded leaky write diff): a bound
  * `victimSetup` that either CREATES the item with the owner canary (`POST` 201) or only looks up a pre-existing one
  * (`GET` 200; the owner's control `PATCH` then plants the canary into it), the owner's before / after reads and the
  * outsider's mutation-canary `PATCH` probe. Exactly one registry mode (`cross_tenant_write` `write`) fits it.
@@ -240,11 +240,9 @@ function writeDiffFacts(o: { setupCreates: boolean; cleanupWarnings?: number }):
 const PLANT =
   "await owner.fetch('/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } })"
 const READ_DIFF = `const { owner, outsider } = kovo.users
-await kovo.diff({
-  setup: async () => (await (${PLANT}).json()).id,
-  control: id => owner.fetch('/items/' + id),
-  probe: id => outsider.fetch('/items/' + id),
-})`
+await kovo.setup(async () => (await (${PLANT}).json()).id)
+await kovo.control(id => owner.fetch('/items/' + id))
+await kovo.probe(id => outsider.fetch('/items/' + id))`
 /** The outer `reasonCode` of a two-round proof the untouched kernel confirmed. */
 const PROMOTED_REASON = 'kernel_confirmed'
 const FAILED_RESTORE = `afterEach(() => { throw new Error('restore failed') })\n${READ_DIFF}`

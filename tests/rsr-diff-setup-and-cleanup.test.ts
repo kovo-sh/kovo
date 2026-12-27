@@ -6,7 +6,7 @@
  *   2. there is no `teardown` option: cleanup is the ONE global `afterEach(fn)`, registered inside `setup`
  *      right after the write it undoes, so it still runs after the round when a later arm throws; a stale `teardown`
  *      key fails closed (`unknown option`) before any request;
- *   3. `06-cleanup-aftereach.md` states the three round-safety rules with a runnable `kovo.diff` example.
+ *   3. `06-cleanup-aftereach.md` states the three round-safety rules with a runnable `kovo.setup` example.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -168,7 +168,7 @@ describe('proof cleanup is the global afterEach (no teardown option)', () => {
 })
 
 describe('round-safety rules (06-cleanup-aftereach.md)', () => {
-  it('states the three rules with an afterEach-inside-setup kovo.diff example; no doc names teardown', () => {
+  it('states the three rules with an afterEach-inside-setup kovo.setup example; no doc names teardown', () => {
     const docs = renderProveSdkDocs()
     const cleanup = docs.find(d => d.file === '06-cleanup-aftereach.md')?.markdown ?? ''
     const section = cleanup.slice(cleanup.indexOf('## Round safety'))
@@ -180,10 +180,19 @@ describe('round-safety rules (06-cleanup-aftereach.md)', () => {
     ]) {
       assert.ok(section.includes(rule), rule)
     }
-    assert.ok(section.includes('const { setup, control, probe } = await kovo.diff({'))
-    const setupAt = section.indexOf('  setup: async () => {')
-    const afterEachAt = section.indexOf("    afterEach(() => owner.fetch('/api/items/' + item.id")
-    assert.ok(setupAt > 0 && afterEachAt > setupAt, 'the restore is registered inside setup')
+    const at = [
+      'const item = await kovo.setup(async () => {',
+      "  afterEach(() => owner.fetch('/api/items/' + made.id",
+      '  return made',
+      'await kovo.control(() => owner.fetch(',
+      'await kovo.probe(() => outsider.fetch(',
+    ].map(line => section.indexOf(line))
+    assert.ok(at[0]! > 0, 'the example opens with kovo.setup')
+    assert.deepEqual(
+      at,
+      at.toSorted((a, b) => a - b),
+      'the restore is registered inside setup',
+    )
     for (const d of docs) assert.doesNotMatch(d.markdown, /\bteardown\b/, d.file)
     assert.doesNotMatch(renderKovoSdkDts(), /\bteardown\b/)
   })
