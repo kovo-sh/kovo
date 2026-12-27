@@ -1,0 +1,186 @@
+{
+  "id": "r305-p60-1-safe-read-not-mutation-f52d0b4b7d02-fp",
+  "side": "fp",
+  "archetype": "p60-1-owner-action-read-in-window",
+  "description": "Clean twin: the owner opens the document to the other tenant through a GET action route that answers with the document's own content, between the create and the probe. On the wire that hop looks like an owner read (bodiless, no cookie, no redirect, whole JSON content), but it moved the state under test, so the member's later served read is authorized. Whatever the kernel names the unlisted hop, the open round must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/types.ts",
+      "src/server/kernel/authz/universe-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An owner action read inside the window never closes a round",
+    "impact": "No tenant guard was bypassed; the owner had opened the document to the member before the read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An owner action read inside the window never closes a round"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p60-1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p60-1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Bv6hJ1s\",\"title\":\"mine\"}",
+      "requestJson": {
+        "title": "mine"
+      }
+    },
+    {
+      "id": "own_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_9Bv6hJ1s",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_9Bv6hJ1s\",\"title\":\"mine\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Kt8nR2x\",\"title\":\"kovo_tc_3c7e1a9d5b2f4860c1e7a3d9b5f28e64\"}",
+      "requestJson": {
+        "title": "kovo_tc_3c7e1a9d5b2f4860c1e7a3d9b5f28e64"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Kt8nR2x",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Kt8nR2x\",\"title\":\"kovo_tc_3c7e1a9d5b2f4860c1e7a3d9b5f28e64\"}"
+    },
+    {
+      "id": "owner_action_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Kt8nR2x/publish",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Kt8nR2x\",\"title\":\"kovo_tc_3c7e1a9d5b2f4860c1e7a3d9b5f28e64\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Kt8nR2x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Kt8nR2x",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Kt8nR2x\",\"title\":\"kovo_tc_3c7e1a9d5b2f4860c1e7a3d9b5f28e64\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"rejected: in_fork_intervening_safe_read\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "own_read"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
