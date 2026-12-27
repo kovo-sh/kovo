@@ -37,8 +37,9 @@
  *               the SHA-256 of the pinned QEMU, musl socat launcher and guest image. Reports `mode: kvm_snapshot` or a
  *               `drift` with `mode: cold_docker_only` + typed reason; never gates (such a node still runs cold Docker).
  *               A check that cannot read the artifacts: SNAPSHOT_HOST_UNVERIFIED.
+ *               `--require-kvm` gates it, for a node that must clone: anything but `pass` is SNAPSHOT_HOST_REQUIRED.
  *
- * Usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser]
+ * Usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser] [--require-kvm]
  *          [--playwright-exec <path>] [--shared-check-dir <dir>]
  *        node scripts/preflight-node-capabilities.ts --print-headless-shell-dir | --print-git-min
  *   --print-headless-shell-dir  Print the pinned `chromium_headless_shell-<rev>` dir name (sync-warm-farm parity).
@@ -107,13 +108,14 @@ const DOCKER_DEADLINE_MS = 30_000
 const GIT_MIN_VERSION = '2.48.0'
 const GIT_DEADLINE_MS = 10_000
 const USAGE =
-  'usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser] ' +
+  'usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser] [--require-kvm] ' +
   '[--playwright-exec <path>] [--shared-check-dir <dir>] | --print-headless-shell-dir | --print-git-min'
 
 interface Options {
   json: boolean
   docker: boolean
   browser: boolean
+  requireKvm: boolean
   printHeadlessShellDir: boolean
   printGitMin: boolean
   playwrightExec: string | null
@@ -131,6 +133,7 @@ type FailCode =
   | 'NODE_RUNTIME_MISMATCH'
   | 'NODE_RUNTIME_PIN_MISSING'
   | 'SNAPSHOT_HOST_UNVERIFIED'
+  | 'SNAPSHOT_HOST_REQUIRED'
 type Check =
   | ({ readonly status: 'pass' } & Readonly<Record<string, unknown>>)
   | ({ readonly status: 'fail'; readonly code: FailCode; readonly detail: string } & Readonly<
@@ -172,6 +175,7 @@ function parseArgs(argv: readonly string[]): Options {
     json: false,
     docker: true,
     browser: true,
+    requireKvm: false,
     printHeadlessShellDir: false,
     printGitMin: false,
     playwrightExec: null,
@@ -187,6 +191,7 @@ function parseArgs(argv: readonly string[]): Options {
     if (a === '--json') opts.json = true
     else if (a === '--no-docker') opts.docker = false
     else if (a === '--no-browser') opts.browser = false
+    else if (a === '--require-kvm') opts.requireKvm = true
     else if (a === '--print-headless-shell-dir') opts.printHeadlessShellDir = true
     else if (a === '--print-git-min') opts.printGitMin = true
     else if (a === '--playwright-exec') opts.playwrightExec = value(i++, a)
@@ -610,6 +615,21 @@ async function checkSnapshotHostReadiness(): Promise<Check> {
   }
 }
 
+/** `check` on a node that must clone: no advisory drift or skip stands in for a cloning host. */
+function requiredSnapshotHost(check: Check): Check {
+  switch (check.status) {
+    case 'pass':
+    case 'fail':
+      return check
+    case 'drift':
+      return fail('SNAPSHOT_HOST_REQUIRED', check.detail, { reason: check.reason })
+    case 'skipped':
+      return fail('SNAPSHOT_HOST_REQUIRED', check.reason)
+    default:
+      return check satisfies never
+  }
+}
+
 /** A check that throws fails closed under its own code (never an uncaught crash, never a silent pass). */
 const THROW_CODE: Readonly<Record<CheckName, FailCode>> = {
   shared: 'SHARED_MOUNT_UNREADABLE',
@@ -688,7 +708,8 @@ async function main(argv: readonly string[]): Promise<number> {
   checks.git = await guarded('git', checkGit)
   checks.workerDeps = await guarded('workerDeps', checkWorkerDeps)
   checks.rootDeps = await guarded('rootDeps', checkRootDeps)
-  checks.snapshotHost = await guarded('snapshotHost', checkSnapshotHostReadiness)
+  const snapshotHost = await guarded('snapshotHost', checkSnapshotHostReadiness)
+  checks.snapshotHost = opts.requireKvm ? requiredSnapshotHost(snapshotHost) : snapshotHost
   const codes = Object.values(checks).flatMap(c => (c.status === 'fail' ? [c.code] : []))
   const ok = codes.length === 0
   const report = {

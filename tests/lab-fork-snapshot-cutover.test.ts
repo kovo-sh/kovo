@@ -10,7 +10,8 @@
  *   (3) a checkout is matched to the grade it asked for, whatever else is ready;
  *   (4) a refused capture, restore or gate turns the run cold, once, and leaves nothing;
  *   (5) a fork's databases are read on the engine that runs them;
- *   (6) this host's own eligibility: a plan of the run's real stack, or cold Docker with what a clone would lose.
+ *   (6) this host's own eligibility: a plan of the run's real stack, or cold Docker with what no clone
+ *       stands in for.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -26,11 +27,12 @@ import {
   labForkDbSnapshots,
   runForkUniverseBinding,
 } from '../src/server/orchestration/run-fork-prewarm.ts'
-import {
-  eligibleOn,
-  hostForkSnapshots,
-  snapshotsWithoutServices,
-} from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import { eligibleOn, hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import type { RunRelayLookup } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import type { ForkPgResolverPlan } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
+import type { PgForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
+import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import { parseLabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
 import type { LabUniverseMembers } from '../src/server/runtime/lab/lab-runner-types.ts'
 import type { LaunchedForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { vmGuestDockerRunner } from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
@@ -48,7 +50,11 @@ import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-orac
 import { attachedSqliteLab, NOTHING } from './helpers/attached-sqlite-lab.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { NO_CLONE_HOST } from './helpers/lab-run-sensor-journal.ts'
+import { NO_RUN_RELAYS } from './helpers/vm-host-artifacts.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+type SinkholeSpec = Extract<ForkPgResolverPlan, { spec: unknown }>['spec']
 
 const RUN = 'run-snapshot-cutover'
 const ROUND_TWO = { kind: 'independent_boot', why: 'round_two' } as const
@@ -429,7 +435,7 @@ describe('the eligibility of a run on this host', () => {
 
   it('plans the pod of the run from its target, its frozen S_0 and its limits', async t => {
     const candidate = await candidateOf(t)
-    const out = await eligibleOn(host, candidate)
+    const out = await eligibleOn(host, candidate, NO_RUN_RELAYS)
     assert.ok(out.kind === 'eligible', JSON.stringify(out))
     assert.equal(out.key, candidate.key)
     const { host: vm, pod, relayed, scratchBaseDir } = out.plan
@@ -440,44 +446,67 @@ describe('the eligibility of a run on this host', () => {
     assert.ok(pod.guest.shape.memoryMiB * 1024 ** 2 > candidate.memoryBytes)
   })
 
-  it('stays on cold Docker for whatever a clone would lose', async t => {
+  const sinkhole = parseLabBridgeIpv4('10.220.0.14')
+  const sinkholeIp = sinkhole.kind === 'admitted' ? sinkhole.ip : assert.fail(sinkhole.kind)
+  const emit = (): void => undefined
+  const fork_sinkhole = {
+    kind: 'fork_sinkhole',
+    spec: { emit } as unknown as SinkholeSpec,
+  } as const
+  const peer = { container: 'c'.repeat(64), name: 'app-a-relay', aliases: ['relay'] }
+  const admitting = (...attestedBy: readonly PgForkBridgePeer['attestedBy'][]) => ({
+    admit: async () => ({
+      ...{ kind: 'admitted' as const, peers: attestedBy.map(by => ({ ...peer, attestedBy: by })) },
+    }),
+  })
+
+  it('stays on cold Docker for whatever no clone of the run can stand in for', async t => {
     const candidate = await candidateOf(t)
-    const peer = { container: 'c'.repeat(64), name: 'app-a-relay', aliases: ['relay'] }
-    const spec = {} as Extract<SnapshotCandidate['target']['resolver'], { spec: unknown }>['spec']
+    const { target } = candidate
+    const originBase = { scheme: 'http', host: '[::1]', bind: '::1' } as const
+    const detail = 'gone'
     const losses: readonly (readonly [RegExp, Partial<SnapshotCandidate>])[] = [
-      [/^fs_sentinel/, { sentinel: 'armed' }],
-      [/^sinkhole/, { target: { ...candidate.target, resolver: { kind: 'fork_sinkhole', spec } } }],
-      [
-        /^origin/,
-        {
-          target: {
-            ...candidate.target,
-            originBase: { scheme: 'http', host: '[::1]', bind: '::1' },
-          },
-        },
-      ],
-      [/^bridged_peer: app-a-relay/, { admit: async () => ({ kind: 'admitted', peers: [peer] }) }],
+      [/^sinkhole/, { target: { ...target, resolver: fork_sinkhole } }],
+      [/^resolver/, { target: { ...target, resolver: { kind: 'undeclared' } as never } }],
+      [/^origin/, { target: { ...target, originBase } }],
+      [/^bridged_peer: app-a-relay/, admitting('run_relay_role', 'sensors_descriptor')],
       [
         /^fork_mounts_unattested: gone/,
-        {
-          admit: async () => ({
-            ...{ kind: 'unavailable', reason: 'fork_mounts_unattested', detail: 'gone' },
-          }),
-        },
+        { admit: async () => ({ kind: 'unavailable', reason: 'fork_mounts_unattested', detail }) },
       ],
     ]
-    for (const [detail, change] of losses) {
-      const out = await eligibleOn(host, { ...candidate, ...change })
-      assert.match(out.kind === 'cold_docker_only' ? out.detail : out.kind, detail)
+    for (const [why, change] of losses) {
+      const out = await eligibleOn(host, { ...candidate, ...change }, NO_RUN_RELAYS)
+      assert.match(out.kind === 'cold_docker_only' ? out.detail : out.kind, why)
     }
-    const eligible: ForkSnapshots = {
-      engine: coldHost().snapshots.engine,
-      eligibilityOf: run => eligibleOn(host, run),
+  })
+
+  it('clones a run with a sentinel, its own relays, a sinkhole or external services', async t => {
+    const candidate = await candidateOf(t)
+    const mount = mintLabFsSentinel({ baseDir: candidate.io.supervisor.stateDir })
+    t.after(() => removeLabFsSentinel(mount))
+    const extHost = NO_CLONE_HOST
+    const relaysOf = (ip: typeof sinkholeIp | undefined, ext: typeof extHost | undefined) => ({
+      sinkholeIpFor: () => ip,
+      extServices: { extHostFor: () => ext, bindClone: () => assert.fail('no clone was made') },
+    })
+    const relayedOf = async (change: Partial<SnapshotCandidate>, relays: RunRelayLookup) => {
+      const out = await eligibleOn(host, { ...candidate, ...change }, relays)
+      return out.kind === 'eligible' ? out.plan.relayed : assert.fail(out.detail)
     }
-    const without = snapshotsWithoutServices(eligible, runId => runId === 'run-with-services')
-    assert.equal((await without.eligibilityOf(candidate)).kind, 'eligible')
-    const served = await without.eligibilityOf({ ...candidate, runId: 'run-with-services' })
-    assert.match(served.kind === 'cold_docker_only' ? served.detail : served.kind, /^external_serv/)
+    for (const change of [{ sentinelSpec: mount }, admitting('run_relay_role')])
+      assert.deepEqual(await relayedOf(change, NO_RUN_RELAYS), { kind: 'none' })
+    const armed = { target: { ...candidate.target, resolver: fork_sinkhole } }
+    for (const [change, ip, ext] of [
+      [armed, sinkholeIp, undefined],
+      [{}, undefined, extHost],
+      [armed, sinkholeIp, extHost],
+    ] as const) {
+      const relayed = await relayedOf(change, relaysOf(ip, ext))
+      assert.ok(relayed.kind === 'run_services')
+      assert.deepEqual([relayed.sinkholeIp, relayed.ext?.host], [ip ?? null, ext])
+      if (ip !== undefined) assert.equal(relayed.emit, emit, "the run's own event sink")
+    }
   })
 
   it('starts no VM where the guest image was never provisioned', async t => {
@@ -485,7 +514,12 @@ describe('the eligibility of a run on this host', () => {
     t.after(() => rmSync(home, { recursive: true, force: true }))
     const captured = published(t, 'lab.fork.vm_template_captured')
     const why = published(t, 'lab.fork.snapshot_cold_docker_only')
-    const lab = await attachedSqliteLab(t, RUN, sequentialApp(), hostForkSnapshots(home))
+    const lab = await attachedSqliteLab(
+      t,
+      RUN,
+      sequentialApp(),
+      hostForkSnapshots(home)(NO_RUN_RELAYS),
+    )
     const out = await lab.port.fork(signal(), FRESH_STATE)
     assert.equal(out.kind === 'forked' && out.fork.entropy.kind, 'independent_boot')
     assert.match(String(why[0]?.detail), /^(?:guest_image_missing|cpu_unsupported)/)

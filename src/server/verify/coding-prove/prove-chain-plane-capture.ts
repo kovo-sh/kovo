@@ -6,6 +6,8 @@
  * hop caused instead of the hop's own HTTP response: an `smtp_delivery` / `webhook_delivery` record of the run's
  * physical-sensor journal (`ProveHostCore.planeCaptures`, the run's `LabRunner.extPlaneCapturesFor`). Bind-time custody
  * (every check fails closed, message-coded `chain_plane_*`):
+ *   - the round runs on a fork the plane observes: a bind on a template clone finds nothing, and the round is replayed on
+ *     an independent boot (`ChainPlaneBindPorts.relyOn`);
  *   - the journal is `complete` (no evicted / collapsed / oversize / gap record could hide an earlier delivery);
  *   - the record is attributable to the hop on the ONE process host-order clock (`processHostOrderClock`, same
  *     `orderEpochId`, `strictlyBeforeByHostOrder`): it lands strictly after the hop's SEND FLOOR (the latest run fact log
@@ -60,6 +62,7 @@ import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundChainState, RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { sensorReachesClone } from './prove-sensor-clone-reach.ts'
 
 // kovo-cap: physical:COMPOSITE_RECEIPT_HOPS — the kernel composite receipt schema bound (`hops .max(8)`).
 const COMPOSITE_HOP_CEILING = 8
@@ -117,6 +120,8 @@ export function bindRequestOf(raw: unknown): BindRequest {
 
 /** Host ports of a cross-plane bind (built once per round from the run-scoped core). */
 export interface ChainPlaneBindPorts {
+  /** The round now relies on `sensor`: one that reaches no template clone raises what the round needs of its fork. */
+  readonly relyOn: (sensor: DeliveryRecord['kind']) => void
   readonly captures: ProvePlaneCapturePort
   /** The run fact log's process host-order stamp of a recorded exchange (`undefined`: no fact log / unrecorded). */
   readonly orderStampOf: (exchangeId: string) => HostExchangeOrderStamp | undefined
@@ -130,6 +135,9 @@ export interface ChainPlaneBindPorts {
 
 export function chainPlaneBindPortsOf(core: ProveHostCore, state: RoundState): ChainPlaneBindPorts {
   return {
+    relyOn: sensor => {
+      if (!sensorReachesClone(sensor)) state.fork.boot = 'independent_only'
+    },
     captures: core.planeCaptures,
     orderStampOf: id => evidenceFactLog(core.evidence)?.getExchangeOrderStamp(id),
     roundOrderOf: id => roundHostOrder(state, id),
@@ -451,6 +459,7 @@ export function readPlaneValue(
   if (captures.kind === 'unavailable')
     throw refusal('chain_plane_unavailable', `plane_capture_unavailable — ${captures.reason}`)
   const kind = plane === 'smtp' ? 'smtp_delivery' : 'webhook_delivery'
+  ports.relyOn(kind)
   const status = captures.port.sensors.status(kind)
   if (status !== 'complete')
     throw refusal('chain_plane_truncated', `the lab sensor journal's ${kind} capture is ${status}`)

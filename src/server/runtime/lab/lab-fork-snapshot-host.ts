@@ -3,9 +3,12 @@
  * the guest image built beside it (`vm-guest-image.ts`), probed once per process and only when a run forks. The probe
  * hashes every file it would run or boot, and starts nothing.
  *
- * A host that has all of it clones the targets whose clone would be exactly what a cold fork is ({@link lossOf}). What a
- * guest cannot carry yet keeps the run on cold Docker, with the reason: a proof that needs it must not lose it silently.
+ * A host that has all of it clones every target but those {@link lossOf} names, which stay on cold Docker with the reason.
+ * A run's filesystem sentinel, sinkhole and external services do not hold it back: no host-bound sensor counts as reaching
+ * a clone, so a round that relies on one takes an independent boot (`prove-sensor-clone-reach.ts`). Each clone gets its own
+ * host streams of those the run has ({@link relayedOf}); no container of the guest is routed to them.
  */
+import { channel } from 'node:diagnostics_channel'
 import * as fs from 'node:fs/promises'
 import { availableParallelism, homedir } from 'node:os'
 import { join } from 'node:path'
@@ -14,14 +17,18 @@ import {
   snapshotBundleGaps,
   vmArch,
 } from '../../../../packages/cli/src/runtime/vm-artifacts.mjs'
+import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { snapshotPodOf } from './lab-fork-snapshot-pod.ts'
 import { VM_SNAPSHOT_ENGINE } from './lab-fork-snapshot.ts'
 import type {
   EligibleRun,
   ForkSnapshots,
+  RelayedServices,
   SnapshotCandidate,
   SnapshotPlan,
 } from './lab-fork-snapshot.ts'
+import type { LabRunExtServices } from './lab-run-ext-services.ts'
+import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
 import { probeHostVmCapability } from './vm/vm-capability.ts'
 import { errorText } from './vm/vm-guest-engine.ts'
 import type { ColdDockerFallback, KvmSnapshotHost } from './vm/vm-guest-engine.ts'
@@ -63,25 +70,71 @@ export async function probeCloningHost(
   return { kind: 'cloning_host', vm, agentKey }
 }
 
-/** What a cold fork of the candidate has that its clone would lose, or `null`. */
-async function lossOf({ target, sentinel, admit }: SnapshotCandidate): Promise<string | null> {
-  if (sentinel === 'armed') return 'fs_sentinel: a guest mounts no directory of the host'
-  if (target.resolver.kind !== 'engine_internal')
-    return 'sinkhole: no resolver of the run answers inside a guest'
+/** What the run serves its clones on the host, looked up once its snapshot is planned. */
+export interface RunRelayLookup {
+  sinkholeIpFor(runId: string): LabBridgeIpv4 | undefined
+  readonly extServices: Pick<LabRunExtServices, 'extHostFor' | 'bindClone'>
+}
+
+/** Whether a clone has a stand-in for the resolver of a cold fork, or why it has none. */
+function resolverLossOf(
+  resolver: ForkPgResolverPlan,
+  sinkholeIp: LabBridgeIpv4 | null,
+): string | null {
+  switch (resolver.kind) {
+    case 'engine_internal':
+      return null
+    case 'fork_sinkhole':
+      return sinkholeIp === null ? 'sinkhole: the run has none armed to relay' : null
+    default:
+      resolver satisfies never
+      return 'resolver: no clone has a stand-in for it'
+  }
+}
+
+/** What a cold fork of the candidate has that keeps it from being cloned, or `null`. */
+async function lossOf(
+  { target, admit }: SnapshotCandidate,
+  sinkholeIp: LabBridgeIpv4 | null,
+): Promise<string | null> {
+  const resolverLoss = resolverLossOf(target.resolver, sinkholeIp)
+  if (resolverLoss !== null) return resolverLoss
   if (target.originBase.bind !== '127.0.0.1')
     return `origin: a guest's app answers on 127.0.0.1, not ${target.originBase.bind}`
   const admission = await admit()
   if (admission.kind === 'unavailable') return `${admission.reason}: ${admission.detail}`
-  const [peer] = admission.peers
+  // The run's own relays have a stream per clone; any other peer is a container no guest reaches.
+  const peer = admission.peers.find(({ attestedBy }) => attestedBy !== 'run_relay_role')
   return peer === undefined ? null : `bridged_peer: ${peer.name} is not reachable from a guest`
+}
+
+/** The streams the run has for its clones: its sinkhole's, its external services', or nothing at all. */
+function relayedOf(
+  { runId, target: { resolver }, env }: SnapshotCandidate,
+  sinkholeIp: LabBridgeIpv4 | null,
+  { extServices: services }: RunRelayLookup,
+): RelayedServices {
+  const host = services.extHostFor(runId)
+  if (sinkholeIp === null && host === undefined) return { kind: 'none' }
+  return {
+    ...{ kind: 'run_services', sinkholeIp, env },
+    ext: host === undefined ? null : { host, services },
+    // A run without a sinkhole armed no event sink here: its relays report on their diagnostics channels.
+    emit:
+      resolver.kind === 'fork_sinkhole'
+        ? resolver.spec.emit
+        : (kind, _message, detail) => channel(kind).publish(detail),
+  }
 }
 
 /** The candidate's plan on `host`, or what its clones would lose. */
 export async function eligibleOn(
   host: CloningHost,
   candidate: SnapshotCandidate,
+  relays: RunRelayLookup,
 ): Promise<EligibleRun | ColdDockerFallback> {
-  const loss = await lossOf(candidate)
+  const sinkholeIp = relays.sinkholeIpFor(candidate.runId) ?? null
+  const loss = await lossOf(candidate, sinkholeIp)
   if (loss !== null) return cold(loss)
   const { key, env, io, memoryBytes, cpus } = candidate
   const { stateDir } = io.supervisor
@@ -98,39 +151,29 @@ export async function eligibleOn(
   const plan: SnapshotPlan = {
     kind: 'kvm_snapshot',
     ...{ host: host.vm, scratchBaseDir: stateDir, socketBaseDir, env, pod },
-    relayed: { kind: 'none' },
+    relayed: relayedOf(candidate, sinkholeIp, relays),
   }
   return { kind: 'eligible', key, plan }
 }
 
-/** The snapshots of a host whose artifacts are in `kovoHome`, probed (and a named home read) for the first run that forks. */
-export function hostForkSnapshots(kovoHome: string | (() => string)): ForkSnapshots {
+/**
+ * The snapshots of a host whose artifacts are in `kovoHome`, for the runs whose relays `relays` finds. The host is probed
+ * (and a named home read) once, for the first run that forks, whoever looks its relays up.
+ */
+export function hostForkSnapshots(
+  kovoHome: string | (() => string),
+): (relays: RunRelayLookup) => ForkSnapshots {
   let probed: ReturnType<typeof probeCloningHost> | null = null
-  return {
+  return relays => ({
     engine: VM_SNAPSHOT_ENGINE,
     eligibilityOf: async candidate => {
       probed ??= probeCloningHost(typeof kovoHome === 'string' ? kovoHome : kovoHome()).catch(
         (err: unknown) => cold(`probe: ${errorText(err)}`),
       )
       const host = await probed
-      return host.kind === 'cold_docker_only' ? host : eligibleOn(host, candidate)
+      return host.kind === 'cold_docker_only' ? host : eligibleOn(host, candidate, relays)
     },
-  }
+  })
 }
 
-export const HOST_FORK_SNAPSHOTS: ForkSnapshots = hostForkSnapshots(() => join(homedir(), '.kovo'))
-
-/**
- * `snapshots` for the runs without external services. A run with some reads what its forks send them, and what they
- * execute, from captures and sensors bound to host containers: no clone's reach the prove host.
- */
-export const snapshotsWithoutServices = (
-  snapshots: ForkSnapshots,
-  hasServices: (runId: string) => boolean,
-): ForkSnapshots => ({
-  engine: snapshots.engine,
-  eligibilityOf: async candidate =>
-    hasServices(candidate.runId)
-      ? cold('external_services: the run observes its forks through host containers')
-      : snapshots.eligibilityOf(candidate),
-})
+export const HOST_FORK_SNAPSHOTS = hostForkSnapshots(() => join(homedir(), '.kovo'))

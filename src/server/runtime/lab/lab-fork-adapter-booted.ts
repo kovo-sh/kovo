@@ -88,11 +88,12 @@ export function buildLabForkRunArgs(
   { runArgs }: Pick<LabForkTemplate, 'runArgs'>,
   input: Omit<ForkRunInput, 'runId' | 'staged' | 'owner'>,
 ): string[] {
-  const { rewrite, isolation, volume, ownMounts, addedMounts } = input
+  const { rewrite, isolation, volume, ownMounts, addedMounts, droppedMounts } = input
   const mounts = bootedForkMountArgs(runArgs.mountArgs, {
     clone: volume.kind === 'clone' ? volume : null,
     own: ownMounts,
     added: addedMounts,
+    dropped: droppedMounts,
   })
   const [verb, detach, ...rest] = buildLabContainerRunArgs({
     ...runArgs,

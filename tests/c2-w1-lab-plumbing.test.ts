@@ -37,7 +37,7 @@ import {
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
 import { loopbackSensorDaemon } from './helpers/kovo-sensor-bpf-loopback.ts'
-import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -65,6 +65,7 @@ const endpoint = { socketPath: '/nonexistent.sock', loopback: null }
 
 /** An ext-host binding over a fresh journal (nothing listens: the run's sensors are its only consumer). */
 const bindingOver = (socketPath: string) => ({
+  host: NO_CLONE_HOST,
   endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
   canonical: [],
   planeCaptures: {} as never,

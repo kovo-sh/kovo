@@ -254,6 +254,7 @@ async function runLaunchStages(
     ...{ runId, containerName, rewrite, isolation, volume, staged },
     ownMounts: [...ownMounts, ...(sentinelDir?.own ?? [])],
     addedMounts: sentinelDir?.added ?? [],
+    droppedMounts: [],
     owner: supervisor.ownerExtraLabels(),
   })
   assertSandboxRuleArgv(argv, 'lab')

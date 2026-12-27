@@ -10,11 +10,19 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { probeCloningHost } from '../../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import type { RunRelayLookup } from '../../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import { LabRunExtServices } from '../../src/server/runtime/lab/lab-run-ext-services.ts'
 import { provisionVmGuestImage } from '../../src/server/runtime/lab/vm/vm-guest-image.ts'
 
 export const REQUIRE_KVM = process.env.KOVO_REQUIRE_KVM_TESTS === '1'
 /** Laid out like `~/.kovo`. */
 export const VM_CACHE = join(homedir(), '.cache', 'kovo', 'vm-loopback')
+
+/** The relays of a run with neither a sinkhole nor external services. */
+export const NO_RUN_RELAYS: RunRelayLookup = {
+  sinkholeIpFor: () => undefined,
+  extServices: new LabRunExtServices(),
+}
 
 /** Provision {@link VM_CACHE} (a no-op once it is intact) and answer the host it makes. */
 export async function provisionedCloningHost(signal: AbortSignal) {

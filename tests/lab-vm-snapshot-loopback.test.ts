@@ -51,6 +51,7 @@ import {
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import {
+  NO_RUN_RELAYS,
   REQUIRE_KVM,
   VM_CACHE,
   provisionedCloningHost,
@@ -106,7 +107,8 @@ async function hostPorts(scope: RunScope) {
     env: process.env,
     openRelays: vm =>
       openCloneRelays({
-        ...{ ...vm, runId: RUN_ID, sinkholeIp: sinkhole.ip, extHost, extServices },
+        ...{ ...vm, runId: RUN_ID, sinkholeIp: sinkhole.ip },
+        ext: { host: extHost, services: extServices },
         ...{ env: {}, emit: () => {} },
       }),
   }
@@ -388,7 +390,7 @@ for (const [where, dbFile] of [
         ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
         discover: (at, signal, peers) => discoverAttachLiveDbs(run, at, signal, peers),
         supervisor: new ContainerSupervisor({ docker: engine, stateDir, ownerPid: process.pid }),
-        snapshots: hostForkSnapshots(VM_CACHE),
+        snapshots: hostForkSnapshots(VM_CACHE)(NO_RUN_RELAYS),
       })
       t.after(() => router.disposeAll())
       const port = router.portFor(runId, origin)

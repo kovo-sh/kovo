@@ -214,7 +214,7 @@ test('a fork whose live primary never mounted the sentinel gets its own private 
   assert.match(write ?? '', new RegExp(`source=${dir.hostDir},target=/kovo-sentinel/write$`))
   assert.match(read ?? '', /target=\/kovo-sentinel\/read,readonly$/)
   assert.ok(readdirSync(spec.hostDir).includes(dir.hostDir.split('/').at(-1) ?? ''))
-  const args = bootedForkMountArgs([], { clone: null, own: [], added: dir.added })
+  const args = bootedForkMountArgs([], { clone: null, own: [], added: dir.added, dropped: [] })
   assert.deepEqual(args, { shared: [], own: ['--mount', write, '--mount', read] })
 
   // A live mount at (or above) a sentinel target: the fork never shadows it, and mints nothing.

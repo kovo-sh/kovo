@@ -21,7 +21,7 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 export type LabCgroupV2Id = string & { readonly __brand: 'LabCgroupV2Id' }
 
 /** Whose pids an engine reports. */
-export type EngineEndpoint =
+export type CgroupEngineEndpoint =
   | { readonly kind: 'host' }
   | { readonly kind: 'vm_guest'; readonly forkId: string }
 
@@ -29,12 +29,12 @@ export type EngineEndpoint =
 export const ENGINE_ENDPOINT: unique symbol = Symbol('kovo.lab.engine_endpoint')
 
 export type VmGuestDockerRunner = DockerRunner & {
-  readonly [ENGINE_ENDPOINT]: Extract<EngineEndpoint, { kind: 'vm_guest' }>
+  readonly [ENGINE_ENDPOINT]: Extract<CgroupEngineEndpoint, { kind: 'vm_guest' }>
 }
 /** Any runner but a marked guest one. */
 export type HostDockerRunner = DockerRunner & { readonly [ENGINE_ENDPOINT]?: never }
 
-function engineEndpointOf(docker: DockerRunner): EngineEndpoint {
+function engineEndpointOf(docker: DockerRunner): CgroupEngineEndpoint {
   return ENGINE_ENDPOINT in docker
     ? (docker as VmGuestDockerRunner)[ENGINE_ENDPOINT]
     : { kind: 'host' }

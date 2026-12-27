@@ -252,6 +252,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
       const bound = await runner.bindExternalServices(
         'run-ext-a',
         {
+          host: runHost,
           endpoints: runEndpoints,
           canonical: [
             { service: 'oidc', origin: ISSUER },
@@ -340,6 +341,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
         runner.bindExternalServices(
           'run-ext-b',
           {
+            host: runHost,
             endpoints: runEndpoints,
             canonical: [{ service: 'oidc', origin: 'http://idp.example.com:8080' }],
             planeCaptures: {

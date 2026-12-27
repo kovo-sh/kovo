@@ -221,7 +221,14 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
   const admission = await stack.admit(new Set([id]))
   assert.deepEqual(admission, {
     kind: 'admitted',
-    peers: [{ container: id, name: SIDECAR.container, aliases: ['mailer'] }],
+    peers: [
+      {
+        container: id,
+        name: SIDECAR.container,
+        aliases: ['mailer'],
+        attestedBy: 'sensors_descriptor',
+      },
+    ],
   })
   if (admission.kind !== 'admitted') return
   const ledger: ForkLedger = { runId: RUN_ID, created: [] }
@@ -261,6 +268,7 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
     container: idOf(SIDECAR.container),
     name: SIDECAR.container,
     aliases: ['mailer'],
+    attestedBy: 'sensors_descriptor',
   }
   // Labels and names alone: only the attested sidecar bridges, the spoof is a live sibling.
   assert.deepEqual(await stack.attest(new Set([sidecar.container])), {

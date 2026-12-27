@@ -27,7 +27,7 @@ import type { ForkEntropyGrade, LabForkRssLedger } from './lab-fork-memory.ts'
 import { forkOriginAt } from './lab-fork-origin.ts'
 import type { ForkTemplateKey, PoolLaunchOutcome } from './lab-fork-pool-types.ts'
 import type { IsolatedForkAdmission } from './lab-fork-pg-route.ts'
-import type { LabUniverseMembers } from './lab-runner-types.ts'
+import type { LabFsSentinelMount, LabUniverseMembers } from './lab-runner-types.ts'
 import { untilAborted } from './until-aborted.ts'
 import { openCloneIngress, restoreClone } from './vm/vm-clone-materializer.ts'
 import type { ServingClone } from './vm/vm-clone-materializer.ts'
@@ -108,8 +108,8 @@ export interface SnapshotCandidate {
   readonly memoryBytes: number
   /** The primary's own CPU quota. */
   readonly cpus: number
-  /** Whether the run's cold forks each hold a filesystem sentinel directory of the host. */
-  readonly sentinel: 'armed' | 'not_armed'
+  /** The run's armed filesystem sentinel: a guest carries neither of its host binds, nor what they hold. */
+  readonly sentinelSpec: LabFsSentinelMount | undefined
   /** The admission of a cold fork now, with the live peers its bridge would carry. */
   readonly admit: () => Promise<IsolatedForkAdmission>
   readonly signal: AbortSignal

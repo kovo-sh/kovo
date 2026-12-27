@@ -60,6 +60,8 @@ export interface PgForkBridgePeer {
   readonly name: string
   /** Engine-attested names beyond its own name / id (sorted, plain host aliases). */
   readonly aliases: readonly string[]
+  /** What attests it: the relay role the host stamped at launch, or its engine id in the operator's descriptor. */
+  readonly attestedBy: 'run_relay_role' | 'sensors_descriptor'
 }
 
 /** A live peer the fork bridge can never carry, by the name it is reported under. */
@@ -289,7 +291,8 @@ export async function attestPgForkPeers(
       unreachable.push(refused)
       continue
     }
-    bridgeable.push({ container: id, name, aliases: served })
+    const attestedBy = relay ? 'run_relay_role' : 'sensors_descriptor'
+    bridgeable.push({ container: id, name, aliases: served, attestedBy })
   }
   bridgeable.sort((a, b) => a.container.localeCompare(b.container))
   unreachable.sort((a, b) => a.name.localeCompare(b.name))

@@ -106,7 +106,7 @@ export function admissionMounts(
 /**
  * A booted fork's launch mounts: the live argv with the data volume swapped for its clone (exactly once,
  * `forkVolumeMountArgs`) and every other mount for the fork's own (`own`: a mount without one throws); a tmpfs owns no
- * shared source and rides as spelled.
+ * shared source and rides as spelled, and a mount in `dropped` is left out.
  */
 export function bootedForkMountArgs(
   mountArgs: readonly string[],
@@ -115,6 +115,7 @@ export function bootedForkMountArgs(
     readonly own: readonly ForkOwnMount[]
     /** Fork-owned `--mount` values with no live counterpart (a fork-owned sentinel pair). */
     readonly added: readonly string[]
+    readonly dropped: readonly AttachMount[]
   },
 ): LabForkMountArgs {
   const own: string[] = input.added.flatMap(value => ['--mount', value])
@@ -131,7 +132,8 @@ export function bootedForkMountArgs(
     const pair = rest.slice(at, at + 2)
     const [mount] = readableMountsOfArgs(pair)
     if (mount === undefined) shared.push(...pair)
-    else own.push('--mount', ownMountFor(input.own, mount))
+    else if (!input.dropped.some(d => isSameMount(d, mount)))
+      own.push('--mount', ownMountFor(input.own, mount))
   }
   return { shared, own }
 }

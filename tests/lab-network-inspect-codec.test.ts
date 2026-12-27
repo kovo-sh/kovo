@@ -38,6 +38,11 @@ const RELAY: Host = {
   aliases: ['kovo-egress'],
   labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN_ID, 'dev.kovo.role': 'proxy' },
 }
+/** {@link RELAY} as an attestation bridges it. */
+const RELAY_PEER = {
+  ...{ container: RELAY.id, name: RELAY.name, aliases: ['kovo-egress'] },
+  attestedBy: 'run_relay_role',
+}
 const SIBLING: Host = {
   id: 'c'.repeat(64),
   name: 'app-a-worker-1',
@@ -160,7 +165,7 @@ describe('lab sensors over both engines', () => {
           signal: signal(),
         })
         assert.deepEqual(attested, {
-          bridgeable: [{ container: RELAY.id, name: RELAY.name, aliases: ['kovo-egress'] }],
+          bridgeable: [RELAY_PEER],
           unreachable: [{ name: SIBLING.name, containerId: SIBLING.id, service: null }],
           unattested: [],
         })
@@ -181,7 +186,7 @@ describe('lab sensors over both engines', () => {
         },
       )
       assert.deepEqual(attested, {
-        bridgeable: [{ container: RELAY.id, name: RELAY.name, aliases: ['kovo-egress'] }],
+        bridgeable: [RELAY_PEER],
         unreachable: [{ name: SIBLING.name, containerId: SIBLING.id, service: null }],
         unattested: [],
       })

@@ -384,7 +384,7 @@ export function reviewOutcome(r: KernelReviewResult): MergeOutcome {
     case 'violation':
       return { kind: 'violation', note: r.note }
     case 'infra_fault':
-      return faultOutcome('no_verdict', r.note)
+      return faultOutcome(r.fault, r.note)
     default:
       return assertNever(r)
   }

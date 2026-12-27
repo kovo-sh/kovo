@@ -32,6 +32,7 @@ import {
   bindChainValueFromHop,
   declareRoundChain,
 } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import { forkNeedOf } from '../src/server/verify/coding-prove/prove-sensor-clone-reach.ts'
 import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
 import {
   confirmedChainCompositeOf,
@@ -378,6 +379,22 @@ describe('P8B-1 custody refusals', () => {
     })
     await bindFails(harness({ act: 'denied', planes: tampered }), /chain_plane_digest_mismatch/)
     await bindFails(harness({ act: 'denied', clocked: false }), /chain_plane_unordered/)
+  })
+
+  it('a bind on a template clone asks for an independent boot, and one off a plane does not', async () => {
+    for (const plane of ['smtp', 'webhook'] as const) {
+      const h = harness({ act: 'denied' })
+      assert.deepEqual(forkNeedOf(h.state), { kind: 'fresh_state' })
+      await runPlaneChain(h, plane)
+      assert.equal(forkNeedOf(h.state).kind, 'independent_boot', plane)
+    }
+    const h = harness({ act: 'denied' })
+    declareRoundChain(h.state, [], () => {})
+    const url = { url: '/profile', method: 'GET' }
+    const trigger = await dispatchExchange(h.core, h.state, 'anonymous', url)
+    appendChainHop(h.state, trigger)
+    assert.throws(() => bindChainValueFromHop(h.state, trigger, '/ok', {}, bindPorts(h)))
+    assert.deepEqual(forkNeedOf(h.state), { kind: 'fresh_state' })
   })
 
   it("there is no { from: 'db' } arm: a host DB read is never an actor's value", async () => {
