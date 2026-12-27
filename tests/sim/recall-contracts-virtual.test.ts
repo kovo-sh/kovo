@@ -19,7 +19,7 @@ import { assertLaneCovered } from './recall-contracts-shards.ts'
 import type { TwinMode } from './sim-loopback-edge.ts'
 import { createSimProvider, createSimTapes } from './sim-provider.ts'
 import { createSimRuntime } from './sim-runtime.ts'
-import { faultTripsOf, labEnv } from './sim-scan.ts'
+import { labEnv } from './sim-scan.ts'
 
 test('the shard files own every virtual seed', () => assertLaneCovered('virtual'))
 
@@ -46,8 +46,8 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     ...{ scenario: SWARM, twin: 'hardened' },
     fault: {
       file: 'src/server/engine/coding-swarm/board-lead-lifecycle.ts',
-      find: 'this.releaseWorkerClaims(e.workerId, e.seq, e.cause)',
-      replace: "this.releaseWorkerClaims('nobody', e.seq, e.cause)",
+      find: 'this.releaseWorkerClaims(e.workerId, e.seq)',
+      replace: "this.releaseWorkerClaims('nobody', e.seq)",
     },
   },
   'a rewritten prompt head is sent as it is': {
@@ -149,7 +149,7 @@ describe('each guard taken out trips its own contract', () => {
       assert.equal(intact.failure, null)
       const planted = { id: contract, ...fault }
       const [broken] = await runCells(t, { scenario, twins: [twin], seeds: [1], fault: planted })
-      assert.deepEqual(faultTripsOf(broken!.trips), [contract], broken!.failure ?? 'held')
+      assert.deepEqual(broken!.trips, [contract], broken!.failure ?? 'held')
       assert.notEqual(broken!.failure, null)
     })
 })

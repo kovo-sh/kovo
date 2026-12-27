@@ -18,7 +18,7 @@ import {
   type RootWorkerSpec,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import {
-  finderLeasesOf,
+  workerLeasesOf,
   type SwarmWorkspaceProvider,
 } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import {
@@ -27,8 +27,7 @@ import {
   seamWorkspaceFields,
 } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
-import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { countWorkerModes } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
@@ -80,18 +79,16 @@ function providerOver(t: TestContext, repo: boolean) {
 /** A Root over `slots` container slots (its own included) and a budget that affords far more lanes than that. */
 function rootOver(provider: SwarmWorkspaceProvider, slots: number) {
   const running: RootWorkerSpec[] = []
-  const counters: string[] = []
   const host: RootOrchestrationHost = {
     ...emptySurfaceHost(),
     launch: spec => void running.push(spec),
     isRunning: id => running.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => running.length,
-    activeModes: () => countWorkerModes(running.map(s => s.mode)),
-    finderLeases: () =>
-      finderLeasesOf(
+    workerLeases: () =>
+      workerLeasesOf(
         provider,
-        running.filter(s => s.mode === 'finder').map(s => s.workerId),
+        running.map(s => s.workerId),
       ),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
@@ -107,7 +104,7 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number) {
     personaExchanges: () => [],
     spendUsd: () => 0,
     elapsedSec: () => 1,
-    counter: name => void counters.push(name),
+    counter: () => {},
   }
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
   const root = new RootOrchestrator({
@@ -132,18 +129,11 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number) {
   const spawnAll = async (n: number): Promise<void> => {
     for (let i = 0; i < n; i++) assert.match(await spawn(), /^spawned /)
   }
-  /** Post `n` leads and let the host start their provers; the provers running after that. */
-  const prove = (n: number): number => {
-    for (let i = 0; i < n; i++)
-      board.postLead('w9', 'src', `flaw ${board.head}`, { kind: 'model_authored' }, UNANCHORED_LEAD)
-    root.dispatchQueued()
-    return running.filter(s => s.mode === 'prover').length
-  }
-  return { root, board, running, counters, spawn, spawnAll, prove }
+  return { root, running, spawn, spawnAll }
 }
 
-describe('containerless finders take no container slot', () => {
-  it('white-box finders on the shared pool outnumber the container slots and leave them to provers', async t => {
+describe('containerless workers take no container slot', () => {
+  it('white-box workers on the shared pool outnumber the container slots', async t => {
     const { pool, workspaces } = providerOver(t, true)
     const r = rootOver(workspaces, 4)
     await r.spawnAll(12)
@@ -152,13 +142,13 @@ describe('containerless finders take no container slot', () => {
       await ws.sandbox.execBash({ command: 'grep -rn handler src' })
     }
     assert.equal(pool.stats().dedicated, 0)
-    assert.equal(r.prove(4), 3)
-    assert.match(r.root.hostFacts(), / active_provers=3 queued_provers=1 /)
+    assert.match(await r.spawn(), /^spawned w13 /)
+    assert.match(r.root.hostFacts(), / active_children=13 /)
   })
 })
 
 describe('containerized workers stay charged', () => {
-  it('a finder that opens its own container takes a slot until its workspace is released', async t => {
+  it('a worker that opens its own container takes a slot until its workspace is released', async t => {
     const { pool, workspaces } = providerOver(t, true)
     const r = rootOver(workspaces, 3)
     await r.spawnAll(2)
@@ -170,14 +160,15 @@ describe('containerized workers stay charged', () => {
     }
     assert.equal(pool.stats().dedicated, 2)
     assert.equal(workspaces.leaseModeOf('w1'), 'sticky_workspace')
-    assert.equal(r.prove(1), 0)
+    // The Root and both workers hold all 3 slots: one more is admitted only because it opens on the shared pool.
+    assert.match(r.root.hostFacts(), / idle_worker_slots=1 max_children=3 /)
     r.running.shift()
     await opened[0]!.release()
     assert.equal(workspaces.leaseModeOf('w1'), 'lazy_shared_pool')
-    assert.equal(r.prove(0), 1)
+    assert.match(r.root.hostFacts(), / active_children=1 idle_worker_slots=1 max_children=2 /)
   })
 
-  it('black-box finders own a container from the start, so they are charged like provers', async t => {
+  it('black-box workers own a container from the start, so they are charged from the spawn on', async t => {
     const r = rootOver(providerOver(t, false).workspaces, 4)
     await r.spawnAll(3)
     assert.match(await r.spawn(), /refused: active_children=3 max_children=3$/)
@@ -190,15 +181,7 @@ describe('containerized workers stay charged', () => {
   })
 })
 
-describe('finders and queued provers do not starve each other', () => {
-  it('a prover backlog fills the slots, and finder spawns are still admitted and shown as open', async t => {
-    const r = rootOver(providerOver(t, true).workspaces, 4)
-    assert.equal(r.prove(28), 3)
-    assert.match(r.root.hostFacts(), / queued_provers=25 .* idle_worker_slots=4 /)
-    await r.spawnAll(20)
-    assert.equal(r.running.length, 23)
-  })
-
+describe('the host agent ceiling', () => {
   it('the ceiling never refuses a containerless agent, also past an overcommitted headroom', () => {
     const memory = { memAvailableBytes: 4 * SLOT, standbyReserveBytes: SLOT }
     const at = (

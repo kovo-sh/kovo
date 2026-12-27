@@ -119,20 +119,20 @@ export async function openSwarmWorkspace(
   }
 }
 
-/** The running finders that own no container, and the mode the next finder opens in. */
-export interface FinderLeases {
+/** The running sub-workers that own no container, and the mode the next one opens in. */
+export interface WorkerLeases {
   readonly containerless: number
   readonly opensIn: WorkspaceLeaseMode
 }
 
-/** Finder leases of the run's provider. A host-only run keeps the conservative one-slot-per-agent charge. */
-export function finderLeasesOf(
+/** Sub-worker leases of the run's provider. A host-only run keeps the conservative one-slot-per-agent charge. */
+export function workerLeasesOf(
   provider: SwarmWorkspaceProvider,
-  finderIds: readonly string[],
-): FinderLeases {
+  workerIds: readonly string[],
+): WorkerLeases {
   switch (provider.kind) {
     case 'provisioned': {
-      const lazy = finderIds.filter(id => provider.leaseModeOf(id) === 'lazy_shared_pool')
+      const lazy = workerIds.filter(id => provider.leaseModeOf(id) === 'lazy_shared_pool')
       return { containerless: lazy.length, opensIn: provider.opensIn }
     }
     case 'host_only':

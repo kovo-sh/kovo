@@ -2,7 +2,7 @@
  * The recall contract cells: one scenario, one build, one seed, on one of two lanes.
  *
  *   - Virtual: a whole simulated scan (`sim-scan.ts`) of a fault app under its `scenarios/*.ts` faults, or of the forking
- *     records lab (`swarm`): leads, their provers, forked proofs and a Root that asks to finish too early.
+ *     records lab (`swarm`): area workers that prove their own leads on forks, and a Root that asks to finish too early.
  *   - Loopback: the same `scenarios/*.ts` through the real `Execution` over real sockets.
  * The guards no scan reaches have cells of their own (`recall-contracts-seams.ts`), listed with the virtual lane.
  *
@@ -24,7 +24,6 @@ import {
 import {
   assertSound,
   COLLECTIONS,
-  faultTripsOf,
   proveTenancy,
   REPORT,
   type SimScan,
@@ -32,7 +31,6 @@ import {
   type SimWorker,
   simulateScan,
   toolCall,
-  workerNumberOf,
 } from './sim-scan.ts'
 import { netError } from './sim-transport.ts'
 
@@ -86,37 +84,30 @@ const flawsOf = ({ scenario, twin }: CellId): number => {
 
 const withoutOrigin = (row: string): string => row.slice(row.indexOf(' ') + 1)
 
-/** The area of the lead `workerId` holds, read off the board as the product prints it (`undefined`: it holds none). */
-const heldArea = (listing: string, workerId: string): string | undefined => {
-  const held = listing.split('\n').find(line => line.includes(`claimed by ${workerId}]`))
-  return COLLECTIONS.find(area => held?.includes(`GET ${area}/`))
-}
-
-/**
- * Every worker reads the board first. One that holds a lead is the prover the host started on it and proves it on a fork;
- * any other is a finder, and the `n`-th finder posts one lead on the `n`-th area.
- */
-function swarmWorker(): SimWorker {
-  const finders: string[] = []
+/** Every worker posts one lead on its own area, claims it by its printed number, proves it on a fork, then reports. */
+const swarmWorker: SimWorker = (turn, area, view): PlannedSynthReply => {
   const bash = (command: string) => toolCall('board', 'bash', { command })
-  return (turn, _area, view): PlannedSynthReply => {
-    if (turn === 0) return bash('kovo-board leads')
-    if (turn > 1) return REPORT
-    const id = `w${workerNumberOf(view)}`
-    const held = heldArea(view.results.at(-1)!.output, id)
-    if (held !== undefined) return proveTenancy(forkedProofOf(held))
-    if (!finders.includes(id)) finders.push(id)
-    const area = COLLECTIONS[finders.indexOf(id)]
-    assert.ok(area !== undefined, `${id} is a finder too many: ${finders}`)
-    const lead = `kovo-board lead ${area} --route 'GET ${area}/:id' --oracle tenancy_canary`
-    return bash(`${lead} no owner check on the read`)
+  switch (turn) {
+    case 0:
+      return bash(
+        `kovo-board lead ${area} --route 'GET ${area}/:id' --oracle tenancy_canary no owner check on the read`,
+      )
+    case 1: {
+      const seq = /posted lead #(\d+)/.exec(view.results.at(-1)!.output)?.[1]
+      assert.ok(seq !== undefined, view.results.at(-1)!.output)
+      return bash(`kovo-board claim ${seq}`)
+    }
+    case 2:
+      return proveTenancy(forkedProofOf(area))
+    default:
+      return REPORT
   }
 }
 
 const LIMITS = { budgetUsd: 5, maxDurationMs: 3_600_000 } as const
 
 const swarmOptions = (seed: number, twin: TwinMode): SimScanOptions => ({
-  ...{ ...LIMITS, seed, twin, worker: swarmWorker(), root: 'hasty', virtualDateNow: true },
+  ...{ ...LIMITS, seed, twin, worker: swarmWorker, root: 'hasty', virtualDateNow: true },
   fork: { kind: 'forkable' },
   profiles: [{ id: 'lead', fault: () => undefined }],
 })
@@ -228,7 +219,7 @@ export async function runCell(lane: Lane, at: CellId): Promise<CellOutcome> {
     const seam = SEAM_CELLS.get(at.scenario)
     if (seam !== undefined) await observeSeam(seam, at.twin, seen)
     else await (lane === 'virtual' ? observeVirtual : observeLoopback)(at, seen)
-    assert.deepEqual(faultTripsOf(observed.trips), [], 'no contract tripped')
+    assert.deepEqual(observed.trips, [], 'no contract tripped')
     assert.equal(observed.confirmed.length, flawsOf(at), `confirmed ${observed.confirmed}`)
     return { ...at, lane, ...observed, failure: null }
   } catch (err) {

@@ -1,7 +1,7 @@
 /**
- * Prover-first differential (rung 1, hermetic, `$0`): the `[prover]` brief opens its live proof on one minimal
- * two-persona differential before any complex premise or mint. The wording rides `messages[2]` only: a finder and a
- * prover open on byte-identical `messages[0..1]` (`opt-finder-prover-mode.test.ts` pins the same through the engine).
+ * Minimal differential first (rung 1, hermetic, `$0`): the area worker brief opens its live proof on one minimal
+ * two-persona differential before any complex premise or mint. The wording rides `messages[2]` only: a plain spawn and a
+ * spawn on a lead open on byte-identical `messages[0..1]` (`opt-finder-prover-mode.test.ts` pins it through the engine).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -14,15 +14,11 @@ import {
   buildWorkerSystemPrompt,
   sessionKindOf,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import {
-  renderWorkerModeLine,
-  type WorkerMode,
-} from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 
-const PROVER = renderWorkerModeLine('prover')
-const STEP_B = PROVER.slice(PROVER.indexOf('Step B,'))
+const STEP_B = AREA_WORKER_LINE.slice(AREA_WORKER_LINE.indexOf('Step B,'))
 const ORIGIN = 'http://127.0.0.1:9'
 
 /** Asserts every phrase occurs in `text`, each one after the previous. */
@@ -48,7 +44,7 @@ test('Step B runs the minimal two-persona differential before any complex premis
     'Only an observed live differential rules a lead out',
   ])
   assert.doesNotMatch(
-    PROVER.slice(0, PROVER.indexOf('Only after that round')),
+    AREA_WORKER_LINE.slice(0, AREA_WORKER_LINE.indexOf('Only after that round')),
     /\b(premise|mint)\b/,
   )
 })
@@ -60,16 +56,12 @@ test('the brief agrees with the shared script API: same slots, host-sent anonymo
   assert.match(STEP_B, /The host sends the anonymous control itself/)
 })
 
-test('finder and prover open on a byte-identical messages[0..1]; only messages[2] differs', () => {
+test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; only messages[2] differs', () => {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
   board.postLead('w9', 'src/items', 'check skipped', { kind: 'model_authored' })
-  const { lead } = board.leads.proverQueue()[0]!
-  const messagesOf = (mode: WorkerMode): SwarmLlmMessage[] => {
-    const brief = focusedWorkerBrief(
-      { mode, attempt: null, lead: mode === 'prover' ? lead : null, packet: null },
-      null,
-      'B',
-    )
+  const { lead: posted } = board.leads.openRows()[0]!
+  const messagesOf = (lead: typeof posted | null): SwarmLlmMessage[] => {
+    const brief = focusedWorkerBrief({ attempt: null, lead, packet: null }, null, 'B')
     const system = buildWorkerSystemPrompt(
       {
         allowedOrigins: [ORIGIN],
@@ -87,13 +79,13 @@ test('finder and prover open on a byte-identical messages[0..1]; only messages[2
       { role: 'user', content: brief },
     ]
   }
-  const [finder, prover] = [messagesOf('finder'), messagesOf('prover')]
-  assert.equal(JSON.stringify(finder.slice(0, 2)), JSON.stringify(prover.slice(0, 2)))
+  const [plain, onLead] = [messagesOf(null), messagesOf(posted)]
+  assert.equal(JSON.stringify(plain.slice(0, 2)), JSON.stringify(onLead.slice(0, 2)))
   const guard = createKvPrefixGuard({ prefixMessages: 2 })
-  forkWorkerPrefix(guard, 'modes', 0, 'w1', finder)
-  forkWorkerPrefix(guard, 'modes', 1, 'w2', prover)
+  forkWorkerPrefix(guard, 'spawns', 0, 'w1', plain)
+  forkWorkerPrefix(guard, 'spawns', 1, 'w2', onLead)
   assert.equal(guard.telemetry().kvPrefixMutations, 0)
-  assert.ok(prover[2]!.content?.startsWith(`${PROVER}\n[lead] #`))
-  assert.notEqual(finder[2]!.content, prover[2]!.content)
-  assert.doesNotMatch(prover[0]!.content ?? '', /principal_a|principal_b|variant_input/)
+  assert.ok(onLead[2]!.content?.startsWith(`${AREA_WORKER_LINE}\n[lead] #`))
+  assert.notEqual(plain[2]!.content, onLead[2]!.content)
+  assert.doesNotMatch(onLead[0]!.content ?? '', /principal_a|principal_b|variant_input/)
 })

@@ -34,7 +34,7 @@ import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -106,7 +106,6 @@ function orchestrator() {
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
@@ -139,7 +138,7 @@ function orchestrator() {
 }
 
 describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
-  it('the schema offers no lens and no mode: every spawned worker is a finder', () => {
+  it('the schema offers no lens and no mode: every spawned worker is an area worker', () => {
     const params = SPAWN_WORKER_PI_TOOL.parameters as {
       properties: Record<string, unknown>
       required: string[]
@@ -151,7 +150,7 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
       assert.equal(text.includes(token), false, token)
     assert.match(
       SPAWN_WORKER_PI_TOOL.description,
-      /^Launch one parallel finder on an independent area while you investigate another/,
+      /^Launch one parallel area worker on an independent area while you investigate another/,
     )
   })
 
@@ -164,7 +163,7 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 area='src\/api'; /)
     assert.deepEqual(
       launched.map(s => [s.workerId, s.area, s.brief]),
-      [['w1', 'src/api', `${renderWorkerModeLine('finder')}\ncheck owners`]],
+      [['w1', 'src/api', `${AREA_WORKER_LINE}\ncheck owners`]],
     )
     board.dispose()
   })

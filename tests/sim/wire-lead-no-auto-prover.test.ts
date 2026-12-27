@@ -1,7 +1,7 @@
 /**
- * Host wire facts start no prover (`scenarios/wire-lead-no-auto-prover.ts`), through the real `Execution` over loopback
- * HTTP, SQLite and SSE with sub-workers on: the Root's explore rounds make the host post wire-fact leads, the Root posts
- * its own beside them, and the host starts one prover per session-authored lead. Only the model is scripted.
+ * No lead starts a worker (`scenarios/wire-lead-no-auto-prover.ts`), through the real `Execution` over loopback HTTP,
+ * SQLite and SSE with idle sub-worker slots: the Root's explore rounds make the host record wire facts, the Root posts its
+ * own leads beside them and proves the flaw itself. Only the model is scripted.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -19,7 +19,7 @@ import { scenario } from './scenarios/wire-lead-no-auto-prover.ts'
 const SESSION = 'lead'
 const ORACLE = 'tenancy_canary'
 const LISTING = '/api/exports'
-/** The Root's own hypotheses: the app's flaw, and one its prover leaves open. */
+/** The Root's own hypotheses: the app's flaw, and one it leaves open. */
 const FLAW = `GET ${LISTING}/:id/file`
 const MODEL_LEADS = [FLAW, `GET ${LISTING}/:id`]
 
@@ -47,6 +47,8 @@ const root = (step: number): PromptReply => {
         ),
       )
     case 3:
+      return calls(bash(`kovo-run --prove ${ORACLE} --mode read`, scenario.app.proof))
+    case 4:
       return calls({ name: 'wait_for_workers', arguments: {} })
     default:
       return calls({
@@ -56,12 +58,10 @@ const root = (step: number): PromptReply => {
   }
 }
 
-/** The Root is the session offered `finish_scan`; every other one is a prover, told apart by the lead in its brief. */
-const script: PromptScript = ({ toolNames, sessionStep, userPrompt }) => {
+/** The Root is the session offered `finish_scan`; no other worker session may open. */
+const script: PromptScript = ({ toolNames, sessionStep }) => {
   if (toolNames.length === 0) return undefined
   if (toolNames.includes('finish_scan')) return root(sessionStep)
-  if (sessionStep === 0 && userPrompt.includes(FLAW))
-    return calls(bash(`kovo-run --prove ${ORACLE} --mode read`, scenario.app.proof))
   return { kind: 'text', text: 'report: done' }
 }
 
@@ -94,14 +94,15 @@ for (const [mode, confirmed] of [
   ['vulnerable', 1],
   ['hardened', 0],
 ] as const)
-  test(`${mode}: one prover per model-authored lead, none for a wire fact`, async () => {
+  test(`${mode}: a model-authored lead or a wire fact starts no worker`, async () => {
     const { result, missed, count } = await scan(mode)
     const diag = JSON.stringify(result)
     assert.deepEqual(missed, [], diag)
     assert.equal(result.status, 'complete', diag)
     assert.equal(count('coding_swarm.wire_lead.posted'), 2, 'one split by status, one by sign-in')
-    assert.equal(count('coding_swarm.root.spawn.prover'), MODEL_LEADS.length)
-    assert.equal(count('coding_swarm.root.spawn'), MODEL_LEADS.length)
+    assert.ok(count('coding_swarm.board.lead_opened') >= MODEL_LEADS.length, diag)
+    assert.equal(count('coding_swarm.root.spawn'), 0)
+    assert.equal(count('coding_swarm.worker.started'), 0)
     assert.equal(result.eventKinds['contract.violation'], undefined, 'no contract tripped')
     assert.equal(result.confirmed, confirmed, diag)
     if (mode === 'hardened') assert.ok(result.verifyRejections > 0, 'the kernel refused the proof')

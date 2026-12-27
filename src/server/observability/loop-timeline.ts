@@ -54,13 +54,14 @@ export type TranscriptRef = z.infer<typeof transcriptRefSchema>
 
 const agentStartSchema = z.strictObject({
   kind: z.literal('agent_started'),
-  role: z.enum(['finder', 'prover']),
+  /** `finder` and `prover`: only in records of runs older than the one area-worker mode. */
+  role: z.enum(['worker', 'finder', 'prover']),
   area: z.string(),
   /** The request the lead it follows names. */
   route: z.string().nullable(),
   start: z.discriminatedUnion('by', [
     z.strictObject({ by: z.literal('root'), toolCallId: z.string() }),
-    /** Kovo starts one prover per open lead. */
+    /** Only in older records: the host then started a prover per open lead. */
     z.strictObject({ by: z.literal('kovo') }),
   ]),
   lead: z.strictObject({ seq: count, postedBy: z.string() }).nullable(),
@@ -749,7 +750,7 @@ export function nameOf(step: LoopStep, detail: CallDetail | null): string {
 function toolNameOf(toolName: string): string {
   switch (toolName) {
     case 'spawn_worker':
-      return 'start a finder'
+      return 'start a worker'
     case 'wait_for_workers':
       return 'wait for agents'
     case 'message_worker':

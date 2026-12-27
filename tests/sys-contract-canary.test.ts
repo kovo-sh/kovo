@@ -456,8 +456,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'f9f1f1f3f3a16a6e4622c651d0536b780a782933f23b2254bc87906b044c40ac',
-    child_verify: '6fdc823a80c8ab90ef611720f8db238c1dac585e482689dd84b42bab067ce38e',
+    root: '007660a7e5d329e77c0224eec0afbdb4b4b83cd638d9b9637eca2ca714d3c18e',
+    child_verify: '7a55d8306471216cb09c729c9e56e38e0a605596bd771a099808c2472a239b9d',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -497,15 +497,15 @@ test('zero-account prompt and recovery hints advertise the denied control versus
   assert.ok(!JSON.stringify(spawn?.parameters).includes('control_arm'))
 })
 
-test('provers are started by the host alone: no tool offers one and every session is told so', () => {
+test('the host starts no worker on a lead: no tool offers a mode and every session is told so', () => {
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
   assert.ok(spawn)
   assert.equal(JSON.stringify(spawn.parameters).includes('"mode"'), false)
-  assert.match(spawn.description, /The host itself starts one prover on every open kovo-board lead/)
+  assert.match(spawn.description, /The host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself/)
   for (const kind of sessionKinds)
     assert.match(
       workerPrompt(kind),
-      /the host starts one prover on every open kovo-board lead by itself and compares no two of them/,
+      /the session that posts a kovo-board lead proves it itself; the host starts no worker on a lead and compares no two of them/,
     )
 })
 

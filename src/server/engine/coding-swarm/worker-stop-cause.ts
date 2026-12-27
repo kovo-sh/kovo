@@ -1,8 +1,7 @@
 // @closed-union
 /**
- * Why a sub-worker stopped, as the board's `stopped` lifecycle event carries it. The lead lifecycle reads the cause: a
- * Prover lost to its infrastructure (`infra_outage`) never judged its lead, so that lead waits for one more Prover; a
- * Prover that threw on its own (`worker_error`) may throw on the same lead every time, so it is never started again.
+ * Why a sub-worker stopped, as the board's `stopped` lifecycle event carries it. Whatever the cause, the leads it still
+ * claimed reopen, for any session to take.
  */
 import { assertNever } from './seam-contracts.ts'
 import type { MinimalWorkerStopReason } from './worker-loop.ts'

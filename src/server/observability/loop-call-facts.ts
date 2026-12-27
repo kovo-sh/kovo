@@ -33,12 +33,13 @@ export const callResultSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('exit'), code: z.number().int() }),
   z.strictObject({ kind: z.literal('finished') }),
   z.strictObject({ kind: z.literal('started'), agentId: z.string() }),
+  /** Only in older records, like `withdrawn`: a spawn that waited for a slot. */
   z.strictObject({ kind: z.literal('queued'), agentId: z.string() }),
   /** What a wait brought the Root. */
   z.strictObject({ kind: z.literal('delivered'), reports: count, openLeads: count }),
   z.strictObject({ kind: z.literal('message_sent'), agentId: z.string(), seq: count }),
   z.strictObject({ kind: z.literal('stop_requested'), agentId: z.string() }),
-  /** A queued finder that never started. */
+  /** Only in older records: a queued finder that never started. */
   z.strictObject({ kind: z.literal('withdrawn'), agentId: z.string() }),
   z.strictObject({ kind: z.literal('accepted'), disposition: z.string() }),
 ])

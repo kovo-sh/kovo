@@ -38,7 +38,6 @@ import type {
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import type { UnprovedTally } from './unproved-operations.ts'
-import type { WorkerModeCounts } from './worker-mode.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>
@@ -179,16 +178,10 @@ export interface RootFooterFacts {
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
   readonly activeChildren: number
-  /** The running sub-workers by mode (`active_finders`, `active_provers`). */
-  readonly activeModes: WorkerModeCounts
-  /** Finders the Root spawned that wait for a slot (`queued_finders`). */
-  readonly queuedFinders: number
-  /** Open leads still waiting for the prover the host starts on each (`queued_provers`). */
-  readonly queuedProvers: number
   /** Board leads in state `open`: not claimed, acquitted or confirmed (raw counts, never a gate). */
   readonly openLeads: OpenLeadSplit
   readonly maxChildren: number
-  /** Finder spawns still admitted (`idle_worker_slots`): a running prover takes none of them. */
+  /** Spawns still admitted (`idle_worker_slots`). */
   readonly idleSlots: number
   /** Settled sub-worker reports `wait_for_workers` has not delivered yet (`uncollected_reports`). */
   readonly uncollectedReports: number
@@ -286,11 +279,11 @@ const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
       ]
 
 /**
- * The footer's segments in render order. Elided segments (`queued_finders`, `open_leads`, `unproved_*`, `unsent_mutating_ops`,
+ * The footer's segments in render order. Elided segments (`open_leads`, `unproved_*`, `unsent_mutating_ops`,
  * `get_only_paths`, `unsent_allowed_methods`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
- * `unvisited_graph_*` on a run without a code graph). `active_finders`, `active_provers`, `queued_provers`, `proves_run`,
+ * `unvisited_graph_*` on a run without a code graph). `active_children`, `proves_run`,
  * `anchored_dirs` (`0/0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
  * `declared_spec_ops` always render, zeros included.
  */
@@ -301,10 +294,6 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   return [
     { key: 'left', text: renderRunway(f) },
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
-    { key: 'active_finders', text: `active_finders=${f.activeModes.finder}` },
-    { key: 'active_provers', text: `active_provers=${f.activeModes.prover}` },
-    ...counted('queued_finders', f.queuedFinders),
-    { key: 'queued_provers', text: `queued_provers=${f.queuedProvers}` },
     ...openLeadSegment(f.openLeads),
     ...unprovedSegments(f.surface.unproved),
     ...siblingSegments(f.surface.siblings),
