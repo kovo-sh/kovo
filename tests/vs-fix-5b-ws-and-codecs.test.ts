@@ -374,7 +374,7 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
   })
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
-    script: `kovo.bind({ probe: await kovo.ws('alice', { url: '/ws', subscribeMessage: { op: 'sub' } }) })`,
+    script: `await kovo.probe(() => kovo.ws('alice', { url: '/ws', subscribeMessage: { op: 'sub' } }))`,
   })
   assert.equal(out.confirmed, false)
   assert.equal(rejections[0]?.exchangeIds?.length, 1)

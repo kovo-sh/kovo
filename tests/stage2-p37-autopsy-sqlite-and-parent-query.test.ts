@@ -161,12 +161,10 @@ describe('(3) the owner-create span reads under the round clock', () => {
   })
 
   it('a pre read that outlasts its share of the round voids the span, not the round', async t => {
-    // Bound by hand: `kovo.probe` adds its own pre-probe DB reads, which at this latency time out the round itself.
-    const script = scriptOf().replace(
-      /await kovo\.probe\(\(\) => (.+)\);/,
-      'kovo.bind({ probe: await $1 });',
-    )
-    assert.match(script, /kovo\.bind\(\{ probe: await /)
+    // bob's read stays unmarked: `kovo.probe` adds its own pre-probe DB reads, which at this latency time out the round.
+    const script = scriptOf().replace(/await kovo\.probe\(\(\) => (.+)\);/, 'await $1;')
+    assert.doesNotMatch(script, /kovo\.probe/)
+    assert.match(script, /await kovo\.user\('principal_b'\)\.fetch\('\/notes\/' \+ id/)
     const r = await prove(t, {
       mode: 'read',
       twin: 'vulnerable',

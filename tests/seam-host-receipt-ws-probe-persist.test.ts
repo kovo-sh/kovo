@@ -98,7 +98,7 @@ async function startRooms(t: TestContext, twin: Twin): Promise<string> {
   return origin
 }
 
-/** `kovo.probe` attributes no `kovo.ws` conversation yet, so the claim's own arm is still bound by `kovo.bind`. */
+/** The claim's own arm is a `kovo.ws` conversation, attributed to the `kovo.probe` block that dials it. */
 const SCRIPT = `
   const created = await kovo.setup(() =>
     kovo.user('alice').fetch('/api/rooms', { method: 'POST', json: { title: kovo.mint('victimCanary') } }))
@@ -107,7 +107,7 @@ const SCRIPT = `
   await kovo.user('bob').fetch(url)
   await kovo.control('beforeRead', () => kovo.user('alice').fetch(url))
   const title = kovo.mint('mutationCanary')
-  kovo.bind({ probe: await kovo.ws('bob', '/ws/rooms/' + id + '?title=' + title) })
+  await kovo.probe(() => kovo.ws('bob', '/ws/rooms/' + id + '?title=' + title))
   await kovo.control('afterRead', () => kovo.user('alice').fetch(url))
 `
 

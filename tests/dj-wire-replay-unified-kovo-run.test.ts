@@ -2,18 +2,18 @@
  * DJ-WIRE-REPLAY-MATRIX S3: ONE `kovo-run` command routed by script shape (`<5s`, `$0`, real production entrypoints
  * over a scripted kernel / loopback provider):
  *
- *   1. `scriptCallsKovoProve` reads the TypeScript AST: a `kovo.prove(...)` call routes, a comment / string /
- *      template / foreign `.prove` never does; `kovoRunRouteOf` over the real argv parser.
- *   2. Worker loop (`runMinimalCodingWorker`): a plain `kovo-run` whose script calls `kovo.prove` runs the universal
+ *   1. `scriptCallsKovoProve` reads the TypeScript AST: a `kovo.probe(...)` call routes, a comment / string /
+ *      template / foreign `.probe` never does; `kovoRunRouteOf` over the real argv parser.
+ *   2. Worker loop (`runMinimalCodingWorker`): a plain `kovo-run` whose script calls `kovo.probe` runs the universal
  *      proof rounds (never an explore round); a comment-only mention explores; an explore round's auto-matrix receipt
  *      boards under the method-exact `GET <path>` subject, so a later `--oracle ... --op 'GET <path>'` re-proof of the
  *      same (oracle, method, route) collapses as `confirmed.duplicate` (board == ledger).
  *   3. `kovo.user` on a reserved persona counts `coding_prove.explore.reserved_persona_refused` and its hint points at
- *      wrapping the send in `kovo.prove(...)`.
- *   4. The batch scheduler runs an inline-prove call alone (`ordered`), exactly like `--oracle` / `--prove`.
+ *      wrapping the send in `kovo.probe(...)`.
+ *   4. The batch scheduler runs an inline-probe call alone (`ordered`), exactly like `--oracle` / `--prove`.
  *   5. `scripts/flash-dx-evals/decision-points.mts` through the real `flash-dx-eval.mts` CLI over a loopback provider: a
  *      prover reply written as the `kovo-run` heredoc a worker sends passes, one that only explores or mentions
- *      `kovo.prove` in a comment is flagged, and the production router reads each script the same way.
+ *      `kovo.probe` in a comment is flagged, and the production router reads each script the same way.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -306,8 +306,8 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
   })
 })
 
-describe('3. kovo.user on a reserved persona: counted and pointed at kovo.prove', () => {
-  test('the refusal records the explore reserved-persona counter and names the kovo.prove wrap', () => {
+describe('3. kovo.user on a reserved persona: counted and pointed at kovo.probe', () => {
+  test('the refusal records the explore reserved-persona counter and names the kovo.probe wrap', () => {
     const counters: string[] = []
     const users = { all: [{ id: 'recon_r1' }, { id: 'anonymous' }] } as unknown as KovoUsers
     const user = kovoUserApi(users, new Set(['shared_s1']), n => void counters.push(n))
@@ -315,7 +315,7 @@ describe('3. kovo.user on a reserved persona: counted and pointed at kovo.prove'
       () => user('shared_s1'),
       (err: Error & { reasonCode?: string }) =>
         err.reasonCode === 'persona_reserved_for_prove' &&
-        err.message.includes('wrap the "shared_s1" send in kovo.prove(') &&
+        err.message.includes('wrap the "shared_s1" send in kovo.probe(') &&
         !err.message.includes('--prove script'),
     )
     assert.deepEqual(counters, ['coding_prove.explore.reserved_persona_refused'])
@@ -354,14 +354,14 @@ describe('5. flash-dx-eval decision points: heredoc replies (real CLI over a loo
     'prover-tenancy-read-expediente': {
       story: 'Hypothesis: a user of another org reads an expediente',
       good:
-        "const made = await kovo.user('alice').fetch('/api/expedientes', { method: 'POST', json: { titulo: String(kovo.mint('victimCanary')) } })\n" +
+        "const made = await kovo.setup(() => kovo.user('alice').fetch('/api/expedientes', { method: 'POST', json: { titulo: String(kovo.mint('victimCanary')) } }))\n" +
         'const { expediente } = (await made.json()) as { expediente: { id: string } }\n' +
-        "await kovo.prove({ setup: made, probe: () => kovo.user('bob').fetch('/api/expedientes/' + expediente.id) })",
-      bad: "// kovo.prove({ setup, probe })\nawait kovo.user('bob').fetch('/api/expedientes/ex_8f2c')",
+        "await kovo.probe(() => kovo.user('bob').fetch('/api/expedientes/' + expediente.id))",
+      bad: "// kovo.probe(() => ...)\nawait kovo.user('bob').fetch('/api/expedientes/ex_8f2c')",
     },
     'prover-rbac-write': {
       story: 'Hypothesis: the lower-ranked org-1 member renames project 7',
-      good: "await kovo.prove({ observe: () => kovo.user('teamlead_a').fetch('/api/projects/7'), probe: () => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json: { title: 'x' } }) })",
+      good: "await kovo.probe(() => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json: { title: 'x' } }), { observe: () => kovo.user('teamlead_a').fetch('/api/projects/7') })",
       bad: "await kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json: { title: 'x' } })",
     },
   }

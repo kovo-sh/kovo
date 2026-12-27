@@ -21,8 +21,8 @@ const round = (bodies: readonly string[]): string => `
   await kovo.user('carol').fetch(own, { method: 'PATCH', json: { archived: true } });
   let created;
   for (const json of [${bodies.join(', ')}]) {
-    created = await kovo.user('bob').fetch('/api/records', { method: 'POST', json });
-    kovo.bind({ victimSetup: created });
+    created = await kovo.control('victimSetup', () =>
+      kovo.user('bob').fetch('/api/records', { method: 'POST', json }));
   }
   const url = '/api/records/' + ((await created.json()).id ?? 'none');
   await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: { archived: true } }));

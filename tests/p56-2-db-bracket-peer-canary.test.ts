@@ -3,7 +3,7 @@
  *   - a probe carrying the round's mutation canary beside a served owner baseline settles over HTTP, so no peer replay
  *     lands that canary first: the probe itself moves the row;
  *   - a canary write the settlement binds no owner canary for (its GET hides the planted marker, or shows another row's)
- *     keeps the peer replay: it confirms only on the DB row diff, a `kovo.bind` probe included;
+ *     keeps the peer replay: it confirms only on the DB row diff, and an unmarked write opens the same bracket;
  *   - every other write (a flag flip, a delete) keeps its byte-identical peer replay inside `(s0, s1)`, after the
  *     anonymous one, and still confirms on the DB row diff, a served owner canary and baseline included;
  *   - a peer write that landed the same bytes first leaves the probe an empty delta, which is never sealed as a no-op;
@@ -214,20 +214,22 @@ async function prove(
 }
 
 const CREATED = `
-  const made = await kovo.http('bob', { method: 'POST', url: '/r', json: { title: kovo.mint('victimCanary') } });
-  kovo.bind({ victimSetup: made });
+  const made = await kovo.control('victimSetup', () =>
+    kovo.user('bob').fetch('/r', { method: 'POST', json: { title: kovo.mint('victimCanary') } }));
   const url = '/r/' + (await made.json()).id;`
 const planted = (pk: string): string => `const url = '/r/${pk}';`
 const readAs = (slot: 'beforeRead' | 'afterRead'): string =>
-  `kovo.bind({ ${slot}: await kovo.http('bob', { method: 'GET', url }) });`
+  `await kovo.control('${slot}', () => kovo.user('bob').fetch(url));`
 const probeOf = (method: 'PATCH' | 'DELETE', json: string): string =>
-  `await kovo.diff({ probe: () => kovo.http('alice', { method: '${method}', url, json: ${json} }) });`
+  `await kovo.probe(() => kovo.user('alice').fetch(url, { method: '${method}', json: ${json} }));`
 const CANARY_WRITE = probeOf('PATCH', "{ note: kovo.mint('mutationCanary') }")
-/** The canary beside a typed column, sent untagged and bound as the round's probe afterwards. */
-const BOUND_CANARY_WRITE = `
-  const sent = await kovo.http('alice', {
-    method: 'PATCH', url, json: { exported: 1, note: kovo.mint('mutationCanary') } });
-  kovo.bind({ probe: sent });`
+/** The canary beside a typed column. */
+const TYPED_CANARY_WRITE = probeOf('PATCH', "{ exported: 1, note: kovo.mint('mutationCanary') }")
+/** The same write with no probe marked: the host still brackets it at send time, but it never confirms. */
+const UNMARKED_CANARY_WRITE = `await kovo.user('alice').fetch(url, {
+  method: 'PATCH', json: { exported: 1, note: kovo.mint('mutationCanary') } });`
+/** bob's own read of the record, filling no slot. */
+const PLAIN_OWNER_READ = "await kovo.user('bob').fetch(url);"
 const FLAG_WRITE = probeOf('PATCH', '{ exported: 1 }')
 const DELETE = probeOf('DELETE', '{}')
 
@@ -265,22 +267,42 @@ describe('a canary write beside a served owner baseline defers the peer replay',
 })
 
 describe('a canary write with no bound owner canary keeps its peer replay', () => {
-  const script = (pk: string) => [planted(pk), readAs('beforeRead'), BOUND_CANARY_WRITE].join('\n')
+  const script = (pk: string) => [planted(pk), readAs('beforeRead'), TYPED_CANARY_WRITE].join('\n')
 
-  it('TP twin: the owner GET hides the marker: a bound probe still confirms on the DB row diff', async t => {
-    const r = await prove(t, 'peer_denied', 'write', script, 'hides_title')
+  const plainRead = (pk: string) => [planted(pk), PLAIN_OWNER_READ, TYPED_CANARY_WRITE].join('\n')
+
+  // The owner read fills no slot here. A `beforeRead` one arms the host's owner re-reads inside `(s0, s1)`, and the
+  // kernel's run veto refuses the DB row diff over them (`db_row_diff_victim_wire_write`).
+  it('TP twin: the owner GET hides the marker: the probe still confirms on the DB row diff', async t => {
+    const r = await prove(t, 'peer_denied', 'write', plainRead, 'hides_title')
     assert.deepEqual(who(r.toProbe), ['anonymous', 'carol', 'alice'], r.dump)
     assert.equal(r.count('db_row_bracket.peer_deferred'), 0, r.dump)
-    assert.ok(r.count('db_row_bracket.opened.unclaimed') >= 1, r.dump)
     assert.equal(r.out.confirmed, true, r.dump)
     assert.equal(r.count('causal_write.db_row_diff.confirmed'), 2, r.dump)
   })
 
-  it('clean twin: an owner-only app never confirms', async t => {
-    const r = await prove(t, 'owner_only', 'write', script, 'hides_title')
-    assert.deepEqual(who(r.toProbe), ['anonymous', 'carol', 'alice'], r.dump)
-    assert.equal(r.out.confirmed, false, r.dump)
-  })
+  for (const [name, write, unclaimed] of [
+    ['a probed', TYPED_CANARY_WRITE, false],
+    ['an unmarked', UNMARKED_CANARY_WRITE, true],
+  ] as const)
+    it(`a bound baseline that hides the marker never defers the peer of ${name} write`, async t => {
+      const steps = (pk: string) => [planted(pk), readAs('beforeRead'), write].join('\n')
+      const r = await prove(t, 'peer_denied', 'write', steps, 'hides_title')
+      assert.deepEqual(who(r.toProbe), ['anonymous', 'carol', 'alice'], r.dump)
+      assert.equal(r.count('db_row_bracket.peer_deferred'), 0, r.dump)
+      assert.equal(r.count('db_row_bracket.opened.unclaimed') >= 1, unclaimed, r.dump)
+      if (unclaimed) assert.equal(r.out.confirmed, false, r.dump)
+    })
+
+  for (const [name, steps] of [
+    ['a bound baseline', script],
+    ['a plain owner read', plainRead],
+  ] as const)
+    it(`clean twin: an owner-only app never confirms (${name})`, async t => {
+      const r = await prove(t, 'owner_only', 'write', steps, 'hides_title')
+      assert.deepEqual(who(r.toProbe), ['anonymous', 'carol', 'alice'], r.dump)
+      assert.equal(r.out.confirmed, false, r.dump)
+    })
 
   it("a served baseline of the owner's other row never defers the probed row's peer", async t => {
     const r = await prove(t, 'peer_denied', 'write', pk =>

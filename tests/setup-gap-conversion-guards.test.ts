@@ -272,15 +272,12 @@ describe('role-slot gaps name every slot at once', () => {
     ['sensitive_disclosure', ['exposure'], 'missing_witness_role', /plant.*lowBefore/],
   ] as const) {
     it(`${oracle} (${arms.join(', ')}): the settlement rejects ${code}`, async t => {
-      // A named `kovo.control` fills its slot once, so a round with several arms in one slot is still bound by hand.
-      const repeats = new Set(arms).size < arms.length
+      // A repeated named `kovo.control` appends one arm to its slot per call.
       const read = "kovo.user('owner').fetch('/status')"
-      const armOf = (a: string): string => {
-        if (repeats) return `kovo.bind({ ${a}: await ${read} })`
-        return a === 'probe'
+      const armOf = (a: string): string =>
+        a === 'probe'
           ? `await kovo.probe(() => ${read})`
           : `await kovo.control('${a}', () => ${read})`
-      }
       const binds = arms.map(armOf)
       const { out } = await prove(t, profileApp('clean'), binds.join('\n'), oracle)
       assert.equal(out.confirmed, false)
