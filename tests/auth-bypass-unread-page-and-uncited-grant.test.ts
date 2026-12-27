@@ -210,7 +210,12 @@ describe('FP: an uncited grant between the arms explains the crossing', () => {
     }) as unknown as Parameters<typeof verifyAuthBypassReceipt>[1]
     const target = { origin: ORIGIN, method: 'GET', pathAndQuery: NOTE }
     const receipt = { vulnClass: 'auth_bypass', claimedDelta: 'x', exchangeIds: cites, target }
-    return verifyAuthBypassReceipt(receipt, entries, new Map(entries.map((e, i) => [e, rankOf(i)])))
+    const ranks = new Map(entries.map((e, i) => [e, rankOf(i)] as const))
+    return verifyAuthBypassReceipt(
+      receipt,
+      entries,
+      of => new Map(of.map(e => [e, ranks.get(e)!] as const)),
+    )
   }
   const receiptOf = (hops: readonly Hop[], cites: readonly string[]): boolean =>
     verify(hops, cites).confirmed

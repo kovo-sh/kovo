@@ -454,7 +454,7 @@ describe('@kernel the round is judged on its target origin, against the whole ru
       assert.notEqual(codeIn({ priorRun }, control(), inHeader), 'confirmed')
     }
   })
-  test('FP: a key in the kept text of a cut page the owner read was issued; without that text it may have been', () => {
+  test('FP: a key in the kept text of a cut page the owner read was issued; past the kept part it may have been', () => {
     const cut = { 'content-type': 'application/json', 'x-kovo-truncated': '1' }
     const owned = { actorPersona: 'owner-a', attestedAuthHeaders: ['authorization'] }
     const pageOf = (key: string) =>
@@ -468,8 +468,12 @@ describe('@kernel the round is judged on its target origin, against the whole ru
       assert.notEqual(codeIn(kept(KEY), control(), arm), 'confirmed')
       const unsearched = { priorRun: [pageOf('k-other-55310a')] }
       assert.equal(codeIn(unsearched, control(), arm), 'auth_bypass_ledger_unsealed')
-      // TP twins: the kept text shows another key, or the probe adds a plain name no answer issues.
-      assert.equal(codeIn(kept('k-other-55310a'), control(), arm), 'confirmed')
+      // The kept part shows another key, but the list goes on past the cut (c60-97d47c6b65).
+      const otherKey = kept('k-other-55310a')
+      assert.equal(codeIn(otherKey, control(), arm), 'auth_bypass_ledger_unsealed')
+      // TP twins: the page is read whole, or the probe adds a plain name no answer issues.
+      const whole = earlier({ ...owned, responseBody: '{"key":"k-other-55310a","rows":[]}' })
+      assert.equal(codeIn({ priorRun: [whole] }, control(), arm), 'confirmed')
       assert.equal(codeIn(unsearched, control(), probe()), 'confirmed')
     }
   })
