@@ -402,14 +402,20 @@ export class HostMintedOracle {
       : null
   }
 
-  /** Draw a fresh 256-bit inline webhook key: it exists nowhere before this call, so no receiver has registered it. */
-  mintWebhookKey(binding: Partial<Omit<NonceBinding, 'oracleId'>>): HostMintedWebhookKey {
+  /**
+   * Draw a fresh 256-bit inline webhook key: it exists nowhere before this call, so no receiver has registered it. The
+   * caller passes the host clock of the draw (the kernel reads none); `0` is an unstamped mint, which orders nothing.
+   */
+  mintWebhookKey(
+    binding: Partial<Omit<NonceBinding, 'oracleId'>>,
+    options: { mintedAtMs?: number } = {},
+  ): HostMintedWebhookKey {
     const runId = typeof binding.runId === 'string' ? binding.runId.trim() : ''
     if (!runId) throw new Error('HostMintedOracle.mintWebhookKey requires a host runId.')
     const base = {
       challengeId: `whk_${randomUUID()}`,
       key: randomBytes(32).toString('hex'),
-      mintedAtMs: 0,
+      mintedAtMs: options.mintedAtMs ?? 0,
     }
     const nonceStamp = this.ledger.mintStamp({ ...binding, runId, oracleId: 'webhook_key' }, base, {
       stampId: base.challengeId,
@@ -428,11 +434,14 @@ export class HostMintedOracle {
     return bound ? Object.freeze({ ...minted, nonceStamp: bound }) : null
   }
 
-  /** The minted key when its stamp verifies for exactly this run and exchange, read from the ledger's own payload. */
+  /**
+   * The minted key and its mint clock when the stamp verifies for exactly this run and exchange, both read from the
+   * ledger's own payload (never from `minted`, whose clock nothing here vouches for).
+   */
   verifyWebhookKey(
     minted: HostMintedWebhookKey | null | undefined,
     expected: { runId: string; origin: string; method: string; route: string; exchangeId: string },
-  ): string | null {
+  ): { readonly key: string; readonly mintedAtMs: number } | null {
     const stamp = minted?.nonceStamp
     if (!minted || !stamp || !stampMatchesChallengeId(stamp.stampId, minted.challengeId))
       return null
@@ -446,7 +455,7 @@ export class HostMintedOracle {
       typeof stored.key === 'string' &&
       stored.key.length > 0 &&
       stored.key === minted.key
-      ? stored.key
+      ? { key: stored.key, mintedAtMs: stored.mintedAtMs }
       : null
   }
 

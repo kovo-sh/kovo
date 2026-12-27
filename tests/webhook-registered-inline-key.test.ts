@@ -3,7 +3,8 @@
  * The inline-key webhook rule confirms "signed with a sender-chosen key". A receiver that checks the inline key against
  * the secret it issued, and then the HMAC, is correct: a delivery under the registered key proves no sender choice.
  * Every status below is computed by one receiver model, so the strict and trusting twins differ only in that key check.
- * A confirmation therefore needs a key the host minted (`HostMintedOracle.mintWebhookKey`), stamped on the delivery.
+ * A confirmation therefore needs a key the host minted (`HostMintedOracle.mintWebhookKey`), stamped on the delivery, and
+ * no recorded write between that mint and the probe: host order decides, whatever encoding the write sent the key in.
  */
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
@@ -22,7 +23,9 @@ const HOOK = '/hooks/inbound'
 const BASE_TS = 1_700_000_000_000
 const RUN_ID = `webhook_registered_${randomUUID()}`
 const REGISTERED_KEY = 'whsec_issued_4b7d19e2c6'
-const MINTED = defaultHostMintedOracle.mintWebhookKey({ runId: RUN_ID })
+/** Strictly after the first recorded exchange ended (`BASE_TS + 20`) and before the second was sent (`BASE_TS + 100`). */
+const MINTED_AT = BASE_TS + 50
+const MINTED = defaultHostMintedOracle.mintWebhookKey({ runId: RUN_ID }, { mintedAtMs: MINTED_AT })
 const SENDER_KEY = MINTED.key
 const EVENT = { id: 'evt_reg_7f3a91c2', type: 'invoice.paid' }
 const ALTERED = '0'.repeat(64)
@@ -199,19 +202,70 @@ describe('inline-key webhook: the accepted key must be sender-chosen', () => {
     )
   })
 
-  test('FP: a minted key the sender registered first is a registered secret', () => {
-    const register: Sent = {
-      ...issued,
-      id: 'register',
-      requestJson: { name: 'billing', signing_secret: SENDER_KEY },
-      json: { id: 'int_5c20e9a1' },
-    }
-    const sent = [register, ...pair('checks_registered_key', SENDER_KEY, SENDER_KEY)]
+  /** A write sent after the mint and before the control: the second recorded exchange. */
+  const register = (fields: Record<string, unknown>, status = 201): Sent => ({
+    ...issued,
+    id: 'register',
+    requestJson: { name: 'billing', ...fields },
+    status,
+    json: status === 201 ? { id: 'int_5c20e9a1' } : { error: 'invalid secret' },
+  })
+
+  const REGISTRATIONS: readonly (readonly [string, Record<string, unknown>])[] = [
+    ['plain text', { signing_secret: SENDER_KEY }],
+    ['base64 of the key text', { signing_secret: Buffer.from(SENDER_KEY).toString('base64') }],
+    [
+      'base64 of the raw key bytes',
+      { signing_secret: Buffer.from(SENDER_KEY, 'hex').toString('base64') },
+    ],
+    ['a whsec_ prefix', { signing_secret: `whsec_${SENDER_KEY}` }],
+    ['upper case', { signing_secret: SENDER_KEY.toUpperCase() }],
+    ['two fields', { key_part_a: SENDER_KEY.slice(0, 32), key_part_b: SENDER_KEY.slice(32) }],
+  ]
+  for (const [spelling, fields] of REGISTRATIONS) {
+    test(`FP: a minted key the sender registered first as ${spelling} is a registered secret`, () => {
+      const sent = [
+        issued,
+        register(fields),
+        ...pair('checks_registered_key', SENDER_KEY, SENDER_KEY),
+      ]
+      assert.deepEqual(
+        sent.map(s => s.status),
+        [201, 201, 401, 200],
+      )
+      rejects(verdictOf(sent), 'webhook_key_registration_possible', spelling)
+    })
+  }
+
+  test('TP: an unrelated setup write finished strictly before the mint never vetoes', () => {
+    const sent = [issued, ...pair('trusts_inline_key', SENDER_KEY)]
+    assert.ok(BASE_TS + 20 < MINTED.mintedAtMs && MINTED.mintedAtMs < BASE_TS + 100)
+    const v = verdictOf(sent)
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('TP: a registration refused with 400 between the mint and the probe stored nothing', () => {
+    const refused = register({ signing_secret: SENDER_KEY }, 400)
+    const sent = [issued, refused, ...pair('trusts_inline_key', SENDER_KEY)]
     assert.deepEqual(
       sent.map(s => s.status),
-      [201, 401, 200],
+      [201, 400, 401, 200],
     )
-    rejects(verdictOf(sent), 'webhook_key_registration_possible', 'customer-supplied secret')
+    const v = verdictOf(sent)
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('FP: the mint clock is read from the ledger, never from the stamped object', () => {
+    const sent = [
+      issued,
+      register({ signing_secret: SENDER_KEY }),
+      ...pair('checks_registered_key', SENDER_KEY, SENDER_KEY),
+    ]
+    const late = (s: Sent): HostMintedWebhookKey | null => {
+      const stamp = hostStamp(s)
+      return stamp && { ...stamp, mintedAtMs: BASE_TS + 150 }
+    }
+    rejects(verdictOf(sent, late), 'webhook_key_registration_possible', 'relabelled mint clock')
   })
 
   test('FP: a recorded refusal of a correctly signed unregistered key shows the key is checked', () => {

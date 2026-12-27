@@ -485,14 +485,16 @@ export function verifyStatusDifferentialRule(ctx: ReceiptRuleContext): ReceiptVe
 function webhookKeyMintOf(ctx: ReceiptRuleContext, exchangeId: string): WebhookKeyMint {
   const entry = ctx.entriesById.get(exchangeId)
   if (!entry?.origin || !ctx.effectiveRunId) return { kind: 'unminted' }
-  const key = ctx.oracle.verifyWebhookKey(entry.hostWebhookKey, {
+  const minted = ctx.oracle.verifyWebhookKey(entry.hostWebhookKey, {
     runId: ctx.effectiveRunId,
     origin: entry.origin,
     method: entry.step.method,
     route: exactPathnameOf(entry.step.pathAndQuery ?? entry.step.route ?? '/'),
     exchangeId: entry.exchangeId,
   })
-  return key === null ? { kind: 'unminted' } : { kind: 'host_minted', key }
+  return minted === null
+    ? { kind: 'unminted' }
+    : { kind: 'host_minted', key: minted.key, mintedAtMs: minted.mintedAtMs }
 }
 
 /**

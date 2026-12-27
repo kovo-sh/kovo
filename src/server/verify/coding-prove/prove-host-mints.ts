@@ -419,7 +419,7 @@ function sqlBreakoutOptOf(raw: unknown): SqlBooleanBreakout | undefined {
 
 /** `webhookKey`: a self-substituting host-drawn key, so the script can compute the HMAC of the delivery it signs. */
 function mintWebhookKey(core: ProveHostCore, state: RoundState): string {
-  const minted = state.oracle.mintWebhookKey({ runId: core.runId })
+  const minted = state.oracle.mintWebhookKey({ runId: core.runId }, { mintedAtMs: Date.now() })
   state.webhookKeys.push(minted)
   state.mints.set(minted.key, { handle: minted.key, kind: 'webhookKey', plaintext: minted.key })
   core.onCounter?.('coding_prove.mint.webhookKey')
