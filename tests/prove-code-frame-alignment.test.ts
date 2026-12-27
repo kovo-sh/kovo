@@ -256,6 +256,7 @@ describe('(3) compact plain text + --json v2', () => {
     ],
     savedSeq: 4,
     recipe: null,
+    example: null,
     repeatCount: null,
   }
 

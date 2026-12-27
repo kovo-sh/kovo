@@ -118,7 +118,8 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
   const [b, s] = [twinOf(burst, bindings.burst), twinOf(serial, bindings.serial)]
   if (b === null || s === null)
     return missing('a twin has no settled tail re-read of its after readback', {
-      ...{ missingSync: false, missingObserve: true },
+      missingSync: false,
+      missingObserve: true,
     })
   const leaves = movedNumericLeavesOf(s.before, s.afterConfirm)
   if (leaves.length !== 1) {
@@ -128,7 +129,12 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
     return {
       kind: 'ambiguous_conservation_leaf',
       detail,
-      facts: { kind: 'conservation_gap', missingSync: false, missingObserve: false, detail },
+      facts: {
+        kind: 'conservation_gap',
+        missingSync: false,
+        missingObserve: serial.readbacks === 'host',
+        detail,
+      },
     }
   }
   const input: LiveEconomicConservationInput = {

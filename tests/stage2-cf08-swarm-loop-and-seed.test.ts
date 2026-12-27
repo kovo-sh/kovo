@@ -291,6 +291,7 @@ describe('(c) the diagnosis leads the evidence', () => {
       savedSeq: 1,
       repeatCount: null,
       recipe: null,
+      example: null,
     })
     assert.match(text, /\nhint: bind the victim read first\n/)
     assert.ok(text.indexOf('\nhint: ') < text.indexOf('\nconsole:'), text)

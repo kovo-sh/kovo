@@ -212,6 +212,8 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
     probe: (raw: unknown, rawOpts?: unknown) =>
       inBlock('probe', async p => {
         const fn = thunkOf('probe', raw)
+        // The call itself is counted by the `kovo.prove` it lowers into.
+        prove.diff.onCounter?.('coding_prove.sdk.primitive_calls.probe')
         const opts = primitiveOptions(rawOpts ?? {}, 'probe', PROBE_KEYS, BLOCKS_USAGE)
         const control = p.controls.get(DEFAULT_CONTROL) ?? [...p.controls.values()][0] ?? null
         const others = [...p.controls.values()].filter(ex => ex !== control)

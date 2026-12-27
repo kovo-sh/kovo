@@ -543,6 +543,7 @@ test('a readback-less RBAC write rejection keeps its ordinary verdict, hint and 
     exchanges: [],
     savedSeq: 1,
     recipe: 'recipe text',
+    example: null,
     repeatCount: null,
   })
   const lines = text.split('\n')
