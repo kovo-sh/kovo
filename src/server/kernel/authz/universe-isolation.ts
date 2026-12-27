@@ -1,7 +1,8 @@
 /**
  * AuthZ kernel, universe isolation (M1; pure, sync, zero wordlists, zero length caps). It proves two things:
  *  1. Closed round: the ledger is exactly what the universe served, and between the owner's plant and the probe only
- *     arms the round names ran. Any other hop refuses whatever its method (a `GET` can redeem an invite).
+ *     arms the round names ran. Any other hop refuses whatever its method (a `GET` can redeem an invite); the code
+ *     alone tells a fork round whose unlisted hops were all attested plain reads (`isNonMutatingSafeRead`).
  *  2. G-TEMPLATE: the probe equals the prober's own-object control byte for byte except for address atoms, and the wire
  *     first showed each swapped-in atom in the owner's plant or locator response. A share token or PIN minted anywhere
  *     else is an extra slot or an unborn atom, however short it is.
@@ -10,11 +11,25 @@
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import {
+  foldStatus,
+  outcomeIsDeniedOrNotFound,
+  outcomeIsOk,
+  outcomeIsRedirect,
+  outcomeIsWholeOk,
+} from '../../protocol/wire-outcome.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
-import { firstCreateMint, firstSight, type ValueProvenance } from '../support/first-sight.ts'
+import type { EvidenceView } from '../evidence-view/types.ts'
+import { walkJsonLeavesBounded } from '../support/bounded-json-walk.ts'
+import {
+  firstCreateMint,
+  firstSight,
+  type SightingExchange,
+  type ValueProvenance,
+} from '../support/first-sight.ts'
 import { extractRequestAddressSurface } from '../support/object-address.ts'
 import type { AddressRequest } from '../support/object-address-planes.ts'
+import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
 import type {
@@ -109,6 +124,66 @@ function addressSwaps(own: AddressRequest, probe: AddressRequest): readonly Swap
   return a.rawPlanes.every((p, i) => bytesSwap(p, b.rawPlanes[i]!, spelled)) ? swaps : null
 }
 
+/** Who may be served an unlisted read, and which request targets the round itself named. */
+interface SafeReadScope {
+  readonly owner: string | null
+  readonly prober: string
+  readonly controlTarget: string
+  readonly listedTargets: ReadonlySet<string>
+}
+
+/** The answer is content, not a bare action ack (`{"ok":true}`): text, or JSON with a non-empty string or a number. */
+function servesContent(view: EvidenceView, ref: Ref): boolean {
+  const text = view.rawBodyText(ref, 'response')
+  if ('kind' in text || view.read(text).trim() === '') return false
+  const json = view.responseJson(ref)
+  if ('kind' in json) return json.kind === 'unobserved' && json.suffix === 'json_malformed'
+  const walk = walkJsonLeavesBounded(
+    view.read(json),
+    ({ value }) => typeof value === 'number' || (typeof value === 'string' && value.trim() !== ''),
+  )
+  return walk.kind === 'ok' && walk.value
+}
+
+/**
+ * Whether an unlisted hop is, on sealed wire facts alone, a read that granted nothing: a bodiless safe method that set no
+ * cookie and sent the client nowhere, and was refused, or served content to the owner or as the prober's own control
+ * again. A served query the round never named may be a redeemed token. Anything unobserved, cut or ambiguous is `false`.
+ */
+function isNonMutatingSafeRead(
+  view: EvidenceView,
+  hop: SightingExchange | undefined,
+  scope: SafeReadScope,
+): boolean {
+  if (!hop || !isReplaySafeReadMethod(hop.request.method)) return false
+  const { ref, principal, request } = hop
+  if (request.headers.kind !== 'folded') return false
+  const requestHeaders = Object.fromEntries(request.headers.entries)
+  if (isMethodOverridden({ pathAndQuery: request.target, requestHeaders })) return false
+  const operation = view.decodedOperation(ref)
+  if (!operation.ok || !operation.value.isReadOperation) return false
+  if (request.body !== null && request.body !== '') return false
+  const sent = view.rawBodyText(ref, 'request')
+  if ('kind' in sent ? sent.suffix !== 'envelope_absent' : view.read(sent) !== '') return false
+  const linesOf = (name: string): number | null => {
+    const lines = view.wireHeaders(ref, 'response', name)
+    return 'kind' in lines ? null : lines.length
+  }
+  // A fact graph folds an unrecorded header plane to an empty one: only a header it does show proves the others absent.
+  if (!linesOf('content-type')) return false
+  if (['set-cookie', 'location', 'refresh'].some(name => linesOf(name) !== 0)) return false
+  const status = foldStatus(view.read(view.status(ref)))
+  if (outcomeIsRedirect(status) || view.envelope(ref).kind !== 'complete') return false
+  if (outcomeIsDeniedOrNotFound(status)) return true
+  const query = view.queryPairs(ref)
+  const namedQuery =
+    query.ok && (query.value.length === 0 || scope.listedTargets.has(request.target))
+  const confined =
+    principal === scope.owner ||
+    (principal === scope.prober && request.target === scope.controlTarget)
+  return outcomeIsWholeOk(status) && namedQuery && confined && servesContent(view, ref)
+}
+
 const refuse = (code: UniverseIsolationRejectCode): UniverseIsolationResult =>
   Object.freeze({ kind: 'refused', code })
 
@@ -147,9 +222,6 @@ export function evaluateUniverseIsolation(input: UniverseIsolationInput): Univer
   if (located.ok && located.value.isReadOperation) listed.add(ownerLocatorRef)
   if (live) listed.add(live.ownerReadsSiblingO0Ref).add(live.preBirthSiblingDeniedRef)
   const window = { open: ownerPlantRef, close: probeRef }
-  if ([...refs].some(r => !listed.has(r) && foldPlacementForVeto(view.placeIn(r, window))))
-    return refuse(live ? 'canonical_unlisted_hop' : 'in_fork_intervening_mutation')
-
   const before = ledger.slice(0, ledger.indexOf(probe))
   const mints = (s: ValueProvenance): boolean =>
     s.kind === 'server_minted' && (s.at === ownerPlantRef || s.at === ownerLocatorRef)
@@ -157,6 +229,23 @@ export function evaluateUniverseIsolation(input: UniverseIsolationInput): Univer
     template.bornInRoundAddressAtoms.includes(atom) &&
     (mints(firstCreateMint(view, atom, before, prober, 'credited')) ||
       mints(firstSight(view, atom, before, prober)))
+  const inWindow = (r: Ref): boolean => foldPlacementForVeto(view.placeIn(r, window))
+  const unlisted = [...refs].filter(r => !listed.has(r) && inWindow(r))
+  if (unlisted.length > 0) {
+    if (live) return refuse('canonical_unlisted_hop')
+    const listedTargets = new Set([...listed].flatMap(r => (r ? (at(r)?.request.target ?? []) : [])))
+    const scope = { owner, prober, controlTarget: control.request.target, listedTargets }
+    // A cited control that is no swap of the probe may itself be the redeemed link: in the window it vouches for nothing.
+    const swaps = addressSwaps(control.request, probe.request)
+    const templated = !!swaps?.length && swaps.every(born)
+    return refuse(
+      (templated || !inWindow(control.ref)) &&
+        unlisted.every(r => isNonMutatingSafeRead(view, at(r), scope))
+        ? 'in_fork_intervening_safe_read'
+        : 'in_fork_intervening_mutation',
+    )
+  }
+
   if (live) {
     const mode = isReplaySafeReadMethod(probe.request.method) ? 'read' : 'write'
     if (originQuiesceReject(live.exclusiveWindowQuiesce.mutations, mode) !== null)

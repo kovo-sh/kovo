@@ -248,7 +248,7 @@ test('collectionScopedForeignSighting: the prober sighting /events/1 is no sight
   // Clean twin: the prober earlier read an entry 1 page (the same collection): a foreign sighting vetoes.
   assert.equal(
     verdict(entries([visit('/t/tenant-b/p/9/events/5/entries/1')])),
-    'authz_effect/in_fork_intervening_mutation',
+    'authz_effect/in_fork_intervening_safe_read',
   )
   // Clean twin: a listing linking `/entries/1` (the same collection) vetoes too.
   const listed = visit(
@@ -259,7 +259,7 @@ test('collectionScopedForeignSighting: the prober sighting /events/1 is no sight
   // Clean twin: an id-key plane (`entry_id=1`) is never collection-scoped.
   assert.equal(
     verdict(entries([visit('/t/tenant-b/p/9/events/1/overview?entry_id=1')])),
-    'authz_effect/in_fork_intervening_mutation',
+    'authz_effect/in_fork_intervening_safe_read',
   )
 })
 

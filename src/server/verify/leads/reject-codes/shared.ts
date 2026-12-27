@@ -127,6 +127,7 @@ const KERNEL = {
   round_ledger_unsealed: 'script_defect',
   round_arms_unbound: 'flash_suppliable',
   in_fork_intervening_mutation: 'flash_suppliable',
+  in_fork_intervening_safe_read: 'flash_suppliable',
   canonical_unlisted_hop: 'flash_suppliable',
   canonical_window_unquiesced: 'flash_suppliable',
   canonical_sibling_control_unproven: 'flash_suppliable',

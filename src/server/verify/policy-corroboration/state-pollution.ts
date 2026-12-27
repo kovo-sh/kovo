@@ -73,6 +73,8 @@ const POLLUTION_CODES: Readonly<Record<string, PollutionScope>> = {
   intervening_victim_mutation: 'round_state',
   denied_commit_intervening_mutation: 'round_state',
   // AuthZ kernel closed round: one refusal on a fork and on the live target. A hop the round did not name ran in the window.
+  // Its sibling `in_fork_intervening_safe_read` is left out: the kernel read every unlisted hop as a plain read or a
+  // refusal, so none moved the round's state. `windowGrantsOf` and `authorityFlipsOf` still scan such a round.
   in_fork_intervening_mutation: 'round_state',
   canonical_unlisted_hop: 'round_state',
   wire_rbac_intervening_hop: 'round_state',
