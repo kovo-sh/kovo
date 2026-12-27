@@ -67,7 +67,7 @@ export interface RootSurfaceHost {
   refusedWrites(): readonly RefusedWriteRow[]
   /** Source directories a verified `file:line` anchor of the run names, sorted (`[]` on a black-box run). */
   anchoredDirs(): readonly string[]
-  /** The checkout's git-tracked directories holding a live code line (`anchored_dirs` total). */
+  /** All checkout directories holding a live code line (`anchored_dirs` total). */
   liveSourceDirs(): LiveSourceDirs
   /** Raw operation, send, spec and route-file counts of the run's surface ledger. */
   surfaceTally(): RouteLedgerTally

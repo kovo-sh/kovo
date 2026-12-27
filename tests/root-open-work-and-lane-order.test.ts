@@ -2,14 +2,14 @@
  * T23 (Rung 1, hermetic, `$0`, < 5s): open work is stated on change, and the review pass argues its cases in order.
  *   (a) `open_leads` / `idle_worker_slots` ride the footer delta only when they change, the coverage file pointer always;
  *   (b) open leads split by the oracle they name;
- *   (c) `anchored_dirs=<n>/<total>` counts git-tracked directories with a live code line, whatever they are called;
+ *   (c) `anchored_dirs=<n>/<total>` counts checkout directories with a live code line, whatever they are called, `.git` or not;
  *   (d) the review pass starts every sealed review first; an independent source case takes a free lane at once, a dependent
  *       one only after its sealed review settled.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
@@ -106,41 +106,77 @@ function checkout(t: TestContext, files: Readonly<Record<string, string>>): stri
   return root
 }
 
-const git = (root: string, ...args: string[]) =>
-  execFileSync('git', ['-C', root, ...args], { stdio: 'ignore' })
-
 describe('(c) anchored_dirs=<n>/<total>', () => {
-  test('counts tracked directories with a live line, never by name', t => {
-    const root = checkout(t, {
-      'main.py': 'run()\n',
-      'vendor/pay.js': 'charge()\n',
-      'node_modules/own/a.js': 'own()\n',
-      'docs/guide.md': 'prose\n',
-      'empty/only.ts': '// a comment\n',
-    })
-    git(root, 'init', '-q')
-    git(root, 'add', '.')
-    mkdirSync(join(root, 'scratch'))
-    writeFileSync(join(root, 'scratch/untracked.js'), 'x()\n')
+  const FILES = {
+    'main.py': 'run()\n',
+    'vendor/pay.js': 'charge()\n',
+    'node_modules/own/a.js': 'own()\n',
+    'docs/guide.md': 'prose\n',
+    'empty/only.ts': '// a comment\n',
+  }
+  const LIVE = ['./', 'node_modules/own/', 'vendor/']
+  const listed = (root: string): string[] => {
     const live = readLiveSourceDirs(root, name => assert.fail(name))
     assert.ok(live.kind === 'listed')
-    assert.deepEqual([...live.dirs].sort(), ['./', 'node_modules/own/', 'vendor/'])
-    const share = anchoredDirShareOf(['docs/', 'scratch/', 'vendor/'], live)
+    return [...live.dirs].sort()
+  }
+
+  test('counts directories with a live line, never by name, with no .git at all', t => {
+    const root = checkout(t, FILES)
+    assert.deepEqual(listed(root), LIVE)
+    const live = readLiveSourceDirs(root, name => assert.fail(name))
+    const share = anchoredDirShareOf(['docs/', 'absent/', 'vendor/'], live)
     assert.equal(renderAnchoredDirs(share), 'anchored_dirs=1/3')
   })
 
-  test('a checkout git cannot list reads unknown, and is counted', t => {
+  test('a real, a corrupt and a pointer-file .git all read the same, and .git itself never counts', t => {
+    const real = checkout(t, FILES)
+    execFileSync('git', ['-C', real, 'init', '-q'], { stdio: 'ignore' })
+    const corrupt = checkout(t, { ...FILES, '.git/hooks/run.js': 'hook()\n' })
+    const pointer = checkout(t, { ...FILES, '.git': 'gitdir: /absent/worktree\n' })
+    const nested = checkout(t, { ...FILES, 'docs/.git': 'gitdir: ../absent\n' })
+    for (const root of [real, corrupt, pointer, nested]) assert.deepEqual(listed(root), LIVE)
+  })
+
+  test('no symlink is entered: neither out of the checkout, nor in a cycle, nor to a file', t => {
+    const outside = checkout(t, { 'lib/out.js': 'out()\n' })
+    const root = checkout(t, { ...FILES, 'links/note.md': 'prose\n' })
+    symlinkSync(join(outside, 'lib'), join(root, 'escape'))
+    symlinkSync(root, join(root, 'links/cycle'))
+    symlinkSync(join(outside, 'lib/out.js'), join(root, 'links/out.js'))
+    assert.deepEqual(listed(root), LIVE)
+  })
+
+  test('a checkout with no live line reads 0; one with no file reads unknown, and is counted', t => {
+    const prose = readLiveSourceDirs(checkout(t, { 'a.md': 'prose\n' }), n => assert.fail(n))
+    assert.equal(renderAnchoredDirs(anchoredDirShareOf(['./'], prose)), 'anchored_dirs=0/0')
     const counters: string[] = []
-    const plain = readLiveSourceDirs(checkout(t, { 'a.js': 'a()\n' }), n => void counters.push(n))
-    const fresh = checkout(t, { 'a.js': 'a()\n' })
-    git(fresh, 'init', '-q')
-    const unborn = readLiveSourceDirs(fresh, n => void counters.push(n))
-    for (const live of [plain, unborn])
-      assert.equal(renderAnchoredDirs(anchoredDirShareOf(['./'], live)), 'anchored_dirs=1/unknown')
-    assert.deepEqual(counters, [
-      'root.live_source_dirs.git_unreadable',
+    const empty = readLiveSourceDirs(checkout(t, {}), n => void counters.push(n))
+    assert.equal(renderAnchoredDirs(anchoredDirShareOf(['./'], empty)), 'anchored_dirs=1/unknown')
+    assert.deepEqual(counters, ['root.live_source_dirs.nothing_tracked'])
+  })
+
+  test('an unreadable directory is counted and the rest is still listed', t => {
+    const counters: string[] = []
+    const count = (n: string) => void counters.push(n)
+    const absent = readLiveSourceDirs(join(checkout(t, {}), 'absent'), count)
+    assert.equal(absent.kind, 'untracked')
+    assert.deepEqual(counters.splice(0), [
+      'root.live_source_dirs.dir_unreadable',
       'root.live_source_dirs.nothing_tracked',
     ])
+    if (process.getuid?.() === 0)
+      return t.diagnostic('root reads mode 000: subdirectory case not run')
+    const root = checkout(t, { ...FILES, 'locked/a.js': 'a()\n' })
+    chmodSync(join(root, 'locked'), 0o000)
+    try {
+      const live = readLiveSourceDirs(root, count)
+      assert.ok(live.kind === 'listed')
+      assert.deepEqual([...live.dirs].sort(), LIVE)
+    } finally {
+      chmodSync(join(root, 'locked'), 0o700)
+    }
+    assert.deepEqual(counters, ['root.live_source_dirs.dir_unreadable'])
   })
 })
 
