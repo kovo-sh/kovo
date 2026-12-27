@@ -48,12 +48,17 @@ export interface CitationSource {
   readonly liveness: SourceLiveness
 }
 
+/** One submission's answer; `unfinished`: it ends the conversation without a verdict (a rejection repeated verbatim). */
+type VerdictSubmission =
+  | SubmitVerdictCall
+  | { readonly kind: 'unfinished'; readonly invocation: AttorneyInvocation }
+
 export interface VerdictSubmissions {
   /**
-   * Check one raw `submit_verdict` call of a turn that made `turnToolCalls` tool calls in total: `accepted` ends the
-   * conversation, `rejected` is its tool result.
+   * Check one raw `submit_verdict` call of a turn that made `turnToolCalls` tool calls in total: `accepted` and
+   * `unfinished` end the conversation, `rejected` is its tool result.
    */
-  readonly submit: (turnToolCalls: number, rawArguments: string) => SubmitVerdictCall
+  readonly submit: (turnToolCalls: number, rawArguments: string) => VerdictSubmission
   /** One turn's tool calls are all answered; `explored`: a `bash` call was among them. */
   readonly turnEnded: (explored: boolean) => void
   /** What the conversation settles with when it ends without an accepted call. */
@@ -170,7 +175,7 @@ export function createVerdictSubmissions(
       const call = check(turnToolCalls, rawArguments)
       if (call.kind === 'accepted') return call
       if (call.toolResult === standingRejection)
-        return { kind: 'accepted', invocation: unfinished() }
+        return { kind: 'unfinished', invocation: unfinished() }
       turnRejection = call.toolResult
       return call
     },

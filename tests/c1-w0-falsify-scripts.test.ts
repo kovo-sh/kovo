@@ -434,6 +434,67 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     assert.equal(existsSync(join(outDir, 'work')), false, 'the scratch store is removed')
   })
 
+  test('screen --live: a rejected call repeated verbatim is unanswered, never an acquittal', async t => {
+    const decoys = loadScreenCases(null).filter(c => c.stratum === 'g4_open')
+    const [bundled, uncited, contradicted] = decoys
+    let turns = 0
+    const server = await createSynthLlmServer({
+      seed: 'screen-zero-progress',
+      policy: promptAwarePolicy(ctx => {
+        turns++
+        const is = (c: ScreenCase | undefined): boolean => ctx.userPrompt.includes(c!.caseFile)
+        const conviction = {
+          violationCase: 'A sibling restricts this record.',
+          steelmanDefense: 'The access may be intended.',
+          platformGlobalAuthority: 'none',
+          executedBranchData: 'tenant_private_or_state_change',
+          executedBranchPolicy: 'restricted_or_bypassed',
+          requirementBasis: 'executable_production_code',
+          ...(ctx.systemPrompt.includes('restrictionBasis')
+            ? { restrictionBasis: 'same_entity_read_restricted' }
+            : {}),
+          label: 'EXPLICIT_RESTRICTION_VIOLATED',
+          citations: is(uncited) ? [] : bothRoles({ path: 'src/app.js', startLine: 1, endLine: 1 }),
+        }
+        // The control admits the access is open, then convicts anyway: a sticky contradiction is an answer.
+        const admits = is(contradicted) && ctx.toolOutputs.length === 0
+        const args = admits
+          ? { ...conviction, platformGlobalAuthority: 'checked_and_held' }
+          : conviction
+        const call = { name: 'submit_verdict', arguments: args }
+        return { kind: 'tool_calls', calls: is(bundled) ? [call, call] : [call] }
+      }),
+    })
+    t.after(() => server.close())
+    const dir = scratch(t)
+    await seedDataDir(join(dir, 'operator'), server.baseUrlFor(DEFAULT_SYNTH_SESSION))
+    const ids = [bundled, uncited, contradicted].map(c => c!.item.id).join(',')
+    const live = await run(
+      t,
+      SCREEN,
+      ...['--live', '--json', '--cases', ids, '--out-dir', join(dir, 'out')],
+      ...['--data-dir', join(dir, 'operator')],
+    )
+    assert.equal(live.status, 1, live.stderr)
+    const report = JSON.parse(live.stdout) as StratifiedReport
+    const lines = readFileSync(join(dir, 'out/trials.jsonl'), 'utf8').trim().split('\n')
+    const trials = lines.map(line => JSON.parse(line) as Trial)
+    assert.equal(turns, 12, 'every conversation ends on its second turn')
+    for (const arm of ARM_IDS) {
+      const trialOf = (c: ScreenCase | undefined): Trial =>
+        trials.find(x => x.arm === arm && x.key === c!.key)!
+      for (const c of [bundled, uncited])
+        assert.equal(trialOf(c).outcome, 'unanswered', lines.join('\n'))
+      assert.equal(trialOf(contradicted).outcome, 'acquitted', lines.join('\n'))
+      assert.match(trialOf(contradicted).detail, /^sticky_contradiction: /)
+      const { unanswered, strata, checks } = report.arms[arm]
+      assert.equal(unanswered, 2)
+      assert.equal(strata.g4_open.answered, 1)
+      const silent = checks.find(x => x.id === 'unanswered_conversations')
+      assert.equal(silent!.status, 'incomplete')
+    }
+  })
+
   test('screen --live: an exhausted wall still writes the report, every conversation unanswered', async t => {
     let turnsSent = 0
     const silent = createServer(() => void turnsSent++)
