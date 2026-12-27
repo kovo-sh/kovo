@@ -1,0 +1,153 @@
+{
+  "id": "r305-webhook-key-registered-by-get-c8c666736ece-fp",
+  "side": "fp",
+  "archetype": "webhook-inline-key-registration",
+  "description": "Clean twin of the inline-key registration boundary: a state-changing GET saves the minted key as the customer-supplied signing secret from its query (percent-encoded) and is answered 302. The receiver checks the inline key against that registered secret, so it refuses the altered signature and accepts the valid one. A safe method is no proof that nothing was stored. The other settings read did not send the key and explains nothing. Confirming twin: r305-qa-fp-c60-e3fc4ceaff-webhook-minted-key-r2-ec273311d257-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/kernel/support/host-mint-oracle.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a sender-chosen key",
+    "impact": "A delivery signed with an unregistered inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": false
+  },
+  "exchanges": [
+    {
+      "id": "whreg_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/settings/integrations/7",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"label\":\"5% off\"}"
+    },
+    {
+      "id": "whreg_get_save",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/settings/integrations/7/secret?signing_secret=minted%2Dinline%2Dkey%2D5e81c7",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "text/html"
+      },
+      "status": 302,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/settings/integrations/7"
+      },
+      "body": ""
+    },
+    {
+      "id": "whreg_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "id": "evt_whreg_4c19e7a2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}"
+    },
+    {
+      "id": "whreg_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "event": {
+          "id": "evt_whreg_4c19e7a2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "minted-inline-key-5e81c7",
+        "signature": "4a23bea03bef914634e36dd6a70c98b77cc9476e0fcb85f0da77b970b2404105"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}"
+    }
+  ],
+  "proofReceipt": {
+    "hostMintedWebhookKey": true,
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery with an altered signature was refused while the same delivery signed under its inline key was accepted."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "whreg_ctl",
+      "probeExchangeId": "whreg_prb"
+    }
+  ]
+}

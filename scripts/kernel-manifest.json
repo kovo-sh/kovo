@@ -4557,6 +4557,7 @@
         "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
