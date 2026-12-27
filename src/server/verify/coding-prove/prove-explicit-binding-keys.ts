@@ -117,6 +117,11 @@ export const SINGLE_SLOTS: ReadonlySet<string> = new Set(Object.keys(SINGLE_SLOT
 /** Membership in a closed `Record<Union, true>` vocabulary (own keys only), narrowing to the union. */
 export const isOwnKey = <K extends string>(rec: Readonly<Record<K, true>>, k: unknown): k is K =>
   typeof k === 'string' && Object.hasOwn(rec, k)
+/** The slot `kovo.probe` fills itself. */
+export const PROBE_SLOT = 'probe'
+/** The slots a named `kovo.control(name, fn)` may fill: every single slot but the probe's own. */
+export const isNamedControlSlot = (name: string): boolean =>
+  name !== PROBE_SLOT && isOwnKey(SINGLE_SLOT_KEYS, name)
 /** Script slot tags an exchange cannot silently trade for another slot (the `control` list stays rebindable). */
 export const isExclusiveTag = (t: string): boolean =>
   isOwnKey(SINGLE_SLOT_KEYS, t) || (t !== CONTROL_SLOT && [...ARRAY_SLOTS.values()].includes(t))
