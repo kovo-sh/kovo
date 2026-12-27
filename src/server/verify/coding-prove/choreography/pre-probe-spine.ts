@@ -24,6 +24,8 @@
  *   true finding. A `delete` arms them only with a third-tenant peer (the settlement's required `outsider`); without one
  *   its anonymous control is sent only when the owner object is held by a typed custody premise (C93 W0-D), since a
  *   premise-less destructive replay could only spend the target of a round that can never confirm.
+ *   A round replayed for its DB bracket's peer (`bracketPeer: 'required'`) sends no CONTROL_FIRST set: the bracket sends the
+ *   anonymous and peer controls itself, and a served owner read inside its window vetoes the DB row diff.
  *
  * Same-tenant RBAC: the destructive probe's anonymous control (a `DELETE`, or a disposable-twin form `POST` after its
  * `twin_disposal_read`).
@@ -147,7 +149,9 @@ const anonArmOf = (
 async function runTenancyWriteSpine(spine: Spine, mode: TenancyWriteMode): Promise<void> {
   const { core, state, hop, decoded, lanes, onCounter } = spine
   // A replay-safe probe (a GET state change) has no CONTROL_FIRST set.
-  const anchor = isReplaySafeReadMethod(hop.method) ? null : await controlFirstAnchorOf(spine)
+  const isBracketed = state.bracketPeer === 'required' && dbBracketWindowOpen(state)
+  const anchor =
+    isReplaySafeReadMethod(hop.method) || isBracketed ? null : await controlFirstAnchorOf(spine)
   if (mode === 'write')
     await sendArms(spine, attackerBaselineArm(core, state, hop, decoded), lanes.hop)
   const set = anchor === null ? null : await controlFirstSetOf(spine, mode, anchor)

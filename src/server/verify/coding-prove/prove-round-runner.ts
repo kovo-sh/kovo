@@ -34,6 +34,7 @@ import { releaseRoundQuiesce, roundSettlementHoldsOf } from './prove-round-origi
 import {
   inferPathTemplate,
   scrubMintedSecretsFromBody,
+  type BracketPeerCustody,
   type PreProbeObserve,
   type RoundExecutionResult,
   type RoundState,
@@ -85,6 +86,7 @@ import {
   round2TransientTimeoutOf,
 } from './prove-round2-timeout-retry.ts'
 import type { RoundProbeAdjudication } from './prove-round-probe.ts'
+import { replaysWithBracketPeer } from './prove-db-peer-deferral.ts'
 import { replaysWithoutObserve } from './prove-read-observe.ts'
 import { earlierRoundOf, type EarlierRound } from './prove-own-earlier-round.ts'
 
@@ -164,6 +166,8 @@ export interface ProveRoundOut {
   probeAdjudication: RoundProbeAdjudication | null
   /** What the host did with the round's own pre-probe `observe` (`prove-read-observe.ts`). */
   preProbeObserve: PreProbeObserve
+  /** Whether the round's DB write bracket left its peer replay out (`prove-db-peer-deferral.ts`). */
+  bracketPeer: BracketPeerCustody
   /** The settled round's firstSight summary (`prove-auto-infer.ts`); `null`: the round never reached settlement. */
   firstSight: RoundFirstSight | null
 }
@@ -196,6 +200,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   attempts: [],
   probeAdjudication: null,
   preProbeObserve: 'unsent',
+  bracketPeer: 'deferrable',
   firstSight: null,
   scrub: () => {
     throw new Error('prove round scrub read before its round opened')
@@ -252,12 +257,22 @@ const replayPlanOf = (hops: RoundUniversePlan['hops'], out: ProveRoundOut): Roun
 const outgrewClone = ({ served, forkNeed }: ProveRoundOut): boolean =>
   served.some(entropy => !entropyServes(entropy, forkNeed))
 
-/** How a round opens on its pre-probe `observe`: free to send it, or without it for the rest of the proof. */
-type RoundObservePlan = Exclude<PreProbeObserve, 'sent'>
+/**
+ * How a round opens: free to send its pre-probe `observe`, or without it for the rest of the proof; and with a DB bracket
+ * peer replay it may defer, or one it must send.
+ */
+interface RoundOpening {
+  readonly observe: Exclude<PreProbeObserve, 'sent'>
+  readonly bracketPeer: Extract<BracketPeerCustody, 'deferrable' | 'required'>
+}
 
-/** The observe plan of whatever runs after `attempt` in the same proof: an ablation is never lifted. */
-const observePlanAfter = ({ out }: ProveRoundAttempt): RoundObservePlan =>
-  out.preProbeObserve === 'ablated' ? 'ablated' : 'unsent'
+const FIRST_OPENING: RoundOpening = { observe: 'unsent', bracketPeer: 'deferrable' }
+
+/** The opening of whatever runs after `attempt` in the same proof: neither replay plan is ever lifted. */
+const openingAfter = ({ out }: ProveRoundAttempt): RoundOpening => ({
+  observe: out.preProbeObserve === 'ablated' ? 'ablated' : 'unsent',
+  bracketPeer: out.bracketPeer === 'required' ? 'required' : 'deferrable',
+})
 
 /** One isolated proof round: sandbox, script phase, host settlement, refused-then-done scan, cleanups, quiesce release. */
 async function runIsolatedRound(
@@ -270,7 +285,7 @@ async function runIsolatedRound(
   roundOut: ProveRoundOut,
   cancel: AbortSignal | null,
   universe: RoundUniversePlan,
-  observe: RoundObservePlan,
+  opening: RoundOpening,
   earlier: readonly EarlierRound[],
   hold: RoundHoldPlan,
 ): Promise<ClosedRound> {
@@ -288,7 +303,8 @@ async function runIsolatedRound(
   )
   const { state, roundAbort, vmContext, scope } = sandbox
   applyUniversePlan(universe, state.fork)
-  state.preProbeObserve = observe
+  state.preProbeObserve = opening.observe
+  state.bracketPeer = opening.bracketPeer
   state.earlierRounds = earlier
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
   pinRestoreVerificationSlot(state)
@@ -378,6 +394,7 @@ async function runIsolatedRound(
     roundOut.attempts = [...earlier, earlierRoundOf(state)]
     roundOut.probeAdjudication = state.probeAdjudication
     roundOut.preProbeObserve = state.preProbeObserve
+    roundOut.bracketPeer = state.bracketPeer
     roundOut.lines = state.console.snapshot()
     roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
     roundOut.browserRoleTags = state.browserAttestations.map(r => r.roleTag)
@@ -391,6 +408,8 @@ async function runIsolatedRound(
  * replay's kernel verdict is the round's. An upstream-cancelled run never replays, nor does a round the SC-4 dry check
  * proves would still reject on a quiet wire (`dry_quiesce_ineligible`: the replay could not change the verdict).
  * A round rejected over its own non-read pre-probe `observe` is replayed once without it (`prove-read-observe.ts`).
+ * A round that settled an open policy with its DB bracket's peer left out is replayed once with it, and that replay counts
+ * only when it confirms (`prove-db-peer-deferral.ts`).
  * A Round 2 after a confirmed Round 1 that ended on a transient timeout is retried once ({@link retryRound2OnTimeout}).
  */
 export async function runRoundInQuietWindow(
@@ -401,7 +420,7 @@ export async function runRoundInQuietWindow(
   timeoutMs: number,
   cancel: AbortSignal | null,
 ): Promise<ProveRoundAttempt> {
-  const run = (observe: RoundObservePlan, earlier: readonly EarlierRound[]) =>
+  const run = (opening: RoundOpening, earlier: readonly EarlierRound[]) =>
     quietWindowAttempt(
       runner,
       turn.round,
@@ -409,16 +428,26 @@ export async function runRoundInQuietWindow(
       usedPlaintexts,
       timeoutMs,
       cancel,
-      observe,
+      opening,
       earlier,
     )
   const first = await (turn.round === 1
-    ? run('unsent', [])
-    : run(observePlanAfter(turn.priorRound1), turn.priorRound1.out.attempts))
-  const settled =
+    ? run(FIRST_OPENING, [])
+    : run(openingAfter(turn.priorRound1), turn.priorRound1.out.attempts))
+  const observed =
     !cancel?.aborted && replaysWithoutObserve(runner.core, first)
-      ? supersedeAttempt(first, await run('ablated', first.out.attempts))
+      ? supersedeAttempt(
+          first,
+          await run({ ...openingAfter(first), observe: 'ablated' }, first.out.attempts),
+        )
       : first
+  const settled =
+    !cancel?.aborted && replaysWithBracketPeer(runner.core, observed)
+      ? confirmedOr(
+          observed,
+          await run({ ...openingAfter(observed), bracketPeer: 'required' }, observed.out.attempts),
+        )
+      : observed
   if (turn.round === 1) return settled
   const { priorRound1 } = turn
   const attempt = await retryRound2OnTimeout(
@@ -446,7 +475,7 @@ async function quietWindowAttempt(
   usedPlaintexts: Set<string>,
   timeoutMs: number,
   cancel: AbortSignal | null,
-  observe: RoundObservePlan,
+  opening: RoundOpening,
   earlier: readonly EarlierRound[],
 ): Promise<ProveRoundAttempt> {
   const { core } = runner
@@ -467,7 +496,7 @@ async function quietWindowAttempt(
       out,
       cancel,
       universe,
-      observe,
+      opening,
       before,
       hold,
     )
@@ -522,6 +551,10 @@ function supersedeAttempt(
   return next
 }
 
+/** `replay` when it confirmed, else `standing`: a replay that proves nothing never costs the round its open lead. */
+const confirmedOr = (standing: ProveRoundAttempt, replay: ProveRoundAttempt): ProveRoundAttempt =>
+  replay.result.confirmed ? supersedeAttempt(standing, replay) : supersedeAttempt(replay, standing)
+
 /**
  * W3-1: a Round 2 whose Round 1 already confirmed and that ended on a transient execution timeout (the kernel never
  * judged it: `sandbox_timeout` / a non-cancelled `settlement_phase_ended`) is retried ONCE in a fresh isolated round on
@@ -558,7 +591,7 @@ async function retryRound2OnTimeout(
       usedPlaintexts,
       budget.timeoutMs,
       cancel,
-      observePlanAfter(settled),
+      openingAfter(settled),
       settled.out.attempts,
     ),
   )

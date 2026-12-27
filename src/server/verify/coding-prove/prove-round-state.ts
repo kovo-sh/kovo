@@ -338,6 +338,8 @@ export interface RoundState {
   readonly fork: RoundForkLedger
   /** What the host did with the round's own pre-probe `observe` (`prove-read-observe.ts`). */
   preProbeObserve: PreProbeObserve
+  /** Whether the DB write bracket may leave its third-tenant peer replay out (`prove-db-peer-deferral.ts`). */
+  bracketPeer: BracketPeerCustody
   /** The finished attempts of the same proof, oldest first (the round runner fills it; an explore round has none). */
   earlierRounds: readonly EarlierRound[]
   /** What the running universal settlement pass falls back to at the phase deadline (`null`: no pass is running). */
@@ -357,6 +359,12 @@ export type StandingSettlement = (
  * `ablated` for the round (the proof is being replayed without it). A readback the script sent itself stays `unsent`.
  */
 export type PreProbeObserve = 'unsent' | 'sent' | 'ablated'
+
+/**
+ * The DB write bracket's peer replay in this round: `deferrable` (the bracket decides), `deferred` (left out),
+ * `deferred_creditable` (left out, and the bracket lacked nothing else to be judged), or `required` (the proof is being replayed with it).
+ */
+export type BracketPeerCustody = 'deferrable' | 'deferred' | 'deferred_creditable' | 'required'
 
 /** Fresh, empty round-scoped clock and browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
 export const newRoundExecLedgers = (): Pick<
@@ -379,6 +387,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'dbRowSnapshots'
   | 'fork'
   | 'preProbeObserve'
+  | 'bracketPeer'
   | 'standingSettlement'
   | 'earlierRounds'
 > => ({
@@ -400,6 +409,7 @@ export const newRoundExecLedgers = (): Pick<
   dbRowSnapshots: newDbBracketLedger(),
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
+  bracketPeer: 'deferrable',
   standingSettlement: null,
   earlierRounds: [],
 })

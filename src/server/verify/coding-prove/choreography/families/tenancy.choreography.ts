@@ -76,7 +76,9 @@ import { settleBracketedDbRowRead, settleOpenDbRowRead } from '../../prove-db-re
 import {
   dispatchCanarylessRound,
   settleBracketedDbRowDiff,
+  type CanarylessWriteSettlement,
 } from '../../prove-canaryless-write-settlement.ts'
+import { probeMovedCreditableCell } from '../../prove-db-peer-deferral.ts'
 import { vetoConfirmedTenancy } from '../../support/cross-tenant-controls.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
 import { roundFirstSightOf, settlementAdoptedBindings } from '../../prove-auto-infer.ts'
@@ -326,10 +328,15 @@ async function settleBoundTenancy(
   }
   // DJ-DBOP G3b: a canary-less write / delete probe (no probe-carried mutationCanary) shows no write of its own over
   // HTTP; its bracketed DB row diff is judged FIRST, before any host post-probe arm below lands ahead of the peer's
-  // own-row run (`db_row_diff_window_intruded`). Only a confirm returns here: a miss or no bracket leaves the standing.
+  // own-row run (`db_row_diff_window_intruded`). So is a canary write whose bracket shows it moved a cell the DB row diff
+  // may credit. Only a confirm returns here: a miss or no bracket leaves the standing.
   const canarylessWrite = !mutationMint && (mode === 'write' || mode === 'delete')
-  if (canarylessWrite) {
-    const db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
+  let db: CanarylessWriteSettlement | null | undefined
+  if (
+    canarylessWrite ||
+    ((mode === 'write' || mode === 'delete') && probeMovedCreditableCell(state))
+  ) {
+    db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled' && db.result.confirmed) return db.result
   }
   // Same-object anon control (owner id kept verbatim; never a self-vetoing replay of an anonymous read probe).
@@ -384,7 +391,9 @@ async function settleBoundTenancy(
   // owner's own readback shows: that round stays an open policy for the Tier 2 review.
   const isShown = mutationMint !== undefined && responseShows(probe, mutationMint.plaintext)
   if ((mode === 'write' || mode === 'delete') && !canarylessWrite && !isShown) {
-    const db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
+    // Judged at most once: a bracket already judged above relays that verdict.
+    if (db === undefined)
+      db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled' && (db.result.confirmed || code !== EFFECT_POLICY_OPEN))
       return db.result
   }
