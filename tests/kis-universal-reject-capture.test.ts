@@ -55,6 +55,7 @@ import {
 } from './helpers/seam-scan-runtime.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { browserBinding } from './helpers/brokered-visit-driver.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import {
   loopbackKisCapture,
   loopbackProveHost,
@@ -322,7 +323,7 @@ test('causalLeafReasonOf keeps the leaf reason apart from the 3-field verdict', 
 const VIEWER = [{ handle: 'viewer', tenant: 't-a', role: 'member', token: 'sess-viewer-41d0b7' }]
 type BrowserPort = NonNullable<LoopbackProveHostPorts['browserPort']>
 
-/** One rejected browser-only round: two visits, no `user.fetch` hop. */
+/** One rejected browser-only round: two live pages, no `user.fetch` hop. */
 async function browserOnlyGap(t: TestContext, wrap: (inner: BrowserPort) => BrowserPort) {
   const origin = await startJsonFixture(t, VIEWER, () => [200, { page: 'plain' }])
   const { host, factLog } = loopbackProveHost(t, origin, VIEWER, {
@@ -333,8 +334,12 @@ async function browserOnlyGap(t: TestContext, wrap: (inner: BrowserPort) => Brow
     oracle: 'xss_reflected',
     script: `
       const n = kovo.mint('browserExecNonce')
-      await kovo.browser.visit('viewer', '/search?q=plain', { attestationNonce: n, role: 'control' })
-      await kovo.browser.visit('viewer', '/search?q=' + n, { attestationNonce: n, role: 'probe' })`,
+      const open = async q => {
+        const page = await kovo.user('viewer').newPage()
+        await page.goto('/search?q=' + q)
+      }
+      await kovo.control(() => open('plain'))
+      await kovo.probe(() => open(n))`,
   })
   assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
   return { hostGap, factLog }
@@ -355,7 +360,7 @@ test('a browser-only round is sealed on its WireTap document load, never on a pa
   const { read } = persisted(captureHostGapSnapshot(hostGap))
   assert.ok(read.ok, 'unreadable === 0')
 
-  // The same visits whose loads cite no sealed exchange: `finalUrl` alone seals nothing.
+  // The same pages with no WireTap document load: the address a page reports (`finalUrl`) alone seals nothing.
   const unsealed = await browserOnlyGap(t, inner => send => {
     const port = inner(send)
     if (port.kind !== 'bound') return port
@@ -363,16 +368,13 @@ test('a browser-only round is sealed on its WireTap document load, never on a pa
       ...port,
       forRound: (...args) => {
         const runtime = port.forRound(...args)
-        return {
+        return withRenderedLivePages({
           ...runtime,
           visitPage: async (...visit: Parameters<typeof runtime.visitPage>) => {
-            const result = await runtime.visitPage(...visit)
-            const { documentLoad } = result
-            if (documentLoad === undefined) return result
-            const hops = documentLoad.hops.map(({ exchangeId: _id, ...hop }) => hop)
-            return { ...result, documentLoad: { ...documentLoad, hops } }
+            const { documentLoad: _unobserved, ...result } = await runtime.visitPage(...visit)
+            return result
           },
-        }
+        })
       },
     }
   })

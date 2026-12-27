@@ -336,23 +336,52 @@ async function proveRecords(t: Pick<TestContext, 'after'>, twin: RecordsTwin, sc
 
 const patch = (json: string): string =>
   `kovo.user('alice').fetch('/api/records/${ROWS.victim}', { method: 'PATCH', json: ${json} })`
-/** alice's own read, her write `first`, then her `PATCH` of the victim row, bound as the probe only after it was sent. */
-const thenBound = (first: string): string => `
-  await kovo.user('alice').fetch('/api/records/${ROWS.alice}');
-  await ${first};
-  const r = await ${patch('{ status: 200 }')};
-  kovo.bind({ probe: r });`
-const RETRY = thenBound(patch('{ state: 200 }'))
-const PUT_FIRST = thenBound(
+interface Retry {
+  /** alice's own read, her write `first`, then her `PATCH` of the victim row as the round's probe. */
+  readonly probed: string
+  /** The same requests with no probe marked: whether the later write replaces the bracket is judged on its own (W1). */
+  readonly unmarked: string
+}
+const retryAfter = (first: string): Retry => {
+  const lead = `await kovo.user('alice').fetch('/api/records/${ROWS.alice}');
+  await ${first};`
+  const write = patch('{ status: 200 }')
+  return {
+    probed: `${lead}\n  await kovo.probe(() => ${write});`,
+    unmarked: `${lead}\n  await ${write};`,
+  }
+}
+const RETRY = retryAfter(patch('{ state: 200 }'))
+const PUT_FIRST = retryAfter(
   `kovo.user('alice').fetch('/api/records/${ROWS.victim}', { method: 'PUT', json: {} })`,
 )
-const UNBRACKETED = /db_bracket_probe_unbracketed/
 
-describe('S4 W1: a cleanly refused write yields its DB bracket to the later bound probe', () => {
+/**
+ * The probed and the unmarked run of one retry. The unmarked one is never a probe, so it never confirms; `replaced` is
+ * whether its later write took the bracket over, which only a clean `4xx` that moved no row allows.
+ */
+async function proveRetry(
+  t: Pick<TestContext, 'after'>,
+  twin: RecordsTwin,
+  retry: Retry,
+  replaced: 'replaced' | 'kept',
+) {
+  const unmarked = await proveRecords(t, twin, retry.unmarked)
+  assert.equal(unmarked.out.confirmed, false, unmarked.dump)
+  assert.ok(unmarked.count('db_row_bracket.opened.unclaimed') >= 1, unmarked.dump)
+  const superseded = unmarked.count('db_row_bracket.refused_superseded')
+  if (replaced === 'replaced') assert.ok(superseded >= 1, unmarked.dump)
+  else assert.equal(superseded, 0, unmarked.dump)
+  const probed = await proveRecords(t, twin, retry.probed)
+  // A marked probe always gets a bracket of its own; an earlier write that may have landed is judged by the run veto.
+  assert.ok(probed.count('db_row_bracket.unclaimed_superseded') >= 1, probed.dump)
+  return probed
+}
+
+describe('S4 W1: a cleanly refused write yields its DB bracket to the later write', () => {
   it('vulnerable: a 422, then the same PATCH accepted, confirms on its own controls', async t => {
-    const r = await proveRecords(t, 'vulnerable', RETRY)
+    const r = await proveRetry(t, 'vulnerable', RETRY, 'replaced')
     assert.equal(r.out.confirmed, true, r.dump)
-    assert.ok(r.count('db_row_bracket.refused_superseded') >= 1, r.dump)
     assert.ok(r.count('causal_write.db_row_diff.confirmed') >= 1, r.dump)
     // The replacing bracket sent its own anonymous control: two per round on one method and URL.
     const anon = r.app.hits.filter(h => h === `anonymous PATCH /api/records/${ROWS.victim}`)
@@ -360,45 +389,42 @@ describe('S4 W1: a cleanly refused write yields its DB bracket to the later boun
   })
 
   it('vulnerable: a 405 on another method, then the PATCH, confirms', async t => {
-    const r = await proveRecords(t, 'vulnerable', PUT_FIRST)
+    const r = await proveRetry(t, 'vulnerable', PUT_FIRST, 'replaced')
     assert.equal(r.out.confirmed, true, r.dump)
-    assert.ok(r.count('db_row_bracket.refused_superseded') >= 1, r.dump)
   })
 
   it('clean twin: the tenant-scoped app refuses the retry too', async t => {
-    const r = await proveRecords(t, 'clean', RETRY)
-    assert.ok(r.count('db_row_bracket.refused_superseded') >= 1, r.dump)
+    const r = await proveRetry(t, 'clean', RETRY, 'replaced')
     assertRejected(r, 'causal_boundary_uncontrolled', /primitive:db_row_diff_probe_not_served\b/)
   })
 
   it('clean twin: a no-op 200 bracketed after a 405 credits nothing', async t => {
-    const r = await proveRecords(t, 'noop_200', PUT_FIRST)
-    assert.ok(r.count('db_row_bracket.refused_superseded') >= 1, r.dump)
+    const r = await proveRetry(t, 'noop_200', PUT_FIRST, 'replaced')
     assertRejected(r, 'causal_boundary_uncontrolled', /primitive:db_row_diff_control_not_denied\b/)
   })
 
   it('fail closed: a no-op 200 moves no row, yet its bracket is never replaced', async t => {
-    const r = await proveRecords(t, 'noop_200', RETRY)
-    assert.equal(r.count('db_row_bracket.refused_superseded'), 0, r.dump)
-    assertRejected(r, 'causal_write_unarmed', UNBRACKETED)
+    const r = await proveRetry(t, 'noop_200', RETRY, 'kept')
+    assertRejected(r, 'causal_boundary_uncontrolled', /primitive:db_row_diff_control_not_denied\b/)
   })
 
-  it('fail closed: a served (2xx) write keeps its bracket', async t => {
-    const r = await proveRecords(t, 'vulnerable', thenBound(patch('{ status: 150 }')))
-    assert.equal(r.count('db_row_bracket.refused_superseded'), 0, r.dump)
-    assertRejected(r, 'causal_write_unarmed', UNBRACKETED)
+  it('fail closed: a served (2xx) write keeps its bracket and vetoes the later probe', async t => {
+    const r = await proveRetry(t, 'vulnerable', retryAfter(patch('{ status: 150 }')), 'kept')
+    assertRejected(r, 'causal_boundary_uncontrolled', /primitive:db_row_diff_actor_prior_write\b/)
   })
 
-  it('fail closed: a redirected (3xx) write keeps its bracket', async t => {
-    const r = await proveRecords(t, 'redirect_first', RETRY)
-    assert.equal(r.count('db_row_bracket.refused_superseded'), 0, r.dump)
-    assertRejected(r, 'causal_write_unarmed', UNBRACKETED)
+  it('fail closed: a redirected (3xx) write keeps its bracket and vetoes the later probe', async t => {
+    const r = await proveRetry(t, 'redirect_first', RETRY, 'kept')
+    assertRejected(r, 'causal_boundary_uncontrolled', /primitive:db_row_diff_actor_prior_write\b/)
   })
 
-  it('fail closed: a 4xx that moved the row keeps its bracket', async t => {
-    const r = await proveRecords(t, 'audited_422', RETRY)
-    assert.equal(r.count('db_row_bracket.refused_superseded'), 0, r.dump)
-    assertRejected(r, 'causal_write_unarmed', UNBRACKETED)
+  it('fail closed: a 4xx that moved the row keeps its bracket and never confirms the later probe', async t => {
+    const r = await proveRetry(t, 'audited_422', RETRY, 'kept')
+    assertRejected(
+      r,
+      'causal_boundary_uncontrolled',
+      /primitive:db_row_diff_row_owner_unattested\b/,
+    )
   })
 })
 

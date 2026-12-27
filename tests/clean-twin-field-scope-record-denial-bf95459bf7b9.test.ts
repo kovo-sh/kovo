@@ -82,12 +82,11 @@ test('TP twin: a same-tenant 2xx redaction and a cross-tenant 403 beside the lea
 })
 
 const SCRIPT = `const doc = id => '/api/records/' + id
-await kovo.prove({
-  setup: async () => String((await (await kovo.http('ada', 'POST /api/records', { json: { title: kovo.mint('victimCanary') } })).json()).id),
+await kovo.setup(async () => String((await (await kovo.user('ada').fetch('/api/records', { method: 'POST', json: { title: kovo.mint('victimCanary') } })).json()).id))
+await kovo.control(id => kovo.user('ada').fetch(doc(id)))
+await kovo.probe(() => kovo.user('bo').fetch('/api/records'), {
   params: id => ({ objectId: id, fieldPath: 'title' }),
-  control: id => kovo.http('ada', doc(id)),
-  observe: id => kovo.http('bo', doc(id)),
-  probe: id => kovo.http('bo', '/api/records'),
+  observe: id => kovo.user('bo').fetch(doc(id)),
   witness: 'field_scope',
 })`
 

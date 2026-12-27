@@ -224,10 +224,17 @@ function csrfScript(
   await kovo.control('afterRead', () => kovo.user('victim').fetch(url))`
 }
 
-/** The live script never reaches settlement: its phase block refuses the second binding of one slot. */
+/** The live script never reaches settlement: its phase block refuses the call. */
 const refusedByBlock = (out: ProofScriptOutcome, why: RegExp) => {
   assert.equal(out.confirmed, false, `must never confirm: ${brief(out)}`)
   assert.equal(out.reasonCode, 'sandbox_api_misuse', brief(out))
+  assert.match(String(out.hint), why, brief(out))
+}
+
+/** A repeated named control records every request in its slot; settlement refuses to pick one. */
+const refusedAtSettlement = (out: ProofScriptOutcome, why: RegExp) => {
+  assert.equal(out.confirmed, false, `must never confirm: ${brief(out)}`)
+  assert.equal(out.reasonCode, 'missing_protocol_state_custody', brief(out))
   assert.match(String(out.hint), why, brief(out))
 }
 
@@ -296,9 +303,9 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
   it('pin csrf_double_before_read: two beforeRead reads never pick one', async t => {
     const prove = await csrfRuntime(t)
     const again = `await kovo.control('beforeRead', () => kovo.user('victim').fetch(url))`
-    refusedByBlock(
+    refusedAtSettlement(
       await prove(csrfScript({ before: again }), 'clean'),
-      /beforeRead already ran: each control fills its own slot, once/,
+      /slot beforeRead sent 2 requests \(0 state-changing\)/,
     )
     settledRefusal(
       'csrf_bypass',
@@ -312,9 +319,9 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
     const prove = await csrfRuntime(t)
     const victimWrite = `await kovo.control('unauthControl', () => kovo.user('victim').fetch(url, {
       method: 'POST', json: { displayName: 'v-1' } }))`
-    refusedByBlock(
+    refusedAtSettlement(
       await prove(csrfScript({ unauth: victimWrite }), 'clean'),
-      /unauthControl already ran: each control fills its own slot, once/,
+      /slot unauthControl sent requests as anonymous and victim/,
     )
     settledRefusal(
       'csrf_bypass',

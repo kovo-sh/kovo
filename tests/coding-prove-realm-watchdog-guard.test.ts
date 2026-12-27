@@ -10,7 +10,7 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 // `VmRejectionScope.call` (`callInRealm` over a realm-compiled trampoline): a direct host-stack call, or `callInRealm` on
 // the membrane's HOST wrapper of a script callback (its reaction is a host job), runs script code outside the round's V8
 // watchdog, so a spinning callback (or a spinning `message` getter on what it throws) wedges the whole host process.
-// Every bridge is pinned: the `kovo.settle` read, the phase blocks, `afterEach`.
+// Every bridge is pinned: the `kovo.settle` read, the phase blocks, live page options, `afterEach`.
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 const CODING_PROVE_DIR = join(REPO_ROOT, 'src/server/verify/coding-prove')
@@ -41,6 +41,11 @@ const SPINNING_BRIDGES = {
   diffProbeContinuation: [
     `await kovo.control(() => kovo.user('alice').fetch('/r'))
     await kovo.probe(async () => { await 0; for (;;) {} })`,
+    'tenancy_canary',
+    null,
+  ],
+  pageOptionGetter: [
+    `await kovo.user('alice').newPage({ get viewport() { for (;;) {} } })`,
     'tenancy_canary',
     null,
   ],
@@ -100,7 +105,7 @@ const spinningRun = spawnAsync(
 spinningRun.catch(() => undefined)
 
 describe('script callbacks of every kovo.* bridge run under the realm watchdog', () => {
-  it('a spinning settle read / diff arm / afterEach cleanup never wedges the host', async () => {
+  it('a spinning settle read / block arm / page option / afterEach cleanup never wedges the host', async () => {
     const run = await spinningRun
     assert.equal(run.status, 0, `child wedged or crashed (signal=${run.signal}): ${run.stderr}`)
     const out = JSON.parse(run.stdout.trim().split('\n').at(-1) ?? 'null') as Record<
@@ -351,54 +356,51 @@ function parentedSource(rel: string): ts.SourceFile {
 }
 
 describe('static guard: script input is snapshotted at its one host boundary before any host read', () => {
-  /** Browser bridge methods (`createProveBrowserApi`) whose script-supplied parameters are all named `script*`. */
-  const BROWSER_ENTRIES = ['visit', 'session'] as const
+  const MEMBRANE = 'src/server/verify/coding-prove/prove-sandbox-realm-membrane.ts'
 
-  it('kovo.browser methods read script arguments only through browserArgs (snapshotRealmInput)', () => {
-    const file = 'src/server/verify/coding-prove/prove-browser.ts'
-    const sf = parentedSource(file)
-    const methods = new Map<string, ts.MethodDeclaration>()
-    const visit = (node: ts.Node): void => {
-      if (ts.isMethodDeclaration(node) && ts.isIdentifier(node.name))
-        methods.set(node.name.text, node)
-      ts.forEachChild(node, visit)
+  /** The parent of every reference to `name` inside `root` (its own declaration excluded). */
+  function parentsOfReferences(root: ts.Node, name: string): ts.Node[] {
+    const parents: ts.Node[] = []
+    const walk = (node: ts.Node): void => {
+      const declares =
+        ts.isParameter(node.parent) ||
+        (ts.isVariableDeclaration(node.parent) && node.parent.name === node)
+      const named = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node
+      if (ts.isIdentifier(node) && node.text === name && !declares && !named)
+        parents.push(node.parent)
+      ts.forEachChild(node, walk)
     }
-    visit(sf)
-    for (const name of BROWSER_ENTRIES) {
-      const method = methods.get(name)
-      assert.ok(method?.body, `${name} exists in ${file}`)
-      const params = method.parameters.map(p => (ts.isIdentifier(p.name) ? p.name.text : ''))
-      assert.ok(
-        params.length > 0 && params.every(p => p.startsWith('script')),
-        `${name} names every script argument script*`,
-      )
-      for (const param of params) {
-        const refs: ts.Identifier[] = []
-        const walk = (node: ts.Node): void => {
-          if (ts.isIdentifier(node) && node.text === param && !ts.isParameter(node.parent))
-            refs.push(node)
-          ts.forEachChild(node, walk)
-        }
-        walk(method.body)
-        const raw = refs.filter(ref => {
-          const list = ref.parent
-          const call = list.parent
-          return !(
-            ts.isArrayLiteralExpression(list) &&
-            ts.isCallExpression(call) &&
-            call.arguments[0] === list &&
-            ts.isIdentifier(call.expression) &&
-            call.expression.text === 'browserArgs'
-          )
-        })
-        assert.equal(refs.length, 1, `${name}.${param} is snapshotted exactly once`)
-        assert.deepEqual(
-          raw.map(r => sf.getLineAndCharacterOfPosition(r.getStart()).line + 1),
-          [],
-          `${name} reads raw ${param}`,
-        )
-      }
+    ts.forEachChild(root, walk)
+    return parents
+  }
+
+  /** The initializer of the one `const <name> = ...` in `sf`. */
+  function initializerOf(sf: ts.SourceFile, name: string): ts.Expression {
+    const found: ts.Expression[] = []
+    const walk = (node: ts.Node): void => {
+      if (ts.isVariableDeclaration(node) && node.name.getText(sf) === name && node.initializer)
+        found.push(node.initializer)
+      ts.forEachChild(node, walk)
     }
+    walk(sf)
+    assert.equal(found.length, 1, `one ${name} in ${sf.fileName}`)
+    return found[0]!
+  }
+
+  it('every host method (user.fetch, page and locator calls) reads script arguments only as toHostArg copies', () => {
+    const sf = parentedSource(MEMBRANE)
+    // `wrapFn` is the one realm wrapper of a host method: its realm `args` leave it only as `args.map(toHostArg)`.
+    const reads = parentsOfReferences(initializerOf(sf, 'wrapFn'), 'args').map(parent =>
+      parent.parent.getText(sf),
+    )
+    assert.deepEqual(reads, ['args.map(toHostArg)'], 'wrapFn reads a raw realm argument')
+    // Every object argument is the materialized copy (each getter read once, in the realm call frame).
+    const toHostArg = initializerOf(sf, 'toHostArg')
+    assert.ok(ts.isArrowFunction(toHostArg) && ts.isConditionalExpression(toHostArg.body))
+    const object = toHostArg.body.whenFalse
+    assert.ok(ts.isConditionalExpression(object))
+    assert.equal(object.condition.getText(sf), "arg !== null && typeof arg === 'object'")
+    assert.equal(object.whenTrue.getText(sf), 'materializeRealmArgument(arg, argIdentity)')
   })
 
   it('no host code calls a realm Blob / FormData reader (bodies resolve from realm-pushed host snapshots)', () => {

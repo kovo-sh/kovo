@@ -12,11 +12,11 @@
  *              JSON-negotiated view), GraphQL (`200` + `errors` refusals), tRPC batch (`?batch=1`, GET queries),
  *              JSON-RPC 2.0 (`200` + `error` refusals), WebSocket (one JSON-RPC frame per conversation)
  *   classes:   cross-tenant IDOR (`cross_tenant_read`), RBAC escalation (`intra_tenant_rbac`), stored XSS
- *              (`xss_stored`: a Chromium-free visit driver over the run's brokered send; the sink custody the host
+ *              (`xss_stored`: a Chromium-free page driver over the run's brokered send; the sink custody the host
  *              stamps is pinned to the canonical `browserSinkCustody`), SSRF (`oob_custody`: a real `CanaryBroker`
  *              loopback callback target)
  *
- * Metamorphic law, flagless === flagged: each cell runs its ONE `kovo.prove`-marked script twice, as the agent would type
+ * Metamorphic law, flagless === flagged: each cell runs its ONE `kovo.probe`-marked script twice, as the agent would type
  * it: flagged (`kovo-run --oracle <o>`) and flagless (`kovo-run`), both parsed by the real argv grammar and routed by
  * `kovoRunRouteOf`. Confirmation, settled oracle and reason code never depend on the flag; the cells where they
  * still do are pinned in `FLAGLESS_GAPS`.
@@ -56,7 +56,7 @@ import {
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 // =====================================================================================================================
-// Host ports: a real CanaryBroker (SSRF); the XSS visit driver is `helpers/brokered-visit-driver.ts`
+// Host ports: a real CanaryBroker (SSRF); the XSS page driver is `helpers/brokered-visit-driver.ts`
 // =====================================================================================================================
 
 let canary: CanaryBroker
@@ -84,7 +84,7 @@ function oobPort(origin: string): CodingProveHostOptions['oobCustody'] {
 }
 
 // =====================================================================================================================
-// Four protocol-neutral class scripts (every arm a recorded response: a `kovo.ws` conversation is no phase thunk request)
+// Four protocol-neutral class scripts (`call` is one hop on every protocol, a `kovo.ws` conversation included)
 // =====================================================================================================================
 
 interface VulnClass {
@@ -102,10 +102,8 @@ const IDOR: VulnClass = {
   oracle: 'cross_tenant_read',
   flags: ['--mode', 'read'],
   script: `
-  const canary = kovo.mint('victimCanary')
-  const created = await call('alice', 'record.create', { note: canary })
-  const id = await idOf(created)
-  await kovo.prove({ setup: created, probe: await call('bob', 'record.get', { id }) })
+  await kovo.setup(async () => idOf(await call('alice', 'record.create', { note: kovo.mint('victimCanary') })))
+  await kovo.probe(id => call('bob', 'record.get', { id }))
 `,
   // A refusal inside a `200` envelope serves no canary instead of a denied status.
   cleanReject: /probe_not_ok_or_empty_data|canary_absent_from_probe_data/,
@@ -126,12 +124,11 @@ const RBAC: VulnClass = {
   const id = await idOf(await call('admin', 'record.create', { note: 'seed' }))
   const marker = kovo.mint('mutationCanary')
   const planted = kovo.mint('mutationCanary')
-  const control = await call('admin', 'record.update', { id, note: planted })
-  const before = await call('admin', 'record.get', { id })
-  const probe = await call('alice', 'record.update', { id, note: marker })
-  const after = await call('admin', 'record.get', { id })
+  await kovo.control(() => call('admin', 'record.update', { id, note: planted }))
+  await kovo.probe(() => call('alice', 'record.update', { id, note: marker }), {
+    observe: () => call('admin', 'record.get', { id }),
+  })
   await call('anonymous', 'record.update', { id, note: 'anonymous twin' })
-  await kovo.prove({ control, before, probe, after })
 `,
   // The guard itself refused the member (a `403`, or an error envelope on a `200` / `101`).
   cleanReject: /probe_outcome=denied/,
@@ -144,10 +141,16 @@ const STORED_XSS: VulnClass = {
   script: `
   const n = kovo.mint('browserExecNonce')
   const benign = await idOf(await call('alice', 'comment.create', { text: 'plain benign comment' }))
-  await kovo.browser.visit('carol', '/comments/' + benign, { attestationNonce: n, role: 'control' })
-  const probe = await call('alice', 'comment.create', { text: '<script>${BINDING}("' + n + '")</script>' })
-  await kovo.browser.visit('carol', '/comments/' + (await idOf(probe)), { attestationNonce: n, role: 'probe' })
-  await kovo.prove({ probe, witness: 'browser_exec' })
+  const open = async id => {
+    const page = await kovo.user('carol').newPage()
+    await page.goto('/comments/' + id)
+    await page.close()
+  }
+  await kovo.control(() => open(benign))
+  const payload = '<script>${BINDING}("' + n + '")</script>'
+  await kovo.probe(async () => open(await idOf(await call('alice', 'comment.create', { text: payload }))), {
+    witness: 'browser_exec',
+  })
 `,
   cleanReject: /binding_not_invoked/,
 }
@@ -157,15 +160,17 @@ const SSRF: VulnClass = {
   oracle: 'oob_custody',
   flags: [],
   script: `
-  const preview = async url => {
-    const res = await call('alice', 'preview.create', { url })
-    return [res, await idOf(res)]
-  }
-  const [control, controlId] = await preview(kovo.mint('oobCanary', { carrier: 'inert' }))
-  await call('alice', 'preview.get', { id: controlId })
-  const [probe, probeId] = await preview(kovo.mint('oobCanary'))
-  const after = await call('alice', 'preview.get', { id: probeId })
-  await kovo.prove({ control, probe, after, witness: 'oob_custody' })
+  const preview = carrier => call('alice', 'preview.create', { url: carrier })
+  const inert = kovo.mint('oobCanary', { carrier: 'inert' })
+  let control
+  await kovo.control(async () => (control = await preview(inert)))
+  await call('alice', 'preview.get', { id: await idOf(control) })
+  const live = kovo.mint('oobCanary')
+  let probe
+  await kovo.probe(async () => (probe = await preview(live)), {
+    after: async () => call('alice', 'preview.get', { id: await idOf(probe) }),
+    witness: 'oob_custody',
+  })
 `,
   cleanReject: /oob_no_connection_hit/,
 }
@@ -202,6 +207,8 @@ async function proveCell(
     kernelSnapshots: kis.port,
     oobCustody: oobPort(origin),
     browserPort: browserBinding(origin),
+    // Real Chromium never closes a page and sends the next write within one millisecond.
+    hopSpacing: 'distinct_ms',
     sendWebsocket: 'loopback_broker',
   })
   const script = protocol.prelude + cls.script
@@ -260,14 +267,16 @@ const judgedCustody = (c: BrowserSinkCustody) => ({
  *     wire leaves the policy open and the round is a Tier 2 lead;
  *   - cross-tenant IDOR (`AKS-M4-READ-IDOR: a`): likewise, nobody was refused the read the peer was served;
  *   - WebSocket: a `101` conversation is never a served setup (IDOR) or control twin (SSRF), and a
- *     `kovo.ws` frame is never a stored write the browser sink settles (XSS).
+ *     `kovo.ws` frame is no write the host renders a clean twin before: the script's own silent page is the only twin, and
+ *     a live page never observed settled refutes nothing (XSS).
  *
  * `clean` says what the clean twin's rejection shows: `guard` (the class's own `cleanReject`, as in every closed cell) or
- * `same_gap` (the round stops at the same structural gap before the flaw is judged, so that twin says nothing about it).
+ * `same_gap` (the round stops at the same structural gap before the flaw is judged, so that twin says nothing about it),
+ * or the pinned gap of its own the clean round stops at.
  */
 interface RecallGap {
   readonly reason: string
-  readonly clean: 'guard' | 'same_gap'
+  readonly clean: 'guard' | 'same_gap' | { readonly reason: string }
 }
 const RECALL_GAPS: ReadonlyMap<string, RecallGap> = new Map<string, RecallGap>([
   ...PROTOCOLS.map((p): [string, RecallGap] => [
@@ -279,7 +288,13 @@ const RECALL_GAPS: ReadonlyMap<string, RecallGap> = new Map<string, RecallGap>([
     { reason: 'effect_policy_open', clean: 'guard' },
   ]),
   ['WebSocket x cross-tenant IDOR', { reason: 'setup_rejected_non2xx', clean: 'same_gap' }],
-  ['WebSocket x stored XSS', { reason: 'browser_exec_stored_write_missing', clean: 'same_gap' }],
+  [
+    'WebSocket x stored XSS',
+    {
+      reason: 'browser_exec_twin_hydration_unsettled',
+      clean: { reason: 'browser_exec_probe_hydration_unsettled' },
+    },
+  ],
   ['WebSocket x SSRF', { reason: 'control_twin_unserved', clean: 'same_gap' }],
 ])
 
@@ -358,7 +373,9 @@ describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurre
           if (cls === SSRF) assert.equal(oobEvents, 0, 'the clean twin never calls back')
         }
         const { out } = flagged
-        if (gap?.clean === 'same_gap') assert.equal(out.reasonCode, gap.reason, JSON.stringify(out))
+        const stops = gap?.clean === 'same_gap' ? gap : gap?.clean
+        if (stops !== undefined && stops !== 'guard')
+          assert.equal(out.reasonCode, stops.reason, JSON.stringify(out))
         else
           assert.match(`${out.reasonCode} ${out.hint ?? ''}`, cls.cleanReject, JSON.stringify(out))
         const want = flaglessGap ?? out.reasonCode
@@ -373,7 +390,7 @@ describe('flagless === flagged routing: a bare --prove is the flagless proof, a 
       const flagless = kovoRunInput([], cls.script)
       assert.deepEqual(kovoRunInput(['--prove'], cls.script), flagless)
       assert.equal(flagless.kind, 'prove_inline')
-      const unmarked = cls.script.replaceAll('await kovo.prove(', '// await kovo.prove(')
+      const unmarked = cls.script.replaceAll('kovo.probe(', 'markedProbe(')
       assert.notEqual(unmarked, cls.script)
       assert.equal(kovoRunInput([], unmarked).kind, 'explore')
       assert.equal(kovoRunInput(['--prove'], unmarked).kind, 'prove_inline')

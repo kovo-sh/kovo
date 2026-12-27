@@ -73,8 +73,8 @@ const OOB_SCRIPT = `
 const PROBE_FIRST_SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ probe: await kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }) })
-  kovo.bind({ control: await kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: inert } }) })
+  await kovo.probe(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }))
+  await kovo.control('benignControl', () => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: inert } }))
 `
 
 let broker: CanaryBroker
@@ -369,7 +369,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     assert.equal(resolveOracleRoute('blind_exec')?.settlement, 'blind_exec_sentinel')
   })
 
-  it('T1: probe before bare control rejects control_twin_unordered with control-first advice (TWIN_FIRST)', async () => {
+  it('T1: probe before its benign control rejects control_twin_unordered with control-first advice (TWIN_FIRST)', async () => {
     // P2-2B-5: the causal kernel credits only a control-first twin; a probe-first round is never a confirmation.
     const { outcome } = await proveOob(
       'oob-trailing-vuln',
@@ -431,11 +431,11 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     const script = twoStepScript()
     assert.match(
       script,
-      /oobControlCreated = [^\n]*kovo\.bind\(\{ control: [^\n]*\n[^\n]*kovo\.bind\(\{ afterRead: /,
+      /oobControlCreated = await kovo\.control\(async \(\) => [^\n]*oobInert[^\n]*\nawait kovo\.control\("afterRead", /,
     )
     assert.match(
       script,
-      /oobProbeCreated = \(await kovo\.diff\(\{ probe: [^\n]*\n[^\n]*kovo\.bind\(\{ afterRead: /,
+      /oobProbeCreated = \(await kovo\.probe\(async \(\) => [^\n]*oobLive[^\n]*\)\.probe\nawait kovo\.control\("afterRead", /,
     )
     const { outcome, factLog } = await proveOob(
       'oob-two-step-vuln',

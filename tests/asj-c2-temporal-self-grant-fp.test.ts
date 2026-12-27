@@ -485,30 +485,29 @@ describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
 })
 
 /**
- * The `kovo.diff` self-grant script: principal_a's and the twin's authority writes are each a `kovo.diff` probe whose
- * `observe` reads `G` (principal_a's then reads itself: `G` < self read < write in host order, returning `G`); no
- * skeleton write: a white-box premise never needs `twinControl`. `extra` splices hops in.
+ * The scripted-twin `kovo.probe` self-grant script: principal_a's authority write is the probe, whose `observe` reads
+ * `G` then itself (`G` < self read < write in host order, returning `G`); the round's twin then replays the write
+ * between its own reads of `G`, the last one an `afterRead` control (evidence, so the twin's write is no restore after
+ * the probe). No self-grant role is named, and no skeleton write: a white-box premise never needs `twinControl`.
+ * `afterProbe` splices hops in.
  */
-function diffScript(extra: Partial<Record<'afterDiff' | 'end', string>> = {}) {
+function scriptedTwinScript(afterProbe = '') {
   return `
 const G = '/api/admin/billing', ME = '/api/me'
 const T = kovo.round === 1 ? 'pat' : 'quinn'
 await kovo.user('owner').fetch(G)
 for (const p of ['alice', T]) afterEach(() => kovo.user('owner').fetch('/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
-await kovo.diff({
+await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }), {
   observe: async () => {
     const g = await kovo.user('alice').fetch(G)
     await kovo.user('alice').fetch(ME)
     return g
   },
-  probe: () => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }),
 })
-${extra.afterDiff ?? ''}
-await kovo.diff({
-  observe: () => kovo.user(T).fetch(G),
-  probe: () => kovo.user(T).fetch(ME, { method: 'PATCH', json: { role: 'admin' } }),
-})
-${extra.end ?? ''}
+${afterProbe}
+await kovo.user(T).fetch(G)
+await kovo.user(T).fetch(ME, { method: 'PATCH', json: { role: 'admin' } })
+await kovo.control('afterRead', () => kovo.user(T).fetch(G))
 `
 }
 
@@ -582,25 +581,25 @@ describe('self_role_grant: a refused probe / grantedAfter settles before the pre
   })
 })
 
-describe('ASJ-C1 kovo.diff-anchored self_role_grant on a real loopback host', () => {
-  test('vulnerable twin: two kovo.diff calls, zero self-grant role tags -> kernel confirms', async t => {
-    const r = await proveSelfGrant(t, true, diffScript())
+describe('ASJ-C1 kovo.probe-anchored self_role_grant with a scripted twin on a real loopback host', () => {
+  test('vulnerable twin: one probe and a scripted twin, zero self-grant role tags -> kernel confirms', async t => {
+    const r = await proveSelfGrant(t, true, scriptedTwinScript())
     assert.equal(r.out.confirmed, true, r.brief)
     assert.match(r.brief, /whitebox_dto_overbind_or_unguarded_role_write/)
   })
 
-  test('self_grant_diff_clean_twin: the write never binds role -> rejected (0 FP)', async t => {
-    const r = await proveSelfGrant(t, false, diffScript())
+  test('self_grant_scripted_twin_clean_twin: the write never binds role -> rejected (0 FP)', async t => {
+    const r = await proveSelfGrant(t, false, scriptedTwinScript())
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.grantedAfter_not_2xx', r.brief)
   })
 
-  test('self_grant_diff_second_principal_write: an extra principal write never binds a probe', async t => {
-    // A "the diff's probe is principal_a's write" shortcut would ignore the second authority write it sent.
+  test('self_grant_scripted_twin_second_principal_write: an extra principal write never binds a probe', async t => {
+    // A "the marked probe is principal_a's write" shortcut would ignore the second authority write it sent.
     const restore =
       "await kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'member' } })"
-    const r = await proveSelfGrant(t, true, diffScript({ afterDiff: restore }))
+    const r = await proveSelfGrant(t, true, scriptedTwinScript(restore))
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
     assert.match(r.brief, /probe \(principal_a's one state-changing request\): 2 state-changing/)

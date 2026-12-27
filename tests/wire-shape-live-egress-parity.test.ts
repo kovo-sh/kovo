@@ -1004,10 +1004,10 @@ describe('case 13: fork === live universe under seeded mutations', () => {
       body: "await call('alice', 'audit.list', {})",
     },
     {
-      plane: 'browser (kovo.browser.visit)',
+      plane: 'browser (user.newPage)',
       protocol: 'REST JSON',
       dialed: 'coding_prove.fork.browser_auto_forked',
-      body: "await kovo.browser.visit('carol', '/comments/1')",
+      body: "await (await kovo.user('carol').newPage()).goto('/comments/1')",
     },
     {
       plane: 'auth handshake (loginAs)',
