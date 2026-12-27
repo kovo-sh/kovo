@@ -290,7 +290,8 @@ describe('Root and worker doctrine', () => {
     assert.equal(
       SESSION_OPENING_TAIL.root,
       'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
-        '(one disjoint area each, from unvisited_graph_dirs and route-coverage.json); each worker proves its own leads.',
+        '(one disjoint area each: one cohesive module or directory, from unvisited_graph_dirs and route-coverage.json); ' +
+        'each worker proves its own leads.',
     )
   })
 })

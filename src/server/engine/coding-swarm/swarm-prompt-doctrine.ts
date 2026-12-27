@@ -199,6 +199,8 @@ const ROOT_OPEN_LEADS_LINE =
   'hand them out in parallel with spawn_worker, one area each, before you deep-dive an area alone with bash or run a ' +
   'kovo.prove script yourself; then investigate beside your workers. route-coverage.json names those areas: its ' +
   'unvisited_graph_dirs and its operations still unsent. Hand out areas, not single leads: a worker proves what it finds. ' +
+  'Each spawn_worker call covers one cohesive module or directory, not a bundle of several. When a worker exits while ' +
+  'idle_worker_slots > 0 and disjoint unvisited_graph_dirs remain, spawn a replacement worker on one of those dirs. ' +
   'open_leads are leads no session holds: once their poster stopped, take one with kovo-board claim <lead#>, then ' +
   'prove or acquit it, or pass it to spawn_worker. With max_children=0 no worker ever starts, so take every open lead yourself.'
 
@@ -250,7 +252,8 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root:
     'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
-    '(one disjoint area each, from unvisited_graph_dirs and route-coverage.json); each worker proves its own leads.',
+    '(one disjoint area each: one cohesive module or directory, from unvisited_graph_dirs and route-coverage.json); ' +
+    'each worker proves its own leads.',
   child_verify:
     'Act on your brief now: read your area depth first, post each lead, then prove it live yourself.',
 }

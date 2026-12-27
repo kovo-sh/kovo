@@ -25,6 +25,8 @@ export const AREA_WORKER_LINE =
   'before any live request, read the full call path of the exact route, from routing through middleware and ' +
   'handler to the data access, and make the strongest case that it is safe. A direct guard you read on that path ' +
   'that plainly covers this route and oracle settles nothing yet: note its file:line. ' +
+  'As soon as you observe a live `2xx` on a candidate route, run your first `kovo.prove` script on it; the rest of ' +
+  'the reading can wait. ' +
   'Step B, live proof: first write one minimal two-persona control-vs-variant differential when the lead is AuthZ, ' +
   "on the handler's real HTTP verb, run it with `kovo-run` (`kovo-run --oracle <id>` when the lead names an oracle) " +
   'and mark its probe with `kovo.prove({ setup, control, probe })`: ' +
