@@ -84,6 +84,7 @@ function hostTwins(serial: Reads, parallel: Reads = BURST) {
       },
       fresh: ids[0]!,
       setupChange: { kind: 'unread', reason: 'no_fork_universe' },
+      readbacks: 'script',
       before: ids[1]!,
       prerequisite: null,
       arms: ids.slice(2, 4),
