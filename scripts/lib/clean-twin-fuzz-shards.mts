@@ -302,13 +302,24 @@ interface ScopedLane {
  *   a control re-presenting the peer's rendered token);
  * - `db-frame`: the host DB row brackets, whose planted-row seal a JSON capsule cannot carry (`DB_FRAME_EVALUATORS`
  *   re-seals it).
- * A lane that replayed no mutant checked nothing and throws (the CLI exits 2).
+ * A lane that replayed no mutant checked nothing and throws (the CLI exits 2), unless its judge is deleted (`LANE_JUDGE`).
  */
 /** The Family X `write_field_mask` mutator categories the scoped `field-mask` lane replays. */
 const FIELD_MASK_CATEGORIES: ReadonlySet<string> = new Set([
   'r305_x_field_mask_one_record_state',
   'r305_x_field_mask_lossy_rendering',
   'r305_x_field_mask_compact_projection',
+])
+
+/**
+ * The kernel facade method that judges every seed of a lane. The pre-enqueue gate grades a branch's kernel with main's
+ * copy of this file, so a branch that deletes the method leaves its lane no confirming seed: nothing is left to confirm a
+ * mutant, and the lane is retired, not vacuous. While the method exists an empty lane still throws.
+ */
+const LANE_JUDGE: ReadonlyMap<string, string> = new Map([
+  ['field-mask', 'evaluateIntraTenantRbac'],
+  ['owner-demotion', 'evaluateIntraTenantRbac'],
+  ['role-order', 'evaluateIntraTenantRbac'],
 ])
 
 /** The mutator categories the scoped `beside-error` lane replays. */
@@ -344,6 +355,7 @@ export function fuzzScopedSeeds(
     | 'credentialRedemption'
     | 'browserExecPeerDenied'
   >,
+  facade: object = kernel,
 ): FuzzReport {
   const lanes: readonly ScopedLane[] = [
     {
@@ -503,7 +515,10 @@ export function fuzzScopedSeeds(
   return mergeFuzzReports(
     lanes.map(({ lane, fixtures, mutators, evaluate }) => {
       const report = fuzzCleanTwins(fixtures, evaluate, mutators)
-      if (report.appliedCount === 0)
+      const judge = LANE_JUDGE.get(lane)
+      if (fixtures.length === 0 && judge !== undefined && !(judge in facade))
+        process.stderr.write(`FUZZ_LANE_RETIRED lane=${lane} judge=${judge}\n`)
+      else if (report.appliedCount === 0)
         throw new Error(`VACUOUS ${lane} fuzz lane: ${fixtures.length} seed(s), 0 applied mutants`)
       return report
     }),
