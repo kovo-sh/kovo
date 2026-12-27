@@ -12,9 +12,7 @@ import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import {
-  R305_CL_VARIANTS,
-} from '../scripts/lib/clean-twin-mutators-r305-cl-joined-stream-leaf-8fc70de19adc.mts'
+import { R305_CL_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-cl-joined-stream-leaf-8fc70de19adc.mts'
 import { patchExchanges, type FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'

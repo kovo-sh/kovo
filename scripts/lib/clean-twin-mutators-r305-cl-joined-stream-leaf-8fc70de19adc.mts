@@ -70,7 +70,8 @@ const nameJoinedHandleOfStream =
       x.exchangeId === setupId ? { ...x, ...named } : null,
     )
     const lines = FRAMINGS[framing](JSON.stringify({ workspace: handle }))
-      .split('\n').map(line => `data: ${line}\n`)
+      .split('\n')
+      .map(line => `data: ${line}\n`)
     return insertExchangeBefore(withRoot(s, root), setupId, {
       exchangeId: `${P}-cl-events`,
       origin: probe.origin,

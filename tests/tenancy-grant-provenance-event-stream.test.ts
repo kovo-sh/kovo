@@ -188,8 +188,18 @@ describe('the response leaf plane of an event stream', () => {
   /** `acl::north..wing`: no part between its separators reaches the identifier floor. */
   const JOINED = 'acl::north..wing'
   it('FP pin: every whole leaf of event data that is no single document vetoes, whatever its shape or framing', () => {
-    for (const handle of ['teamworkspace', JOINED, 'ops..north::wing', ':acl:northwing.', 'ann(ops)@acme.io'])
-      for (const leaf of [handle, handle.replace(/[.:@]/, c => `\\u00${c.charCodeAt(0).toString(16)}`), `\\n${handle}\\t`]) {
+    for (const handle of [
+      'teamworkspace',
+      JOINED,
+      'ops..north::wing',
+      ':acl:northwing.',
+      'ann(ops)@acme.io',
+    ])
+      for (const leaf of [
+        handle,
+        handle.replace(/[.:@]/, c => `\\u00${c.charCodeAt(0).toString(16)}`),
+        `\\n${handle}\\t`,
+      ]) {
         const doc = `{"workspace":"${leaf}"}`
         for (const data of [
           `{"seen":true}\ndata: ${doc}`,
@@ -211,7 +221,12 @@ describe('the response leaf plane of an event stream', () => {
   })
 
   it('FP pin: an id with adjacent separators in unquoted text vetoes, and the full stop after it is no part of it', () => {
-    for (const data of [`workspace=${JOINED}`, `Connected as ${JOINED}.`, `<b>${JOINED}</b>`, JOINED])
+    for (const data of [
+      `workspace=${JOINED}`,
+      `Connected as ${JOINED}.`,
+      `<b>${JOINED}</b>`,
+      JOINED,
+    ])
       assert.deepEqual(
         seated(`data: ${data}\n\n`, JOINED),
         { kind: 'prober_identity_in_window_write', exchangeId: 'seat' },
@@ -220,7 +235,10 @@ describe('the response leaf plane of an event stream', () => {
   })
 
   it('TP twin: the owner seating another joined id than the one a stream named raises no veto', () => {
-    for (const data of [`{"seen":true}\ndata: {"workspace":"${JOINED}"}`, `Connected as ${JOINED}.`])
+    for (const data of [
+      `{"seen":true}\ndata: {"workspace":"${JOINED}"}`,
+      `Connected as ${JOINED}.`,
+    ])
       for (const other of ['acl::south..wing', 'acl::north..wings', 'acl::northwing'])
         assert.equal(seated(`data: ${data}\n\n`, other), null, `${data} ${other}`)
   })
