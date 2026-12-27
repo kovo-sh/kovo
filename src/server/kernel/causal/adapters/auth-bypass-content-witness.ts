@@ -14,7 +14,7 @@
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import { decodeHtmlWireCharRefs } from '../../../core/http/html-wire-codec.ts'
 import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
-import { parseWireJsonText } from '../../../core/json/wire-json.ts'
+import { creditReading, parseWireJsonText } from '../../../core/json/wire-json.ts'
 import type { WireCredentialProvenance } from '../../../core/ports/kernel-host-ports.ts'
 import type { MintedCanaryInput } from '../../fact-graph/types.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
@@ -162,11 +162,17 @@ function sends(hop: RunEntry, value: string): boolean {
 const holds = (text: string, value: string): boolean =>
   text.toLowerCase().includes(value.toLowerCase())
 
+/** The characters a run of JSON escapes spells; a run without one lossless reading stays as written. */
+const jsonUnescaped = (run: string): string => {
+  const read = creditReading(parseWireJsonText(`"${run}"`))?.value
+  return typeof read === 'string' ? read : run
+}
+
 /** Whether an answer shows `value` in any spelling: raw, or out of JSON escapes, HTML references or CSV quotes. */
 const shows = (text: string, value: string): boolean =>
   [
     text,
-    text.replace(JSON_ESCAPES, run => String(JSON.parse(`"${run}"`))),
+    text.replace(JSON_ESCAPES, jsonUnescaped),
     decodeHtmlWireCharRefs(text),
     text.replaceAll('""', '"'),
   ].some(t => holds(t, value))
