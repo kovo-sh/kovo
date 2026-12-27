@@ -2,7 +2,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { PlannedLead, ReviewPacket, ReviewPlan } from '../../observability/post-loop-review.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import type { BoardLeadPost, ReviewIntake } from './unified-intake.ts'
+import { exclusionDetailOf, type BoardLeadPost, type ReviewIntake } from './unified-intake.ts'
 
 /** A case that got a brief, and the intake entry it came from. */
 interface PlannedCase extends ReviewPacket {
@@ -57,7 +57,7 @@ export function reviewPlanOf(
       case 'refused':
         return rowOf(entry.lead.id, skipped(entry.refusal.reason, entry.refusal.detail))
       case 'excluded':
-        return rowOf(entry.sourceLeadRef, skipped(entry.reason))
+        return rowOf(entry.sourceLeadRef, skipped(entry.reason, exclusionDetailOf(entry)))
       case 'snapshot_unresolved':
         return rowOf(entry.lead.id, skipped('snapshot_unresolved'))
       default:

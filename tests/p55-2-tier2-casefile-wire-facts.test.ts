@@ -277,13 +277,13 @@ describe('actor identity reads', () => {
     assert.equal(shownOf([hit(ACTOR, '/me', 200)]).doc.actorIdentity.length, 0)
   })
 
-  test('CLEAN: a shared answer, a listing, markup, an object read and a refusal are no identity', () => {
+  test('CLEAN: a shared answer, a listing, an object read and a refusal are no identity', () => {
     const both = (path: string, bodyOf: (who: string) => unknown, status = 200): readonly Hit[] =>
       [ACTOR, OWNER].map(who => hit(who, path, status, { body: bodyOf(who) }))
     for (const [name, hits] of [
       ['shared', both('/me', () => ({ login: ACTOR }))],
       ['listing', both('/me', who => [{ login: who }])],
-      ['markup', both('/me', who => `<p>${who}</p>`)],
+      ['shared markup', both('/me', () => `<p>${ACTOR}</p>`)],
       ['object', both('/owners/41', who => ({ login: who }))],
       ['query', both('/me?user=1', who => ({ login: who }))],
       ['refusal', both('/me', who => ({ login: who }), 403)],

@@ -23,7 +23,12 @@ export interface LeadAbstention {
 export type LeadJudgedOutcome =
   | { readonly kind: 'judged' }
   | { readonly kind: 'abstain'; readonly abstention: LeadAbstention }
-  | { readonly kind: 'source_excluded'; readonly reason: SourceReviewExclusion }
+  | {
+      readonly kind: 'source_excluded'
+      readonly reason: SourceReviewExclusion
+      /** What the host recorded behind it (`exclusionDetailOf`). */
+      readonly detail: string | null
+    }
   | { readonly kind: 'suspected'; readonly reason: 'snapshot_unresolved' }
   | { readonly kind: 'unsettled'; readonly reason: 'wall_exhausted' }
   | { readonly kind: 'faulted'; readonly reason: 'lead_fault' }
@@ -94,6 +99,7 @@ export function reviewEndOf(outcome: LeadJudgedOutcome, signal: AbortSignal): Re
       return settled(abstainedReviewOf(reason, detail))
     }
     case 'source_excluded':
+      return settled({ kind: 'skipped', reason: outcome.reason, detail: outcome.detail })
     case 'suspected':
       return settled({ kind: 'skipped', reason: outcome.reason, detail: null })
     case 'unsettled':
