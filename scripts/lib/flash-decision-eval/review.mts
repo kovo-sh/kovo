@@ -262,6 +262,7 @@ function sourceCaseOf(item: G4Case, intake: SourceOnlyCase['origin']['kind']): S
         corroborated: [],
         reviewed: [],
         wireVetoes: [],
+        mounts: [],
         acquitted: new Set(),
         routes: [{ origin, method: item.method, pathTemplate: item.pathTemplate }],
         approvedOrigins: [origin],

@@ -406,7 +406,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
     },
     draw,
   )
-  const intake = withoutAcquitted(candidates, pass.repo.intakeHeadSha, pass.source.acquitted)
+  const intake = withoutAcquitted(candidates, pass.repo.intakeHeadSha, pass.source)
   const decided: LeadJudgedOutcome[] = []
   const sealed: SealedBrief[] = []
   const sourceCases: Extract<ReviewIntake, { kind: 'source_review' }>[] = []
@@ -464,7 +464,8 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
     const brief: AttorneyBrief = { leadId, system, caseFile, priorBodies, verdictTool, ...offer }
     return [{ kind: 'source_only', ...packetOf(brief), entry, case: sourceCase, brief, review }]
   })
-  return { intake, decided, briefed: attorneyLaneOrder(sealed, sources), witnessesSettled }
+  const briefed = attorneyLaneOrder(sealed, sources, pass.source.mounts)
+  return { intake, decided, briefed, witnessesSettled }
 }
 
 /** One attorney conversation, decoded fail closed, with every citation resolved at the pinned intake commit. */
@@ -686,7 +687,9 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     earlier: readonly SourceOutcome[],
   ) => {
     const sameReview = await Promise.all(
-      settling.flatMap(({ sealed, outcome }) => (waitsForSealed(c, sealed) ? [outcome] : [])),
+      settling.flatMap(({ sealed, outcome }) =>
+        waitsForSealed(c, sealed, pass.source.mounts) ? [outcome] : [],
+      ),
     )
     const reason = sealedExclusionOf(sameReview) ?? sourceExclusionOf(await Promise.all(earlier))
     if (pass.signal.aborted) return WALL_EXHAUSTED

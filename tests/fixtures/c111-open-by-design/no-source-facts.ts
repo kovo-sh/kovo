@@ -8,6 +8,7 @@ export const NO_SOURCE_FACTS: Tier2JudgedPass['source'] = {
   corroborated: [],
   reviewed: [],
   wireVetoes: [],
+  mounts: [],
   acquitted: new Set(),
   routes: [],
   approvedOrigins: [],

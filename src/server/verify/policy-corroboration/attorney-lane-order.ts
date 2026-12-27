@@ -3,6 +3,7 @@
  * source-only one. Among the source-only cases, the ones no sealed review may answer run before the ones it may: those
  * are argued only when the sealed review left their question open.
  */
+import type { DeployedMount } from './deployed-mount.ts'
 import { coversOperation, type ReviewedOperationRef } from './unified-intake.ts'
 import { answersQuestion, settledQuestionOf, type ReviewQuestion } from './verdict-facts-shared.ts'
 
@@ -18,9 +19,13 @@ export interface SourceLane {
 }
 
 /** Whether the source-only review waits for the sealed one: same operation, and the sealed review answers its question. */
-export const waitsForSealed = (source: SourceLane, sealed: SealedLane): boolean =>
+export const waitsForSealed = (
+  source: SourceLane,
+  sealed: SealedLane,
+  mounts: readonly DeployedMount[],
+): boolean =>
   answersQuestion(sealed.question, settledQuestionOf(source.case.vulnClass)) &&
-  coversOperation(sealed.lead, source.case.subject)
+  coversOperation(sealed.lead, source.case.subject, mounts)
 
 /**
  * `[...sealed, ...independentSources, ...dependentSources]`, each group in its given order. Two source-only cases of one
@@ -29,7 +34,8 @@ export const waitsForSealed = (source: SourceLane, sealed: SealedLane): boolean 
 export function attorneyLaneOrder<S extends SealedLane, C extends SourceLane>(
   sealed: readonly S[],
   sources: readonly C[],
+  mounts: readonly DeployedMount[],
 ): readonly (S | C)[] {
-  const waits = (c: C): boolean => sealed.some(s => waitsForSealed(c, s))
+  const waits = (c: C): boolean => sealed.some(s => waitsForSealed(c, s, mounts))
   return [...sealed, ...sources.filter(c => !waits(c)), ...sources.filter(waits)]
 }

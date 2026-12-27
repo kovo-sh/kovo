@@ -5,6 +5,7 @@
  *   2. board posts on one operation are one case per contract and actors, carrying every claim: a cross-tenant claim, a
  *      same-tenant role claim and an untagged one are three cases, whichever comes first;
  *   3. a board lead takes its origin from the routes persisted DURING the run, not only the session-open ones.
+ *   4. a board lead spelled without the origin's proved mount prefix names the operation the wire recorded under it.
  * The runner, intake, storage, git intake and span checks are the real ones; only the model behind `AttorneyPort` is
  * scripted.
  */
@@ -21,6 +22,9 @@ import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { writeSurfaceCheckpoint } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import { deployedMountsOf } from '../src/server/verify/policy-corroboration/deployed-mount.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
@@ -99,10 +103,31 @@ async function siblingRun(
   siblingClass: string,
   boardLeads: readonly BoardLeadPost[] = [],
 ) {
+  const { argued, outcomes } = await deployedRun(t, label, siblingClass, boardLeads, {
+    ...{ prefix: '', source: {}, postedAs: 'sealed_route' },
+  })
+  return { argued, outcomes }
+}
+
+/** {@link siblingRun} of an app served under `prefix`, beside the run facts `source` recorded of it. */
+async function deployedRun(
+  t: TestContext,
+  label: string,
+  siblingClass: string,
+  boardLeads: readonly BoardLeadPost[],
+  deployed: {
+    readonly prefix: string
+    readonly source: Partial<SourceReviewFactsOfRun>
+    /** Whether the posts name the sealed lead's operation or the route each carries. */
+    readonly postedAs: 'sealed_route' | 'own_route'
+  },
+) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-contract-dedup-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const item = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
-  const live = g4SnapshotOf(item)
+  const recorded = g4SnapshotOf(item)
+  const facts = recorded.facts.map(f => ({ ...f, path: `${deployed.prefix}${f.path}` }))
+  const live = { ...recorded, facts }
   const [wire] = selectWireLeads({ rows: [{ id: item.id, snapshot: live }], confirmed: [] }).leads
   const sealed = storedLeadOf('contract-dedup', wire!)
   const sibling = {
@@ -124,7 +149,9 @@ async function siblingRun(
     source: {
       ...NO_SOURCE_FACTS,
       approvedOrigins: [g4OriginOf(item.app)],
-      boardLeads: boardLeads.map(p => ({ ...p, route })),
+      ...deployed.source,
+      boardLeads:
+        deployed.postedAs === 'own_route' ? boardLeads : boardLeads.map(p => ({ ...p, route })),
     },
     attorney: {
       argue: async brief => {
@@ -145,7 +172,8 @@ async function siblingRun(
     onProviderStrain: () => () => undefined,
     signal: new AbortController().signal,
   })
-  return { argued, outcomes: summary.outcomes }
+  const acquitted = summary.abstentions.flatMap(a => a.acquittalKey ?? [])
+  return { argued, outcomes: summary.outcomes, acquitted, operationKey: sealed.operationKey }
 }
 
 const post = (id: string, oracle: string | null, route = 'GET /api/docs/{id}'): BoardLeadPost => ({
@@ -392,6 +420,11 @@ const SECOND_ORIGIN = 'http://127.0.0.1:4411'
 
 /** The origin a board lead's Tier 3 row is persisted under; `discovered`: its route is stored after the session opened. */
 async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<string[]> {
+  return (await boardLeadRun(t, discovered, new RunSurfaceLedger())).origins
+}
+
+/** One close reviewing one board lead, over the surface the run saved. */
+async function boardLeadRun(t: TestContext, discovered: boolean, surface: RunSurfaceLedger) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-contract-routes-'))
   const storage = new Store(dir)
   const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN, SECOND_ORIGIN] })
@@ -457,6 +490,7 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
     oracle: 'bola',
     text: 'The read has no owner check.',
   })
+  writeSurfaceCheckpoint({ db: storage.client, runId }, surface.snapshot())
   const cite = { path: 'src/docs.js', startLine: 1, endLine: 1 }
   const review = startPostLoopReview(
     session,
@@ -484,10 +518,175 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
   )
   assert.ok(review !== null)
   await review
-  return storage.listSourceEvidencedFindingsForRun(runId).map(r => r.origin)
+  return {
+    origins: storage.listSourceEvidencedFindingsForRun(runId).map(r => r.origin),
+    provedMounts: graph.trace.get('policy.review.deployed_mounts'),
+  }
 }
 
 test('F-23: a board lead on a route discovered mid-run is reviewed on that route own origin', async t => {
   assert.deepEqual(await boardRowOrigins(t, true), [SECOND_ORIGIN])
   assert.deepEqual(await boardRowOrigins(t, false), [ORIGIN])
+})
+
+const APP = g4OriginOf('workspace-express')
+
+/** The facts a run recorded of one origin: spec base paths, answered requests, routes read from source, browser frames. */
+function surfaceOf(
+  specMounts: readonly string[],
+  over: {
+    readonly answered?: readonly (readonly [path: string, status: number, location?: string])[]
+    readonly sourceRoutes?: readonly string[]
+    readonly browserFrames?: readonly string[]
+  } = {},
+  origin = APP,
+): RunSurfaceLedger {
+  const ledger = new RunSurfaceLedger()
+  const at = (path: string) => ({ origin, method: 'GET', path })
+  for (const path of specMounts) ledger.recordMount({ kind: 'served_spec', origin, path })
+  for (const path of over.sourceRoutes ?? [])
+    ledger.recordDiscovery({ ...at(path), source: 'source_attested' })
+  for (const path of over.browserFrames ?? [])
+    ledger.recordDiscovery({ ...at(path), source: 'wire_index' })
+  for (const [path, status, location] of over.answered ?? [])
+    ledger.recordExchange({
+      ...at(path),
+      ...{ exchangeId: `x${path}`, universe: { kind: 'canonical' }, persona: 'a' },
+      ...{ authenticated: true, status, locationTemplate: location ?? null },
+      ...{ workerId: 'w', roundId: 'r', liveExemplar: null },
+    })
+  return ledger
+}
+
+const mountsIn = (ledger: RunSurfaceLedger) => deployedMountsOf(ledger.snapshot())
+
+/** What a run that serves one app under `/app-ctx` records: the spec base path, and nothing served outside it. */
+const MOUNTED = surfaceOf(['/app-ctx/'], {
+  answered: [
+    ['/', 302, '/app-ctx/'],
+    ['/app-ctx/api/docs/7', 200],
+    ['/api/docs/7', 404],
+  ],
+  sourceRoutes: ['/api/docs/{id}'],
+})
+
+test('TP twin: P54-5b: a board lead spelled without the mount prefix is settled by the mount-prefixed live effect', async t => {
+  const board = [post('bare', 'bola', 'GET /api/docs/{id}')]
+  const mounts = mountsIn(MOUNTED)
+  assert.deepEqual(mounts, [{ origin: APP, prefix: '/app-ctx' }])
+  const run = (label: string, source: Partial<SourceReviewFactsOfRun>) =>
+    deployedRun(t, label, 'bola', board, { prefix: '/app-ctx', source, postedAs: 'own_route' })
+  const open = await run(OPEN, { mounts })
+  assert.equal(open.operationKey, 'GET /app-ctx/api/docs/d1')
+  assert.deepEqual(open.argued, ['sealed'])
+  assert.deepEqual(open.outcomes, {
+    'abstain.label_intentionally_open': 1,
+    'source_excluded.covered_by_live_effect': 2,
+  })
+  const judged = await run(VIOLATED, { mounts })
+  assert.deepEqual(judged.argued, ['sealed'])
+  assert.deepEqual(judged.outcomes, { judged: 1, 'source_excluded.already_corroborated': 2 })
+  // A sealed review that settled nothing leaves the bare lead to its own source review.
+  assert.ok((await run(UNSETTLED, { mounts })).argued.includes('bare'))
+  // Clean twin: with no proved mount the two spellings stay two operations.
+  assert.deepEqual((await run(OPEN, { mounts: [] })).argued.toSorted(), ['bare', 'sealed'])
+})
+
+test('P54-5b: a resumed close drops the bare lead on the cached acquittal or the earlier conviction', async t => {
+  const board = [post('bare', 'bola', 'GET /api/docs/{id}')]
+  const mounts = mountsIn(MOUNTED)
+  const run = (source: Partial<SourceReviewFactsOfRun>) =>
+    deployedRun(t, OPEN, 'bola', board, { prefix: '/app-ctx', source, postedAs: 'own_route' })
+  const acquitted = new Set((await run({ mounts })).acquitted)
+  assert.equal(acquitted.size, 1)
+  const resumed = await run({ mounts, acquitted })
+  assert.deepEqual(resumed.argued, [])
+  assert.deepEqual(resumed.outcomes, {
+    'source_excluded.already_acquitted': 1,
+    'source_excluded.covered_by_live_effect': 2,
+  })
+  assert.deepEqual((await run({ mounts: [], acquitted })).argued, ['bare'])
+
+  const mounted = mountsIn(surfaceOf(['/app-ctx'], {}, ORIGIN))
+  const corroborated = [
+    { origin: ORIGIN, operationKey: 'GET /app-ctx/api/docs/:id', vulnClass: 'bola' },
+  ]
+  const [bare, otherMethod, otherPath] = [
+    post('bare', 'bola'),
+    post('method', 'bola', 'DELETE /api/docs/{id}'),
+    post('path', 'bola', 'GET /docs/{id}'),
+  ]
+  assert.deepEqual(boardIntake([bare, otherMethod, otherPath], { corroborated, mounts: mounted }), [
+    'already_corroborated',
+    ['bola', 'claim method'],
+    ['bola', 'claim path'],
+  ])
+  // Nor does a recorded route whose first segment is a parameter: the prefix is never matched by a wildcard.
+  const tenantScoped = [{ ...corroborated[0]!, operationKey: 'GET /:id/api/docs/:id' }]
+  assert.deepEqual(boardIntake([bare], { corroborated: tenantScoped, mounts: mounted }), [
+    ['bola', 'claim bare'],
+  ])
+  // A mount proved on another origin joins nothing here.
+  const elsewhere = mountsIn(surfaceOf(['/app-ctx'], {}, 'http://127.0.0.1:4412'))
+  assert.equal(elsewhere.length, 1)
+  assert.deepEqual(boardIntake([bare], { corroborated, mounts: elsewhere }), [
+    ['bola', 'claim bare'],
+  ])
+})
+
+test('P54-5b clean twin: a namespace, a version or an ambiguous prefix never joins two operations', async t => {
+  const ambiguous: readonly (readonly [name: string, prefix: string, RunSurfaceLedger])[] = [
+    [
+      'the source spells the namespace',
+      '/admin',
+      surfaceOf(['/admin'], { sourceRoutes: ['/admin/api/docs/{id}'] }),
+    ],
+    [
+      'the root serves its own API',
+      '/admin',
+      surfaceOf(['/admin'], { answered: [['/api/docs/7', 200]] }),
+    ],
+    [
+      'the root refuses, so it exists',
+      '/admin',
+      surfaceOf(['/admin'], { answered: [['/users/7', 403]] }),
+    ],
+    ['the root page is its own', '/admin', surfaceOf(['/admin'], { answered: [['/', 200]] })],
+    [
+      'the browser was sent outside it',
+      '/admin',
+      surfaceOf(['/admin'], { browserFrames: ['/home'] }),
+    ],
+    ['two versions', '/v1', surfaceOf(['/v1', '/v2'])],
+    ['a spec at the root too', '/v1', surfaceOf(['/v1', '/'])],
+    ['no spec names it', '/v1', surfaceOf([], { answered: [['/v1/api/docs/7', 200]] })],
+    ['an id-shaped prefix', '/17', surfaceOf(['/17'])],
+  ]
+  for (const [name, prefix, surface] of ambiguous) {
+    const mounts = mountsIn(surface)
+    assert.deepEqual(mounts, [], name)
+    const board = [post('bare', 'bola', 'GET /api/docs/{id}')]
+    const deployed = { prefix, source: { mounts }, postedAs: 'own_route' } as const
+    const { argued } = await deployedRun(t, OPEN, 'bola', board, deployed)
+    assert.deepEqual(argued.toSorted(), ['bare', 'sealed'], name)
+  }
+  // Under a proved mount only the prefix may differ: a namespace or a version is still another operation.
+  const source = { mounts: mountsIn(MOUNTED) }
+  for (const route of [
+    'GET /admin/api/docs/{id}',
+    'GET /v2/api/docs/{id}',
+    'GET /app-ctx/docs/{id}',
+  ]) {
+    const deployed = { prefix: '/app-ctx', source, postedAs: 'own_route' } as const
+    const board = [post('other', 'bola', route)]
+    const { argued } = await deployedRun(t, OPEN, 'bola', board, deployed)
+    assert.deepEqual(argued.toSorted(), ['other', 'sealed'], route)
+  }
+})
+
+test('P54-5b: the run close reads its mounts from the saved surface checkpoint', async t => {
+  const mounted = await boardLeadRun(t, false, surfaceOf(['/app-ctx'], {}, ORIGIN))
+  // The mount alone settles nothing: the lead has no live effect, so it is still argued.
+  assert.deepEqual(mounted, { origins: [ORIGIN], provedMounts: 1 })
+  assert.equal((await boardLeadRun(t, false, new RunSurfaceLedger())).provedMounts, 0)
 })

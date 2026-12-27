@@ -15,6 +15,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { shownDenialKeysOf } from './case-file.ts'
+import type { DeployedMount } from './deployed-mount.ts'
 import {
   coversOperation,
   type ReviewedOperationRef,
@@ -108,6 +109,12 @@ export function sourceAcquittalKeyOf(intakeHeadSha: string, sourceCase: SourceOn
 const reverifyRequested = (lead: StoredVerificationLead): boolean =>
   lead.operatorDisposition === 'reverify_requested'
 
+/** What an earlier close acquitted, and the run's proved mounts (`SourceReviewFactsOfRun`). */
+interface AcquittalFacts {
+  readonly acquitted: ReadonlySet<string>
+  readonly mounts: readonly DeployedMount[]
+}
+
 /**
  * The intake with every case an earlier close acquitted excluded. A cached sealed acquittal answers the source-only cases
  * on its operation and question too, exactly as it did in the pass that reached it.
@@ -115,7 +122,7 @@ const reverifyRequested = (lead: StoredVerificationLead): boolean =>
 export function withoutAcquitted(
   intake: readonly ReviewIntake[],
   intakeHeadSha: string,
-  acquitted: ReadonlySet<string>,
+  { acquitted, mounts }: AcquittalFacts,
 ): readonly ReviewIntake[] {
   const answered: { readonly lead: StoredVerificationLead; readonly question: ReviewQuestion }[] =
     []
@@ -142,7 +149,7 @@ export function withoutAcquitted(
       return { kind: 'excluded', sourceLeadRef, reason: 'already_acquitted', absorbed }
     const question = settledQuestionOf(vulnClass)
     return answered.some(
-      a => answersQuestion(a.question, question) && coversOperation(a.lead, subject),
+      a => answersQuestion(a.question, question) && coversOperation(a.lead, subject, mounts),
     )
       ? { kind: 'excluded', sourceLeadRef, reason: 'covered_by_live_effect', absorbed }
       : entry
