@@ -12,7 +12,7 @@
  * A recorded later write to the same target ends the window: a read sent only after that write completed says nothing
  * about the credited one (a cleanup, a second round, a user edit). Ending it is an excuse, so it is judged on credit
  * polarity: the write is accepted on the wire, provably after the readback, provably names the target, neither asked for
- * nor attests a preference that may leave it uncommitted ({@link onlyReturnPreferences}), and is neither a
+ * nor attests a preference that may leave it uncommitted ({@link committedWritePreferences}), and is neither a
  * byte-identical replay of the probe (which cannot explain the value's absence) nor one of the round's own control arms
  * (an anonymous replay the claim credits as inert changed nothing).
  *
@@ -21,6 +21,10 @@
  * row, whatever `targetId` the caller binds (`recall-8125dee99c`); a caller may pass a lowercased hint, so the id is the
  * one raw spelling of it the round's own requests carry (`recall-6ec41630fd`). A later write must name that spelling
  * exactly: ids are case-sensitive, and a sibling that differs only in letter case is another object.
+ *
+ * A refused create names no row it leaked, but its canary readback does ({@link canaryRowIdsOf}, `recall-0d4207f489`):
+ * the window of a {@link RowCleanupClaim} also ends once EVERY such row was deleted. One row left undeleted explains
+ * nothing, so a value the app dropped by itself still rejects.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { writeAccepted } from '../../protocol/wire-outcome.ts'
@@ -80,42 +84,75 @@ export interface WriteHeldClaim<A extends SealedArm> {
 }
 
 /**
- * Every RFC 7240 preference of one `Prefer` / `Preference-Applied` value only picks the form of the response (`return`,
- * §4.2). Any other one may change what the write does (a requested rollback, a dry run, deferred processing), so a write
- * under it never provably committed: an unknown preference is never read as harmless.
+ * A claim whose readback also names, by own id, every row that shows the value ({@link canaryRowIdsOf}; `null` when it
+ * names none for sure). A claim without rows gets no such excuse, so omitting them only rejects more.
  */
-const onlyReturnPreferences = (value: string): boolean =>
-  value
-    .split(',')
-    .map(p => p.trim().toLowerCase())
-    .every(p => p === 'return=minimal' || p === 'return=representation')
+export interface RowCleanupClaim<A extends SealedArm> extends WriteHeldClaim<A> {
+  readonly leakedRowIds: readonly string[] | null
+  /** `x` is an accepted delete of exactly the row `id` (credit polarity). */
+  readonly deletesRow: (x: A, id: string) => boolean
+}
+
+/** The preferences under which an accepted write still commits: response forms, counts, an upsert merge, a commit. */
+// @syntactic-regex: rfc RFC 7240 §4.2 `return` and the PostgREST `Prefer` tokens — closed set.
+const COMMITTED_WRITE_PREFERENCES: ReadonlySet<string> = new Set([
+  'return=minimal',
+  'return=representation',
+  'return=headers-only',
+  'count=exact',
+  'count=planned',
+  'count=estimated',
+  'count=none',
+  'resolution=merge-duplicates',
+  'missing=default',
+  'tx=commit',
+])
+
+/**
+ * Every RFC 7240 preference of one `Prefer` / `Preference-Applied` value leaves the write committed (`recall-ee253ad20c`).
+ * Any other one may change what the write does (a rollback, a dry run, deferred processing, a duplicate ignored), so a
+ * write under it never provably committed: an unknown or parameterized (`;`) preference is never read as harmless.
+ */
+const committedWritePreferences = (value: string): boolean =>
+  value.split(',').every(p => COMMITTED_WRITE_PREFERENCES.has(p.trim().toLowerCase()))
 
 /** Neither the request nor the response of `x` names a preference that may leave the write uncommitted. */
-const viewNamesOnlyReturn = (view: EvidenceView, x: AttestedExchangeRef): boolean =>
+const viewCommitsWrite = (view: EvidenceView, x: AttestedExchangeRef): boolean =>
   [
     view.wireHeaders(x, 'request', 'prefer'),
     view.wireHeaders(x, 'response', 'preference-applied'),
-  ].every(lines => !('kind' in lines) && lines.every(v => onlyReturnPreferences(view.read(v))))
+  ].every(lines => !('kind' in lines) && lines.every(v => committedWritePreferences(view.read(v))))
 
 /** The credited write holds over every owner read of its target up to the next recorded write to it (module header). */
-export function writeHeld<A extends SealedArm>(c: WriteHeldClaim<A>): boolean {
+export function writeHeld<A extends SealedArm>(c: WriteHeldClaim<A> | RowCleanupClaim<A>): boolean {
   const { view, window, probe, readback, before } = c
   const replaysProbe = (x: A): boolean =>
     !('kind' in view.bind(probe.ref, x.ref, ['origin', 'object'], { baseline: null }))
-  const ends = window.filter(
-    x =>
-      view.order(readback.ref, x.ref) === 'before' &&
-      x.ref !== probe.ref &&
-      !c.controls.includes(x.ref) &&
-      c.writesTarget(x) &&
-      viewNamesOnlyReturn(view, x.ref) &&
-      !replaysProbe(x),
-  )
+  const committedAfter = (names: (x: A) => boolean): readonly A[] =>
+    window.filter(
+      x =>
+        view.order(readback.ref, x.ref) === 'before' &&
+        x.ref !== probe.ref &&
+        !c.controls.includes(x.ref) &&
+        names(x) &&
+        viewCommitsWrite(view, x.ref) &&
+        !replaysProbe(x),
+    )
+  const ends = committedAfter(c.writesTarget)
+  const rowDeletes =
+    'leakedRowIds' in c
+      ? (c.leakedRowIds ?? []).map(id => committedAfter(x => c.deletesRow(x, id)))
+      : []
+  const endedBefore = (later: A): boolean => {
+    const precedes = (w: A): boolean => view.order(w.ref, later.ref) === 'before'
+    const everyRowDeleted = rowDeletes.length > 0 && rowDeletes.every(ws => ws.some(precedes))
+    return ends.some(precedes) || everyRowDeleted
+  }
   return window.every(later => {
     if (later.ref === readback.ref || view.order(later.ref, readback.ref) === 'before') return true
     if (![readback, before].some(target => mayRelate(c, TARGET_AXIS, target, later))) return true
     if (!mayRelate(c, OWNER_AXIS, readback, later) || c.neverOwnerRead(later)) return true
-    if (ends.some(w => view.order(w.ref, later.ref) === 'before')) return true
+    if (endedBefore(later)) return true
     return wholeOkRead(c, later) && c.stillShown(later)
   })
 }
@@ -152,9 +189,9 @@ const PER_WRITE_HEADERS: ReadonlySet<string> = new Set([
   'idempotency-key',
 ])
 
-/** A header that never selects a resource: a {@link PER_WRITE_HEADERS} one, or a `Prefer` for a response form. */
+/** A header that never selects a resource: a {@link PER_WRITE_HEADERS} one, or a `Prefer` that leaves the write committed. */
 const isPerWriteHeader = (lower: string, value: string): boolean =>
-  PER_WRITE_HEADERS.has(lower) || (lower === 'prefer' && onlyReturnPreferences(value))
+  PER_WRITE_HEADERS.has(lower) || (lower === 'prefer' && committedWritePreferences(value))
 
 /**
  * The headers that may select a resource: no browser-ambient one (`Origin`, a CSRF token), no
@@ -229,6 +266,48 @@ const ownIdsOf = (record: Record<string, unknown>): readonly string[] =>
   Object.entries(record).flatMap(([k, v]) =>
     isRecordIdKey(k) && (typeof v === 'string' || typeof v === 'number') ? [String(v)] : [],
   )
+
+/**
+ * The own ids of every record that shows `canary` at `key` in `readback`: the innermost object around each such leaf.
+ * `null` unless every JSON reading was walked whole, names the same non-empty id set, and gives each of those records
+ * exactly one own id (a leaf outside any record, or a record with no id or several, names no row for sure).
+ */
+export function canaryRowIdsOf(
+  readback: FactExchange,
+  canary: string,
+  key: string,
+): readonly string[] | null {
+  const idsIn = (root: unknown): ReadonlySet<string> | null => {
+    const ids = new Set<string>()
+    const enclosing: Record<string, unknown>[] = []
+    let ambiguous = false
+    const walked = walkJsonBounded(
+      root,
+      leafVisitor(
+        (value, at) => {
+          if (value !== canary || at !== key) return
+          const record = enclosing.at(-1)
+          const own = record === undefined ? [] : ownIdsOf(record)
+          if (own.length === 1) ids.add(own[0]!)
+          else ambiguous = true
+        },
+        {
+          // Called on entry to every object, so it opens the record that `onObjectEnd` closes.
+          skipObject: record => {
+            enclosing.push(record)
+            return false
+          },
+          onObjectEnd: () => void enclosing.pop(),
+        },
+      ),
+    )
+    return walked.kind === 'complete' && !ambiguous && ids.size > 0 ? ids : null
+  }
+  const [first, ...rest] = jsonReadingsOf(readback)?.map(idsIn) ?? []
+  if (!first) return null
+  const agrees = rest.every(ids => ids?.size === first.size && [...ids].every(id => first.has(id)))
+  return agrees ? [...first] : null
+}
 
 /**
  * The one row the probe created, as the wire names it: the sole own id of the outermost records of the probe's response
@@ -321,7 +400,17 @@ function replacedInPlace(
   )
 }
 
-/** `w` deletes the row the probe created: its item path directly below the readback's or the probe's own path. */
+/** The id in `w`'s path when it is an item path directly below the readback's or the probe's own path, else `null`. */
+function itemIdBelow(w: FactExchange, readback: FactExchange, probe: FactExchange): string | null {
+  const at = segmentsOf(w)
+  const directlyBelow = [readback, probe].some(f => {
+    const base = segmentsOf(f)
+    return at.length === base.length + 1 && isPrefix(base, at)
+  })
+  return directlyBelow ? (at.at(-1) ?? null) : null
+}
+
+/** `w` deletes the row the probe created, by its item path ({@link itemIdBelow}). */
 function deletesCreatedRow(
   w: FactExchange,
   readback: FactExchange,
@@ -329,14 +418,39 @@ function deletesCreatedRow(
   before: FactExchange,
 ): boolean {
   if (w.method !== 'DELETE') return false
-  const at = segmentsOf(w)
-  const item = at.at(-1)
-  const directlyBelow = [readback, probe].some(f => {
-    const base = segmentsOf(f)
-    return at.length === base.length + 1 && isPrefix(base, at)
-  })
-  return directlyBelow && item !== undefined && createdRowId(probe, before, readback) === item
+  const item = itemIdBelow(w, readback, probe)
+  return item !== null && createdRowId(probe, before, readback) === item
 }
+
+/** `w` is a write the wire accepted on `readback`'s origin and transport, under the readback's or the probe's selectors. */
+const acceptedBesideReadback = (
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+): boolean =>
+  !w.isReadOperation &&
+  w.origin === readback.origin &&
+  w.transport === readback.transport &&
+  [readback, probe].some(c => sameSelectorHeaders(w, c)) &&
+  writeAccepted(w).kind !== 'not_accepted' &&
+  !w.hasTypedDenialError
+
+/**
+ * `w` is an accepted REST `DELETE` of the leaked row `id`, at its item path ({@link itemIdBelow}) and under a query the
+ * readback or the probe sent (`?dryRun=true` may delete nothing). A readback of that very item lists no row below it.
+ */
+const deletesLeakedRow = (
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+  id: string,
+): boolean =>
+  w.method === 'DELETE' &&
+  w.transport === 'rest' &&
+  acceptedBesideReadback(w, readback, probe) &&
+  [readback, probe].some(c => sameQueryReading(w.pathAndQuery, c.pathAndQuery)) &&
+  segmentsOf(readback).at(-1) !== id &&
+  itemIdBelow(w, readback, probe) === id
 
 /**
  * The path prefix, strictly below the readback's own path, that names the item `target`: where the probe's path carries
@@ -372,10 +486,7 @@ function writesReadbackTarget(
   before: FactExchange,
   targetId: string | null,
 ): boolean {
-  if (w.isReadOperation || w.origin !== readback.origin || w.transport !== readback.transport)
-    return false
-  if (![readback, probe].some(c => sameSelectorHeaders(w, c))) return false
-  if (writeAccepted(w).kind === 'not_accepted' || w.hasTypedDenialError) return false
+  if (!acceptedBesideReadback(w, readback, probe)) return false
   const probesOperation = bindEvidence([operationRequirement(probe, w)]).bound
   const created = probesOperation ? createdRowId(probe, before, readback) : null
   if (created !== null && !replacedInPlace(created, readback, probe, before)) return false
@@ -399,14 +510,14 @@ function writesReadbackTarget(
   return leafSpellings(w.args, target)?.has(target) === true
 }
 
-const headerNamesOnlyReturn = (headers: Readonly<Record<string, string>>, name: string): boolean =>
+const headerCommitsWrite = (headers: Readonly<Record<string, string>>, name: string): boolean =>
   Object.entries(headers).every(
-    ([k, v]) => k.trim().toLowerCase() !== name || onlyReturnPreferences(v),
+    ([k, v]) => k.trim().toLowerCase() !== name || committedWritePreferences(v),
   )
 
 /**
  * `w` may have put the object a delete `probe` removed back at `readback`'s own address: an accepted `PUT` / `POST` naming
- * it ({@link writesReadbackTarget}) under no preference that may leave it uncommitted ({@link onlyReturnPreferences}). A
+ * it ({@link writesReadbackTarget}) under no preference that may leave it uncommitted ({@link committedWritePreferences}). A
  * `DELETE` never explains a served object, and a partial update of one shows it lived.
  */
 export const recreatesTarget = (
@@ -416,8 +527,8 @@ export const recreatesTarget = (
   before: FactExchange,
 ): boolean =>
   (w.method === 'PUT' || w.method === 'POST') &&
-  headerNamesOnlyReturn(w.requestHeaders, 'prefer') &&
-  headerNamesOnlyReturn(w.responseHeaders, 'preference-applied') &&
+  headerCommitsWrite(w.requestHeaders, 'prefer') &&
+  headerCommitsWrite(w.responseHeaders, 'preference-applied') &&
   writesReadbackTarget(w, readback, probe, before, null)
 
 /**
@@ -470,8 +581,15 @@ export interface TranscriptWriteHeldClaim {
   ) => boolean
 }
 
+/** A transcript claim whose readback may name the rows the value leaked into ({@link canaryRowIdsOf}). */
+export interface LeakedRowsWriteHeldClaim extends TranscriptWriteHeldClaim {
+  readonly leakedRowIds: readonly string[] | null
+}
+
 /** {@link writeHeld} over a sealed transcript (`false` when the seal refuses it, or any fact of it: fail closed). */
-export function transcriptWriteHeld(c: TranscriptWriteHeldClaim): boolean {
+export function transcriptWriteHeld(
+  c: TranscriptWriteHeldClaim | LeakedRowsWriteHeldClaim,
+): boolean {
   const p = projectFactEvidence(c.exchanges, sealLiveEvidenceView)
   if (p === null) return false
   const window: CustodyArm[] = []
@@ -495,6 +613,8 @@ export function transcriptWriteHeld(c: TranscriptWriteHeldClaim): boolean {
       isOtherRequest(later.fact, [c.readback, c.before]),
     stillShown: later => c.stillShown(later.fact, p.view, later.ref),
     writesTarget: x => writesReadbackTarget(x.fact, c.readback, c.probe, c.before, c.targetId),
+    leakedRowIds: 'leakedRowIds' in c ? c.leakedRowIds : null,
+    deletesRow: (x, id) => deletesLeakedRow(x.fact, c.readback, c.probe, id),
   })
 }
 
