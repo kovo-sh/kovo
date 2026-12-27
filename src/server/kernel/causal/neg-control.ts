@@ -34,7 +34,7 @@
 import type { Claimed } from '../../../shared/brands.ts'
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
-import { credentialHeaderEntries } from '../support/request-credentials.ts'
+import { hasNoCredential } from '../support/request-credentials.ts'
 import {
   assessBoundDenialControl,
   exchangeNamesCreatedLocation,
@@ -262,8 +262,7 @@ function anonDenied(
   slot: RequestSlotCarrier | null,
 ): Rejected | null {
   if (!p.owns(ctrl)) return no({ reason: 'arm_foreign' })
-  if (credentialHeaderEntries(ctrl.fact).length !== 0)
-    return no({ reason: 'control_not_anonymous' })
+  if (!hasNoCredential(ctrl.fact)) return no({ reason: 'control_not_anonymous' })
   const premise = assessBoundDenialControl(p, ctrl, probe, null, acceptance, null, slot)
   // An authn wall (401 / auth-sink redirect) is exactly the authn control, but only on a wire-credited denial.
   if (premise.kind === 'bound_denial' || premise.gap !== 'login_wall_only')
@@ -393,11 +392,8 @@ function anonReadControl(
   c: AnonReadDeniedControl<CustodyArm>,
 ): Rejected | null {
   if (!p.owns(c.anonRead) || !p.owns(c.outsiderRead)) return no({ reason: 'arm_foreign' })
-  if (credentialHeaderEntries(c.anonRead.fact).length !== 0)
-    return no({ reason: 'control_not_anonymous' })
-  return credentialHeaderEntries(c.outsiderRead.fact).length === 0
-    ? no({ reason: 'control_not_credentialed' })
-    : null
+  if (!hasNoCredential(c.anonRead.fact)) return no({ reason: 'control_not_anonymous' })
+  return hasNoCredential(c.outsiderRead.fact) ? no({ reason: 'control_not_credentialed' }) : null
 }
 
 /** `same_request_withheld`: host tenancy agrees and the served principal is not the probe's (values: entitlement). */
