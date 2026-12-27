@@ -74,6 +74,41 @@ export interface DbFkEdge {
 }
 
 /**
+ * One declared foreign key of the link catalog, inbound or outbound: the `columns` tuple references `refColumns` of
+ * `refTable`, position by position. A single-column key is a tuple of one; a composite key keeps its declared order.
+ */
+export interface DbLinkCatalogFk {
+  readonly columns: readonly string[]
+  readonly refTable: string
+  readonly refColumns: readonly string[]
+}
+
+/** The catalog's link-relevant declarations of one table, read from the engine, never a column-name guess. */
+export interface DbLinkCatalogTable {
+  readonly table: string
+  /** The primary-key columns in declared order (empty: the catalog declares none). */
+  readonly primaryKey: readonly string[]
+  /** The engine itself fills the primary key (an identity, serial or auto-increment column). */
+  readonly pkEngineFilled: boolean
+  /** The foreign keys this table declares (an inbound key is listed on the table that declares it). */
+  readonly foreignKeys: readonly DbLinkCatalogFk[]
+  /** Columns the catalog declares fractional (`scale > 0`) or floating point: never an identity. */
+  readonly fractionalOrFloatColumns: readonly string[]
+  /** MySQL `tinyint(1)` columns the host could not attest as booleans (absent: another engine, or not read). */
+  readonly nonBoolTinyint1Columns?: readonly string[]
+}
+
+/**
+ * The host's link catalog of a snapshot: every declared key a value could link two rows through. Scope metadata like
+ * `catalogDigest`: HMAC-signed with the fact, outside the row digest.
+ */
+export interface DbLinkCatalogFact {
+  readonly tables: readonly DbLinkCatalogTable[]
+  /** SQLite only: foreign keys are enforced and the integrity check found no violation (absent: not SQLite, or not read). */
+  readonly sqliteFkCheckPassed?: boolean
+}
+
+/**
  * Why the host could not read a table its capture's claims span (AUDIT20 PR3): `no_primary_key` (the catalog declares
  * none, so no row of it can be keyed), `fk_unwalkable` (a declared FK into or out of a captured row the frontier walk
  * cannot follow: a multi-column FK, or one referencing a column other than a single primary key).
@@ -135,7 +170,9 @@ export type DbSnapshotPhase =
 /**
  * One host-signed snapshot: its read span on the round's host counter, catalog scope and capture. `phase` (when the
  * host stamped it) binds the snapshot to one bracket slot (`snapshotId` is then `<epochId>:<phase>`); `ownershipDigest`
- * is the host's digest of the live owner / membership plane the read resolved custody against. Both are HMAC-signed.
+ * is the host's digest of the live owner / membership plane the read resolved custody against. `linkCatalog` (when the
+ * host read it) declares the keys a value can link rows through; a reader that needs it fails closed on its absence.
+ * All three are HMAC-signed, and a fact without them verifies as before.
  */
 export interface HostDbRowSnapshotFact {
   readonly snapshotId: string
@@ -144,6 +181,7 @@ export interface HostDbRowSnapshotFact {
   readonly ownershipDigest?: string
   readonly span: { readonly startOrder: number; readonly endOrder: number }
   readonly catalogDigest: string
+  readonly linkCatalog?: DbLinkCatalogFact
   readonly tables: readonly string[]
   readonly capture: DbSnapshotCapture
   readonly hostSignature: string
@@ -256,8 +294,8 @@ export function captureOmitsTables(capture: DbSnapshotCapture): boolean {
 type UnsignedFact = Omit<HostDbRowSnapshotFact, 'hostSignature'>
 
 /**
- * Exactly the signed members (a caller's extra members never ride into the HMAC). `phase` / `ownershipDigest` ride it
- * whenever defined; an undefined member drops out of the canonical encoding, so a fact without them signs as before.
+ * Exactly the signed members (a caller's extra members never ride into the HMAC). `phase` / `ownershipDigest` /
+ * `linkCatalog` ride it whenever defined; an undefined member drops out of the canonical encoding, so a fact without them signs as before.
  */
 const unsignedOf = (fact: UnsignedFact): UnsignedFact => ({
   snapshotId: fact.snapshotId,
@@ -266,6 +304,7 @@ const unsignedOf = (fact: UnsignedFact): UnsignedFact => ({
   ...(fact.ownershipDigest === undefined ? {} : { ownershipDigest: fact.ownershipDigest }),
   span: fact.span,
   catalogDigest: fact.catalogDigest,
+  ...(fact.linkCatalog === undefined ? {} : { linkCatalog: fact.linkCatalog }),
   tables: fact.tables,
   capture: fact.capture,
 })
