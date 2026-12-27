@@ -16,6 +16,11 @@ import { shapeCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 
+/** The guidance both unplanted-seed codes append after their code (and steps). */
+const READ_ONLY_PIVOT =
+  'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via access_control ' +
+  '(--oracle intra_tenant_rbac, with owner read + sibling denial contrast) so it hands off to Tier-2'
+
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
   for (const fn of disposers.reverse()) await fn()
@@ -112,14 +117,14 @@ describe('a) no-anchor hints are the reason code plus recorded steps', () => {
       const sent = [ex({ roleTag: 'victimSetup', usedHandles: [handle] })]
       assert.deepEqual(missingOwnerCanaryDiagnostic(mint, sent), {
         reasonCode: 'missing_host_victim_canary',
-        hint: 'missing_host_victim_canary',
+        hint: `missing_host_victim_canary: ${READ_ONLY_PIVOT}`,
       })
     }
     const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'kovo_tc_1' }]
     const setup = { roleTag: 'victimSetup', status: 422 }
     assert.deepEqual(missingOwnerCanaryDiagnostic(seed, [ex(setup)]), {
       reasonCode: 'victim_canary_handle_not_transmitted',
-      hint: 'victim_canary_handle_not_transmitted',
+      hint: `victim_canary_handle_not_transmitted: ${READ_ONLY_PIVOT}`,
     })
     assert.deepEqual(missingOwnerCanaryDiagnostic(seed, [ex({ ...setup, usedHandles: ['h1'] })]), {
       reasonCode: 'setup_rejected_non2xx',
