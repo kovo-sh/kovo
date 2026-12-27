@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { MAX_PROMPT_BYTES } from '../scripts/lib/kovo-dispatch-usage.mts'
 import { parseDeliverableCheck } from '../scripts/lib/cutover-manifest-check.mts'
 import { autoRepairBrief, buildRepairPrompt } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 
@@ -25,7 +26,7 @@ const ORIGINAL_CHECK = [
   '```',
 ].join('\n')
 
-function fixture(t: TestContext, { change = true } = {}) {
+function fixture(t: TestContext, { change = true, edit = 0 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-repair-deliverable-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
@@ -44,9 +45,13 @@ function fixture(t: TestContext, { change = true } = {}) {
   git('init', '-q', '-b', 'main')
   writeFileSync(join(repo, 'src/old.ts'), 'export const old = 1\n')
   writeFileSync(join(repo, 'src/keep.ts'), 'export const keep = 1\n')
+  const edited = Array.from({ length: edit }, (_, i) => `src/edited-by-the-branch-${i}.ts`)
+  for (const f of edited) writeFileSync(join(repo, f), 'export const n = 1\n')
   git('add', '-A')
   git('commit', '-q', '-m', 'base')
   git('checkout', '-q', '-b', BRANCH)
+  for (const f of edited) writeFileSync(join(repo, f), 'export const n = 2\n')
+  if (edit > 0) git('commit', '-q', '-am', 'edit')
   if (change) {
     git('rm', '-q', 'src/old.ts')
     writeFileSync(join(repo, 'src/new.ts'), 'export const next = 1\n')
@@ -140,4 +145,30 @@ test('a stream that is not cutover-shaped keeps its repair prompt unchanged', t 
   const f = fixture(t, { change: false })
   const out = f.brief('app-feature-r2', null)
   assert.deepEqual(out, { kind: 'brief', text: f.prompt })
+})
+
+test('a huge branch: only the paths it adds or deletes are listed, so the brief fits the dispatcher', t => {
+  const f = fixture(t, { edit: 1_500 })
+  const out = f.brief(STREAM, null)
+  assert.equal(out.kind, 'brief')
+  if (out.kind !== 'brief') return
+  assert.ok(Buffer.byteLength(out.text) < MAX_PROMPT_BYTES, `${Buffer.byteLength(out.text)} bytes`)
+  const parsed = parseDeliverableCheck(out.text)
+  assert.deepEqual(parsed.kind === 'present' && parsed.manifest, {
+    must_exist: [{ kind: 'file', path: 'src/new.ts' }],
+    must_not_exist: [{ kind: 'file', path: 'src/old.ts' }],
+    exit_commands: [],
+  })
+})
+
+test('a branch that only edits files still gets a manifest: the edited paths', t => {
+  const f = fixture(t, { change: false, edit: 2 })
+  const out = f.brief(STREAM, null)
+  assert.equal(out.kind, 'brief')
+  if (out.kind !== 'brief') return
+  const parsed = parseDeliverableCheck(out.text)
+  assert.deepEqual(parsed.kind === 'present' && parsed.manifest.must_exist, [
+    { kind: 'file', path: 'src/edited-by-the-branch-0.ts' },
+    { kind: 'file', path: 'src/edited-by-the-branch-1.ts' },
+  ])
 })
