@@ -81,6 +81,47 @@ export const silenceUnobserved = (rec: BrowserAttestationRecord): boolean =>
   silentUnsettled(rec) || (rec.hydration === null && rec.callbackCount === 0)
 
 /**
+ * Host next step for a clean twin whose silence nothing backs (`browser_exec_twin_hydration_unsettled`), by what the host
+ * saw: a control page that called the binding with a value it refused, a live page no host twin stood in for, or an
+ * isolated visit that never settled.
+ */
+export function twinHydrationUnsettledHint(
+  twin: BrowserAttestationRecord,
+  round: { readonly probe: BrowserAttestationRecord; readonly storedWrite: boolean },
+): string {
+  if (twin.rejectedAttempts > 0)
+    return (
+      `The control page called the host execution binding ${twin.rejectedAttempts} time(s) with a value that is not this ` +
+      "round's armed nonce, so it is no clean page: something on it executes without this round's payload. Use a control " +
+      'page (and a probe page) that shows no earlier payload, e.g. a freshly created item.'
+    )
+  const { hydration } = twin
+  if (hydration === undefined || hydration === null) {
+    const live =
+      'The control is a live user.newPage() page, which closes when its script returns, so its silence proves nothing, '
+    if (!round.storedWrite)
+      return (
+        `${live}and the host's own settled visit of the same URL was not conclusive. Open the control page with one ` +
+        'page.goto(<same route, plain value>) and no other action, on a URL that answers 2xx and goes idle.'
+      )
+    const { probe } = round
+    const href = probe.documentLoad?.finalUrl ?? probe.navigatedUrls[0]
+    const url = href.split(probe.attestationNonce).join('<nonce>')
+    return (
+      `${live}and the host holds no settled pre-write render of the judged page as '${probe.persona}'. Before the ` +
+      `planting write, have that viewer GET the exact URL with a 2xx answer (await user.fetch('${url}') as ` +
+      `'${probe.persona}'), then plant as a DIFFERENT user (user.fetch or page UI): the host renders the clean twin itself ` +
+      'right before the write. If the viewer already did, that render failed or ran out of time: leave more round time.'
+    )
+  }
+  return (
+    `The control visit never settled (${hydration.kind} after ${Math.round(hydration.elapsedMs)}ms), so a late call to the ` +
+    'binding could have been missed and its silence proves nothing. Use a control page that goes idle (no endless ' +
+    'polling or streaming request) and leave more round time.'
+  )
+}
+
+/**
  * The page that was executing at attestation time. The host attestor stamps the verified callback's clock, frame
  * origin and frame URL but no per-step clock. Every URL the navigation drove rendering ONE page names it. A single
  * `visit` (no driven steps) that a server 3xx or client-side router moved from its start URL to the host-observed

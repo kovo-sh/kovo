@@ -232,6 +232,8 @@ export function sealedProveRun(
     evidence: recording.evidence,
     send: recording.send,
     sealLoad,
+    /** Seal one browser hop of any method with the request body the target received; returns its exchange id. */
+    sealHop: record,
     /** Seal one browser top-level document GET the persona's visit made (its served HTML body). */
     sealDocument: (exchange: BrokerExchangeResult, persona: string | null, html: string): void => {
       const url = `${exchange.origin}${exchange.pathAndQuery}`

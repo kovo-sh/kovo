@@ -14,6 +14,8 @@
  *  JAR  the tap's `scopeRef` is the round session's broker handle (the jar `kovo.http` rides); a committed `Set-Cookie`
  *       rotation reaches jar listeners (page re-mirror), and unsubscribe stops it.
  *  STA  passive static resource types are never operation-bearing (ledgers skip them).
+ *  TWIN a page write carrying the sink nonce is held until the viewer's clean twin rendered: a silent twin confirms, one
+ *       that fired rejects; the hold is bounded, and a sibling write waits for the same capture.
  *  FP   clean twin: an anonymous page hop commits as `anonymous` with a null credential fingerprint and no credential
  *       header, so it can never stand in for an authenticated principal; a raw-bytes hop is never committed.
  */
@@ -25,7 +27,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
 
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
@@ -87,6 +89,8 @@ import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { pagePlantRound, type PagePlantOptions } from './helpers/page-plant-round.ts'
+import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from '../src/server/verify/coding-prove/prove-playwright-page-wait-url.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -751,5 +755,46 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
       runId: undefined,
       session: 'lp_x',
     })
+  })
+})
+
+describe('TWIN: a page-UI planting write captures the pre-write clean twin', () => {
+  const DROPPED = 'coding_prove.browser_render_sweep.prewrite_twin_dropped'
+  const planted = async (t: TestContext, opts: PagePlantOptions, writes = 1) => {
+    const round = pagePlantRound(opts)
+    t.after(round.end)
+    await Promise.all(Array.from({ length: writes }, round.plant))
+    return { ...round, before: [...round.visits] }
+  }
+
+  test('a silent twin confirms; one that fired before the write, or an inert page, never does', async t => {
+    const stored = await planted(t, { fires: plants => plants > 0 })
+    assert.deepEqual(
+      stored.before.map(v => [v.persona, new URL(v.url).pathname, v.plants]),
+      [['bob', '/feed', 0]],
+    )
+    const out = await stored.settle()
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    const always = await (await planted(t, { fires: () => true })).settle()
+    assert.deepEqual([always.confirmed, always.reasonCode], [false, 'clean_twin_fired'])
+    const inert = await (await planted(t, { fires: () => false })).settle()
+    assert.deepEqual([inert.confirmed, inert.reasonCode], [false, 'binding_not_invoked'])
+  })
+
+  test('two writes the page sends at once share one capture, rendered before either is sent', async t => {
+    const { before } = await planted(t, { fires: n => n > 0, reads: ['/feed', '/top'] }, 2)
+    assert.equal(before.map(v => v.plants).join(), '0,0')
+  })
+
+  test('a starved browser holds the write for less than its page action timeout, then fails closed', async t => {
+    const starved = { fires: () => true, reads: ['/feed', '/top'], browser: 'starved' } as const
+    const { before, counters, settle } = await planted(t, starved)
+    const heldMs = before.reduce((sum, v) => sum + v.timeoutMs, 0)
+    assert.ok(heldMs > 0 && heldMs < PLAYWRIGHT_DEFAULT_TIMEOUT_MS, `held ${heldMs}ms`)
+    assert.deepEqual(
+      counters.filter(c => c.startsWith(DROPPED)),
+      [`${DROPPED}.visit_failed`, `${DROPPED}.budget_exhausted`],
+    )
+    assert.equal((await settle()).confirmed, false)
   })
 })

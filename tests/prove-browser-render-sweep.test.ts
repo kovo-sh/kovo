@@ -331,6 +331,24 @@ describe('cross-principal render sweep', () => {
     )
   })
 
+  it('(c) counts every pre-write twin it drops by reason, and none it captured', async () => {
+    const { port } = fakePort({ now: 1_000 }, (_p, url) => {
+      if (url.endsWith('/unsafe')) return { wire: [{ method: 'POST', url: `${ORIGIN}/seen` }] }
+      return url.endsWith('/broken') ? { failed: true } : {}
+    })
+    const ledger = ['/unsafe', '/broken', '/ok'].map(path => exchange('bob', 'GET', path))
+    const dropped = async (remainingMs?: () => number | null) => {
+      const { h, counters } = host(ledger, port, remainingMs)
+      const twins = await capturePrewriteTwins(h, 'alice')
+      const name = 'coding_prove.browser_render_sweep.prewrite_twin_dropped.'
+      assert.ok(counters.every(c => c.startsWith(name)))
+      return { kept: twins?.of('bob').size, reasons: counters.map(c => c.slice(name.length)) }
+    }
+    assert.deepEqual(await dropped(), { kept: 1, reasons: ['wire_unsafe_method', 'visit_failed'] })
+    assert.deepEqual(await dropped(() => 0), { kept: 0, reasons: ['budget_exhausted'] })
+    assert.deepEqual(await dropped(() => null), { kept: 0, reasons: ['round_clock_unarmed'] })
+  })
+
   it('(c) twins captured after the write reached the ledger never pair', async () => {
     const { port } = fakePort({ now: 1_000 }, () => ({}))
     const write = exchange('alice', 'POST', '/both', 201)
