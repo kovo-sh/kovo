@@ -149,10 +149,12 @@ export const UNREAD_FORK_SESSION: ForkHopSession = Object.freeze({
  * The round's whole-round race replay. `demanded`: a race was met on the round's own fork after it had sent requests, so
  * the runner replays the round. `replaying`: this round is that replay; its script runs once per race twin
  * (`prove-twin-race.ts` `runRaceTwinPasses`), `pass` is the running one (`null`: between passes) and `runs` the twins so far.
+ * `off_target`: live twins of a forkable target are running, so no hop of theirs may reach that target's own origin.
  */
 export type RaceTwinReplay =
   | { readonly kind: 'none' }
   | { readonly kind: 'demanded' }
+  | { readonly kind: 'off_target' }
   | {
       readonly kind: 'replaying'
       pass: {

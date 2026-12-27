@@ -97,12 +97,16 @@ export async function startJsonFixture(
   return listener.origin
 }
 
-function resolvedPersona(p: LoopbackPersona, origin: string): ResolvedPersona {
+function resolvedPersona(
+  p: LoopbackPersona,
+  origin: string,
+  also: readonly string[] = [],
+): ResolvedPersona {
   return {
     id: `persona-${p.handle}`,
     handle: p.handle,
     roleLabel: `${p.role}:${p.tenant}`,
-    originAllowlist: [origin],
+    originAllowlist: [origin, ...also],
     authKind: 'header',
     headerName: 'X-Fixture-Session',
     secret: p.token,
@@ -131,16 +135,24 @@ function loopbackBroker(t: T): RequestBroker {
   return broker
 }
 
-/** The loopback run's local-lab grant: the persona vault (header injection) and its redacted session secrets. */
-function loopbackGrant(origin: string, personas: readonly LoopbackPersona[]): Grant {
+/**
+ * The loopback run's local-lab grant: the persona vault (header injection) and its redacted session secrets; `also`
+ * names the approved origins beside the target.
+ */
+function loopbackGrant(
+  origin: string,
+  personas: readonly LoopbackPersona[],
+  also: readonly string[] = [],
+): Grant {
+  const approved = new Set([origin, ...also])
   return {
     origin,
     tier: 3,
     allowLocalLab: true,
     maxRpsPerOrigin: 200,
-    canRead: o => new URL(o).origin === origin,
+    canRead: o => approved.has(new URL(o).origin),
     audit: () => undefined,
-    personas: new Map(personas.map(p => [p.handle, resolvedPersona(p, origin)])),
+    personas: new Map(personas.map(p => [p.handle, resolvedPersona(p, origin, also)])),
     secrets: sessionSecrets(personas),
   }
 }
@@ -185,9 +197,10 @@ export function loopbackBrokerSend(
   personas: readonly LoopbackPersona[],
   factLog: HostFactLog,
   redirects: 'followed' | 'recorded' = 'followed',
+  also: readonly string[] = [],
 ): CodingProveHostOptions['send'] {
   const broker = loopbackBroker(t)
-  const grant = loopbackGrant(origin, personas)
+  const grant = loopbackGrant(origin, personas, also)
   let seq = 0
   return async (actor, req, signal) => {
     const url = new URL(req.url)
@@ -249,6 +262,8 @@ export interface LoopbackProveHostPorts {
   readonly runtime?: CodingProveHostOptions['runtime']
   /** `recorded`: a proof hop keeps its own `3xx`, as `seam-runtime-bridge.ts` sends it; else the broker follows it. */
   readonly redirects?: 'followed' | 'recorded'
+  /** `distinct_ms`: no hop starts in the host millisecond another ended in (a race window orders hops by those stamps). */
+  readonly hopSpacing?: 'distinct_ms'
 }
 
 /** A real `CodingProveHost` over the brokered loopback origin, counting every host counter. */
@@ -259,8 +274,17 @@ export function loopbackProveHost(
   ports: LoopbackProveHostPorts = {},
 ) {
   const factLog = new HostFactLog()
-  const { browserPort, sendWebsocket, redirects, ...bound } = ports
-  const brokerSend = loopbackBrokerSend(t, origin, personas, factLog, redirects)
+  const { browserPort, sendWebsocket, redirects, hopSpacing, ...bound } = ports
+  const also = [...(ports.allowedOrigins ?? [])].filter(o => o !== origin)
+  const wireSend = loopbackBrokerSend(t, origin, personas, factLog, redirects, also)
+  const brokerSend: typeof wireSend =
+    hopSpacing === 'distinct_ms'
+      ? async (...hop) => {
+          const from = Date.now()
+          while (Date.now() <= from) await new Promise(done => setTimeout(done, 1))
+          return wireSend(...hop)
+        }
+      : wireSend
   const recording = bindRecordedEvidence(factLog, brokerSend)
   const counters = new Map<string, number>()
   const host = createCodingProveHost({

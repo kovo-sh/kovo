@@ -67,6 +67,10 @@ const FORK_AFTER_FIRST_HOP =
   'fork_scope_unsupported — enter the fork before the round sends its first request'
 const FORK_RELEASED = 'fork_unavailable — the round already released its fork universe'
 
+const RACE_ON_LIVE =
+  'fork_unavailable — this round runs on the live target, but the target can be forked: race twins run only on ' +
+  'their own forks there; race in a round that uses only the target origin and planes a fork serves'
+
 export const forkMisuse = (
   entry: string,
   problem: string,
@@ -244,6 +248,10 @@ export async function proveAutoForkDialOf(
   const ledger = state.fork
   const onTarget = origin === new URL(core.targetOrigin).origin
   if (hostForked(ledger) && liveSensorOf(core, state) !== null) refuseLiveSensor(core, ledger)
+  if (onTarget && ledger.raceTwins.kind === 'off_target') {
+    core.onCounter?.(`${FORK_COUNTER}.race_twin_live_refused`)
+    throw forkMisuse('kovo.prove', RACE_ON_LIVE, KOVO_FORK_USAGE, 'fork_unavailable')
+  }
   if (ledger.universe.kind !== 'uncommitted') return committedDialOf(ledger, onTarget)
   switch (ledger.explore.kind) {
     case 'shared_recon_readonly':
