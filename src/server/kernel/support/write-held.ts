@@ -14,6 +14,11 @@
  * polarity: the write is accepted on the wire, provably after the readback, provably names the target, and is neither a
  * byte-identical replay of the probe (which cannot explain the value's absence) nor one of the round's own control arms
  * (an anonymous replay the claim credits as inert changed nothing).
+ *
+ * Three readings of the later exchanges keep a held write: an attested credential-free read that was refused or not
+ * found is no owner read (`recall-f583d96df3`); a `DELETE` of the row the probe created names the collection's changed
+ * row, whatever `targetId` the caller binds (`recall-8125dee99c`); ids compare through the kernel's one identity fold,
+ * as a caller may pass a lowercased hint (`recall-6ec41630fd`).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { writeAccepted } from '../../protocol/wire-outcome.ts'
@@ -21,6 +26,7 @@ import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { isRefusedExchange } from './canonical-refusal.ts'
 import {
   credentialFreeDenial,
   mayRelate,
@@ -28,9 +34,19 @@ import {
   TARGET_AXIS,
   wholeOkRead,
 } from './delete-held.ts'
+import { foldIdentityText } from './entity-handle.ts'
 import { bindEvidence, operationBindingSuffix, operationRequirement } from './evidence-binding.ts'
+import { sealedResponseJsonReadings } from './principal-planes.ts'
+import { credentialHeaderEntries } from './request-credentials.ts'
+import { isRecordIdKey } from './tenancy-record-id-keys.ts'
 import { sameBasePath } from './tenancy-visibility-helpers.ts'
-import { projectFactEvidence, type CustodyArm } from './typed-outcome.ts'
+import {
+  foldStatus,
+  outcomeIsNotFound,
+  projectFactEvidence,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from './typed-outcome.ts'
 
 interface SealedArm {
   readonly ref: AttestedExchangeRef
@@ -93,27 +109,87 @@ const isOtherRequest = (f: FactExchange, reads: readonly FactExchange[]): boolea
 const segmentsOf = (f: FactExchange): readonly string[] =>
   (f.pathAndQuery.split('?', 1)[0] ?? '').split('/').filter(Boolean)
 
-/** Some decoded request argument of `f` is exactly `id` (a walk past its ceiling proves nothing). */
-function namesInArgs(f: FactExchange, id: string): boolean {
+/** Whether some scalar leaf of `root` is `id` under the one identity fold (`unread`: the walk passed its ceiling). */
+function leafNaming(root: unknown, id: string): 'named' | 'absent' | 'unread' {
+  const want = foldIdentityText(id)
+  if (want === null) return 'unread'
   let hit = false
   const walked = walkJsonBounded(
-    f.args,
+    root,
     leafVisitor(v => {
-      if (String(v) === id) hit = true
+      if (foldIdentityText(String(v)) === want) hit = true
     }),
   )
-  return hit && walked.kind === 'complete'
+  if (walked.kind !== 'complete') return 'unread'
+  return hit ? 'named' : 'absent'
+}
+
+/** Every sealed JSON reading of `f`'s response (both of a repeated key); `null` when cut, or when `f` served no JSON. */
+function jsonReadingsOf(f: FactExchange): readonly unknown[] | null {
+  const sealed = sealedResponseJsonReadings(f)
+  if (sealed.kind === 'cut' || sealed.readings.length === 0) return null
+  return sealed.readings.every(r => r !== null && typeof r === 'object') ? sealed.readings : null
+}
+
+/**
+ * The one row the probe created, as the wire names it: the sole own id of the outermost records of the probe's response
+ * (an object nested in a record, such as its parent, never counts) that the readback shows and the read before the probe
+ * does not hold anywhere. `null` when any of the three is unreadable, or when no id or several qualify.
+ */
+function createdRowId(
+  probe: FactExchange,
+  before: FactExchange,
+  readback: FactExchange,
+): string | null {
+  const [made, was, now] = [probe, before, readback].map(jsonReadingsOf)
+  if (!made || !was || !now) return null
+  const ids = new Set<string>()
+  const ownIds = leafVisitor(() => undefined, {
+    skipObject: record => {
+      const own = Object.entries(record).filter(
+        ([k, v]) => isRecordIdKey(k) && (typeof v === 'string' || typeof v === 'number'),
+      )
+      for (const [, v] of own) ids.add(String(v))
+      return own.length > 0
+    },
+  })
+  if (!made.every(r => walkJsonBounded(r, ownIds).kind === 'complete')) return null
+  const fresh = [...ids].filter(
+    id =>
+      was.every(r => leafNaming(r, id) === 'absent') &&
+      now.every(r => leafNaming(r, id) === 'named'),
+  )
+  return fresh.length === 1 ? fresh[0]! : null
+}
+
+/** `w` deletes the row the probe created: its item path directly below the readback's or the probe's own path. */
+function deletesCreatedRow(
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+  before: FactExchange,
+): boolean {
+  if (w.method !== 'DELETE') return false
+  const at = segmentsOf(w)
+  const item = at.at(-1)
+  const directlyBelow = [readback, probe].some(f => {
+    const base = segmentsOf(f)
+    return at.length === base.length + 1 && base.every((segment, i) => at[i] === segment)
+  })
+  return directlyBelow && item !== undefined && createdRowId(probe, before, readback) === item
 }
 
 /**
  * `w` is an accepted write naming `readback`'s object: the readback's own REST path, an item path below it that the
- * probe wrote or that names `targetId` there (never a sub-resource of the object itself), or `targetId` as an argument of
- * the probe's own operation or of a non-REST call (one endpoint names every object).
+ * probe wrote or that names `targetId` there (never a sub-resource of the object itself), a `DELETE` of the row the
+ * probe created, or `targetId` as an argument of the probe's own operation or of a non-REST call (one endpoint names
+ * every object).
  */
 function writesReadbackTarget(
   w: FactExchange,
   readback: FactExchange,
   probe: FactExchange,
+  before: FactExchange,
   targetId: string | null,
 ): boolean {
   if (w.isReadOperation || w.origin !== readback.origin || w.transport !== readback.transport)
@@ -124,11 +200,48 @@ function writesReadbackTarget(
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
     const below = base.every((segment, i) => at[i] === segment)
     if (below && sameBasePath(w.pathAndQuery, probe.pathAndQuery)) return true
-    if (below && targetId !== null && at.slice(base.length).includes(targetId)) return true
+    const target = foldIdentityText(targetId)
+    const names = (segment: string): boolean => foldIdentityText(segment) === target
+    if (below && target !== null && at.slice(base.length).some(names)) return true
+    if (deletesCreatedRow(w, readback, probe, before)) return true
   }
   const probesOperation = bindEvidence([operationRequirement(probe, w)]).bound
   const byArgument = w.transport !== 'rest' || probesOperation
-  return byArgument && targetId !== null && w.decodeSucceeded && namesInArgs(w, targetId)
+  if (!byArgument || targetId === null || !w.decodeSucceeded) return false
+  return leafNaming(w.args, targetId) === 'named'
+}
+
+/**
+ * `later` is a request attested credential-free beside a credentialed `owner` that was answered not found, or refused in
+ * a GraphQL envelope that served no data: never the owner's read, so it says nothing of the write. Attested means both
+ * header planes read once, no credential on the header plane, and a sealed broker custody that is empty and unbound (or
+ * no custody sealed in the whole window: a null seal beside sealed custody may hide a vault credential).
+ */
+function credentialFreeRefusal(
+  p: FactEvidenceProjection,
+  owner: CustodyArm,
+  later: CustodyArm,
+): boolean {
+  const planes = p.view.bind(owner.ref, later.ref, ['requestPlane'], { baseline: null })
+  if ('kind' in planes && planes.fact.kind !== 'contradicted') return false
+  const [f, own] = [later.fact, owner.fact]
+  const ownerCredentialed =
+    credentialHeaderEntries(own).length > 0 ||
+    (own.wireAuthCustody?.wireCredentialAtoms.length ?? 0) > 0
+  if (!ownerCredentialed || !f.isAnonymous || f.hasAuthHeaders) return false
+  if (f.attestedAuthHeaders.length > 0 || credentialHeaderEntries(f).length > 0) return false
+  const custody = f.wireAuthCustody
+  const attested =
+    custody === null
+      ? p.facts.every(x => x.wireAuthCustody === null)
+      : custody.wireCredentialAtoms.length === 0 &&
+        custody.livenessAblatedAtomHmac === null &&
+        custody.hostPersonaBinding.kind === 'unbound' &&
+        (custody.guestAtomHmacs?.length ?? 0) === 0
+  if (!attested) return false
+  return (
+    outcomeIsNotFound(foldStatus(f.status)) || (f.transport === 'graphql' && isRefusedExchange(f))
+  )
 }
 
 /** The fact-graph oracles' claim over one whole transcript. */
@@ -169,8 +282,9 @@ export function transcriptWriteHeld(c: TranscriptWriteHeldClaim): boolean {
     controls: window.filter(x => c.controls.includes(x.fact)).map(x => x.ref),
     neverOwnerRead: later =>
       credentialFreeDenial(p, readback, later) ||
+      credentialFreeRefusal(p, readback, later) ||
       isOtherRequest(later.fact, [c.readback, c.before]),
     stillShown: later => c.stillShown(later.fact, p.view, later.ref),
-    writesTarget: x => writesReadbackTarget(x.fact, c.readback, c.probe, c.targetId),
+    writesTarget: x => writesReadbackTarget(x.fact, c.readback, c.probe, c.before, c.targetId),
   })
 }
