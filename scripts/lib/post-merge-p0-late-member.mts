@@ -18,9 +18,9 @@ import { appendSteerRecord, newSteerRecord, steerAuditPath } from './worker-inbo
 
 const trailerOf = (id: string): string => `${FIXES_TRAILER}: ${id}`
 
-/** `text` holds the whole trailer line of `id` (an id may be a prefix of another). */
+/** `text` holds the whole trailer line of `id` (an id may be a prefix of another, and may hold dots). */
 const names = (text: string, id: string): boolean =>
-  text.split(/\\n|[^\w: -]/).some(part => part.trim() === trailerOf(id))
+  text.split(/\\n|[^\w:. -]/).some(part => part.trim() === trailerOf(id))
 
 const readOr = (file: string): string => (existsSync(file) ? readFileSync(file, 'utf8') : '')
 
