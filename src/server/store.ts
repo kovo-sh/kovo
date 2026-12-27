@@ -38,54 +38,11 @@ import {
   type DbSession, type FtsMode, type MigrationContext, type MigrationRunReport, type MigrationStep, type StoreOptions,
 } from './storage/store-session.ts'
 import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
-import { openReadOnlySqlite } from './storage/sqlite-read-only.ts'
-
-/** Store open mode: `exclusive` holds the data dir's process lock; `read_only` takes no lock and writes nothing. */
-type StoreProcessLock = { readonly kind: 'exclusive'; readonly db: DatabaseSync } | { readonly kind: 'read_only' }
-
-function acquireProcessLock(directory: string): StoreProcessLock {
-  const db = new DatabaseSync(join(directory, 'process-lock.sqlite'))
-  try {
-    db.exec('BEGIN EXCLUSIVE')
-  } catch {
-    db.close()
-    throw new Error('Another Kovo server is using this data directory.')
-  }
-  return { kind: 'exclusive', db }
-}
-
-function releaseProcessLock(lock: StoreProcessLock): void {
-  if (lock.kind === 'read_only') return
-  try { lock.db.exec('ROLLBACK') } catch { /* the lock transaction may already be gone */ }
-  try { lock.db.close() } catch { /* teardown is best-effort */ }
-}
-
-/**
- * Read-only open: no mkdir, no process lock, no migrations / FTS DDL / settings writes / recovery.
- * The handle is `immutable=1` when no `-wal` / `-shm` exists, so any write attempt fails with SQLITE_READONLY.
- * A schema that drifts from `schema.ts` (e.g. a DB a newer or older kovo has not migrated) fails closed.
- */
-function openStoreReadOnly(path: string, ftsMode: FtsMode): {
-  client: DatabaseSync; report: MigrationRunReport; ftsAvailable: boolean; ftsTableExists: boolean
-} {
-  const client = openReadOnlySqlite(path)
-  try {
-    assertSqliteJsonSupport(client)
-    verifyStoreSchema(client, 'read_only_snapshot')
-    const version = Number((client.prepare('PRAGMA user_version').get() as { user_version?: unknown }).user_version ?? 0)
-    const ftsTableExists = client
-      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'broker_exchanges_fts'").get() !== undefined
-    return {
-      client,
-      report: { fromVersion: version, toVersion: version, applied: [] },
-      ftsAvailable: ftsTableExists && ftsMode !== 'off',
-      ftsTableExists,
-    }
-  } catch (error) {
-    client.close()
-    throw error
-  }
-}
+import { acquireProcessLock, openStoreReadOnly, releaseProcessLock, type StoreProcessLock } from './storage/store-facade-open.ts'
+import {
+  createStoredKisExchangeReader, insertStoredKernelInputSnapshot, listStoredKernelInputSnapshots, readStoredKisExchange,
+  type KernelInputSnapshotInsert, type KernelInputSnapshotRow, type KisExchangeReader,
+} from './storage/store-facade-kernel-snapshots.ts'
 
 export {
   RunDeleteBusyError,
@@ -94,6 +51,10 @@ export {
   type DeleteExecutionControl,
   type DeleteLabControl,
 } from './storage/store-facade-delete-guard.ts'
+
+export type {
+  KernelInputSnapshotInsert, KernelInputSnapshotRow, KisExchangeBlob, KisExchangeReader,
+} from './storage/store-facade-kernel-snapshots.ts'
 
 export { isOpaqueResourceId } from './resource-harvest.ts'
 
@@ -171,23 +132,6 @@ export {
 
 /** Finite per-exchange cap on persisted (already redacted) request bodies; truncation is reported to the caller. */
 const REQ_BODY_ARTIFACT_MAX_BYTES = 256 * 1024
-export type KernelInputSnapshotRow = typeof tables.kernelInputSnapshots.$inferSelect
-/** One c111 W0-B `kis_exchanges` body a `kis-cas/v3` capsule cites by SHA-256 (stored once per run). */
-export interface KisExchangeBlob { readonly sha256: string; readonly body: string }
-/** KIS insert input: the store allocates `attemptIndex` (and defaults `id` / `createdAt`); `exchanges` land with it. */
-export type KernelInputSnapshotInsert = Omit<KernelInputSnapshotRow, 'id' | 'createdAt' | 'attemptIndex'> & {
-  id?: string; createdAt?: string; readonly exchanges: readonly KisExchangeBlob[]
-}
-/**
- * Pass-scoped reader of one run's `kis_exchanges` bodies: ONE compiled statement, and each body fetched at most once
- * per digest. Rows are content-addressed and immutable, and JS strings are immutable, so every capsule citing a digest
- * shares the one body string (every resolution is still re-digested by `readKernelInputSnapshot`). The owning pass
- * calls `dispose()` when it completes: the cache is released and any later `read` throws (no cross-run leak).
- */
-export interface KisExchangeReader {
-  readonly read: (sha256: string) => string | null
-  readonly dispose: () => void
-}
 
 /**
  * Install fail-closed confirmation-evidence triggers on `findings`.
@@ -632,55 +576,12 @@ export class Store {
     this.client.prepare('UPDATE broker_exchanges SET req_body_artifact_id = ? WHERE id = ? AND run_id = ?').run(artifactId, exchangeId, runId)
     return { artifactId, truncated: capped.length < body.length }
   }
-  /** `attempt_index` is allocated atomically in SQL (per-run `MAX + 1`), so restarts/resumes and concurrent writers never collide. */
-  /** The capsule and its content-addressed bodies commit together (`INSERT OR IGNORE`: one body row per run digest). */
-  insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow {
-    const id = r.id ?? randomUUID(), createdAt = r.createdAt ?? new Date().toISOString()
-    return this.transaction(() => {
-      const blob = this.client.prepare('INSERT OR IGNORE INTO kis_exchanges (run_id, sha256, body, created_at) VALUES (?, ?, ?, ?)')
-      for (const e of r.exchanges) blob.run(r.runId, e.sha256, e.body, createdAt)
-      const out = this.client.prepare('INSERT INTO kernel_input_snapshots (id, run_id, attempt_index, oracle, op_id, outcome, '
-        + 'reason_code, snapshot_json, created_at) SELECT ?, ?, COALESCE(MAX(attempt_index), -1) + 1, ?, ?, ?, ?, ?, ? '
-        + 'FROM kernel_input_snapshots WHERE run_id = ? RETURNING attempt_index AS attemptIndex')
-        .get(id, r.runId, r.oracle, r.opId, r.outcome, r.reasonCode, r.snapshotJson, createdAt, r.runId) as { attemptIndex: number }
-      return { id, runId: r.runId, attemptIndex: out.attemptIndex, oracle: r.oracle, opId: r.opId, outcome: r.outcome,
-        reasonCode: r.reasonCode, snapshotJson: r.snapshotJson, createdAt }
-    }, { behavior: 'immediate' })
-  }
+  insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow { return insertStoredKernelInputSnapshot(this, r) }
   /** One run's `kis_exchanges` body by digest (`null` = absent); the reader re-digests it (never trusted as stored). */
-  readKisExchange(runId: string, sha256: string): string | null {
-    const row = this.client.prepare('SELECT body FROM kis_exchanges WHERE run_id = ? AND sha256 = ?').get(runId, sha256) as
-      { body: string } | undefined
-    return row?.body ?? null
-  }
+  readKisExchange(runId: string, sha256: string): string | null { return readStoredKisExchange(this, runId, sha256) }
   /** The pass-scoped memoized form of `readKisExchange` (see `KisExchangeReader`); the caller disposes it. */
-  createKisExchangeReader(runId: string): KisExchangeReader {
-    const select = this.client.prepare('SELECT body FROM kis_exchanges WHERE run_id = ? AND sha256 = ?')
-    const bodies = new Map<string, string>()
-    let disposed = false
-    return {
-      read: sha256 => {
-        if (disposed) throw new Error('KisExchangeReader used after dispose')
-        const cached = bodies.get(sha256)
-        if (cached !== undefined) return cached
-        const row = select.get(runId, sha256) as { body: string } | undefined
-        if (row === undefined) return null
-        bodies.set(sha256, row.body)
-        return row.body
-      },
-      dispose: () => {
-        disposed = true
-        bodies.clear()
-      },
-    }
-  }
-  listKernelInputSnapshots(runId?: string): KernelInputSnapshotRow[] {
-    const cols = 'id, run_id AS runId, attempt_index AS attemptIndex, oracle, op_id AS opId, outcome, reason_code AS reasonCode, '
-      + 'snapshot_json AS snapshotJson, created_at AS createdAt FROM kernel_input_snapshots'
-    const q = runId === undefined ? this.client.prepare(`SELECT ${cols} ORDER BY run_id, attempt_index`)
-      : this.client.prepare(`SELECT ${cols} WHERE run_id = ? ORDER BY attempt_index`)
-    return (runId === undefined ? q.all() : q.all(runId)) as unknown as KernelInputSnapshotRow[]
-  }
+  createKisExchangeReader(runId: string): KisExchangeReader { return createStoredKisExchangeReader(this, runId) }
+  listKernelInputSnapshots(runId?: string): KernelInputSnapshotRow[] { return listStoredKernelInputSnapshots(this, runId) }
   searchExchanges(...args: Parameters<FindingsRepository['searchExchanges']>) { return this.findingsRepo.searchExchanges(...args) }
   pruneExchanges(...args: Parameters<FindingsRepository['pruneExchanges']>) { return this.findingsRepo.pruneExchanges(...args) }
   prune(...args: Parameters<FindingsRepository['prune']>) { return this.findingsRepo.prune(...args) }
