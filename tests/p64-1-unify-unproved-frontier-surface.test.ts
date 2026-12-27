@@ -53,10 +53,11 @@ function rootOver(dirs: readonly string[] = []) {
     const by = { oracle: 'intra_tenant_rbac', persona: 'mia', verdict, reasonCode: null }
     assert.equal(ledger.recordProve({ origin: A, ...spelled(op), ...by }).kind, 'recorded')
   }
-  const source = (...ops: string[]): void =>
+  const source = (...ops: string[]): void => {
     adapter.declareSource(
       ops.map(op => ({ method: spelled(op).method, pathTemplate: spelled(op).path })),
     )
+  }
   const host: RootOrchestrationHost = {
     launch: () => {},
     isRunning: () => false,
@@ -200,7 +201,10 @@ describe('a source route the app redirects under a mount', () => {
     answer('POST /en/orders', 'mia', 200)
     answer('POST /orders', 'mia', 303, '/en/orders')
     assert.deepEqual(sourceRoutes(), ['POST /orders'])
-    assert.match(root.hostFacts(), / unproved_redirect_only=1 \(reads=0 writes=1\) \[POST \/orders\] /)
+    assert.match(
+      root.hostFacts(),
+      / unproved_redirect_only=1 \(reads=0 writes=1\) \[POST \/orders\] /,
+    )
   })
 
   it('a mount is literal segments in front of the same template', () => {
