@@ -53,7 +53,7 @@ export interface ProveArtifactRoleBindings {
 }
 
 export interface PersistedProveArtifact {
-  readonly version: typeof PROVE_ARTIFACT_VERSION
+  readonly version: number
   readonly oracle: string
   readonly mode: string | null
   /** The replay source when `replay` is `sealed`; display-only redacted text when `redacted_display_only`. */
@@ -71,6 +71,19 @@ export interface PersistedProveArtifact {
   /** Epoch ms. */
   readonly createdAt: number
 }
+
+/**
+ * A stored artifact read against the current script version: `current` validated in full; `retired_v1` was written for
+ * a retired script API, so it can only be re-proved, never replayed; `invalid` is malformed or from an unknown version.
+ */
+export type ArtifactVersionCheck =
+  | { readonly kind: 'current'; readonly artifact: PersistedProveArtifact }
+  | {
+      readonly kind: 'retired_v1'
+      readonly version: number
+      readonly reason: 'inconclusive: v1 script, re-prove'
+    }
+  | { readonly kind: 'invalid'; readonly reasonCode: string; readonly message: string }
 
 export class ProveArtifactValidationError extends Error {
   readonly reasonCode: string
@@ -254,8 +267,37 @@ function parseQueryEvidence(v: unknown): ProveArtifactQueryEvidence {
 
 /** Fail-closed structural validation (unknown version / key / field shape, or a tampered script seal). */
 export function validatePersistedProveArtifact(raw: unknown): PersistedProveArtifact {
+  return validateArtifactAtVersion(raw, PROVE_ARTIFACT_VERSION)
+}
+
+/**
+ * Classify a stored artifact before anything is allocated or sent for it. Only a whole version in
+ * `[1, currentVersion)` is retired; a missing, fractional, non-numeric or newer version is `invalid`.
+ */
+export function checkPersistedProveArtifactVersion(
+  raw: unknown,
+  currentVersion: number = PROVE_ARTIFACT_VERSION,
+): ArtifactVersionCheck {
+  const version = isPlainObject(raw) ? raw['version'] : undefined
+  if (
+    typeof version === 'number' &&
+    Number.isInteger(version) &&
+    version >= 1 &&
+    version < currentVersion
+  ) {
+    return { kind: 'retired_v1', version, reason: 'inconclusive: v1 script, re-prove' }
+  }
+  try {
+    return { kind: 'current', artifact: validateArtifactAtVersion(raw, currentVersion) }
+  } catch (err) {
+    if (!(err instanceof ProveArtifactValidationError)) throw err
+    return { kind: 'invalid', reasonCode: err.reasonCode, message: err.message }
+  }
+}
+
+function validateArtifactAtVersion(raw: unknown, currentVersion: number): PersistedProveArtifact {
   if (!isPlainObject(raw)) fail('prove_artifact_not_object', 'artifact must be a JSON object')
-  if (raw['version'] !== PROVE_ARTIFACT_VERSION) {
+  if (raw['version'] !== currentVersion) {
     fail('prove_artifact_version_unsupported', `unsupported version ${String(raw['version'])}`)
   }
   const unknown = Object.keys(raw).filter(k => !ARTIFACT_KEYS.has(k))
@@ -283,7 +325,7 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
     fail('prove_artifact_field_invalid', 'createdAt must be a finite epoch-ms number')
   }
   return {
-    version: PROVE_ARTIFACT_VERSION,
+    version: currentVersion,
     oracle,
     mode: nullableString(raw['mode'], 'mode'),
     scriptSource,

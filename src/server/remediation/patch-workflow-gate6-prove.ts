@@ -19,10 +19,12 @@ import { brokerBodyFields } from '../boundary/transport/broker-wire-body.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../core/ports/kovo-scan-runtime.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import type { Store } from '../store.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../verify/coding-prove/persona-aliases.ts'
 import {
-  validatePersistedProveArtifact,
+  checkPersistedProveArtifactVersion,
+  type ArtifactVersionCheck,
   type PersistedProveArtifact,
 } from '../verify/coding-prove/prove-artifact.ts'
 import {
@@ -38,14 +40,29 @@ import {
 import { RETEST_WIRE_BODY_RECORDED, sendBrokerProveHop } from '../verify/replay/broker-prove-hop.ts'
 import { provePersonasOfGrant, retestFactLogOf } from '../verify/replay/replay-prove-retest.ts'
 
-/** The finding's stored prove artifact (`null` for findings confirmed without one); a malformed row throws. */
+/** A finding's stored prove artifact: `absent` when it was confirmed without one, else current or retired. */
+export type Gate6StoredProveArtifact =
+  | { readonly kind: 'absent' }
+  | Exclude<ArtifactVersionCheck, { readonly kind: 'invalid' }>
+
+/** Load the finding's stored prove artifact; a malformed row throws (a retired one is a value, never an error). */
 export function loadGate6ProveArtifact(
   storage: Store | undefined,
   runId: string,
   findingId: string,
-): PersistedProveArtifact | null {
+): Gate6StoredProveArtifact {
   const row = storage?.findingsRepo.proveArtifact(runId, findingId) ?? null
-  return row ? validatePersistedProveArtifact(JSON.parse(row.artifactJson)) : null
+  if (!row) return { kind: 'absent' }
+  const checked = checkPersistedProveArtifactVersion(JSON.parse(row.artifactJson))
+  switch (checked.kind) {
+    case 'current':
+    case 'retired_v1':
+      return checked
+    case 'invalid':
+      throw new Error(checked.message)
+    default:
+      return assertNever(checked, 'ArtifactVersionCheck')
+  }
 }
 
 /**
