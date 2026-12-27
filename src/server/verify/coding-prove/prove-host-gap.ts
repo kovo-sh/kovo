@@ -151,7 +151,7 @@ function roundClaimOf(state: RoundState, input: ProofScriptInput, called: string
   const route = resolveOracleRoute(called)
   if (route === null) return { kind: 'route', sealedAs: called }
   const { singleHopSealedAs } = route.spec
-  if (singleHopSealedAs !== null && !isMultiStepAuthRound({ state, input }))
+  if (singleHopSealedAs !== undefined && !isMultiStepAuthRound({ state, input }))
     return { kind: 'route', sealedAs: singleHopSealedAs }
   if (!settlesProtocolState(route)) return { kind: 'route', sealedAs: route.spec.sealedAs }
   const sub = protocolSubOracleOf({ ...input, oracle: called }, state)
