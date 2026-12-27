@@ -162,7 +162,11 @@ export function withRenderedLivePages(
     const render = async (target: string, run: () => Promise<Visit>): Promise<Visit> => {
       if (opts.jar.jar === 'lease') return run()
       const { tap } = opts.jar
-      const request = { method: 'GET', headers: asRawCallerHeaders({ accept: 'text/html' }), body: { kind: 'none' } } as const
+      const request = {
+        method: 'GET',
+        headers: asRawCallerHeaders({ accept: 'text/html' }),
+        body: { kind: 'none' },
+      } as const
       await tap.beforeSend({ url: new URL(target), persona, ...request })
       const sentOrder = tap.tick()
       const visit = await run()

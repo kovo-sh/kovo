@@ -280,7 +280,8 @@ const write = (body: string, role: string) =>
   role === 'probe'
     ? `await kovo.probe(() => kovo.user('member').fetch('/account', { method: 'PATCH', json: ${body} }))`
     : `await kovo.control('${role}', () => kovo.user('member').fetch('/account', { method: 'PATCH', json: ${body} }))`
-const read = (role: string) => `await kovo.control('${role}', () => kovo.user('member').fetch('/account'))`
+const read = (role: string) =>
+  `await kovo.control('${role}', () => kovo.user('member').fetch('/account'))`
 
 /** Five-arm twin after `schemaFetch` (the in-round schema-document exchange). */
 const script = (schemaFetch: string) =>

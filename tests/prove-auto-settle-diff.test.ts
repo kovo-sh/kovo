@@ -126,7 +126,9 @@ interface DiffShape {
 
 /** The host's reading of an explore round that ran `shapes` as differentials over the item store. */
 async function readingOf(
-  store: Omit<Parameters<typeof storeHost>[0], 'personas'> & { personas?: CodingProvePersonaInfo[] },
+  store: Omit<Parameters<typeof storeHost>[0], 'personas'> & {
+    personas?: CodingProvePersonaInfo[]
+  },
   shapes: readonly DiffShape[],
 ): Promise<ExploreAutoSettle> {
   const app = itemStore(store.leaky, store.deny, store.anonOpen)
@@ -179,7 +181,9 @@ async function readingOf(
 }
 
 /** The owner reads its own item, then `who` reads it. */
-const readBy = (who: string): DiffShape => ({ probe: (send, id) => send(who, 'GET', `/items/${id}`) })
+const readBy = (who: string): DiffShape => ({
+  probe: (send, id) => send(who, 'GET', `/items/${id}`),
+})
 
 const proofOf = (s: ExploreAutoSettle, script: string): ProofScriptInput => {
   assert.equal(s.kind, 'promote')

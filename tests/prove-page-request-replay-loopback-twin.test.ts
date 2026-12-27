@@ -107,7 +107,10 @@ async function capturedRequest(
     latch: new LiveFailureLatch(),
   }
   const live = await liveWaitForRequest(page, () => true, undefined, g)
-  const view: Awaited<ReturnType<KovoPage['waitForRequest']>> = Object.freeze({ ...live, postDataJSON: () => null })
+  const view: Awaited<ReturnType<KovoPage['waitForRequest']>> = Object.freeze({
+    ...live,
+    postDataJSON: () => null,
+  })
   registerPageRequestHandle(view, live, roundId)
   return view
 }

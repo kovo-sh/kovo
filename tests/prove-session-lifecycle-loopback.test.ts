@@ -231,7 +231,7 @@ for (const [ownReaches, expected] of [
       oracle: 'credential_redemption',
       mode: 'leaked_secret',
       script: CR_SCRIPT,
-    args: CR_ARGS,
+      args: CR_ARGS,
     })
     assert.notEqual(out.reasonCode, 'oracle_not_routable', JSON.stringify(out))
     if (expected === null) assert.equal(out.confirmed, true, JSON.stringify(out))

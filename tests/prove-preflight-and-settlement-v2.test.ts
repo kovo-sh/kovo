@@ -386,7 +386,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
 
   it('serial_twin_race: shared state and a missing burst fail fast with crisp diagnostics', async () => {
     const statePath = ['coupon', 'balance']
-    const shared = RACE.replace("return (await fresh.json()).code", "return 'x'")
+    const shared = RACE.replace('return (await fresh.json()).code', "return 'x'")
     assert.notEqual(shared, RACE)
     const unbound = await prove('serial_twin_race', shared, 'vuln', { statePath })
     assertRejected(unbound, 'shared state', /^fork_unavailable$/)
@@ -499,7 +499,10 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
       'mass [arr]',
     )
     const inScript = steps(`, { params: ${JSON.stringify({ ...common, ...dotted })} }`)
-    assertConfirmed(await prove('authority_twin_mass_assign', inScript, 'vuln'), 'mass params dotted')
+    assertConfirmed(
+      await prove('authority_twin_mass_assign', inScript, 'vuln'),
+      'mass params dotted',
+    )
     const clean = await prove('authority_twin_mass_assign', inScript, 'clean')
     assertRejected(clean, 'mass clean', /authority_twin_mass_assign_restricted_not_persisted/)
     const bad = await prove('authority_twin_mass_assign', steps(), 'vuln', {

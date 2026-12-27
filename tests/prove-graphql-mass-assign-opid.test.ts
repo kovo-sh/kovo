@@ -118,7 +118,7 @@ const gqlWrite = (body: string, role: string) =>
   phase(
     role,
     `kovo.user('member').fetch(kovo.args.base + '/graphql', { ...` +
-  `{ json: { query: '${MUTATION}', operationName: 'UpdateAccount', variables: { input: ${body} } } }, method: 'POST' })`,
+      `{ json: { query: '${MUTATION}', operationName: 'UpdateAccount', variables: { input: ${body} } } }, method: 'POST' })`,
   )
 const gqlRead = (role: string) =>
   `await kovo.control('${role}', () => kovo.user('member').fetch(kovo.args.base + '/graphql', { ...` +

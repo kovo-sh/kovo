@@ -554,7 +554,12 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
 describe('settlement params: one store', () => {
   /** What `kovo.probe({ params })` writes on the round. */
   const write = (state: RoundState, raw: unknown): void =>
-    writeRoundParams(state.bindings, normalizeRoundParams(raw, 'params', 'usage'), 'params', 'usage')
+    writeRoundParams(
+      state.bindings,
+      normalizeRoundParams(raw, 'params', 'usage'),
+      'params',
+      'usage',
+    )
 
   it('stores normalized params; every spelling of one path is the same value', () => {
     const state = newState()

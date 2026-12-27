@@ -211,7 +211,10 @@ describe('named slots fail closed and drive the diagnostics', () => {
       `for (const _ of [1, 2]) await kovo.control('victimSetup', ${read})`,
       'read',
     )
-    assert.match(conflict.hint ?? '', /victimSetup already ran: each control fills its own slot, once/)
+    assert.match(
+      conflict.hint ?? '',
+      /victimSetup already ran: each control fills its own slot, once/,
+    )
   })
 
   it('a bound victimSetup keeps the R11 setup_rejected_non2xx signal', async () => {

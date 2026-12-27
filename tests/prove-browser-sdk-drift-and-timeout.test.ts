@@ -243,6 +243,10 @@ describe('browser timeoutMs is bounded by the remaining round budget', () => {
     })
     assert.equal(out.ok, false, JSON.stringify(out))
     assert.equal(counters.get('coding_prove.live_page.opened'), 1)
-    assert.equal(endedByRound, true, 'the round deadline, never the 60s page timeout, ended the load')
+    assert.equal(
+      endedByRound,
+      true,
+      'the round deadline, never the 60s page timeout, ended the load',
+    )
   })
 })

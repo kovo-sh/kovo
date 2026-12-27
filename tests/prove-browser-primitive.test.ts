@@ -344,7 +344,8 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
     assert.ok(!JSON.stringify(explore).includes(SESSION_CANARY))
 
     const denied = await wired.runExploreScript({
-      script: "const id = ['mal', 'lory'].join(''); await (await kovo.user(id).newPage()).goto('/app')",
+      script:
+        "const id = ['mal', 'lory'].join(''); await (await kovo.user(id).newPage()).goto('/app')",
     })
     assert.equal(denied.ok, false, JSON.stringify(denied))
     assert.equal(denied.error?.reasonCode, 'sandbox_api_misuse', JSON.stringify(denied.error))

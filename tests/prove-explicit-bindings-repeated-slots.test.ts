@@ -57,7 +57,8 @@ describe('a race binds one freshState / beforeRead / afterRead per twin', () => 
     const redeemed = new Set<string>()
     const origin = await startJsonFixture(t, PERSONAS, ({ actor, method, url, json }) => {
       if (actor === null) return [401, { error: 'unauthorized' }]
-      if (method === 'POST' && url.pathname === '/coupons') return [201, { code: `cpn-${++next}a7f3` }]
+      if (method === 'POST' && url.pathname === '/coupons')
+        return [201, { code: `cpn-${++next}a7f3` }]
       const code = String(json['code'] ?? url.searchParams.get('code'))
       if (method === 'GET') return [200, { code, balance: redeemed.has(code) ? 90 : 100 }]
       if (redeemed.has(code)) return [409, { error: 'already_redeemed' }]

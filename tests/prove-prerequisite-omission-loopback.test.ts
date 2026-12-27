@@ -163,11 +163,8 @@ const withoutLeafPath = (): string => {
 /** The example with its omission and terminal marked by the primitives' own slots (`probe`, `control`). */
 const primitiveSlots = (): string => {
   const ex = example()
-  for (const slot of ['{ omission:', '{ terminal:'])
-    assert.equal(ex.split(slot).length, 2, slot)
-  return ex
-    .replace('{ omission:', '{ probe:')
-    .replace('{ terminal:', '{ control:')
+  for (const slot of ['{ omission:', '{ terminal:']) assert.equal(ex.split(slot).length, 2, slot)
+  return ex.replace('{ omission:', '{ probe:').replace('{ terminal:', '{ control:')
 }
 
 describe('prerequisite_omission reads the arms a round marked as probe and control', () => {

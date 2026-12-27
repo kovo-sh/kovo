@@ -107,7 +107,9 @@ const CREATE =
 const GET = (persona: string, role: 'probe' | 'control' | 'beforeRead' | 'afterRead') => {
   const read = `() => kovo.user('${persona}').fetch('/cards/' + id)`
   if (role === 'probe') return `await kovo.probe(${read})`
-  return role === 'control' ? `await kovo.control(${read})` : `await kovo.control('${role}', ${read})`
+  return role === 'control'
+    ? `await kovo.control(${read})`
+    : `await kovo.control('${role}', ${read})`
 }
 
 /** Requests one tenant sent with `method` to a card item path. */

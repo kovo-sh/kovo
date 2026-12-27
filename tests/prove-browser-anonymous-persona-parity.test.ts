@@ -124,7 +124,8 @@ describe('browser anonymous persona parity with user.fetch', () => {
     assert.equal(ok.ok, true, JSON.stringify(ok.error))
     assert.deepEqual(ok.returnValue, ['Public', 'Public'])
     const refused = await host.runExploreScript({
-      script: "const id = ['mal', 'lory'].join(''); await (await kovo.user(id).newPage()).goto('/')",
+      script:
+        "const id = ['mal', 'lory'].join(''); await (await kovo.user(id).newPage()).goto('/')",
     })
     assert.equal(refused.ok, false, JSON.stringify(refused))
     assert.equal(refused.error?.reasonCode, 'sandbox_api_misuse', JSON.stringify(refused.error))
