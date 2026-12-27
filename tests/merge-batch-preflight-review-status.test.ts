@@ -115,6 +115,7 @@ test('a checker that never ran (infra_fault) stays transient GATE_UNAVAILABLE', 
   const { repo, stateDir } = scratchRepo(t)
   const { gated, row } = await runBatch(repo, stateDir, () => ({
     kind: 'infra_fault',
+    fault: 'no_verdict',
     note: 'review child timed out',
   }))
   assert.deepEqual(gated, [])
