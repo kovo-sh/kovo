@@ -161,10 +161,10 @@ describe('the settlement', () => {
       'probe_not_ok_or_empty_data',
       'missing_after_readback',
     ] as const)
-      assert.equal(standingTenancyResult(c, PATH, probe({})).confirmed, false, c)
+      assert.equal(standingTenancyResult(c, PATH, probe({}), null).confirmed, false, c)
   })
   it('an open policy keeps its bare code; a wire answer carries the tenancy family prefix', () => {
-    const reason = (c: TenancyStandingCode) => standingTenancyResult(c, PATH, probe({})).reasonCode
+    const reason = (c: TenancyStandingCode) => standingTenancyResult(c, PATH, probe({}), null).reasonCode
     assert.equal(reason('effect_policy_open'), 'effect_policy_open')
     assert.match(String(reason('probe_not_ok_or_empty_data')), /probe_not_ok_or_empty_data/)
   })

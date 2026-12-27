@@ -13,6 +13,7 @@ import type {
   CleanTwinFiredGapFacts,
   ConservationGapFacts,
   MathChallengeGapFacts,
+  MintFreeWriteMissFacts,
   RoundRejectFacts,
   SlotVarianceGapFacts,
   StoredTwinParityDrift,
@@ -155,6 +156,21 @@ function tenancyTopologyHint(f: TenancyTopologyGapFacts): PlainRejectHint | null
   }
 }
 
+const MINT_FREE_LANES: Readonly<Record<MintFreeWriteMissFacts['lane'], string>> = {
+  db_row_diff: 'the database row diff around it',
+  causal_transition: "the owner's reads around it",
+}
+
+function mintFreeWriteMissHint(f: MintFreeWriteMissFacts): PlainRejectHint {
+  return {
+    diagnosis:
+      `The probe (step ${f.probeStep}) carries no mutation canary, so the host judged it on ${MINT_FREE_LANES[f.lane]}, ` +
+      `and that missed: ${f.reason}. A numeric, enum or command body needs no kovo.mint('mutationCanary'); this miss is ` +
+      `what kept it unconfirmed. Host detail: ${f.detail}`,
+    exampleId: null,
+  }
+}
+
 /** The plain-English reading of one typed host fact (`null`: its settlement hint already says it). */
 export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | null {
   switch (fact.kind) {
@@ -170,6 +186,8 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
       return twinDriftHint(fact)
     case 'tenancy_topology_gap':
       return tenancyTopologyHint(fact)
+    case 'mint_free_write_miss':
+      return mintFreeWriteMissHint(fact)
     case 'role_premise_gap':
     case 'grant_veto':
     case 'object_binding_gap':
