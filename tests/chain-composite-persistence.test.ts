@@ -147,14 +147,14 @@ function recordingSend(factLog: HostFactLog): SeamProveSend {
   }
 }
 
+const ACT_INIT = ", { method: 'POST', json: { scope: 'keys' } }"
 /** `producer`'s leak hop, then `consumer`'s `/act` hop (`method`) carrying the bound token. */
 const chainScript = (producer: string, consumer: string, method: 'get' | 'post' = 'get') => `
   kovo.chain()
   const leak = await kovo.user('${producer}').fetch('/leak')
   kovo.hop(leak)
   const token = kovo.bindFromHop(leak, '/token')
-  const act = await kovo.user('${consumer}').fetch('/act?token=' + token${method === 'post' ? ", {
-    method: 'POST', json: { scope: 'keys' } }" : ''})
+  const act = await kovo.user('${consumer}').fetch('/act?token=' + token${method === 'post' ? ACT_INIT : ''})
   kovo.hop(act)
 `
 
