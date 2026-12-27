@@ -98,9 +98,8 @@ describe('unvisited source directories by name', () => {
   })
 
   it('rides the full footer, and a delta only when it changed', t => {
-    const live = readLiveSourceDirs(
-      checkout(t, ['src/a/x.js', 'src/b/y.js', 'src/c/z.js']),
-      name => assert.fail(name),
+    const live = readLiveSourceDirs(checkout(t, ['src/a/x.js', 'src/b/y.js', 'src/c/z.js']), name =>
+      assert.fail(name),
     )
     const before = footerOf(['src/a/'], live)
     const text = 'anchored_dirs=1/3 unvisited_dirs=2 (src/b/, src/c/)'
