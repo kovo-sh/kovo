@@ -17,6 +17,7 @@
  *    sequential single-winner twin (no principal boundary: the twin is the control). QA-36471066E n4: every tick, span,
  *    request text and read classification the leaf reads is its sealed exchange's own (host order stamps, request line).
  */
+import { requestPathSegments } from '../../support/object-address.ts'
 import { credentialHeaderEntries } from '../../support/request-credentials.ts'
 import {
   foldSealedOutcome,
@@ -382,6 +383,38 @@ function windowsIntruded(e: MixedOpRaceEvidence): boolean {
   })
 }
 
+/** A slot's operation on its exact target: `operationKey` folds id segments, so two objects of one route share it. */
+const targetedOperation = ({ fact }: CustodyArm): string =>
+  JSON.stringify([
+    fact.origin,
+    fact.operationKey,
+    requestPathSegments(fact.pathAndQuery) ?? fact.pathAndQuery,
+  ])
+
+/**
+ * The leaf's order coverage counts distinct `operationKey`s. When one run sends one key to several exact targets, those
+ * are distinct operations too: every twin must send the burst's own targets, and each target must go first in some twin
+ * (else a one-way exclusion between two objects reads as a race). A run with one target per key keeps the leaf's
+ * reading, so runs on fresh objects may name different ids.
+ */
+function targetOrderUncovered(e: MixedOpRaceEvidence): boolean {
+  const split = [e.racers, ...e.twins].some(
+    arms =>
+      new Set(arms.map(targetedOperation)).size !==
+      new Set(arms.map(a => a.fact.operationKey)).size,
+  )
+  if (!split) return false
+  const sent = (arms: readonly CustodyArm[]) => JSON.stringify(arms.map(targetedOperation).sort())
+  if (e.twins.some(t => sent(t) !== sent(e.racers))) return true
+  const tick = (arm: CustodyArm) => stampsOf(arm)?.sent ?? Infinity
+  const firsts = new Set(
+    e.twins
+      .flatMap(t => [...t].sort((a, b) => tick(a) - tick(b)).slice(0, 1))
+      .map(targetedOperation),
+  )
+  return !e.racers.every(r => firsts.has(targetedOperation(r)))
+}
+
 export function adaptMixedOpRace(
   e: MixedOpRaceEvidence,
   p: FactEvidenceProjection,
@@ -410,7 +443,7 @@ export function adaptMixedOpRace(
       'intervening_mutations_not_excluded',
       'cite_projected_arms',
     )
-  return evaluateCausalProof(
+  const r = evaluateCausalProof(
     {
       boundary: 'effect_controlled',
       probe: e.racers[0],
@@ -419,4 +452,13 @@ export function adaptMixedOpRace(
     },
     p,
   )
+  // Judged on a discharged spec only, so every leaf miss keeps its own typed reason.
+  return r.ok && targetOrderUncovered(e)
+    ? adapterMiss(
+        'causal_boundary_uncontrolled',
+        fam,
+        'sequential_order_uncovered',
+        'cite_projected_arms',
+      )
+    : r
 }
