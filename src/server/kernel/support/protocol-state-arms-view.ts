@@ -222,15 +222,20 @@ function readRowSlots(slots: readonly unknown[]): EnvelopeReading {
 }
 /**
  * Some record member at any wrapper depth (`{"data":{"results":[..]}}`, `{"feed":{"code":401,"error":..},"jobs":{..}}`) is
- * a failure, or an array that is not all rows. A row's own members stay its data.
+ * a failure, or an array that is not all rows. A row's own failure members stay its data; a record nested in a row
+ * (`{"parts":[{"id":"me","payload":{"code":401,"error":..}}]}`) reads like one nested anywhere else.
  * Explicit stack: a parsed document is finite, so no depth ceiling.
  */
-function wrapsFailure(wrapper: Obj): boolean {
-  const stack: unknown[] = Object.values(wrapper)
+function wrapsFailure(body: Obj | readonly unknown[]): boolean {
+  const stack: unknown[] = [body]
   while (stack.length > 0) {
     const at = stack.pop()
     if (Array.isArray(at)) {
       if (readRowSlots(at) !== 'clean') return true
+      for (const row of at) {
+        if (!isRecord(row)) stack.push(row)
+        else for (const c of Object.values(row)) stack.push(c)
+      }
     } else if (isRecord(at)) {
       if (slotSignalsFailure(at)) return true
       for (const c of Object.values(at)) stack.push(c)
@@ -245,7 +250,10 @@ function wrapsFailure(wrapper: Obj): boolean {
  * bodies cannot tell either: a session dead before the probe repeats its failure ({@link wireResponseContinued}).
  */
 function readSingleReadEnvelope(json: unknown): EnvelopeReading {
-  if (Array.isArray(json)) return readRowSlots(json)
+  if (Array.isArray(json)) {
+    const rows = readRowSlots(json)
+    return rows === 'clean' && wrapsFailure(json) ? 'ambiguous' : rows
+  }
   if (!isRecord(json)) return 'clean'
   if (caseVariantAmbiguous(json)) return 'ambiguous'
   if (isStructuredFailure(json))

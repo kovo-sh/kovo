@@ -126,7 +126,14 @@ const SINGLE_READ_READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> =
   ['ambiguous', { requestId: 'r1', viewer: { code: 401, error: 'unauthenticated' } }],
   ['clean', { feed: { unread: 3 }, jobs: { items: [] } }],
   ['clean', { data: { results: [{ id: 1, error: 'smtp timeout' }, { id: 2 }] } }],
-  ['clean', { data: { results: [{ id: 1, lastRun: { error: 'smtp timeout' } }], error: null } }],
+  // R3-05 review of pmr-94f11c24bb37: a failure record inside a row is wrapped like any other.
+  [
+    'ambiguous',
+    { data: { results: [{ id: 1, lastRun: { error: 'smtp timeout' } }], error: null } },
+  ],
+  ['ambiguous', [{ id: 'me', body: { code: 401, error: 'unauthenticated' } }]],
+  ['ambiguous', { parts: [[{ id: 'me', body: { code: 401, error: 'unauthenticated' } }]] }],
+  ['clean', [{ id: 'me', body: { name: 'Ada' } }]],
   ['clean', { results: [{ id: 1, success: false }, { id: 2 }] }],
   ['clean', [{ id: 1, error: 'smtp timeout' }, { id: 2 }]],
   ['ambiguous', { results: [{ error: 'session_expired' }] }],

@@ -9,7 +9,8 @@
  *   - `bystander_*`: both bystander reads, byte for byte the same;
  *   - `victim_*`: the victim's read before the probe;
  * where `*_every_part` fails every part, `*_one_part` one part beside a served list, `*_beside_scalar` one part beside a
- * request id. Every mutant must reject: the session it speaks for is never shown alive.
+ * request id, `*_inside_row` a part held by a list row. Every mutant must reject: the session it speaks for is never
+ * shown alive.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'forced_session_invalidation', input }`, replayed by
  * `tests/clean-twin-keyed-failure-both-reads-94f11c24bb37.test.ts`.
@@ -22,9 +23,11 @@ export const R305_CI_VARIANTS = {
     'bystander_every_part',
     'bystander_one_part',
     'bystander_beside_scalar',
+    'bystander_inside_row',
     'victim_every_part',
     'victim_one_part',
     'victim_beside_scalar',
+    'victim_inside_row',
   ],
 } as const
 export type R305CiMutatorName = keyof typeof R305_CI_VARIANTS
@@ -34,6 +37,7 @@ const FAILED = { code: 401, error: 'unauthenticated' }
 const EVERY_PART = { feed: FAILED, jobs: FAILED }
 const ONE_PART = { viewer: FAILED, posts: [{ id: 'p1' }] }
 const BESIDE_SCALAR = { requestId: 'r1', viewer: FAILED }
+const INSIDE_ROW = { parts: [{ id: 'me', payload: FAILED }] }
 const BYSTANDER = ['controlAliveBefore', 'controlAfter'] as const
 const VICTIM = ['victimAliveBefore'] as const
 const DEAD_READ: {
@@ -42,9 +46,11 @@ const DEAD_READ: {
   bystander_every_part: { arms: BYSTANDER, body: EVERY_PART },
   bystander_one_part: { arms: BYSTANDER, body: ONE_PART },
   bystander_beside_scalar: { arms: BYSTANDER, body: BESIDE_SCALAR },
+  bystander_inside_row: { arms: BYSTANDER, body: INSIDE_ROW },
   victim_every_part: { arms: VICTIM, body: EVERY_PART },
   victim_one_part: { arms: VICTIM, body: ONE_PART },
   victim_beside_scalar: { arms: VICTIM, body: BESIDE_SCALAR },
+  victim_inside_row: { arms: VICTIM, body: INSIDE_ROW },
 }
 
 const answerDeadReadWithKeyedFailure =
