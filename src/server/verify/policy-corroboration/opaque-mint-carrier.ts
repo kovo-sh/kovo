@@ -36,10 +36,7 @@ export type OpaqueMintCarrier = Extract<MintCarrier, { readonly kind: 'opaque_by
 /** The shortest mint credited from raw bytes: 128 bits, which no compressed or random body spells by chance. */
 const OPAQUE_MINT_MIN_BYTES = 16
 
-function completeBinaryOf({
-  responseBinary,
-  responseHeaders,
-}: KisFact): CompleteBinaryBody | null {
+function completeBinaryOf({ responseBinary, responseHeaders }: KisFact): CompleteBinaryBody | null {
   if (responseBinary === undefined || carriesBrokerCutMark(responseHeaders)) return null
   const { bodyBase64, truncated } = responseBinary
   return truncated === false && bodyBase64 !== '' ? { bodyBase64, truncated } : null
@@ -63,8 +60,10 @@ export function opaqueMintCarrierOf(
   probe: KisFact,
 ): OpaqueMintCarrier | null {
   const oracle = kisOracleIdentityOf(snapshot)
-  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state') return null
-  if (!outcomeIsOk(foldStatus(probe.status)) || !decodedRequestOf(probe).isReadOperation) return null
+  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
+    return null
+  if (!outcomeIsOk(foldStatus(probe.status)) || !decodedRequestOf(probe).isReadOperation)
+    return null
   const body = completeBinaryOf(probe)
   if (body === null) return null
   const request = requestTextOf(probe)

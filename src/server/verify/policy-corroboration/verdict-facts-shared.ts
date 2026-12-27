@@ -507,7 +507,6 @@ function defectContractKeyOf(contract: DefectContract): string {
 function aliasedDefectOf(label: string, route: ProveOracleDescriptor | null): string | null {
   const entry = lookupVulnTaxonomy(label)
   return route !== null &&
-    route.canonical !== label &&
     route.aliases.includes(label) &&
     !routeSettlesNonAuthz(route) &&
     entry?.reviewScope === 'not_access_control'

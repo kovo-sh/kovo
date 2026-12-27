@@ -757,9 +757,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
         e => e.kind === 'disclosure' && e.bearing.kind === 'two_role_identical_body',
       ),
       db_row: effectCount(e => e.kind === 'state_delta' && e.plane === 'db_row'),
-      opaque_bytes: effectCount(
-        e => e.kind === 'disclosure' && e.carrier.kind === 'opaque_bytes',
-      ),
+      opaque_bytes: effectCount(e => e.kind === 'disclosure' && e.carrier.kind === 'opaque_bytes'),
     },
   }
 }
