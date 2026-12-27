@@ -31,6 +31,8 @@ import { assertNever } from './merge-infra-verdict.mts'
 
 type Env = Record<string, string | undefined>
 const BOT_KIND = 'post-merge-p0'
+/** The lock owner name of a fix stream. */
+export const p0LockOwner = (stream: string): string => `${BOT_KIND}:${stream}`
 const message = (err: unknown): string => String((err as Error)?.message ?? err)
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
@@ -68,7 +70,7 @@ const lockHolder = (h: SubsystemLockHolder, file: string): P0Holder => ({
 /** Coalesce behind another bot's key, or take every key of the group's files for `stream` and drain their queue. */
 export function takeP0SubsystemLock(p0s: readonly GroupP0[], stream: string, env: Env): P0LockGate {
   const files = [...new Set(p0s.map(f => f.file).filter(Boolean))]
-  const owner = `${BOT_KIND}:${stream}`
+  const owner = p0LockOwner(stream)
   const { pid } = process
   try {
     const { lockDir, queuePath } = subsystemLockPaths(env)

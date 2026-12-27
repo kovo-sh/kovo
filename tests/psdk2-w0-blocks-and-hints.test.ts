@@ -266,9 +266,9 @@ describe('a misused block fails closed', () => {
       name: 'a control name used twice',
       oracle: 'compute_expr',
       script:
-        `${PREVIEW}\nfor (const text of [m.benign, m.benign]) await kovo.control('plain', () => render('a', text))\n` +
+        `${PREVIEW}\nfor (const text of [m.benign, m.benign]) await kovo.control('benignControl', () => render('a', text))\n` +
         "await kovo.probe(() => render('a', m.expr))",
-      says: /kovo\.control: plain already ran/,
+      says: /kovo\.control: benignControl already ran/,
     },
   ] as const
   for (const { name, oracle, script, says } of cases)
@@ -282,8 +282,8 @@ describe('a misused block fails closed', () => {
   it('named controls before one probe confirm like an unnamed one', async t => {
     const { prove } = await labOf(t, 'vulnerable')
     const script = `${PREVIEW}
-      await kovo.control('plain', () => render('a', m.benign))
-      await kovo.control('again', () => render('a', m.benign))
+      await kovo.control('benignControl', () => render('a', m.benign))
+      await kovo.control('baseline', () => render('a', m.benign))
       await kovo.probe(() => render('a', m.expr))`
     const out = await prove('compute_expr', script)
     assert.equal(out.confirmed, true, JSON.stringify(out))
@@ -298,8 +298,8 @@ describe('kovo.control receives what kovo.setup returned', () => {
     ${control}
     await kovo.probe(made => render(made.id, m.expr))`
   const UNNAMED = 'await kovo.control(made => render(made.id, m.benign))'
-  const NAMED = `await kovo.control('plain', made => render(made.id, m.benign))
-    await kovo.control('again', made => render(made.id, m.benign))`
+  const NAMED = `await kovo.control('benignControl', made => render(made.id, m.benign))
+    await kovo.control('baseline', made => render(made.id, m.benign))`
   for (const [name, control] of [
     ['unnamed', UNNAMED],
     ['named', NAMED],
@@ -325,7 +325,7 @@ describe('an unknown kovo.probe option is refused before the round', () => {
     return JSON.stringify(found)
   }
   const HINT = /the hypothesis is a CLI flag, not a script key: kovo-run --prove --hypothesis/
-  const KEYS = /keys: observe, witness, params/
+  const KEYS = /keys: observe, before, after, witness, params/
 
   it('hypothesis names the --hypothesis flag', () => {
     const text = refusalOf("{ hypothesis: 'reads another tenant' }")

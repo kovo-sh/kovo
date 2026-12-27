@@ -1,7 +1,8 @@
 /**
  * A P0 that joins a fix stream after its worker was briefed: another review of the same landing often files the same
  * defect minutes later. Folded behind the running worker it named nobody, so the landing closed only the briefed ids and
- * the late one started a repair of its own, an hour after it was filed. The running worker is told instead, once per
+ * the late one started a repair of its own, an hour after it was filed. The same happens to one that waits for the file
+ * the worker holds, filed by another kind of review of the landing. The running worker is told instead, once per
  * stream, through its operator inbox (worker-inbox.mts), with the finding's evidence and the trailer that closes it.
  *
  * Best effort: a worker that has no inbox yet is told by a later pass, and one that lands without the trailer leaves the
@@ -13,7 +14,9 @@ import { join } from 'node:path'
 import { deliverSteer } from '../kovo-steer.mts'
 import { ownerAlive } from './boot-safe-lock.mts'
 import { type BriefFinding, FIXES_TRAILER, findingQuotes } from './post-merge-p0-brief.mts'
-import { p0WidenedStream } from './post-merge-p0-superseded.mts'
+import { type P0DispatchOutcome } from './post-merge-p0-outcome.mts'
+import { p0LockOwner } from './post-merge-p0-subsystem-lock.mts'
+import { p0Stream, p0WidenedStream } from './post-merge-p0-superseded.mts'
 import { appendSteerRecord, newSteerRecord, steerAuditPath } from './worker-inbox.mts'
 
 const trailerOf = (id: string): string => `${FIXES_TRAILER}: ${id}`
@@ -40,6 +43,8 @@ const lateFindingText = (f: BriefFinding, lead: string): string =>
 export interface LateMember {
   readonly finding: BriefFinding
   readonly lead: string
+  /** What this pass did with the finding: only one that waits for the lead's worker is told to it. */
+  readonly outcome: P0DispatchOutcome
   /** The stream the lead's live worker runs as. */
   readonly stream: string
   readonly stateDir: string
@@ -47,9 +52,16 @@ export interface LateMember {
   readonly say: (line: string) => void
 }
 
+/** The finding was folded into the lead's stream, or waits for a file that stream holds. */
+const waitsFor = (o: P0DispatchOutcome, lead: string, stream: string): boolean =>
+  (o.status === 'grouped' && o.lead === lead) ||
+  (o.status === 'coalesced' &&
+    [stream, p0Stream(lead)].some(x => [x, p0LockOwner(x)].includes(o.holder)))
+
 /** Tell the live worker of `lead` about `finding`, unless its brief or an earlier message already names it. Never throws. */
 export function tellLeadWorker(m: LateMember): void {
   const { finding, lead, stream, env } = m
+  if (!waitsFor(m.outcome, lead, stream)) return
   const log = (outcome: string) =>
     m.say(`POST_MERGE_P0_LATE_MEMBER id=${finding.id} lead=${lead} stream=${stream} ${outcome}`)
   try {

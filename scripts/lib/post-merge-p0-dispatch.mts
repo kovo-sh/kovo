@@ -702,13 +702,13 @@ export async function dispatchOpenP0s(
         out.push(coalesceBehind(m, wait, after.coalesced.get(m.id), { stateDir, say }))
         continue
       }
-      // A member folds into the lead's stream when a lead brief named it (this pass's dispatch, or the still-current
-      // dispatch a prior p0_grouped row is bound to) or when the lead's live fix undoes the same `Revert-of:` landing
-      // on the same file or kernel branch (`foldLeadPid`: no second concurrent fix branch); else it is dispatched alone.
+      // A member folds into the lead's stream when a lead brief named it (this pass, or the dispatch its p0_grouped row is
+      // bound to) or the lead's live fix undoes the same landing (`foldLeadPid`); else it is dispatched alone.
       const pid = foldLeadPid(led, lead, m, groupBoundToLead(prior, after.owners), kernelSibling)
-      out.push(pid === null ? await solo(m, []) : groupOne(m, lead.id, pid, prior, ctx))
-      const stream = pid !== null && led.status === 'owned' && after.owners.get(lead.id)?.stream
-      if (stream) tellLeadWorker({ finding: m, lead: lead.id, stream, stateDir, env, say })
+      const outcome = pid === null ? await solo(m, []) : groupOne(m, lead.id, pid, prior, ctx)
+      out.push(outcome)
+      const stream = led.status === 'owned' && after.owners.get(lead.id)?.stream
+      if (stream) tellLeadWorker({ finding: m, lead: lead.id, stream, outcome, stateDir, env, say })
     }
   }
   return out

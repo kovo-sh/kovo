@@ -51,6 +51,8 @@ export interface LoopbackPersona {
   readonly token: string
   /** The rows a lab DB plant seeded for the persona (absent: none). */
   readonly seedRows?: readonly PersonaPlantedRow[]
+  /** The planted markers the grant attests for the persona (absent: none). */
+  readonly seedMarkers?: readonly string[]
 }
 
 /** One parsed fixture request: the session's persona handle (`null`: anonymous), method, URL, headers and JSON body. */
@@ -125,6 +127,7 @@ export const loopbackPersonaInfos = (personas: readonly LoopbackPersona[]) =>
       authenticated: true,
       routingHeaders: {},
       ...(p.seedRows === undefined ? {} : { seedRows: p.seedRows }),
+      ...(p.seedMarkers === undefined ? {} : { seedMarkers: p.seedMarkers }),
     })),
   )
 

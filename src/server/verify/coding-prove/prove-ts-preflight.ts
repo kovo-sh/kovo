@@ -311,6 +311,20 @@ const stringValuesOf = (checker: ts.TypeChecker, t: ts.Type): readonly string[] 
     .map(p => checker.typeToString(p))
 }
 
+/** The parameter lists the signatures of the called function declare, as `(name, fn, opts?)`. */
+const paramsOf = (checker: ts.TypeChecker, call: ts.CallExpression): string =>
+  checker
+    .getTypeAtLocation(call.expression)
+    .getCallSignatures()
+    .map(sig => {
+      const required = requiredArgCountOf(sig) ?? sig.getParameters().length
+      return `(${sig
+        .getParameters()
+        .map((p, i) => `${p.getName()}${i < required ? '' : '?'}`)
+        .join(', ')})`
+    })
+    .join(' | ')
+
 /** A string literal at `pos` that is an argument of an SDK-declared function which takes no such value there. */
 function sdkRefusedLiteral(
   checker: ts.TypeChecker,
@@ -332,9 +346,15 @@ function sdkRefusedLiteral(
     const values = new Set(
       params.flatMap(p => stringValuesOf(checker, checker.getTypeOfSymbolAtLocation(p, call))),
     )
+    const got = JSON.stringify(arg.text)
+    // An overload takes the value itself, so the refusal is about the arguments beside it.
+    if (values.has(got))
+      return {
+        note: `${got} is taken here, but not with these arguments: ${paramsOf(checker, call)}`,
+      }
     const taken =
       values.size === 0 ? 'no string is taken here' : `values: ${[...values].join(', ')}`
-    return { note: `got ${JSON.stringify(arg.text)}; ${taken}` }
+    return { note: `got ${got}; ${taken}` }
   }
   return null
 }
