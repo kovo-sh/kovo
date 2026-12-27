@@ -7,8 +7,10 @@
  *   original       a candidate original brief (the stream's own dispatched brief, a live dispatcher's job-list
  *                  `promptFile`, the landed branch's brief) carries a schema-valid Deliverable Check: its section is
  *                  copied verbatim (first one wins).
- *   branch_paths   otherwise a repair manifest over the caller's `base...head` diff: every path it adds or modifies
- *                  `must_exist`, every path it deletes `must_not_exist` (typed `file` rules, cutover-manifest-check.mts).
+ *   branch_paths   otherwise a repair manifest over the caller's `base...head` diff: every path it adds `must_exist`,
+ *                  every path it deletes `must_not_exist` (typed `file` rules, cutover-manifest-check.mts). A path it only
+ *                  modifies exists on the base too, so its rule could never fail: listed only when there is no other. A
+ *                  4,000-file deletion once listed them all, and dispatch refused the 500 KB brief on every retry.
  *                  An unreadable diff (transient git failure) throws: the caller surfaces it and retries. An empty
  *                  diff is deterministic: it escalates `empty_branch_diff`, never yielding a brief the lint rejects.
  *
@@ -78,7 +80,7 @@ export function liveDispatchOriginals(
 }
 
 /** Paths `head` changed against its fork point with `base`, split by `--diff-filter` (null: unreadable). */
-function diffPaths(d: RepairDeliverableInput['diff'], filter: 'd' | 'D'): string[] | null {
+function diffPaths(d: RepairDeliverableInput['diff'], filter: 'A' | 'D' | 'ad'): string[] | null {
   const args = ['diff', '--name-only', '-z', '--no-renames', `--diff-filter=${filter}`]
   const out = git(d.repo, [...args, `${d.base}...${d.head}`])
   return out === null ? null : out.split('\0').filter(Boolean).sort()
@@ -88,8 +90,9 @@ function diffPaths(d: RepairDeliverableInput['diff'], filter: 'd' | 'D'): string
 function branchPathsManifest(
   d: RepairDeliverableInput['diff'],
 ): DeliverableManifest | EscalateDecision {
-  const kept = diffPaths(d, 'd')
+  const added = diffPaths(d, 'A')
   const deleted = diffPaths(d, 'D')
+  const kept = added?.length === 0 && deleted?.length === 0 ? diffPaths(d, 'ad') : added
   const at = d.head.slice(0, 12)
   if (kept === null || deleted === null)
     throw new Error(`deliverable_check_unbuildable: branch diff unreadable at ${at}`)
@@ -104,6 +107,14 @@ function branchPathsManifest(
     must_not_exist: deleted.map(path => ({ kind: 'file', path }) as const),
     exit_commands: [],
   }
+}
+
+/** `manifest` as JSON, one rule per line. */
+function manifestJson({ must_exist, must_not_exist, exit_commands }: DeliverableManifest): string {
+  const rules = (xs: readonly unknown[]) =>
+    xs.length ? `[\n${xs.map(x => `    ${JSON.stringify(x)}`).join(',\n')}\n  ]` : '[]'
+  const parts = Object.entries({ must_exist, must_not_exist, exit_commands })
+  return `{\n${parts.map(([k, xs]) => `  "${k}": ${rules(xs)}`).join(',\n')}\n}`
 }
 
 /**
@@ -129,12 +140,12 @@ export function repairDeliverableCheck(i: RepairDeliverableInput): RepairDeliver
     '',
     '',
     'No original brief Deliverable Check was found: this repair manifest requires that the branch',
-    "diff's changed paths still exist (and its deleted paths stay deleted) after the repair.",
+    "diff's new paths still exist (and its deleted paths stay deleted) after the repair.",
     '',
     DELIVERABLE_CHECK_HEADING,
     '',
     '```json',
-    JSON.stringify(manifest, null, 2),
+    manifestJson(manifest),
     '```',
     '',
   ].join('\n')
