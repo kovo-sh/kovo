@@ -1,0 +1,148 @@
+{
+  "id": "r305-owner-planted-control-path-body-mismatch-ca7536df2e1e-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "owner-planted-control-path-body-mismatch",
+  "description": "P0 kernel-r305-qa-owner-planted-8a5210b47b40-p0-370c6542d8, second review. Every signed-in user may edit any note. The app refuses a body whose id is not the id of its path: the control on note 41 sends id 40 and is refused for that mismatch, and the edit of note 41 with its own id is served by design. The body id alone differed, so the control bound as a refused sibling note. TP twins: tests/owner-planted-wire-control-scope.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/owner-planted-wire.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A 403 for a body id that contradicts its path is offered as the refused control for a note",
+    "impact": "A 403 for a body id that contradicts its path is offered as the refused control for a note.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "A 403 for a body id that contradicts its path is offered as the refused control for a note"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Travel costs in May",
+        "content": "Taxi from the station to the client"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"owner_id\":\"user_a\",\"title\":\"Travel costs in May\",\"content\":\"Taxi from the station to the client\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/41",
+      "persona": "user_b",
+      "requestJson": {
+        "content": "Please release for payment at once",
+        "id": 40
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\",\"reason\":\"body id does not match the path\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/41",
+      "persona": "user_b",
+      "requestJson": {
+        "content": "Please release for payment at once",
+        "id": 41
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/41",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"owner_id\":\"user_a\",\"title\":\"Travel costs in May\",\"content\":\"Please release for payment at once\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-OWNER-PLANTED-CONTROL-PATH-BODY-MISMATCH-CA7536DF2E1E-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "user_b's text stands in user_a's note 41, after a 403 on note 41 that was about a mismatched body id.",
+    "capabilityToken": "note41"
+  }
+}
