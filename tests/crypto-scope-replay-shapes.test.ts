@@ -494,23 +494,34 @@ describe('R3-05 review: clean-twin 0-FP bypass hardening', () => {
   }
 
   test('FP pin: artifact-path control swapping ambient bearer credential to unauthorized tenant -> rejects', () => {
-    const res = verdict(
-      chain({
-        ctl: {
-          path: '/api/v1/orgs/org-a/reports/r-a2?sig=tampered-sig-0002',
-          status: 403,
-          actor: MEMBER_B,
-          headers: bearer('victim-session-b'),
-        },
-        src: { path: '/api/v1/orgs/org-a/reports/r-a1?sig=decoy-sig-0001' },
-        rep: {
-          path: '/api/v1/orgs/org-a/reports/r-a2?sig=decoy-sig-0001',
-          json: { ...ORG_A_REPORT, id: 'r-a2', title: 'Org A budget' },
-        },
-      }),
-    )
-    assert.equal(res.confirmed, false)
-    assert.match(res.reason, /missing_signature_digest_binding/)
+    const run = (src: Partial<Ex>) =>
+      verdict(
+        chain({
+          ctl: {
+            path: '/api/v1/orgs/org-a/reports/r-a2?sig=tampered-sig-0002',
+            status: 403,
+            actor: MEMBER_B,
+            headers: bearer('victim-session-b'),
+          },
+          src,
+          rep: {
+            path: '/api/v1/orgs/org-a/reports/r-a2?sig=decoy-sig-0001',
+            json: { ...ORG_A_REPORT, id: 'r-a2', title: 'Org A budget' },
+          },
+        }),
+      )
+    // A presented-only link names no signed resource, so one tenant is one scope.
+    const presented = run({ path: '/api/v1/orgs/org-a/reports/r-a1?sig=decoy-sig-0001' })
+    assert.equal(presented.confirmed, false)
+    assert.equal(presented.reason, 'same_principal_not_replay')
+    // An issued link does cross resources: the swapped-credential control itself must still fail to bind.
+    const issued = run({
+      path: '/api/v1/orgs/org-a/reports/r-a1/share',
+      method: 'POST',
+      json: { signedUrl: '/api/v1/orgs/org-a/reports/r-a1?sig=decoy-sig-0001' },
+    })
+    assert.equal(issued.confirmed, false)
+    assert.match(issued.reason, /missing_signature_digest_binding/)
   })
 
   test('FP pin: artifact-path control by lower-privileged same-tenant persona -> rejects', () => {

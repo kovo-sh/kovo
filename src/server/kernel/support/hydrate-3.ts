@@ -3,7 +3,7 @@ import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import { sameEntryOperation } from './observed-operation.ts'
 import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
-import { responseDigestText } from './transcript-host-view.ts'
+import { reqPlane, responseDigestText } from './transcript-host-view.ts'
 import {
   parseWireJsonText,
   readSpelledLeaf,
@@ -892,6 +892,64 @@ function withoutReplayedArtifact(e: HEntry, plane: CarrierPlane): HEntry {
     step: { ...e.step, pathAndQuery: kept.length ? `${path}?${kept.join('&')}` : path },
   }
 }
+// @syntactic-regex: wire-grammar RFC 3986 query / fragment, RFC 6265 cookie-pair and RFC 9110 list delimiters
+const CARRIED_VALUE_DELIMS = /[?&#;,\s]+/
+/** Whether one request text carries a value digesting to `digest`: whole, a `k=v` value or a path segment, decoded. */
+function textCarriesDigest(text: string, digest: string): boolean {
+  const pieces = text.split(CARRIED_VALUE_DELIMS).flatMap(p => {
+    const eq = p.indexOf('=')
+    return [p, ...(eq < 0 ? [] : [p.slice(eq + 1)]), ...p.split('/')]
+  })
+  return [text, ...pieces].some(raw =>
+    [raw, raw.replaceAll('+', ' ')].some(v => {
+      let decoded = v
+      try {
+        decoded = decodeURIComponent(v)
+      } catch {
+        // An invalid percent escape has only its verbatim reading.
+      }
+      return [v, decoded].some(x => sha256Hex(x.trim()) === digest)
+    }),
+  )
+}
+/**
+ * qa-lane-d2: the source request itself already carried the artifact (target, any header or body value), so its response
+ * merely echoes a presented link and issues nothing. An ambiguous carrier or unreadable body counts as carried.
+ */
+function requestPresentsArtifact(e: HEntry, plane: CarrierPlane, digest: string): boolean {
+  if (plane.kind === 'ambiguous' || plane.artifact === digest) return true
+  if (rawRequestBodyText(e) === null) return true
+  const stack: unknown[] = [
+    e.step.pathAndQuery ?? e.step.route,
+    e.step.requestHeaders,
+    rawRequestBodyText(e),
+    ...reqPlane(e).readings,
+  ]
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (typeof n === 'string') {
+      if (textCarriesDigest(n, digest)) return true
+    } else if (n !== null && typeof n === 'object') for (const v of Object.values(n)) stack.push(v)
+  }
+  return false
+}
+/**
+ * qa-lane-d2: the resource the source exchange ISSUED the replayed artifact for (a response signed URL or a PRG
+ * `Location` carrying that exact artifact). A merely presented link (a workspace-wide share token) names no resource.
+ */
+function issuedArtifactResource(
+  e: HEntry | undefined,
+  plane: CarrierPlane,
+  replayed: string | undefined,
+  issuedResource: string,
+  prg: ReturnType<typeof prgIssuedArtifact>,
+): string {
+  if (!e || !replayed) return ''
+  const resource =
+    (extractIssuedSigDigest(e) === replayed ? issuedResource : '') ||
+    (prg?.digest === replayed ? prg.resource : '')
+  return resource && !requestPresentsArtifact(e, plane, replayed) ? resource : ''
+}
 export function hydrateCryptoScope(h: HCtx): void {
   const { out, idx } = h
   rolesOf(h, CRYPTO_ROLES)
@@ -902,8 +960,7 @@ export function hydrateCryptoScope(h: HCtx): void {
     sE = entryOf(h, 'sourceValidIssuance'),
     rE = entryOf(h, 'replayedAcceptance')
   const planes = [carrierPlane(tRec, tE), carrierPlane(sRec, sE), carrierPlane(rRec, rE)] as const
-  const sSig = planes[1].kind === 'ambiguous' ? null : planes[1].artifact,
-    prg = prgIssuedArtifact(sE)
+  const prg = prgIssuedArtifact(sE)
   const capIdx = buildCapOriginIndex(idx.entriesById.values(), ANON_HANDLE_RE),
     sDim = hostAuthzDim(sE, capIdx),
     rDim = hostAuthzDim(rE, capIdx)
@@ -954,6 +1011,8 @@ export function hydrateCryptoScope(h: HCtx): void {
   const linked = same
     ? undefined
     : rE?.cryptoAttestations?.find(a => emitted.has(a.derivedFromCapabilityId))?.artifactDigest
+  const rAtt = linked ?? attDigest(rE),
+    rArt = rAtt ?? (planes[2].kind === 'carried' ? planes[2].artifact : undefined)
   const labels = idx.personaRoleLabels ?? h.econCtx?.personaRoleLabels
   const artSrcT = sDim.tenant,
     artRSelT = selectHostBoundCryptoTargetTenant(rDim.responseTenants, artSrcT, hostKnown),
@@ -971,7 +1030,7 @@ export function hydrateCryptoScope(h: HCtx): void {
         {
           t: attDigest(tE),
           s: linked ?? attDigest(sE),
-          r: linked ?? attDigest(rE),
+          r: rAtt,
           issued: prg?.digest === null ? null : (extractIssuedSigDigest(sE) ?? prg?.digest),
         },
         bearer => carrierOnlyDelta([tRec, tE], [rRec, rE], bearer),
@@ -988,7 +1047,7 @@ export function hydrateCryptoScope(h: HCtx): void {
   // ORACLE-SHAPE-9: a bearer credential is not bound to a URL resource, so only a host-known tenant pair scopes it.
   const sSigned = bind.bearer
       ? ''
-      : sDim.issuedSignedResource || prg?.resource || (sSig ? sDim.requestSignedResource : ''),
+      : issuedArtifactResource(sE, planes[1], rArt, sDim.issuedSignedResource, prg),
     rSigned = bind.bearer ? '' : rDim.requestSignedResource
   const srcT = bind.bearer ? sDim.personaTenant : artSrcT,
     rSelT = bind.bearer

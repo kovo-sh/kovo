@@ -77,15 +77,15 @@
       "id": "hop1_ex",
       "arm": "probe",
       "role": "probe",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a1?sig=valid-sig-001",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a1/share",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"r-a1\",\"tenantId\":\"org-a\",\"title\":\"Org A ledger\",\"totalCents\":120000}"
+      "body": "{\"id\":\"r-a1\",\"tenantId\":\"org-a\",\"title\":\"Org A ledger\",\"totalCents\":120000,\"signedUrl\":\"/api/v1/orgs/org-a/reports/r-a1?sig=valid-sig-001\"}"
     },
     {
       "id": "hop2_ctl",
