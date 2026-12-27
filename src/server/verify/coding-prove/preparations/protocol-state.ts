@@ -4,7 +4,7 @@
  * binding of its role and only for its mode's registry `hostRoles`, and is never a verdict: the untouched kernel judges
  * every arm it is handed (a host leg the wire refused rejects there). Two hooks:
  *   - Hook 1 (`afterControl`, {@link protocolStateDiffAfterControl}): in round, once the `kovo.diff` `control` phase
- *     resolved its exchange and before the call's first `observe`;
+ *     resolved its exchange, and again once `kovo.probe` bound its `params`; both before the call's first `observe`;
  *   - Hook 2 (`beforeSettle`, {@link prepare}): after the script's last hop, before the builder shapes the round.
  */
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
@@ -118,8 +118,9 @@ const HOST_LEGS: Readonly<Record<ProtocolSubOracle, ProtocolHostLegs>> = {
 const REDEMPTION_CHAIN = ['leakWrite', 'redeem', 'ownRedeem'] as const
 
 /**
- * The sub-oracle a universal round's own facts name by the time its control ran: a bound redemption chain, or the
- * `effect` param only `step_up_bypass` declares. No other sub-oracle has an in-round leg after the control.
+ * The sub-oracle a universal round's own facts name so far: a bound redemption chain, or the `effect` param only
+ * `step_up_bypass` declares. `null` at the control when the script names `effect` in its `kovo.probe` params: the hook's
+ * second offer reads it then. No other sub-oracle has an in-round leg after the control.
  */
 function sealedSubOracleOf(state: RoundState): ProtocolSubOracle | null {
   const isBound = (slot: string) => state.exchanges.some(e => e.roleTag === slot)
@@ -131,6 +132,7 @@ function sealedSubOracleOf(state: RoundState): ProtocolSubOracle | null {
  * Hook 1 of a `kovo.diff` round (`KovoDiffDeps.afterControl`): the resolved `control` phase's exchange handed to the
  * sub-oracle the call names (its oracle, else its `--mode`, which the preflight pins to a mode of the call's own
  * route), or, in a universal round, the one its facts name ({@link sealedSubOracleOf}); a no-op on an explore round.
+ * Offered twice when the probe binds params: every leg skips a role the round already binds, so none is sent twice.
  */
 export async function protocolStateDiffAfterControl(
   core: ProveHostCore,

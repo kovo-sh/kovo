@@ -361,6 +361,9 @@ async function runMarkedProbe(deps: KovoProveDeps, marked: MarkedProbe): Promise
   if (Object.keys(single).length + controls.length > 0) diff.bind({ single, controls })
   if (params.kind === 'thunk')
     twins.bindParams(unboxRealmValue(await diff.callScript(params.fn, [])))
+  // The control settled before these params existed, and they may name the sub-oracle whose host legs follow it.
+  if (params.kind !== 'none' && control?.kind === 'exchange')
+    await diff.gate(() => diff.afterControl(control.exchange))
   const { phases } = twins.state
   const from = phases.records.length
   const here = scriptRunMarkOf(twins.core, twins.state)

@@ -275,6 +275,7 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
   /**
    * Hook 1, awaited once the `control` phase resolved its attributed exchange and before the call's first `observe`:
    * the round's host legs that must precede `beforeRead` (`protocolStateDiffAfterControl`; a no-op elsewhere).
+   * Offered again once `kovo.probe` bound its `params`, still before `beforeRead`: a leg already bound is never re-sent.
    */
   readonly afterControl: (control: RecordedProveExchange) => Promise<void>
   /** Whether this round runs its owner readback before the probe (`prove-read-observe.ts`: an ablated proof does not). */
