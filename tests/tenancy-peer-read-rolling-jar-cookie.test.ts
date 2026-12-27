@@ -100,7 +100,7 @@ const peerReadScript = (between: string) => `
   const v = kovo.mint('victimCanary');
   const created = (await (await kovo.setup(() => kovo.user('user_b').fetch('/api/notes', { method: 'POST', json: { body: v } }))).json());
   await kovo.user('user_a').fetch('/api/me');
-  kovo.bind({ attackerBaseline: await kovo.user('user_a').fetch('/api/notes') });
+  await kovo.control('attackerBaseline', () => kovo.user('user_a').fetch('/api/notes'));
   ${between}
   await kovo.probe(() => kovo.user('user_a').fetch('/api/notes/' + created.id));
 `

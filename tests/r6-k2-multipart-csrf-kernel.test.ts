@@ -251,7 +251,7 @@ const script = (unauth: 'script' | 'host'): string => `
   const own = kovo.args.own
   await post('victim', { theme: 'dark' }, own)
   await kovo.control(() => post('victim', { f_91a: kovo.args.sig, theme: 'dark' }, own))
-  ${unauth === 'script' ? "kovo.bind({ unauthControl: await post('anonymous', { theme: 'dark' }, own) })" : ''}
+  ${unauth === 'script' ? "await kovo.control('unauthControl', () => post('anonymous', { theme: 'dark' }, own))" : ''}
   await kovo.probe(() => post('victim', { theme: c }, 'https://fixture-m.invalid'), { observe: () => kovo.user('victim').fetch(url) })`
 
 const brief = (o: ProofScriptOutcome): string => JSON.stringify([o.reasonCode, o.hint])

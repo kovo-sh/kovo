@@ -91,7 +91,7 @@ describe('created ids equal to another pair number, through the real prove host 
         const run = async saved =>
           kovo.user('anonymous').fetch(\`/api/reports/\${(await saved.json()).report.id}/run\`);
         await store(bp.base);
-        kovo.bind({ baseline: await store(bp.base) });
+        await kovo.control('baseline', () => store(bp.base));
         await run(await store(bp.trueArm));
         await run(await store(bp.falseArm));
       `,

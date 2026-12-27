@@ -41,7 +41,7 @@ async function loopback(evaluates: boolean): Promise<string> {
 
 const BOOLEAN_SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  kovo.bind({ baseline: await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+  await kovo.control('baseline', () => kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.base)));
   await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
   await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
 `

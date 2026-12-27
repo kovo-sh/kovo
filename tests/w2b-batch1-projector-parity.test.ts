@@ -109,9 +109,9 @@ const CASES: readonly Case[] = [
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
       const read = file => kovo.user('anonymous').fetch(kovo.args.base + '/read?file=' + encodeURIComponent(file))
-      kovo.bind({ baseline: await read('index.txt') })
-      kovo.bind({ benignControl: await read('notes.txt') })
-      kovo.bind({ variant: await read(kovo.args.rel + s.path) })
+      await kovo.control('baseline', () => read('index.txt'))
+      await kovo.control('benignControl', () => read('notes.txt'))
+      await kovo.control('variant', () => read(kovo.args.rel + s.path))
     `,
   },
   {
@@ -123,9 +123,9 @@ const CASES: readonly Case[] = [
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
       const save = json => kovo.user('anonymous').fetch(kovo.args.base + '/upload', { method: 'POST', json })
       kovo.mint('fsSnapshot')
-      kovo.bind({ benignControl: await save({ dest: 'safe.txt', content: 'benign-payload' }) })
+      await kovo.control('benignControl', () => save({ dest: 'safe.txt', content: 'benign-payload' }))
       kovo.mint('fsSnapshot')
-      kovo.bind({ variant: await save({ dest: s.dir + '/out.txt', content: s.nonce }) })
+      await kovo.control('variant', () => save({ dest: s.dir + '/out.txt', content: s.nonce }))
       kovo.mint('fsSnapshot')
     `,
   },

@@ -77,16 +77,16 @@ async function proveRound(t: TestContext, script: string) {
     oracle: 'temporal_revocation',
     mode: 'same_surface_reuse',
     script,
+    args: { revocationKind: 'password_reset' },
   })
   return { out, counters, writes: app.writes, brief: JSON.stringify(out).slice(0, 2000) }
 }
 
-const BIND = "kovo.bind({ params: { revocationKind: 'password_reset' } })"
 const RESET = "'/api/me/password', { method: 'POST', json: { password: 'rotated-canary-pw' } }"
 
 describe('first-hop shared-persona credential write in a temporal-revocation round', () => {
   test('a shared persona re-keying its own password on the first hop is refused before the wire', async t => {
-    const r = await proveRound(t, `${BIND}\nawait kovo.user('alice').fetch(${RESET})`)
+    const r = await proveRound(t, `await kovo.user('alice').fetch(${RESET})`)
     assert.equal(r.out.confirmed, false, r.brief)
     assert.match(r.brief, /temporal_subject_is_shared_persona/, r.brief)
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.shared_subject_refused'))
@@ -94,10 +94,7 @@ describe('first-hop shared-persona credential write in a temporal-revocation rou
   })
 
   test('clean twin: the round-owned disposable user re-keying its own password reaches the wire', async t => {
-    const r = await proveRound(
-      t,
-      `${BIND}\nconst S = kovo.users.disposableUser\nawait S.fetch(${RESET})`,
-    )
+    const r = await proveRound(t, `const S = kovo.users.disposableUser\nawait S.fetch(${RESET})`)
     assert.ok(
       !r.counters.includes('coding_prove.temporal_revocation.shared_subject_refused'),
       r.brief,

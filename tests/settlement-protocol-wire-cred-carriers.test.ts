@@ -202,11 +202,11 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
 
 const ISSUE = `const issued = (await (await kovo.user('member').fetch(kovo.args.base + '/keys')).json()).value`
 const QUERY_ROUND = [
-  `kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me?api_key=none') })`,
+  `await kovo.control('baseline', () => kovo.user('member').fetch(kovo.args.base + '/me?api_key=none'))`,
   `await kovo.control(() => kovo.user('anonymous').fetch(kovo.args.base + '/me?api_key=junk'))`,
 ]
 const BODY_ROUND = [
-  `kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me', { method: 'POST', json: { note: 'x' } }) })`,
+  `await kovo.control('baseline', () => kovo.user('member').fetch(kovo.args.base + '/me', { method: 'POST', json: { note: 'x' } }))`,
   `await kovo.control(() => kovo.user('anonymous').fetch(kovo.args.base + '/me', { method: 'POST', json: { apiKey: 'junk' } }))`,
 ]
 const queryProbe = (key: string) =>

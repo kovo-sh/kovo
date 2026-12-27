@@ -62,7 +62,7 @@ const title = String(kovo.mint('mutationCanary'))
 const edit = () => kovo.user('mia').fetch('/api/settings', { method: 'PUT', json: { title } })
 await edit()
 await edit()
-kovo.bind({ afterRead: await kovo.user('olga').fetch('/api/settings') })`
+await kovo.control('afterRead', () => kovo.user('olga').fetch('/api/settings'))`
     : ''
 }
 `

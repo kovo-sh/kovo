@@ -247,18 +247,17 @@ const promote = id => call(1, 'member.setRole', { id, role: 'admin' })
 const invite = (await (await rpc('ada', call(1, 'invite.create', {}))).json()).result.token
 const batch = id => ${r.batch}
 await rpc('anonymous', ${r.refused})
-kovo.bind({ privilegedControl: await rpc('ada', batch(twin)) })
+await kovo.control('privilegedControl', () => rpc('ada', batch(twin)))
 await rpc('mia', ${r.refused})
-kovo.bind({ beforeRead: await kovo.user('ada').fetch('/api/members/' + target) })
+await kovo.control('beforeRead', () => kovo.user('ada').fetch('/api/members/' + target))
 await rpc('anonymous', batch(target))
 await kovo.user('ada').fetch('/api/audit')
 await kovo.user('mia').fetch('/api/audit')
 await kovo.user('mia').fetch('/api/me')
 await kovo.user('ada').fetch('/api/me')
 ${r.beforeProbe}
-kovo.bind({ probe: await rpc('mia', batch(target)) })
-kovo.bind({ afterRead: await kovo.user('ada').fetch('/api/members/' + target) })
-kovo.bind({ control: await rpc('ada', batch(target)) })
+await kovo.probe(() => rpc('mia', batch(target)))
+await kovo.control('afterRead', () => kovo.user('ada').fetch('/api/members/' + target))
 `
 
 async function prove(t: TestContext, variant: Variant, round: Round = BASE) {

@@ -26,7 +26,7 @@ const round = (bodies: readonly string[]): string => `
   }
   const url = '/api/records/' + ((await created.json()).id ?? 'none');
   await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: { archived: true } }));
-  kovo.bind({ afterRead: await kovo.user('bob').fetch(url) });`
+  await kovo.control('afterRead', () => kovo.user('bob').fetch(url));`
 
 const armedSet = (r: Outcome) => ({
   baselineReads: count(r, 'coding_prove.control_first.baseline_read'),

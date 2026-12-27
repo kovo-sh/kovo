@@ -58,11 +58,11 @@ async function runtimeFor(t: TestContext, handler: Handler) {
   return rt
 }
 
-/** Baseline render, then benign / A / B stores, each rendered through one `kovo.settle` series (every read bound). */
+/** Baseline render, then benign / A / B stores, each rendered through one `kovo.settle` series (every read recorded). */
 const storedScript = (board: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
   const n = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-  const read = id => kovo.user('anonymous').fetch('/${board}/render?signature=' + id).then(x => (kovo.bind({ afterRead: x }), x))
+  const read = id => kovo.user('anonymous').fetch('/${board}/render?signature=' + id)
   const render = async id => {
     const s = await kovo.settle(() => read(id), { windowMs: 3000 })
     return Promise.all(s.reads.map(r => r.value.status))

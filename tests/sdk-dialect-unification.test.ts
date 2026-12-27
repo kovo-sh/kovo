@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, $0, no network) guard: every `kovo.*` sender and lookup speaks ONE dialect, through the public host.
- *   1. `user.fetch`, `kovo.http` and `kovo.jar().fetch` take one Fetch init (`redirect`, `HeadersInit`);
+ *   1. `user.fetch` and `kovo.jar().fetch` take one Fetch init (`redirect`, `HeadersInit`);
  *   2. `kovo.user()` takes a persona id or one of the five slot names;
  *   3. `kovo.personas` IS `kovo.users.all`, and still serializes as plain metadata;
  *   4. `kovo.mint(kind, opts)` refuses an option key the kind does not take.
@@ -60,7 +60,6 @@ const ATTEMPT = `const attempt = async f => { try { return (await f()).status } 
 
 const SENDERS = {
   'user.fetch': `(url, init) => kovo.user('alice').fetch(url, init)`,
-  'kovo.http': `(url, init) => kovo.http('alice', url, init)`,
   'kovo.jar().fetch': `(url, init) => kovo.jar().fetch(url, init)`,
 } as const
 
@@ -96,16 +95,15 @@ await send('/x', { headers: new Headers({ 'x-a': '3' }) })`)
   it("redirect: 'follow' reaches the transport for a user and is refused by a jar", async () => {
     const { out, sent } = await explore(`${ATTEMPT}return [
   await attempt(() => kovo.user('alice').fetch('/go', { redirect: 'follow' })),
-  await attempt(() => kovo.http('alice', '/go', { redirect: 'follow' })),
   await attempt(() => kovo.jar().fetch('/go', JSON.parse('{"redirect":"follow"}'))),
 ]`)
     const got = out.returnValue as unknown[]
     assert.deepEqual(
       sent.map(s => s.follow),
-      [true, true],
+      [true],
     )
-    assert.deepEqual(got.slice(0, 2), [200, 200])
-    assert.match(String(got[2]), /fetch refuses redirect: 'follow'/)
+    assert.equal(got[0], 200)
+    assert.match(String(got[1]), /fetch refuses redirect: 'follow'/)
   })
 
   it('a jar still refuses script-held cookies and credentials', async () => {
@@ -117,30 +115,16 @@ await send('/x', { headers: new Headers({ 'x-a': '3' }) })`)
     assert.match(String(got[1]), /refuses manual cookies/)
   })
 
-  it('the retired option, url alias and method argument are refused with no send', async () => {
+  it('the retired option and a request object naming no url are refused with no send', async () => {
     for (const call of [
-      `kovo.http('alice', '/x', JSON.parse('{"followRedirects":true}'))`,
-      `kovo.http('alice', JSON.parse('{"path":"/x"}'))`,
-      `kovo.http(...JSON.parse('["alice","POST","/x"]'))`,
-      `kovo.http(...JSON.parse('["alice","POST","/x",{}]'))`,
+      `kovo.user('alice').fetch('/x', JSON.parse('{"followRedirects":true}'))`,
+      `kovo.user('alice').fetch(JSON.parse('{"path":"/x"}'))`,
     ]) {
       const { out, sent } = await explore(`return await ${call}`)
       assert.equal(out.ok, false, call)
       assert.equal(out.error?.reasonCode, 'sandbox_api_misuse', JSON.stringify(out.error))
       assert.deepEqual(sent, [], call)
     }
-  })
-
-  it('kovo.http takes a user, an id or a request object', async () => {
-    const { out, sent } = await explore(`const { owner } = kovo.users
-await kovo.http(owner, '/a')
-await kovo.http('bob', { url: '/b' })
-await kovo.http({ persona: owner, url: '/c' })`)
-    assert.equal(out.ok, true, JSON.stringify(out.error))
-    assert.deepEqual(
-      sent.map(s => `${s.persona} ${s.path}`),
-      ['alice /a', 'bob /b', 'alice /c'],
-    )
   })
 })
 

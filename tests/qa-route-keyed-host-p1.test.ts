@@ -152,8 +152,8 @@ async function proveOnItemRoute(t: TestContext, wrongInit: string): Promise<Step
       const send = (who, { headers = {}, json = {} } = {}) =>
         kovo.user(who).fetch('/items/7', { method: 'DELETE', json: { reason: 'cleanup', ...json }, headers })
       await kovo.user('anonymous').fetch('/reset', { method: 'POST', json: {} })
-      kovo.bind({ wrongFactor: await send('member', ${wrongInit}) })
-      kovo.bind({ unauthControl: await send('anonymous') })
+      await kovo.control('wrongFactor', () => send('member', ${wrongInit}))
+      await kovo.control('unauthControl', () => send('anonymous'))
       await kovo.probe(() => send('member'), { observe: () => kovo.user('member').fetch('/items/7') })`,
     args: { effect: 'resource_deletion', statePath: ['item', 'id'] },
   })) as ProofScriptOutcome

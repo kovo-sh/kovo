@@ -62,7 +62,7 @@ const scriptOf = (carrier: Carrier): string => `
     return kovo.user('anonymous').fetch(\`${RUN_URL[carrier]}\`);
   };
   await store(bp.base);
-  kovo.bind({ baseline: await store(bp.base) });
+  await kovo.control('baseline', () => store(bp.base));
   await run(await store(bp.trueArm));
   await run(await store(bp.falseArm));
 `

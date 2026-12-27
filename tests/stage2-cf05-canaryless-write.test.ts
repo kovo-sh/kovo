@@ -358,11 +358,11 @@ const PEER_OWN = `await kovo.user('carol').fetch('/api/records/${ROWS.carol}', {
 /** bob creates a record; alice archives it with a mint she may never send. No scripted owner `beforeRead`. */
 const createdRound = (json: string): string => `${PEER_OWN}
   const canary = kovo.mint('mutationCanary');
-  const created = await kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: 'quarterly' } });
-  kovo.bind({ victimSetup: created });
+  const created = await kovo.control('victimSetup', () =>
+    kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: 'quarterly' } }));
   const url = '/api/records/' + (await created.json()).id;
   await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: ${json} }));
-  kovo.bind({ afterRead: await kovo.user('bob').fetch(url) });`
+  await kovo.control('afterRead', () => kovo.user('bob').fetch(url));`
 const UNSENT_MINT = createdRound('{ archived: true }')
 const SENT_MINT = createdRound('{ archived: true, title: canary }')
 

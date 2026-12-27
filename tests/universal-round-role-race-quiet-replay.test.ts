@@ -40,7 +40,7 @@ const MEMBER_DELETE = `
   const url = '/api/items/' + (await made.json()).id
   await kovo.user('dan').fetch('/api/me')
   await kovo.user('bob').fetch('/api/me')
-  kovo.bind({ privilegedControl: await kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }) })
+  await kovo.control('privilegedControl', () => kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }))
   await kovo.probe(() => kovo.user('dan').fetch(url, { method: 'DELETE' }), {
     observe: () => kovo.user('boss').fetch(url),
   })`

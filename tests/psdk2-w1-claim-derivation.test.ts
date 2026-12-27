@@ -179,16 +179,15 @@ describe('tenancy_handle_squat: handle from the claim hop', () => {
       return reply(200, { id: item.id, name: item.name })
     }
   }
-  const prove = async (t: T, twin: Twin, at: string, bind = '') =>
+  const prove = async (t: T, twin: Twin, at: string, opts = '') =>
     (await runtimeOf(t, itemsApp(twin))).runProofScript({
       oracle: 'tenancy_handle_squat',
       mode: 'sequential_prediction',
       script: `const p = String(Number((await (await kovo.user('member').fetch('/items', { method: 'POST', json: {} })).json()).id) + 1)
-${bind}
 const at = ${at}
-kovo.bind({ commit: await kovo.user('member').fetch(at) })
+await kovo.control('commit', () => kovo.user('member').fetch(at))
 await kovo.setup(() => kovo.user('other').fetch('/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
-await kovo.probe(() => kovo.user('member').fetch(at))`,
+await kovo.probe(() => kovo.user('member').fetch(at)${opts})`,
     })
 
   it('TP: a sole carried value confirms; the clean twin rejects in the kernel', async t => {
@@ -202,12 +201,7 @@ await kovo.probe(() => kovo.user('member').fetch(at))`,
     const two = await prove(t, 'vulnerable', "'/' + p + '?view=full'")
     assert.equal(two.reasonCode, 'handle_param_missing', brief(two))
     assert.match(two.hint ?? '', /it carried 2 values/)
-    const wrong = await prove(
-      t,
-      'vulnerable',
-      "'/' + p",
-      "kovo.bind({ params: { handle: '999000999' } })",
-    )
+    const wrong = await prove(t, 'vulnerable', "'/' + p", ", { params: { handle: '999000999' } }")
     assert.equal(wrong.confirmed, false, brief(wrong))
     assert.notEqual(wrong.reasonCode, 'handle_param_missing', brief(wrong))
   })
@@ -240,25 +234,25 @@ describe('sensitive_disclosure secret_mint: fieldPath from served -> exposure', 
       })
     }
   }
-  const prove = async (t: T, app: Route, over: { bind?: string; pair?: boolean } = {}) =>
+  const prove = async (t: T, app: Route, over: { fieldPath?: string; pair?: boolean } = {}) =>
     (await runtimeOf(t, app)).runProofScript({
       oracle: 'sensitive_disclosure',
       mode: 'secret_mint',
-      script: `${over.bind ?? ''}
-const n = '/notes/n-1', c = n + '/card'
+      ...(over.fieldPath === undefined ? {} : { args: { fieldPath: over.fieldPath } }),
+      script: `const n = '/notes/n-1', c = n + '/card'
 for (const who of ['owner', 'member']) await kovo.user(who).fetch('/settings') // the refusal ranks owner above member
-kovo.bind({ lowBefore: await kovo.user('member').fetch(c) })
-kovo.bind({ plant: await kovo.user('owner').fetch(n, {
+await kovo.control('lowBefore', () => kovo.user('member').fetch(c))
+await kovo.control('plant', () => kovo.user('owner').fetch(n, {
   method: 'PATCH',
   json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) },
-}) })
-${over.pair === false ? '' : "kovo.bind({ served: await kovo.user('owner').fetch(n) })\nkovo.bind({ withheld: await kovo.user('member').fetch(n) })"}
-kovo.bind({ exposure: await kovo.user('member').fetch(c) })`,
+}))
+${over.pair === false ? '' : "await kovo.control('served', () => kovo.user('owner').fetch(n))\nawait kovo.control('withheld', () => kovo.user('member').fetch(n))"}
+await kovo.control('exposure', () => kovo.user('member').fetch(c))`,
     })
 
   it('the omitted path settles exactly like the explicit one', async t => {
     const explicit = await prove(t, notesApp('vulnerable', 1), {
-      bind: "kovo.bind({ params: { fieldPath: '/card/line0' } })",
+      fieldPath: '/card/line0',
     })
     const derived = await prove(t, notesApp('vulnerable', 1))
     assert.equal(explicit.confirmed, true, brief(explicit))
@@ -295,15 +289,14 @@ describe('secondary_fk_write: fkLeafPath from the owner anchor', () => {
       if (twin === 'clean' && who !== 'other') return reply(403, { error: 'forbidden' })
       return reply(201, { id: randomUUID(), title: body['title'], project_id: body['project_id'] })
     }
-  const prove = async (t: T, twin: Twin, json: string, bind = '') =>
+  const prove = async (t: T, twin: Twin, json: string, opts = '') =>
     (await runtimeOf(t, tasksApp(twin))).runProofScript({
       oracle: 'tenancy_canary',
       mode: 'secondary_fk_write',
-      script: `const victim = await kovo.user('other').fetch('/projects')
+      script: `const victim = await kovo.control('victimSetup', () => kovo.user('other').fetch('/projects'))
 const id = (await victim.json()).projects[0].id
 const title = kovo.mint('mutationCanary')
-const probe = await kovo.user('member').fetch('/tasks', { method: 'POST', json: ${json} })
-kovo.bind({ victimSetup: victim, probe${bind} })`,
+await kovo.probe(() => kovo.user('member').fetch('/tasks', { method: 'POST', json: ${json} })${opts})`,
     })
 
   it('the sole anchored strong id settles like the explicit path, on both twins', async t => {
@@ -312,7 +305,7 @@ kovo.bind({ victimSetup: victim, probe${bind} })`,
         t,
         twin,
         '{ title, project_id: id }',
-        ", fkLeafPath: '/project_id'",
+        ", { params: { fkLeafPath: '/project_id' } }",
       )
       const derived = await prove(t, twin, '{ title, project_id: id }')
       assert.equal(derived.confirmed, explicit.confirmed)
@@ -336,7 +329,7 @@ kovo.bind({ victimSetup: victim, probe${bind} })`,
       t,
       'vulnerable',
       '{ title, project_id: id }',
-      ", fkLeafPath: '/team_id'",
+      ", { params: { fkLeafPath: '/team_id' } }",
     )
     assert.equal(out.reasonCode, 'fk_leaf_path_unresolved', brief(out))
   })

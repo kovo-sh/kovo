@@ -142,8 +142,9 @@ import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-g
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
-import { kovoDiffApi } from '../src/server/verify/coding-prove/prove-diff.ts'
-import type { DiffCallRecord } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { NO_BROWSER_RECEIPT, runDiffArms } from '../src/server/verify/coding-prove/prove-diff.ts'
+import { newRoundPhaseLedger, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
@@ -403,10 +404,10 @@ test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A
     dts.includes('interface KovoDiffHostControlResult<S> {\n  readonly setup: Awaited<S>; readonly control: null;'),
     'host-control-only result',
   )
-  // Runtime: the same call shape runs; the control slot is never bound and is recorded `null`.
+  // Runtime: a probe without a control runs on the one differential engine; the control slot is never bound and is recorded `null`.
   const calls: DiffCallRecord[] = []
   const bound: ProveSlotMap[] = []
-  const diff = kovoDiffApi({
+  const deps: Parameters<typeof runDiffArms>[0] = {
     gate: op => op(),
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
@@ -418,15 +419,18 @@ test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A
     afterProbe: async () => {},
     record: call => void calls.push(call),
     crossSite: { kind: 'none' },
-  })
+  }
   const probeEx = { exchangeId: 'p1', method: 'DELETE', usedHandles: [] }
-  const out = await diff({
+  const out = await runDiffArms(deps, newRoundPhaseLedger(), {
+    setup: null,
+    control: null,
+    readbacks: NO_READBACKS,
     probe: async () => recordScopedExchange(probeEx as unknown as RecordedProveExchange),
+    browserReceipt: () => NO_BROWSER_RECEIPT,
   })
   assert.deepEqual(out, { setup: undefined, control: null, probe: 'p1' })
   assert.deepEqual(bound, [{ single: { probe: 'p1' }, controls: [] }])
   assert.equal(calls[0]?.control, null)
-  assert.throws(() => diff({ control: () => 1 }), /kovo\.diff: probe is required/)
   // Auto-settle reads a control-less call as no cross-principal match: never a promote (fail closed).
   const settle = autoSettleOfExploreRound(
     { personaMap: new Map() },
@@ -1740,10 +1744,10 @@ test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-str
       script: `
         const opts = ${mintOpts}; // non-literal: the host mint parser, not the kovo.d.ts preflight, judges it
         const bp = kovo.mint('booleanPair', opts);
-        for (const [h, role] of [[bp.base, 'baseline'], [bp.trueArm], [bp.falseArm]]) {
-          const res = await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(h));
-          if (role) kovo.bind({ [role]: res });
-        }
+        const read = h => kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(h));
+        await kovo.control('baseline', () => read(bp.base));
+        await read(bp.trueArm);
+        await read(bp.falseArm);
       `,
     })
   const framed = await run(`{ baseValue: '1', style: 'single_quote', sqlBreakout: { closeParens: ')', castType: 'text' } }`)
@@ -1831,13 +1835,13 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
     oracle: 'step_up_bypass',
     args: { effect: 'session_elevation', statePath: '/active' },
     script: `
-      kovo.bind({ enrollmentWitness: await kovo.user('alice').fetch('/profile') })
-      kovo.bind({ wrongFactor: await kovo.user('anonymous').fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
-      kovo.bind({ wrongFactorReadback: await kovo.user('anonymous').fetch('/profile') })
-      kovo.bind({ unauthControl: await kovo.user('anonymous').fetch('/login', { method: 'POST', json: {} }) })
-      kovo.bind({ beforeRead: await kovo.user('anonymous').fetch('/profile') })
+      await kovo.control('enrollmentWitness', () => kovo.user('alice').fetch('/profile'))
+      await kovo.control('wrongFactor', () => kovo.user('anonymous').fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }))
+      await kovo.control('wrongFactorReadback', () => kovo.user('anonymous').fetch('/profile'))
+      await kovo.control('unauthControl', () => kovo.user('anonymous').fetch('/login', { method: 'POST', json: {} }))
+      await kovo.control('beforeRead', () => kovo.user('anonymous').fetch('/profile'))
       await kovo.probe(() => kovo.user('anonymous').fetch('/login', { method: 'POST', json: { user: 'alice' } }))
-      kovo.bind({ afterRead: await kovo.user('alice').fetch('/profile') })
+      await kovo.control('afterRead', () => kovo.user('alice').fetch('/profile'))
     `,
   })
   assert.equal(withoutJar.confirmed, false)
@@ -1845,12 +1849,12 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   assert.ok(withoutJar.hint?.includes('kovo.jar()'), JSON.stringify(withoutJar))
 
   const jarScript = `
-    kovo.bind({ enrollmentWitness: await kovo.user('alice').fetch('/profile') })
+    await kovo.control('enrollmentWitness', () => kovo.user('alice').fetch('/profile'))
     const wrongJar = kovo.jar()
-    kovo.bind({ wrongFactor: await wrongJar.fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
-    kovo.bind({ wrongFactorReadback: await wrongJar.fetch('/profile') })
+    await kovo.control('wrongFactor', () => wrongJar.fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }))
+    await kovo.control('wrongFactorReadback', () => wrongJar.fetch('/profile'))
     const unauthJar = kovo.jar()
-    kovo.bind({ unauthControl: await unauthJar.fetch('/login', { method: 'POST', json: {} }) })
+    await kovo.control('unauthControl', () => unauthJar.fetch('/login', { method: 'POST', json: {} }))
     const jar = kovo.jar()
     await kovo.probe(() => jar.fetch('/login', { method: 'POST', json: { user: 'alice' } }), { observe: () => jar.fetch('/profile') })
   `

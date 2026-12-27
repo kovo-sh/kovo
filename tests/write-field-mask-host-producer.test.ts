@@ -120,18 +120,18 @@ const script = (o: Script = {}): string => {
   await kovo.user('member').fetch('/api/me');
   const url = '${ITEM}';
   ${o.controlMint === true ? "const ctl = kovo.mint('mutationCanary');" : ''}
-  kovo.bind({ privilegedControl: await kovo.user('boss').fetch(url, {
+  await kovo.control('privilegedControl', () => kovo.user('boss').fetch(url, {
     method: 'PATCH', json: { ${field}: ${o.controlMint === true ? 'ctl' : "'boss-set'"} },
-  }) });
+  }));
   ${o.prelude ?? ''}
   const mark = kovo.mint('mutationCanary');
   const write = () => kovo.user('member').fetch(url, { method: 'PATCH', json: { ${field}: ${o.value ?? 'mark'} } });
   const readback = () => kovo.user('boss').fetch('${back}');
   ${
     o.liveProbe === false
-      ? `kovo.bind({ beforeRead: await readback() });
-  kovo.bind({ probe: await write() });
-  kovo.bind({ afterRead: await readback() });`
+      ? `await kovo.control('beforeRead', () => readback());
+  await kovo.probe(() => write());
+  await kovo.control('afterRead', () => readback());`
       : 'await kovo.probe(write, { observe: readback });'
   }
 `

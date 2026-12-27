@@ -1,6 +1,6 @@
 /**
- * Rung-1 (<5s, $0, real 127.0.0.1 apps, no internal mocks) pins of a `kovo.sync` probe inside a plain
- * `kovo.setup` then a `kovo.sync` `kovo.probe` (`prove-race-probe.ts`): the host re-runs it as a serial twin, then a burst twin, on the
+ * Rung-1 (<5s, $0, real 127.0.0.1 apps, no internal mocks) pins of a plain
+ * `kovo.setup` then a `kovo.sync` `kovo.probe`: the host re-runs it as a serial twin, then a burst twin, on the
  * live target and the untouched `serial_twin_race` kernel judges them.
  *   - a check-then-act coupon confirms, with the host's own readbacks or the script's `observe`;
  *   - clean twins never do: an atomic coupon, and an app whose only limit is an account-wide budget (its coupons are

@@ -1,11 +1,11 @@
 /**
  * RSR-W0 (`DECISION: RSR-EXEC: a + b`, `rsr-w0-diff-setup-and-cleanup`): Rung-1 (<5s, `$0`, loopback only) guards for
- * the round-state contract of `kovo.diff`:
- *   1. `kovo.diff` returns `{ setup, control, probe }`: `setup` is exactly what the script's `setup` returned (or
- *      `undefined` without one), typed `Awaited<S>` in `kovo.d.ts`;
- *   2. the per-diff `teardown` option is gone: cleanup is the ONE global `afterEach(fn)`, registered inside `setup`
+ * the round-state contract of the phase blocks:
+ *   1. `kovo.setup` returns exactly what its thunk returned (or `undefined`), typed as that value in `kovo.d.ts`, and
+ *      hands it to every later block;
+ *   2. there is no `teardown` option: cleanup is the ONE global `afterEach(fn)`, registered inside `setup`
  *      right after the write it undoes, so it still runs after the round when a later arm throws; a stale `teardown`
- *      key fails closed (`unknown option`) with a usage line naming `afterEach`;
+ *      key fails closed (`unknown option`) before any request;
  *   3. `06-cleanup-aftereach.md` states the three round-safety rules with a runnable `kovo.diff` example.
  */
 import assert from 'node:assert/strict'
@@ -15,9 +15,7 @@ import { describe, it, type TestContext } from 'node:test'
 import ts from 'typescript-v6'
 
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
-import { kovoDiffApi } from '../src/server/verify/coding-prove/prove-diff.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -90,34 +88,23 @@ function compile(script: string): string[] {
     .map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
 }
 
-describe('kovo.diff result carries setup (real sandbox round)', () => {
-  it("returns setup's value beside the arm responses; undefined without a setup", async t => {
+describe('kovo.setup returns its value (real sandbox round)', () => {
+  it('returns the setup value and hands it to the later blocks; undefined from a setup returning none', async t => {
     const { host, seen } = await loopbackHost(t)
     const out = await host.runExploreScript({
       timeoutMs: 4_000,
       script: `
         const { owner, outsider } = kovo.users
-        const seeded = await kovo.diff({
-          setup: async () => ({ id: (await (await owner.fetch('/notes', { method: 'POST', json: {} })).json()).id, tag: 'x' }),
-          control: s => owner.fetch('/notes/' + s.id),
-          probe: s => outsider.fetch('/notes/' + s.id),
-        })
-        const bare = await kovo.diff({
-          control: () => owner.fetch('/notes/' + seeded.setup.id),
-          probe: () => outsider.fetch('/notes/' + seeded.setup.id),
-        })
-        return [seeded.setup.id, seeded.setup.tag, (await seeded.probe.json()).path, bare.setup === undefined,
-          'setup' in bare].join('|')`,
+        const none = await kovo.setup(() => {})
+        const seeded = await kovo.setup(async () =>
+          ({ id: (await (await owner.fetch('/notes', { method: 'POST', json: {} })).json()).id, tag: 'x' }))
+        const control = await kovo.control(s => owner.fetch('/notes/' + s.id))
+        const { probe } = await kovo.probe(s => outsider.fetch('/notes/' + s.id))
+        return [seeded.id, seeded.tag, (await control.json()).path, (await probe.json()).path, none === undefined].join('|')`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
-    assert.equal(out.returnValue, 'n1|x|/notes/n1|true|true')
-    assert.deepEqual(seen, [
-      'alice POST /notes',
-      'alice GET /notes/n1',
-      'bob GET /notes/n1',
-      'alice GET /notes/n1',
-      'bob GET /notes/n1',
-    ])
+    assert.equal(out.returnValue, 'n1|x|/notes/n1|/notes/n1|true')
+    assert.deepEqual(seen, ['alice POST /notes', 'alice GET /notes/n1', 'bob GET /notes/n1'])
   })
 })
 
@@ -142,53 +129,38 @@ describe('proof cleanup is the global afterEach (no teardown option)', () => {
     assert.deepEqual(out.cleanupWarnings ?? [], [])
   })
 
-  it('a stale teardown key fails closed before any phase, its usage naming afterEach', async () => {
-    let calls = 0
-    const diff = kovoDiffApi({
-      gate: op => op(),
-      callScript: async () => void calls++,
-      onCounter: undefined,
-      bind: () => assert.fail('nothing binds'),
-      view: () => assert.fail('nothing views'),
-      isOwnerCanary: () => false,
-      afterControl: async () => {},
-      observesBeforeProbe: () => true,
-      afterProbe: async () => {},
-      record: () => assert.fail('nothing records'),
-      crossSite: { kind: 'none' },
+  it('a stale teardown key fails closed before the probe sends anything', async t => {
+    const { host, seen } = await loopbackHost(t)
+    const out = await host.runExploreScript({
+      timeoutMs: 4_000,
+      script: `const stale = Object.fromEntries([['teardown', () => 1]])
+        await kovo.probe(() => kovo.users.outsider.fetch('/x'), stale)`,
     })
-    assert.throws(
-      () => diff({ control: () => 1, probe: () => 1, teardown: () => 1 }),
-      (e: unknown) => {
-        assert.ok(e instanceof ProveSandboxApiMisuseError)
-        assert.match(e.message, /kovo\.diff: unknown option "teardown"/)
-        assert.match(e.message, /Usage: .*afterEach\(\(\) => owner\.fetch/)
-        return true
-      },
-    )
-    assert.equal(calls, 0)
+    assert.equal(out.ok, false)
+    assert.equal(out.error?.reasonCode, 'sandbox_api_misuse')
+    assert.match(JSON.stringify(out.error), /kovo\.probe: unknown option .{0,2}teardown/)
+    assert.deepEqual(seen, [])
   })
 
-  it('kovo.d.ts types setup as Awaited<S> and refuses teardown', () => {
+  it('kovo.d.ts types setup as the value its thunk returns and refuses teardown', () => {
     const diagnostics = compile(`
       export async function proof(): Promise<void> {
         const { owner, outsider } = kovo.users
         if (!owner || !outsider) return
-        const { setup, probe } = await kovo.diff({
-          setup: async () => {
-            const item = (await (await owner.fetch('/items', { method: 'POST', json: {} })).json()) as { id: string }
-            afterEach(() => owner.fetch('/items/' + item.id, { method: 'DELETE' }))
-            return item
-          },
-          control: s => owner.fetch('/items/' + s.id),
-          probe: s => outsider.fetch('/items/' + s.id),
+        const setup = await kovo.setup(async () => {
+          const item = (await (await owner.fetch('/items', { method: 'POST', json: {} })).json()) as { id: string }
+          afterEach(() => owner.fetch('/items/' + item.id, { method: 'DELETE' }))
+          return item
         })
+        await kovo.control(s => owner.fetch('/items/' + s.id))
+        const { probe } = await kovo.probe(s => outsider.fetch('/items/' + s.id))
         const id: string = setup.id
-        const bare = await kovo.diff({ control: () => owner.fetch('/x'), probe: () => outsider.fetch('/x') })
-        const none: undefined = bare.setup
-        // @ts-expect-error: kovo.diff has no teardown option (register afterEach inside setup)
-        await kovo.diff({ control: () => owner.fetch('/x'), probe: () => outsider.fetch('/x'), teardown: () => 1 })
-        void [id, none, probe.status]
+        // @ts-expect-error: the value is the thunk's own type, never any
+        const wrong: number = setup.id
+        const none: undefined = await kovo.setup(() => undefined)
+        // @ts-expect-error: kovo.probe has no teardown option (register afterEach inside setup)
+        await kovo.probe(() => outsider.fetch('/x'), { teardown: () => 1 })
+        void [id, wrong, none, probe.status]
       }
     `)
     assert.deepEqual(diagnostics, [])

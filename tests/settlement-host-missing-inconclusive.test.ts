@@ -110,11 +110,11 @@ const SETUP = `
     method: 'POST', json: { body: kovo.mint('victimCanary') },
   }))).json());
   const at = '/api/notes/' + created.id;
-  kovo.bind({ beforeRead: await kovo.user('org_a').fetch(at) });
+  await kovo.control('beforeRead', () => kovo.user('org_a').fetch(at));
 `
 const writeProbe = (body: string): string =>
   `await kovo.probe(() => kovo.user('org_b').fetch(at, { method: 'PUT', json: { body: ${body} } }));`
-const AFTER_READ = `kovo.bind({ afterRead: await kovo.user('org_a').fetch(at) });`
+const AFTER_READ = `await kovo.control('afterRead', () => kovo.user('org_a').fetch(at));`
 
 /** The settlement never judged the claim: a registered, non-refuting host gap (never poisons the lead escrow). */
 function assertHostMissing(out: { confirmed: boolean; reasonCode?: string }, code: string): void {

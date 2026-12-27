@@ -83,13 +83,13 @@ const { file } = await s.reads.at(-1).value.json()`
 const PLANT = `{ method: 'PUT', json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }`
 
 /** The declared round: every arm bound by its registry role. */
-const DECLARED = `kovo.bind({ plant: await kovo.user('owner').fetch('${REC}', ${PLANT}) })
-kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch('${REC}') })
-const ex = await kovo.user('owner').fetch('${REC}/export', { method: 'POST' })
-kovo.bind({ exportTrigger: ex })
+const DECLARED = `await kovo.control('plant', () => kovo.user('owner').fetch('${REC}', ${PLANT}))
+await kovo.control('sourceReadBefore', () => kovo.user('owner').fetch('${REC}'))
+const ex = await kovo.control('exportTrigger', () =>
+  kovo.user('owner').fetch('${REC}/export', { method: 'POST' }))
 ${POLL}
-kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch('${REC}') })
-kovo.bind({ probe: await kovo.user('outsider').fetch(file) })
+await kovo.control('sourceReadAfter', () => kovo.user('owner').fetch('${REC}'))
+await kovo.probe(() => kovo.user('outsider').fetch(file))
 await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 `
 

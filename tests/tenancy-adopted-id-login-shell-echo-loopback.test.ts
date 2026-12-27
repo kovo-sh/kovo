@@ -49,8 +49,7 @@ async function startApp(t: TestContext, anon: AnonAnswer) {
 
 const SCRIPT = `
   const [alice, bob] = [kovo.user('alice'), kovo.user('bob')];
-  const list = await bob.fetch('/api/orders');
-  kovo.bind({ victimSetup: list });
+  const list = await kovo.control('victimSetup', () => bob.fetch('/api/orders'));
   const id = (await list.clone().json()).orders[0].id;
   await kovo.probe(() => alice.fetch('/api/orders/' + id));
 `

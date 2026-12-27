@@ -3,9 +3,9 @@
  * kernel, each with its clean twin (0 FP):
  *   - stored `compute_expr`: a round binding only the challenge's `after` read keeps its unbound same-route baseline and
  *     control renders; a read of another route is neither, and the gap names the observed steps;
- *   - `field_scope_rls` through one `kovo.prove({ setup, params, control, observe, probe, witness })`: `control` is the
- *     privileged baseline and the `params` thunk names the setup thunk's object;
- *   - `kovo.prove` `roles` takes recorded responses only and never a slot `kovo.prove` marks itself;
+ *   - `field_scope_rls` through `kovo.setup`, `kovo.control` and `kovo.probe`: the control is the privileged baseline and
+ *     the probe's `params` thunk names the setup block's object;
+ *   - a named `kovo.control` takes a thunk only and never a slot the other blocks fill;
  *   - role-slot gaps name every missing arm at once, and an over-filled slot is `ambiguous_witness_role`.
  */
 import assert from 'node:assert/strict'
@@ -88,7 +88,7 @@ const storedScript = (reads: { readonly baseline: string; readonly control: stri
   ${reads.baseline}
   await store(m.benign)
   ${reads.control}
-  await kovo.prove({ probe: () => store(m.expr), after: () => owner.fetch('/profile') })
+  await kovo.probe(() => store(m.expr), { after: () => owner.fetch('/profile') })
 `
 const PROFILE_READ = "await owner.fetch('/profile')"
 const STATUS_READ = "await owner.fetch('/status')"
@@ -142,31 +142,27 @@ const FIELD_SCOPE_SCRIPT = `
     witness: 'field_scope',
   })
 `
-/** The same proof over recorded arms: \`extra\` is the rest of the \`kovo.prove\` options. */
-const recordedScript = (extra: string) => `
+/** The same proof with static params and split readbacks: \`control\` is the statement that runs the owner's \`base\` read. */
+const splitScript = (control: string) => `
   const [owner, viewer] = [kovo.user('owner'), kovo.user('viewer')]
-  const setup = await owner.fetch('/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } })
+  const setup = await kovo.setup(() =>
+    owner.fetch('/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }))
   const id = (await setup.json()).id
-  const base = await owner.fetch('/docs/' + id)
-  await kovo.prove({
-    setup,
+  const base = () => owner.fetch('/docs/' + id)
+  ${control}
+  await kovo.probe(() => viewer.fetch('/docs/' + id + '/activity'), {
     before: () => viewer.fetch('/docs/' + id),
-    probe: () => viewer.fetch('/docs/' + id + '/activity'),
     after: () => viewer.fetch('/docs/' + id),
+    params: { objectId: id, fieldPath: 'notes' },
     witness: 'field_scope',
-    ${extra}
   })
 `
-const PARAMS = "params: { objectId: id, fieldPath: 'notes' }"
 
-describe('field_scope_rls through one kovo.prove call', () => {
+describe('field_scope_rls through the phase blocks', () => {
   for (const [name, script] of [
     ['setup, control and probe blocks, params thunk', FIELD_SCOPE_SCRIPT],
-    ['recorded setup, static params, recorded control', recordedScript(`${PARAMS}, control: base`)],
-    [
-      'recorded setup, static params, roles.baseline',
-      recordedScript(`${PARAMS}, roles: { baseline: base }`),
-    ],
+    ['static params, the plain control', splitScript('await kovo.control(base)')],
+    ['static params, the named baseline', splitScript("await kovo.control('baseline', base)")],
   ] as const) {
     it(`${name}: the leaking twin confirms, the masked clean twin rejects (0 FP)`, async t => {
       const leak = await prove(t, docsApp('vulnerable'), script)
@@ -180,34 +176,35 @@ describe('field_scope_rls through one kovo.prove call', () => {
     })
   }
 
-  for (const [name, extra, problem] of [
-    ['a slot kovo.prove marks itself', "roles: { ['before' + 'Read']: base }", /pass before/],
-    ['the control', "roles: { ['con' + 'trol']: base }", /pass control/],
-    [
-      'a thunk',
-      "roles: { baseline: () => owner.fetch('/docs/' + id) }",
-      /already recorded response/,
-    ],
-    ['an unknown slot', "roles: { ['field' + 'Path']: base }", /not a settlement slot/],
-    ['an unrecorded id', "roles: { baseline: 'no-such-exchange' }", /not a recorded exchange/],
+  for (const [name, args, problem] of [
+    ['the slot kovo.probe fills', "['probe'].join(), base", /\\"probe\\" is not a slot/],
+    ['the plain control by name', "['control'].join(), base", /\\"control\\" is not a slot/],
+    ['an unknown slot', "['fieldPath'].join(), base", /\\"fieldPath\\" is not a slot/],
+    ['a recorded response', "'baseline', Object(await base())", /expected a function/],
+    ['an exchange id', `'baseline', JSON.parse('"no-such-exchange"')`, /expected a function/],
   ] as const) {
-    it(`roles refuses ${name}`, async t => {
-      const { out } = await prove(t, docsApp('vulnerable'), recordedScript(`${PARAMS}, ${extra}`))
+    it(`a named control refuses ${name}`, async t => {
+      const { out } = await prove(
+        t,
+        docsApp('vulnerable'),
+        splitScript(`await kovo.control(${args})`),
+      )
       assert.equal(out.confirmed, false)
       assert.match(JSON.stringify(out), problem)
     })
   }
 
-  it('a twins call refuses a params thunk and recorded roles', async t => {
-    for (const [extra, problem] of [
-      ['params: id => ({ objectId: id })', /params thunk names one setup value/],
-      ['roles: { baseline: base }', /roles are recorded arms/],
+  it('a kovo.sync probe refuses a params thunk and a named control', async t => {
+    for (const [control, params, problem] of [
+      ['', 'params: id => ({ objectId: id })', /params thunk names one setup value/],
+      ["await kovo.control('baseline', read)", '', /omit `kovo\.control`/],
     ] as const) {
       const script = `
         const viewer = kovo.user('viewer')
-        const base = await viewer.fetch('/docs/none')
         const read = () => viewer.fetch('/docs/none')
-        await kovo.prove({ twins: 'race', setup: read, observe: read, probe: read, ${extra} })
+        await kovo.setup(async () => { await read(); return 'none' })
+        ${control}
+        await kovo.probe(() => kovo.sync([read, read]), { observe: read, ${params} })
       `
       const { out } = await prove(t, docsApp('clean'), script)
       assert.equal(out.confirmed, false)
@@ -253,6 +250,12 @@ describe('role-slot gaps name every slot at once', () => {
       /varied/,
     ],
     [
+      'app_stated_limits',
+      ['baseline', 'varied', 'probe', 'recheck'],
+      'ambiguous_witness_role',
+      /varied/,
+    ],
+    [
       'xff_ratelimit_bypass',
       [
         'baseline',
@@ -268,8 +271,17 @@ describe('role-slot gaps name every slot at once', () => {
     ],
     ['sensitive_disclosure', ['exposure'], 'missing_witness_role', /plant.*lowBefore/],
   ] as const) {
-    it(`${oracle}: the settlement rejects ${code}`, async t => {
-      const binds = arms.map(a => `kovo.bind({ ${a}: await kovo.user('owner').fetch('/status') })`)
+    it(`${oracle} (${arms.join(', ')}): the settlement rejects ${code}`, async t => {
+      // A named `kovo.control` fills its slot once, so a round with several arms in one slot is still bound by hand.
+      const repeats = new Set(arms).size < arms.length
+      const read = "kovo.user('owner').fetch('/status')"
+      const armOf = (a: string): string => {
+        if (repeats) return `kovo.bind({ ${a}: await ${read} })`
+        return a === 'probe'
+          ? `await kovo.probe(() => ${read})`
+          : `await kovo.control('${a}', () => ${read})`
+      }
+      const binds = arms.map(armOf)
       const { out } = await prove(t, profileApp('clean'), binds.join('\n'), oracle)
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, code, JSON.stringify(out))

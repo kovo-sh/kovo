@@ -33,13 +33,12 @@ const PERSONA = 'alice'
 const PRIVATE_BODY =
   '{"email":"alice.private@fixture-a.test","displayName":"Alice Fixture Private"}'
 const SCRIPT = `
-kovo.bind({ params: { revocationKind: 'logout' } })
-kovo.bind({ baselineAuthRead: await kovo.user('alice').fetch('/api/me') })
-kovo.bind({ effectBefore: await kovo.user('alice').fetch('/api/settings') })
-kovo.bind({ revocationEvent: await kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }) })
-kovo.bind({ effectAfter: await kovo.user('alice').fetch('/api/settings') })
-kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/api/me') })
-kovo.bind({ postRevokeReplay: await kovo.user('alice').fetch('/api/me') })
+await kovo.control('baselineAuthRead', () => kovo.user('alice').fetch('/api/me'))
+await kovo.control('effectBefore', () => kovo.user('alice').fetch('/api/settings'))
+await kovo.control('revocationEvent', () => kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }))
+await kovo.control('effectAfter', () => kovo.user('alice').fetch('/api/settings'))
+await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/api/me'))
+await kovo.control('postRevokeReplay', () => kovo.user('alice').fetch('/api/me'))
 `
 
 interface WireHop {
@@ -243,6 +242,7 @@ async function runTwin(revokedStillAccepted: boolean, path: 'seam' | 'gate6') {
       oracle: 'temporal_revocation',
       mode: 'same_surface_reuse',
       script: SCRIPT,
+      args: { revocationKind: 'logout' },
     })
     return { outcome, reauthAfterRevocation, wire: target.wire, counters }
   } finally {

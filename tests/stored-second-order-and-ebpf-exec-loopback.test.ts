@@ -378,7 +378,7 @@ describe('A5#4 host-randomized stored window through the real prove host (loopba
     const store = v => kovo.user('anonymous').fetch('/prefs', { method: 'POST', json: { rule: v } });
     const read = () => kovo.user('anonymous').fetch('/report');
     await store(bp.base);
-    kovo.bind({ baseline: await store(bp.base) });
+    await kovo.control('baseline', () => store(bp.base));
     await store(bp.trueArm);
     await read();
     await store(bp.falseArm);

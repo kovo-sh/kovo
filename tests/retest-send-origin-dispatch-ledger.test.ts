@@ -83,7 +83,7 @@ test('concurrent Gate-6 retest sends carry dispatch marks, never completion orde
       proof: {
         oracle: 'file_boundary',
         mode: 'archive_entry_traversal',
-        script: 'kovo.bind({})',
+        script: "await kovo.probe(() => kovo.user('alice').fetch('/w'))",
         hypothesis: 'h',
       },
       targetOrigin: target.origin,

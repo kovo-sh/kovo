@@ -179,12 +179,13 @@ function loginScopeHarness() {
       ['admin', personaOf('admin', 'owner')],
     ]),
   }
-  const retest = async (script: string) => {
+  const retest = async (revocationKind: string, script: string) => {
     const artifact = buildPersistedProveArtifact({
       proof: {
         oracle: 'temporal_revocation',
         mode: 'same_surface_reuse',
         script,
+        args: { revocationKind },
         hypothesis: 'login scope',
       },
       targetOrigin: RETEST_ORIGIN,
@@ -206,21 +207,20 @@ function loginScopeHarness() {
   return { retest, mints, wire, live, close: () => broker.closeTransport() }
 }
 
-const roundScript = (kind: string, revoker: string, eventPath: string) => `
-kovo.bind({ params: { revocationKind: '${kind}' } })
-kovo.bind({ baselineAuthRead: await kovo.user('alice').fetch('/api/me') })
-kovo.bind({ effectBefore: await kovo.user('alice').fetch('/api/settings') })
-kovo.bind({ revocationEvent: await kovo.user('${revoker}').fetch('${eventPath}', { method: 'POST', json: {} }) })
-kovo.bind({ effectAfter: await kovo.user('alice').fetch('/api/settings') })
-kovo.bind({ anonControl: await kovo.user('anonymous').fetch('/api/me') })
-kovo.bind({ postRevokeReplay: await kovo.user('alice').fetch('/api/me') })
+const roundScript = (revoker: string, eventPath: string) => `
+await kovo.control('baselineAuthRead', () => kovo.user('alice').fetch('/api/me'))
+await kovo.control('effectBefore', () => kovo.user('alice').fetch('/api/settings'))
+await kovo.control('revocationEvent', () => kovo.user('${revoker}').fetch('${eventPath}', { method: 'POST', json: {} }))
+await kovo.control('effectAfter', () => kovo.user('alice').fetch('/api/settings'))
+await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/api/me'))
+await kovo.control('postRevokeReplay', () => kovo.user('alice').fetch('/api/me'))
 `
 
 describe('temporal_revocation scopes isolated logins to the revoked subject', () => {
   it('self logout: only the subject mints an isolated login and the shared session survives', async t => {
     const h = loginScopeHarness()
     t.after(h.close)
-    assert.ok(await h.retest(roundScript('logout', 'alice', '/logout')), 'artifact loaded')
+    assert.ok(await h.retest('logout', roundScript('alice', '/logout')), 'artifact loaded')
     assert.ok(h.mints.length >= 1, 'the logged-out subject minted its own login')
     assert.deepEqual([...new Set(h.mints)], ['alice'], 'only the subject mints')
     for (const hop of h.wire.filter(w => w.path === '/logout'))
@@ -231,7 +231,7 @@ describe('temporal_revocation scopes isolated logins to the revoked subject', ()
   it('account_disable of a shared subject: own subject login, revocation refused pre-wire', async t => {
     const h = loginScopeHarness()
     t.after(h.close)
-    assert.ok(await h.retest(roundScript('account_disable', 'admin', '/admin/disable')))
+    assert.ok(await h.retest('account_disable', roundScript('admin', '/admin/disable')))
     // DJ-SSM S3: the subject (first authenticated reader) always rides its own isolated login; the revoker never logs in.
     assert.deepEqual([...new Set(h.mints)], ['alice'], 'only the subject mints its own login')
     const event = h.wire.filter(w => w.path === '/admin/disable')

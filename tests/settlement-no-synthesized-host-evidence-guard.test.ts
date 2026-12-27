@@ -322,17 +322,17 @@ after(async () => {
 
 /** Five-arm authority twin by `persona`, after the target's own schema document fetch. */
 function prove(persona: string, variant: Variant): Promise<ProofScriptOutcome> {
-  const write = (body: string, role: string) =>
-    `kovo.bind({ ${role}: await kovo.user('${persona}').fetch('/${variant}/account', { method: 'PATCH', json: ${body} }) })`
+  const write = (body: string, block: string) =>
+    `await ${block}() => kovo.user('${persona}').fetch('/${variant}/account', { method: 'PATCH', json: ${body} }))`
   const read = (role: string) =>
-    `kovo.bind({ ${role}: await kovo.user('${persona}').fetch('/${variant}/account') })`
+    `await kovo.control('${role}', () => kovo.user('${persona}').fetch('/${variant}/account'))`
   const script = [
     `await kovo.user('${persona}').fetch('/${variant}/account/reset', { method: 'POST', json: {} })`,
     `await kovo.user('${persona}').fetch('/${variant}/openapi.json')`,
     read('beforeRead'),
-    write(`{ name: 'benign-name-2' }`, 'benignControl'),
+    write(`{ name: 'benign-name-2' }`, "kovo.control('benignControl', "),
     read('twinRead'),
-    write(`{ name: 'benign-name-2', plan: 'pro' }`, 'probe'),
+    write(`{ name: 'benign-name-2', plan: 'pro' }`, 'kovo.probe('),
     read('afterRead'),
   ].join('\n')
   return rt.kernel.runProofScript({
