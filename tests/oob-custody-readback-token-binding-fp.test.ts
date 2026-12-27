@@ -27,7 +27,7 @@ import {
   createProveHostKernel,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
-import { scrubRelayedHex } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import { scrubRelayedHex } from '../src/server/verify/coding-prove/oob/relayed-hex-scrub.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { virtualOobGrace } from './helpers/virtual-oob-grace.ts'
