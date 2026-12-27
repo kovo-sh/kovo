@@ -1,12 +1,19 @@
 /**
  * `economic_conservation` Kernel-Input Snapshot codec: the exact evaluated input (both twins, their state bindings and
  * fork custody, the host round transcript) with every host witness as plain data, re-minted and re-sealed on hydrate, so
- * an offline replay re-derives the live verdict and reject code.
+ * an offline replay re-derives the live verdict and reject code. The database rows a twin's setup changed are kept as
+ * equality-preserving seals ({@link sealSetupChange}): they are a whole-scope read, so they hold sign-in secrets too.
  */
 import type { EconomicConservationInput } from '../../kernel/index.ts'
-import type { TwinStateBinding } from '../../kernel/support/twin-state-binding.ts'
+import {
+  FRESH_STATE,
+  freshTokenAbstraction,
+  type SetupStateChange,
+  type TwinStateBinding,
+} from '../../kernel/support/twin-state-binding.ts'
 import type { KisWireExchange } from './kernel-input-snapshot.ts'
 import { isRec, isStr } from './kis-capsule-arms.ts'
+import { fingerprintOf } from './kis-fingerprint.ts'
 import { kisWireExchange, remintWireWitness, resealWireExchange } from './kis-wire-witness.ts'
 
 type OwnObjectBinding = Extract<TwinStateBinding, { readonly kind: 'own_object' }>
@@ -46,8 +53,37 @@ export const conservationArms = (i: {
     ...(t.afterConfirm === undefined ? [] : [t.afterConfirm]),
     ...(t.binding?.kind === 'own_object' ? [t.binding.setup] : []),
   ])
+/**
+ * One twin's changed rows with every cell and row key as the fingerprint of what the kernel compares (`createdStateOf`):
+ * the value with the twin's own token read as the placeholder, and whether it already spelled that placeholder. Two
+ * twins' seals are equal exactly when their live values compare equal. The key equal to the token stays: it is the id
+ * the binding already names, and the kernel finds the created object by it.
+ */
+function sealSetupChange(created: SetupStateChange, token: string): SetupStateChange {
+  if (created.kind !== 'observed') return created
+  const abstract = freshTokenAbstraction(token)
+  const seal = (v: string): string =>
+    fingerprintOf(JSON.stringify([v.includes(FRESH_STATE), abstract(v)]))
+  type RowSide = (typeof created.rows)[number]['after']
+  const side = (cells: RowSide): RowSide =>
+    cells &&
+    cells.map(({ column, valueClass, value }) => ({
+      column,
+      valueClass,
+      value: value.kind === 'null' ? value : { kind: 'text', spelling: seal(value.spelling) },
+    }))
+  const rows = created.rows.map(r => ({
+    ...r,
+    pk: r.pk === token ? r.pk : seal(r.pk),
+    before: side(r.before),
+    after: side(r.after),
+  }))
+  return { ...created, rows }
+}
 const captureBinding = (b: TwinStateBinding): KisTwinStateBinding =>
-  b.kind === 'own_object' ? { ...b, setup: kisWireExchange(b.setup) } : b
+  b.kind === 'own_object'
+    ? { ...b, setup: kisWireExchange(b.setup), created: sealSetupChange(b.created, b.token) }
+    : b
 const captureTwin = (t: EconomicConservationInput['serialTwin']): KisConservationTwin => ({
   before: kisWireExchange(t.before),
   mutations: t.mutations.map(kisWireExchange),
