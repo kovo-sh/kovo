@@ -94,7 +94,9 @@ async function readyMessage(t, vendors, ports) {
     stdout: text => (stdout += text),
   })
   const unused = () => async () => assert.fail('the finished boot is reported, not started again')
-  await cmdLabBoot(ctx, { repo, json: true }, { spawnJob: unused })
+  // The lab still runs: only then is a finished boot's "ready" handed out.
+  const labLive = async () => ({ kind: 'live' })
+  await cmdLabBoot(ctx, { repo, json: true }, { spawnJob: unused, labLive })
   const envelope = JSON.parse(stdout)
   assert.equal(envelope.status, 'ok', stdout)
   return envelope.data.message

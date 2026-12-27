@@ -1,4 +1,5 @@
 // `kovo lab boot` and `kovo lab down`.
+import { dropOutdatedReady, peekJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
@@ -20,6 +21,8 @@ import {
   JOB_WAIT_MS,
   LAB_BOOT,
   labData,
+  labJobName,
+  labLiveness,
   labOutcome,
   liveLabBoot,
   pollLabTask,
@@ -61,6 +64,23 @@ function openHereText(result) {
     `${labOnly.join(', ')}.`
 }
 
+/**
+ * Before a boot hands out the "ready" an earlier job left unread: when that lab is down by now (e.g. a reboot), forget it,
+ * so this call boots again. That "ready" proves `repo`'s lab was booted even where setup recorded no boot of it (another
+ * `--repo`, or a first boot nobody polled to its end), so {@link labLiveness} is asked about `repo` as a booted app.
+ * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} repo
+ * @param {import('./setup-jobs.mjs').JobDeps} deps @param {number} deadline
+ */
+async function dropReadyOfDownLab(ctx, home, state, repo, deps, deadline) {
+  const name = labJobName(repo)
+  const left = peekJob(home, name, ctx.now())
+  if (left?.kind !== 'finished' || left.result.kind !== 'ready') return
+  const at = new Date(ctx.now()).toISOString()
+  const steps = { ...state.steps, lab_boot: { status: 'done', at } }
+  const live = await labLiveness(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline)
+  if (live.kind === 'down' || live.kind === 'unrecorded') dropOutdatedReady(home, name, ctx.now())
+}
+
 export async function cmdLabBoot(ctx, flags, overrides = {}) {
   return onboardingCommand(ctx, flags, 'lab boot', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
@@ -82,6 +102,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     }
 
     const deadline = ctx.now() + JOB_WAIT_MS
+    await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline)
     // A poll of a boot under way keeps its source: the repo is copied (into the WSL distro) only when a boot starts.
     const live = liveLabBoot(home, repo, ctx.now())
     const source = live?.source ?? (await labSource(ctx, deps, deps.runtime(ctx, false), repo))
