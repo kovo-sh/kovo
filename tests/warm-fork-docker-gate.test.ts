@@ -49,7 +49,7 @@ const POOL_RUN = `node require=1 context=unset --test ${POOL_SUITE}`
 const WARM_RUN = `node require=1 context=unset --test ${WARM_SUITE}`
 const MYSQL_RUN = `node require=1 context=unset --test ${MYSQL_SUITE}`
 /** Both suites run side by side: their order in the log means nothing. */
-const WARM_RUNS = [WARM_RUN, MYSQL_RUN]
+const WARM_RUNS = [WARM_RUN, MYSQL_RUN].toSorted()
 const FIDELITY_RUN = `node require=1 context=unset --test --test-timeout=60000 ${FIDELITY_SUITE}`
 
 const tmp = mkdtempSync(join(tmpdir(), 'warm-fork-gate-'))
