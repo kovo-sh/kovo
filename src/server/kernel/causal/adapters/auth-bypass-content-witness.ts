@@ -28,7 +28,10 @@ import {
 import { differentialCookiePairs } from '../../../proof-kernel/control-legitimacy.ts'
 import type { MintedCanaryInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
-import { walkJsonLeavesBounded } from '../../support/bounded-json-walk.ts'
+import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  walkJsonLeavesBounded,
+} from '../../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../../support/decoded-request-plane.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
@@ -278,11 +281,13 @@ function servesValue(reading: ServedReading, value: string): boolean {
   }
 }
 
-/** Every well-formed percent escape decoded, however often it was nested; a stray `%` stays as written. */
+/** Every well-formed percent escape decoded once; a stray `%` stays as written. */
+const percentUnescaped = (text: string): string =>
+  text.replace(PERCENT_RUN, run => Buffer.from(run.replaceAll('%', ''), 'hex').toString('utf8'))
+
+/** {@link percentUnescaped}, however often the escapes were nested. */
 function percentDecoded(text: string): string {
-  const next = text.replace(PERCENT_RUN, run =>
-    Buffer.from(run.replaceAll('%', ''), 'hex').toString('utf8'),
-  )
+  const next = percentUnescaped(text)
   return next === text ? text : percentDecoded(next)
 }
 
@@ -307,14 +312,44 @@ const jsonUnescaped = (run: string): string => {
   return typeof read === 'string' ? read : run
 }
 
-/** Whether an answer shows `value` in any spelling: raw, or out of JSON escapes, HTML references or CSV quotes. */
-const shows = (text: string, value: string): boolean =>
-  [
-    text,
-    text.replace(JSON_ESCAPES, jsonUnescaped),
-    decodeHtmlWireCharRefs(text),
-    text.replaceAll('""', '"'),
-  ].some(t => holds(t, value))
+/**
+ * The escape layers an answer may wrap a value in, each undone in one pass. The script layer respells the two escapes a
+ * script string has and JSON lacks (`\'`, and `\x22` as `\u0022`), which the JSON layer then reads.
+ */
+const UNWRAP_LAYER: readonly ((text: string) => string)[] = [
+  text => text.replace(JSON_ESCAPES, jsonUnescaped),
+  decodeHtmlWireCharRefs,
+  text => text.replaceAll('""', '"'),
+  percentUnescaped,
+  text => text.replaceAll("\\'", "'").replaceAll('\\x', '\\u00'),
+]
+
+/** `+` read as the space a form-encoded link spells with it, on both sides of a comparison that only rejects. */
+const plusAsSpace = (text: string): string => text.replaceAll('+', ' ')
+
+/**
+ * Whether an answer shows `value` in any spelling: raw, or under JSON and script escapes, HTML references, CSV quotes
+ * and the percent escapes of a link, nested in any order (rendered HTML inside a JSON string). Each reading is searched,
+ * not only the last: the value may itself hold an escape. Every caller rejects on `true`, so an answer nested past the
+ * registered depth ceiling counts as showing it; the deepest reading is opened first, so a body of nothing but nested
+ * escapes meets that ceiling at once.
+ */
+function shows(text: string, value: string): boolean {
+  const sought = plusAsSpace(value)
+  const seen = new Set([text])
+  const open = [{ text, depth: 0 }]
+  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+    if (next.depth > KERNEL_JSON_WALK_MAX_DEPTH || holds(plusAsSpace(next.text), sought))
+      return true
+    for (const unwrap of UNWRAP_LAYER) {
+      const inner = unwrap(next.text)
+      if (seen.has(inner)) continue
+      seen.add(inner)
+      open.push({ text: inner, depth: next.depth + 1 })
+    }
+  }
+  return false
+}
 
 // ---- Order, outcome and identity of a hop. ----
 
