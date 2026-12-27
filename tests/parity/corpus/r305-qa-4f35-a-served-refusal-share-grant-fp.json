@@ -5,9 +5,10 @@
   "description": "QA-4F35-A (c60-2983c82ba7) R3-05 FP pin: the victim owner's in-window REST share write answers 200 with the share record beside a FORBIDDEN error member. The C47 commit reading (mutationMayHaveCommitted) says it may have landed, so the intervening-grant veto (isEffectiveGrant) counts it as a grant; before the fix it read the write as refused and only the later intervening_victim_mutation stage rejected the attacker read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/fact-graph/builder.ts",
-      "src/server/kernel/fact-graph/predicates.ts"
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

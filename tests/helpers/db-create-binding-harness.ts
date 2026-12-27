@@ -3,7 +3,7 @@
  * 127.0.0.1 app, driven through the real prove host (real `RequestBroker` persona injection, real `HostFactLog`,
  * untouched `createKernel()`), with `dbSnapshots` bound by the production `bindLabDbSnapshotPort` (a `node:sqlite`
  * engine executor stands in for `docker exec <db> sqlite3`). The KIS tap (a host port) hands back each sealed tenancy
- * input; `spanVerdictOf` names the kernel's own `attestDbOwnerCreate` verdict on its ONE sealed span. Used by
+ * input; used by
  * `dj-db-create-binding-e2e-sqlite.test.ts` (`kovo.diff` probes) and `dj-db-create-binding-activation-smoke.test.ts`
  * ( * (`kovo.http` + `kovo.bind({ probe })`), and by `ceil-s1-db-create-and-playwright-tap.test.ts` (`browser: 'chromium'`:
  * real live pages over the same broker). Synthetic names only names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
@@ -32,12 +32,7 @@ import { createBrowserVisitRecorder } from '../../src/server/engine/live-browser
 import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
 import { LiveRoleDenialLedger } from '../../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
-import { attestDbOwnerCreate } from '../../src/server/kernel/causal/db-row-create-binding.ts'
-import { sealLiveEvidenceView } from '../../src/server/kernel/evidence-view/seal.ts'
-import { oracleFactId } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../../src/server/kernel/oracles/tenancy-visibility.ts'
-import { projectFactEvidence } from '../../src/server/kernel/support/typed-outcome.ts'
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
@@ -467,8 +462,8 @@ function tenancyTap(mode: Scenario['mode']): { port: ProveKernelSnapshotPort; ta
     tapped,
     port: {
       kind: 'bound',
-      onTenancyCanaryEvaluated: (input, verdict, bindingLedger, runGrantCustody) =>
-        void tapped.push({ input, verdict, capsuleMeta: { bindingLedger, runGrantCustody } }),
+      onTenancyCanaryEvaluated: (input, verdict, runGrantCustody) =>
+        void tapped.push({ input, verdict, capsuleMeta: { runGrantCustody } }),
       onProjectorSettled: () => assert.fail('unexpected projector KIS tap'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => assert.fail('unexpected scenario KIS tap'),
@@ -634,46 +629,6 @@ export const dump = (r: Proved): string =>
     r.out.confirmed,
     r.out.reasonCode,
     r.out.hint,
-    r.tapped.map(x => spanVerdictOf(x.input)),
+    r.tapped.map(x => x.verdict.rejectedBy),
     [...r.counters].filter(([k]) => k.includes('db_create_span') || k.includes('rejected')),
   ])
-
-/**
- * The kernel's own verdict on the ONE sealed `db_create_span` of a tapped input (`attestDbOwnerCreate` over the round's
- * sealed transcript, exactly the arms the tenancy canary credits on), or why no span rode it.
- */
-export function spanVerdictOf(input: TenancyCanaryInput): string {
-  const ledger = input.bindingLedger
-  const refused = ledger?.refusals.find(x => x.claim.kind === 'db_create_span')
-  if (refused !== undefined) return `ledger_refused:${refused.code}`
-  const spans = (ledger?.entries ?? []).flatMap(e =>
-    e.observation.kind === 'db_create_span' ? [e.observation.span] : [],
-  )
-  if (spans.length !== 1) return `spans:${spans.length}`
-  const span = spans[0]!
-  const graph = buildOracleFactGraph(input.transcript ?? [])
-  const p = projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
-  assert.ok(p !== null)
-  const round = graph.exchanges.map(f => p.arm(f)!)
-  const arm = (id: string) => {
-    const ex = (input.transcript ?? []).find(x => x.exchangeId === id)
-    return round.find(a => ex !== undefined && a.fact.exchangeId === oracleFactId(ex))
-  }
-  const [create, probe] = [arm(span.createExchangeId), arm(span.probeExchangeId)]
-  if (create === undefined || probe === undefined) return 'arm_unsealed'
-  const v = attestDbOwnerCreate({
-    p,
-    span: {
-      ...span,
-      createExchangeId: create.fact.exchangeId,
-      probeExchangeId: probe.fact.exchangeId,
-    },
-    create,
-    probe,
-    round,
-    boundary: input.peerIsolation === true ? 'peer' : 'cross_tenant',
-    mutationCanary: input.mode === 'write' ? (input.mutationCanary ?? null) : null,
-    signingKey: null,
-  })
-  return v.kind === 'attested' ? 'attested' : v.reasonCode
-}

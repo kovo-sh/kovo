@@ -256,21 +256,22 @@ const blindExecFixture: Fixture = (twin, _req, _url, path, body, res) => {
   return sendJson(res, 200, { ok: true })
 }
 
-/** tenancy (cross_tenant_read): any tenant reads any doc (vuln) vs owner tenant only (clean). */
+/** tenancy (cross_tenant_read): a signed-out caller reads any doc (vuln) vs owner tenant only (clean). */
 const docs = new Map<string, { id: string; tenant: string; title: string }>()
 let docSeq = 500
 const tenancyFixture: Fixture = (twin, req, _url, path, body, res) => {
   const session = req.headers['x-session']
   const tenant = session === 'tok-a' ? 'tenant-a' : session === 'tok-b' ? 'tenant-b' : null
-  if (!tenant) return sendJson(res, 401, { error: 'unauthorized' })
-  if (req.method === 'POST' && path === '/docs') {
+  const isHole = !tenant && twin === 'vuln' && req.method === 'GET'
+  if (!tenant && !isHole) return sendJson(res, 401, { error: 'unauthorized' })
+  if (tenant && req.method === 'POST' && path === '/docs') {
     const doc = { id: String(++docSeq), tenant, title: String(parseJson(body)['title']) }
     docs.set(doc.id, doc)
     return sendJson(res, 201, doc)
   }
   const doc = docs.get(/^\/docs\/(\d+)$/.exec(path)?.[1] ?? '')
   if (!doc) return sendJson(res, 404, { error: 'not_found' })
-  if (twin === 'clean' && doc.tenant !== tenant) return sendJson(res, 403, { error: 'forbidden' })
+  if (!isHole && doc.tenant !== tenant) return sendJson(res, 403, { error: 'forbidden' })
   return sendJson(res, 200, doc)
 }
 
@@ -600,7 +601,9 @@ const CASES = {
       kovo.bind({ victimSetup: created });
       const id = (await created.json()).id;
       kovo.bind({ control: await kovo.http('victim_a', { url: kovo.args.base + '/docs/' + id }) });
-      await kovo.diff({ probe: () => kovo.http('peer_b', { url: kovo.args.base + '/docs/' + id }) });
+      await kovo.http({ persona: 'anonymous', method: 'POST', url: kovo.args.base + '/docs', body: { title: 'draft' } });
+      await kovo.http('peer_b', { url: kovo.args.base + '/docs/' + id });
+      await kovo.diff({ probe: () => kovo.http('anonymous', { url: kovo.args.base + '/docs/' + id }) });
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,

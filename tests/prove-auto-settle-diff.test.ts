@@ -131,7 +131,7 @@ const proofOf = (s: ExploreAutoSettle | undefined, script: string): ProofScriptI
 }
 
 describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry)', () => {
-  it('promotes a cross-tenant owner-canary read; only the untouched two-round kernel confirms it', async () => {
+  it('promotes a cross-tenant owner-canary read; only the untouched two-round kernel leaves open it', async () => {
     const { host, quiesce, explore } = storeHost({ leaky: true })
     const settle = await explore(READ_DIFF)
     assert.deepEqual(settle, {
@@ -143,7 +143,7 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
     })
     assert.equal(quiesce.acquired, 0, 'the explore round reads it without any proof-round lease')
     const proof = await host.runProofScript(proofOf(settle, READ_DIFF))
-    assert.equal(proof.confirmed, true, JSON.stringify(proof))
+    assert.equal(proof.reasonCode, 'effect_policy_open', JSON.stringify(proof))
     assert.ok(quiesce.acquired > 0, 'the promoted proof rounds take their quiesce lease')
   })
 
@@ -165,6 +165,7 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
         timeoutMs: 4_000,
       })
       assert.equal(forced.confirmed, false, 'clean twin: 0 FP')
+      assert.equal(forced.reasonCode, 'probe_not_ok_or_empty_data')
     }
   })
 

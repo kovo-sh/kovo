@@ -8,6 +8,7 @@
  * Vulnerable builds confirm in 4/4 dialects, clean twins reject in 4/4 (0 FP), with no unhandled throw.
  */
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
 import {
@@ -16,7 +17,6 @@ import {
   type FlowCanaryMint,
   type FlowCanaryVerdict,
 } from '../src/server/kernel/oracles/flow-canary.ts'
-import { mintHostTenancyCanary } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 import {
   FORM_CSRF_HEADER,
   WIRE_DIALECTS,
@@ -131,7 +131,7 @@ async function runFlowCanaryProof(suite: Suite, dialect: WireDialect): Promise<F
   const client = createDialectClient(dialect, base)
   const { alice, bob } = suite.target.personas
   const victimNote = suite.target.noteIds.bob
-  const canary = mintHostTenancyCanary(bob.name, 'victim_seed')
+  const canary = `kovo_tc_${randomBytes(16).toString('hex')}`
   const log = new HostFactLog({})
 
   const seed = await sendAndRecord(

@@ -7,7 +7,6 @@
     "files": [
       "src/server/kernel/causal/adapters/grant-window-hops.ts",
       "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
       "src/server/kernel/causal/grant-window.ts"
     ],
     "classes": [

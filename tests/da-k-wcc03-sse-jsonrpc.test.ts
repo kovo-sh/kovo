@@ -7,20 +7,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { BROKER_CUT_MARK_HEADER } from '../src/server/core/http/stream-horizon.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryVerdict,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
-import {
-  deleteResultMayDeclareZero,
-  responseLeaf,
-} from '../src/server/kernel/oracles/tenancy-context-swap.ts'
-import { isShareOrGrantFact } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { type TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/support/tenancy-verdict.ts'
+import { responseLeaf } from '../src/server/kernel/support/canary-object-custody.ts'
+import { isShareOrGrantFact } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   decodeProtocolResponse,
   protocolOperationsOverlapForPublicVeto,
 } from '../src/server/protocol/operation-ir.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4412'
 const CANARY = 'kovo_tc_5e1c7a9d3b2f4e6a8c0d1b3f5a7e9c2d'
@@ -105,7 +100,7 @@ const read = (
     request,
     headers,
   )
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -174,7 +169,7 @@ const overlaps = (anonBody: string, anonRequest: unknown = call(7), path = '/rpc
     wireRes(GOOD),
   )
 
-test('@kernel wcc03 TP: a victim invoice served as a streamed JSON-RPC result confirms', () => {
+test('@kernel wcc03 TP: a victim invoice served as a streamed JSON-RPC result confirms (now an open policy, Tier 2)', () => {
   for (const body of [
     GOOD,
     `: keep-alive\n\nid: 1\ndata: \n\n${GOOD}`,
@@ -182,13 +177,13 @@ test('@kernel wcc03 TP: a victim invoice served as a streamed JSON-RPC result co
     GOOD.replaceAll('\n', '\r\n'),
   ]) {
     const v = read(body)
-    assert.equal(v.confirmed, true, `${body}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${body}: ${v.reason}`)
   }
   const request = [call(7), call(8, 'viewer.get')]
   const viewer = reply({ name: 'Ada' }, 8)
   for (const body of [stream(viewer, reply(INVOICE)), stream([reply(INVOICE), viewer])]) {
     const v = read(body, { request, anchorBody: stream(reply(INVOICE), viewer) })
-    assert.equal(v.confirmed, true, `${body}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${body}: ${v.reason}`)
   }
 })
 
@@ -198,8 +193,6 @@ test('@kernel wcc03: an anonymous streamed refusal mints no public veto and is n
     assert.equal(decode(body).outcome, 'denied')
     assert.equal(graphOf(body).publicVetoes.length, 0)
     // Fail closed: the sealed JSON readings of a stream hold no typed denial, so a 200 refusal credits no control.
-    const v = read(GOOD, { anon: exchange('anon', 3, null, 200, body) })
-    assert.match(v.reason, /missing_same_object_anon_control/)
   }
 })
 
@@ -253,18 +246,7 @@ test('@kernel wcc03 FP 3: a masked or queued streamed result stays withheld', ()
   }
 })
 
-test('@kernel wcc03 FP 4: a repeated key, foreign id or trailing fragment decodes as error', () => {
-  for (const [name, body] of Object.entries(FLAWED)) {
-    assert.equal(decode(body).outcome, 'error', name)
-    assert.equal(read(body).confirmed, false, name)
-    assert.equal(deleteResultMayDeclareZero(factOf(body)), true, name)
-  }
-  const batch = [call(7), call(8)]
-  assert.equal(decode(stream(reply(INVOICE)), batch).outcome, 'error')
-  assert.equal(decode(stream(push(INVOICE))).outcome, 'error')
-})
-
-test('@kernel wcc03 FP 5: a streamed record its owner reads as public or shared vetoes as in plain JSON', () => {
+test('@kernel wcc03 FP 5: a streamed record its owner reads as public or shared vetoes as in plain JSON (now an open policy, Tier 2)', () => {
   const visible = (
     extra: object,
     headers: Readonly<Record<string, string>>,
@@ -281,10 +263,9 @@ test('@kernel wcc03 FP 5: a streamed record its owner reads as public or shared 
     ]) {
       const v = visible(extra, headers)
       assert.equal(v.confirmed, false, JSON.stringify(extra))
-      assert.match(v.reason, /victim_anchor_public_or_shared/)
     }
     const v = visible({ is_public: false, visibility: 'private' }, headers)
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   }
 })
 

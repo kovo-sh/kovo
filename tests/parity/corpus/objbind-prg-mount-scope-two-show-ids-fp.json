@@ -5,9 +5,10 @@
   "description": "Rejecting twin of objbind-prg-mount-scope-collection-show-read-tp: the owner reads back TWO distinct show ids below the collection (`/view/48/` and `/view/49/`, both echoing the canary), so no ONE created id binds and the binding fails closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

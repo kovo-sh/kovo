@@ -5,9 +5,10 @@
   "description": "Rejecting twin of objbind-prg-mount-scope-collection-show-read-tp: the show path `/en/12/reports/view/48/` was already linked before the create, so id 48 names an existing object (first-sight custody) and the binding fails closed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,8 +5,8 @@
   "description": "C60 R3-05 rejecting FP (tenancy_canary, C60-1FILE-TENANCY-CONTEXT-SWAP): the tenant-context swapped attacker baseline carries host event-order stamps that overlap the victim anchor (sent before the anchor completed) while completion seq still lists anchor < baseline < probe. The swapped-baseline gate reads order only through the sealed EvidenceView, so a straddled (concurrent) baseline never proves the post-anchor omission and must reject with tenant_context_operation_mismatch; the stamped clean twin (anchor, baseline and probe strictly ordered) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/index.ts"
     ],
     "classes": [

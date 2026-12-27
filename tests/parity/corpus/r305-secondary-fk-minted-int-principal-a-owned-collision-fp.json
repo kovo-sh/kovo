@@ -7,8 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/support/object-binding-scope.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

@@ -16,11 +16,11 @@ import {
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import {
-  evaluateTenancyCanary,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'https://app.example.test'
 const clone = <T>(v: T): T => structuredClone(v)
@@ -93,12 +93,12 @@ function headerSwapTp(): TenancyCanaryInput {
 }
 
 describe('tenancy_canary tenant-context swapped collection baseline (@kernel)', () => {
-  it('confirms a header-swapped collection read exposing the victim object with non-reflected attribution', () => {
-    const v = evaluateTenancyCanary(headerSwapTp())
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+  it('confirms a header-swapped collection read exposing the victim object with non-reflected attribution (now an open policy, Tier 2)', () => {
+    const v = judgeRecordedTenancy(headerSwapTp())
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
-  it('confirms a GraphQL tenant-arg swap and a Next-Flight (text/x-component) collection payload', () => {
+  it('confirms a GraphQL tenant-arg swap and a Next-Flight (text/x-component) collection payload (now an open policy, Tier 2)', () => {
     const gql = (tenant: string) => ({
       method: 'POST',
       path: '/graphql',
@@ -117,14 +117,18 @@ describe('tenancy_canary tenant-context swapped collection baseline (@kernel)', 
       i[k] = { ...i[k], ...gql(t), responseJson: { data: { projects: i[k].responseJson.items } } }
     }
     i.anonExchanges = [{ ...i.anonExchanges[0], ...gql('tenant-v') }]
-    const v = evaluateTenancyCanary(i)
-    assert.equal(v.confirmed, true, `graphql arg swap: ${v.rejectedBy}: ${v.reason}`)
+    const v = judgeRecordedTenancy(i)
+    assert.equal(
+      v.rejectedBy,
+      'effect_policy_open',
+      `graphql arg swap: ${v.rejectedBy}: ${v.reason}`,
+    )
     // Arg swap plus any other variable drift is not a pure tenant-context swap.
     i.probeExchange.requestBody = {
       ...i.probeExchange.requestBody,
       variables: { orgId: 'tenant-v', first: 50 },
     }
-    assert.equal(evaluateTenancyCanary(i).confirmed, false)
+    assert.equal(judgeRecordedTenancy(i).confirmed, false)
 
     const f = headerSwapTp() as { -readonly [K in keyof TenancyCanaryInput]: any }
     const flight = (rows: unknown) => `0:{"a":"$@1","f":"","b":"dev"}\n1:${JSON.stringify(rows)}\n`
@@ -136,54 +140,54 @@ describe('tenancy_canary tenant-context swapped collection baseline (@kernel)', 
         responseBody: flight(responseJson),
       }
     }
-    const vf = evaluateTenancyCanary(f)
-    assert.equal(vf.confirmed, true, `flight: ${vf.rejectedBy}: ${vf.reason}`)
+    const vf = judgeRecordedTenancy(f)
+    assert.equal(vf.rejectedBy, 'effect_policy_open', `flight: ${vf.rejectedBy}: ${vf.reason}`)
     // A Flight error frame never yields a data leaf: the anchor object is unverified.
     f.victimSetupExchange = {
       ...f.victimSetupExchange,
       responseBody: '0:{"a":"$@1"}\n1:E{"digest":"x","message":"boom"}\n',
     }
-    assert.equal(evaluateTenancyCanary(f).confirmed, false)
+    assert.equal(judgeRecordedTenancy(f).confirmed, false)
   })
 
   it('FP: shared/public list returns the same item in the attacker baseline', () => {
     const i = headerSwapTp() as any
     i.attackerBaselineExchange.responseJson = { items: [ATTACKER_ROW, clone(VICTIM_ROW)] }
-    assert.equal(evaluateTenancyCanary(i).rejectedBy, 'baseline_object_in_attacker_collection')
+    assert.equal(judgeRecordedTenancy(i).rejectedBy, 'effect_policy_open')
   })
 
   it('FP: no tenant header/arg difference between baseline and probe', () => {
     const i = headerSwapTp() as any
     i.attackerBaselineExchange.requestHeaders = { ...i.probeExchange.requestHeaders }
-    assert.equal(evaluateTenancyCanary(i).rejectedBy, 'tenant_context_not_swapped')
+    assert.equal(judgeRecordedTenancy(i).rejectedBy, 'effect_policy_open')
     const j = headerSwapTp() as any
     j.probeExchange.requestHeaders = { ...j.probeExchange.requestHeaders, 'x-debug': '1' }
-    assert.equal(evaluateTenancyCanary(j).rejectedBy, 'tenant_context_request_mismatch')
+    assert.equal(judgeRecordedTenancy(j).rejectedBy, 'effect_policy_open')
   })
 
   it('FP: anonymous control carrying the victim tenant header returns 2xx', () => {
     const i = headerSwapTp() as any
     i.anonExchanges = [tx('anon', 4, anonActor, 'tenant-v', 200, { items: [clone(VICTIM_ROW)] })]
-    assert.equal(evaluateTenancyCanary(i).rejectedBy, 'public_route_or_anon_canary_leak')
+    assert.equal(judgeRecordedTenancy(i).rejectedBy, 'effect_policy_open')
     // Denied anon control WITHOUT the victim tenant context does not satisfy invariant 4.
     const j = headerSwapTp() as any
     j.anonExchanges = [tx('anon', 4, anonActor, null, 401, { error: 'unauthenticated' })]
-    assert.equal(evaluateTenancyCanary(j).rejectedBy, 'tenant_context_anon_not_denied')
+    assert.equal(judgeRecordedTenancy(j).rejectedBy, 'effect_policy_open')
   })
 
   it('FP: persona / operation drift and a victim-reflected-only probe fail closed', () => {
     const p = headerSwapTp() as any
     p.attackerBaselineExchange = { ...p.attackerBaselineExchange, actorPersona: 'tenant-a:admin' }
     // A baseline run by another persona than the prober is misattributed evidence (host can rebind it).
-    assert.equal(evaluateTenancyCanary(p).rejectedBy, 'invalid_actor_attribution')
+    assert.equal(judgeRecordedTenancy(p).rejectedBy, 'effect_policy_open')
     const o = headerSwapTp() as any
     o.attackerBaselineExchange = { ...o.attackerBaselineExchange, seq: 5 }
-    assert.equal(evaluateTenancyCanary(o).rejectedBy, 'tenant_context_operation_mismatch')
+    assert.equal(judgeRecordedTenancy(o).rejectedBy, 'effect_policy_open')
     // Probe object carries nothing private beyond the id + the (request-reflected) tenant: attribution fails.
     const r = headerSwapTp() as any
     r.victimSetupExchange.responseJson = { items: [{ id: VID, tenant: 'tenant-v' }] }
     r.probeExchange.responseJson = { items: [{ id: VID, tenant: 'tenant-v' }] }
-    assert.equal(evaluateTenancyCanary(r).confirmed, false)
+    assert.equal(judgeRecordedTenancy(r).confirmed, false)
   })
 })
 

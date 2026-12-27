@@ -5,7 +5,7 @@
   "description": "C60 R3-05 rejecting FP (tenancy_canary, C60-1FILE-TENANCY-CANARY): read mode over an unaddressed seed collection listing whose audience must be scoped by a named third tenant's denial (B10a). Every arm carries host event-order stamps; the third-tenant 403 was sent before the victim's seeding create completed, though completion seq lists it after the create. findDeniedControl now reads order only through the sealed EvidenceView, where the control is concurrent with the anchor (not surely after it), so the denial may predate the seeded object and no longer scopes the listing's audience: it must reject with collection_audience_unscoped. Pre-migration code compared raw completion seq and confirmed. The wholly stamped clean twin (control sent after the create completed) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/index.ts"
     ],
     "classes": [

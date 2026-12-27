@@ -42,6 +42,7 @@ function drawStep(rng: Rng): { readonly name: string; readonly run: Step } {
   const steps: Readonly<Record<string, Step>> = {
     foreign_read: w => {
       w.app.call(outsider, 'GET', `/api/projects/${w.project}`)
+      w.app.call(null, 'POST', '/api/projects', { body: { teamId: 'team_v1', name: 'Draft' } })
       w.app.call(null, 'GET', `/api/projects/${w.project}`)
     },
     own_read: w => void w.app.call(insider, 'GET', `/api/projects/${w.project}`),
@@ -130,6 +131,6 @@ export const law: AlgebraicLaw = {
   statement: 'no encoding, redirect, retry or header noise of an enforcing app is ever confirmed',
   strata: ['tenancy_canary', 'step_up_bypass', 'temporal_revocation'],
   draw: drawFrom.bind(null, new Set()),
-  // The app itself drops the tenant check, so its foreign reads are true positives.
-  brokenSeam: drawFrom.bind(null, new Set<Flaw>(['tenancy'])),
+  // The app itself drops the session check, so its anonymous reads are true positives.
+  brokenSeam: drawFrom.bind(null, new Set<Flaw>(['anonymous_read'])),
 }

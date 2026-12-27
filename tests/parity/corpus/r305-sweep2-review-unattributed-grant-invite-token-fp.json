@@ -5,7 +5,8 @@
   "description": "R3-05 Rule-6 post-review of SWEEP2-RUN-WIDE-UNATTRIBUTED-GRANT (r305-sweep2-unattributed-grant). The session-less redirect exemption treated a path segment as capability-free whenever it was not id-shaped (no digit or @, shorter than 16 characters) or was all digits, so an unattributed, credential-free GET of an email-bound invite-accept link whose token is fifteen lowercase letters (/api/invites/<token>/accept/), answered by a 302 to a welcome page with no Set-Cookie, stopped vetoing. Such a link can accept an invitation addressed to the prober's mailbox and seat the prober in the owner tenant without any credential on the wire, so the later tenant-B read of the tenant-A annotation is not a proven tenant crossing. The fix exempts the hop only when every path segment is route vocabulary that an attributed owner-tenant non-prober request also sent (here the owner's 404 GET of /api/invites/accept/ attests api, invites and accept, but never the token), so the case must stay rejected (tenancy_canary: intervening_share_or_grant). Clean twin (tests/kernel-run-wide-unattributed-grant-fp.test.ts): the same hop with every segment attested by owner navigation does not veto.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

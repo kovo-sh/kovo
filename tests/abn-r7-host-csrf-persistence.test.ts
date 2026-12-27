@@ -25,9 +25,9 @@ import {
   hydrateTenancyCanaryInput,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { tenancyInput } from './helpers/tenancy-kis-fixture.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const hmac = (c: string) => c.repeat(64) as WireBindingHmac
@@ -184,7 +184,7 @@ describe('ABN R7: KIS round trip keeps the broker wire-auth custody plane', () =
       probeExchange: { ...recorded.probeExchange, wireAuthCustody: plane },
     }
     const snap = sanitizeKernelInputSnapshot(
-      captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input)),
+      captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input)),
     )
     const parsed = parseKernelInputSnapshot(JSON.stringify(snap))
     assert.ok(parsed)

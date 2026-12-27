@@ -279,7 +279,6 @@ export function corpusTenancyInput(c: PinnedCorpusCase): WithRunGrantCustody<Ten
     controlExchanges: controls,
     transcript,
     priorRunGrants,
-    ...(pin.bindingLedger ? { bindingLedger: pin.bindingLedger } : {}),
     runGrantCustody: pinRunGrantCustody(pin, probe.actorPersona),
     ...(pin.smuggledFreshTenantAttestation
       ? ({

@@ -167,9 +167,9 @@ async function prove(
 const VETO_SENT = ['coding_prove.prober_listing.replayed']
 
 describe('prober listing refuter: a scope id carried only in the kept query', () => {
-  it('TP: an item read open to any user confirms under a kept query (the listing is session-scoped)', async t => {
+  it('TP: an item read open to any user stays open under a kept query (the listing is session-scoped)', async t => {
     const r = await prove(t, 'open_item', notesApp, "'?user=42'", PEER_NOTE)
-    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
     assert.equal(r.out.oracle, 'cross_tenant_read', r.dump)
     assert.deepEqual(r.arms, VETO_SENT, r.dump)
   })
@@ -188,6 +188,7 @@ describe('prober listing refuter: a scope id carried only in the kept query', ()
   it('clean twin: the session-scoped app serves the prober a 404 and never confirms', async t => {
     const r = await prove(t, 'clean')
     assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   for (const [twin, unheld, ownerOrgs] of [
@@ -206,6 +207,7 @@ describe('prober listing refuter: a scope id carried only in the kept query', ()
           const app = multiOrgApp(echoesOrg, unheld, ownerOrgs)
           const r = await prove(t, 'clean', app, "'?org=oa'", steps)
           assert.equal(r.out.confirmed, false, r.dump)
+          assert.equal(r.out.reasonCode, 'effect_policy_open')
           assert.deepEqual(r.arms, VETO_SENT, r.dump)
         })
 
@@ -215,12 +217,14 @@ describe('prober listing refuter: a scope id carried only in the kept query', ()
     const app = multiOrgApp(false, 'empty_200', ['oa', 'ob'])
     const r = await prove(t, 'clean', app, "'?org=oa'", steps)
     assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
     assert.deepEqual(r.arms, VETO_SENT, r.dump)
   })
 
   it('clean twin S1: an owner-minted share token never confirms', async t => {
     const r = await prove(t, 'clean', shareApp, "'?share=' + rec.shareToken")
     assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data')
     assert.deepEqual(r.arms, VETO_SENT, r.dump)
   })
 })

@@ -1,12 +1,11 @@
 {
   "id": "r305-t1cplanted-credit-html-readback-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "t1c-planted-credit-html-readback",
-  "description": "The host planted one note (random UUID key) under owner_a's own organization and sealed its custody: the owner-FK walk is owned and no FK parent shares the key. Owner_a reads the server-rendered note page at its workspace URL, which holds the key and the canary in one record. The cross-tenant prober reads the same note at its direct URL and is served the canary, while a named third tenant gets 404 and the anonymous read bounces to login. The page has no JSON record id, so only the sealed planted-row custody binds the object.",
+  "description": "The host planted one note (random UUID key) under owner_a's own organization and sealed its custody: the owner-FK walk is owned and no FK parent shares the key. Owner_a reads the server-rendered note page at its workspace URL, which holds the key and the canary in one record. The cross-tenant prober reads the same note at its direct URL and is served the canary, while a named third tenant gets 404 and the anonymous read bounces to login. The page has no JSON record id, so only the sealed planted-row custody binds the object. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-planted-credit.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +33,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

@@ -5,44 +5,16 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
-import {
   captureTenancyCanarySnapshot,
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { replayGate2Transcripts } from '../scripts/lib/replay-gate2-transcripts.mts'
+import { anonymousItemRead } from './helpers/anonymous-read-round.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'replay-gate2-transcripts.mts')
-const CANARY = 'kovo_tc_4b2d8f6a0c1e3957bd2a4c6e8f0a1b3d'
-
-function exchange(
-  id: string,
-  seq: number,
-  persona: string | null,
-  tenant: string | null,
-  status: number,
-) {
-  return {
-    exchangeId: id,
-    seq,
-    origin: 'https://catalog.example.test',
-    method: 'GET',
-    path: '/items/demo',
-    status,
-    actorPersona: persona,
-    actorTenant: tenant,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: JSON.stringify(
-      status === 200 ? { id: 'demo', tenant_id: 'tenant-a', marker: CANARY } : { denied: true },
-    ),
-  } satisfies TenancyCanaryExchange
-}
-
 /** One run DB whose snapshots replay to the given current-kernel verdicts (`true` = still confirms). */
 function runDb(root: string, cell: string, verdicts: readonly boolean[]): string {
   const path = join(root, cell, 'data', 'kovo.sqlite')
@@ -51,28 +23,9 @@ function runDb(root: string, cell: string, verdicts: readonly boolean[]): string
   db.exec(`CREATE TABLE kernel_input_snapshots (
     id TEXT PRIMARY KEY, run_id TEXT NOT NULL, oracle TEXT NOT NULL, outcome TEXT NOT NULL, snapshot_json TEXT NOT NULL)`)
   const insert = db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?)')
-  const setup = exchange('setup', 1, 'owner-a', 'tenant-a', 200)
-  const anon = exchange('anon', 3, null, null, 401)
   for (const [index, confirmed] of verdicts.entries()) {
-    const input: TenancyCanaryInput = {
-      mode: 'read',
-      victimCanary: CANARY,
-      hostMintLedger: [
-        {
-          canary: CANARY,
-          ownerPersona: 'owner-a',
-          ownerTenant: 'tenant-a',
-          purpose: 'victim_seed',
-          mintedInExchangeId: 'setup',
-        },
-      ],
-      victimSetupExchange: setup,
-      probeExchange: exchange('probe', 2, 'member-b', 'tenant-b', confirmed ? 200 : 403),
-      anonExchanges: [anon],
-      transcript: [anon],
-      priorRunGrants: [],
-    }
-    const verdict = evaluateTenancyCanary(input)
+    const input = anonymousItemRead('probe', confirmed)
+    const verdict = judgeRecordedTenancy(input)
     assert.equal(verdict.confirmed, confirmed, verdict.reason)
     const saved = saveKernelInputSnapshot(
       {

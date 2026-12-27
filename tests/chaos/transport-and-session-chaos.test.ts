@@ -1364,7 +1364,7 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
     assert.equal(proof.confirmed, false, 'an injected / reflected canary never confirms')
     assert.equal(
       proof.reasonCode,
-      'canary_reflected_from_request',
+      'public_route_or_anon_canary_leak',
       JSON.stringify(proof).slice(0, 400),
     )
     assertNoCanaryLeak(JSON.stringify(proof), secrets, 'proof outcome')

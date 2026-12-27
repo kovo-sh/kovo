@@ -5,7 +5,7 @@
   "description": "C60-1FILE-TENANCY-CANARY independent R3-05 review pin (tenancy_canary, read mode, seed collection listing, B10a). Boundary tie: every arm carries host event-order stamps and the named third tenant's denial was sent on the very host order tick at which the victim's seeding create completed (control sentOrder == anchor doneOrder), while completion seq lists it after the create. Host order cannot place the anchor strictly before the control (`done < sent` is strict), so the denial may predate the seeded object and must not scope the listing's audience: it must reject with collection_audience_unscoped. Pre-migration code compared raw completion seq and confirmed. The clean twin (control sent one tick after the create completed) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/index.ts"
     ],
     "classes": [

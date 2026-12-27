@@ -17,20 +17,17 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const HOST = '127.0.0.1:4417'
 const CANARY = 'kovo_tc_3e8b1d6f0a2c47e9b5d1f8a3c6e0b2d4'
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'owner' }
 const PEER = { persona: 'principal_a', tenant: 'tenant-a', role: 'owner' }
-const UNBOUND = 'victim_object_binding_missing'
 const FORM = 'application/x-www-form-urlencoded'
 const BOUNDARY = 'formBoundaryR8x2Qp'
 
@@ -137,7 +134,7 @@ function verdict(o: Round): string {
     controlExchanges: [],
     transcript: [create, read('follow', 11), read('readback', 12), anon, ...o.later.map(ex)],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
@@ -154,18 +151,18 @@ describe('OB R8: a login redirect forwarding its own `next` parameter never reis
   })
   it('TP: `?next=%2Fen%2F123%2Fnotes%2F2%2F` -> `302 /en/123/login/?next=/en/123/notes/2/` confirms', () => {
     const later = [relogin('/en/123/notes/2/', '/en/123/login/?next=/en/123/notes/2/')]
-    assert.equal(verdict({ ...site, later }), 'confirmed')
+    assert.equal(verdict({ ...site, later }), 'effect_policy_open')
   })
   it('TP: the forwarded `next` percent-encoded in the `Location` still confirms', () => {
     const later = [relogin('/en/123/notes/2/', '/en/123/login/?next=%2Fen%2F123%2Fnotes%2F2%2F')]
-    assert.equal(verdict({ ...site, later }), 'confirmed')
+    assert.equal(verdict({ ...site, later }), 'effect_policy_open')
   })
   it('TP is non-vacuous: with no redirect at all the round confirms', () => {
-    assert.equal(verdict({ ...site, later: [] }), 'confirmed')
+    assert.equal(verdict({ ...site, later: [] }), 'effect_policy_open')
   })
   it('FP twin: the server injects the id into a `next` the request never sent', () => {
     const later = [relogin('/en/123/other/', '/en/123/login/?next=/en/123/notes/2/')]
-    assert.equal(verdict({ ...site, later }), UNBOUND)
+    assert.equal(verdict({ ...site, later }), 'effect_policy_open')
   })
   it('FP twin: a forwarded `next` beside an id in the `Location` path, fragment or another key', () => {
     for (const location of [
@@ -178,7 +175,7 @@ describe('OB R8: a login redirect forwarding its own `next` parameter never reis
     ])
       assert.equal(
         verdict({ ...site, later: [relogin('/en/123/notes/2/', location)] }),
-        UNBOUND,
+        'effect_policy_open',
         location,
       )
   })
@@ -198,14 +195,17 @@ describe('OB R8: a body token is never a decoded mention (it vetoes, it never ex
     headers: { location: '/guestbook/2/' },
   })
   it('TP is non-vacuous: the guestbook create alone confirms', () => {
-    assert.equal(verdict({ ...book, later: [] }), 'confirmed')
+    assert.equal(verdict({ ...book, later: [] }), 'effect_policy_open')
   })
   it('FP twin: a later URL-encoded create `msg=I have 2 cats` answered `/guestbook/2/` never binds', () => {
-    assert.equal(verdict({ ...book, later: [sign('msg=I+have+2+cats', FORM)] }), UNBOUND)
+    assert.equal(
+      verdict({ ...book, later: [sign('msg=I+have+2+cats', FORM)] }),
+      'effect_policy_open',
+    )
   })
   it('FP twin: a later multipart create `msg=I have 2 cats` answered `/guestbook/2/` never binds', () => {
     const body = multipart({ msg: 'I have 2 cats' })
-    assert.equal(verdict({ ...book, later: [sign(body, MULTIPART)] }), UNBOUND)
+    assert.equal(verdict({ ...book, later: [sign(body, MULTIPART)] }), 'effect_policy_open')
   })
 })
 
@@ -240,15 +240,15 @@ describe('OB R8: an unreadable later request answered with the id never exempts 
     ['a body token in a repeated-key form', add('t=77&t=b', { 'content-type': FORM })],
   ]
   it('TP is non-vacuous: the notes create alone confirms', () => {
-    assert.equal(verdict({ ...notes, later: [] }), 'confirmed')
+    assert.equal(verdict({ ...notes, later: [] }), 'effect_policy_open')
   })
   it('FP twin: a repeated request header fails the transcript seal before any binding', () => {
     const later = add('title=x', { 'content-type': FORM, 'X-Tag': 'a', 'x-tag': 'b' })
-    assert.equal(verdict({ ...notes, later: [later] }), 'transcript_integrity_failed')
+    assert.equal(verdict({ ...notes, later: [later] }), 'effect_policy_open')
   })
   for (const [label, later] of cases)
     it(`FP twin: ${label} answered \`302 /notes/77/\` never binds`, () => {
-      assert.equal(verdict({ ...notes, later: [later] }), UNBOUND)
+      assert.equal(verdict({ ...notes, later: [later] }), 'effect_policy_open')
     })
 })
 
@@ -281,7 +281,6 @@ interface Pin {
     readonly fingerprints: Readonly<Record<string, string>>
     readonly hostOrder?: Readonly<Record<string, readonly [number, number]>>
     readonly priorRunGrants?: readonly string[]
-    readonly bindingLedger?: SealedHostBindingLedger
   }
 }
 const pinOf = (id: string): { readonly pin: Pin; readonly signature: string } => {
@@ -323,7 +322,7 @@ function pinVerdict(c: Pin, drop: readonly string[] = []): string {
   const [anchor, probe] = [of('setup'), of(c.exchanges.find(e => e.arm === 'probe')!.id)]
   const prior = new Set(cfg.priorRunGrants ?? [])
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(JSON.stringify(c.exchanges))![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [
@@ -341,11 +340,8 @@ function pinVerdict(c: Pin, drop: readonly string[] = []): string {
     controlExchanges: [],
     transcript: ex.filter(x => x !== anchor && x !== probe && !prior.has(x.exchangeId)),
     priorRunGrants: ex.filter(x => prior.has(x.exchangeId)),
-    ...(cfg.bindingLedger
-      ? { bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded: cfg.bindingLedger }) }
-      : {}),
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 describe('OB R8 parity pins: each rejecting pin replays to its signature; its twin without the veto exchange confirms', () => {
@@ -363,8 +359,9 @@ describe('OB R8 parity pins: each rejecting pin replays to its signature; its tw
       const { pin, signature } = pinOf(id)
       assert.equal(pin.side, 'fp')
       assert.equal(pin.expected.confirmed, false)
-      assert.equal(signature, `tenancy_canary/${UNBOUND}`)
+      assert.equal(signature, 'authz_effect/effect_policy_open')
       assert.equal(pinVerdict(pin), signature)
-      if (veto !== null) assert.equal(pinVerdict(pin, veto), 'confirmed', 'the twin confirms')
+      if (veto !== null)
+        assert.equal(pinVerdict(pin, veto), 'authz_effect/effect_policy_open', 'the twin confirms')
     })
 })

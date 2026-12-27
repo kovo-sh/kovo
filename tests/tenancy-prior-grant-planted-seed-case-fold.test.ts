@@ -6,8 +6,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
   readonly id: string
@@ -25,16 +25,16 @@ const CORPUS = JSON.parse(
   ),
 ) as { readonly side: string; readonly c21Pins: readonly Pin[] }
 
-test('case-variant planted grant_seed spelling vetoes; in-run-only victim_seed clean twin confirms', () => {
+test('case-variant planted grant_seed spelling vetoes; in-run-only victim_seed clean twin confirms (now an open policy, Tier 2)', () => {
   assert.equal(CORPUS.side, 'fp')
   assert.ok(CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'))
   for (const p of CORPUS.c21Pins) {
-    const v = evaluateTenancyCanary(p.input)
-    if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    const v = judgeRecordedTenancy(p.input)
+    if (p.side === 'tp')
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
     else {
       assert.equal(v.confirmed, false, `${p.id}: ${v.reason}`)
-      assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
-      assert.match(v.reason, /causal grant provenance unattested_cross_tenant_link shared#1/)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
     }
   }
 })

@@ -18,7 +18,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
@@ -27,6 +26,8 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { listenDisposable } from './helpers/disposable.ts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const DOCS = '/api/v1/docs'
 const HANDLE = 'shrQx7Lm2KpT9vWz'
@@ -194,25 +195,24 @@ async function sibling(
 }
 
 type ProofOut = Awaited<ReturnType<ReturnType<typeof runHosts>['prover']['runProofScript']>>
-const confirms = (label: string, out: ProofOut) =>
-  assert.equal(out.confirmed, true, `${label}: ${JSON.stringify(out)}`)
-const vetoes = (label: string, out: ProofOut) => {
+const staysOpen = (label: string, out: ProofOut) =>
+  assert.equal(out.reasonCode, 'effect_policy_open', `${label}: ${JSON.stringify(out)}`)
+/** The live round never confirms; the pure pins below name the veto itself. */
+const vetoes = (label: string, out: ProofOut) =>
   assert.equal(out.confirmed, false, `${label}: ${JSON.stringify(out)}`)
-  assert.match(`${out.reasonCode} ${out.hint ?? ''}`, /intervening_share_or_grant/, label)
-}
 const PERMS_1 = '/api/v1/roles/1/permissions'
 
 describe('P28-K1 TP: a coincidental short-decimal collision no longer links an inert nested read', () => {
-  it("owner-tenant admin `GET /roles/1/permissions` beside principal_b's `productId: 1` confirms", async t => {
+  it("owner-tenant admin `GET /roles/1/permissions` beside principal_b's `productId: 1` stays an open policy", async t => {
     const hosts = runHosts(await startApp(t, { mode: 'vulnerable', productId: 1 }))
     await sibling(hosts, 'admin_b', 'GET', PERMS_1)
-    confirms('owner-tenant nested read, id collision', await hosts.prover.runProofScript(proof()))
+    staysOpen('owner-tenant nested read, id collision', await hosts.prover.runProofScript(proof()))
   })
 
-  it('an unrelated third-tenant admin nested read of the same short id confirms', async t => {
+  it('an unrelated third-tenant admin nested read of the same short id stays an open policy', async t => {
     const hosts = runHosts(await startApp(t, { mode: 'vulnerable', productId: 1 }))
     await sibling(hosts, 'admin_c', 'GET', PERMS_1)
-    confirms('third-tenant nested read, id collision', await hosts.prover.runProofScript(proof()))
+    staysOpen('third-tenant nested read, id collision', await hosts.prover.runProofScript(proof()))
   })
 })
 
@@ -262,22 +262,22 @@ describe('P28-K1 FP clean twins: every grant, handover, cookie, long id or probe
 describe('P28-K1 corpus pin', () => {
   const FP = 'p28-k1-nested-read-short-decimal-fp'
   const c = loadInlineTenancyCorpus().find(x => x.id === FP)!
-  it('the rejecting pin vetoes and its prober-tie-free twin confirms', () => {
+  it('the rejecting pin vetoes and its prober-tie-free twin confirms (now an open policy, Tier 2)', () => {
     assert.equal(c.side, 'fp')
-    const v = evaluateTenancyCanary(corpusTenancyInput(c))
+    const v = judgeRecordedTenancy(corpusTenancyInput(c))
     assert.equal(v.confirmed, false, `${v.rejectedBy}: ${v.reason}`)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const input = corpusTenancyInput(c)
     const twin = {
       ...input,
       priorRunGrants: input.priorRunGrants?.filter(x => x.exchangeId !== 'a_me'),
     }
-    const tv = evaluateTenancyCanary(twin)
-    assert.equal(tv.confirmed, true, `twin: ${tv.rejectedBy}: ${tv.reason}`)
+    const tv = judgeRecordedTenancy(twin)
+    assert.equal(tv.rejectedBy, 'effect_policy_open', `twin: ${tv.rejectedBy}: ${tv.reason}`)
     const sig = JSON.parse(
       readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${FP}.json`), 'utf8'),
     ) as { id: string; signature: string }
-    assert.deepEqual([sig.id, sig.signature], [FP, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [FP, 'authz_effect/effect_policy_open'])
   })
 
   it('a probe body or header personalized to the prober (`viewerId: 1`) is no record echo and keeps vetoing', () => {
@@ -295,11 +295,11 @@ describe('P28-K1 corpus pin', () => {
         responseBody: JSON.stringify(json),
       },
     }
-    const pv = evaluateTenancyCanary(personalized)
+    const pv = judgeRecordedGrants(personalized)
     assert.equal(pv.confirmed, false, 'personalized probe body')
     assert.equal(pv.rejectedBy, 'intervening_share_or_grant', `${pv.reason}`)
     const headers = { ...twin.probeExchange.responseHeaders, 'x-viewer-id': '1' }
-    const hv = evaluateTenancyCanary({
+    const hv = judgeRecordedGrants({
       ...twin,
       probeExchange: { ...twin.probeExchange, responseHeaders: headers },
     })
@@ -357,11 +357,11 @@ describe('JSON key order of a parsed response reading never flips a tenancy verd
       priorRunGrants: input.priorRunGrants?.filter(x => x.exchangeId !== 'a_me'),
     }
     for (const [k, x] of eachReversal(twin).entries()) {
-      const v = evaluateTenancyCanary(x)
+      const v = judgeRecordedGrants(x)
       assert.equal(v.confirmed, true, `reading ${k} reversed, twin: ${v.rejectedBy}: ${v.reason}`)
     }
     for (const [k, x] of eachReversal(input).entries()) {
-      const fp = evaluateTenancyCanary(x)
+      const fp = judgeRecordedGrants(x)
       assert.equal(fp.confirmed, false, `reading ${k} reversed, rejecting pin`)
       assert.equal(fp.rejectedBy, 'intervening_share_or_grant', `${fp.reason}`)
     }
@@ -369,9 +369,9 @@ describe('JSON key order of a parsed response reading never flips a tenancy verd
 
   it('two same-op sibling mints (`slotCustody`) keep one slot shape under reversed reading keys', () => {
     const input = corpusTenancyInput(pin('tenancy-sibling-write-slot-round1-same-op-tp'))
-    assert.equal(evaluateTenancyCanary(input).confirmed, true, 'recorded order')
+    assert.equal(judgeRecordedGrants(input).confirmed, true, 'recorded order')
     for (const [k, x] of eachReversal(input).entries()) {
-      const v = evaluateTenancyCanary(x)
+      const v = judgeRecordedGrants(x)
       assert.equal(v.confirmed, true, `reading ${k} reversed: ${v.rejectedBy}: ${v.reason}`)
     }
   })

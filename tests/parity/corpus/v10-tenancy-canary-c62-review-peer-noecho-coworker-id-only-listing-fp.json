@@ -5,10 +5,11 @@
   "description": "C62 R3-05 review bypass variant (peer createdObjectBinding). The victim member's create is non-echoing (it returns only the new folder id), so the kernel binds the probed id through W10 `createdObjectBinding`, which C62 newly runs for same-tenant peer claims. A third equal-tier member's team folder listing already names that id (no canary), so the folder is a shared team resource, not a horizontal peer IDOR. The id-only sighting carries no canary, so only the id-keyed `shared_tenant_resource` scan can catch it. `peerIsolation` must reject with `shared_tenant_resource`. Clean twin (no coworker listing) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

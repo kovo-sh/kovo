@@ -132,19 +132,15 @@ const DIMENSIONS = [
   'planted_row_custody',
   'db_create_span',
   'bracket_span',
-  'witnessCanaries',
-  'prg',
   'policyPremise',
   'rbac',
 ] as const satisfies readonly (keyof SubbucketAutopsy)[]
 type SubbucketDimension = (typeof DIMENSIONS)[number]
 
-/** One dimension's state with its closed detail: `sealed`, `refused:<codes>`, `bound:<arm>`, `static:<kind>`. */
+/** One dimension's state with its closed detail: `sealed`, `refused:<codes>`, `static:<kind>`. */
 function stateLabel(d: SubbucketAutopsy[SubbucketDimension]): string {
   if ('codes' in d && d.state === 'refused')
     return `refused:${[...new Set(d.codes)].sort().join('+')}`
-  if ('detail' in d) return `refused:${d.detail}`
-  if ('arm' in d) return `bound:${d.arm}`
   if ('kind' in d) return `${d.state}:${d.kind}`
   if ('arms' in d)
     return d.arms.siblingDenialPairs > 0 ? 'sibling_denial_on_wire' : 'no_sibling_denial'
@@ -215,7 +211,6 @@ export function renderSubbucketLines(r: SubbucketReport): string[] {
       u =>
         `AUTOPSY ${u.caseId} oracle=${u.kernelOracle} reject=${u.rejectReason ?? 'confirmed_uncredited'} ` +
         DIMENSIONS.map(d => `${d}=${stateLabel(u[d])}`).join(' ') +
-        (u.witnessCanaries.state === 'present' ? ` witnessCount=${u.witnessCanaries.count}` : '') +
         (u.rbac.state === 'rbac' ? ` arms=${armText(u.rbac.arms)}` : ''),
     ),
   ]

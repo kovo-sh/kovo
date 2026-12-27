@@ -5,8 +5,9 @@
   "description": "VOBM-2 id-less collection page, shared-board clean twin. `member_a` reads the server-rendered `GET /leads/` listing and gets a canary-free page; `owner_b` then submits a form create into the collection (`POST /leads/`, `302 Location: /leads/`), follows to the listing (a flash replay) and reads it again (canary listed). `member_a` re-reads `/leads/` and the canary is listed; an anonymous read is refused (302 to login). A third tenant `member_c` is also served the listing (200, its own rows): the board is visible to every signed-in tenant, so the canary binds as the listed object (no URL id) but no named third-tenant denial scopes the audience and the claim must reject `collection_audience_unscoped` (B10a), never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

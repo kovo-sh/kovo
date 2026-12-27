@@ -10,13 +10,13 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { isRefusedCookielessSafeRead } from '../src/server/kernel/support/handle-veto-cookie-jar.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4472'
 const CANARY = 'kovo_tc_4d8a2c6e1f3b47a9b5c0d7e2f8a1c3b6'
@@ -131,7 +131,7 @@ const verdict = (
   round: readonly TenancyCanaryExchange[],
   prior: readonly TenancyCanaryExchange[] = [],
 ): string => {
-  const v = evaluateTenancyCanary(input(round, prior))
+  const v = judgeRecordedGrants(input(round, prior))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const VETO = 'intervening_share_or_grant'

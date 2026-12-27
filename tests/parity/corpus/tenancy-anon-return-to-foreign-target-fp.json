@@ -5,8 +5,9 @@
   "description": "Rejecting twin of tenancy-anon-return-to-redirect-read-tp: the anonymous redirect return-to names ANOTHER record (`?next=/records/rec_OTk5OQ`), never the exact request, so it witnesses no refusal of this object.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

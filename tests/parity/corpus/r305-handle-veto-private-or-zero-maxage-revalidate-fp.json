@@ -5,7 +5,8 @@
   "description": "R3-05 rejecting bypass variant for FIX-C10V10-HANDLE-VETO-PUBLIC-MUST-REVALIDATE. The principal_b owner fetches a zero max-age script entry declared `Cache-Control: public, max-age=0, must-revalidate` (GET, 200, application/javascript, Vary Accept-Encoding, no Set-Cookie), whose body names a chunk handle; the response never names the victim document id. The principal_a member then fetches that chunk as a genuine static subresource served `public, max-age=3600, must-revalidate`, and its read-only GET probe returns the victim canary. Admitting `must-revalidate` merely by dropping it from the non-shared directive set (without requiring a present, strictly positive max-age) turns a zero-lifetime, always-revalidated per-requester issuer into a static issuer and lets the chunk hop redeem its handle freely; the issuer must stay a victim-side handoff and reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

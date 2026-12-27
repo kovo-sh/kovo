@@ -8,11 +8,11 @@
       "src/server/kernel/causal/authority-edge.ts",
       "src/server/kernel/causal/run-grant-isolation.ts",
       "src/server/kernel/causal/run-grant-custody-input.ts",
-      "src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts",
       "src/server/kernel/causal/handle-flow.ts",
       "src/server/kernel/causal/handle-flow-discharges.ts",
       "src/server/kernel/support/bare-object-action-get.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

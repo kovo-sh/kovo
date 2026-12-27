@@ -6,12 +6,13 @@
   "description": "R3-05 independent review (C78-W1A `Quiet` obligation in tenancy-secondary-fk.ts::custodyOrder.mayLieIn): in secondary_fk_write mode, every primary arm (victim_teams, attacker_teams, before_tasks, prb, after_tasks, anon) carries strictly ordered prove-host spans, while a committed non-read mutation has a completion seq strictly after after_tasks but a prove-host span that straddles after_tasks. Completion seq alone would place the mutation after the before_tasks -> after_tasks window and confirm; the OUTSIDE quiet(open, close, x) obligation reads the straddling span as overlapping, fails closed, and rejects with intervening_mutation.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/primitives/index.ts",
       "src/server/kernel/primitives/obligation-core.ts",
-      "src/server/kernel/primitives/obligation-types.ts"
+      "src/server/kernel/primitives/obligation-types.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

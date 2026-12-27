@@ -17,9 +17,9 @@ import { bodyPreviewLimit } from '../src/server/boundary/transport/wire-helpers.
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'
 const CANARY = 'kovo_tc_7c1e9a4b2d8f3e6a0b5c9d1f4e7a2b38'
@@ -133,7 +133,7 @@ function verdict(
     requestBody: { description: CANARY },
     responseJson: { id: 5, description: CANARY },
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

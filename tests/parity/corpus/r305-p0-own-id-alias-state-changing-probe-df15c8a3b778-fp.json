@@ -5,9 +5,9 @@
   "description": "Post-merge P0 kernel-r305-gen10-w2-object-5764659c53da-p0-3425c679d6 rejecting bypass pin (state-changing alias probe). The owner's `POST /api/posts {title: <canary>}` answers a complete record `{id: 41, slug: <s>, title: <canary>}` with <s> first-sighted as the owner's server mint, and the tenant-B probe `POST /api/posts/<s>` (a one-time-code style redemption) returns that record, followed by an anonymous 401 and a tenant-C post-probe 404 on the same POST address. A state-changing probe may itself have consumed or changed the object behind the alias, so the post-probe third-tenant 404 is no B10a audience witness: `withOwnIdAlias` binds an own-ID alias only for a replay-safe, non-overridden read probe, the slug stays a victim-issued handle, and the probe never binds. At the blamed landing this exact evidence confirmed; the GET twin still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-graph.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

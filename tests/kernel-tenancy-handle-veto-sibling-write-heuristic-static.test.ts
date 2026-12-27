@@ -9,11 +9,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const PERSONAS = {
@@ -42,7 +42,7 @@ function ex(id: string, fl: number, persona: Persona | null, o: Over): TenancyCa
     requestHeaders: { ...(p ? { authorization: p.cred } : {}), ...o.requestHeaders },
   }
 }
-const verdict = (i: TenancyCanaryInput) => evaluateTenancyCanary(i)
+const verdict = (i: TenancyCanaryInput) => judgeRecordedGrants(i)
 const assertConfirms = (i: TenancyCanaryInput, label: string) => {
   const v = verdict(i)
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
@@ -62,7 +62,6 @@ const V_CANARY = 'kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f',
   MUT_X = 'kovo_tc_6f1d3b8e0a5c7f2b9d4e1a6c8b3f0d7e',
   X = '9093001',
   VID = '9093002'
-const json = (v: unknown) => JSON.stringify(v)
 
 interface WriteShape {
   /** principal_b's round-1 create (mints `x`). */

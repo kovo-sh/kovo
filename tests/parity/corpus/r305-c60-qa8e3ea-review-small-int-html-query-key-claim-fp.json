@@ -5,7 +5,8 @@
   "description": "QA 8e3ea2a05 R3-05 independent review rejecting bypass pin. Restoring `got.has(vid)` in `redeems()` admitted an HTML small-integer share-link claim naming `18` alongside victim-issued link metadata, but leaving `vidHi` in `pointsAt` caused `tied()` to mark a run-wide safe-read claim carrying a camelCase query key (`?grantCode=1`) as untied, letting `keyGraded()` drop the handle and confirm a cross-tenant read. Removing `vidHi` from `pointsAt` (and scanning JSON map keys via `respPointsAt`) keeps both `redeems()` and `tied()` aligned on `vid` and restores fail-closed rejection (`intervening_share_or_grant`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

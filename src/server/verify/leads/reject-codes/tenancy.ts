@@ -1,10 +1,10 @@
 import type { AuthzEffectRejectCode } from '../../../kernel/authz/authz-effect-witness.ts'
 import type { ScopeProofRejectCode } from '../../../kernel/authz/scope-proof-core.ts'
 import type { WireEffectDropReason } from '../../../kernel/causal/wire-effect-witness.ts'
-import type { ObjectBindingRejectCode } from '../../../kernel/support/object-binding-types.ts'
+import type { ObjectBindingRejectCode } from '../../../kernel/support/object-reject-codes.ts'
 import type { FieldScopeRlsRejectCode } from '../../../kernel/oracles/field-scope-rls.ts'
 import type { FlowCanaryRejectCode } from '../../../kernel/oracles/flow-canary.ts'
-import type { TenancyCanaryRejectCode } from '../../../kernel/oracles/tenancy-canary-primitives.ts'
+import type { TenancyCanaryRejectCode } from '../../../kernel/support/tenancy-verdict.ts'
 import type { TenancyHandleSquatRejectCode } from '../../../kernel/oracles/tenancy-handle-squat.ts'
 import type { SharedRejectCode } from './shared.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
@@ -71,9 +71,8 @@ const SCOPE_PROOF_KERNEL = {
 } as const satisfies Record<ScopeProofRejectCode, NonRefutedRejectClass>
 
 /**
- * OBJ-BIND W0-D: every k2 object-binding graph refusal (`resolveObjectBindingGraph`, `bindOwnIdAlias`; shared with the
- * tenancy oracles that emit the same literal). Typed over `ObjectBindingRejectCode`, so a new graph leg fails `tsc`
- * until it is classified here. A prober that is the owner / minted the id itself, or a container shown, public or
+ * OBJ-BIND W0-D: every object-binding refusal of the tenancy oracles and of recorded capsules. Typed over
+ * `ObjectBindingRejectCode`, so a new code fails `tsc` until it is classified here. A prober that is the owner / minted the id itself, or a container shown, public or
  * entitled to a non-owner, is safe target behaviour (refuted); the rest never judged the claim.
  */
 const OBJECT_BINDING_REFUTED = {
@@ -86,8 +85,7 @@ const OBJECT_BINDING_REFUTED = {
   baseline_object_in_attacker_collection: 'target_safe',
 } as const satisfies Partial<Record<ObjectBindingRejectCode, RefutedReading>>
 const OBJECT_BINDING_KERNEL = {
-  // CC-W1D / T1C: also a host-planted row pk whose sealed `planted_row_custody` fails any credit leg
-  // (`tenancy-db-planted-credit.ts`): the recorded wire facts bind identically on an unchanged re-run, so it is a
+  // CC-W1D / T1C: also a host-planted row pk whose sealed `planted_row_custody` fails any credit leg: the recorded wire facts bind identically on an unchanged re-run, so it is a
   // custody-seeding gap.
   victim_object_binding_missing: 'unseedable_custody',
   victim_anchor_unverified: 'unseedable_custody',

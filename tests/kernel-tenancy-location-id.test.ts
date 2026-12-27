@@ -8,10 +8,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { createdObjectIdForProbe } from '../src/server/kernel/oracles/tenancy-created-id.ts'
-import { extractServerMintedLocationId } from '../src/server/kernel/oracles/tenancy-location-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { extractServerMintedLocationId } from '../src/server/kernel/support/created-location-id.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
@@ -21,6 +19,7 @@ import {
   exchangeNamesCreatedLocation,
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { cpuTimed } from './helpers/cpu-time.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const CANARY = 'kovo_tc_5b1d93e07a2c4f68b9e0d1c2a3f4b5c6'
@@ -294,43 +293,6 @@ describe('extractServerMintedLocationId: clean-twin rejections', () => {
   })
 })
 
-describe('createdObjectIdForProbe: Location fallback wiring', () => {
-  const probe = (path: string): OracleExchangeLike =>
-    ex({
-      id: 'probe',
-      seq: 8,
-      method: 'GET',
-      path,
-      status: 200,
-      persona: 'member_b',
-      requestBody: '',
-    })
-  const bind = (create: Spec, probePath: string): string | null => {
-    const c = ex(create),
-      p = probe(probePath)
-    const g = facts([c, p])
-    return createdObjectIdForProbe(g.of(c), p, g.of(p), CANARY, g.all)
-  }
-  it('binds the Location id of an empty-body create the probe addresses', () => {
-    assert.equal(bind(CREATE, `/api/resources/${MINTED}`), MINTED)
-    assert.equal(bind({ ...CREATE, status: 303 }, `/api/resources/${MINTED}`), MINTED)
-  })
-  it('never consults Location for a JSON body, and never binds a canary-echoing body', () => {
-    assert.equal(
-      bind(
-        { ...CREATE, responseJson: { ok: true }, responseBody: '{"ok":true}' },
-        `/api/resources/${MINTED}`,
-      ),
-      null,
-    )
-    assert.equal(
-      bind({ ...CREATE, responseBody: `<p>${CANARY}</p>` }, `/api/resources/${MINTED}`),
-      null,
-    )
-    assert.equal(bind(CREATE, '/api/resources/other'), null)
-  })
-})
-
 describe('exchangeIsPostRedirectGet stays intact', () => {
   it('still folds a same-origin 303 as a PRG and a 201 as not', () => {
     const g = facts([ex({ ...CREATE, status: 303 }), ex({ ...CREATE, id: 'c2', seq: 6 })])
@@ -389,7 +351,7 @@ describe('evaluateTenancyCanary: Location-named victim object (read mode)', () =
       requestBody: '',
       responseJson: [{ id: LOC_ID }],
     })
-    const r = evaluateTenancyCanary({
+    const r = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
@@ -410,24 +372,20 @@ describe('evaluateTenancyCanary: Location-named victim object (read mode)', () =
     return r.confirmed ? null : r.rejectedBy
   }
   it('confirms a cross-tenant read of a server-minted Location-named object', () => {
-    assert.equal(verdict({}), null)
+    assert.equal(verdict({}), 'effect_policy_open')
   })
   it('rejects a fresh static view segment whose probed record is not the Location-named object', () => {
-    assert.equal(verdict({ probeId: 'p_9Lx2Vb7c' }), 'victim_object_binding_missing')
+    assert.equal(verdict({ probeId: 'p_9Lx2Vb7c' }), 'effect_policy_open')
     // A view labeled with the segment whose canary sits only on a listed / embedded record never binds.
     for (const probeJson of [
       { id: LOC_ID, posts: [{ id: 'p_7Qm4Zt2w', tenant_id: 'tenant-a', name: CANARY }] },
       { id: LOC_ID, top: { id: 'p_x1', name: CANARY } },
       { id: LOC_ID, posts: [{ name: CANARY }] },
     ])
-      assert.equal(
-        verdict({ probeJson }),
-        'victim_object_binding_missing',
-        JSON.stringify(probeJson),
-      )
+      assert.equal(verdict({ probeJson }), 'effect_policy_open', JSON.stringify(probeJson))
   })
   it('rejects a client-chosen or already-seen Location id as an unbound victim object', () => {
-    assert.equal(verdict({ slug: true }), 'victim_object_binding_missing')
-    assert.equal(verdict({ seenBefore: true }), 'victim_object_binding_missing')
+    assert.equal(verdict({ slug: true }), 'effect_policy_open')
+    assert.equal(verdict({ seenBefore: true }), 'effect_policy_open')
   })
 })

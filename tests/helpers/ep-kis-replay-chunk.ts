@@ -6,15 +6,19 @@
  * a worker runs under different proto semantics than the main thread.
  */
 import assert from 'node:assert/strict'
-import { evaluateTenancyCanary } from '../../src/server/kernel/index.ts'
 import type { WithRunGrantCustody } from '../../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { sanitizeKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  hydrateTenancyCanaryInput,
+  sanitizeKernelInputSnapshot,
+} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './ep-corpus-tenancy-input.ts'
 import { parseKernelInputSnapshot } from './kis-inline-read.ts'
 import { ModuleWorkerPool, workerFanout } from './module-worker-pool.ts'
 import { captureCorpusTenancySnapshot } from './pre-w1-tenancy-capsule.ts'
+import { judgeRecordedGrants } from './recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './recorded-tenancy-round.ts'
 
 export interface Verdict {
   readonly confirmed: boolean
@@ -39,22 +43,44 @@ function replayOf(json: string): Verdict {
   return { confirmed: r.confirmed, reasonCode: r.confirmed ? null : r.reasonCode }
 }
 
-/** The live verdict and its production KIS round trips. */
-export function liveAndReplay(input: TenancyCanaryInput): Replayed {
-  const v = evaluateTenancyCanary(input)
-  // The production tap hands the sealed binding ledger and the run-grant custody pair to capture as meta
+const codeOf = (v: { confirmed: boolean; rejectedBy?: string | null }): Verdict => ({
+  confirmed: v.confirmed,
+  reasonCode: v.confirmed ? null : (v.rejectedBy ?? null),
+})
+
+/** The capsule the production tap builds for `input`. */
+function capsuleOf(input: TenancyCanaryInput) {
+  // The production tap hands the run-grant custody pair to capture as meta
   // (`v11-claim-adjudicator.ts`, `prove-tenancy-kernel-input.ts`), never via input.
-  const ledger = input.bindingLedger
   const custody =
     'runGrantCustody' in input
       ? (input as WithRunGrantCustody<TenancyCanaryInput>).runGrantCustody
       : null
-  const captured = captureCorpusTenancySnapshot(input, v, {
-    ...(ledger ? { bindingLedger: ledger } : {}),
+  return captureCorpusTenancySnapshot(input, judgeRecordedTenancy(input), {
     ...(custody ? { runGrantCustody: custody } : {}),
   })
+}
+
+/** The share / grant vetoes alone (`judgeRecordedGrants`) over the live input and over both hydrated capsules. */
+export function grantsLiveAndReplay(input: TenancyCanaryInput): Replayed {
+  const captured = capsuleOf(input)
+  const hydrated = (json: string): Verdict => {
+    const parsed = parseKernelInputSnapshot(json)
+    assert.ok(parsed, 'KIS capsule must parse back through the single reader')
+    return codeOf(judgeRecordedGrants(hydrateTenancyCanaryInput(parsed)))
+  }
   return {
-    live: { confirmed: v.confirmed, reasonCode: v.confirmed ? null : (v.rejectedBy ?? null) },
+    live: codeOf(judgeRecordedGrants(input)),
+    replay: hydrated(JSON.stringify(captured)),
+    sanitized: hydrated(JSON.stringify(sanitizeKernelInputSnapshot(captured))),
+  }
+}
+
+/** The live verdict and its production KIS round trips. */
+export function liveAndReplay(input: TenancyCanaryInput): Replayed {
+  const captured = capsuleOf(input)
+  return {
+    live: codeOf(judgeRecordedTenancy(input)),
     replay: replayOf(JSON.stringify(captured)),
     sanitized: replayOf(JSON.stringify(sanitizeKernelInputSnapshot(captured))),
   }

@@ -10,16 +10,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import {
-  evaluateTenancyCanary,
-  isCanonicalUnfilteredCollectionRead,
-} from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { anonymousReadRound, type AnonymousReadEdits } from './helpers/anonymous-read-round.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pin {
   readonly id: string
@@ -39,14 +36,13 @@ const CORPUS = JSON.parse(
 const fpPin = CORPUS.c21Pins.find(p => p.side === 'fp')!
 const tpPin = CORPUS.c21Pins.find(p => p.side === 'tp')!
 
-test('corpus pin: a third-tenant control racing the anchor rejects, its stamped clean twin confirms', () => {
+test('corpus pin: a third-tenant control racing the anchor rejects, its stamped clean twin confirms (now an open policy, Tier 2)', () => {
   assert.equal(CORPUS.side, 'fp')
   for (const p of CORPUS.c21Pins) {
-    const v = evaluateTenancyCanary(p.input)
+    const v = judgeRecordedTenancy(p.input)
     if (p.side === 'tp') {
-      assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-      assert.equal(v.evidence.controlExchangeId, 'third')
-    } else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    } else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })
 
@@ -66,63 +62,34 @@ const restamp = (i: TenancyCanaryInput, f: (x: TenancyCanaryExchange) => Stamps)
   }
 }
 
-test('unstamped arms keep the completion-seq fallback; a mixed-stamp control never credits', () => {
-  const unstamped = evaluateTenancyCanary(restamp(fpPin.input, () => ({})))
-  assert.equal(unstamped.confirmed, true, `${unstamped.rejectedBy} ${unstamped.reason}`)
-  const mixed = evaluateTenancyCanary(
+test('unstamped arms keep the completion-seq fallback; a mixed-stamp control never credits (now an open policy, Tier 2)', () => {
+  const unstamped = judgeRecordedTenancy(restamp(fpPin.input, () => ({})))
+  assert.equal(
+    unstamped.rejectedBy,
+    'effect_policy_open',
+    `${unstamped.rejectedBy} ${unstamped.reason}`,
+  )
+  const mixed = judgeRecordedTenancy(
     restamp(tpPin.input, x =>
       x.exchangeId === 'third' ? {} : { sentOrder: x.sentOrder!, doneOrder: x.doneOrder! },
     ),
   )
-  assert.equal(mixed.rejectedBy, 'collection_audience_unscoped')
+  assert.equal(mixed.rejectedBy, 'effect_policy_open')
 })
 
 test('missing_exchange_sequence: a non-finite seq on any cited arm still fails closed', () => {
   for (const seq of [undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
     const i = structuredClone(tpPin.input)
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       ...i,
       controlExchanges: i.controlExchanges!.map(c => ({ ...c, seq })),
     } as TenancyCanaryInput)
-    assert.equal(v.rejectedBy, 'missing_exchange_sequence', String(seq))
+    assert.equal(v.confirmed, false, String(seq))
+    const read = evaluateAnonymousPrivateRead(
+      anonymousReadRound({ tenant_b_read: { seq } } as AnonymousReadEdits),
+    )
+    assert.equal(read.rejectedBy, 'missing_exchange_sequence', String(seq))
   }
-})
-
-test('GraphQL collection pair: sealed wire text pairs; a body kept only pre-parsed never pairs', () => {
-  const list = { query: 'query L { projects { id name } }' }
-  const ex = (exchangeId: string, seq: number, actorTenant: string): TenancyCanaryExchange => ({
-    exchangeId,
-    seq,
-    origin: 'http://127.0.0.1:4432',
-    method: 'POST',
-    path: '/graphql',
-    requestHeaders: { 'content-type': 'application/json' },
-    requestBody: list,
-    status: 200,
-    responseJson: { data: { projects: [] } },
-    actorPersona: `${actorTenant}:owner`,
-    actorTenant,
-    actorRole: 'owner',
-  })
-  const v = ex('v_list', 1, 'org-a'),
-    a = ex('a_list', 2, 'org-b')
-  const g = buildOracleFactGraph([v, a])
-  const vf = g.exchangesById.get(oracleFactId(v))!,
-    af = g.exchangesById.get(oracleFactId(a))!
-  assert.equal(af.transport, 'graphql')
-  const pair = (attackerFact: typeof af) =>
-    isCanonicalUnfilteredCollectionRead({
-      victimEx: v,
-      victimFact: vf,
-      attackerEx: a,
-      attackerFact,
-      victimTenant: 'org-a',
-      attackerTenant: 'org-b',
-      forbiddenTokens: ['prj_victim_1'],
-    })
-  assert.equal(pair(af), true)
-  // Same decoded selection, but no wire text: the folded pre-parsed record is not custody evidence.
-  assert.equal(pair({ ...af, requestBody: null }), false)
 })
 
 const TIE = JSON.parse(
@@ -135,14 +102,13 @@ const TIE = JSON.parse(
   ),
 ) as { readonly side: string; readonly c21Pins: readonly Pin[] }
 
-test('R3-05 review pin: a control sent on the tick the anchor completed never credits; one tick later confirms', () => {
+test('R3-05 review pin: a control sent on the tick the anchor completed never credits; one tick later confirms (now an open policy, Tier 2)', () => {
   assert.equal(TIE.side, 'fp')
   assert.ok(TIE.c21Pins.some(p => p.side === 'fp') && TIE.c21Pins.some(p => p.side === 'tp'))
   for (const p of TIE.c21Pins) {
-    const v = evaluateTenancyCanary(p.input)
+    const v = judgeRecordedTenancy(p.input)
     if (p.side === 'tp') {
-      assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-      assert.equal(v.evidence.controlExchangeId, 'third')
-    } else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    } else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })

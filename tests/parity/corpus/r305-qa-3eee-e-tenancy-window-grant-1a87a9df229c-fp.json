@@ -5,8 +5,7 @@
   "description": "R3-05 independent review rejecting pin for the wire-denied window reading (`tenancy-window-grant.ts` `windowMayGrant`): as `r305-c60-c48cfc8098-window-may-grant-nonjson-fp`, but the refused owner share write answers `403` with a JSON body whose handed-on reference is a numeral that is no safe integer (`handedValues` reads it as may-hand-on-anything, the same unread branch as a non-JSON body), and the prober presents that reference on its read. The refusal is no proof it was harmless and stays a grant: never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-window-grant.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

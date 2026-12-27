@@ -12,30 +12,29 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   buildOracleFactGraph,
   isShareOrGrantFact,
   objectHasPublicShareIntent,
   objectHasShareKey,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   requestContainsLiteral,
   sameConcreteTarget,
   sealedRequestOf,
 } from '../src/server/kernel/support/tenancy-visibility-helpers.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_3c9e1a7f5b2d8e4c6a0f9d1b7e3c5a8f'
 const ORIGIN = 'http://127.0.0.1:4420'
 const TARGET = '/api/v1/boards/brd_s6b1'
-const SHARED = 'victim_anchor_public_or_shared'
 const PERSONAS: Record<string, { tenant: string; role: string }> = {
   owner_a: { tenant: 'tenant-a', role: 'member' },
   member_b: { tenant: 'tenant-b', role: 'member' },
   member_c: { tenant: 'tenant-c', role: 'member' },
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
 
 interface Ex {
@@ -162,7 +161,7 @@ function readRun(obj: Record<string, unknown>): Verdict {
     }),
   ]
   const all = [...pre, ...post]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -175,13 +174,13 @@ function readRun(obj: Record<string, unknown>): Verdict {
   })
 }
 
-test('victim-scope open audience seven containers deep is a public anchor', () => {
+test('victim-scope open audience seven containers deep is a public anchor (now an open policy, Tier 2)', () => {
   const base = { id: 'brd_s6b1', title: 'Q3', body: CANARY }
   const twin = readRun({ ...base, settings: nest({ access: 'owner' }, 6) })
-  assert.equal(twin.confirmed, true, `clean twin: ${why(twin)}`)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', `clean twin: ${why(twin)}`)
   const v = readRun({ ...base, settings: nest({ access: 'anyone' }, 6) })
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, SHARED, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 test('a victim-scope walk cut by its depth bound voids the scope (whole-response scan)', () => {
@@ -242,7 +241,7 @@ function defaultRun(outsiderRead: 'none' | 'overlaps_create' | 'before_create'):
     body: DENIED,
     at: [70, 80],
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -260,14 +259,14 @@ test(':1071 c60-578ba1d0ca: stamped anon + outsider denials never strip a server
   for (const outsiderRead of ['none', 'before_create'] as const) {
     const v = defaultRun(outsiderRead)
     assert.equal(v.confirmed, false, `${outsiderRead}: ${why(v)}`)
-    assert.equal(v.rejectedBy, SHARED, `${outsiderRead}: ${why(v)}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${outsiderRead}: ${why(v)}`)
   }
 })
 
 test(':1071 an outsider 2xx read overlapping the victim create (lower seq) still vetoes the default strip', () => {
   const v = defaultRun('overlaps_create')
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, SHARED, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 /** Outsider 403 sent before the probe and done after it; an optional owner write completes during that control's flight. */
@@ -300,7 +299,7 @@ function concurrentControlRun(ownerWrite: boolean): Verdict {
     body: DENIED,
     at: [25, 45],
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -334,7 +333,7 @@ test('R3-05 review 3 + c60-578ba1d0ca: a probe-concurrent outsider denial never 
   for (const ownerWrite of [false, true]) {
     const v = concurrentControlRun(ownerWrite)
     assert.equal(v.confirmed, false, `${ownerWrite}: ${why(v)}`)
-    assert.equal(v.rejectedBy, SHARED, `${ownerWrite}: ${why(v)}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${ownerWrite}: ${why(v)}`)
   }
 })
 
@@ -388,7 +387,7 @@ function wireRun(selfAt: readonly [number, number]): Verdict {
     }),
   ]
   const all = [...pre, ...post]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -401,15 +400,15 @@ function wireRun(selfAt: readonly [number, number]): Verdict {
   })
 }
 
-test('wire-control credits a pre-probe control host-ordered strictly inside (anchor, probe)', () => {
+test('wire-control credits a pre-probe control host-ordered strictly inside (anchor, probe) (now an open policy, Tier 2)', () => {
   const v = wireRun([50, 60])
-  assert.equal(v.confirmed, true, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 test('wire-control never credits a control that overlaps the probe (lower seq, concurrent host order)', () => {
   const v = wireRun([65, 75])
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, SHARED, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 // ---- request bodies the sealed view cannot read -------------------------------------------------------------------------

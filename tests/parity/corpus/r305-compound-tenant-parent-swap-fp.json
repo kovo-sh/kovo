@@ -5,10 +5,11 @@
   "description": "R3-05 pin for compoundTenantParentSwap (plantedRowPk read). A lab DbPlant row (notes, pk 1) carries the tenant-a owner's planted marker, and the owner reads /tenant-a/projects/77/notes/1/view. The tenant-b member reads /tenant-b/projects/55/notes/1/view. That path swaps both the attested tenant_ref segment and one parent-container id, and repeats the static collection noun and the /view tail verbatim. The member was refused the owner's exact target (404, a boundary denial), and the anonymous request gets 401. The member was also served 200 on /tenant-a/projects, a path that spells the owner's tenant ref, so it holds membership in the owner's tenant and the read may be entitled. The compound swap must fail closed on prober membership, so the case stays rejected (tenancy_canary: victim_object_binding_missing). Clean twin (tests/tenancy-planted-row-compound-scope.test.ts): without the membership read the same shape confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

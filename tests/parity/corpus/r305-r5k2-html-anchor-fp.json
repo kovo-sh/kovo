@@ -5,9 +5,10 @@
   "description": "R5B-04 clean twin (CANARY10-READ-MODE-HTML-ANCHOR). The r305-r5k2-unauth-html-tp round (noisy anonymous login landing with `Date: ... 09:42:17` and `maxlength=\"42\"`) plus an anonymous `GET /recent/` served `200` whose listing tags the object `<tr data-id=\"42\">` with no `href`, no `/42` path segment and no canary: the object is anonymously listed, so the read-mode HTML anchor stays closed and the claim rejects `victim_object_binding_missing`. The narrowed anonymous-response veto keeps id-key values (`data-id`, `\"submissionId\":42`), path segments, URL targets, JSON responses and the canary while dropping markup noise.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,9 +5,10 @@
   "description": "FIX-C10V8-TENANCY-PK-ID-KEY bypass variant: a NON-echoing victim create under `/api/accounts/` returns only `{pk: 42}`, but an earlier owner read of a DIFFERENT collection (`/api/projects/`) already returned `pk: 42` nested inside a paginated envelope (`{data: {results: [{pk: 42}]}}`). The value was not minted by the create. The attacker reads `/api/accounts/42/` and sees the canary. The first-sight walk is depth- and route-agnostic for the `pk` key, so the oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

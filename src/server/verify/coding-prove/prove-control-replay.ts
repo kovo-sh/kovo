@@ -9,7 +9,6 @@
  * re-binds the persona jar's live token per hop under `auto`). The kernel judges the replayed sequence unchanged.
  */
 import type { HostCookieSlotSwap } from '../../boundary/transport/broker-types.ts'
-import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
 import type {
   RuntimeCsrfMode,
@@ -145,7 +144,7 @@ function handleSwapsOf(s: SamePrincipalArmSwap): readonly HandleSwap[] {
 }
 
 /** The transport mode reproducing a recorded hop's broker-attested binding; `null` = unattested. */
-export const attestedCsrfModeOf = (src: RecordedRoundExchange): RuntimeCsrfMode | null => {
+const attestedCsrfModeOf = (src: RecordedRoundExchange): RuntimeCsrfMode | null => {
   const bound = src.wireRequest?.csrf
   switch (bound) {
     case undefined:
@@ -239,33 +238,6 @@ export async function replayExchangeWithHostCookieSwap(
   )
   core.onCounter?.('coding_prove.control_replay.cookie_swap_dispatched')
   return { kind: 'replayed', exchange }
-}
-
-/**
- * recall-074ad9ed52: re-send the recorded bodiless read `src` verbatim, untagged, presenting the jar entries `snapshot`
- * holds. It rides the round's `frozen_jar` readback session, so its response never moves a jar, and never re-authenticates:
- * a target refusing the older jar is an answer, not a dead persona session. Transport failures throw.
- */
-export async function replayOnJarSnapshot(
-  core: ProveHostCore,
-  state: RoundState,
-  src: RecordedRoundExchange,
-  snapshot: RuntimeJarSnapshotHandle,
-): Promise<RecordedRoundExchange> {
-  const prepared = await prepareExchange(
-    core,
-    state,
-    src.actorPersona,
-    replayRequestOf(src, []),
-    false,
-  )
-  core.onCounter?.('coding_prove.control_replay.jar_snapshot_dispatched')
-  return dispatchPreparedExchange(core, state, {
-    ...prepared,
-    sessionKey: roundReadbackJarSessionKey(state.session),
-    hostCookieCustody: { kind: 'jar_snapshot', snapshot },
-    disableAutoReauth: true,
-  })
 }
 
 /** The host jar a host-choreographed hop rides and its raw `Cookie` custody (`none`: the scrubbed plane only). */

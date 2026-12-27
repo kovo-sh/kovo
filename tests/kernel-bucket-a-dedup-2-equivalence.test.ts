@@ -13,7 +13,6 @@ import {
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { createKernelEnv } from '../src/server/kernel/spi.ts'
 import { SIMPLE_MEDIA } from '../src/server/kernel/support/fetch-cors-safelist.ts'
-import { URL_ATTRS } from '../src/server/kernel/support/object-binding-controls.ts'
 import {
   PROTO_KEYS,
   normalizeExchangeOrigin,
@@ -55,11 +54,6 @@ test('header-contract form enctypes are SIMPLE_MEDIA with the removed FORM_ENCTY
   const base = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain']
   assert.deepEqual(sorted(SIMPLE_MEDIA), sorted(base))
   assert.ok(!src('src/server/kernel/oracles/header-contract.ts').includes('FORM_ENCTYPES'))
-})
-
-test('URL_ATTRS: one kernel copy with the removed bracket literal membership', () => {
-  assert.deepEqual(sorted(URL_ATTRS), sorted(['href', 'action', 'src', 'formaction']))
-  assert.ok(!/const URL_ATTRS\b/.test(src('src/server/kernel/support/object-binding-bracket.ts')))
 })
 
 test('ORIGIN_SCHEMES: kernel origin normalization accepts exactly the schemes the host canonical origin accepts', () => {

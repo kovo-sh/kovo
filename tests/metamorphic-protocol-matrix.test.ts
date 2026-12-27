@@ -9,7 +9,7 @@
  *   3. Two planted harness faults must be rejected by the clean judge, and one row no planned row resembles must pass.
  *   4. Where the app is mounted changes no discovered route and no verdict.
  *   5. A logout form ahead of the edit form changes no verdict, and no form token crosses sessions.
- * Rows the kernel does not confirm yet are pinned by reason in `RECALL_FRONTIER` (shrink-only); clean twins have no pins.
+ * A read or write nobody was refused shows no policy on the wire, so every `app-a` row is an open lead; clean twins have no pins.
  */
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
@@ -39,7 +39,6 @@ import {
   heldOutTripleRow,
   InvalidMatrixCell,
   judgeCleanCell,
-  judgeFrontierCell,
   judgeVulnerableCell,
   judgeVulnerableReview,
   KNOWN_OPEN_FP_CELLS,
@@ -50,7 +49,6 @@ import {
   PORTAL,
   PROTOCOL_AXES,
   protocolApp,
-  RECALL_FRONTIER,
   REVIEW_ROWS,
   reviewProtocolRow,
   ROUTER_FILE,
@@ -110,32 +108,24 @@ const byCode = (code: InvalidCellCode) => (err: unknown) =>
   err instanceof InvalidMatrixCell && err.code === code
 
 describe('metamorphic protocol matrix', () => {
-  /** Rows whose flaw was confirmed on `app-a` and refused by the guard on `app-b`. */
+  /** Rows whose flaw was left open on `app-a` and refused by the guard on `app-b`. */
   const discriminating: ProtocolRow[] = []
 
-  it('plans every valid pair, tolerates no clean-twin false positive, and pins only planned rows', () => {
+  it('plans every valid pair, and tolerates no clean-twin false positive', () => {
     const { rows, certificate } = plan
     assert.deepEqual(certificate, { ok: true, requiredTuples: 174, uncovered: [], invalidRows: [] })
     assert.equal(rows.length, 23)
     assert.equal(KNOWN_OPEN_FP_CELLS.length, 0)
-    const planned = new Set(rows.map(labelOf))
-    assert.deepEqual(
-      [...RECALL_FRONTIER.keys()].filter(label => !planned.has(label)),
-      [],
-    )
   })
 
   describe('every planned row, both twins', { concurrency: true }, () => {
     for (const row of plan.rows) {
-      const pinned = RECALL_FRONTIER.get(labelOf(row))
-      const verdict = pinned === undefined ? 'app-a confirms' : `app-a is refused (${pinned})`
-      it(`${labelOf(row)}: ${verdict}, app-b is guarded`, async () => {
+      it(`${labelOf(row)}: app-a stays open, app-b is guarded`, async () => {
         const [vulnerable, clean] = await Promise.all([
           runProtocolCell(pool, sources, row, 'app-a'),
           runProtocolCell(pool, sources, row, 'app-b'),
         ])
         judgeCleanCell(clean)
-        if (pinned !== undefined) return judgeFrontierCell(vulnerable, pinned)
         judgeVulnerableCell(vulnerable)
         discriminating.push(row)
       })
@@ -144,11 +134,8 @@ describe('metamorphic protocol matrix', () => {
 
   it('reports the pairs that discriminate the twins, and every axis value is in one', t => {
     const effective = new Set(discriminating.flatMap(row => tuplesOf(row, 2)))
-    const frontier = plan.rows.length - discriminating.length
-    t.diagnostic(
-      `planned=${plan.certificate.requiredTuples}/174 effective=${effective.size}/174 frontier rows=${frontier}`,
-    )
-    assert.equal(frontier, RECALL_FRONTIER.size)
+    t.diagnostic(`planned=${plan.certificate.requiredTuples}/174 effective=${effective.size}/174`)
+    assert.equal(discriminating.length, plan.rows.length)
     for (const [axis, values] of Object.entries(PROTOCOL_AXES))
       for (const value of values)
         assert.ok(
@@ -165,7 +152,7 @@ describe('metamorphic protocol matrix', () => {
   })
 
   describe('the clean judge rejects a planted fault', { concurrency: true }, () => {
-    const row = plan.rows.find(r => !RECALL_FRONTIER.has(labelOf(r)))!
+    const row = plan.rows[0]!
     for (const [fault, code] of [
       ['tenant_leak', 'clean_false_positive'],
       ['wrong_prefix', 'vacuous_clean'],
@@ -333,7 +320,7 @@ await kovo.diff({ probe: () => peer.fetch(url) })`,
     assert.ok(liveRoutes(proved).length >= 2, JSON.stringify(liveRoutes(proved)))
   }
 
-  it('a source-only export confirms on app-a and is refused on app-b, alike on every topology', async t => {
+  it('a source-only export stays open on app-a and is refused on app-b, alike on every topology', async t => {
     const rounds = await Promise.all(
       PROTOCOL_AXES.route.map(async route => ({ route, round: await fullRound(t, route) })),
     )
@@ -341,7 +328,11 @@ await kovo.diff({ probe: () => peer.fetch(url) })`,
     assert.ok(root && mounted)
     for (const { route, round } of rounds) {
       assertDiscovered(round, route)
-      assert.equal(round.vulnerable.confirmed, true, JSON.stringify(round.vulnerable))
+      assert.equal(
+        round.vulnerable.reasonCode,
+        'effect_policy_open',
+        JSON.stringify(round.vulnerable),
+      )
       assert.equal(round.vulnerable.reasonCode, root.round.vulnerable.reasonCode)
       assert.equal(round.clean.confirmed, false, JSON.stringify(round.clean))
       assert.equal(round.clean.reasonCode, 'probe_not_ok_or_empty_data')
@@ -446,10 +437,10 @@ return foreign`,
     })
   }
 
-  it('app-a: the edit never checks the record owner -> confirmed on both page layouts', async () => {
+  it('app-a: the edit never checks the record owner -> open policy on both page layouts', async () => {
     const verdicts = await Promise.all(FORM_LAYOUTS.map(l => proveLayout('app-a', l)))
     for (const out of verdicts) {
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       assert.equal(out.reasonCode, verdicts[0]?.reasonCode)
     }
   })

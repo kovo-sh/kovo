@@ -5,17 +5,18 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import {
   pinnedCase,
+  pinnedLiveSignature,
   pinnedVerdict,
   pinSignature,
   variantOf,
 } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const PIN = 'r305-p49ffv-assignee-keyed-map-in-owner-response-fp'
 const KEY_ONLY_PIN = 'r305-pmr-id-keyed-map-both-sides-c9d4e12b723d-fp'
@@ -32,7 +33,7 @@ const verdict = (upload: string, record: Json, sent: Json = {}, probe: Json = re
     if (e.id === 'prb') return { ...e, body }
     return { ...e, body, requestJson: { ...(e.requestJson as object), ...sent } }
   })
-  return evaluateTenancyCanary(
+  return judgeRecordedGrants(
     mapTenancyExchanges(corpusTenancyInput(c), (x): TenancyCanaryExchange & HostUniverseStamp => ({
       ...x,
       stateUniverse: { kind: 'fork', forkId: x.exchangeId === 'upload' ? 'fork-a' : 'fork-b' },
@@ -62,10 +63,10 @@ describe('schema member names', () => {
 
 describe('an id used as a JSON member name', () => {
   it('the pin rejects with its signed signature', () => {
-    assert.equal(
-      `tenancy_canary/${pinnedVerdict(pinnedCase(PIN)).rejectedBy}`,
-      pinSignature(PIN).signature,
-    )
+    {
+      assert.equal(pinnedVerdict(pinnedCase(PIN)).rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(PIN)), pinSignature(PIN).signature)
+    }
   })
   it('FP: a value on either side, or an id-keyed map on both that principal_a can read as a value', () => {
     vetoes(verdict(`{"id":"${USER}"}`, { slots: { [USER]: 'primary' } }))
@@ -74,11 +75,10 @@ describe('an id used as a JSON member name', () => {
     vetoes(verdict(`{"${USER}":{}}`, { slots: { [USER]: 'primary' } }, {}, { assignee: USER }))
   })
   it('FP: an id both sides show only as a member name vetoes (P0 pmr-c9d4e12b723d)', () => {
-    for (const pin of [KEY_ONLY_PIN, LETTERS_PIN])
-      assert.equal(
-        `tenancy_canary/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
-        pinSignature(pin).signature,
-      )
+    for (const pin of [KEY_ONLY_PIN, LETTERS_PIN]) {
+      assert.equal(pinnedVerdict(pinnedCase(pin)).rejectedBy, 'intervening_share_or_grant')
+      assert.equal(pinnedLiveSignature(pinnedCase(pin)), pinSignature(pin).signature)
+    }
     for (const id of [
       USER,
       'casey-morgan-whitfield',

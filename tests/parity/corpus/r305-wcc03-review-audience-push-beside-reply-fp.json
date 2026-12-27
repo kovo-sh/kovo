@@ -5,7 +5,8 @@
   "description": "The owner's event stream names the prober in the invoice's shared_with list in a server push sent beside the JSON-RPC result, so the prober's read is compliant. The audience veto reads the data beside the trusted reply too, and rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

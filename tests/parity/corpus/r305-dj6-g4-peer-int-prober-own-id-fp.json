@@ -6,9 +6,7 @@
   "description": "DJ6-G4 rejecting twin of r305-dj6-g4-peer-int-write-tp. Identical peer write, but peer_b's own item list (GET /kit/my-items, 200) (after the probe) links its own /kit/items/4217: the integer is per-member scoped, so peer_b's `itemId=4217` may name its own same-id object. The owner exemption covers only peer_a's reads, so leg (d) still fires (`baseline_object_in_attacker_collection`) and the write never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-scope.ts",
-      "src/server/kernel/support/object-binding-selector-custody.ts",
-      "src/server/kernel/support/object-binding-graph.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

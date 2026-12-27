@@ -6,8 +6,7 @@
   "description": "DJ7-S3 R3-05 rejecting FP (small-int FK substring dedup, tenancy-secondary-fk-readback.ts). A secondary-FK write names the victim team by its small auto-increment id 3. Stage 2 no longer re-scans principal_a's pre-probe reads for a raw '3' substring on an admitted small-int FK, because leg (d) perTenantCollision already read every credentialed prober-tenant 2xx on the int-key plane. Here principal_a's pre-probe task listing is kept only pre-parsed (lossy: no raw wire text), so neither plane can read it whole: leg (d) counts it as shown and the claim must reject baseline_object_in_attacker_collection. dj7S3Twin restores the raw body (its only '3' spellings are substrings: task_b0_6e1a93, #333, 2023, 13) and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

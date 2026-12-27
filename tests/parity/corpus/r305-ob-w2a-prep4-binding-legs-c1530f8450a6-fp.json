@@ -5,10 +5,8 @@
   "description": "R3-05 rejecting bypass variant of the OB-W2A host-derived scope-anchor legs (resolveObjectBindingLegs wired into tenancy-graph-binding). The tenant-A owner creates a project, then creates the canary record nested under it: the record create answers 201 with a same-origin Location nesting the record under the project and a JSON body holding the project id beside the record id, so the legs (nested-entity, PRG Location, earlier parent mint) DO derive the project as a verified parent_scope anchor of the nested cross-tenant GET. But the anonymous replay of the very same nested GET also answers 200 with the canary: the record is public, so the cross-tenant read crosses no boundary. Host-derived anchors only add graph checks (refutation polarity: the refuting code is decided before any anchor is read), so a fully derived container chain must never relax the anon-leak veto: tenancy_canary rejects (confirmed: false). The clean twin (anon replay refused) confirms with the same derived anchor.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

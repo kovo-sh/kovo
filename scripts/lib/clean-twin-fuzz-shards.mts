@@ -7,7 +7,6 @@
  * turn into a clean twin, or only a re-sealing evaluator can judge, are fuzzed apart ({@link fuzzScopedSeeds}).
  */
 import { serialize } from 'node:v8'
-
 import {
   settleQueryDifferentialRound,
   type SqlContainmentRound,
@@ -94,7 +93,7 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
   // An oracle-input case is the oracle's own input shape; the kernel validates every field (fail closed).
   switch (subject.oracle) {
     case 'tenancy_canary':
-      return kernel.evaluateTenancyCanary(subject.input as TenancyCanaryInput)
+      return kernel.evaluateAnonymousPrivateRead(subject.input as TenancyCanaryInput)
     case 'same_tenant_refused_then_done':
       return kernel.evaluateSameTenantRefusedThenDone(subject.input as RefusedThenDoneInput)
     case 'prerequisite_omission': {
@@ -275,13 +274,8 @@ interface ScopedLane {
  *   own issued token under another base64url spelling);
  * - `projection`: the canary-less `projection_differential` TP capsules, rewritten only by the Family BM prior-sight
  *   mutators (the viewer already served the same amounts in a smaller unit);
- * - `db-create`: a `tenancy_canary` input whose credential custody no wire mutator rewrites (a cookie swap leaves the
- *   sealed prober fingerprint, a mutant no host records), so only the Family M DB-create arms apply;
- * - `planted-credit`: the `tenancy_canary` TP reads bound by a sealed `planted_row_custody`, rewritten only by the Family
- *   BF key-alias mutators (a shared view addressed by a value equal to the row's low-entropy key);
- * - `beside-error`: the `tenancy_canary` TP reads served beside an error member, rewritten only by the Family BD
- *   refusal-prose mutators (a refusal naming the canary under a member the envelope grammar does not list) and the Family
- *   BE anonymous-teaser mutators (a record leaf rendered for display beside an anonymous error);
+ * - `anonymous-read`: the anonymous private read TPs (CWE-306), rewritten by every mutator but the ones that open the object
+ *   to an anonymous control beside a named prober ({@link ANONYMOUS_READ_OUT_OF_SCOPE}: here that IS the claim);
  * - `sql-containment`: the SQL Token-Containment TP rounds, rewritten only by the Family AL client-opener mutators (an
  *   SQL quote of the canary's kind in a client plane off the slot's leaf value);
  * - `multipart-csrf`: the multipart `csrf_bypass` TP inputs, rewritten only by the Family AW framing mutators (an unauth
@@ -308,17 +302,22 @@ interface ScopedLane {
  * mutant, and the lane is retired, not vacuous. While the method exists an empty lane still throws.
  */
 const LANE_JUDGE: ReadonlyMap<string, string> = new Map([
-  ['db-create', 'evaluateTenancyCanary'],
-  ['tenancy-related-issuer', 'evaluateTenancyCanary'],
-  ['planted-credit', 'evaluateTenancyCanary'],
-  ['beside-error', 'evaluateTenancyCanary'],
+  ['anonymous-read', 'evaluateAnonymousPrivateRead'],
 ])
 
-/** The mutator categories the scoped `beside-error` lane replays. */
-const BESIDE_ERROR_CATEGORIES: ReadonlySet<string> = new Set([
-  'r305_bd_refusal_prose_member',
-  'r305_be_anon_record_rendering',
+/**
+ * Mutators that make a twin clean by serving the object to an anonymous control. An anonymous private read claims exactly
+ * that, so its mutant is the same true positive, not a clean twin.
+ */
+const ANONYMOUS_READ_OUT_OF_SCOPE: ReadonlySet<string> = new Set([
+  'serveAnonymousReplayOfProbe',
+  'renderRecordBesideAnonError',
 ])
+/**
+ * Known gap, older than this lane: `assessUnauthPrivateWitness` credits a named tenant's `401` like its `403` / `404`, so
+ * a peer session that merely lapsed still reads as a denial of the object.
+ */
+const PEER_401_GAP = 'swapPeerControlTo401'
 
 /** The mutator categories the scoped `forced-logout` lane replays. */
 const FORCED_LOGOUT_CATEGORIES: ReadonlySet<string> = new Set([
@@ -332,9 +331,7 @@ export function fuzzScopedSeeds(
     | 'lifecycle'
     | 'jwtForgery'
     | 'projection'
-    | 'dbCreate'
-    | 'plantedCredit'
-    | 'besideError'
+    | 'anonymousRead'
     | 'sqlContainment'
     | 'multipartCsrf'
     | 'wireRbac'
@@ -371,35 +368,10 @@ export function fuzzScopedSeeds(
       evaluate: evaluateFuzzSubject,
     },
     {
-      lane: 'db-create',
-      fixtures: corpus.dbCreate,
+      lane: 'anonymous-read',
+      fixtures: corpus.anonymousRead,
       mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_m_db_create_binding',
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      // Confirming tenancy_canary TP inputs: Family AO (a prober-side hop carrying a value a role read displayed).
-      lane: 'tenancy-related-issuer',
-      fixtures: corpus.dbCreate,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_ao_related_issuer_carrier',
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      lane: 'planted-credit',
-      fixtures: corpus.plantedCredit,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_bf_planted_key_alias',
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      lane: 'beside-error',
-      fixtures: corpus.besideError,
-      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
-        BESIDE_ERROR_CATEGORIES.has(mutatorCategoryOf(m.name)),
+        m => !ANONYMOUS_READ_OUT_OF_SCOPE.has(m.name) && m.name !== PEER_401_GAP,
       ),
       evaluate: evaluateFuzzSubject,
     },

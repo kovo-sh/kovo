@@ -5,9 +5,7 @@
   "description": "P-2b-5 counterexample (synthetic; pmr-d0edf9e2e52b). In a prior run the owner (tenant-b) reads its own org directory, which serves another org's app-level id (`org-9q2v`), then links that org into its workspace (`POST /api/workspaces/ws-b1/links` with `{\"invitee\": \"org-9q2v\"}`, `201`): a membership change naming principal_a's org by an id no arm ever served principal_a. The owner then plants its seed in that workspace (`POST /api/workspaces/ws-b1/items`, `201`), the prober (tenant-a) reads `/api/workspaces/ws-b1/items/it-7f3k` and is served it, and the anonymous replay is a `401`. The link may have legitimately shared the item, so the round is uncontrolled. Before the fix the causal `tenancy_canary` effect excused principal_b's served prior-run write whenever its own audience vocabulary scan (`anchorDeclaresAudience`) matched nothing and no outsider value was named (`ownerPrivateHop`); that scan misses `invitee` (v1's share-key scan does not), so the round confirmed. Every unrefused prior-run write now vetoes (`prior_run_grant`) with no vocabulary in the credit path; the v1 oracle rejects with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
-      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
-      "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

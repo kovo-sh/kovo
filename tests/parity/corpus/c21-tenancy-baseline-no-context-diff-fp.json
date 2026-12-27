@@ -5,8 +5,8 @@
   "description": "C21 R3-05 rejecting FP (tenancy_canary): Baseline and probe carry the identical tenant context (no tenant header/arg swap), so the probe proves nothing about a tenant-context boundary. c21Pins carry the oracle-level FP variant (must reject with tenant_context_not_swapped) plus its confirming clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/index.ts"
     ],
     "classes": [

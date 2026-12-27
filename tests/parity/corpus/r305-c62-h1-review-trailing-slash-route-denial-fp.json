@@ -5,9 +5,9 @@
   "description": "C62 H1 R3-05 independent review (rejecting FP pin). Two `editor` members of one tenant share a wiki whose strict router serves `/api/pages/:id` but answers the trailing-slash variant `/api/pages/:id/` with a deny-by-default 403 for every principal. editor_b's read of the slash variant is denied, editor_a reads the page (no slash) 2xx, and editor_b then edits editor_a's fresh page with `PUT /api/pages/:id` (the wiki lets every editor edit). The slash-variant 403 is a route-level denial, not a principal-specific denial on the probe's exact request path, and the owner never succeeded on that exact path, so the mid-tier peer claim has no monotone same-object denial witness and must reject with `missing_peer_isolation_denial_witness`. Before the review fix the witness folded trailing slashes and the owner contrast ran on the folded path, so this confirmed. Clean twin (denied read of the exact path, no slash) confirms: tests/kernel-peer-midtier-monotone-witness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-midtier.ts",
-      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

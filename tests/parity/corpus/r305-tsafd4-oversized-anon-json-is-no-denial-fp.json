@@ -8,7 +8,8 @@
       "src/server/protocol/codecs/rest.ts",
       "src/server/protocol/wire-error.ts",
       "src/server/protocol/wire-outcome.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

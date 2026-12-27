@@ -6,9 +6,7 @@
   "description": "R3-05 reviewer near-miss of r305-dj6-g4-peer-int-write-tp: peer_a's after-read of its integer-keyed record serves its own record (integer as a direct value, seed canary intact) plus a second record keyed by the integer as a member name that carries the prober's mutation canary. Exactly one object holds the integer as a direct value, but the integer also shows outside it, so the owner exemption of leg (d) (`soleRecordShows`) does not apply and leg (d) fires (`baseline_object_in_attacker_collection`).",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-scope.ts",
-      "src/server/kernel/support/object-binding-selector-custody.ts",
-      "src/server/kernel/support/object-binding-graph.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

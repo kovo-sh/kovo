@@ -5,11 +5,12 @@
   "description": "PGT-A-PRG-SCOPE-ADOPTED-BINDING independent R3-05 review: rejecting clean-twin pin for the attested parent-scope swap. Each principal mints a parent scope through a server-rendered PRG create (owner `POST /projects/new -> 302 /projects/77`, cross-tenant prober `-> 302 /projects/55`); the owner then posts the victim canary into its scope (`POST /projects/77/items/new -> 302 /projects/77/items/4`) and reads the item back on the rotated session cookie, and the prober reads the created item id under its own scope (`GET /projects/55/items/4`) while the anonymous control is redirected to login. Before the create the owner itself read `/projects/55`: the prober scope is joined / shared by the owner principal, so a read under it may be a legitimately shared view rather than an object-scope break. The foreign-sighting veto on the swapped scope (`attestedScopeSwap`) refuses the swap, no other binding applies (the probe prefix is not `tenant_ref`-equivalent) and the oracle rejects with `victim_object_binding_missing`. Without the owner read of `/projects/55` the same transcript confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

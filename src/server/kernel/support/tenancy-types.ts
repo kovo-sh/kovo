@@ -1,7 +1,6 @@
-// C111-W1 freeze-preserving k2-safe type extraction of frozen `oracles/tenancy-canary.ts` (shrink-only, see freeze json).
+// C111-W1 freeze-preserving k2-safe type extraction of the retired tenancy canary kernel (shrink-only).
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { WithRunGrantCustody } from '../causal/run-grant-custody-input.ts'
-import type { SealedHostBindingLedger } from './binding-ledger-types.ts'
 import type { HostCanaryDraw, HostCanaryPurpose } from './formatted-canary-custody.ts'
 import type { HostTenantProvisioning } from './tenancy-grant-provenance.ts'
 import type { OriginQuiesceProof, WindowEvidenceExchange } from './tenancy-window-soundness.ts'
@@ -69,8 +68,6 @@ export interface TenancyCanaryInput {
   readonly originQuiesceProof?: OriginQuiesceProof
   /** C10V14-P0-2 H2: host-sealed fresh-tenant attestation (absent / unsealed = `FRESH_TENANTS_UNATTESTED`). */
   readonly freshTenantAttestation?: HostTenantProvisioning
-  /** OB-W1D: the sealed host binding ledger (live seal / KIS replay re-seal; absent on pre-OB-W1C corpus inputs). */
-  readonly bindingLedger?: SealedHostBindingLedger
   readonly tenantHierarchy?: import('./tenant-boundary-relation.ts').TenantHierarchyAttestation // DJ-GFT S3
 }
 /** C10V14-P0-2 + DJ-GFT S3: every host settlement states its provisioning attestation + sealed tenant hierarchy. */

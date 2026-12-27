@@ -5,11 +5,12 @@
   "description": "R3-05 rejecting FP pin (P0 DRV-002 structural-discriminator echo). Clean twin: the server shares a new folder with the user its create request names under target_user, and both the victim's anchor create and a third tenant's create send the same target_user (the cross-tenant prober's id, which no prober read in the transcript attests) beside their title. The restricted folder's owner record reports abilities.invite_owner true, and so does the third tenant's create, so the flag looks server-defaulted; anonymous 401 and a live third-tenant 403 on the exact folder do not refute the share and the prober's read is authorized. An echoed request value that is an identity-floor token (attested or not) is no structural discriminator: the third-tenant create is no unshared baseline, and the lexical veto keeps victim_anchor_public_or_shared. R3-05 r2: the prober's own read of the third-tenant folder is denied (403) with a live session after, so the wire-proven-unshared gate alone would admit the echo; the digit-free / identity-floor echo rule keeps the veto.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/viewer-planes.ts",
-      "src/server/kernel/support/wire-capability-tokens.ts"
+      "src/server/kernel/support/wire-capability-tokens.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

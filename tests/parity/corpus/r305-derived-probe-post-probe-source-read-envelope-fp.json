@@ -5,8 +5,9 @@
   "description": "R3-05 independent review near-miss: clean twin where a board summary is intentionally shared with every authenticated user and copied by duplicate. principal_b creates a board carrying the host-minted canary in its summary; principal_a calls the derived path-addressed POST /api/v1/boards/brd_b4/duplicate (201, a new board brd_a2). The host's prober source read GET /api/v1/boards/brd_b4 is dispatched AFTER the probe (real host ordering) and serves the summary inside a data envelope. E2 counts attacker reads at ANY seq, so the post-probe source read carrying the exact canary still rejects (attacker_already_entitled), never confirming cross_tenant_read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

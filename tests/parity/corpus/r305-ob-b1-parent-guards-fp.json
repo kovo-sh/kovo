@@ -5,10 +5,8 @@
   "description": "OB-B1 anchor cutover rejecting near-miss for the k2 earlier-parent-mint guards (`object-binding-parent-guards.ts`, `anchorNestsUnder`). The victim server-mints parent list `P` (first sight, owner 2xx write, current generation, never foreign-held, never prior-run sighted) and then creates the canary item with a flat `POST /api/items` whose request never names `P`: the server attaches `list_id: P` itself. The cross-tenant probe addresses `P` on its own collection (`/api/lists/P`), every probe slot is issued, and the probe's record is exactly what the item create served, so every other arm-3 guard holds. Only the node's own create never nests under `P`, so `P` is a server-attached FK, not the container the item was created in: the selector must not promote it, the innermost item id stays bound and the probe rejects with `probe_target_object_mismatch`. A selector that drops `anchorNestsUnder` (or reads it off the probe instead of the node's mint) promotes `P` and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/support/object-binding-parent-guards.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

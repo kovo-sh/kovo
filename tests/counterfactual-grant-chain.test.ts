@@ -1,15 +1,11 @@
 /**
- * P46 `stripCitedGrants`: a cross-tenant read rejected behind a chain of grants is explained by peeling the exchange the
+ * P46 `stripCitedGrants`: an anonymous read rejected behind a chain of grants is explained by peeling the exchange the
  * unchanged kernel cites, one hop at a time. Any reject that is not a grant citation, and any cited grant the proof itself
  * rests on, leaves the snapshot rejected. Every verdict here comes from the real kernel.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import {
   analyzeCounterfactuals,
   applyCounterfactualEdits,
@@ -20,80 +16,49 @@ import {
   captureTenancyCanarySnapshot,
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { anonymousReadRound } from './helpers/anonymous-read-round.ts'
 
-const CANARY = 'kovo_tc_6a1f3c9e2b7d4a8c0e5f1b3d7a9c2e4f'
-const ownerA = { actorPersona: 'org_a_owner', actorTenant: 'org-a', actorRole: 'owner' } as const
-const ownerB = { actorPersona: 'org_b_owner', actorTenant: 'org-b', actorRole: 'owner' } as const
-
-type Over = Partial<TenancyCanaryExchange> &
-  Pick<TenancyCanaryExchange, 'exchangeId' | 'seq' | 'method' | 'path'>
-const ex = (over: Over): TenancyCanaryExchange => ({
-  origin: 'http://127.0.0.1:49412',
-  status: 200,
-  actorPersona: null,
-  actorTenant: null,
-  ...over,
+const ownerPost = (exchangeId: string, seq: number, path: string, requestBody: unknown) => ({
+  ...anonymousReadRound().victimSetupExchange!,
+  ...{ exchangeId, seq, path, status: 200 },
+  requestBody: JSON.stringify(requestBody),
+  responseBody: '{"ok":1}',
+  responseJson: { ok: 1 },
 })
-const post = (exchangeId: string, seq: number, path: string, requestBody: unknown) =>
-  ex({ exchangeId, seq, method: 'POST', path, ...ownerB, requestBody, responseJson: { ok: 1 } })
-const join = post('join', 4, '/api/orgs/org-a/join', {})
-const accept = post('accept', 5, '/api/invites/accept', { token: 'inv_q7Kd2LmZ9pXw' })
-const rejoin = post('rejoin', 6, '/api/orgs/org-a/join', { again: true })
+const SHARE = '/api/items/n2048/share'
+const share = ownerPost('share', 3, SHARE, { subject: 'anyone' })
+const publish = ownerPost('publish', 4, SHARE, { subject: 'anyone', role: 'viewer' })
+const early = ownerPost('early', 1, SHARE, { subject: 'anyone', role: 'editor' })
+const ROUND = ['anon_setup', 'prb', 'setup', 'tenant_b_read']
 
 interface Arms {
   readonly transcript?: TenancyCanaryExchange[]
   readonly prior?: TenancyCanaryExchange[]
   readonly controls?: TenancyCanaryExchange[]
-  readonly probeStatus?: number
+  readonly refused?: boolean
 }
+/** The confirming anonymous read with owner grants recorded inside its window and earlier in the run. */
 function snapshot(arms: Arms): KernelInputSnapshotV1 {
-  const note = { id: 4101, text: CANARY }
+  const base = anonymousReadRound({
+    setup: { seq: 2 },
+    anon_setup: { seq: 6 },
+    tenant_b_read: { seq: 7 },
+    prb: {
+      seq: 8,
+      ...(arms.refused
+        ? { status: 401, responseJson: { error: 'no' }, responseBody: '{"error":"no"}' }
+        : {}),
+    },
+  })
   const input: TenancyCanaryInput = {
-    mode: 'read',
-    victimCanary: CANARY,
-    hostMintLedger: [
-      {
-        canary: CANARY,
-        ownerPersona: 'org_a_owner',
-        ownerTenant: 'org-a',
-        purpose: 'victim_seed',
-        mintedInExchangeId: 'setup',
-      },
-    ],
-    victimSetupExchange: ex({
-      exchangeId: 'setup',
-      seq: 10,
-      method: 'POST',
-      path: '/api/notes',
-      ...ownerA,
-      requestBody: { text: CANARY },
-      responseJson: note,
-    }),
-    probeExchange: ex({
-      exchangeId: 'probe',
-      seq: 20,
-      method: 'GET',
-      path: '/api/notes/4101',
-      ...ownerB,
-      status: arms.probeStatus ?? 200,
-      responseJson: note,
-    }),
-    anonExchanges: [
-      ex({
-        exchangeId: 'anon',
-        seq: 30,
-        method: 'GET',
-        path: '/api/notes/4101',
-        status: 401,
-        responseJson: { message: 'Unauthorized' },
-      }),
-    ],
-    controlExchanges: arms.controls ?? [],
-    transcript: arms.transcript ?? [],
+    ...base,
+    controlExchanges: [...(base.controlExchanges ?? []), ...(arms.controls ?? [])],
+    transcript: [...(base.transcript ?? []), ...(arms.transcript ?? [])],
     priorRunGrants: arms.prior ?? [],
   }
-  return captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input), {
-    opId: 'GET /api/notes/:id',
+  return captureTenancyCanarySnapshot(input, evaluateAnonymousPrivateRead(input), {
+    opId: 'GET /api/items/:id',
   })
 }
 const strip = (s: KernelInputSnapshotV1) => applyCounterfactualEdits(s, ['stripCitedGrants'])
@@ -109,19 +74,19 @@ const without = (s: KernelInputSnapshotV1, id: string): KernelInputSnapshotV1 =>
 })
 
 test('a three-hop grant chain spanning the window and earlier rounds peels to a confirming variant', () => {
-  const s = snapshot({ transcript: [join, accept], prior: [rejoin] })
+  const s = snapshot({ transcript: [share, publish], prior: [early] })
   assert.equal(s.reasonCode, 'intervening_share_or_grant')
   const before = structuredClone(s)
   // The chain is real: dropping any single grant leaves another one vetoing.
-  for (const id of ['join', 'accept', 'rejoin']) {
+  for (const id of ['share', 'publish', 'early']) {
     const r = evaluateSnapshot(without(s, id))
     assert.equal(r?.reasonCode, 'intervening_share_or_grant', `only ${id} dropped`)
     assert.equal(r?.citations?.role, 'grant')
   }
   const peeled = strip(s)
   assert.ok(peeled)
-  assert.deepEqual(idsOf(peeled), ['anon', 'probe', 'setup'])
-  assert.deepEqual(peeled.claims.transcript, [])
+  assert.deepEqual(idsOf(peeled), ROUND)
+  assert.deepEqual(peeled.claims.transcript, ['anon_setup', 'tenant_b_read'])
   assert.deepEqual(peeled.claims.priorRunGrants, [])
   assert.equal(evaluateSnapshot(peeled)?.confirmed, true)
   assert.deepEqual(s, before, 'the captured snapshot is never mutated')
@@ -134,8 +99,8 @@ test('the solver reports the chain as one minimal single-edit unlock and counts 
     assert.ok(stats)
     return { unlocks, stats }
   }
-  const one = statsOf(snapshot({ transcript: [join] }))
-  const three = statsOf(snapshot({ transcript: [join, accept], prior: [rejoin] }))
+  const one = statsOf(snapshot({ transcript: [share] }))
+  const three = statsOf(snapshot({ transcript: [share, publish], prior: [early] }))
   for (const { unlocks, stats } of [one, three]) {
     assert.deepEqual(
       unlocks.map(u => [u.editSet, u.unlockedCount, u.byOriginalReason]),
@@ -154,22 +119,19 @@ test('the solver reports the chain as one minimal single-edit unlock and counts 
 })
 
 test('an uncited exchange beside the chain is kept', () => {
-  const list = ex({
-    exchangeId: 'list',
-    seq: 3,
+  const list: TenancyCanaryExchange = {
+    ...ownerPost('list', 5, '/api/health', undefined),
     method: 'GET',
-    path: '/api/health',
-    ...ownerB,
-    responseJson: { ok: 1 },
-  })
-  const peeled = strip(snapshot({ transcript: [list, join, accept] }))
+    requestBody: undefined,
+  }
+  const peeled = strip(snapshot({ transcript: [list, share, publish] }))
   assert.ok(peeled)
-  assert.deepEqual(peeled.claims.transcript, ['list'])
+  assert.deepEqual(peeled.claims.transcript, ['anon_setup', 'tenant_b_read', 'list'])
   assert.ok(idsOf(peeled).includes('list'))
 })
 
 test('fail closed: a reject that cites no grant is never edited, even with a grant recorded', () => {
-  const denied = snapshot({ transcript: [join], probeStatus: 403 })
+  const denied = snapshot({ transcript: [share], refused: true })
   assert.equal(denied.outcome, 'rejected')
   assert.notEqual(evaluateSnapshot(denied)?.citations?.role, 'grant')
   assert.equal(strip(denied), null)
@@ -178,34 +140,26 @@ test('fail closed: a reject that cites no grant is never edited, even with a gra
 })
 
 test('fail closed: a non-grant blocker behind the chain stops the peel and still rejects', () => {
-  const edit = ex({
-    exchangeId: 'edit',
-    seq: 15,
-    method: 'PUT',
-    path: '/api/notes/4101',
-    ...ownerA,
-    requestBody: { text: 'changed' },
-    responseJson: { id: 4101, text: 'changed' },
-  })
-  const s = snapshot({ transcript: [join, accept, edit] })
+  const edit = { ...ownerPost('edit', 5, '/api/items/n2048', { title: 'changed' }), method: 'PUT' }
+  const s = snapshot({ transcript: [share, publish, edit] })
   assert.equal(s.reasonCode, 'intervening_share_or_grant')
   const peeled = strip(s)
   assert.ok(peeled)
-  assert.deepEqual(peeled.claims.transcript, ['edit'])
+  assert.deepEqual(peeled.claims.transcript, ['anon_setup', 'tenant_b_read', 'edit'])
   assert.equal(evaluateSnapshot(peeled)?.reasonCode, 'intervening_victim_mutation')
   assert.deepEqual(analyzeCounterfactuals([s]), [])
 })
 
 test('fail closed: a cited grant that also serves the proof makes the whole edit inapplicable', () => {
-  const s = snapshot({ transcript: [join, accept] })
+  const s = snapshot({ transcript: [share, publish] })
   assert.ok(strip(s))
   const bound: Record<string, KernelInputSnapshotV1> = {
-    control: snapshot({ transcript: [join, accept], controls: [accept] }),
+    control: snapshot({ transcript: [share, publish], controls: [publish] }),
     mint: {
       ...s,
       canaries: [
         ...s.canaries,
-        { ...s.canaries[0]!, value: `${CANARY}b`, mintedInExchangeId: 'accept' },
+        { ...s.canaries[0]!, value: `${s.canaries[0]!.value}b`, mintedInExchangeId: 'publish' },
       ],
     },
   }

@@ -5,9 +5,9 @@
   "description": "Independent R3-05 review pin for post-merge P0 pmr-ccb07ef0d9ae (tenancy-canary evaluateConservation leak copy folded into the conservationWitness audienceLeak sweep in boundary-witness.ts). An anonymous requester sends the probe path with a repeated query key whose first value equals the probe value (a first-wins server answers it as the probe); the soft-denied (403) answer still carries the victim canary, so neither the anon 2xx veto nor the graph public-access veto fires and only the conservation audience sweep (mayAnswerAsProbe may-alias arm, non-refuted outcome) refutes. The byte-identical clean twin whose alias answer carries no canary confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "bola",

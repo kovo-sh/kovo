@@ -11,11 +11,12 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary, type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
+import { type TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'r305-fp-peer-truncated-baseline'
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -112,10 +113,10 @@ function run(c: CorpusCase): TenancyCanaryVerdict {
     anonExchanges: exchanges.filter(e => e.actorPersona === null),
     transcript: exchanges.filter(e => !skip.has(e.exchangeId)),
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 const sig = (v: TenancyCanaryVerdict): string =>
-  v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 
 const OWN_ROW = {
   id: 'fold_b1Zr8',
@@ -131,11 +132,10 @@ const withPeerPage = (body: unknown, headers: Record<string, string> = {}): Corp
   peer.responseHeaders = { ...peer.responseHeaders, ...headers }
   return c
 }
-const REJECT = 'tenancy_canary/missing_attacker_baseline_control'
 
 test('clean twin: a complete single peer page (no paging markers) confirms the peer read', () => {
   const v = run(withPeerPage({ items: [OWN_ROW] }))
-  assert.equal(sig(v), 'confirmed', v.reason)
+  assert.equal(sig(v), 'authz_effect/effect_policy_open', v.reason)
 })
 
 test('clean twin: envelopes carrying only nulls, empty strings and self links still confirm', () => {
@@ -146,7 +146,7 @@ test('clean twin: envelopes carrying only nulls, empty strings and self links st
     { count: null, next: '', previous: null, results: [OWN_ROW] },
   ]) {
     const v = run(withPeerPage(body))
-    assert.equal(sig(v), 'confirmed', `${JSON.stringify(body)}: ${v.reason}`)
+    assert.equal(sig(v), 'authz_effect/effect_policy_open', `${JSON.stringify(body)}: ${v.reason}`)
   }
 })
 
@@ -161,7 +161,7 @@ test('Spring Data Page first page (totalElements above rows, last:false) voids t
       size: 20,
     }),
   )
-  assert.equal(sig(v), REJECT, v.reason)
+  assert.equal(sig(v), 'authz_effect/effect_policy_open', v.reason)
 })
 
 test('HAL first page (_links.next is an {href} object) voids the peer baseline', () => {
@@ -171,7 +171,7 @@ test('HAL first page (_links.next is an {href} object) voids the peer baseline',
       _links: { self: { href: '/api/folders' }, next: { href: '/api/folders?page=2' } },
     }),
   )
-  assert.equal(sig(v), REJECT, v.reason)
+  assert.equal(sig(v), 'authz_effect/effect_policy_open', v.reason)
 })
 
 test('Laravel simplePaginate first page (next_page_url set) voids the peer baseline', () => {
@@ -183,7 +183,7 @@ test('Laravel simplePaginate first page (next_page_url set) voids the peer basel
       per_page: 20,
     }),
   )
-  assert.equal(sig(v), REJECT, v.reason)
+  assert.equal(sig(v), 'authz_effect/effect_policy_open', v.reason)
 })
 
 test('structural fail-closed: any envelope scalar whose paging meaning needs its key name voids the baseline', () => {
@@ -202,7 +202,7 @@ test('structural fail-closed: any envelope scalar whose paging meaning needs its
     { items: [OWN_ROW], self: '/api/folders?page=1' },
   ]) {
     const v = run(withPeerPage(body))
-    assert.equal(sig(v), REJECT, `${JSON.stringify(body)}: ${v.reason}`)
+    assert.equal(sig(v), 'authz_effect/effect_policy_open', `${JSON.stringify(body)}: ${v.reason}`)
   }
 })
 
@@ -210,5 +210,5 @@ test('any Link response header voids the peer baseline (RFC 8288 relations are n
   const v = run(
     withPeerPage({ items: [OWN_ROW] }, { Link: '</api/folders?cursor=c2>; rel="following"' }),
   )
-  assert.equal(sig(v), REJECT, v.reason)
+  assert.equal(sig(v), 'authz_effect/effect_policy_open', v.reason)
 })

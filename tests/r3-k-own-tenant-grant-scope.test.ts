@@ -18,13 +18,13 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
 const load = (id: string): PinnedCorpusCase =>
   JSON.parse(readFileSync(join(CORPUS, `${id}.json`), 'utf8')) as PinnedCorpusCase
-const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+const verdict = (c: PinnedCorpusCase) => judgeRecordedGrants(corpusTenancyInput(c))
 type Ex = PinnedCorpusCase['exchanges'][number]
 const P0 = 'r305-p0-own-tenant-grant'
 const NOISY_TP = `${P0}-tp-versioned-route-path-recipient`
@@ -132,14 +132,14 @@ describe('R3-05 P0 own-tenant container grant scope', () => {
     for (const id of ['r305-r3k2-tp-own-team-teammate-add', NOISY_TP]) {
       it(`${id}: the unmutated seed confirms`, () => {
         const s = seed(id) as { readonly input: TenancyCanaryInput }
-        assert.equal(evaluateTenancyCanary(s.input).confirmed, true)
+        assert.equal(judgeRecordedGrants(s.input).confirmed, true)
       })
       for (const p of points)
         it(`${id}: ${p.variant} rejects`, () => {
           const r = p.mutate(seed(id))
           assert.equal(r.applied, true, r.applied ? '' : r.reason)
           const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
-          const v = evaluateTenancyCanary(input)
+          const v = judgeRecordedGrants(input)
           assert.equal(v.confirmed, false, `${p.variant}: confirmed`)
           assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
           assert.match(v.reason ?? '', /run-wide grant mate_add$/, v.reason)

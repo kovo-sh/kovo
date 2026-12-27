@@ -5,7 +5,8 @@
   "description": "C47 FP-08 R3-05 review round 8 bypass (sibling). Same issuance; the tenant-B member carries the handle as a literal field-directive argument (`doc(id: \"<id>\") @share(token: \"<token>\")`). Directive arguments are not decoded selector args and the raw GraphQL body is never tokenized, so the redemption confirmed. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

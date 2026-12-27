@@ -9,12 +9,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { priorRunGrantCandidates } from '../src/server/verify/inline/live-tenancy-prior-grants.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 interface CorpusEx {
   id: string
@@ -117,7 +117,7 @@ function input(
 const verdict = (
   t: readonly TenancyCanaryExchange[],
   prior: readonly TenancyCanaryExchange[] = [],
-) => evaluateTenancyCanary(input(t, prior))
+) => judgeRecordedGrants(input(t, prior))
 const assertRejects = (
   t: readonly TenancyCanaryExchange[],
   label: string,
@@ -273,7 +273,7 @@ describe('priorRunGrantCandidates: anonymous Phase-0 exchanges reach the kernel'
       { ...priorRunGrants[0]!, factLogSeq: 5 },
     ])
     // The probe itself never takes the exemption.
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedGrants({
       ...input([shell, hop], priorRunGrants),
       probeExchange: ex('prb', 9, 'member_a', {
         path: `${DOC_PATH}?asset=${CHUNK.slice('/_nuxt/'.length)}`,

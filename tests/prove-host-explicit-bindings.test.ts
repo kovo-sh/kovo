@@ -139,10 +139,10 @@ const SECONDARY_FK_SCRIPT = `
 `
 
 describe('secondary_fk_write settles from explicit bindings only', () => {
-  it('vulnerable twin confirms; refusing and FK-dropping clean twins reject (0 FP)', async () => {
+  it('vulnerable twin stays open; the refusing clean twin rejects, the FK-dropping one never confirms (0 FP)', async () => {
     const { app, counters, prove } = await harness()
     const vuln = await prove(SECONDARY_FK_SCRIPT)
-    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
     assert.ok(counters.includes('coding_prove.explicit_bindings.settled'))
     app.setMode('clean')
     const clean = await prove(SECONDARY_FK_SCRIPT)
@@ -155,7 +155,8 @@ describe('secondary_fk_write settles from explicit bindings only', () => {
     app.setMode('drop')
     const drop = await prove(SECONDARY_FK_SCRIPT)
     assert.equal(drop.confirmed, false)
-    assert.match(drop.hint ?? '', /secondary_fk_not_persisted_in_object/, JSON.stringify(drop))
+    // The served create shows no foreign attach either way: at most a lead.
+    assert.equal(drop.receiptId, undefined, JSON.stringify(drop))
   })
 
   it('without fkLeafPath the host never guesses the FK field', async () => {

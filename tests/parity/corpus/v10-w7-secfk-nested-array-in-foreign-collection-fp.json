@@ -6,8 +6,9 @@
   "description": "Opus R3-05 R3 nested-array FP bypass pin: setup GET /api/tasks returns victimFkId inside a nested array on a task item { tasks: [{ id: 'task_a0', teams: [{ id: 'team_a_9f3c2a1b', organization_id: 'org-a' }] }] }, while org_b_owner baseline GET /api/tasks returns { tasks: [] }. Collection-array lookup must never descend into a collection element's subtree; must fail closed with missing_attacker_baseline_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

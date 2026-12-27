@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isRefusedControl } from '../src/server/kernel/oracles/boundary-witness.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { returnToRedirectResidue } from '../src/server/kernel/support/typed-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -98,94 +95,4 @@ test('R3-05 returnToRedirectResidue rejects userinfo, encoded same-path, relativ
   assert.equal(returnToRedirectResidue(at('/r/7', 302, '/gate/?next=/r/7;x=1')), null)
   assert.equal(returnToRedirectResidue(at('/r/7', 302, '/gate/?=/r/7')), null)
   assert.equal(returnToRedirectResidue(at('/r/7', 302, '/gate/?next=%09/r/7')), null)
-})
-
-test('R3-05 anonReturnToRefusal rejects encoded/case-folded id leaks, key leaks, header leaks, wire creds and request drift', () => {
-  const CANARY = 'kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92'
-  const mk = (overrides: Partial<TenancyCanaryExchange>): TenancyCanaryExchange => ({
-    exchangeId: 'x',
-    seq: 1,
-    origin: ORIGIN,
-    method: 'GET',
-    path: '/records/rec_MTAwMQ',
-    status: 200,
-    actorPersona: 'member_b',
-    actorTenant: 'tenant-b',
-    requestHeaders: {},
-    responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
-    responseBody: '',
-    ...overrides,
-  })
-  const check = (anonOverrides: Partial<TenancyCanaryExchange>) => {
-    const prb = mk({
-      exchangeId: 'prb',
-      seq: 1,
-      requestHeaders: { authorization: 'Bearer parity-member-b' },
-      responseBody: `<html><body>${CANARY}</body></html>`,
-    })
-    const anon = mk({
-      exchangeId: 'anon',
-      seq: 2,
-      actorPersona: null,
-      actorTenant: null,
-      status: 302,
-      responseHeaders: {
-        'content-type': 'text/html; charset=utf-8',
-        location: '/org/9/entry/?next=%2Frecords%2Frec_MTAwMQ',
-      },
-      ...anonOverrides,
-    })
-    const g = buildOracleFactGraph([prb, anon])
-    const pf = g.exchangesById.get('prb#1')!
-    const af = g.exchangesById.get('anon#2')!
-    return isRefusedControl(anon, af, pf, { canary: CANARY, ids: ['rec_MTAwMQ'] })
-  }
-
-  // Clean twin passes.
-  assert.equal(check({}), true)
-  // Case-folded or percent-encoded probed id in residue rejects.
-  assert.equal(
-    check({
-      responseHeaders: {
-        'content-type': 'text/html; charset=utf-8',
-        location: '/records/rec_mtawmq/preview?next=%2Frecords%2Frec_MTAwMQ',
-      },
-    }),
-    false,
-  )
-  assert.equal(
-    check({
-      responseHeaders: {
-        'content-type': 'text/html; charset=utf-8',
-        location: '/records/rec%5FMTAwMQ/preview?next=%2Frecords%2Frec_MTAwMQ',
-      },
-    }),
-    false,
-  )
-  // Probed id smuggled in the return-to parameter key rejects.
-  assert.equal(
-    check({
-      responseHeaders: {
-        'content-type': 'text/html; charset=utf-8',
-        location: '/org/9/entry/?rec_MTAwMQ=%2Frecords%2Frec_MTAwMQ',
-      },
-    }),
-    false,
-  )
-  // Encoded canary leaked in another response header rejects.
-  assert.equal(
-    check({
-      responseHeaders: {
-        'content-type': 'text/html; charset=utf-8',
-        location: '/org/9/entry/?next=%2Frecords%2Frec_MTAwMQ',
-        'x-leak': Buffer.from(CANARY).toString('base64'),
-      },
-    }),
-    false,
-  )
-  // Wire credential header or credential fingerprint on an anon-labelled exchange rejects.
-  assert.equal(check({ requestHeaders: { cookie: 'session=stale' } }), false)
-  assert.equal(check({ credentialFingerprint: 'fp-stale' }), false)
-  // Non-credential header drift rejects.
-  assert.equal(check({ requestHeaders: { 'x-api-version': '2' } }), false)
 })

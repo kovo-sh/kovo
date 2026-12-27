@@ -8,8 +8,8 @@
     "files": [
       "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
       "src/server/kernel/authz/wire-rbac-core.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/capability-lattice.ts",
       "src/server/kernel/support/kernel-citations.ts",
       "src/server/kernel/support/request-credentials.ts",

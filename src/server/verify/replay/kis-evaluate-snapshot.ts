@@ -33,6 +33,7 @@ import { authzCoreOf, type KisAuthzCoreCapsule } from './kis-authz-core-shape.ts
 import { kisPayloadOf } from './kis-capsule-arms.ts'
 import { causalKisVerdictOf } from './kis-causal-capsule.ts'
 import { evaluateScenarioSnapshot } from './kis-extended-capsules.ts'
+import { isAnonExchange } from '../../kernel/support/tenant-identity.ts'
 
 const kernel = createKernel()
 
@@ -114,6 +115,14 @@ function evaluateAuthzCore(
   return { confirmed: false, reasonCode: refused, rejectedBy: refused, reason }
 }
 
+/** A capsule sealed for a deleted kernel: its policy is open in Tier 1. */
+const openPolicy = (reason: string): KisReplayResult => ({
+  confirmed: false,
+  reasonCode: EFFECT_POLICY_OPEN,
+  rejectedBy: EFFECT_POLICY_OPEN,
+  reason,
+})
+
 /** An exchange-fact capsule re-judged by its oracle's kernel family (`null`: a legacy oracle with no offline hydrator). */
 function evaluateExchangeFacts(s: KernelInputSnapshotV1): KisReplayResult | null {
   const core = authzCoreOf(s)
@@ -132,7 +141,11 @@ function evaluateExchangeFacts(s: KernelInputSnapshotV1): KisReplayResult | null
     return withCitations(v.obligation?.citations, r)
   }
   if (family === 'tenancy_canary') {
-    const v = kernel.evaluateTenancyCanary(hydrateTenancyCanaryInput(s))
+    const input = hydrateTenancyCanaryInput(s)
+    // A capsule of an authenticated foreign round, sealed for the deleted tenancy kernel: never confirmed on replay.
+    if (!isAnonExchange(input.probeExchange))
+      return openPolicy('an authenticated foreign round is judged by the authz_effect core')
+    const v = kernel.evaluateAnonymousPrivateRead(input)
     return withCitations(v.citations, {
       confirmed: v.confirmed,
       reasonCode: v.rejectedBy,
@@ -142,11 +155,6 @@ function evaluateExchangeFacts(s: KernelInputSnapshotV1): KisReplayResult | null
   }
   // A capsule sealed for the deleted role lattice: Tier 1 leaves a plain role policy open and never confirms it.
   if (s.oracle === 'access_control' || s.oracle === 'intra_tenant_rbac_bfla')
-    return {
-      confirmed: false,
-      reasonCode: EFFECT_POLICY_OPEN,
-      rejectedBy: EFFECT_POLICY_OPEN,
-      reason: 'a plain role policy is open in Tier 1: no kernel rule judges this round',
-    }
+    return openPolicy('a plain role policy is open in Tier 1: no kernel rule judges this round')
   return null
 }

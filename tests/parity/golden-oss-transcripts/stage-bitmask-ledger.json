@@ -20,10 +20,11 @@
       "transport": "rest",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": true
     },
     {
@@ -32,10 +33,11 @@
       "transport": "rest",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": true
     },
     {
@@ -44,10 +46,11 @@
       "transport": "rest",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": true
     },
     {
@@ -56,10 +59,11 @@
       "transport": "rest",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": true
     },
     {
@@ -68,10 +72,11 @@
       "transport": "trpc",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": true
     },
     {
@@ -80,10 +85,11 @@
       "transport": "graphql",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": true
     },
     {
@@ -92,10 +98,11 @@
       "transport": "graphql",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": true
     },
     {
@@ -104,10 +111,11 @@
       "transport": "next-action",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": true
     },
     {
@@ -116,10 +124,11 @@
       "transport": "rest",
       "severity": "medium",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": false
     },
     {
@@ -129,10 +138,11 @@
       "severity": "high",
       "blockingStages": [
         "S1",
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": false
     },
     {
@@ -141,10 +151,11 @@
       "transport": "rest",
       "severity": "medium",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": false
     },
     {
@@ -153,10 +164,11 @@
       "transport": "trpc",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": false
     },
     {
@@ -165,10 +177,11 @@
       "transport": "trpc",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": false
     },
     {
@@ -178,10 +191,11 @@
       "severity": "high",
       "blockingStages": [
         "S0",
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": false
     },
     {
@@ -190,10 +204,11 @@
       "transport": "graphql",
       "severity": "high",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 1,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K1",
       "hasFixture": false
     },
     {
@@ -294,10 +309,11 @@
       "transport": "rest",
       "severity": "critical",
       "blockingStages": [
-        "S2_3"
+        "S2_3",
+        "S4"
       ],
       "targetPhase": 2,
-      "requiredPrimitive": "existing",
+      "requiredPrimitive": "K2a",
       "hasFixture": true
     },
     {

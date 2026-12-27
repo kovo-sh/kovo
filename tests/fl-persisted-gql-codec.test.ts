@@ -189,14 +189,15 @@ const gqlPost = (body: unknown): ProtocolRequestInput => ({
 })
 
 describe('FL-PERSISTED-GQL-CODEC: persisted named-operation GraphQL envelopes', () => {
-  it('vulnerable twin: the persisted create id binds and the cross-tenant read confirms', async t => {
+  it('vulnerable twin: the persisted create id binds and the cross-tenant read stays open', async t => {
     const out = await prove(t, 'vulnerable')
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint ?? ''}`)
+    assert.equal(out.reasonCode, 'effect_policy_open', `${out.reasonCode}: ${out.hint ?? ''}`)
   })
 
   it('clean twin: a 200 {"data":null,"errors":[...]} refusal is strict 0 FP', async t => {
     const out = await prove(t, 'clean')
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'canary_absent_from_probe_data')
     const refusal = decodeProtocolResponse(
       gqlPost({ operationName: 'GetRecord', variables: { id: 'r1' } }),
       { status: 200, json: { data: null, errors: [{ message: 'Forbidden' }] } },

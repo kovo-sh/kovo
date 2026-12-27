@@ -5,11 +5,8 @@
   "description": "The probe carries the created memo id in a query parameter and again in a form field; two address slots carry the key, so no one slot selects it (`probe_target_object_mismatch`).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-selector-custody.ts",
-      "src/server/kernel/support/object-binding-id-plane.ts",
-      "src/server/kernel/support/tenancy-prg-node-binding.ts",
-      "src/server/kernel/support/tenancy-sealed-run.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

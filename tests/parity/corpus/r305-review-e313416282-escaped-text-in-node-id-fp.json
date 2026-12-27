@@ -6,7 +6,7 @@
   "description": "R3-05 review of P0 e313416282, rejecting twin. member_b's own canary-free HTML gallery keys each card by a base64 return URL whose text is itself percent-escaped (`/open?next=%2Ftemplates%2F42`): the decoded text shows `2F42`, a hex-looking run, until its escape layer is read. member_b was shown member_a's template inside the tenant, so cloning it is authorized use and must reject victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

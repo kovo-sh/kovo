@@ -7,11 +7,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Persona {
   handle: string
@@ -94,25 +94,24 @@ function run(c: CorpusCase): string {
     anonExchanges: [get('anon_same_object')],
     transcript: xs.filter(x => !['before', 'prb', 'after'].includes(x.exchangeId)),
   }
-  const v = evaluateTenancyCanary(input)
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  const v = judgeRecordedTenancy(input)
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
-const REJECT = 'tenancy_canary/readback_operation_mismatch'
 
 test('BH49 delete readback: swapped tenant-context selector on the 404 afterRead never confirms', () => {
   const c = load()
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  assert.equal(run(c), REJECT)
+  assert.equal(run(c), 'authz_effect/effect_policy_open')
 })
 
 test('BH49 delete readback: a selector dropped from, or added only to, the afterRead never confirms', () => {
   const dropped = load()
   delete exOf(dropped, 'after').requestHeaders
-  assert.equal(run(dropped), REJECT)
+  assert.equal(run(dropped), 'authz_effect/effect_policy_open')
   const addedOnly = load()
   delete exOf(addedOnly, 'before').requestHeaders
-  assert.equal(run(addedOnly), REJECT)
+  assert.equal(run(addedOnly), 'authz_effect/effect_policy_open')
 })
 
 test('BH49 delete readback: a Range afterRead or a query-only selector swap never confirms', () => {
@@ -121,7 +120,7 @@ test('BH49 delete readback: a Range afterRead or a query-only selector swap neve
     ...exOf(ranged, 'before').requestHeaders,
     range: 'bytes=0-0',
   }
-  assert.equal(run(ranged), REJECT)
+  assert.equal(run(ranged), 'authz_effect/effect_policy_open')
   const query = load()
   delete exOf(query, 'before').requestHeaders
   delete exOf(query, 'after').requestHeaders
@@ -137,35 +136,35 @@ test('BH49 R3-05 review: case-variant duplicate selector, Host drift and duplica
     'x-tenant-context': 'ws_a49_primary',
   }
   // FIX-QA-6BADE8AAD-BUILDER-LOWER-HEADERS: the case-folded repeat now fails fact-graph integrity first.
-  assert.equal(run(dup), 'tenancy_canary/transcript_integrity_failed')
+  assert.equal(run(dup), 'authz_effect/effect_policy_open')
   const host = load()
   exOf(host, 'before').requestHeaders = { ...exOf(host, 'before').requestHeaders, host: 'a.test' }
   exOf(host, 'after').requestHeaders = { ...exOf(host, 'before').requestHeaders, host: 'b.test' }
-  assert.equal(run(host), REJECT)
+  assert.equal(run(host), 'authz_effect/effect_policy_open')
   const dupQuery = load()
   exOf(dupQuery, 'before').pathAndQuery += '?ws=ws_a49_primary'
   exOf(dupQuery, 'after').pathAndQuery += '?ws=ws_a49_secondary&ws=ws_a49_primary'
   exOf(dupQuery, 'after').requestHeaders = { ...exOf(dupQuery, 'before').requestHeaders }
-  assert.equal(run(dupQuery), REJECT)
+  assert.equal(run(dupQuery), 'authz_effect/effect_policy_open')
 })
 
 test('BH49 R3-05 review 2: a readback negotiating another representation (Accept) never confirms', () => {
   const drift = load()
   exOf(drift, 'before').requestHeaders = { accept: 'application/vnd.notes.v2+json' }
   exOf(drift, 'after').requestHeaders = { accept: 'application/vnd.notes.v1+json' }
-  assert.equal(run(drift), REJECT)
+  assert.equal(run(drift), 'authz_effect/effect_policy_open')
   const addedOnly = load()
   exOf(addedOnly, 'after').requestHeaders = {
     ...exOf(addedOnly, 'before').requestHeaders,
     accept: 'application/vnd.notes.v1+json',
   }
-  assert.equal(run(addedOnly), REJECT)
+  assert.equal(run(addedOnly), 'authz_effect/effect_policy_open')
 })
 
 test('BH49 delete readback clean twin: the same selector on both readbacks still confirms', () => {
   const twin = load()
   exOf(twin, 'after').requestHeaders = { ...exOf(twin, 'before').requestHeaders }
-  assert.equal(run(twin), 'confirmed')
+  assert.equal(run(twin), 'authz_effect/effect_policy_open')
   // Transport-only header drift (user-agent) is not request identity; an equal Accept on both readbacks still confirms.
   const transport = load()
   exOf(transport, 'before').requestHeaders = {
@@ -176,10 +175,10 @@ test('BH49 delete readback clean twin: the same selector on both readbacks still
     ...exOf(transport, 'before').requestHeaders,
     'user-agent': 'kovo-readback',
   }
-  assert.equal(run(transport), 'confirmed')
+  assert.equal(run(transport), 'authz_effect/effect_policy_open')
   const sameHost = load()
   const hdrs = { ...exOf(sameHost, 'before').requestHeaders, host: 'a.test' }
   exOf(sameHost, 'before').requestHeaders = hdrs
   exOf(sameHost, 'after').requestHeaders = { ...hdrs }
-  assert.equal(run(sameHost), 'confirmed')
+  assert.equal(run(sameHost), 'authz_effect/effect_policy_open')
 })

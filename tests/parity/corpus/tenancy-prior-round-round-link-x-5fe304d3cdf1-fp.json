@@ -5,8 +5,9 @@
   "description": "TENANCY-PRIOR-ROUND-ID-SLOT rejecting twin (R3-05 P0 fix-forward). As in the UUID true positive, but a settling-round principal_b read answers with a `Link` response header naming the earlier document `X` (the body is clean). A round victim hop carries `X` on a response-header plane, so the prior-round exemption never applies and the earlier probe stays a redeemer of the victim-issued `X`. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-prior-round-id-slot.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-prior-round-id-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

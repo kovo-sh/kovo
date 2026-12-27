@@ -5,9 +5,10 @@
   "description": "R3-05 review bypass-variant pin for the 1a collection-Location PRG flash-slot sighting fix (rejecting). A server-rendered form create (`POST /items/new`, form field carrying the victim canary) answers `302 Location: /items/` (a digit-free collection); the owner landing on `/items/` is canary-free. The owner renders `/items/4` twice with the canary (a non-flash anchor), THEN opens `/items/7/edit`, a deeper static-tail show page of another id, which renders the canary from its flash slot (neither the create landing nor an earlier render of that page). A cross-tenant `GET /items/4` shows the canary; the anonymous control is redirected to login. The competing sighting comes after the anchors and on a static-tail route, so it is never an anchor yet still a canary sighting of a second distinct id below the collection: the one-distinct-id veto over every sighting leaves the created object ambiguous and the oracle rejects with `victim_object_binding_missing`. Confirms on the pre-fix kernel; never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

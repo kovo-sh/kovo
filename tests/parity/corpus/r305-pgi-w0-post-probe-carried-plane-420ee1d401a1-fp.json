@@ -5,9 +5,9 @@
   "description": "R3-05 rejecting FP pin (P0 kernel-r305-pgi-w0-wire-cont-1735b26085fd-p0-e345691e17; tenancy_canary write, I2 + B1 single run axis): tenant-a's before-read reports a server-set `isPublic: true` on a token-gated writable document. Before the write probe, anonymous PUT gets 401 and tenant-b's PUT without the header gets 403; tenant-b's write probe adds a non-credential header carrying tenant-a's own static write token (`v1.4b9e.2f7a`) and succeeds (200), confirmed on after-readback. The only wire evidence that tenant-a holds that token is a run-wide exchange (`priorRunGrants`) of owner_a's later document-list read that CARRIES it in its request header; its host fact-log position and run-axis span (sent 17 > probe done 10) prove it was sent after the probe completed, and its response never issues the token. B1 (a later response cannot have issued a value the probe already sent) holds for response planes only: dropping that exchange's victim-tenant request planes (and credential plane) from the issuer set would let the self-denied header differential refute `isPublic: true` and falsely confirm. Must reject with victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/support/tenancy-visibility-defaults.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

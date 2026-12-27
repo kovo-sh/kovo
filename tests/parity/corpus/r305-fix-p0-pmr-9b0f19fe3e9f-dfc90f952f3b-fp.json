@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/support/planted-row-target.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

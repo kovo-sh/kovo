@@ -5,8 +5,7 @@
   "description": "P-2b-4 delete-mode counterexample (synthetic; pmr-6657af15f5b0). Tenant-B deletes `/api/orgs/org_77/notes/note_42`, the owner's identical readback is a wire `404`, but the owner's live pre-delete read serves the seed in a node that holds only the ANCESTOR org id (`orgId: org_77`), never the deleted note's own id. The delete binding must bind the probe's deepest path id the anchor path names too (`note_42`, the deleted object's address), never an ancestor segment the seed node happens to hold: the shown object is not proven to be the deleted one. Before the fix the causal `tenancy_canary` delete binding bound the first shared id (`org_77`), the grant window exempted that ancestor as a probed object id, and the round confirmed; it now rejects (`probe_target_object_mismatch`), and the v1 oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
-      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

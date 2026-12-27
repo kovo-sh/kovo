@@ -30,7 +30,6 @@ import type {
   HostOrderSpan,
 } from '../../kernel/support/binding-ledger-types.ts'
 import { setCookieLines } from '../../core/http/html-wire-codec.ts'
-import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 import {
   authzCoreCanariesOf,
   authzCoreOf,
@@ -66,6 +65,7 @@ import {
 import { redactUrlText } from './kis-param-pair-seal.ts'
 import { sanitizeCustodyPlane } from './kernel-input-custody-codec.ts'
 import type { KernelInputSnapshotV1, KisFact, KisPolicyPremise } from './kernel-input-snapshot.ts'
+import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
 
 /** One text no slot names. */
 const sanitizeText = (v: string, shield: CapsuleValueSeal): string =>

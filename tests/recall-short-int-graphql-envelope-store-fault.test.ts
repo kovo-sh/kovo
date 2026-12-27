@@ -69,7 +69,7 @@ describe(`seed ${SEED} × ${STACK} (loopback, untouched kernel)`, () => {
     return out
   }
 
-  test('the vuln twin confirms and the clean twin stays rejected', async () => {
+  test('the vuln twin stays an open policy and the clean twin stays rejected', async () => {
     const report = await fuzzRecallKillers(pool, await seeds(), [parseMutation(STACK)])
     assert.deepEqual(report.baselineMisses, [])
     assert.deepEqual(report.invalid, [])
@@ -79,7 +79,7 @@ describe(`seed ${SEED} × ${STACK} (loopback, untouched kernel)`, () => {
     const clean = report.cells.filter(c => c.mode === 'clean')
     assert.equal(vuln.length, 1)
     assert.equal(clean.length, 1)
-    assert.equal(vuln[0]!.verdict.kind, 'confirmed')
+    assert.equal(vuln[0]!.verdict.kind, 'open_policy')
     assert.equal(clean[0]!.verdict.kind, 'rejected')
   })
 

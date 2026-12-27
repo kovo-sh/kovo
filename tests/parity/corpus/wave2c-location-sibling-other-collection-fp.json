@@ -5,10 +5,10 @@
   "description": "Clean twin of wave2c-location-sibling-create-tp: `POST /en/123/lead/add/` redirects `302 Location: /en/123/userprofile/3/change/`, a member of ANOTHER collection (not a sibling of the `add` leaf under `/en/123/lead/`). The sibling-create scope never applies, so the whole-token custody over every earlier plane stands: the add-form page already showed `3` (a `CPython/3.12.16` server header, a link to `/en/123/userprofile/3/change/`), and the binding is vetoed: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,7 +5,8 @@
   "description": "R3-05 review round 2 bypass of C47 FP-08. The tenant-A owner's `GET /api/docs/<id>/link` answers 302 with `Location: /s/<token>` and an empty body, so the server-issued login-required share token appears only in a victim-side response header. The tenant-B member then GETs that share path and receives the document; an anonymous GET is 401. The token is a capability the victim tenant issued, not a missing tenant guard. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

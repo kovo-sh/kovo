@@ -5,9 +5,10 @@
   "description": "R3-05 BH58 review round 3 blocking finding. POST /api/notes.info addresses a note whose id is a JSON integer above 2^53. The anonymous exchange posts the adjacent integer (a different object on a server with exact 64-bit ids) and gets 401. Both bodies parse to the same IEEE double, so the stableJson body-equality conjunct in sameConcreteObject treats the off-object control as the same body. Must reject with `missing_same_object_anon_control`. Clean twin: the anonymous request replays the probed raw body and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

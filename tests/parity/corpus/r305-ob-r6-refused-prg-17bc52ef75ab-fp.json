@@ -5,9 +5,9 @@
   "description": "Delete mode over a server-rendered PRG create (OB-R6 refused-PRG finality, delete arm of the folded PRG mutation leg; independent R3-05 negative control). The owner (tenant-b) submits a form create carrying the victim canary to `/tenant-b/items/new`, which answers `303 Location: /tenant-b/items/4119/edit`: the created object is item `4119`. The owner reads the edit page back twice, then reads the pre-existing sibling item page `/tenant-b/items/4118`, whose recent-activity sidebar renders the new title and so echoes the victim canary. An anonymous control of the same delete is refused; the prober (tenant-a) then posts a delete to `/tenant-a/items/4118/delete`, and the owner's later read of `/tenant-b/items/4118` answers 404. The k2 PRG leg refuses the claim (the delete addresses item 4118, never the PRG-created node 4119), and a refused PRG is final for deletes as for writes: no later created-object leg (echoed create, HTML victim-seed before-read, HTML seed readback, collection page) may re-bind 4118. Before OB-R6 this clean twin confirmed; its positive control (the Location declares 4118) still confirms. The oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

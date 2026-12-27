@@ -5,12 +5,12 @@
   "description": "R3-05 C74 M2 rejecting FP (tenancy_canary): the typed-citation move must never relax a veto. A sibling worker's owner persona of tenant-a invites tenant-b's owner into tenant-a (2xx org invite) earlier in the run, recorded in the run-wide host fact log under a reason-shaped exchange id (`gx-m2-grant.`: the word grant plus a trailing dot the retired host prose parser stripped). The later cross-tenant read by tenant-b's owner is authorized by that membership, so the kernel must still fail closed with intervening_share_or_grant, its reason byte-identical, and its additive typed citation must name the run_wide grant id verbatim (checked by the kernel-parity-pin typed-citation differential).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/oracles/tenancy-handle-squat.ts",
-      "src/server/kernel/authz/wire-rbac-core.ts"
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

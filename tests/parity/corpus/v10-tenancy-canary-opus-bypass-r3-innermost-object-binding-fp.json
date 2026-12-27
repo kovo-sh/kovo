@@ -5,8 +5,9 @@
   "description": "The victim anchor is a feed/collection that carries the victim canary in its own item AND lists a separately owned attacker item. The attacker edits its OWN item and the victim re-read shows the mutation canary there, so no cross-tenant write occurred. The probed object id is taken from the innermost object holding the victim canary (`userid` is not an object id), the probe must target exactly that id, and write mode requires the mutation canary inside the object with that SAME id. Rejected with `probe_target_object_mismatch` / `mutation_canary_not_in_bound_object` (R3-05 B11).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": ["bola", "authorization"]
   },

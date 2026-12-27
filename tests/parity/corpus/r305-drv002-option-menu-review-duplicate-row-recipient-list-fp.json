@@ -5,9 +5,10 @@
   "description": "R3-05 independent-review rejecting FP pin (DRV002-OPTION-MENU-LIST-REFUTE). Cross-tenant read: the tenant-A owner creates a folder; the server reports `link_reach: \"restricted\"` with an option menu `abilities.link_select_options: { public: [\"bob\"], restricted: null }` (an inactive per-state row the outsider witness may credit) AND a top-level recipient list `public: [\"bob\"]` under the same key with the same exact list. Before the probe, an anonymous read gets 401 and a live third-tenant member replaying the probe's exact read gets 403. The tenant-B member then reads the folder. The C26 strip is path-free (key + exact list JSON), so crediting the inactive menu row also stripped the top-level recipient grant, which may name the prober and which no outsider denial refutes (I3). A list is credited only when every occurrence of the same (key, list) in the anchor is itself an inactive per-state row; this rejects with `victim_anchor_public_or_shared`. Clean twin: the menu alone under the same controls confirms (tests/kernel-visibility-wire-public-fp.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

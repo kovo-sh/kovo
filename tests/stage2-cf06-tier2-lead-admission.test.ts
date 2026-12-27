@@ -153,29 +153,24 @@ describe('S2-R2: a host setup gap is inconclusive, never a refutation', () => {
     assert.equal(drops.get('reject_class_not_admissible'), 1)
   })
 
-  test('the capture seals the typed kernel subReason, and a small-int reject refutes nothing, proven or not', () => {
+  test('the capture seals the kernel code, and a small-int reject refutes nothing', () => {
     const probeExchange = {
       ...fact('fk-p', 'member_a', 200, write),
       seq: 1,
       actorPersona: 'member_a',
       actorTenant: 'tenant-a',
     }
-    const captured = (subReason: 'small_int_fk' | 'small_int_fk_unproven') =>
-      captureTenancyCanarySnapshot(
-        { mode: 'secondary_fk_write', victimCanary: '7', probeExchange } as never,
-        {
-          confirmed: false,
-          rejectedBy: 'baseline_id_invalid',
-          reason: 'small int',
-          operationKey: null,
-          subReason,
-        } as never,
-      )
-    const unproven = captured('small_int_fk_unproven')
-    assert.equal(unproven.failedStage, 'small_int_fk_unproven')
-    assert.equal(unproven.reasonCode, 'baseline_id_invalid', 'the kernel code itself is unchanged')
-    assert.equal(select([{ id: 'u', snapshot: unproven }]).refutingCapsules, 0)
-    assert.equal(select([{ id: 's', snapshot: captured('small_int_fk') }]).refutingCapsules, 0)
+    const captured = captureTenancyCanarySnapshot(
+      { mode: 'secondary_fk_write', victimCanary: '7', probeExchange } as never,
+      {
+        confirmed: false,
+        rejectedBy: 'baseline_id_invalid',
+        reason: 'small int',
+        operationKey: null,
+      } as never,
+    )
+    assert.equal(captured.reasonCode, 'baseline_id_invalid')
+    assert.equal(select([{ id: 'u', snapshot: captured }]).refutingCapsules, 0)
   })
 })
 

@@ -18,7 +18,10 @@ import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { concreteRequestKeyOf, leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
 import type { RunWireSummary, WireTarget } from '../leads/run-wire-rows.ts'
-import { buildOracleFactGraph, isEffectiveGrant } from '../../kernel/oracles/tenancy-visibility.ts'
+import {
+  buildOracleFactGraph,
+  isEffectiveGrant,
+} from '../../kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'

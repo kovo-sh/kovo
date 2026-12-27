@@ -128,7 +128,7 @@ describe('(2) the prober listing refuter under a kept query', () => {
       const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: scriptOf(query, owner) })
       const arms = [...r.counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))
       assert.deepEqual(arms, [`coding_prove.prober_listing.${decided}`], dump(r))
-      assert.equal(r.out.confirmed, true, dump(r))
+      assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
     })
 
   it('clean twin: a catalog post under a cache-buster query sends the veto and never confirms', async t => {
@@ -137,11 +137,12 @@ describe('(2) the prober listing refuter under a kept query', () => {
     const arms = [...r.counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))
     assert.deepEqual(arms, ['coding_prove.prober_listing.replayed'], dump(r))
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
   })
 })
 
 describe('(3) the owner-create span reads under the round clock', () => {
-  it('a pre read slower than the engine-log read bound still seals and confirms', async t => {
+  it('a pre read slower than the engine-log read bound still seals and stays open', async t => {
     // The clock edge: every timer of at most the log-read bound has run out before the lab DB's first answer.
     const real = AbortSignal.timeout.bind(AbortSignal)
     t.mock.method(AbortSignal, 'timeout', (ms: number) =>
@@ -156,7 +157,7 @@ describe('(3) the owner-create span reads under the round clock', () => {
     assert.ok(count(r, 'opened') >= 1, dump(r))
     assert.equal(count(r, 'void.pre_read_timeout'), 0, dump(r))
     assert.ok(count(r, 'sealed') >= 1, dump(r))
-    assert.equal(r.out.confirmed, true, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   })
 
   it('a pre read that outlasts its share of the round voids the span, not the round', async t => {
@@ -169,8 +170,9 @@ describe('(3) the owner-create span reads under the round clock', () => {
     })
     assert.ok(count(r, 'void.pre_read_timeout') >= 1, dump(r))
     assert.equal(count(r, 'sealed'), 0, dump(r))
-    // The round kept the clock it needed: its own wire facts still settle it.
-    assert.equal(r.out.confirmed, true, dump(r))
+    // The round kept the clock its script needed and reached settlement, where the slow DB reads spend the rest.
+    assert.equal(r.counters.get('coding_prove.settlement_clock.armed'), 1, dump(r))
+    assert.equal(r.out.confirmed, false, dump(r))
   })
 
   it('a fork-dialed hop is still handed no live port', () => {

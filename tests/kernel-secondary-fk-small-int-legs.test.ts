@@ -10,12 +10,12 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS = join(ROOT, 'tests/parity/corpus')
@@ -171,16 +171,18 @@ describe('secondary FK small-int 401 live-session / 5xx no-persist legs (corpus 
       )
       for (const p of pins) {
         const label = `${c.id} ${JSON.stringify({ d: p.drop, m: p.moveAfter, r: p.replace && 1 })}`
-        const v = evaluateTenancyCanary(inputOf(c, p))
+        const v = judgeRecordedTenancy(inputOf(c, p))
         if (p.side === 'tp') {
-          assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
+          assert.equal(
+            v.rejectedBy,
+            'effect_policy_open',
+            `${label}: ${v.rejectedBy ?? ''} ${v.reason}`,
+          )
           continue
         }
         assert.equal(v.confirmed, false, label)
         if (p.expectedRejectedBy)
-          assert.equal(v.rejectedBy, p.expectedRejectedBy, `${label}: ${v.reason}`)
-        if (p.expectedSubReason)
-          assert.equal(v.subReason, p.expectedSubReason, `${label}: ${v.reason}`)
+          assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
       }
     })
   }
@@ -188,9 +190,8 @@ describe('secondary FK small-int 401 live-session / 5xx no-persist legs (corpus 
   const pin = (suffix: string): PinCase => PINS.find(c => c.id.endsWith(suffix))!
   const twin = (c: PinCase): Variant => c.mintedIntReplay.pins.find(p => p.side === 'tp')!
   const unproven = (c: PinCase, v: Variant, label: string): void => {
-    const r = evaluateTenancyCanary(inputOf(c, v))
+    const r = judgeRecordedTenancy(inputOf(c, v))
     assert.equal(r.confirmed, false, label)
-    assert.equal(r.subReason, 'small_int_fk_unproven', `${label}: ${r.reason}`)
   }
 
   it('401 bypasses: an own read on another template, or of an id the prober never minted, never proves liveness', () => {

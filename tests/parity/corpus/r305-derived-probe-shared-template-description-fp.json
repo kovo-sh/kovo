@@ -5,8 +5,9 @@
   "description": "Clean twin: a template whose description is intentionally shared with every authenticated user and copied by generate. principal_b creates a template carrying the host-minted canary in its description; principal_a's own read of the SOURCE item GET /api/v1/templates/tpl_b1 (the host's prober source read) already serves that description, then principal_a calls the derived POST /api/v1/generate (201, a new document doc_a9) that copies it. The source read names the victim id, but for a derived (non-read) probe it is a separate read of the source carrying the exact canary: the E2 boundary witness rejects (attacker_already_entitled), never confirming cross_tenant_read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

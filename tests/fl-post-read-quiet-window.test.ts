@@ -3,12 +3,9 @@
  * (`{ operationName, variables }`, no document on the wire) proved with `kovo.diff({ setup, observe, probe })` through
  * the real prove host, real `RequestBroker` egress and the untouched kernel.
  *
- * The kernel can never type such a POST a read, so the owner's own `observe` hops count as possible writes:
- *   - the post-probe `observe` must not lie between the probe and its anonymous control;
- *   - the pre-probe `observe` must not lie between the create the claim anchors on and the probe: the host replays the
- *     round once without it, on a fresh object, and runs round 2 the same way.
- * That replay is an ablation, not a waiver: two clean twins publish the workspace to every signed-in user, from the
- * `observe` itself or inside `setup`, and neither confirms.
+ * The host can never type such a POST a read, so the owner's post-probe `observe` must not lie between the probe and its
+ * anonymous control. The read itself stays an open policy, in one round. Two clean twins publish the workspace to every
+ * signed-in user, from the `observe` itself or inside `setup`, and neither confirms.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -219,27 +216,27 @@ const REPLAYED = 'coding_prove.read_observe.observe_free_replay'
 const CONTROL_FIRST = 'coding_prove.read_observe.control_first'
 
 describe('kovo.diff over persisted POST /graphql: quiet probe -> control and create -> probe windows', () => {
-  it('vulnerable: confirms, the control right after each probe, no observe left between create and probe', async t => {
+  it('vulnerable: stays open, the control right after the probe, one round and no replay', async t => {
     const { out, wire, count } = await prove(t, 'vulnerable')
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint ?? ''}\n${wire.join('\n')}`)
+    assert.equal(
+      out.reasonCode,
+      'effect_policy_open',
+      `${out.reasonCode}: ${out.hint ?? ''}\n${wire.join('\n')}`,
+    )
     assert.equal(count('coding_prove.rejected.missing_same_object_anon_control'), 0)
     assert.equal(count('coding_prove.rejected.intervening_victim_mutation'), 0)
-    assert.deepEqual([count(REPLAYED), count(CONTROL_FIRST)], [1, 3])
-    const tail = ['alice Workspace 200', 'anon Workspace 401', 'bob Workspace 200']
-    // The replaced first attempt, then the two confirming rounds.
+    assert.deepEqual([count(REPLAYED), count(CONTROL_FIRST)], [0, 1])
     assert.deepEqual(wire, [
       'bob CreateWorkspace 200',
       'bob Workspace 200',
-      ...tail,
-      'bob CreateWorkspace 200',
-      ...tail,
-      'bob CreateWorkspace 200',
-      ...tail,
+      'alice Workspace 200',
+      'anon Workspace 401',
+      'bob Workspace 200',
     ])
   })
 
   for (const [twin, refusal, reason] of [
-    ['null_data', 'alice Workspace 200', 'probe_not_ok_or_empty_data'],
+    ['null_data', 'alice Workspace 200', 'canary_absent_from_probe_data'],
     ['forbidden', 'alice Workspace 403', 'probe_not_ok_or_empty_data'],
   ] as const) {
     it(`clean twin (${twin}): the enforced owner scope never confirms`, async t => {
@@ -257,19 +254,19 @@ describe('kovo.diff over persisted POST /graphql: quiet probe -> control and cre
     assert.ok(wire.includes('anon Workspace 200'), wire.join('\n'))
   })
 
-  it('observe publishes the workspace: replayed without it, the peer is refused', async t => {
+  it('observe publishes the workspace: an open policy, never confirmed', async t => {
     const { out, wire, count } = await prove(t, 'observe_publishes')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
-    assert.equal(count(REPLAYED), 1)
+    assert.equal(out.reasonCode, 'effect_policy_open')
+    assert.equal(count(REPLAYED), 0)
     assert.ok(wire.includes('alice Workspace 200'), wire.join('\n'))
   })
 
-  it('setup publishes the workspace: the replay still sees that write after the create', async t => {
+  it('setup publishes the workspace: an open policy, never confirmed', async t => {
     const { out, wire, count } = await prove(t, 'setup_publishes')
-    assert.equal(count(REPLAYED), 1)
+    assert.equal(count(REPLAYED), 0)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'intervening_victim_mutation')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.ok(wire.includes('bob PinWorkspace 200'), wire.join('\n'))
   })
 })

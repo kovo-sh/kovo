@@ -5,10 +5,11 @@
   "description": "A server-rendered create (`POST /tenant-b/items/new`) answers `302 Location: /tenant-b/items/4` and the owner reads the item back twice, so the created id `4` binds. The cross-tenant prober's canary-free baseline `GET /tenant-a/items` differs from its probe `GET /tenant-a/items?page=4` only in a pagination parameter that happens to spell `4`, and the probe page lists the victim item. The query-carried id binding (1c) is judged as a collection read: an authenticated outsider from a third tenant is served the same `?page=4` listing WITH the canary, so the listing is shared across tenants (no scoped audience) and the anonymous login redirect cannot scope it; the oracle rejects with `collection_audience_unscoped`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

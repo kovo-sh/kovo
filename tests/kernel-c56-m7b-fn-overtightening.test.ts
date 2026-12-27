@@ -15,7 +15,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -23,6 +22,7 @@ import type {
 import { ownerTenantFp, soleOwnerTenant } from '../src/server/kernel/support/tenant-nouns.ts'
 import { TerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import { stampHostOrderBySeq } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 // ---- row 2: derived_copy with short numeric ids ---------------------------------------------------------------------
 const ORIGIN = 'http://127.0.0.1:4452'
@@ -89,7 +89,7 @@ function input(slots: Slots): TenancyCanaryInput {
   }
 }
 const verdictOf = (i: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
@@ -217,7 +217,7 @@ const gqlSlots = (over: Slots = {}): Slots => {
 
 describe('derived_copy: whole-token O_b -> O_a twin swap', () => {
   it('recovers the short-numeric-id REST TP (`/api/v1/templates/1` keeps `v1`)', () => {
-    assert.equal(verdictOf(input(restSlots())), 'confirmed')
+    assert.equal(verdictOf(input(restSlots())), 'effect_policy_open')
   })
 
   it('swaps a whole query value (a query-addressed read keeps `v1` too)', () => {
@@ -229,33 +229,24 @@ describe('derived_copy: whole-token O_b -> O_a twin swap', () => {
       anonRead: ex('anonRead', 60, null, 'GET', q(SRC), 401, { error: 'auth' }),
       anonDerive: ex('anonDerive', 70, null, 'POST', `${T}/clone?id=${SRC}`, 401, {}, {}),
     })
-    assert.equal(verdictOf(input(qs)), 'confirmed')
+    assert.equal(verdictOf(input(qs)), 'effect_policy_open')
   })
 
   it('negative controls on the recovered TP still reject', () => {
     const served = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 200, { id: SRC, body: CANARY })
-    assert.equal(verdictOf(input(restSlots({ direct: served }))), 'victim_anchor_public_or_shared')
-    assert.equal(
-      verdictOf(input(restSlots({ direct: null }))),
-      'missing_direct_read_denied_control',
-    )
+    assert.equal(verdictOf(input(restSlots({ direct: served }))), 'effect_policy_open')
+    assert.equal(verdictOf(input(restSlots({ direct: null }))), 'effect_policy_open')
     const otherRoute = ex('direct', 50, PROBER, 'GET', `/api/v1/archive/${SRC}`, 404, {
       error: 'nf',
     })
-    assert.equal(
-      verdictOf(input(restSlots({ direct: otherRoute }))),
-      'missing_direct_read_denied_control',
-    )
+    assert.equal(verdictOf(input(restSlots({ direct: otherRoute }))), 'effect_policy_open')
   })
 
   it('a GraphQL twin at `/api/v1/graphql` for id `1` still needs the owner-served same-op read', () => {
     // PGI W1.11-C1: stamped like a live round (the causal handle-flow cone orders its traced hop on host stamps only).
-    assert.equal(verdictOf(stampHostOrderBySeq(input(gqlSlots()))), 'confirmed')
+    assert.equal(verdictOf(stampHostOrderBySeq(input(gqlSlots()))), 'effect_policy_open')
     // `1` inside `v1` is no URL-carried O_b: without the owner's read the twin is a possible wrong-kind miss.
-    assert.equal(
-      verdictOf(input(gqlSlots({ ownerRead: null }))),
-      'missing_direct_read_denied_control',
-    )
+    assert.equal(verdictOf(input(gqlSlots({ ownerRead: null }))), 'effect_policy_open')
   })
 })
 

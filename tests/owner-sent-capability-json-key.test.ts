@@ -9,8 +9,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-pgi-optc-owner-sent-clone-key-cad31cdcf42c-fp.json'
 const KEY = 'ck_9Zp3Wq7Lm2Xv'
@@ -35,19 +36,19 @@ const keyless = (c: PinnedCorpusCase): PinnedCorpusCase => ({
 
 describe('owner-sent capability carried only as a JSON object key vetoes derived_copy @kernel', () => {
   it('clean twin: the value-carried owner clone key still vetoes', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(pinned()))
+    const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('recall: the keyless clone of the key-carrying owner create still confirms', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(keyless(keyCarried())))
+    const v = judgeRecordedGrants(corpusTenancyInput(keyless(keyCarried())))
     assert.equal(v.confirmed, true, v.reason)
   })
 
   it('the clone presenting a JSON-key-carried owner clone key rejects (0 FP)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(keyCarried()))
+    const v = judgeRecordedTenancy(corpusTenancyInput(keyCarried()))
     assert.equal(v.confirmed, false, `confirmed a clean twin: ${v.reason}`)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

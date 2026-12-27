@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import ts from 'typescript-v6'
-import { isSmallIntKey } from '../src/server/kernel/support/object-binding-scope.ts'
+import { isSmallIntKey } from '../src/server/kernel/support/shared-authz-bedrock.ts'
 import {
   ANY_ANON_CONTROL as ANY,
   type AnonControlPlan,
@@ -22,13 +22,10 @@ import {
 } from '../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { planRedirectBenignTwin } from '../src/server/verify/coding-prove/prove-redirect-benign-twin.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   isSmallIntFkId,
   mapFkLeaves,
-  planSmallIntFkControl,
-  smallIntFkControlPremiseOf,
-} from '../src/server/verify/coding-prove/prove-secondary-fk-int-control.ts'
+} from '../src/server/verify/coding-prove/prove-secondary-fk-leaves.ts'
 
 function exchange(over: Partial<RecordedProveExchange> = {}): RecordedProveExchange {
   return {
@@ -67,8 +64,6 @@ const anonReadProbe = exchange({
 
 type Sent = { readonly kind: string; readonly persona: string; readonly detail: string }
 
-const OWN_UNARMED = { kind: 'unarmed', reason: 'no_after_read' } as const
-
 /** Recording ports: each send resolves only after a macrotask, so an unawaited next arm would interleave. */
 function recordingPorts(): { readonly ports: NegControlPorts; readonly log: string[] } {
   const log: string[] = []
@@ -81,12 +76,6 @@ function recordingPorts(): { readonly ports: NegControlPorts; readonly log: stri
     onCounter: name => log.push(`counter:${name}`),
     anonReplay: (probe, plan: AnonControlPlan) =>
       slow({ kind: 'anon', persona: probe.actorPersona, detail: plan.placement })(),
-    smallIntFk: (probe, premise) =>
-      slow({ kind: 'int', persona: probe.actorPersona, detail: premise.kind })(),
-    ownFk: (probe, premise) =>
-      slow({ kind: 'own', persona: probe.actorPersona, detail: premise.kind })(),
-    smallIntPath: (probe, premise) =>
-      slow({ kind: 'path', persona: probe.actorPersona, detail: premise.kind })(),
     redirectTwin: (variant, canaryOrigin) =>
       slow({ kind: 'twin', persona: variant.actorPersona, detail: canaryOrigin })(),
     hostRoleLeg: (role, send) => slow({ kind: 'role', persona: role, detail: send.kind })(),
@@ -140,26 +129,6 @@ describe('planNegControls', () => {
     assert.deepEqual(arm.plan, { placement: 'after_probe', keepSecrets: ['h'] })
   })
 
-  test('secondary FK: canary-blank anonymous replay first, then the unissued-id control, then the own-FK witness', () => {
-    const premise = smallIntFkControlPremiseOf('42', ['team_id'])
-    const arms = planNegControls({
-      family: 'secondary_fk',
-      probe: exchange(),
-      fkControl: premise,
-      ownFkControl: OWN_UNARMED,
-    })
-    assert.deepEqual(
-      arms.map(a => a.kind),
-      ['anon_replay', 'small_int_fk_unissued', 'own_fk_differential'],
-    )
-    assert.ok(arms[2]?.kind === 'own_fk_differential')
-    assert.equal(arms[2].premise, OWN_UNARMED)
-    assert.ok(arms[0]?.kind === 'anon_replay')
-    assert.deepEqual(arms[0].plan, { placement: 'after_probe', keepSecrets: [] })
-    assert.ok(arms[1]?.kind === 'small_int_fk_unissued')
-    assert.equal(arms[1].premise, premise)
-  })
-
   test('header contract: the variant anonymous replay on either side of the variant', () => {
     const variant = exchange({ exchangeId: 'ex-variant' })
     const [arm] = planNegControls({ family: 'header_contract', variant })
@@ -205,42 +174,9 @@ describe('planNegControls', () => {
         call.oracle,
       )
   })
-
-  test('planning is deterministic and its arms are frozen', () => {
-    const req = {
-      family: 'secondary_fk',
-      probe: exchange(),
-      fkControl: smallIntFkControlPremiseOf('7', ['org_id']),
-      ownFkControl: OWN_UNARMED,
-    } as const
-    assert.deepEqual(planNegControls(req), planNegControls(req))
-    for (const arm of planNegControls(req)) assert.ok(Object.isFrozen(arm))
-  })
 })
 
 describe('armNegControls', () => {
-  test('sends arms strictly in plan order, each awaited before the next, counted per arm', async () => {
-    const { ports, log } = recordingPorts()
-    const arms = planNegControls({
-      family: 'secondary_fk',
-      probe: exchange(),
-      fkControl: smallIntFkControlPremiseOf('42', ['team_id']),
-      ownFkControl: OWN_UNARMED,
-    })
-    await armNegControls(ports, 'secondary_fk', arms)
-    assert.deepEqual(log, [
-      'counter:coding_prove.neg_control.secondary_fk.anon_replay',
-      'start:anon',
-      'end:anon:after_probe',
-      'counter:coding_prove.neg_control.secondary_fk.small_int_fk_unissued',
-      'start:int',
-      'end:int:small_int',
-      'counter:coding_prove.neg_control.secondary_fk.own_fk_differential',
-      'start:own',
-      'end:own:unarmed',
-    ])
-  })
-
   test('an empty plan sends nothing and is counted, never silent', async () => {
     const { ports, log } = recordingPorts()
     await armNegControls(ports, 'tenancy_canary', [])
@@ -253,39 +189,6 @@ describe('armNegControls', () => {
     const arms = planNegControls({ family: 'anon_replay', call, probe: exchange(), plan: ANY })
     await armNegControls(ports, 'anon_replay', arms)
     assert.deepEqual(log, ['counter:coding_prove.neg_control.anon_replay.empty'])
-  })
-
-  test('a failed arm stops the plan: no later control lands after an unsent earlier one', async () => {
-    const sent: string[] = []
-    const ports: NegControlPorts = {
-      onCounter: () => {},
-      anonReplay: async () => {
-        throw new Error('anon send failed')
-      },
-      smallIntFk: async () => {
-        sent.push('int')
-      },
-      ownFk: async () => {
-        sent.push('own')
-      },
-      smallIntPath: async () => {
-        sent.push('path')
-      },
-      redirectTwin: async () => {
-        sent.push('twin')
-      },
-      hostRoleLeg: async () => {
-        sent.push('role')
-      },
-    }
-    const arms = planNegControls({
-      family: 'secondary_fk',
-      probe: exchange(),
-      fkControl: smallIntFkControlPremiseOf('42', ['team_id']),
-      ownFkControl: OWN_UNARMED,
-    })
-    await assert.rejects(armNegControls(ports, 'secondary_fk', arms), /anon send failed/)
-    assert.deepEqual(sent, [])
   })
 })
 
@@ -306,16 +209,6 @@ describe('secondary-FK small-int premise (non-kernel int-control module)', () =>
       assert.equal(isSmallIntFkId(id), isSmallIntKey(id), id)
   })
 
-  test('the premise arms only a small-int victim id', () => {
-    assert.deepEqual(smallIntFkControlPremiseOf('42', ['team_id']), {
-      kind: 'small_int',
-      victimFkId: '42',
-      fkLeafPath: ['team_id'],
-    })
-    const uuid = '6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f'
-    assert.deepEqual(smallIntFkControlPremiseOf(uuid, ['team_id']), { kind: 'none' })
-  })
-
   test('mapFkLeaves rewrites only the fkLeafPath leaves and keeps every other node verbatim', () => {
     const root = { team_id: 42, title: 'x', items: [{ team_id: 42 }, { team_id: 7 }] }
     const { root: out, truncated } = mapFkLeaves(root, ['team_id'], leaf =>
@@ -323,84 +216,6 @@ describe('secondary-FK small-int premise (non-kernel int-control module)', () =>
     )
     assert.equal(truncated, false)
     assert.deepEqual(out, { team_id: 9001, title: 'x', items: [{ team_id: 9001 }, { team_id: 7 }] })
-  })
-})
-
-/** A round state carrying only the host mints the int-control blanks (`mutation` plaintext). */
-const mintState = (plaintexts: readonly string[]): RoundState =>
-  ({
-    mints: new Map(plaintexts.map((p, i) => [`h${i}`, { kind: 'mutationCanary', plaintext: p }])),
-  }) as unknown as RoundState
-
-describe('secondary-FK unissued-id control: form and multipart bodies', () => {
-  const draw = () => 555555
-  const premise = smallIntFkControlPremiseOf('42', ['team_id'])
-
-  test('a url-encoded form swaps only the fk field, keeps every other raw byte and blanks host mints', () => {
-    const form = 'title=a+b%21&team_id=42&note=MUTATIONxyz'
-    const probe = exchange({
-      requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
-      rawRequestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
-      requestBody: form,
-      rawRequestBody: form,
-    })
-    const plan = planSmallIntFkControl(premise, probe, [probe], mintState(['MUTATIONxyz']), draw)
-    assert.ok(plan.kind === 'send', JSON.stringify(plan))
-    assert.equal(plan.request.body, 'title=a+b%21&team_id=555555&note=')
-    assert.equal(plan.request.role, 'control')
-    assert.equal(plan.persona, 'attacker')
-  })
-
-  test('a form without the victim id at the fk field is unrewritable (no control)', () => {
-    const probe = exchange({
-      requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
-      requestBody: 'title=x&team_id=7',
-    })
-    const plan = planSmallIntFkControl(premise, probe, [probe], mintState([]), draw)
-    assert.deepEqual(plan, { kind: 'skipped', reason: 'leaf_unrewritable' })
-  })
-
-  test("a scripted refused form control carrying another small int suppresses the host's", () => {
-    const headers = { 'content-type': 'application/x-www-form-urlencoded' }
-    const probe = exchange({ requestHeaders: headers, requestBody: 'team_id=42' })
-    const scripted = exchange({
-      exchangeId: 'ex-scripted',
-      seq: 4,
-      status: 422,
-      requestHeaders: headers,
-      requestBody: 'team_id=9',
-    })
-    const plan = planSmallIntFkControl(premise, probe, [probe, scripted], mintState([]), draw)
-    assert.deepEqual(plan, { kind: 'skipped', reason: 'scripted_control' })
-  })
-
-  test('structured multipart swaps the fk text part only (file parts untouched, mints blanked)', () => {
-    const multipartParts = [
-      { name: 'team_id', value: '42' },
-      { name: 'note', value: 'keep MUTATIONxyz' },
-      { name: 'team_id', filename: 'a.txt', contentBase64: Buffer.from('42').toString('base64') },
-    ]
-    const probe = exchange({
-      requestBody: '--part name="team_id"\r\n42',
-      wireRequestBody: { multipartParts },
-    })
-    const plan = planSmallIntFkControl(premise, probe, [probe], mintState(['MUTATIONxyz']), draw)
-    assert.ok(plan.kind === 'send', JSON.stringify(plan))
-    assert.equal(plan.request.body, undefined)
-    assert.deepEqual(plan.request.multipartParts?.slice(0, 2), [
-      { name: 'team_id', value: '555555' },
-      { name: 'note', value: 'keep ' },
-    ])
-    assert.deepEqual(plan.request.multipartParts?.[2], multipartParts[2])
-  })
-
-  test('an opaque text body (neither JSON, form nor structured multipart) is skipped', () => {
-    const probe = exchange({
-      requestHeaders: { 'content-type': 'text/plain' },
-      requestBody: 'team_id 42',
-    })
-    const plan = planSmallIntFkControl(premise, probe, [probe], mintState([]), draw)
-    assert.deepEqual(plan, { kind: 'skipped', reason: 'unrewritable_body' })
   })
 })
 

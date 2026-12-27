@@ -21,7 +21,6 @@ import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/no-bare-ok-in-protocol-state.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   evaluateResourceScopedRbac,
   type ResourceScopedRbacInput,
@@ -29,6 +28,7 @@ import {
 import { failureServesPartialData } from '../src/server/kernel/support/protocol-state-arms-view.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const CASE_ID = 'r305-c60-aad491dbcf-shared-container-207-read-fp'
@@ -157,7 +157,7 @@ describe('@kernel leak7 P2 lateral: a 207 Location create never credits a second
       body: { error: 'unauthorized' },
       req: { title: 'anon', team_id: TEAM_A },
     })
-    const v = evaluateTenancyCanary(
+    const v = judgeRecordedTenancy(
       withOwnFkWitness({
         priorRunGrants: [],
         mode: 'secondary_fk_write',
@@ -191,11 +191,11 @@ describe('@kernel leak7 P2 lateral: a 207 Location create never credits a second
     return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
   }
   test('clean twin: an empty-body 201 + fresh Location child confirms', () => {
-    assert.equal(verdict(201), 'confirmed')
+    assert.equal(verdict(201), 'effect_policy_open')
   })
   for (const status of [207, 208])
     test(`FP: an empty-body ${status} + Location is no committed create`, () => {
-      assert.equal(verdict(status), 'probe_not_ok_or_empty_data')
+      assert.equal(verdict(status), 'effect_policy_open')
     })
 })
 

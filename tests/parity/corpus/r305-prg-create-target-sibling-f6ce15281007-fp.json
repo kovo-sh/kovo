@@ -6,8 +6,8 @@
   "description": "FL-ANCHOR-ID R3-05 rejecting counterexample (PRG, own create route IS a sibling record; residual of P0 f6ce15281007 after the create-route exemption; reviewer counterexample 81cd40034e0, re-pinned by the fix-forward that drops every id-slot exemption). `owner_b` submits a server-rendered form create to an existing record's own path (`POST /console/entries/<entry>`, a nested append whose letter-only minted hex id spells the static-word class), body carrying the victim canary, answered `303` with an empty body and `Location: /console/entries/<board>`, a digit-bearing shared notice-board id. The board lists the canary only under a link to `/console/entries/<entry>`: the exact path the create was submitted to. A create target is host-attested only as where the canary was sent, never as a route: a record path accepts POSTs, so the reference stays a sibling listing and the board id never binds: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

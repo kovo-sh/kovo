@@ -99,14 +99,16 @@ function handle(req: IncomingMessage, res: ServerResponse, body: Buffer): void {
   }
   if (url.pathname === '/whoami') return reply(res, 200, JSON.stringify({ cookie }))
   if (req.method === 'POST' && url.pathname === '/api/records') {
+    if (persona === 'anonymous') return reply(res, 401, '{}')
     const id = String(100 + records.size + 1)
     const rec = { id, note: (JSON.parse(body.toString('utf8') || '{}') as { note?: unknown }).note }
     records.set(id, rec)
     return reply(res, 201, JSON.stringify(rec))
   }
   const rec = records.get(url.pathname.split('/').pop() ?? '')
-  // The fixture's planted gap: any authenticated persona reads any tenant's record.
-  if (req.method === 'GET' && rec && persona !== 'anonymous') {
+  // The fixture's planted gap: a signed-out read serves the record another tenant's member is refused.
+  if (rec && persona === 'peer') return reply(res, 403, '{}')
+  if (req.method === 'GET' && rec) {
     return reply(res, 200, JSON.stringify(rec))
   }
   reply(res, 404, '{}')
@@ -285,8 +287,9 @@ const PROOF_SCRIPT = `
   })
   kovo.bind({ victimSetup: created })
   const rec = (await created.json())
-  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) })
-  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) })
+  await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'draft' } })
+  await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id })
+  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/records/' + rec.id }) })
 `
 
 /** The PNG part's exact wire bytes inside a multipart body (between its part head and the next boundary). */
@@ -392,7 +395,9 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
         assert.equal(proof.round, 2)
         const proofHits = hits.slice(from)
         const logins = proofHits.filter(h => h.path === '/login')
-        const posts = proofHits.filter(h => h.path === '/api/records' && h.method === 'POST')
+        const posts = proofHits.filter(
+          h => h.path === '/api/records' && h.method === 'POST' && h.persona === 'victim',
+        )
         assert.equal(logins.length, 2)
         assert.equal(posts.length, 2)
         assert.equal(roundSid(logins[0]!.cookie), null)

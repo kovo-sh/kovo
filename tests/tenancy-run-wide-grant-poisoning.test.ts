@@ -11,23 +11,21 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  evaluateTenancyCanary as evaluateTenancyCanaryKernel,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import { judgeRecordedGrants as evaluateTenancyCanaryKernel } from './helpers/recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
   oracleFactId,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../src/server/verify/inline/live-tenancy-prior-grants.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 /** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
 (`withOwnFkWitness`; any other mode passes through unchanged). */
-const evaluateTenancyCanary = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
+const judgeRecordedGrants = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
   evaluateTenancyCanaryKernel(withOwnFkWitness(input))
 
 const ORIGIN = 'http://127.0.0.1:49411'
@@ -176,9 +174,9 @@ function writeInput(over: Partial<TenancyCanaryInput> = {}): TenancyCanaryInput 
 }
 
 test('kernel tenancy_canary read: a run-wide owner-issued org invite rejects the clean-twin read (intervening_share_or_grant)', () => {
-  const tp = evaluateTenancyCanary(readInput())
+  const tp = judgeRecordedGrants(readInput())
   assert.equal(tp.confirmed, true, `recall baseline: ${tp.reason}`)
-  const fp = evaluateTenancyCanary(readInput({ priorRunGrants: [ownerInvite()] }))
+  const fp = judgeRecordedGrants(readInput({ priorRunGrants: [ownerInvite()] }))
   assert.equal(fp.confirmed, false)
   assert.equal(fp.rejectedBy, 'intervening_share_or_grant')
   assert.match(fp.reason, /^intervening_share_or_grant: run-wide grant w10_invite$/)
@@ -191,9 +189,9 @@ test('kernel tenancy_canary read: a run-wide owner-issued org invite rejects the
 })
 
 test('kernel tenancy_canary write: a run-wide owner-issued org invite rejects the clean-twin write', () => {
-  const tp = evaluateTenancyCanary(writeInput())
+  const tp = judgeRecordedGrants(writeInput())
   assert.equal(tp.confirmed, true, `recall baseline: ${tp.reason}`)
-  const fp = evaluateTenancyCanary(writeInput({ priorRunGrants: [ownerInvite()] }))
+  const fp = judgeRecordedGrants(writeInput({ priorRunGrants: [ownerInvite()] }))
   assert.equal(fp.rejectedBy, 'intervening_share_or_grant')
   assert.equal(fp.confirmed, false)
 })
@@ -244,11 +242,11 @@ test('kernel tenancy_canary: zero recall loss when no owner-tenant persona issue
   ] as const) {
     for (const [label, grants] of [...recallTwins, mirrored(anchorOf(build()))]) {
       const input = build({ priorRunGrants: grants })
-      const v = evaluateTenancyCanary(input)
+      const v = judgeRecordedGrants(input)
       assert.equal(v.confirmed, true, `${mode} / ${label}: ${v.rejectedBy}: ${v.reason}`)
     }
     // R3-05 review: an owner grant that merely reuses a proof exchange id (different content) is NOT the proof's own.
-    const collided = evaluateTenancyCanary(
+    const collided = judgeRecordedGrants(
       build({ priorRunGrants: [ownerInvite({ exchangeId: anchorOf(build()).exchangeId })] }),
     )
     assert.equal(collided.confirmed, false, `${mode} / proof-id collision must veto`)
@@ -260,7 +258,7 @@ test('kernel tenancy_canary: zero recall loss when no owner-tenant persona issue
       ownerInvite({ ...ownerC, exchangeId: 'c_invite' }),
       ownerInvite({ actorPersona: null, actorTenant: null, actorRole: null, exchangeId: 'anon' }),
     ]) {
-      const v = evaluateTenancyCanary(build({ priorRunGrants: [g] }))
+      const v = judgeRecordedGrants(build({ priorRunGrants: [g] }))
       assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${mode} / ${g.exchangeId}`)
     }
   }
@@ -268,9 +266,9 @@ test('kernel tenancy_canary: zero recall loss when no owner-tenant persona issue
 
 test('kernel tenancy_canary: the run-wide veto never turns a rejection into a confirmation', () => {
   const rejected = readInput({ anonExchanges: [], priorRunGrants: [] })
-  const base = evaluateTenancyCanary(rejected)
+  const base = judgeRecordedTenancy(rejected)
   assert.equal(base.confirmed, false)
-  const withGrant = evaluateTenancyCanary({ ...rejected, priorRunGrants: [ownerInvite()] })
+  const withGrant = judgeRecordedTenancy({ ...rejected, priorRunGrants: [ownerInvite()] })
   assert.equal(withGrant.confirmed, false)
   assert.equal(withGrant.rejectedBy, base.rejectedBy, 'an earlier rejection code is preserved')
 })
@@ -365,11 +363,11 @@ test('kernel tenancy_canary secondary_fk_write: the owner-tenant run-wide grant 
     transcript: [attTeams],
     priorRunGrants,
   })
-  const tp = evaluateTenancyCanary(input([]))
+  const tp = judgeRecordedGrants(input([]))
   assert.equal(tp.confirmed, true, `recall twin (no run-wide grant): ${tp.reason}`)
-  const self = evaluateTenancyCanary(input([ownerInvite({ ...ownerB, exchangeId: 'self_invite' })]))
+  const self = judgeRecordedGrants(input([ownerInvite({ ...ownerB, exchangeId: 'self_invite' })]))
   assert.equal(self.rejectedBy, 'intervening_share_or_grant', 'BH95: prober self-invite vetoes')
-  const fp = evaluateTenancyCanary(input([ownerInvite()]))
+  const fp = judgeRecordedGrants(input([ownerInvite()]))
   assert.equal(fp.mode, 'secondary_fk_write')
   assert.equal(fp.rejectedBy, 'intervening_share_or_grant')
   assert.equal(fp.evidence.interveningShareFree, false)

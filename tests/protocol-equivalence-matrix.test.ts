@@ -107,7 +107,8 @@ const IDOR: VulnClass = {
   const id = await idOf(created)
   await kovo.prove({ setup: created, probe: await call('bob', 'record.get', { id }) })
 `,
-  cleanReject: /probe_not_ok_or_empty_data/,
+  // A refusal inside a `200` envelope serves no canary instead of a denied status.
+  cleanReject: /probe_not_ok_or_empty_data|canary_absent_from_probe_data/,
 }
 
 /**
@@ -257,6 +258,7 @@ const judgedCustody = (c: BrowserSinkCustody) => ({
  * pinned typed rejection, never a confirmation. Shrink-only: a fix flips the pin, then its row is deleted.
  *   - RBAC on every protocol (`AKS-M5-PLAIN-RBAC: a`): no arm shows the member refused the very update it was served, so the
  *     wire leaves the policy open and the round is a Tier 2 lead;
+ *   - cross-tenant IDOR (`AKS-M4-READ-IDOR: a`): likewise, nobody was refused the read the peer was served;
  *   - WebSocket: a `101` conversation is never a served setup (IDOR) or control twin (SSRF), and a
  *     `kovo.ws` frame is never a stored write the browser sink settles (XSS).
  *
@@ -272,6 +274,10 @@ const RECALL_GAPS: ReadonlyMap<string, RecallGap> = new Map<string, RecallGap>([
     `${p.name} x RBAC escalation`,
     { reason: 'effect_policy_open', clean: 'guard' },
   ]),
+  ...PROTOCOLS.map((p): [string, RecallGap] => [
+    `${p.name} x cross-tenant IDOR`,
+    { reason: 'effect_policy_open', clean: 'guard' },
+  ]),
   ['WebSocket x cross-tenant IDOR', { reason: 'setup_rejected_non2xx', clean: 'same_gap' }],
   ['WebSocket x stored XSS', { reason: 'browser_exec_stored_write_missing', clean: 'same_gap' }],
   ['WebSocket x SSRF', { reason: 'control_twin_unserved', clean: 'same_gap' }],
@@ -283,6 +289,12 @@ const RECALL_GAPS: ReadonlyMap<string, RecallGap> = new Map<string, RecallGap>([
  * to `cross_tenant_read` because its round planted an owner canary and minted no mutation canary.
  */
 const FLAGLESS_GAPS: ReadonlyMap<string, string> = new Map<string, string>([])
+
+/** The oracle an open policy's sealed lead names. */
+const LEAD_OF: ReadonlyMap<VulnClass, string> = new Map([
+  [RBAC, 'access_control'],
+  [IDOR, 'tenancy_canary'],
+])
 
 type CellRun = Awaited<ReturnType<typeof proveCell>>
 
@@ -334,8 +346,8 @@ describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurre
         it(`${cell}: recall gap, the vulnerable app fails closed as ${gap.reason}`, async t => {
           for (const { out, leads } of Object.values(await both(t, 'vulnerable'))) {
             assert.equal(out.confirmed, false, JSON.stringify(out))
-            if (cls === RBAC && protocol.name !== 'WebSocket')
-              assert.deepEqual(leads, ['access_control'], 'the open policy is a Tier 2 lead')
+            if (gap.reason === 'effect_policy_open' && protocol.name !== 'WebSocket')
+              assert.deepEqual(leads, [LEAD_OF.get(cls)], 'the open policy is a Tier 2 lead')
             assert.equal(out.reasonCode, gap.reason, JSON.stringify(out))
           }
         })

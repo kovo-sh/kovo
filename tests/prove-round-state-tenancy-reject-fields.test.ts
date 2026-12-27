@@ -5,9 +5,9 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { tenancyVerdictResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4452'
 const MUTATION = 'kovo_tc_0b1c2d3e4f5a69788796a5b4c3d2e1f0'
@@ -52,7 +52,7 @@ describe('tenancyVerdictResult: rejected round result fields', () => {
     const owner = (id: string, seq: number, method: string, path: string, body: unknown) =>
       ex(id, seq, OWNER, method, path, method === 'POST' ? 201 : 200, body)
     const probePath = '/api/tasks'
-    const verdict = evaluateTenancyCanary({
+    const verdict = judgeRecordedTenancy({
       mode: 'secondary_fk_write',
       victimCanary: '42',
       mutationCanary: MUTATION,
@@ -91,7 +91,7 @@ describe('tenancyVerdictResult: rejected round result fields', () => {
       priorRunGrants: [],
     })
     assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.rejectedBy, 'baseline_id_invalid')
+    assert.equal(verdict.rejectedBy, 'effect_policy_open')
 
     const r = tenancyVerdictResult(verdict, probePath, [])
     assert.equal(r.confirmed, false)

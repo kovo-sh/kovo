@@ -5,8 +5,9 @@
   "description": "P48 rejecting pin. principal_b listed an invite code earlier in the run (on another lab fork) and the principal_a probe presents that exact code in a header. State does not travel between forks but a visible token does, so the read must still reject.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-foreign-fork.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-foreign-fork.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

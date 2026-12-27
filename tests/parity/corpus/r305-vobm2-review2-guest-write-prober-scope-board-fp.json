@@ -5,8 +5,9 @@
   "description": "VOBM-2 R3-05 review 2: victim write into the prober's own org scope (clean twin, no tenant_ref swap). `owner_b` (tenant-b) is a guest member of tenant-a's org and posts into that org's board (`POST /t/tenant-a/board/`, `302 Location: /t/tenant-a/board/`), then reads it back (canary listed). `member_a` read the same URL before the post (canary-free) and after it (canary listed); an anonymous read is refused (302 to login) and `member_c` is refused the exact request (403, it is no member of tenant-a). Every URL is identical, so no swap is involved, and the scope segment has no digit, so the id-token prober-known-container veto never fires: only the named-tenant scope-segment floor keeps the prober's own org listing from binding the canary as a listed object (victim_object_binding_missing), never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -6,9 +6,8 @@
   "description": "DJ6-G11 / DJ6-G16 rejecting twin of r305-dj6-s3-peer-derived-copy-tp. The round is identical except a third teammate (member_c) was served the template with its seed on the team template feed before the clone: the template is a shared team resource, so member_b's clone is authorized. A same-tenant peer derivation rejects victim_anchor_public_or_shared when any third same-tenant principal was served the victim seed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
       "src/server/kernel/support/tenant-boundary-relation.ts",
-      "src/server/kernel/support/owner-sent-capability.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

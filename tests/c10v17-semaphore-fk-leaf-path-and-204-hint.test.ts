@@ -14,7 +14,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { planSecondaryFkSettlement } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const resolvedLeaf = (cliArgs: Record<string, unknown>, bind?: Record<string, unknown>) => {
   const bindings = newProveRoundBindings(cliArgs)
@@ -27,9 +26,7 @@ const planReasonOf = (fk: ReturnType<typeof secondaryFkBindingsOf>): string => {
   if (fk.kind === 'rejected') return fk.reasonCode
   const plan = planSecondaryFkSettlement({
     exchanges: [],
-    canaries: [],
     ...fk,
-    credentialCustodyOf: hopCustody,
   })
   return 'probe' in plan ? 'planned' : plan.reasonCode
 }

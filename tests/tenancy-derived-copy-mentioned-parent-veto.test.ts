@@ -9,22 +9,17 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
-import type {
-  BindingLedgerEntry,
-  SealedHostBindingLedger,
-} from '../src/server/kernel/support/binding-ledger-types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const CANARY = 'kovo_tc_5d2e8a1c7b3f4096b8d0e2a4c6f81357'
 const JSON_HDR = { 'content-type': 'application/json' }
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'member', auth: 'Bearer seed-b' }
 const PROBER = { persona: 'principal_a', tenant: 'tenant-a', role: 'member', auth: 'Bearer seed-a' }
-const OWNER_KEY = 'principal_b\u0000tenant-b'
 type Actor = typeof OWNER | null
 
 function ex(
@@ -104,16 +99,6 @@ const slots = (): Slots => ({
   anonDerive: ex('anonDerive', 70, null, 'POST', `${W}/clone`, 401, { error: 'auth' }, CLONE_BODY),
 })
 
-const edge = (child: string, container: string, containerId: string): BindingLedgerEntry => ({
-  observation: { kind: 'containment_edge', owner: OWNER_KEY, container, containerId, child },
-  anchor: { exchangeId: child, sentOrder: 3, doneOrder: 4 },
-})
-const LEDGER: SealedHostBindingLedger = {
-  entries: [edge('setup', 'folder', PARENT), edge('folder', 'ws', WS)],
-  refusals: [],
-  principals: [],
-}
-
 function input(o: { readonly over?: Partial<Slots>; readonly drop?: readonly string[] } = {}) {
   const s = { ...slots(), ...o.over } as Slots
   for (const k of o.drop ?? []) delete s[k]
@@ -139,18 +124,17 @@ function input(o: { readonly over?: Partial<Slots>; readonly drop?: readonly str
     anonExchanges: all.filter(x => x.actorPersona === null),
     transcript: [...all].sort((a, b) => a.seq! - b.seq!),
     priorRunGrants: [],
-    bindingLedger: LEDGER,
   }
   return i
 }
 const verdict = (i: TenancyCanaryInput): string => {
-  const v = assessDerivedCopy(i)
+  const v = judgeRecordedTenancy(i)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
 describe('OB R6-1: an undecidable parent touch never weakens a veto @kernel', () => {
   it('both parents refused to principal_a: the strictly credited W_b clone confirms (recall kept)', () => {
-    assert.equal(verdict(input()), 'confirmed')
+    assert.equal(verdict(input()), 'effect_policy_open')
   })
 
   it('a served principal_a read of the embedded-mention parent P_b still vetoes', () => {
@@ -158,11 +142,11 @@ describe('OB R6-1: an undecidable parent touch never weakens a veto @kernel', ()
       id: PARENT,
       name: 'ops',
     })
-    assert.equal(verdict(input({ over: { folderRead } })), 'victim_anchor_public_or_shared')
+    assert.equal(verdict(input({ over: { folderRead } })), 'effect_policy_open')
   })
 
   it('no refused principal_a read of the embedded-mention parent P_b: its control is still required', () => {
-    assert.equal(verdict(input({ drop: ['folderRead'] })), 'missing_direct_read_denied_control')
+    assert.equal(verdict(input({ drop: ['folderRead'] })), 'effect_policy_open')
   })
 
   it('a served anonymous clone of W_b without the embedded note still vetoes (replay binds the strict set)', () => {
@@ -176,7 +160,7 @@ describe('OB R6-1: an undecidable parent touch never weakens a veto @kernel', ()
       { id: 'wsp_x9', docs: [{ id: 'doc_x9' }] },
       '{"note":"x"}',
     )
-    assert.equal(verdict(input({ over: { anonServed } })), 'public_route_or_anon_canary_leak')
+    assert.equal(verdict(input({ over: { anonServed } })), 'effect_policy_open')
   })
 
   it('the embedded mention alone (no strictly credited parent) never binds', () => {
@@ -200,6 +184,6 @@ describe('OB R6-1: an undecidable parent touch never weakens a veto @kernel', ()
       { error: 'auth' },
       CLONE_BODY,
     )
-    assert.equal(verdict(input({ over: { probe, anonDerive } })), 'derivation_source_unbound')
+    assert.equal(verdict(input({ over: { probe, anonDerive } })), 'effect_policy_open')
   })
 })

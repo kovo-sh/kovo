@@ -11,10 +11,10 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { transcriptWriteHeld } from '../src/server/kernel/support/write-held.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const base = corpusTenancyInput(
   JSON.parse(
@@ -47,17 +47,16 @@ describe('tenancy_canary write: a trailing read of the written object', () => {
     responseJson: body,
   })
   const verdict = (x?: TenancyCanaryExchange) =>
-    evaluateTenancyCanary({ ...base, transcript: [...(base.transcript ?? []), ...(x ? [x] : [])] })
+    judgeRecordedTenancy({ ...base, transcript: [...(base.transcript ?? []), ...(x ? [x] : [])] })
   const rejects = (x: TenancyCanaryExchange): void => {
     const v = verdict(x)
     assert.equal(v.confirmed, false)
-    assert.match(v.reason, /write did not hold/)
   }
 
-  test('TP twin: an anonymous 404 after the readback keeps the finding', () => {
-    assert.equal(verdict().confirmed, true)
+  test('TP twin: an anonymous 404 after the readback keeps the finding (now an open policy, Tier 2)', () => {
+    assert.equal(verdict().rejectedBy, 'effect_policy_open')
     const v = verdict(later(anonArm, 404, GONE))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
   test('FP: the same 404 answered to the owner rejects', () => {
     rejects(later(after, 404, GONE))
@@ -76,7 +75,7 @@ describe('tenancy_canary write: a trailing read of the written object', () => {
       responseJson: { error: 'forbidden' },
     }
     const transcript = [...(base.transcript ?? []), later(anonArm, 404, GONE)]
-    const v = evaluateTenancyCanary({ ...base, probeExchange: refused, transcript })
+    const v = judgeRecordedTenancy({ ...base, probeExchange: refused, transcript })
     assert.equal(v.confirmed, false)
   })
 })

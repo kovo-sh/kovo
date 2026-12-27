@@ -6,8 +6,7 @@
   "description": "R3-05 independent review (OB-W2A prep 6) rejecting FP, tenancy_canary secondary_fk_write: prep 6 lets a small decimal object key embed in a sibling slot only as a whole token, so the prober-denied exact read of team 42 and its paired victim-served reads now carry a sibling query slot whose value merely contains the digits of 42 (a digit superstring, not a token) and newly resolve as exact scoped reads of 42 (the base rejected them as an embedded key). The undeclared JSON probe body now decodes too. The denial pair still sits on a different origin than the in-run victim mint, so it never witnesses that the prober is denied the minted victim object: the newly admitted address shape must not lift the origin binding. mintedIntReplay replays the real oracle: as recorded it MUST reject with baseline_id_invalid; dropping the other-origin victim read MUST still reject.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-address-planes.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/support/object-address-planes.ts"
     ],
     "classes": [
       "bola",

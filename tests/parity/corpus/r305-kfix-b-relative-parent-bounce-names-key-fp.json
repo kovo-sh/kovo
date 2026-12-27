@@ -6,7 +6,7 @@
   "description": "KFIX-B fix-forward R3-05 independent-review rejecting FP (tenancy_canary secondary_fk_write): victim-minted small-int FK 42 with a refused unissued-id control and the prober's live-session own-record read AFTER its read of /api/teams/42, BUT that read was answered by a same-origin 302 whose Location is the dot-segment relative reference ../teams?focus=%34%32: resolved against the request target (RFC 3986 section 5.2) it is a path-prefix parent bounce, yet its query still names the key (percent-encoded), so the app re-addressed the prober to the object (a focused listing), never denied it. mintedIntReplay replays the real oracle: as recorded, and with the encoded-dot-segment climb back into the object (.%2e/teams/%34%32), the fragment-carried key (./#%34%32) and an empty Location, it MUST reject with baseline_id_invalid; the 1-change twins whose relative Location is a key-free parent bounce (%2e/ and ../teams) confirm, so the rejection is the key-in-resolved-tail check, not a blanket refusal of relative spellings.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-minted-int-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -223,7 +223,7 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
       run: 'app-a',
       severity: 'high',
       operation,
-      actor: id === 'fixed' ? 'member_b' : 'member_a',
+      actor: id === 'fixed' ? 'anonymous' : 'member_a',
     }))
     const manifest = join(dir, 'census-manifest.json')
     writeFileSync(manifest, JSON.stringify({ schema: CENSUS_MANIFEST_SCHEMA, traces }))

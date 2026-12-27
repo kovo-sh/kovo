@@ -5,8 +5,8 @@
   "description": "C60 R3-05 independent review pin (tenancy_canary, C60-BATCH-10-TINY-RESIDUALS, C60-B10-3): baseline mode with two host-bound attacker collection baselines, every arm host-stamped. The baseline window no longer picks the earliest baseline as its open arm; the first cited baseline is the later one, so a victim-owner mutation of the probed object that lands between the earlier and the later baseline is placed before the open arm. The sealed window rule must still keep it inside (it is not placed before every other cited baseline), so the BH95 baseline scan rejects with intervening_victim_mutation (a regression moves the rejecter to the later anchor -> probe share/grant veto). The clean twin without the mutation, and the twin whose mutation is sent after the anonymous control completed, confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-probe-window.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/index.ts"
     ],
     "classes": [

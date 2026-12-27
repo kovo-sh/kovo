@@ -5,7 +5,8 @@
   "description": "Independent R3-05 review bypass variant for C10V11-P1-PARENT-FK-ANCHOR-BINDING: the parent create omits visibility fields, and a subsequent path-addressed 2xx settings readback targeting `P` declares `P` public without repeating an own `id` field in its JSON body. `roundParentMinted` must veto public/shared 2xx responses targeting `P` even when the body omits an own `id` key, so the innermost child id stays bound and the cross-tenant read probe rejects with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

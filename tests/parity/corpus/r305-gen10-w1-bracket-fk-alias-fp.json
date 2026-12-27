@@ -7,7 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/support/form-bracket-path.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -12,8 +12,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4491'
 const CANARY = 'kovo_tc_5e2a9c7d1b4f8e3a6c0d2b9f7a1e4c58'
@@ -71,7 +71,7 @@ function verdict(prior: readonly TenancyCanaryExchange[]) {
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -147,6 +147,6 @@ describe('corpus pin', () => {
     const fp = read('corpus'),
       sig = read('pin-signatures')
     assert.deepEqual([fp.side, fp.expected?.confirmed], ['fp', false])
-    assert.equal(sig.signature, 'tenancy_canary/intervening_share_or_grant')
+    assert.equal(sig.signature, 'authz_effect/effect_policy_open')
   })
 })

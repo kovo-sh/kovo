@@ -97,7 +97,7 @@ describe('BH29 anonymous control settles before afterEach cleanups', () => {
     assert.equal(records.size, 0, 'deferred cleanup still deleted the seeded record')
   })
 
-  it('auth-required twin: the deferred DELETE does not block a genuine two-round confirmation', async () => {
+  it('auth-required twin: the deferred DELETE runs once and the read stays open', async () => {
     const { rt, wire, records } = await startFixture('auth_required')
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
@@ -105,8 +105,8 @@ describe('BH29 anonymous control settles before afterEach cleanups', () => {
       targetPath: '/api/records/101',
       script: seedScript(),
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(wire.filter(w => w === 'victim DELETE').length, 2, 'cleanup ran in both rounds')
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(wire.filter(w => w === 'victim DELETE').length, 1, 'cleanup ran in its one round')
     assert.equal(records.size, 0)
   })
 

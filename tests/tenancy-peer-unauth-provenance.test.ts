@@ -13,11 +13,11 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const POST_ID = 'post_7Kq2xV9mPz4R'
@@ -157,7 +157,7 @@ function verdict(
     anonExchanges: ex.filter(e => e.actorPersona === null),
     transcript: ex.filter(e => e !== setup && e !== prb),
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}`
 }
 /** The base transcript (guarded create, anon-denied list) around `extra` controls and the probe `p`. */

@@ -11,27 +11,24 @@ import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { test, type TestContext } from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
-import type { HostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
-import { factActorWitnessOf } from '../src/server/engine/live-egress-witness-fields.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import {
   armIdentitiesAdmit,
   armIdentityOfRecord,
 } from '../src/server/kernel/support/arm-identity-relation.ts'
+import { kisCapturedArmIdentityOf } from '../src/server/verify/replay/kis-arm-identity.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
+import type { HostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
+import { factActorWitnessOf } from '../src/server/engine/live-egress-witness-fields.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   negotiationLinesOf,
   negotiationPlanesBind,
 } from '../src/server/kernel/support/negotiation-binding.ts'
-import {
-  factLogArmIdentity,
-  roundFactExchanges,
-} from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
+import { roundFactExchanges } from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { kisCapturedArmIdentityOf } from '../src/server/verify/replay/kis-arm-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -43,7 +40,6 @@ const TOKENS = {
   owner_b: 'Bearer tok-live-view-b-93f0d4',
 }
 const RUN = 'run-arm-identity-live-views'
-const UNBOUND = { kind: 'unattested', reason: 'fact_log_unbound' } as const
 
 type Who = keyof typeof TOKENS
 interface Hop {
@@ -143,6 +139,7 @@ const attested = (x: Readonly<HostArmIdentity> | null) => {
   return x
 }
 
+const UNBOUND = { kind: 'unattested', reason: 'fact_log_unbound' } as const
 test('live views project the sealed broker arm identity; live, kernel and KIS replay read one identity', async t => {
   const hops: Hop[] = [
     { id: 'ex-a1', who: 'owner_a', accept: 'application/json' },
@@ -154,9 +151,8 @@ test('live views project the sealed broker arm identity; live, kernel and KIS re
   for (const hop of hops) {
     const row = rows.find(r => r.exchangeId === hop.id)!
     const sealed = attested(log.getExchange(hop.id)!.armIdentity ?? null)
-    // The fact log's codec-sealed identity, verbatim, on the live view and the RBAC `toKernel` dep.
+    // The fact log's codec-sealed identity, verbatim, on the live view.
     assert.equal(row.armIdentity, sealed)
-    assert.equal(factLogArmIdentity(core(true), hop.id), sealed)
     // The KIS capture of the live view records exactly the identity the live kernel reads (no live/replay drift).
     assert.deepEqual(kisCapturedArmIdentityOf(row).armIdentity, row.armIdentity)
   }
@@ -180,10 +176,8 @@ test('fail closed: an unrecorded hop or an unbound fact log reads fact_log_unbou
   ])
   const bound = roundFactExchanges(core(true), state)
   assert.deepEqual(bound.find(r => r.exchangeId === 'ex-unrecorded')!.armIdentity, UNBOUND)
-  assert.deepEqual(factLogArmIdentity(core(true), 'ex-unrecorded'), UNBOUND)
   const unbound = roundFactExchanges(core(false), state)
   for (const row of unbound) assert.deepEqual(row.armIdentity, UNBOUND)
-  assert.deepEqual(factLogArmIdentity(core(false), 'ex-a1'), UNBOUND)
   // Two unattested live arms never bind under any credential pairing; the retired legacy reading admitted them.
   const [x, y] = [unbound[0]!.armIdentity, unbound[1]!.armIdentity]
   for (const pairing of ['same_principal', 'same_or_credential_free', 'any_principal'] as const) {

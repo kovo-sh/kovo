@@ -5,7 +5,8 @@
   "description": "VOBM-A clean twin (FP pin b): the in-place `POST /records/45 -> 303 /records/45` lands on a canary-free page and the owner reads the record ONCE afterwards; that single read sits in a flash slot (a one-shot flash may be all it shows), so it never anchors the binding even with a third-tenant refusal.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

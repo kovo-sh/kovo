@@ -5,8 +5,7 @@
   "description": "R3-05 independent review rejecting FP (tenancy_canary read, unfiltered collection listing; strongest host-order variant of r305-qa-5a51-b-control-audience-unbound-op-fp). A tenant-B member lists GET /api/users and sees the tenant-A canary beside a tenant-C 403 and an anon 401, while a fourth tenant (tenant-D) was served the same listing WITH the victim canary BEFORE the owner anchor and the probe, over a request whose wire body repeats a key inside a nested JSON object. The host decodes no operation from that request (operation binding missing, not contradicted) and the outsider sits outside every control window. The B10a outsider veto is audience evidence, not a windowed control: before QA-5A51-B outsiderServedListing dropped the unbound outsider and the cross-tenant read confirmed; after the fix a missing binding stays in the veto set regardless of host order (fail closed) and the candidate refutes as collection_audience_unscoped.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
-      "src/server/kernel/oracles/tenancy-control-audience.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

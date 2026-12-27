@@ -14,8 +14,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const CANARY = 'kovo_tc_5d2a9c7e1b3f48a6c0e4d8b2f7a1c935'
@@ -78,7 +78,7 @@ function verdict(transcript: readonly Spec[], setup: string, probe: string, base
     headers: { location: '/login/' },
   })
   const baseline = by(base)
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -149,7 +149,7 @@ function swapVerdict(ownScope: ScopeBody, prbScope: ScopeBody = TEAM): string {
 
 describe('P0 c60-b762a60a5a: a client-chosen scope id never mints a minted_scope slot', () => {
   it('clean twin: two server-minted scopes (name=team) still swap and confirm', () => {
-    assert.equal(swapVerdict(TEAM), 'confirmed')
+    assert.equal(swapVerdict(TEAM), 'effect_policy_open')
   })
   it('a percent-escaped form value naming the owner scope id (slug=%37%37) never mints it', () => {
     assert.notEqual(swapVerdict({ body: 'name=team&slug=%37%37' }), 'confirmed')
@@ -219,7 +219,7 @@ const PROTOBUF = `\n(${CANARY}\u0010*`
 
 describe('P1 c60-2e2d1e4408: the HTML-anchor freshness floor fails closed on a non-text create body', () => {
   it('clean twin: a form create naming no id still anchors the owner show page and confirms', () => {
-    assert.equal(anchorVerdict(), 'confirmed')
+    assert.equal(anchorVerdict(), 'effect_policy_open')
   })
   it('a UTF-8-valid binary create body (protobuf varint id) never reads as fresh', () => {
     for (const contentType of ['application/x-protobuf', 'application/octet-stream', null])

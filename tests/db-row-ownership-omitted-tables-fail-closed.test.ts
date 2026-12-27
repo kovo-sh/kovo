@@ -13,7 +13,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import {
   signHostDbRowSnapshotFact,
   type DbOmittedTable,
@@ -21,23 +20,12 @@ import {
   type HostDbRowSnapshotFact,
 } from '../src/server/host-db-snapshot-log.ts'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import { attestDbOwnerCreate } from '../src/server/kernel/causal/db-row-create-binding.ts'
 import { evaluateDbRowDiffStage } from '../src/server/kernel/causal/db-row-diff-stage.ts'
-import type { DbOwnerCreateSpan } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import { indexSnapshot } from '../src/server/kernel/causal/db-row-ownership.ts'
 import {
   evaluateDbRowReadStage,
   isDbRowReadBracket,
 } from '../src/server/kernel/causal/db-row-read-stage.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import type {
-  TenancyCanaryExchange,
-  TenancyCanaryInput,
-} from '../src/server/kernel/support/tenancy-types.ts'
-import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
 import {
   KEY,
   bracketScenario,
@@ -46,6 +34,7 @@ import {
   type BracketScenario,
 } from './helpers/dj-dbop-bracket.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const TRUNCATED = 'db_row_diff_snapshot_truncated'
 const ALIASES: readonly DbOmittedTable[] = [{ table: 'record_aliases', reason: 'fk_unwalkable' }]
@@ -147,87 +136,6 @@ describe('pmr-d6581f3c532d: the write stage (evaluateDbRowDiffStage) keeps rejec
     })
 })
 
-// ---- the owner-create binding, over the DB-BINDING corpus TP seed's sealed span ----
-
-const SEED_ID = 'tests/parity/corpus/r305-dbob-create-binding-tp.json#tenancyPin'
-const seedSubject = loadAllCorpusSeeds().dbCreate.find(f => f.fixture === SEED_ID)?.subject
-const seedInput = (): TenancyCanaryInput => {
-  assert.ok(seedSubject !== undefined && seedSubject.kind === 'oracle_input')
-  return (seedSubject as { readonly input: TenancyCanaryInput }).input
-}
-const spanOf = (i: TenancyCanaryInput): DbOwnerCreateSpan => {
-  const o = i.bindingLedger?.entries.find(e => e.observation.kind === 'db_create_span')
-  assert.ok(o !== undefined && o.observation.kind === 'db_create_span')
-  return o.observation.span
-}
-/** The seed with its span's `slot` read re-signed to name an uncovered table. */
-function withOmittingSpanRead(
-  i: TenancyCanaryInput,
-  slot: 'sCreatePre' | 'sCreatePost' | 'sPreProbe',
-  omitted: unknown = ALIASES,
-): TenancyCanaryInput {
-  const ledger = i.bindingLedger
-  assert.ok(ledger !== undefined)
-  const entries = ledger.entries.map(e => {
-    if (e.observation.kind !== 'db_create_span') return e
-    const span = { ...e.observation.span, [slot]: omitting(e.observation.span[slot], omitted) }
-    return { ...e, observation: { ...e.observation, span } }
-  })
-  return { ...i, bindingLedger: { ...ledger, entries } }
-}
-
-/** `attestDbOwnerCreate` on ONE sealed projection of the input's round (the projection the tenancy DB credit seals). */
-function attest(i: TenancyCanaryInput): string {
-  const ex: TenancyCanaryExchange[] = [
-    ...(i.victimSetupExchange ? [i.victimSetupExchange] : []),
-    i.probeExchange,
-    ...(i.anonExchanges ?? []),
-    ...(i.controlExchanges ?? []),
-    ...(i.transcript ?? []),
-  ].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
-  const graph = buildOracleFactGraph(ex)
-  const p = projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
-  assert.ok(p !== null)
-  const round = graph.exchanges.map(f => p.arm(f)!)
-  const arm = (id: string) => {
-    const x = ex.find(e => e.exchangeId === id)
-    assert.ok(x !== undefined, id)
-    return round.find(a => a.fact.exchangeId === oracleFactId(x))!
-  }
-  const span = spanOf(i)
-  const [create, probe] = [arm(span.createExchangeId), arm(span.probeExchangeId)]
-  const v = attestDbOwnerCreate({
-    p,
-    span: {
-      ...span,
-      createExchangeId: create.fact.exchangeId,
-      probeExchangeId: probe.fact.exchangeId,
-    },
-    create,
-    probe,
-    round,
-    boundary: 'cross_tenant',
-    mutationCanary: null,
-    signingKey: null,
-  })
-  return v.kind === 'attested' ? 'attested' : v.reasonCode
-}
-
-describe('pmr-d6581f3c532d: the owner-create binding (attestDbOwnerCreate) rejects an omitting span read', () => {
-  it('positive control: the TP seed span attests and the canary confirms; an empty signed list changes nothing', () => {
-    assert.equal(attest(seedInput()), 'attested')
-    assert.equal(createKernel().evaluateTenancyCanary(seedInput()).confirmed, true)
-    assert.equal(attest(withOmittingSpanRead(seedInput(), 'sCreatePre', [])), 'attested')
-  })
-
-  for (const slot of ['sCreatePre', 'sCreatePost', 'sPreProbe'] as const)
-    it(`clean twin: ${slot} naming an uncovered table rejects truncated; the canary never confirms`, () => {
-      const twin = withOmittingSpanRead(seedInput(), slot)
-      assert.equal(attest(twin), TRUNCATED)
-      assert.equal(createKernel().evaluateTenancyCanary(twin).confirmed, false)
-    })
-})
-
 describe('pmr-d6581f3c532d: the create-binding corpus pin replays to a rejection with a truncated span', () => {
   const PIN = 'r305-pmr-d6581f3c532d-create-binding-omitted-table-fp'
   const c = JSON.parse(
@@ -238,8 +146,7 @@ describe('pmr-d6581f3c532d: the create-binding corpus pin replays to a rejection
     assert.equal(c.side, 'fp')
     assert.equal(c.expected.confirmed, false)
     const input = corpusTenancyInput(c)
-    assert.equal(attest(input), TRUNCATED)
-    assert.equal(createKernel().evaluateTenancyCanary(input).confirmed, false)
+    assert.equal(judgeRecordedTenancy(input).confirmed, false)
   })
 })
 

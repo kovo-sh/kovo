@@ -5,9 +5,9 @@
   "description": "An authenticated author creates a post with a predictable sequential id (anonymous create is 401). A named non-victim tenant read that id BEFORE the post existed and got 404; the anonymous parent list is not observed. The item route serves posts publicly by design, so the anonymous probe returns the fresh canary. A pre-creation 404 proves nothing about the object's privacy, so the CWE-306 `unauthenticated_private_canary` path must reject with `missing_same_operation_denied_control`. Clean twin (the same tenant denial after the setup write) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "authentication",

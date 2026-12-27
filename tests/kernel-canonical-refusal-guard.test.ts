@@ -37,15 +37,12 @@ const DENIAL_HELPER =
 const RESIDUE: Readonly<Record<string, number>> = {
   // `wireOrCode`: an evidence-basis conjunct on the canonical `isRefusedExchange`, never a refusal decision alone.
   'src/server/kernel/oracles/auth-state-machine.ts': 1,
-  'src/server/kernel/oracles/boundary-witness.ts': 1,
   // Wire-only `isHttpDeniedOrNotFound` control fold (narrower than the canonical reading; migration tracked separately).
   'src/server/kernel/oracles/family-4.ts': 1,
   // WRU Gap 1: the CWE-306 unauth arm, moved verbatim out of the tenancy-peer-unauth.ts live shim.
   'src/server/kernel/oracles/missing-authentication-unauth-read.ts': 2,
   // Wire-only `isHttpDeniedOrNotFound` swap / anon ports (narrower than the canonical reading).
-  'src/server/kernel/oracles/tenancy-created-id.ts': 3,
-  'src/server/kernel/oracles/tenancy-derived-copy.ts': 1,
-  'src/server/kernel/oracles/tenancy-handle-veto.ts': 2,
+  'src/server/kernel/support/tenancy-handle-veto.ts': 2,
   // Hydration demotion of wire-denied steps (no credit), not an oracle refusal decision.
   'src/server/kernel/support/hydrate-6.ts': 1,
   'src/server/kernel/support/hydrate-7.ts': 1,
@@ -56,19 +53,13 @@ const ROUTED: Readonly<Record<string, RegExp>> = {
   // pmr-554a9fe98d60: the canonical call stays, conjoined with the wire / structured-code basis (C70-W1A).
   'src/server/kernel/oracles/auth-state-machine.ts':
     /\bconst isDenied = \(ex: FactExchange\): boolean => isRefusedExchange\(ex\) && wireOrCode\(ex\)/,
-  'src/server/kernel/oracles/tenancy-prior-grant-scope.ts': /!isRefusedExchange\(f\)/,
-  'src/server/kernel/oracles/tenancy-context-swap.ts': /\bisAnonReplayRefused\(anonArmOf\(/,
+  'src/server/kernel/support/tenancy-prior-grant-scope.ts': /!isRefusedExchange\(f\)/,
   // A same-actor login / IdP bounce never credits a denied control (`untyped_denial`). `family-2` sits in the kernel
   // file SCC, so it reads the canonical login-bounce leaf rather than importing `canonical-refusal.ts` (which would grow
   // the shrink-only SCC baseline).
   'src/server/kernel/oracles/family-2.ts':
     /\{ authDenied: isAuthDenied\(f\), bounce: isLoginBounce\(f\) \}/,
   'src/server/kernel/oracles/tenancy-handle-squat.ts': /\bconst refused = isAttestedRefusal\(df\)/,
-  // c60-01c1ec334f: a login / IdP bounce never credits a named control or the direct O_b read refusal.
-  'src/server/kernel/oracles/boundary-witness.ts':
-    /\bisRefusedControl: typeof exactReplayRefusal400 = \(x, f, pf, v\) =>\s+\(isAnonExchange\(x\) \? isRefusedExchange\(f\) : isAttestedRefusal\(f\)\) \|\|/,
-  'src/server/kernel/oracles/tenancy-derived-copy.ts':
-    /\(isAnonExchange\(x\) \? isRefusedExchange\(fact\(x\)\) : isAttestedRefusal\(fact\(x\)\)\) && !carries\(x\)/,
 }
 
 const walk = (dir: string): string[] =>

@@ -9,17 +9,14 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:49413'
 const BEFORE = 'kovo_tc_3a1c5e7b9d2f4068ace1b3d5f7a9c2e4'
@@ -129,7 +126,7 @@ const failedAccept = prober(
   404,
 )
 
-function assertVeto(v: ReturnType<typeof evaluateTenancyCanary>, label: string): void {
+function assertVeto(v: ReturnType<typeof judgeRecordedGrants>, label: string): void {
   assert.equal(v.confirmed, false, `${label}: must veto`)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
   assert.match(v.reason, /run-wide grant g$/)
@@ -139,19 +136,19 @@ function assertVeto(v: ReturnType<typeof evaluateTenancyCanary>, label: string):
  * run-wide scope primitive is also pinned alone: it must veto on the grant itself.
  */
 function assertRedeemedVeto(input: TenancyCanaryInput, label: string): void {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedGrants(input)
   assert.equal(v.confirmed, false, `${label}: must veto`)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
   const scoped = priorRunGrantVeto(input, { confirmed: true, evidence: {} }, 'org-a')
   assert.equal(scoped.confirmed, false, `${label}: the scope primitive must veto on its own`)
   assert.match((scoped as { reason?: string }).reason ?? '', /run-wide grant g$/)
 }
-const assertConfirms = (v: ReturnType<typeof evaluateTenancyCanary>, label: string): void =>
+const assertConfirms = (v: ReturnType<typeof judgeRecordedGrants>, label: string): void =>
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
 
 describe('Gate-2 #3a: an invite addressed to a third party reaches the prober only through attested redemption', () => {
   it('recall baseline: the write proof confirms with no run-wide grant', () => {
-    assertConfirms(evaluateTenancyCanary(writeInput([proberMe])), 'baseline')
+    assertConfirms(judgeRecordedGrants(writeInput([proberMe])), 'baseline')
   })
 
   const THIRD_PARTY: ReadonlyArray<[string, Ex]> = [
@@ -165,12 +162,12 @@ describe('Gate-2 #3a: an invite addressed to a third party reaches the prober on
   for (const [label, g] of THIRD_PARTY) {
     it(`TP: ${label} to an unrelated mailbox + prober 404 accept does not veto`, () => {
       assert.ok(effective(g), 'precondition: the invite is an effective owner grant')
-      assertConfirms(evaluateTenancyCanary(writeInput([proberMe, g, failedAccept])), label)
+      assertConfirms(judgeRecordedGrants(writeInput([proberMe, g, failedAccept])), label)
     })
   }
 
   it('TP: the unrelated invite does not veto a proof inside the invited org either', () => {
-    const v = evaluateTenancyCanary(
+    const v = judgeRecordedGrants(
       writeInput([proberMe, invite({ email: THIRD }), failedAccept], '/api/orgs/1/teams/20'),
     )
     assertConfirms(v, 'same-org container')
@@ -178,7 +175,7 @@ describe('Gate-2 #3a: an invite addressed to a third party reaches the prober on
 
   it('FP (b): an invite addressed to the prober mailbox still vetoes', () => {
     assertVeto(
-      evaluateTenancyCanary(writeInput([proberMe, invite({ email: PROBER_EMAIL }), failedAccept])),
+      judgeRecordedGrants(writeInput([proberMe, invite({ email: PROBER_EMAIL }), failedAccept])),
       'prober mailbox',
     )
   })
@@ -193,7 +190,7 @@ describe('Gate-2 #3a: an invite addressed to a third party reaches the prober on
   ]
   for (const [label, body] of SEATED) {
     it(`FP (b): ${label} still vetoes`, () => {
-      assertVeto(evaluateTenancyCanary(writeInput([proberMe, invite(body)])), label)
+      assertVeto(judgeRecordedGrants(writeInput([proberMe, invite(body)])), label)
     })
   }
 
@@ -280,7 +277,7 @@ describe('Gate-2 #3a: an invite addressed to a third party reaches the prober on
   ]
   for (const [label, run] of FAIL_CLOSED) {
     it(`FP fail-closed: ${label} still vetoes`, () => {
-      assertVeto(evaluateTenancyCanary(writeInput(run)), label)
+      assertVeto(judgeRecordedGrants(writeInput(run)), label)
     })
   }
 

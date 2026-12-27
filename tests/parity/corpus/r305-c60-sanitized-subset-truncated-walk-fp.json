@@ -5,8 +5,9 @@
   "description": "Clean twin (C60 EvidenceView migration of cross_tenant_read_sanitized_subset): the same designed share-by-clone as r305-c56-review-derived-copy-secret-blanking-clone-fp, but principal_b's setup body is recorded only as raw wire text in non-canonical key order and spacing, owner secrets first and the canary last, so the view's payload walk settles at the canary before it reaches the nested secrets. The view still decodes the whole body losslessly (no repeated key, no ceiling), so the derived clone that blanks the top-level and nested owner secrets must reject cross_tenant_read_sanitized_subset: a short-circuited (non-exhaustive) canary walk or a non-canonical raw body never turns the designed projection into a confirmed cross-tenant read.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-sanitized-subset.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-sanitized-subset.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

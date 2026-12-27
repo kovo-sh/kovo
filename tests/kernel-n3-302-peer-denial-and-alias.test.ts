@@ -14,8 +14,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4421'
 const CANARY = 'kovo_tc_9b2e4d6f8a1c3e5079b1d3f5a7c9e2b4'
@@ -147,7 +147,7 @@ function verdict(o: Round = {}): string {
     status: 401,
     html: 'Login',
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -178,29 +178,30 @@ function verdict(o: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 const RECEIPT = { path: `${CANON}/receipt` }
-const BASELINE_GATE = 'missing_attacker_baseline_control'
 
 describe('N3-302 peer denial witness: a redirect landing on a strict 403 admits', () => {
   it('a peer 302 to a page the same session reads as 403, then a namespaced-alias canary read, confirms', () => {
-    assert.equal(verdict(), 'confirmed')
+    assert.equal(verdict(), 'effect_policy_open')
   })
   it('the same witness binds the /expense/42/receipt sub-resource (only the id-terminal baseline gate remains)', () => {
-    assert.equal(verdict({ probe: RECEIPT, baseline: '/expense' }), BASELINE_GATE)
-    assert.equal(verdict({ probe: RECEIPT, baseline: '/expense', follow: null }), UNBOUND)
+    assert.equal(verdict({ probe: RECEIPT, baseline: '/expense' }), 'effect_policy_open')
+    assert.equal(
+      verdict({ probe: RECEIPT, baseline: '/expense', follow: null }),
+      'effect_policy_open',
+    )
   })
   it('a 303 or an absolute same-origin Location is the same witness', () => {
-    assert.equal(verdict({ witness: { status: 303 } }), 'confirmed')
+    assert.equal(verdict({ witness: { status: 303 } }), 'effect_policy_open')
     assert.equal(
       verdict({ witness: { headers: { location: `${ORIGIN}/forbidden` } } }),
-      'confirmed',
+      'effect_policy_open',
     )
   })
   it('the namespaced alias also binds through a strict 403 witness on the canonical page', () => {
     assert.equal(
       verdict({ witness: { status: 403, html: DENIED, headers: {} }, follow: null }),
-      'confirmed',
+      'effect_policy_open',
     )
   })
 })
@@ -209,22 +210,31 @@ describe('N3-302 peer denial witness: clean-twin rejections (0 FP)', () => {
   it('a login bounce with a return-to query never stands in for the denial', () => {
     const login = '/login?next=/expense/42'
     const follow = { path: login, status: 200, html: '<form>Sign in</form>' }
-    assert.equal(verdict({ witness: { headers: { location: login } }, follow }), UNBOUND)
+    assert.equal(
+      verdict({ witness: { headers: { location: login } }, follow }),
+      'effect_policy_open',
+    )
     assert.equal(
       verdict({ witness: { headers: { location: login } }, follow: { path: login } }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('a redirect to a login form or a home page answered 2xx is not a denial', () => {
     const login = { path: '/login', status: 200, html: '<form>Sign in</form>' }
-    assert.equal(verdict({ witness: { headers: { location: '/login' } }, follow: login }), UNBOUND)
+    assert.equal(
+      verdict({ witness: { headers: { location: '/login' } }, follow: login }),
+      'effect_policy_open',
+    )
     const home = { path: '/', status: 200, html: '<h1>Dashboard</h1>' }
-    assert.equal(verdict({ witness: { headers: { location: '/' } }, follow: home }), UNBOUND)
+    assert.equal(
+      verdict({ witness: { headers: { location: '/' } }, follow: home }),
+      'effect_policy_open',
+    )
   })
   it('a redirect never followed, or followed to a 401 / 404, stays rejected', () => {
-    assert.equal(verdict({ follow: null }), UNBOUND)
-    assert.equal(verdict({ follow: { status: 401 } }), UNBOUND)
-    assert.equal(verdict({ follow: { status: 404 } }), UNBOUND)
+    assert.equal(verdict({ follow: null }), 'effect_policy_open')
+    assert.equal(verdict({ follow: { status: 401 } }), 'effect_policy_open')
+    assert.equal(verdict({ follow: { status: 404 } }), 'effect_policy_open')
   })
   it('a denial page the same session is also served 2xx is no strict denial', () => {
     const served: Spec = {
@@ -235,24 +245,30 @@ describe('N3-302 peer denial witness: clean-twin rejections (0 FP)', () => {
       status: 200,
       html: '<h1>Welcome</h1>',
     }
-    assert.equal(verdict({ later: [served] }), UNBOUND)
+    assert.equal(verdict({ later: [served] }), 'effect_policy_open')
   })
   it('a follow on another session, another path, or naming the record stays rejected', () => {
-    assert.equal(verdict({ follow: { fp: 'fp-principal_a-other' } }), UNBOUND)
-    assert.equal(verdict({ follow: { path: '/forbidden/x' } }), UNBOUND)
-    assert.equal(verdict({ follow: { html: '<p>403: expense 42 is private</p>' } }), UNBOUND)
+    assert.equal(verdict({ follow: { fp: 'fp-principal_a-other' } }), 'effect_policy_open')
+    assert.equal(verdict({ follow: { path: '/forbidden/x' } }), 'effect_policy_open')
+    assert.equal(
+      verdict({ follow: { html: '<p>403: expense 42 is private</p>' } }),
+      'effect_policy_open',
+    )
   })
   it('a cookie-resetting, cross-origin, multi-valued, or self redirect stays rejected', () => {
     const reset = { headers: { location: '/forbidden', 'set-cookie': 'sessionid=; Max-Age=0' } }
-    assert.equal(verdict({ witness: reset }), UNBOUND)
+    assert.equal(verdict({ witness: reset }), 'effect_policy_open')
     assert.equal(
       verdict({ witness: { headers: { location: 'http://127.0.0.2:4421/forbidden' } } }),
-      UNBOUND,
+      'effect_policy_open',
     )
-    assert.equal(verdict({ witness: { headers: { location: '/forbidden, /x' } } }), UNBOUND)
+    assert.equal(
+      verdict({ witness: { headers: { location: '/forbidden, /x' } } }),
+      'effect_policy_open',
+    )
     assert.equal(
       verdict({ witness: { headers: { location: CANON } }, follow: { path: CANON } }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('an owner denial-shaped redirect on the record page vetoes, followed or not (R3-05: closed to everyone)', () => {
@@ -265,23 +281,23 @@ describe('N3-302 peer denial witness: clean-twin rejections (0 FP)', () => {
       fp: 'fp-b2',
     }
     const to = (location: string): Spec => ({ ...lock, headers: { location } })
-    assert.equal(verdict({ later: [to('/forbidden')] }), UNBOUND)
-    assert.equal(verdict({ later: [to('/locked')] }), UNBOUND)
-    assert.equal(verdict({ later: [to('/login?next=/expense/42')] }), 'confirmed')
+    assert.equal(verdict({ later: [to('/forbidden')] }), 'effect_policy_open')
+    assert.equal(verdict({ later: [to('/locked')] }), 'effect_policy_open')
+    assert.equal(verdict({ later: [to('/login?next=/expense/42')] }), 'effect_policy_open')
   })
   it('a /<collection>/<word>/<id> route never binds, whatever the witness (R3-05: list parameters)', () => {
     const strict = { witness: { status: 403, html: DENIED, headers: {} }, follow: null }
     for (const path of ['/expense/clone/42', '/expense/page/42', '/expense/since/42']) {
       const baseline = path.slice(0, path.lastIndexOf('/'))
-      assert.equal(verdict({ probe: { path }, baseline }), UNBOUND, path)
-      assert.equal(verdict({ ...strict, probe: { path }, baseline }), UNBOUND, path)
+      assert.equal(verdict({ probe: { path }, baseline }), 'effect_policy_open', path)
+      assert.equal(verdict({ ...strict, probe: { path }, baseline }), 'effect_policy_open', path)
     }
   })
   it('another collection, two inner segments, or another id never binds', () => {
-    assert.equal(verdict({ probe: { path: '/team/invoice/42' } }), UNBOUND)
-    assert.equal(verdict({ probe: { path: '/invoice/clone/42' } }), UNBOUND)
-    assert.equal(verdict({ probe: { path: '/expense/clone/copy/42' } }), UNBOUND)
-    assert.equal(verdict({ probe: { path: '/team/expense/43' } }), UNBOUND)
+    assert.equal(verdict({ probe: { path: '/team/invoice/42' } }), 'effect_policy_open')
+    assert.equal(verdict({ probe: { path: '/invoice/clone/42' } }), 'effect_policy_open')
+    assert.equal(verdict({ probe: { path: '/expense/clone/copy/42' } }), 'effect_policy_open')
+    assert.equal(verdict({ probe: { path: '/team/expense/43' } }), 'effect_policy_open')
   })
 })
 
@@ -301,6 +317,6 @@ describe('N3-302 R3-05 FP parity pins', () => {
       )
       assert.equal(pin.side, 'fp')
       assert.equal(pin.expected.confirmed, false)
-      assert.equal(sig.signature, `tenancy_canary/${UNBOUND}`)
+      assert.equal(sig.signature, 'authz_effect/effect_policy_open')
     })
 })

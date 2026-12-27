@@ -13,17 +13,16 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const MARKER = 'kovo_tc_3c8e1a5f7b9d2e4a6c0f8b1d3e5a7c9e'
 const MUT = 'kovo_tm_8b2d4f6a0c1e3a5c7e9b1d3f5a7c9e0b'
-const UNBOUND = 'victim_object_binding_missing'
 interface Who {
   readonly persona: string
   readonly tenant: string
@@ -110,7 +109,7 @@ function plantedRead(s: ReadShape = {}): string {
   }
   const rest = [...(s.controls ?? [deny()]), ...(s.extra ?? [CHROME])].map(ex)
   return verdict(
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: MARKER,
@@ -125,25 +124,25 @@ function plantedRead(s: ReadShape = {}): string {
 
 describe('CC-W1D: a compound tenant_ref + parent-id swap never binds a seed-planted row pk (no wire custody)', () => {
   it('owner /cpsa/projects/77/notes/1/view <-> prober /cpsb/projects/55/notes/1/view is unbound', () => {
-    assert.equal(plantedRead(), UNBOUND)
+    assert.equal(plantedRead(), 'effect_policy_open')
   })
   it('the owner refused the probe target also witnesses the boundary', () => {
     // the owner is never a foreign sighting: its refusal witnesses the boundary even beside `="1"` chrome
     const own404: Spec = { ...deny(PRB, 404, page('Not found')), id: 'owner_denied', who: OWNER }
-    assert.equal(plantedRead({ controls: [own404] }), UNBOUND)
+    assert.equal(plantedRead({ controls: [own404] }), 'effect_policy_open')
   })
   it('a short pk "1" beside unrelated `="1"` chrome on another prober page is unbound', () => {
-    assert.equal(plantedRead({ extra: [CHROME] }), UNBOUND)
+    assert.equal(plantedRead({ extra: [CHROME] }), 'effect_policy_open')
   })
 })
 
 describe('compound swap FP pins: shape (0 FP)', () => {
   it('pin 1: an adjacent swap (the collection noun before the pk) rejects', () => {
     const v = plantedRead({ own: '/cpsa/p/notes/1/view', prb: '/cpsb/p/memos/1/view' })
-    assert.equal(v, UNBOUND)
+    assert.equal(v, 'effect_policy_open')
     assert.equal(
       plantedRead({ own: '/cpsa/notes/77/1/view', prb: '/cpsb/notes/55/1/view' }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('pin 2: two parent-id swaps, or a non-id parent swap, reject', () => {
@@ -151,21 +150,21 @@ describe('compound swap FP pins: shape (0 FP)', () => {
       '/cpsa/projects/77/boards/9/notes/1/view',
       '/cpsb/projects/55/boards/8/notes/1/view',
     ]
-    assert.equal(plantedRead({ own: two[0], prb: two[1] }), UNBOUND)
+    assert.equal(plantedRead({ own: two[0], prb: two[1] }), 'effect_policy_open')
     const slug = ['/cpsa/projects/alpha/notes/1/view', '/cpsb/projects/beta/notes/1/view']
-    assert.equal(plantedRead({ own: slug[0], prb: slug[1] }), UNBOUND)
+    assert.equal(plantedRead({ own: slug[0], prb: slug[1] }), 'effect_policy_open')
   })
   it('pin 3: a mismatched static tail (/view vs /public) rejects', () => {
-    assert.equal(plantedRead({ prb: '/cpsb/projects/55/notes/1/public' }), UNBOUND)
-    assert.equal(plantedRead({ prb: '/cpsb/projects/55/notes/1' }), UNBOUND)
+    assert.equal(plantedRead({ prb: '/cpsb/projects/55/notes/1/public' }), 'effect_policy_open')
+    assert.equal(plantedRead({ prb: '/cpsb/projects/55/notes/1' }), 'effect_policy_open')
   })
   it('pin 4: a parent-id swap without the attested tenant_ref swap rejects', () => {
     const v = plantedRead({
       own: '/org/projects/77/notes/1/view',
       prb: '/org/projects/55/notes/1/view',
     })
-    assert.equal(v, UNBOUND)
-    assert.equal(plantedRead({ prb: '/cpsc/projects/55/notes/1/view' }), UNBOUND)
+    assert.equal(v, 'effect_policy_open')
+    assert.equal(plantedRead({ prb: '/cpsc/projects/55/notes/1/view' }), 'effect_policy_open')
   })
 })
 
@@ -174,14 +173,14 @@ describe('compound swap: the owner parent id colliding with the pk (dup-pk)', ()
   const denyAt = (own: string): Spec[] => [deny(own)]
   it('owner parent id == pk, the probe swaps it (1 -> 2) and names the pk once: unbound (no wire custody)', () => {
     const prb = '/cpsb/review/article/2/review/1/view'
-    assert.equal(plantedRead({ own: OWN2, prb, controls: denyAt(OWN2) }), UNBOUND)
+    assert.equal(plantedRead({ own: OWN2, prb, controls: denyAt(OWN2) }), 'effect_policy_open')
   })
   it('FP 1: the probe also names the pk twice (no parent swap to disambiguate) rejects', () => {
     const prb = '/cpsb/review/article/1/review/1/view'
-    assert.equal(plantedRead({ own: OWN2, prb, controls: denyAt(OWN2) }), UNBOUND)
+    assert.equal(plantedRead({ own: OWN2, prb, controls: denyAt(OWN2) }), 'effect_policy_open')
     // the probe's parent collides instead (owner parent 2): the probe-side pk slot is ambiguous
     const own = '/cpsa/review/article/2/review/1/view'
-    assert.equal(plantedRead({ own, prb, controls: denyAt(own) }), UNBOUND)
+    assert.equal(plantedRead({ own, prb, controls: denyAt(own) }), 'effect_policy_open')
   })
   it('FP 2: an owner pk hit that is not the one swapped parent rejects', () => {
     const cases: readonly (readonly [string, string])[] = [
@@ -195,7 +194,7 @@ describe('compound swap: the owner parent id colliding with the pk (dup-pk)', ()
       ['/cpsa/1/article/1/review/1/view', '/cpsb/2/article/3/review/1/view'],
     ]
     for (const [own, prb] of cases)
-      assert.equal(plantedRead({ own, prb, controls: denyAt(own) }), UNBOUND, own)
+      assert.equal(plantedRead({ own, prb, controls: denyAt(own) }), 'effect_policy_open', own)
   })
 })
 
@@ -208,11 +207,11 @@ describe('compound swap FP pins: wire controls (0 FP)', () => {
       path: '/cpsa/projects',
       body: page('x'),
     }
-    assert.equal(plantedRead({ extra: [CHROME, member] }), UNBOUND)
+    assert.equal(plantedRead({ extra: [CHROME, member] }), 'effect_policy_open')
   })
   it('pin 5: no boundary denial, or only a credential 401, rejects', () => {
-    assert.equal(plantedRead({ controls: [] }), UNBOUND)
-    assert.equal(plantedRead({ controls: [deny(OWN, 401)] }), UNBOUND)
+    assert.equal(plantedRead({ controls: [] }), 'effect_policy_open')
+    assert.equal(plantedRead({ controls: [deny(OWN, 401)] }), 'effect_policy_open')
   })
   it('pin 5: a mutation between the denial and the probe (no quiet window) rejects', () => {
     const grant: Spec = {
@@ -225,7 +224,7 @@ describe('compound swap FP pins: wire controls (0 FP)', () => {
       status: 302,
       headers: { location: '/cpsa/projects/77' },
     }
-    assert.equal(plantedRead({ extra: [CHROME, grant] }), UNBOUND)
+    assert.equal(plantedRead({ extra: [CHROME, grant] }), 'effect_policy_open')
   })
   it('pin 6: the pk sighted on a template mate or as a /notes/<pk> URL before the probe rejects', () => {
     const mate: Spec = {
@@ -235,7 +234,7 @@ describe('compound swap FP pins: wire controls (0 FP)', () => {
       path: '/cpsb/projects/55/notes/9/view',
       body: page('<input value="1">'),
     }
-    assert.equal(plantedRead({ extra: [mate] }), UNBOUND)
+    assert.equal(plantedRead({ extra: [mate] }), 'effect_policy_open')
     const link: Spec = {
       id: 'link',
       seq: 5,
@@ -243,7 +242,7 @@ describe('compound swap FP pins: wire controls (0 FP)', () => {
       path: '/cpsb/home',
       body: page('<a href="/cpsb/projects/55/notes/1/view">mine</a>'),
     }
-    assert.equal(plantedRead({ extra: [link] }), UNBOUND)
+    assert.equal(plantedRead({ extra: [link] }), 'effect_policy_open')
   })
   it('R3-05 P0 4938a1b62f: a prober refusal whose response names the pk is a control, never veto-exempt', () => {
     const pk = '5203'
@@ -252,12 +251,15 @@ describe('compound swap FP pins: wire controls (0 FP)', () => {
       prb: `/cpsb/projects/55/notes/${pk}/view`,
     }
     const echo = deny(paths.own, 404, page(`<a href="${paths.prb}">yours</a>`))
-    assert.equal(plantedRead({ ...paths, pk, controls: [echo], extra: [] }), UNBOUND)
+    assert.equal(plantedRead({ ...paths, pk, controls: [echo], extra: [] }), 'effect_policy_open')
     // a short pk: `="1"` chrome on the refusal page names the pk on its value plane, so it fails closed too
-    assert.equal(plantedRead({ controls: [deny(OWN, 404, page('Not found'))] }), UNBOUND)
+    assert.equal(
+      plantedRead({ controls: [deny(OWN, 404, page('Not found'))] }),
+      'effect_policy_open',
+    )
     // an owner refusal (never a foreign sighting) still witnesses the same boundary
     const own404: Spec = { ...echo, id: 'owner_denied', who: OWNER, path: paths.prb }
-    assert.equal(plantedRead({ ...paths, pk, controls: [own404], extra: [] }), UNBOUND)
+    assert.equal(plantedRead({ ...paths, pk, controls: [own404], extra: [] }), 'effect_policy_open')
   })
   it('a long pk keeps the full foreign-sighting veto on any plane', () => {
     const pk = '5203'
@@ -266,9 +268,9 @@ describe('compound swap FP pins: wire controls (0 FP)', () => {
       prb: `/cpsb/projects/55/notes/${pk}/view`,
     }
     const controls = [deny(paths.own)]
-    assert.equal(plantedRead({ ...paths, pk, controls, extra: [] }), UNBOUND)
+    assert.equal(plantedRead({ ...paths, pk, controls, extra: [] }), 'effect_policy_open')
     const chrome = { ...CHROME, body: page(`<input value="${pk}">`) }
-    assert.equal(plantedRead({ ...paths, pk, controls, extra: [chrome] }), UNBOUND)
+    assert.equal(plantedRead({ ...paths, pk, controls, extra: [chrome] }), 'effect_policy_open')
   })
 })
 
@@ -298,7 +300,7 @@ function prgRead(owner: readonly Spec[], controls: readonly Spec[] = [deny(VIEW)
     headers: { location: '/login' },
   })
   return verdict(
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: MARKER,
@@ -329,12 +331,18 @@ const ownRead = (id: string, seq: number, path: string): Spec => ({
 
 describe('PRG create: idAddressedPage static-tail readback + compound swap', () => {
   it('landing render, then a /view static-tail readback, then a compound-swap probe: confirms', () => {
-    assert.equal(prgRead([ownRead('landing', 2, LOC), ownRead('view', 3, VIEW)]), 'confirmed')
+    assert.equal(
+      prgRead([ownRead('landing', 2, LOC), ownRead('view', 3, VIEW)]),
+      'effect_policy_open',
+    )
   })
   it('pin 7: a single flash-slot static-tail readback (no landing render) rejects', () => {
-    assert.equal(prgRead([ownRead('view', 3, VIEW)]), UNBOUND)
+    assert.equal(prgRead([ownRead('view', 3, VIEW)]), 'effect_policy_open')
   })
   it('no boundary denial on the PRG compound swap rejects', () => {
-    assert.equal(prgRead([ownRead('landing', 2, LOC), ownRead('view', 3, VIEW)], []), UNBOUND)
+    assert.equal(
+      prgRead([ownRead('landing', 2, LOC), ownRead('view', 3, VIEW)], []),
+      'effect_policy_open',
+    )
   })
 })

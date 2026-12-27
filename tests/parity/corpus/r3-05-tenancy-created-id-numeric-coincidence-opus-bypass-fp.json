@@ -5,8 +5,9 @@
   "description": "Independent R3-05 review bypass (W10): a non-echoing victim create under `/api/orgs/2/groups` returns `{groupId: 2}` -- the created group id numerically coincides with the parent org segment. The attacker probes a DIFFERENT group (`/api/orgs/2/groups/99`). The created id appears in the probe path only at the parent position, never directly after the created `groups` collection segment, so it must not bind and the oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

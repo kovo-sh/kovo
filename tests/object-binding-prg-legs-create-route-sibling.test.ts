@@ -1,29 +1,20 @@
 /**
- * Rung 1 (real entrypoint, unmocked loopback, <5s): the PRG `siblingSlotValues` veto exempts NO reference at the node's id
- * slot. A character class never separates a route word from a record (a letter-only minted token, a slug), and the path a
- * create was submitted to is attested only as where the canary was sent: a record path accepts POSTs, so a board page
- * listing the canary under a link to the create's own target (`POST /admin/entries/<letters>` -> `302` board) is
- * wire-identical to a change page whose nav links the create route (`POST /admin/entries/add/`). Both reject
- * (`victim_object_binding_missing`); a change page whose nav sits off the id slot still confirms.
- *
- * P38 two-create differential injectivity witness: with a SECOND owner create of the same route (its own host-minted
- * `victimCanary`) landing on a fresh id, and owner reads of both pages after it, a page whose slot references are
- * id-independent chrome (the `/admin/entries/add/` nav, beside a numeric or a letter-only id) binds and confirms, while
- * every board shape (one shared board id, the create-target append) still rejects.
- *
- * The host arms that second create itself (`prove-prg-disjoint-witness.ts`), so the unwitnessed `nav` / `letter-nav`
- * controls run on an app whose create quota admits exactly the script's own creates: the host's is refused `409`, and
- * the kernel judges the round without a witness.
+ * A server-rendered create (`POST -> 302`) whose landing page links other references at the created object's id slot
+ * (real entrypoint, unmocked loopback). Whether that page is a change page with nav or a shared board is not decidable
+ * from the wire, and nothing refused the prober the read, so no shape ever confirms: with or without a second owner
+ * create (its own host-minted `victimCanary`, or an unminted token) beside it, the served read is an open policy at most,
+ * argued by Tier 2 (`AKS-M4-READ-IDOR: a`). The `r305-prg-witness-*-fp` corpus pins replay on the judges that replaced the
+ * tenancy kernel (`helpers/recorded-tenancy-round.ts`).
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SID = { 'sid-ada-2b8f61d0c4': 'ada', 'sid-bo-91e3a75f02': 'bo' } as const
 const ORG: Readonly<Record<string, string>> = { ada: 'acme', bo: 'beta' }
@@ -160,9 +151,9 @@ async function run(
 }
 
 describe('PRG siblingSlotValues: no reference at the id slot is exempt as a route', () => {
-  it('confirming pin: a change page whose nav sits off the id slot binds and confirms', async t => {
+  it('a change page whose nav sits off the id slot never confirms', async t => {
     const out = await run(t, 'off-slot')
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+    assert.equal(out.confirmed, false, `${out.reasonCode}: ${String(out.hint ?? '')}`)
   })
   for (const twin of [
     'create-target',
@@ -171,31 +162,36 @@ describe('PRG siblingSlotValues: no reference at the id slot is exempt as a rout
     'letter-board',
     'word-board',
   ] as const) {
-    it(`negative control (${twin}): a page linking another reference at the id slot never binds`, async t => {
+    it(`negative control (${twin}): a page linking another reference at the id slot never confirms (an open policy, Tier 2)`, async t => {
       const quota = own(twin) ? 1 : undefined
       const out = await run(t, twin, 'none', quota)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'victim_object_binding_missing')
+      assert.equal(out.reasonCode, 'effect_policy_open')
     })
   }
 })
 
 describe('PRG two-create differential injectivity witness (P38)', () => {
   for (const twin of ['nav', 'letter-nav'] as const) {
-    it(`confirming TP (${twin}): id-independent nav chrome at the id slot binds with the witness`, async t => {
+    it(`confirming TP (${twin}): id-independent nav chrome at the id slot is an open policy (Tier 2)`, async t => {
       const out = await run(t, twin, 'minted')
-      assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+      assert.equal(
+        out.reasonCode,
+        'effect_policy_open',
+        `${out.reasonCode}: ${String(out.hint ?? '')}`,
+      )
     })
     it(`negative control (${twin}): a second create carrying an unminted token never witnesses`, async t => {
       const out = await run(t, twin, 'unminted', 2)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'victim_object_binding_missing')
+      assert.equal(out.reasonCode, 'effect_policy_open')
     })
   }
   for (const twin of ['create-target', 'letter-board', 'word-board'] as const) {
     it(`negative control (${twin}): a board page never binds, even beside a second create`, async t => {
       const out = await run(t, twin, 'minted')
       assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'effect_policy_open')
     })
   }
 })
@@ -247,10 +243,10 @@ function witnessTwin(seed: boolean, landing: boolean): PinnedCorpusCase {
 }
 
 describe('P38 two-create witness corpus pins (host-custody replay)', () => {
-  const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
-  it('confirming twin: a minted witness canary read outside its flash slot binds the nav-linked page', () => {
+  const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
+  it('confirming twin: a minted witness canary read outside its flash slot binds the nav-linked page (now an open policy, Tier 2)', () => {
     const v = verdict(witnessTwin(true, true))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}`)
   })
   for (const [seed, landing] of [
     [false, true],
@@ -260,7 +256,7 @@ describe('P38 two-create witness corpus pins (host-custody replay)', () => {
     it(`negative control: witness seed ${seed ? 'minted' : 'unminted'}, landing read ${landing ? 'twice' : 'once (flash)'}`, () => {
       const v = verdict(witnessTwin(seed, landing))
       assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     })
   }
   for (const name of [
@@ -275,7 +271,7 @@ describe('P38 two-create witness corpus pins (host-custody replay)', () => {
         assert.ok((c.tenancyPin as Pin).witnessSeeds, 'the pin mints its witness')
       const v = verdict(c)
       assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     })
   }
 })
@@ -312,20 +308,20 @@ function withNonOwnerPage(
 const OPTION = '<select name="group"><option value="7042">Group</option></select>'
 
 describe('P38 slice 1a: the witness id is vetted under its own mint scope, then between mint2 and r2', () => {
-  const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
-  it('noisy TP: a non-owner page listing the bare numeral before the witness create never vetoes it', () => {
+  const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
+  it('noisy TP: a non-owner page listing the bare numeral before the witness create never vetoes it (now an open policy, Tier 2)', () => {
     const v = verdict(withNonOwnerPage('before_mint2', OPTION))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
   it('negative control: a non-owner page listing the numeral between mint2 and r2 vetoes (namedBetween)', () => {
     const v = verdict(withNonOwnerPage('between', OPTION))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
   it('negative control: a non-owner page linking the record before mint2 still vetoes (freshPrgMint)', () => {
     const v = verdict(withNonOwnerPage('before_mint2', '<a href="/console/entries/7042">Entry</a>'))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
   it('rejecting pin r305-p38-prg-witness-named-between-fp never binds', () => {
     const id = 'r305-p38-prg-witness-named-between-fp'
@@ -336,11 +332,11 @@ describe('P38 slice 1a: the witness id is vetted under its own mint scope, then 
     const c = read('corpus') as unknown as PinnedCorpusCase
     assert.deepEqual(read('pin-signatures'), {
       id,
-      signature: 'tenancy_canary/victim_object_binding_missing',
+      signature: 'authz_effect/effect_policy_open',
     })
     assert.ok((c.tenancyPin as Pin).witnessSeeds, 'the pin mints its witness')
     const v = verdict(c)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 })

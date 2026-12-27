@@ -6,8 +6,9 @@
   "description": "Opus R3-05 P0 bypass pin (okP): the principal_a's own same-numbered record shares only generic record metadata (a created_at from a concurrent seed batch) with the principal_b baseline object; its private field differs. Metadata leaves are never principal_b-private, so verifyBaselineAttribution fails closed with baseline_victim_marker_absent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-peer-binding.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-peer-binding.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

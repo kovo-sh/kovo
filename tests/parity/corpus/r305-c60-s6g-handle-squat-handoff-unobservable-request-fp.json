@@ -7,8 +7,8 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-handle-squat.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/id-segment.ts"
     ],
     "classes": [
       "bola",

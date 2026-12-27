@@ -283,7 +283,7 @@ const OTHER_RESULT = {
 
 function fakeKernel(): BoundKernel {
   return {
-    evaluateTenancyCanary: () => ({ confirmed: false }),
+    judgeRecordedTenancy: () => ({ confirmed: false }),
     evaluateCausalProof: (r: { readonly tag: string }) =>
       r.tag.startsWith('race') ? RACE_RESULT : OTHER_RESULT,
   } as unknown as BoundKernel

@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { hasQueryConflict } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
+import { hasQueryConflict } from '../src/server/kernel/support/canary-object-custody.ts'
 import {
   queryPairsOfPathAndQuery,
   queryRecordOf,

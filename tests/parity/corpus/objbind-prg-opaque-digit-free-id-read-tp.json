@@ -1,11 +1,12 @@
 {
   "id": "objbind-prg-opaque-digit-free-id-read-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-objbind-prg-opaque-id",
-  "description": "Object-binding recall: a server-rendered create `POST /records` is answered `303 Location: /records/rec_MTAwMQ` (a digit-free opaque base64url record id directly below the POST path); the owner reads the show page twice and the anonymous read is refused; tenant-B reads the same page and gets the victim canary. extractPrgRedirectId admits a digit-free id only as the terminal segment directly below the whole POST path.",
+  "description": "Object-binding recall: a server-rendered create `POST /records` is answered `303 Location: /records/rec_MTAwMQ` (a digit-free opaque base64url record id directly below the POST path); the owner reads the show page twice and the anonymous read is refused; tenant-B reads the same page and gets the victim canary. extractPrgRedirectId admits a digit-free id only as the terminal segment directly below the whole POST path. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -33,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "tenancyPin": {
     "mode": "read",

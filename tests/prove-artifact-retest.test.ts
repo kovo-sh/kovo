@@ -440,7 +440,7 @@ test('Gate-4/6 baseline decision truth table: before/after replay decides caller
   assert.equal(d('reproduced', true, true, false).callerCompatibility, 'breaks_callers')
 })
 
-/** Notes API: `vulnerable` serves any authenticated reader, `clean` enforces ownership; `setupStatus` breaks the create. */
+/** Notes API: only the owner reads a note; `vulnerable` also serves a signed-out read; `setupStatus` breaks the create. */
 async function tenantNotesTarget(t: test.TestContext) {
   const state = { mode: 'vulnerable' as 'vulnerable' | 'clean', setupStatus: 201 }
   const sessions: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
@@ -452,8 +452,8 @@ async function tenantNotesTarget(t: test.TestContext) {
   const handle = (req: IncomingMessage, res: ServerResponse, body: string) => {
     const tenant = sessions[String(req.headers['x-session'] ?? '')]
     const url = new URL(req.url ?? '/', 'http://loopback')
-    if (!tenant) return json(res, 401, { error: 'unauthorized' })
-    if (url.pathname === '/api/notes' && req.method === 'POST') {
+    if (!tenant && req.method !== 'GET') return json(res, 401, { error: 'unauthorized' })
+    if (tenant && url.pathname === '/api/notes' && req.method === 'POST') {
       if (state.setupStatus !== 201) return json(res, state.setupStatus, { error: 'unavailable' })
       const note = { id: randomUUID(), tenant, body: String(JSON.parse(body || '{}').body ?? '') }
       notes.set(note.id, note)
@@ -462,8 +462,8 @@ async function tenantNotesTarget(t: test.TestContext) {
     const m = /^\/api\/notes\/([^/]+)$/.exec(url.pathname)
     const note = m ? notes.get(m[1]!) : undefined
     if (!note) return json(res, 404, { error: 'not_found' })
-    if (state.mode === 'clean' && note.tenant !== tenant)
-      return json(res, 403, { error: 'forbidden' })
+    const isHole = state.mode === 'vulnerable' && !tenant
+    if (!isHole && note.tenant !== tenant) return json(res, 403, { error: 'forbidden' })
     return json(res, 200, note)
   }
   const srv = createServer((req, res) => {
@@ -481,7 +481,9 @@ async function tenantNotesTarget(t: test.TestContext) {
 const TENANCY_SCRIPT = `
   const canary = kovo.mint('victimCanary');
   const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+  await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: 'draft' } });
+  await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id });
+  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 
 test('retest: a 503 victim setup settles inconclusive (glue), never `fixed`; clean twin still refutes', async t => {

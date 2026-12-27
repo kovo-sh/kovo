@@ -5,8 +5,9 @@
   "description": "R3-05 P0 fix-forward clean twin (DJ-GFT-S1 echo). principal_b sends `GET /api/clients?shareRef=kxpmqrlwzt -> 403` (a digit-free, short, all-lowercase URL token: not handle-grade by its URL spelling) whose error body issues the DISTINCT random mixed-case handle `KxPmQrLwZt` with the same case-fold; principal_a then reads the loan carrying `shareRef=KxPmQrLwZt`. Echo subtraction grades the response-side spelling too, so the body's handle is never stripped as an echo and the read rejects `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/refusal-request-echo.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/refusal-request-echo.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -81,9 +81,7 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
  * Shrink-only `PARKED-LOOPBACK-TP` ledger for parked cases that predate the rule, keyed by suite stem
  * (`tests/<stem>.test.ts`) -> exact parked-case count. Zero new stems; un-parking a case means shrinking its count.
  */
-const LEGACY_DEBT: Readonly<Record<string, number>> = {
-  'tenancy-b10a-third-tenant-control-loopback-twin': 1,
-}
+const LEGACY_DEBT: Readonly<Record<string, number>> = {}
 const DEBT_ANNOTATION = /kovo-twin-debt:\s*([a-z-]+:[a-z][\w-]*)/
 
 interface Hit {

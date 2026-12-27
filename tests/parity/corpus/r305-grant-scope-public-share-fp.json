@@ -5,10 +5,11 @@
   "description": "R305-GRANT-02 rejecting FP (tenancy_canary): a sibling worker's tenant-a owner publishes a public share of the proof's own annotation (4101). Public / wildcard shares of the proof resource always veto. Must fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/authz/wire-rbac-core.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

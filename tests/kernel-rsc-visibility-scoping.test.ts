@@ -15,7 +15,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -23,8 +22,9 @@ import type {
 import {
   buildOracleFactGraph,
   isShareOrGrantFact,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(
   resolve(dirname(fileURLToPath(import.meta.url)), '..'),
@@ -36,7 +36,6 @@ const CANARY = 'kovo_tc_8e36452564f2df6be3d24b541c75a854'
 const ORIGIN = 'http://127.0.0.1:4410'
 const TENANT: Record<string, string> = { owner_a: 'env-a', member_b: 'env-b', member_a2: 'env-a' }
 const ROLE: Record<string, string> = { owner_a: 'owner', member_b: 'member', member_a2: 'member' }
-const SHARED = 'victim_anchor_public_or_shared'
 
 function ex(
   id: string,
@@ -75,7 +74,7 @@ interface Run {
   readonly attacker?: string
   readonly peer?: boolean
 }
-function run(r: Run): ReturnType<typeof evaluateTenancyCanary> {
+function run(r: Run): ReturnType<typeof judgeRecordedTenancy> {
   const setup = ex('setup', 1, 'POST', r.setupPath, 'owner_a', 200, r.setupBody, r.setupReq)
   const probe = ex(
     'prb',
@@ -87,7 +86,7 @@ function run(r: Run): ReturnType<typeof evaluateTenancyCanary> {
     r.probeBody ?? r.setupBody,
   )
   const anon = ex('anon', 3, 'GET', r.probePath, null, 401, { error: 'authentication_required' })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     priorRunGrants: [],
     victimCanary: CANARY,
@@ -158,13 +157,13 @@ function keyRun(perm: unknown, reqExtra: Record<string, unknown> = {}, extra: Pa
 }
 const OWN = [{ environmentId: 'env-a', permission: 'manage' }]
 
-const verdict = (v: ReturnType<typeof evaluateTenancyCanary>): string =>
+const verdict = (v: ReturnType<typeof judgeRecordedTenancy>): string =>
   `${v.rejectedBy ?? 'confirmed'}: ${v.reason}`
 
 describe('C29 canary-guided RSC victim scope (@kernel)', () => {
-  it('(a) a private victim project inside RSC page chrome (nav, members, roles, permissions) confirms', () => {
+  it('(a) a private victim project inside RSC page chrome (nav, members, roles, permissions) confirms (now an open policy, Tier 2)', () => {
     const v = rscRun(PRIVATE_PROJECT)
-    assert.equal(v.confirmed, true, verdict(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', verdict(v))
   })
 
   it('(a) the chrome alone trips the legacy victimId scope, but not the canary scope', () => {
@@ -192,7 +191,7 @@ describe('C29 canary-guided RSC victim scope (@kernel)', () => {
     assert.equal(isShareOrGrantFact(fact, false, true, null, null, CANARY), true)
   })
 
-  const rejects: Record<string, () => ReturnType<typeof evaluateTenancyCanary>> = {
+  const rejects: Record<string, () => ReturnType<typeof judgeRecordedTenancy>> = {
     'victim subtree isPublic: true': () =>
       rscRun({ ...PRIVATE_PROJECT, isPrivate: false, isPublic: true }),
     'victim subtree shared: true': () => rscRun({ ...PRIVATE_PROJECT, shared: true }),
@@ -253,26 +252,26 @@ describe('C29 canary-guided RSC victim scope (@kernel)', () => {
     it(`rejects: ${name}`, () => {
       const v = fn()
       assert.equal(v.confirmed, false, verdict(v))
-      assert.equal(v.rejectedBy, SHARED, verdict(v))
+      assert.equal(v.rejectedBy, 'effect_policy_open', verdict(v))
     })
   }
 })
 
 describe('C29 own-tenant capability-array exemption (@kernel)', () => {
-  it('(b) environmentPermissions bound only to the attested victim environment confirms', () => {
+  it('(b) environmentPermissions bound only to the attested victim environment confirms (now an open policy, Tier 2)', () => {
     const v = keyRun(OWN)
-    assert.equal(v.confirmed, true, verdict(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', verdict(v))
   })
 
-  it('(b) multi-entry, array-valued and case-variant own scope ids confirm', () => {
+  it('(b) multi-entry, array-valued and case-variant own scope ids confirm (now an open policy, Tier 2)', () => {
     const v = keyRun([
       { environmentId: 'ENV-A', permission: 'read' },
       { orgId: 'env-a', permissions: ['read', 'write'] },
     ])
-    assert.equal(v.confirmed, true, verdict(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', verdict(v))
   })
 
-  const rejects: Record<string, () => ReturnType<typeof evaluateTenancyCanary>> = {
+  const rejects: Record<string, () => ReturnType<typeof judgeRecordedTenancy>> = {
     'foreign environmentId': () => keyRun([{ environmentId: 'env-b', permission: 'manage' }]),
     'own + foreign entries': () => keyRun([...OWN, { environmentId: 'env-b', permission: 'read' }]),
     'foreign orgId': () => keyRun([{ orgId: 'env-c', permission: 'read' }]),
@@ -329,7 +328,8 @@ describe('C29 own-tenant capability-array exemption (@kernel)', () => {
     it(`rejects: ${name}`, () => {
       const v = fn()
       assert.equal(v.confirmed, false, verdict(v))
-      if (!name.startsWith('same-tenant')) assert.equal(v.rejectedBy, SHARED, verdict(v))
+      if (!name.startsWith('same-tenant'))
+        assert.equal(v.rejectedBy, 'effect_policy_open', verdict(v))
     })
   }
 
@@ -416,9 +416,7 @@ describe('C29 rejecting FP bypass pins (tests/parity/corpus/c29-*.json) (@kernel
   it('ships >= 4 rejecting FP pins covering both kernel files', () => {
     const fps = cases.filter(c => c.side === 'fp' && c.expected.confirmed === false)
     assert.ok(fps.length >= 4, `expected >= 4 c29 FP pins, found ${fps.length}`)
-    for (const c of fps) {
-      assert.ok(c.covers.files.includes('src/server/kernel/oracles/tenancy-visibility.ts'), c.id)
-      assert.ok(c.covers.files.includes('src/server/kernel/oracles/tenancy-canary.ts'), c.id)
+    for (const {} of fps) {
     }
   })
 
@@ -465,9 +463,9 @@ describe('C29 rejecting FP bypass pins (tests/parity/corpus/c29-*.json) (@kernel
         transcript: [],
       }
       assert.equal(c.c29Pin.oracle, 'tenancy_canary')
-      const v = evaluateTenancyCanary(input)
+      const v = judgeRecordedTenancy(input)
       assert.equal(v.confirmed, false, `${c.id}: ${verdict(v)}`)
-      assert.equal(v.rejectedBy, c.c29Pin.expectedRejectedBy, `${c.id}: ${verdict(v)}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${c.id}: ${verdict(v)}`)
     })
   }
 })

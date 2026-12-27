@@ -5,9 +5,9 @@
   "description": "R3-05 independent review (C84-W2-ADDR-TENANCY-LEAVES) rejecting FP bypass pin for `firstSightRefutesMint` in `tenancy-context-swap.ts`. Before the victim create `POST /api/records` returns `{record_code, title}`, the same owner's `GET /api/notes?tag=a&tag=b` (a repeated query parameter, so `extractRequestAddressSurface` returns `undecidable`/`duplicate_key`) answered with a `200 application/json` body carrying the record code embedded inside a string leaf (`{\"note\": \"reserved rec_7Wq4Np2\"}`). Because the legacy `sightsResponseValue` JSON path (`jsonSpells`) checks exact scalar equality only, and pre-fix `firstSightRefutesMint` ignored `firstSight`'s `unplaceable`/`unreadable_plane` outcome without scanning the earlier exchange's raw request planes or sealed response body, both checks missed the prior sighting and `evaluateTenancyCanary` confirmed a false positive. With the review fix, `firstSightRefutesMint` still runs the decoded-plane veto scan on raw request planes and the sealed response body when `firstSight` returns `unplaceable`/`unreadable_plane`, so the oracle rejects with `victim_object_binding_missing`. Clean twin (`{\"note\": \"reserved rec_none\"}` on the same repeated-query request) confirms. Run through evaluateTenancyCanary by tests/kernel-tenancy-object-addressing.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/support/evidence-binding.ts",
       "src/server/kernel/support/first-sight.ts"

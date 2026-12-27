@@ -23,7 +23,6 @@ import type { EngineHttpResponse } from '../src/server/engine/engine-contracts.t
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { JarLineage, WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -49,6 +48,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const WIRE_FP = 'c3'.repeat(32)
@@ -267,7 +267,7 @@ describe('end to end: broker custody -> prior-run grant -> KIS capture -> JSON -
   }
 
   test('capture and hydrate round-trip the attested lineage; the verdict is unchanged', () => {
-    const verdict = evaluateTenancyCanary(input)
+    const verdict = judgeRecordedTenancy(input)
     const snapshot = captureTenancyCanarySnapshot(input, verdict)
     const parsed = parseKernelInputSnapshot(JSON.stringify(snapshot))
     assert.ok(parsed, 'the captured capsule parses')
@@ -276,11 +276,11 @@ describe('end to end: broker custody -> prior-run grant -> KIS capture -> JSON -
     const prior = new Map(hydrated.priorRunGrants.map(g => [g.exchangeId, g]))
     assert.deepEqual(lineageOf(prior.get('attested')), LINEAGE)
     assert.equal(lineageOf(prior.get('anon_snapshot')), undefined)
-    assert.equal(evaluateTenancyCanary(hydrated).rejectedBy, verdict.rejectedBy)
+    assert.equal(judgeRecordedTenancy(hydrated).rejectedBy, verdict.rejectedBy)
   })
 
   test('a legacy snapshot with no lineage hydrates it as undefined (never bridged)', () => {
-    const verdict = evaluateTenancyCanary(input)
+    const verdict = judgeRecordedTenancy(input)
     const snapshot = captureTenancyCanarySnapshot(input, verdict)
     const legacy = {
       ...snapshot,

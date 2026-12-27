@@ -5,7 +5,7 @@
   "description": "R3-05 independent review rejecting FP (B10a address planes). The tenant-b owner creates a document naming only its title; the server mints the id and fills in a defaulted locale. The tenant-a member lists the anchor's own collection with no id and no query, and every ambient request header plane spells the anchor's minted values: a cookie naming the minted id, a percent-encoded Referer naming the minted id, and an Accept-Language naming the defaulted leaf. The anonymous control of the same listing (same Accept-Language and Referer, no cookie) is refused 401 and no named third tenant refuses the listing. Header values (raw or percent-decoded) are ambient and select no object, so B10a never credits them as an address and the round rejects collection_audience_unscoped.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

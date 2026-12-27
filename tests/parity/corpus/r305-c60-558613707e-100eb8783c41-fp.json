@@ -6,8 +6,8 @@
   "description": "R3-05 rejecting FP for c60-558613707e (DJ-GFT S3 prober seal on secondary_fk_write). The clean twin is v10-w7-secfk-child-fk-ref-tp (it confirms): the same org-a FK-reference anchor, the same org-b partition baseline, the same org-b attach probe with its mutation canary, the same own-FK differential witness and the same refused anonymous replay. The only change: a sibling worker's run-wide record (priorRunGrants) holds a served read by a platform-scope persona (org_b_platform, role superadmin) whose broker credential fingerprint equals the probe's. The prober principal therefore holds platform scope elsewhere in the run under a different persona handle; only the credential-fingerprint key of the one proberSealReject binds the two. Before c60 secondary_fk_write read platform scope only off probe.actorRole (owner) and confirmed; it must reject prober_platform_scope before any baseline-id admission.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
-      "src/server/kernel/support/tenant-boundary-relation.ts"
+      "src/server/kernel/support/tenant-boundary-relation.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

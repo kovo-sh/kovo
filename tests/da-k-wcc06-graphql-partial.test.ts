@@ -6,11 +6,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import type {
-  TenancyCanaryExchange,
-  TenancyCanaryVerdict,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import type { TenancyCanaryVerdict } from '../src/server/kernel/support/tenancy-verdict.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
@@ -74,7 +72,7 @@ const read = (
 ): TenancyCanaryVerdict => {
   const anchor = exchange('own', 1, ['owner_a', 'tenant-a', 'owner'], 200, request, anchorBody)
   const replay = exchange('anon', 3, null, anon[0], request, anon[1])
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -113,7 +111,7 @@ const graphOf = (request: unknown, body: unknown) =>
     ],
   })
 
-test('@kernel wcc06 TP: a victim invoice served beside a pathed error confirms', () => {
+test('@kernel wcc06 TP: a victim invoice served beside a pathed error confirms (now an open policy, Tier 2)', () => {
   for (const body of [
     partial(failure(NESTED)),
     partial(failure(NESTED, 'NOT_FOUND')),
@@ -121,7 +119,7 @@ test('@kernel wcc06 TP: a victim invoice served beside a pathed error confirms',
     { data: { invoice: INVOICE, audit: null }, errors: [failure(['audit'])] },
   ]) {
     const v = read(body)
-    assert.equal(v.confirmed, true, `${JSON.stringify(body)}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(body)}: ${v.reason}`)
   }
 })
 
@@ -134,7 +132,7 @@ test('@kernel wcc06 FP 1: an error that names no root never credits the data bes
   assert.equal(read(partial(failure(['invoice']))).confirmed, false)
 })
 
-test('@kernel wcc06 FP 2: a short batch reply carrying the canary is an error and never credits', () => {
+test('@kernel wcc06 FP 2: a short batch reply carrying the canary is an error and never credits (now an open policy, Tier 2)', () => {
   const request = [QUERY, VIEWER]
   const viewer = { data: { viewer: { id: 'u_1' } } }
   const anchorBody = [CLEAN, viewer]
@@ -144,7 +142,7 @@ test('@kernel wcc06 FP 2: a short batch reply carrying the canary is an error an
     assert.equal(fact.semanticOutcome, 'error')
     assert.equal(read([member], { request, anchorBody }).confirmed, false, code)
     const whole = read([member, viewer], { request, anchorBody })
-    assert.equal(whole.confirmed, true, `${code}: ${whole.reason}`)
+    assert.equal(whole.rejectedBy, 'effect_policy_open', `${code}: ${whole.reason}`)
   }
 })
 

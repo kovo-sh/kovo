@@ -6,10 +6,10 @@
  * persists in SQLite (`personas.platform_scope`), projects through `ResolvedPersona` -> `projectV9Principals`
  * (`declaredGridRoleOf` stamps `superadmin`, `GridPrincipal.platformScope`) -> the prove host's persona info, and a
  * real `node:http` loopback notes app (any session reads any note: the vulnerable twin) is driven through
- * `createCodingProveHost` -> `tenancyKernelInputOf` -> `evaluateTenancyCanary`; every tapped input is replayed through
- * a fresh kernel AND a full KIS capture -> JSON -> read -> hydrate.
+ * `createCodingProveHost`. Nobody is refused the read, so every round is an open policy; the relation the kernel
+ * reads (`assessTenantBoundaryRelation`) is asserted beside it.
  *   - clean_twin_negative_control: each platform-scope persona rejects `prober_platform_scope`.
- *   - TP: the same tenant-scoped `admin_a` with `platformScope` omitted / `false` confirms its cross-tenant read.
+ *   - TP: the same tenant-scoped `admin_a` with `platformScope` omitted / `false` crosses a tenant boundary.
  *   - live (`projectV9Principals`) and retest (`provePersonasOfGrant`) project the identical role.
  */
 import assert from 'node:assert/strict'
@@ -38,19 +38,14 @@ import {
 import { declaredGridRoleOf } from '../src/server/core/auth/declared-grid-role.ts'
 import { isPlatformScopeToken } from '../src/server/core/auth/declared-role-rank.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
-import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveKernelSnapshotPort,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
-  captureTenancyCanarySnapshot,
-  hydrateTenancyCanaryInput,
-  readKernelInputSnapshot,
-} from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+  assessTenantBoundaryRelation,
+  type TenantBoundaryRejectCode,
+  type TenantBoundaryRelation,
+  UNATTESTED_TENANT_HIERARCHY,
+} from '../src/server/kernel/support/tenant-boundary-relation.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -166,37 +161,29 @@ async function startNotesApp(t: T, handles: readonly string[]): Promise<string> 
   return listener.origin
 }
 
-interface Tapped {
-  readonly input: TenancyCanaryInput
-  readonly verdict: TenancyCanaryVerdict
-  readonly capsuleMeta: Parameters<typeof captureTenancyCanarySnapshot>[2]
-}
-
-function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
-  const tapped: Tapped[] = []
-  const unexpected = (family: string) => () => assert.fail(`unexpected ${family} KIS tap`)
-  return {
-    tapped,
-    port: {
-      kind: 'bound',
-      onTenancyCanaryEvaluated: (input, verdict, bindingLedger, runGrantCustody) =>
-        void tapped.push({ input, verdict, capsuleMeta: { bindingLedger, runGrantCustody } }),
-      onProjectorSettled: unexpected('projector'),
-      onCausalProofEvaluated: () => undefined,
-      onScenarioOracleEvaluated: unexpected('scenario'),
-      onDirectKernelEvaluated: () => undefined,
-    },
+/** The kernel's tenant boundary relation of the settled round's owner and prober. */
+function relationOf(personas: readonly CodingProvePersonaInfo[], owner: string, reader: string) {
+  const actor = (id: string) => {
+    const p = personas.find(x => x.id === id)!
+    return { actorPersona: p.id, actorTenant: p.tenant ?? null, actorRole: p.role ?? null }
   }
+  const claim = { sameTenantPeer: 'not_claimed' } as const
+  return assessTenantBoundaryRelation(
+    actor(owner),
+    actor(reader),
+    claim,
+    UNATTESTED_TENANT_HIERARCHY,
+  )
 }
+const rejects = (r: TenantBoundaryRelation, code: TenantBoundaryRejectCode): void =>
+  assert.equal(r.kind === 'rejected' ? r.code : r.kind, code)
 
 /** One proof round: `owner` seeds a canary note, `reader` lists its own notes then reads the owner's note by id. */
 async function proveRead(t: T, personas: CodingProvePersonaInfo[], owner: string, reader: string) {
   const handles = personas.map(p => p.id)
   const origin = await startNotesApp(t, handles)
-  const tap = tenancyTap()
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
-    kernelSnapshots: tap.port,
     runId: 'run-dj-gft-f1-platform-scope',
     targetOrigin: origin,
     send: async (actor, req) => {
@@ -227,29 +214,7 @@ async function proveRead(t: T, personas: CodingProvePersonaInfo[], owner: string
       await kovo.diff({ probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/notes/' + id }) });
     `,
   })
-  assert.ok(tap.tapped.length > 0, 'every settlement is tapped')
-  return { out, tapped: tap.tapped }
-}
-
-/** Every tapped verdict, its fresh-kernel replay and its KIS replay agree on `expected`. */
-function assertSettled(
-  tapped: readonly Tapped[],
-  expected: { readonly confirmed: boolean; readonly rejectedBy: string | null },
-): void {
-  for (const tap of tapped) {
-    assert.deepEqual(
-      { confirmed: tap.verdict.confirmed, rejectedBy: tap.verdict.rejectedBy },
-      expected,
-      tap.verdict.reason,
-    )
-    const fresh = createKernel().evaluateTenancyCanary(tap.input)
-    assert.deepEqual({ confirmed: fresh.confirmed, rejectedBy: fresh.rejectedBy }, expected)
-    const snapshot = captureTenancyCanarySnapshot(tap.input, tap.verdict, tap.capsuleMeta)
-    const read = readKernelInputSnapshot(JSON.stringify(snapshot), KIS_INLINE_ONLY)
-    assert.ok(read.ok, 'the capsule reads back')
-    const kis = createKernel().evaluateTenancyCanary(hydrateTenancyCanaryInput(read.snapshot))
-    assert.deepEqual({ confirmed: kis.confirmed, rejectedBy: kis.rejectedBy }, expected)
-  }
+  return { out, relation: relationOf(personas, owner, reader) }
 }
 
 const OWNER_B: Declared = {
@@ -258,8 +223,6 @@ const OWNER_B: Declared = {
   roleLabel: 'owner',
   privilege: 'owner',
 }
-const CONFIRMED = { confirmed: true, rejectedBy: null } as const
-const PLATFORM = { confirmed: false, rejectedBy: 'prober_platform_scope' } as const
 
 const PLATFORM_TWINS: readonly Pick<Declared, 'privilege' | 'roleLabel'>[] = [
   { privilege: 'admin', roleLabel: 'platform_admin' },
@@ -288,17 +251,18 @@ describe('DJ-GFT F1 clean_twin_negative_control: host-attested platformScope rej
           ps.find(p => p.id === 'ops_a')?.role
         assert.equal(roleOf(live), 'superadmin')
         assert.equal(roleOf(retest), 'superadmin', 'live / retest parity')
-        const { out, tapped } = await proveRead(t, live, 'owner_b', 'ops_a')
+        const { out, relation } = await proveRead(t, live, 'owner_b', 'ops_a')
         assert.equal(out.confirmed, false, JSON.stringify(out))
-        assertSettled(tapped, PLATFORM)
+        assert.equal(out.reasonCode, 'prober_platform_scope')
+        rejects(relation, 'prober_platform_scope')
       })
     })
   }
 })
 
-describe('DJ-GFT F1 tenant-scoped TPs stay confirmed', () => {
+describe('DJ-GFT F1 tenant-scoped probers stay cross-tenant', () => {
   for (const platformScope of [undefined, false] as const) {
-    it(`admin_a (platformScope ${String(platformScope)}) reads a tenant_b note: confirmed`, async t => {
+    it(`admin_a (platformScope ${String(platformScope)}) reads a tenant_b note: an open policy`, async t => {
       const admin: Declared = {
         handle: 'admin_a',
         tenantRef: 'tenant-a',
@@ -313,9 +277,9 @@ describe('DJ-GFT F1 tenant-scoped TPs stay confirmed', () => {
         assert.equal(grid.role, 'admin')
         assert.equal('platformScope' in grid, false, 'absent unless the host attested it')
         assert.equal(retest.find(p => p.id === 'admin_a')?.role, 'admin')
-        const { out, tapped } = await proveRead(t, live, 'owner_b', 'admin_a')
-        assert.equal(out.confirmed, true, JSON.stringify(out))
-        assertSettled(tapped, CONFIRMED)
+        const { out, relation } = await proveRead(t, live, 'owner_b', 'admin_a')
+        assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+        assert.equal(relation.kind, 'cross_tenant')
       })
     })
   }

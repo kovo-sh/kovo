@@ -5,8 +5,8 @@
   "description": "C60 tiny batch 1 R3-05 review 2 (tenancy-control-audience scopesAudience, sealed request-body plane): a tenant-B member lists a collection containing the tenant-A object with a bodiless read, while the only named third-tenant 403 on the same listing route carried a body-borne filter the probe never sent. A different request plane is a context denial, not a scoped audience: whatever the sealed view reads for the two bodies, they must compare canonically unequal so the third tenant cannot scope the listing, and the kernel must refute.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-control-audience.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

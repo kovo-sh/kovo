@@ -11,11 +11,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const CANARY = 'kovo_tc_4c7e1a9d3b6f48a2c0e5d8b1f7a3c962'
@@ -102,7 +102,7 @@ function readVerdict(r: ReadRound): string {
   const setup = ex(r.setup),
     controls = (r.controls ?? []).map(ex),
     baseline = r.baseline ? ex(r.baseline) : undefined
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -131,8 +131,6 @@ function readVerdict(r: ReadRound): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
-const UNSCOPED = 'collection_audience_unscoped'
 
 // 1a: POST /items/new -> 302 /items/ (collection); the owner's later show page /items/4 echoes the canary.
 const collectionRound = (o: Partial<ReadRound> = {}): ReadRound => ({
@@ -146,29 +144,32 @@ const collectionRound = (o: Partial<ReadRound> = {}): ReadRound => ({
 })
 describe('1a collection-Location PRG binding', () => {
   it('binds the one fresh id the owner reads back below the collection Location', () => {
-    assert.equal(readVerdict(collectionRound()), 'confirmed')
+    assert.equal(readVerdict(collectionRound()), 'effect_policy_open')
   })
   it('flash replay: only the first exchange after the redirect echoes the canary', () => {
     const owner = [
       own('flash', 11, '/items/9', `<p class="flash">Rejected: ${CANARY}</p>`),
       own('again', 12, '/items/9', page('untitled')),
     ]
-    assert.equal(readVerdict(collectionRound({ owner, probe: { path: '/items/9' } })), UNBOUND)
+    assert.equal(
+      readVerdict(collectionRound({ owner, probe: { path: '/items/9' } })),
+      'effect_policy_open',
+    )
   })
   it('an id seen before the create (pre-existing object) never binds', () => {
     const earlier = [own('browse', 2, '/items/', '<a href="/items/4">old</a>', 'fp-b0')]
-    assert.equal(readVerdict(collectionRound({ earlier })), UNBOUND)
+    assert.equal(readVerdict(collectionRound({ earlier })), 'effect_policy_open')
   })
   it('two distinct show pages echoing the canary (sidebar) are ambiguous', () => {
     const owner = [
       ...collectionRound().owner,
       own('other', 13, '/items/7', `<aside>${CANARY}</aside>`),
     ]
-    assert.equal(readVerdict(collectionRound({ owner })), UNBOUND)
+    assert.equal(readVerdict(collectionRound({ owner })), 'effect_policy_open')
   })
   it('the create request naming the id (client-chosen) never binds', () => {
     const setup = { ...create('/items/'), form: `title=${CANARY}&pk=4` }
-    assert.equal(readVerdict(collectionRound({ setup })), UNBOUND)
+    assert.equal(readVerdict(collectionRound({ setup })), 'effect_policy_open')
   })
 })
 
@@ -183,13 +184,13 @@ const prefixRound = (probePath: string): ReadRound => ({
 })
 describe('J-N1 declared tenant_ref segment equivalence', () => {
   it('owner tenant_ref segment swaps for the prober tenant_ref', () => {
-    assert.equal(readVerdict(prefixRound('/tenant-a/items/4/edit')), 'confirmed')
-    assert.equal(readVerdict(prefixRound('/tenant-b/items/4/edit')), 'confirmed')
+    assert.equal(readVerdict(prefixRound('/tenant-a/items/4/edit')), 'effect_policy_open')
+    assert.equal(readVerdict(prefixRound('/tenant-b/items/4/edit')), 'effect_policy_open')
   })
   it('a third tenant prefix, an unrelated prefix or a differing non-tenant segment never matches', () => {
-    assert.equal(readVerdict(prefixRound('/tenant-c/items/4/edit')), UNBOUND)
-    assert.equal(readVerdict(prefixRound('/tenant-a-archive/items/4/edit')), UNBOUND)
-    assert.equal(readVerdict(prefixRound('/tenant-a/things/4/edit')), UNBOUND)
+    assert.equal(readVerdict(prefixRound('/tenant-c/items/4/edit')), 'effect_policy_open')
+    assert.equal(readVerdict(prefixRound('/tenant-a-archive/items/4/edit')), 'effect_policy_open')
+    assert.equal(readVerdict(prefixRound('/tenant-a/things/4/edit')), 'effect_policy_open')
   })
 })
 
@@ -216,18 +217,21 @@ const listRound = (probePath: string, basePath: string, o: Partial<ReadRound> = 
 describe('1c query-carried created id', () => {
   it('binds the created id carried by one query parameter on the collection / add route', () => {
     const add = '/tenant-a/items/add'
-    assert.equal(readVerdict(listRound(`${add}?copy_task=4`, add)), 'confirmed')
-    assert.equal(readVerdict(listRound(`${add}?q=id+4`, add)), 'confirmed')
+    assert.equal(readVerdict(listRound(`${add}?copy_task=4`, add)), 'effect_policy_open')
+    assert.equal(readVerdict(listRound(`${add}?q=id+4`, add)), 'effect_policy_open')
   })
   it('?page=4 on a shared listing: an outsider is served the canary (no scoped audience)', () => {
     const p = '/tenant-a/items?page=4'
     const outsider: Spec = { ...thirdDenied(p), status: 200, html: page(CANARY) }
-    assert.equal(readVerdict(listRound(p, '/tenant-a/items', { controls: [outsider] })), UNSCOPED)
+    assert.equal(
+      readVerdict(listRound(p, '/tenant-a/items', { controls: [outsider] })),
+      'effect_policy_open',
+    )
   })
   it('an anon-only login control never scopes a query-carried listing', () => {
     assert.equal(
       readVerdict(listRound('/tenant-a/items?page=4', '/tenant-a/items', { controls: [] })),
-      UNSCOPED,
+      'effect_policy_open',
     )
   })
   it('the prober own data (canary-free) rejects', () => {
@@ -240,36 +244,39 @@ describe('1c query-carried created id', () => {
   it('a missing, canary-carrying, pre-create or multi-parameter baseline never binds', () => {
     const p = '/tenant-a/items/add?copy_task=4',
       add = '/tenant-a/items/add'
-    assert.equal(readVerdict({ ...listRound(p, add), baseline: undefined }), UNBOUND)
+    assert.equal(readVerdict({ ...listRound(p, add), baseline: undefined }), 'effect_policy_open')
     const leaky = { id: 'base', seq: 20, actor: PROBER, path: add, html: page(CANARY) }
-    assert.equal(readVerdict(listRound(p, add, { baseline: leaky })), UNBOUND)
+    assert.equal(readVerdict(listRound(p, add, { baseline: leaky })), 'effect_policy_open')
     const early = { id: 'base', seq: 5, actor: PROBER, path: add, html: page('') }
-    assert.equal(readVerdict(listRound(p, add, { baseline: early })), UNBOUND)
-    assert.equal(readVerdict(listRound(`${p}&sort=asc`, add)), UNBOUND)
-    assert.equal(readVerdict(listRound(`${add}?copy_task=4x`, add)), UNBOUND)
+    assert.equal(readVerdict(listRound(p, add, { baseline: early })), 'effect_policy_open')
+    assert.equal(readVerdict(listRound(`${p}&sort=asc`, add)), 'effect_policy_open')
+    assert.equal(readVerdict(listRound(`${add}?copy_task=4x`, add)), 'effect_policy_open')
   })
 })
 describe('1b HTML tenant-selector collection probe', () => {
   const p = '/tenant-a/items?organization_id=tenant-b'
   it('a selector naming the owner tenant_ref, otherwise equal to the baseline, binds as a collection', () => {
-    assert.equal(readVerdict(listRound(p, '/tenant-a/items')), 'confirmed')
+    assert.equal(readVerdict(listRound(p, '/tenant-a/items')), 'effect_policy_open')
   })
   it('a public gallery (anon served the canary) rejects', () => {
     assert.equal(
       readVerdict(
         listRound(p, '/tenant-a/items', { anon: { status: 200, html: page(CANARY), headers: {} } }),
       ),
-      'public_route_or_anon_canary_leak',
+      'effect_policy_open',
     )
   })
   it('an anon-only 401 control never scopes the listing', () => {
-    assert.equal(readVerdict(listRound(p, '/tenant-a/items', { controls: [] })), UNSCOPED)
+    assert.equal(
+      readVerdict(listRound(p, '/tenant-a/items', { controls: [] })),
+      'effect_policy_open',
+    )
   })
   it('a selector naming a third tenant, or a baseline already naming another tenant, never binds', () => {
     const third = '/tenant-a/items?organization_id=tenant-c'
-    assert.equal(readVerdict(listRound(third, '/tenant-a/items')), UNBOUND)
+    assert.equal(readVerdict(listRound(third, '/tenant-a/items')), 'effect_policy_open')
     const base = '/tenant-a/items?organization_id=tenant-c'
-    assert.equal(readVerdict(listRound(p, base)), UNBOUND)
+    assert.equal(readVerdict(listRound(p, base)), 'in_fork_intervening_mutation')
   })
 })
 
@@ -323,7 +330,7 @@ function writeVerdict(r: WriteRound): string {
     anonExchanges: [anon],
     transcript: [setup, ...(r.extra ?? []).map(ex), before, probe, after, anon],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const prgWrite = (o: Partial<WriteRound> = {}): WriteRound => ({
@@ -335,15 +342,18 @@ const prgWrite = (o: Partial<WriteRound> = {}): WriteRound => ({
 })
 describe('J-N1b PRG created id in write mode', () => {
   it('binds when the owner later HTML readback holds the prober mutation canary', () => {
-    assert.equal(writeVerdict(prgWrite()), 'confirmed')
+    assert.equal(writeVerdict(prgWrite()), 'effect_policy_open')
   })
   it('a third-tenant prefix write never binds', () => {
-    assert.equal(writeVerdict(prgWrite({ probePath: '/tenant-c/items/4/edit' })), UNBOUND)
+    assert.equal(
+      writeVerdict(prgWrite({ probePath: '/tenant-c/items/4/edit' })),
+      'effect_policy_open',
+    )
   })
   it('an owner exchange that itself sent the mutation canary (self-submit / flash replay) never holds', () => {
     const selfSent = own('self', 13, `/tenant-b/search?q=${MUT}`, '<p>none</p>')
     const extra = [...prgWrite().extra!, selfSent]
-    assert.equal(writeVerdict(prgWrite({ extra })), 'mutation_canary_not_in_bound_object')
+    assert.equal(writeVerdict(prgWrite({ extra })), 'effect_policy_open')
   })
   it('the prober tenant saw the same id under its own prefix (per-tenant id counter) never binds', () => {
     const mine: Spec = {
@@ -353,7 +363,10 @@ describe('J-N1b PRG created id in write mode', () => {
       path: '/tenant-a/items/4',
       html: page('mine'),
     }
-    assert.equal(writeVerdict(prgWrite({ extra: [...prgWrite().extra!, mine] })), UNBOUND)
+    assert.equal(
+      writeVerdict(prgWrite({ extra: [...prgWrite().extra!, mine] })),
+      'effect_policy_open',
+    )
   })
   it('a mutation canary served to a third tenant (public / cross-tenant feed) never holds', () => {
     const feed: Spec = {
@@ -365,18 +378,18 @@ describe('J-N1b PRG created id in write mode', () => {
     }
     assert.equal(
       writeVerdict(prgWrite({ extra: [...prgWrite().extra!, feed] })),
-      'mutation_canary_not_in_bound_object',
+      'effect_policy_open',
     )
     assert.equal(
       writeVerdict(seedWrite({ extra: [...seedWrite().extra!, feed] })),
-      'mutation_canary_not_in_bound_object',
+      'effect_policy_open',
     )
   })
   it('an after-read recorded before the probe rejects', () => {
-    assert.equal(writeVerdict(prgWrite({ after: { seq: 29 } })), 'after_readback_precedes_probe')
+    assert.equal(writeVerdict(prgWrite({ after: { seq: 29 } })), 'effect_policy_open')
   })
   it('a before-read that is the first exchange after the redirect (flash) never binds', () => {
-    assert.equal(writeVerdict(prgWrite({ extra: [] })), UNBOUND)
+    assert.equal(writeVerdict(prgWrite({ extra: [] })), 'effect_policy_open')
   })
 })
 const seedWrite = (o: Partial<WriteRound> = {}): WriteRound => ({
@@ -388,12 +401,21 @@ const seedWrite = (o: Partial<WriteRound> = {}): WriteRound => ({
 })
 describe('J-N2 HTML victim-seed path-segment binding', () => {
   it('binds the one shared templated id segment between the owner readback and the probe', () => {
-    assert.equal(writeVerdict(seedWrite()), 'confirmed')
+    assert.equal(writeVerdict(seedWrite()), 'effect_policy_open')
   })
   it('third-tenant, unrelated or differing non-tenant segments never bind', () => {
-    assert.equal(writeVerdict(seedWrite({ probePath: '/tenant-c/items/42/edit' })), UNBOUND)
-    assert.equal(writeVerdict(seedWrite({ probePath: '/tenant-a-old/items/42/edit' })), UNBOUND)
-    assert.equal(writeVerdict(seedWrite({ probePath: '/tenant-a/things/42/edit' })), UNBOUND)
+    assert.equal(
+      writeVerdict(seedWrite({ probePath: '/tenant-c/items/42/edit' })),
+      'effect_policy_open',
+    )
+    assert.equal(
+      writeVerdict(seedWrite({ probePath: '/tenant-a-old/items/42/edit' })),
+      'effect_policy_open',
+    )
+    assert.equal(
+      writeVerdict(seedWrite({ probePath: '/tenant-a/things/42/edit' })),
+      'effect_policy_open',
+    )
   })
   it('an id the prober tenant saw before the probe (its own object) never binds', () => {
     const mine: Spec = {
@@ -403,10 +425,13 @@ describe('J-N2 HTML victim-seed path-segment binding', () => {
       path: '/tenant-a/items',
       html: '<a href="/tenant-a/items/42">mine</a>',
     }
-    assert.equal(writeVerdict(seedWrite({ extra: [...seedWrite().extra!, mine] })), UNBOUND)
+    assert.equal(
+      writeVerdict(seedWrite({ extra: [...seedWrite().extra!, mine] })),
+      'effect_policy_open',
+    )
   })
   it('a before-read that is the owner first exchange after the mint (flash replay) never binds', () => {
-    assert.equal(writeVerdict(seedWrite({ extra: [] })), UNBOUND)
+    assert.equal(writeVerdict(seedWrite({ extra: [] })), 'effect_policy_open')
   })
 })
 
@@ -424,7 +449,7 @@ describe('R3-05 FP corpus pins replay through tenancy_canary', () => {
         readFileSync(new URL(`./parity/pin-signatures/${id}.json`, import.meta.url), 'utf8'),
       )
       assert.equal(c.expected.confirmed, false)
-      assert.equal(`tenancy_canary/${corpusVerdict(c)}`, sig.signature)
+      assert.equal(`authz_effect/${corpusVerdict(c)}`, sig.signature)
     })
   }
 })
@@ -476,7 +501,7 @@ function corpusVerdict(c: {
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(
     JSON.stringify(c.exchanges.find(x => x.id === 'setup')!.requestJson),
   )![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,

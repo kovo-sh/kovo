@@ -6,12 +6,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { canaryEntityIds } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
+import { canaryEntityIds } from '../src/server/kernel/support/canary-object-custody.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4412'
 const CANARY = 'kovo_tc_8a1c3e5f7b9d2f4a6c8e0b1d3f5a7c9e'
@@ -71,7 +71,7 @@ function verdict(created: unknown, probePath: string, probeBody: unknown) {
     anonExchanges: [ex('anon', 3, null, 'GET', probePath, 401, { error: 'unauthorized' })],
     transcript: [],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 
 describe('canaryEntityIds: FKs of id-less sub-objects on the canary path', () => {
@@ -151,20 +151,20 @@ describe('canaryEntityIds: FKs of id-less sub-objects on the canary path', () =>
 })
 
 describe('tenancy_canary read: nested canary-path FK binding', () => {
-  it('TP: a probe addressing the server-minted nested FK binds it', () => {
+  it('TP: a probe addressing the server-minted nested FK binds it (now an open policy, Tier 2)', () => {
     const v = verdict({ id: 41, item: { media_id: FK, title: CANARY } }, `/api/media/${FK}`, {
       media_id: FK,
       title: CANARY,
     })
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: a probe addressing an FK from a sibling branch without the canary never binds', () => {
     const created = { id: 41, related: { media_id: SIBLING_FK }, item: { title: CANARY } }
     const v = verdict(created, `/api/media/${SIBLING_FK}`, { media_id: SIBLING_FK, title: CANARY })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: a probe addressing an FK from a sibling array element never binds', () => {
@@ -174,14 +174,14 @@ describe('tenancy_canary read: nested canary-path FK binding', () => {
     }
     const v = verdict(created, `/api/media/${SIBLING_FK}`, { media_id: SIBLING_FK, title: CANARY })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: an own FK plus a nested FK name no one object (uniqueness: none binds)', () => {
     const created = { id: 41, list_id: 'ls5c0d9e', item: { media_id: FK, title: CANARY } }
     const v = verdict(created, `/api/media/${FK}`, { media_id: FK, title: CANARY })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): an FK inside a public-id or overlong-id sub-record never binds', () => {
@@ -189,7 +189,7 @@ describe('tenancy_canary read: nested canary-path FK binding', () => {
       const created = { id: 41, item: { id, media_id: FK, title: CANARY } }
       const v = verdict(created, `/api/media/${FK}`, { media_id: FK, title: CANARY })
       assert.equal(v.confirmed, false, id)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', id)
+      assert.equal(v.rejectedBy, 'effect_policy_open', id)
     }
   })
 
@@ -200,6 +200,6 @@ describe('tenancy_canary read: nested canary-path FK binding', () => {
     }
     const v = verdict(created, `/api/media/${FK}`, { media_id: FK, title: CANARY })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 })

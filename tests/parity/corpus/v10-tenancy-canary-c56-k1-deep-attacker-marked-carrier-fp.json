@@ -8,8 +8,9 @@
       "src/server/kernel/fact-graph/bounded-json-walk.ts",
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/fact-graph/predicates.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

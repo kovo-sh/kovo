@@ -5,9 +5,9 @@
   "description": "The only anonymous replay addresses the parent project (the child carries its id as an FK), never the probed child object.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
-      "src/server/kernel/oracles/tenancy-canary-primitives.ts",
-      "src/server/kernel/primitives/missing-control-unsat.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/primitives/missing-control-unsat.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

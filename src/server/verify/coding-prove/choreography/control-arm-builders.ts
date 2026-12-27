@@ -67,7 +67,7 @@ export type CounterSink = (name: string, delta?: number) => void
  * - `db_insert_bracket_arm` (`prove-db-insert-bracket.ts`, KU-3): a recorded round exchange's replay inside the host's
  *   DB row-insert bracket (each bracket member its own `demandKey`);
  * - `owner_prg_readback` (`pre-probe-spine.ts`, FL-ANCHOR-ID): a tenancy `read` round's bound PRG `302` / `303`
- *   create read back once by its owner at the one `Location` before the probe (the settlement's flash drain re-reads it);
+ *   create read back once by its owner at the one `Location` before the probe;
  * - `missing_auth_witness` (`prove-missing-auth-witness.ts`): a recorded create replayed credential-free (then as its own
  *   persona) after a served anonymous probe, the guard denial its kernel names missing.
  */
@@ -174,11 +174,9 @@ export function roundSettlementIntentOf(
 }
 
 /**
- * Residual Heuristic (Debt): host copy of the tenancy kernel's REST parent derivation (`tenancy-canary.ts`, the
- * caller-baseline `restParentPath`): the probe's decoded `pathTemplate` minus its last segment, only when that last
- * segment is an id placeholder (`{id}` / `:id`) and at least two segments remain; else `null` (the kernel accepts no
+ * Residual Heuristic (Debt): the host's REST parent derivation (the caller-baseline read's parent route): the probe's decoded `pathTemplate` minus its last segment, only when that last
+ * segment is an id placeholder (`{id}` / `:id`) and at least two segments remain; else `null` (no
  * parent read). Pinned by the host/decoder parity test in `tests/coding-prove-preprobe-and-multipart.test.ts`.
- * Deletion trigger: the kernel exports its parent derivation, or returns it in a typed rejection (future R3-05).
  */
 export function restParentOf(pathTemplate: string): string | null {
   const segs = pathTemplate.split('/').filter(Boolean)

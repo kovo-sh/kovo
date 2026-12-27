@@ -5,8 +5,9 @@
   "description": "R3-05 independent review rejecting pin for the PGI Option C L1 redeemer-plane exclusion (isRefusedCookielessSafeRead). The tenant-A owner lists a workspace invite code; the tenant-B member then sends a REST GET carrying that code to an opaque share route with a verb-override query parameter, and the server answers an integer 403 with a cut body (broker cut mark), no cookie, no redirect. A verb override makes the hop a possible write, so it is neither a replay-safe read (L1 exclusion) nor a clean wire refusal (overrides stand as full issuers): the blind hop keeps redeeming (fail closed). The tenant-B member then reads the tenant-A document by id (200, victim canary) while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/handle-veto-cookie-jar.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/handle-veto-cookie-jar.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,0 +1,146 @@
+/**
+ * The standing settlement of an authenticated tenancy round (`prove-tenancy-standing.ts`): a served foreign effect with
+ * no refusal on the wire is an open policy for Tier 2, every wire fact that answers the claim names itself, and no
+ * code ever confirms.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { UNATTESTED_TENANT_HIERARCHY } from '../src/server/kernel/support/tenant-boundary-relation.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import {
+  standingTenancyCode,
+  standingTenancyResult,
+  type TenancyStandingCode,
+  type TenancyStandingRound,
+} from '../src/server/verify/coding-prove/prove-tenancy-standing.ts'
+
+const SECRET = 'kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9'
+const MUTATION = 'kovo_tc_9f8e7d6c5b4a39281706f5e4d3c2b1a0'
+const PATH = '/fixture-a/items/7'
+
+const ex = (exchangeId: string, over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
+  exchangeId,
+  seq: 1,
+  origin: 'http://o',
+  method: 'GET',
+  path: PATH,
+  pathAndQuery: PATH,
+  query: {},
+  rawRequestUrl: PATH,
+  rawRequestHeaders: {},
+  rawRequestBody: undefined,
+  requestHeaders: {},
+  requestBody: undefined,
+  requestJson: undefined,
+  status: 200,
+  responseHeaders: {},
+  responseBody: '{}',
+  responseJson: {},
+  actorPersona: 'org_a',
+  actorTenant: 'tenant-a',
+  actorRole: null,
+  credentialFingerprint: 'fp-a',
+  usedHandles: [],
+  ...over,
+})
+const B = { actorPersona: 'org_b', actorTenant: 'tenant-b', credentialFingerprint: 'fp-b' }
+const ANON = { actorPersona: 'anonymous', actorTenant: null, credentialFingerprint: null }
+const holds = (value: string) => ({ responseBody: `{"note":"${value}"}` })
+
+const OWNER = ex('own', { method: 'POST', status: 201, ...holds(SECRET) })
+const probe = (over: Partial<RecordedProveExchange>) => ex('prb', { seq: 3, ...B, ...over })
+
+const round = (over: Partial<TenancyStandingRound>): TenancyStandingRound => {
+  const merged = {
+    mode: 'read' as const,
+    probe: probe(holds(SECRET)),
+    owner: OWNER,
+    victimCanary: SECRET,
+    mutationCanary: null,
+    afterRead: undefined,
+    isPeerClaim: false,
+    hierarchy: UNATTESTED_TENANT_HIERARCHY,
+    ...over,
+  }
+  return { exchanges: [OWNER, merged.probe], ...merged }
+}
+const code = (over: Partial<TenancyStandingRound>): TenancyStandingCode =>
+  standingTenancyCode(round(over))
+
+describe('a served foreign effect is an open policy', () => {
+  it('a read that shows the owner value', () => assert.equal(code({}), 'effect_policy_open'))
+  it('a write whose value the owner readback shows', () => {
+    const write = {
+      mode: 'write' as const,
+      probe: probe({ method: 'PATCH' }),
+      mutationCanary: MUTATION,
+    }
+    assert.equal(code({ ...write, afterRead: ex('aft', holds(MUTATION)) }), 'effect_policy_open')
+    assert.equal(
+      code({ ...write, afterRead: ex('aft', holds(SECRET)) }),
+      'mutation_canary_not_in_bound_object',
+    )
+    assert.equal(code(write), 'missing_after_readback')
+    assert.equal(code({ ...write, mutationCanary: null }), 'missing_mutation_canary')
+  })
+  it('a write over a socket the target opened; a refused handshake is a refused probe', () => {
+    const over = (status: number) =>
+      code({
+        mode: 'write',
+        probe: probe({ method: 'WS', status }),
+        mutationCanary: MUTATION,
+        afterRead: ex('aft', holds(MUTATION)),
+      })
+    assert.equal(over(101), 'effect_policy_open')
+    assert.equal(over(403), 'probe_not_ok_or_empty_data')
+  })
+  it('a delete after which the owner no longer reads the object', () => {
+    const del = {
+      mode: 'delete' as const,
+      probe: probe({ method: 'DELETE', status: 204, responseBody: '' }),
+    }
+    assert.equal(code({ ...del, afterRead: ex('aft', { status: 404 }) }), 'effect_policy_open')
+    assert.equal(
+      code({ ...del, afterRead: ex('aft', holds(SECRET)) }),
+      'delete_probe_zero_affected',
+    )
+  })
+})
+
+describe('a wire fact that answers the claim names itself', () => {
+  it('a refused probe', () => {
+    assert.equal(code({ probe: probe({ status: 403 }) }), 'probe_not_ok_or_empty_data')
+  })
+  it('a read that never shows the owner value; lossy bytes prove no absence', () => {
+    assert.equal(code({ probe: probe({}) }), 'canary_absent_from_probe_data')
+    const binaryCustody = { bodyBase64: 'AAEC', truncated: false }
+    assert.equal(code({ probe: probe({ binaryCustody }) }), 'canary_absence_unobservable')
+  })
+  it('an object the anonymous control was served too; a refused control leaves it open', () => {
+    const p = probe(holds(SECRET))
+    const beside = (anon: Partial<RecordedProveExchange>) =>
+      code({ probe: p, exchanges: [OWNER, ex('anon', { ...ANON, ...anon }), p] })
+    assert.equal(beside(holds(SECRET)), 'public_route_or_anon_canary_leak')
+    assert.equal(beside({ status: 401 }), 'effect_policy_open')
+  })
+  it('one tenant on both sides, unless the round claims an equal-rank peer', () => {
+    const peer = probe({ ...holds(SECRET), actorTenant: 'tenant-a' })
+    assert.equal(code({ probe: peer }), 'same_tenant_not_cross_tenant')
+  })
+})
+
+describe('the settlement', () => {
+  it('never confirms, whatever the code', () => {
+    for (const c of [
+      'effect_policy_open',
+      'probe_not_ok_or_empty_data',
+      'missing_after_readback',
+    ] as const)
+      assert.equal(standingTenancyResult(c, PATH, probe({})).confirmed, false, c)
+  })
+  it('an open policy keeps its bare code; a wire answer carries the tenancy family prefix', () => {
+    const reason = (c: TenancyStandingCode) => standingTenancyResult(c, PATH, probe({})).reasonCode
+    assert.equal(reason('effect_policy_open'), 'effect_policy_open')
+    assert.match(String(reason('probe_not_ok_or_empty_data')), /probe_not_ok_or_empty_data/)
+  })
+})

@@ -5,9 +5,10 @@
   "description": "R3-05 review of BH90 (residual bypass, unauthenticated read path). An anonymous client reads the tenant-A note and gets it back; an anonymous create on the same collection is refused, so creation is auth-guarded. The tenant-A owner then switches the workspace default sharing to private (an owner-tenant mutation that does not address the note by path), and only afterwards does a named third-tenant member read the note and get 403. The third-tenant denial witnesses the post-privatize state, not the state the anonymous probe saw: the note may have been public when read. BH90 binds the boundary-witness anon pool and the denied-control pool to the probe state, but the unauthenticated private-object witness is picked from the unbound pool and its own object-mutation guard only sees same-path 2xx writes, so this still confirms on the BH90 head. Expected after the fix: the unauthenticated witness is bound to the probe state the same way and this rejects with `missing_same_operation_denied_control`. Clean twin: the privatize lands strictly after the third-tenant control and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/support/host-window.ts"
+      "src/server/kernel/support/host-window.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
     ],
     "classes": [
       "missing_authentication",

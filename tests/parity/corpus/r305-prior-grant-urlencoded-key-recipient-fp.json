@@ -5,10 +5,11 @@
   "description": "R3-05 review of FIX-C10V9-PRIOR-GRANT-URLENCODED rejecting FP (tenancy_canary): a sibling worker's tenant-a owner sends a strictly media-typed application/x-www-form-urlencoded PATCH on an owner-tenant member entity whose decoded form KEY (not value) carries the recipient mailbox under a role map with an identifier-free value. Values-only form leaves read it as a flat identifier-free entity update (exempt), while the JSON nested twin vetoes. A form key carrying an identifier character names a recipient no value shows: unenumerable, must fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/authz/wire-rbac-core.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

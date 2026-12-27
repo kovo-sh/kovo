@@ -5,7 +5,8 @@
   "description": "R3-05 independent review bypass pin (FIX-TENANCY-SIBLING-SLOT-READ). The settling round targets a long decimal victim id (`9093009`). In an earlier round the victim issued numeric code `9093001`, and the prober redeemed it via the same REST path shape (`GET /api/parents/7/children/9093001`). The 200 JSON root holds `id: 9093001` and a direct string member referencing the long victim id (`grantedResource: /api/parents/7/children/9093009`). A sibling object may never own the victim object's own long id (only a denormalized parent canary), so `marksOwnedBy` must not strip `vid` and the hop stays a redeemer. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

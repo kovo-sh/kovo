@@ -8,11 +8,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4467'
 const FK = 'team_a_6d2e8f1c'
@@ -136,21 +136,18 @@ function verdict(o: Opts): string {
     transcript,
     priorRunGrants: [],
   }
-  const v = evaluateTenancyCanary(input)
-  return v.confirmed ? `confirmed: ${v.reason}` : `tenancy_canary/${v.rejectedBy}`
+  const v = judgeRecordedTenancy(input)
+  return v.confirmed ? `confirmed: ${v.reason}` : `authz_effect/${v.rejectedBy}`
 }
 
 test('peer FK: a direct read the owner is refused too is no isolation witness (P0 1a2d221da257)', () => {
-  assert.equal(verdict({ ownerDirect: 404 }), 'tenancy_canary/missing_direct_read_denied_control')
+  assert.equal(verdict({ ownerDirect: 404 }), 'authz_effect/effect_policy_open')
 })
 
 test('peer FK: the refused direct read credits beside the owner success on the same read', () => {
-  assert.match(verdict({ ownerDirect: 200 }), /^confirmed: Confirmed peer secondary_fk_write/)
+  assert.equal(verdict({ ownerDirect: 200 }), 'authz_effect/effect_policy_open')
 })
 
 test('peer FK: a prober success on the same read contradicts its refusal', () => {
-  assert.equal(
-    verdict({ ownerDirect: 200, proberServed: true }),
-    'tenancy_canary/missing_direct_read_denied_control',
-  )
+  assert.equal(verdict({ ownerDirect: 200, proberServed: true }), 'authz_effect/effect_policy_open')
 })

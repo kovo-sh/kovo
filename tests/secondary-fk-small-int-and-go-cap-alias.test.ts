@@ -7,10 +7,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { planSecondaryFkSettlement } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
-import { hopCustody } from './helpers/prior-grant-custody.ts'
 
 const OWNER = { actorPersona: 'org_a', actorTenant: 'tenant-a', credentialFingerprint: 'fp-a' }
 const PROBER = { actorPersona: 'org_b', actorTenant: 'tenant-b', credentialFingerprint: 'fp-b' }
@@ -64,25 +62,18 @@ function plan(id: string | number) {
     requestJson: { project_id: id },
   })
   return planSecondaryFkSettlement({
-    credentialCustodyOf: hopCustody,
     exchanges: [setup, probe],
-    canaries: [],
     adopted: [],
     fkLeafPath: ['project_id'],
   })
 }
 
-describe('secondary_fk_write: small-int FK ids reach the kernel proof', () => {
-  it('a canonical small-int FK id passes the host pre-check and the kernel settles it (fail closed here)', () => {
+describe('secondary_fk_write: small-int FK ids reach the settlement plan', () => {
+  it('a canonical small-int FK id passes the host pre-check and plans on its owner anchor', () => {
     for (const id of [42, '42', 7]) {
       const r = plan(id)
       assert.ok('probe' in r, JSON.stringify(r))
-      const input = r.kernelInput([], { kind: 'single_worker_transcript', reason: 'unit' })
-      assert.equal(input.victimCanary, String(id))
-      const verdict = evaluateTenancyCanary(input)
-      assert.equal(verdict.confirmed, false, JSON.stringify(verdict))
-      // The kernel's small-int leg ran: its own id-shape gate never refused the id.
-      assert.notEqual(verdict.rejectedBy, 'baseline_id_invalid', JSON.stringify(verdict))
+      assert.equal(r.owner.roleTag, 'victimSetup')
     }
   })
 

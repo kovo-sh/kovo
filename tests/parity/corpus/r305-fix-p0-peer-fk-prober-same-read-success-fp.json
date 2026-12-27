@@ -6,7 +6,8 @@
   "description": "R3-05 review of the P0 1a2d221da257 fix-forward (DJ6-S3 peer arm of secondary_fk_write). Two equal-tier members of tenant A. member_a reads a sub-resource of their team directly and the 200 data payload carries the team id, so the owner-success half of the refusal witness holds. member_b gets a 404 on that exact read once, then a 200 on the SAME read (origin, exact path, decoded operation) whose body omits the team id. A prober success on the same read contradicts the refusal (flaky / transient 404, or a route that does not isolate peers), so the witness collapses to collection absence plus attach, which a benign org-wide shared FK attach also shows: missing_direct_read_denied_control. Confirms on the pre-fix kernel.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts"
+      "src/server/kernel/support/tenancy-secondary-fk-settlement.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

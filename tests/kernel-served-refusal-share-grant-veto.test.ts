@@ -12,11 +12,11 @@ import {
   oracleFactId,
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { windowGrantVetoes } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { windowGrantVetoes } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 
 type Ex = OracleExchangeLike
 const ORIGIN = 'http://127.0.0.1:49433'

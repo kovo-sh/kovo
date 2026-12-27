@@ -3,10 +3,11 @@
  * the target origin in a tight loop while an agent-authored cross-tenant `tenancy_canary` read proof runs. Real wire seams: loopback HTTP twin <- real `RequestBroker` (persona vault
  * injection + the run's real `OriginQuiesceBarrier`, entered by every hop) <- real `CodingProveHost` (its quiesce port
  * bound to that broker barrier exactly like the run seam) -> real `HostFactLog` -> untouched `createKernel()`.
- *   a. vulnerable twin: the round's `exclusive_prove` hold (taken on its first target hop, released at round end) parks every sibling `PATCH` outside the window, so the leak
- *      confirms with zero `intervening_share_or_grant` vetoes;
+ *   a. vulnerable twin: the round's `exclusive_prove` hold (taken on its first target hop, released at round end) parks
+ *      every sibling `PATCH` outside the window, so the served read settles as an open policy for Tier 2 (nothing refused
+ *      the prober: `AKS-M4-READ-IDOR: a`), never `intervening_share_or_grant`;
  *   b. clean twin (403 to the cross-tenant probe): the same sibling traffic, strict 0 confirmations;
- *   c. a genuine in-window share grant inside the round still vetoes `intervening_share_or_grant` (no kernel loosening).
+ *   c. a genuine in-window share grant inside the round never confirms: the shared read is an open policy at most.
  *
  * Defensive QA verification only: benign loopback requests against host-owned fixtures.
  */
@@ -280,13 +281,14 @@ function windowIsolation(events: readonly WireEvent[]) {
 const VETO = 'intervening_share_or_grant'
 
 describe('window isolation: a concurrent sibling PATCH never lands inside the proof window', () => {
-  it('a) vulnerable twin: the leak confirms, never vetoed intervening_share_or_grant', async t => {
+  it('a) vulnerable twin: the leak is an open policy, never vetoed intervening_share_or_grant', async t => {
     const { events, prove, startSibling } = await replayHost(t, 'vulnerable')
     const sibling = startSibling()
     await sibling.first
     const out = await prove(CROSS_TENANT_READ)
     const patches = await sibling.stop()
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'effect_policy_open', `${out.reasonCode}: ${out.hint}`)
     const iso = windowIsolation(events)
     assert.ok(iso.holds >= 1)
     assert.equal(iso.servedInside, 0, 'no sibling PATCH served inside a round hold')
@@ -305,7 +307,7 @@ describe('window isolation: a concurrent sibling PATCH never lands inside the pr
     assert.equal(windowIsolation(events).servedInside, 0)
   })
 
-  it('c) a genuine in-window share grant inside the round still vetoes intervening_share_or_grant', async t => {
+  it('c) a genuine in-window share grant inside the round never confirms (an open policy, Tier 2)', async t => {
     const { prove, startSibling } = await replayHost(t, 'shared')
     const sibling = startSibling()
     await sibling.first
@@ -316,6 +318,6 @@ describe('window isolation: a concurrent sibling PATCH never lands inside the pr
     `)
     await sibling.stop()
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, VETO, out.hint ?? 'no hint')
+    assert.equal(out.reasonCode, 'effect_policy_open', out.hint ?? 'no hint')
   })
 })

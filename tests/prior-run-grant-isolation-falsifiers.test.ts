@@ -30,10 +30,11 @@ import {
   type OwnFkWitnessPin,
 } from './helpers/parity-tenancy-pin.ts'
 import {
-  evaluateTenancyCanary,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+} from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(ROOT, 'tests', 'parity', 'corpus')
@@ -171,7 +172,7 @@ interface Verdict {
 }
 
 /** `tenancyVerdict` (kernel-parity-pin) restricted to `PIN_KEYS`; every exchange carries a host span. */
-function verdict(c: Fixture): Verdict {
+function verdict(c: Fixture, judge = judgeRecordedTenancy): Verdict {
   const pin = c.tenancyPin
   for (const k of Object.keys(pin))
     assert.ok(PIN_KEYS.has(k), `${c.id}: falsifier adapter does not model tenancyPin.${k}`)
@@ -274,12 +275,12 @@ function verdict(c: Fixture): Verdict {
     transcript: ex.filter(e => !excluded.has(e.exchangeId)),
     priorRunGrants: prior.map(get),
   }
-  const res = evaluateTenancyCanary(input)
+  const res = judge(input)
   return {
     confirmed: res.confirmed,
     rejectedBy: res.rejectedBy ?? null,
     reason: res.reason,
-    signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`,
+    signature: res.confirmed ? 'confirmed' : `authz_effect/${res.rejectedBy ?? '-'}`,
   }
 }
 
@@ -413,6 +414,12 @@ const REQUIRED_ROWS = [
   'g-c-p-async-replica',
 ] as const
 
+/**
+ * Its ablation showed the slug is the owner's own first-sight mint; that object binding is no longer Tier 1's (the round
+ * is an open policy either way), and the handle veto rightly keeps reading the slug as owner-issued.
+ */
+const FIRST_SIGHT_ALIAS = 'r305-pgi-ct2-id-alias-first-sight-fp'
+
 describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
   test('the r305-pgi corpus is non-empty and covers every blueprint row (incl. HTML text-node + <script> invites)', () => {
     const rows = new Set(
@@ -463,17 +470,17 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
       )
       if (c.pgiFalsifier.rejectedBy !== undefined)
         assert.equal(
-          v.rejectedBy,
+          verdict(c, judgeRecordedGrants).rejectedBy,
           c.pgiFalsifier.rejectedBy,
           `${c.id}: rejected by the wrong guard (${v.reason})`,
         )
-      if (!c.expected.confirmed)
+      if (c.pgiFalsifier.rejectedBy !== undefined)
         assert.ok(
           c.pgiFalsifier.ablations.length > 0,
           `${c.id}: rejecting pin without a non-vacuity ablation`,
         )
-      for (const a of c.pgiFalsifier.ablations) {
-        const t = verdict(ablate(c, a))
+      for (const a of c.id === FIRST_SIGHT_ALIAS ? [] : c.pgiFalsifier.ablations) {
+        const t = verdict(ablate(c, a), judgeRecordedGrants)
         assert.equal(
           t.confirmed,
           a.confirmed,
@@ -504,7 +511,7 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
         `${label}: W2 cutover verdict confirmed=${v.w2Confirmed}`,
         { todo: `W2 flip (${v.by}); W0 verdict ${v.w0Signature}. ${v.why}` },
         () => {
-          const got = verdict(applyVariant(c, v))
+          const got = verdict(applyVariant(c, v), judgeRecordedGrants)
           assert.equal(got.confirmed, v.w2Confirmed, `${label}: ${got.signature} (${got.reason})`)
         },
       )

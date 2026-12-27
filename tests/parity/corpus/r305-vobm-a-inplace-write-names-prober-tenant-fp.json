@@ -5,7 +5,8 @@
   "description": "Clean twin of r305-vobm-a-inplace-seed-read-exact-tp: the owner's in-place update of record 45 (`PATCH /records/45`, 200) also sets an assignee field to tenant-B's host-attested tenant ref (one URL-escape layer, mixed case) -- a reassignment that hands the row to the prober. Two owner reads render the canary, a named third tenant is refused the exact page after the write, tenant-B reads it. The third-tenant refusal cannot tell 'B was handed the row' from 'B reads A's private row', so an owner write whose request names the prober's tenant ref, persona handle or canonical actor never binds the VOBM-A in-place leg (`writeNamesProber` in `htmlSeedReadBinding` / `ownerAnchoredPageId`): victim_object_binding_missing.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

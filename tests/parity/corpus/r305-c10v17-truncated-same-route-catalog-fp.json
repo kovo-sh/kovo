@@ -5,8 +5,8 @@
   "description": "FIX-C10V17-P0-4B R3-05 rejecting bypass variant of the prior-run broker-cut sighting excuse. The victim create returns its record (`id` 41) and an own `<noun>_id` FK (`media_id`, a high-entropy UUID it never sent), and the tenant-B probe reads `/api/v1/media/<media_id>`. The FK is really a pre-existing catalog UUID the server resolved: in an earlier round a run-wide GET `/api/v1/media?page=2` (the probe's own collection route) listed the catalog, but the broker cut its 4 MiB body (`x-kovo-truncated`). It completed strictly before the anchor was sent, so chronology alone would excuse it; the route nests with the probe's path up to the FK, so it may have served that id. The cut body keeps the fail-closed sighting, the FK is not victim custody, and the read rejects `probe_target_object_mismatch` (kernel replay with run-axis host spans in `tests/c10v17-nested-fk-and-truncated-sight.test.ts`, `tenancyCanary` block).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts"
     ],
     "classes": [
       "bola",

@@ -15,7 +15,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
 import {
   hostPlantedRowCustodyOf,
@@ -80,12 +79,8 @@ export const CORPUS_REL = 'tests/parity/corpus'
 /** This checkout's corpus (a concrete root: the seeds are a function of this tree, so their reach is exact). */
 const CORPUS_DIR = fileURLToPath(new URL(`../../${CORPUS_REL}/`, import.meta.url))
 const PIN_KEY = '"causalSealerPins"'
-/** A tenancy-pinned case whose sealed host binding ledger carries a DB-plane owner-create span. */
-const DB_CREATE_KEY = '"db_create_span"'
-/** A tenancy-pinned case whose sealed host binding ledger carries a host-planted row's custody. */
-const PLANTED_CREDIT_KEY = '"planted_row_custody"'
-/** The archetype of a tenancy-pinned REST read answered with data beside an error member. */
-const BESIDE_ERROR_KEY = '"rest-data-beside-error"'
+/** A case the anonymous private read judge (`kernel.evaluateAnonymousPrivateRead`) may confirm. */
+const TENANCY_PIN_KEY = '"tenancyPin"'
 
 const kernel = createKernel()
 
@@ -289,7 +284,7 @@ export const DB_FRAME_EVALUATORS: readonly ModelEvaluator[] = [
 const LIFECYCLE_FAMILIES = new Set(['temporal_revocation'])
 const JWT_FAMILY = 'jwt_oauth_bypass'
 
-/** Every corpus seed lane of one walk: relational causal fuzz seeds, Auth-Lifecycle seeds and DB-create seeds. */
+/** Every corpus seed lane of one walk: relational causal fuzz seeds, Auth-Lifecycle seeds and anonymous-read seeds. */
 export interface CorpusSeeds {
   readonly causal: FuzzFixture[]
   readonly lifecycle: FuzzFixture[]
@@ -297,16 +292,8 @@ export interface CorpusSeeds {
   readonly jwtForgery: FuzzFixture[]
   /** Every confirming TP `projection_differential` sealer pin, as a causal capsule: Family BM's seeds. */
   readonly projection: FuzzFixture[]
-  /**
-   * Every confirming TP `tenancyPin` case whose binding ledger seals a `db_create_span`, as the `tenancy_canary` oracle
-   * input `tests/kernel-parity-pin.test.ts` judges (`corpusTenancyInput`): the DB-plane owner-create seeds the Family M
-   * mutators (`clean-twin-mutators-dbrow.mts`) rewrite.
-   */
-  readonly dbCreate: FuzzFixture[]
-  /** Every confirming TP `tenancyPin` input whose binding ledger seals a `planted_row_custody`: Family BF's seeds. */
-  readonly plantedCredit: FuzzFixture[]
-  /** Every confirming TP `tenancyPin` input of the `rest-data-beside-error` archetype: Family BD's seeds. */
-  readonly besideError: FuzzFixture[]
+  /** Every confirming TP `tenancyPin` input: an anonymous read of a private object (CWE-306). */
+  readonly anonymousRead: FuzzFixture[]
   /** Every confirming `prerequisiteOmissionPins` input (`clean-twin-corpus-prereq-seeds.mts`): Family N's seeds. */
   readonly prerequisite: FuzzFixture[]
   /** Every confirming TP `browserCswshPins` input (`clean-twin-corpus-cswsh-seeds.mts`): Family Q's seeds. */
@@ -348,7 +335,7 @@ function tenancySeedOf(file: string, parsed: PinnedCorpusCase): FuzzFixture | nu
   if (!isRec(parsed) || parsed.side !== 'tp' || parsed.tenancyPin === undefined) return null
   const { runGrantCustody: _custody, ...input } = corpusTenancyInput(parsed)
   try {
-    if (!kernel.evaluateTenancyCanary(input).confirmed) return null
+    if (!kernel.evaluateAnonymousPrivateRead(input).confirmed) return null
   } catch {
     return null // a kernel throw on a recorded TP is a fail-closed non-confirming seed (a parity-pin concern)
   }
@@ -361,7 +348,7 @@ function tenancySeedOf(file: string, parsed: PinnedCorpusCase): FuzzFixture | nu
 /**
  * One pass over this checkout's corpus `CORPUS_DIR` (each file read once, each TP sealer pin judged by
  * `kernel.evaluateCausalProof` exactly once and its capsule captured from that one verdict): the relational causal
- * seeds (`corpusCausalSeeds`), the lifecycle seeds, the DB-create seeds and the Mode-2
+ * seeds (`corpusCausalSeeds`), the lifecycle seeds, the anonymous-read seeds and the Mode-2
  * `browser_exec` message seeds, each sorted by file then pin order.
  */
 export function loadAllCorpusSeeds(): CorpusSeeds {
@@ -370,9 +357,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const lifecycle: FuzzFixture[] = []
   const jwtForgery: FuzzFixture[] = []
   const projection: FuzzFixture[] = []
-  const dbCreate: FuzzFixture[] = []
-  const plantedCredit: FuzzFixture[] = []
-  const besideError: FuzzFixture[] = []
+  const anonymousRead: FuzzFixture[] = []
   const prerequisite: FuzzFixture[] = []
   const cswsh: FuzzFixture[] = []
   const clickjacking: FuzzFixture[] = []
@@ -390,18 +375,10 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     .filter(f => f.endsWith('.json'))
     .sort()) {
     const text = readFileSync(join(dir, file), 'utf8')
-    if (text.includes(DB_CREATE_KEY)) {
+    if (text.includes(TENANCY_PIN_KEY)) {
       // A corpus case is a JSON object by contract; the seed check re-reads `side` and `tenancyPin` before use.
       const seed = tenancySeedOf(file, JSON.parse(text) as PinnedCorpusCase)
-      if (seed !== null) dbCreate.push(seed)
-    }
-    if (text.includes(PLANTED_CREDIT_KEY)) {
-      const seed = tenancySeedOf(file, JSON.parse(text) as PinnedCorpusCase)
-      if (seed !== null) plantedCredit.push(seed)
-    }
-    if (text.includes(BESIDE_ERROR_KEY)) {
-      const seed = tenancySeedOf(file, JSON.parse(text) as PinnedCorpusCase)
-      if (seed !== null) besideError.push(seed)
+      if (seed !== null) anonymousRead.push(seed)
     }
     if (text.includes(PREREQUISITE_PIN_KEY))
       prerequisite.push(...prerequisiteSeedsOf(file, JSON.parse(text) as unknown))
@@ -463,9 +440,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     lifecycle,
     jwtForgery,
     projection,
-    dbCreate,
-    plantedCredit,
-    besideError,
+    anonymousRead,
     prerequisite,
     cswsh,
     clickjacking,

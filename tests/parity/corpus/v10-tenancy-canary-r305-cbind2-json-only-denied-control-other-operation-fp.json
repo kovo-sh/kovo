@@ -5,9 +5,10 @@
   "description": "R3-05 review pin (C-BIND-2E): cross-tenant GraphQL read whose exchanges carry only the decoded request JSON (no raw body text). The anonymous denied control runs a different root operation on the same object id, so its denial says nothing about the probe's operation. Operation binding must decode the same request the fact graph decoded (JSON when no body text) and keep rejecting as missing_same_operation_denied_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/authz/wire-rbac-core.ts",
-      "src/server/kernel/support/evidence-binding.ts"
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "idor",

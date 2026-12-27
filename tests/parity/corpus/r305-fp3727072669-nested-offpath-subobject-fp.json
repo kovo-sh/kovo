@@ -5,8 +5,8 @@
   "description": "Independent R3-05 review of the P0 1a07b2575c8f fix-forward (parent_mint, servedRecordsAttested), near-miss class: nested-to-nested at a different JSON path. The owner mints list P (sending only its name, served back exactly) and creates a canary item inside P; the item create served record (holding P as its list_id) nests an unrelated sub-object (meta.layout = grid) the owner never sent. The cross-tenant probe of P is served the canary item record with the same pair nested under a DIFFERENT parent key (settings.layout = grid), not at top level. Nearest-key attestation (the c60-dec6be3e92 landing) accepts it; the path-qualified rule must keep refusing it because no owner record of P carried that leaf at that path and the owner never sent it (probe_target_object_mismatch).",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-parent-guards.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

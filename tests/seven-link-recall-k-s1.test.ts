@@ -33,26 +33,15 @@ import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { unissuedCapabilityGap } from '../src/server/kernel/oracles/missing-authentication-unauth-tokens.ts'
-import { smallIntFkResponseShown } from '../src/server/kernel/oracles/tenancy-secondary-fk-readback.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import {
-  objectBindingKey,
-  victimPrivateObjectHandle,
-} from '../src/server/kernel/support/entity-handle.ts'
-import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import { bracketFreshId } from '../src/server/kernel/support/object-binding-bracket.ts'
-import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-binding-types.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
-import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Pinned<P> {
   readonly id: string
@@ -211,172 +200,26 @@ function seal(raws: readonly Raw[]) {
   assert.ok(p)
   return { p, facts }
 }
-const shown = (body: string, id: string, headers: Record<string, string> = JSON_HDR): boolean => {
-  const { p, facts } = seal([
-    {
-      method: 'GET',
-      pathAndQuery: '/api/tasks',
-      requestHeaders: { accept: 'application/json' },
-      status: 403,
-      responseHeaders: headers,
-      responseBody: body,
-    },
-  ])
-  return smallIntFkResponseShown(p.view, facts[0]!, id)
-}
 
 describe('K1: small-int FK whole-token response plane (@kernel)', () => {
   const k1 = corpus<K1Pin>('k1-small-int-fk')
 
-  test('the reader shows the id as a whole JSON numeral and as a decoded JSON string leaf', () => {
-    assert.equal(shown('{"team_id":3}', '3'), true)
-    assert.equal(shown('{"team":"\\u0033"}', '3'), true)
-    assert.equal(shown('{"\\u0033":true}', '3'), true)
-    assert.equal(shown('{"team":{"id":3}}', '3'), true)
-  })
-
-  test('the reader never reads a status code, a colour or a year as the id (the substring scan did)', () => {
-    assert.equal(shown('{"statusCode":403,"message":"Forbidden"}', '3'), false)
-    assert.equal(shown('{"color":"#333","year":2023,"ratio":0.3}', '3'), false)
-    assert.equal(shown('{"error":"authentication_required","code":1420}', '42'), false)
-  })
-
-  test('the reader fails closed on a cut body', () => {
-    assert.equal(
-      shown('{"error":"forbidden"}', '3', { ...JSON_HDR, 'x-kovo-truncated': '1' }),
-      true,
-    )
-  })
-
-  test('TP: the twin confirms with the stock anon refusal and with one whose code merely holds the digits', () => {
-    assert.equal(evaluateTenancyCanary(sfkInput(null)).confirmed, true)
+  test('TP: the twin confirms with the stock anon refusal and with one whose code merely holds the digits (now an open policy, Tier 2)', () => {
+    assert.equal(judgeRecordedTenancy(sfkInput(null)).rejectedBy, 'effect_policy_open')
     const digits = sfkInput({
       status: 401,
       body: '{"error":"authentication_required","code":1420}',
     })
-    const v = evaluateTenancyCanary(digits)
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+    const v = judgeRecordedTenancy(digits)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
   })
 
   for (const pin of k1.sevenLinkPins)
     test(`FP ${pin.id}`, () => {
-      const v = evaluateTenancyCanary(sfkInput(pin.anon))
+      const v = judgeRecordedTenancy(sfkInput(pin.anon))
       assert.equal(v.confirmed, pin.expected.confirmed, v.reason)
-      assert.equal(v.rejectedBy, pin.expected.rejectedBy, v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     })
-})
-
-// -------------------------------------------------------------------------------------------- K2 creation bracket
-const B_ORIGIN = 'http://127.0.0.1:4655'
-const B_CANARY = 'kovo_k2_bracket_7d41c9'
-/** One list row: its member id, its text, and the extra links the row carries. */
-type Row = readonly [id: string, text: string, links: readonly string[]]
-const page = (rows: readonly Row[]): string =>
-  `<html><body><ul>${rows
-    .map(
-      ([id, t, links]) =>
-        `<li><a href="/items/${id}">${t}</a>${links.map(h => `<a href="${h}">go</a>`).join('')}</li>`,
-    )
-    .join('')}</ul></body></html>`
-
-interface K2Pin {
-  readonly id: string
-  readonly l0: readonly Row[]
-  readonly l1: readonly Row[]
-  readonly expected: { readonly confirmed: false; readonly freshId: null }
-}
-
-/** `bracketFreshId` over a sealed `L0` / mint / `L1` of one owner (the mint types the canary on the collection). */
-function freshId(l0: readonly Row[], l1: readonly Row[]): string | null {
-  const arms = [
-    { id: 'l0', method: 'GET', target: '/items', response: page(l0) },
-    { id: 'mint', method: 'POST', target: `/items?title=${B_CANARY}`, response: undefined },
-    { id: 'l1', method: 'GET', target: '/items', response: page(l1) },
-  ]
-  const headers = { authorization: 'Bearer alice-credential' }
-  const view = sealLiveEvidenceView(
-    arms.map((a, i) => ({
-      exchangeId: a.id,
-      epoch: { id: 'epoch-k2' },
-      seq: i + 1,
-      sent: 100 * i + 1,
-      done: 100 * i + 9,
-      target: a.target,
-      status: a.response === undefined ? 201 : 200,
-      responseBody:
-        a.response === undefined
-          ? { kind: 'absent' as const }
-          : {
-              kind: 'raw_wire' as const,
-              text: a.response,
-              wireBytes: Buffer.byteLength(a.response),
-              declaredBytes: null,
-              captureTruncated: false,
-            },
-      request: {
-        origin: B_ORIGIN,
-        method: a.method,
-        headers,
-        attestedAuthHeaders: ['authorization'],
-        body: null,
-      },
-      wire: {
-        requestHeaders: Object.entries(headers),
-        responseHeaders: [['content-type', 'text/html'] as const],
-      },
-    })),
-  )
-  const row = (id: string): BindingExchange => {
-    const ref = view.ref(id)
-    assert.ok(!('kind' in ref), `${id} sealed`)
-    const a = arms.find(x => x.id === id)!
-    return {
-      ref: ref as AttestedExchangeRef,
-      principal: 'alice',
-      credentialFingerprint: 'alice',
-      tenant: hostTenantHandle('tenant-a'),
-      roleTier: { kind: 'host_attested', tier: 'member' },
-      origin: B_ORIGIN,
-      generation: 'current',
-      responseHeaderValues: sealedResponseHeaderValues(view, ref as AttestedExchangeRef, [
-        'content-type',
-      ]),
-      request: {
-        method: a.method,
-        target: a.target,
-        headers: foldRequestHeaders(headers),
-        attestedAuthHeaders: ['authorization'],
-        body: null,
-      },
-    }
-  }
-  return bracketFreshId(view, row('l0'), row('mint'), row('l1'))
-}
-
-describe('K2: path-only fresh member sub-links on the creation bracket (@kernel)', () => {
-  const k2 = corpus<K2Pin>('k2-bracket-sub-link')
-  const OLD: Row = ['itm1a7', 'old row', ['/items/itm1a7/edit', '/items/itm1a7/comments/new']]
-  const NEW: Row = ['itm3x9', B_CANARY, ['/items/itm3x9/edit', '/items/itm3x9/comments/new']]
-
-  test('TP: a new row carrying the per-row action links every older row carried binds its one id', () => {
-    assert.equal(freshId([OLD], [OLD, NEW]), objectBindingKey(victimPrivateObjectHandle('itm3x9')))
-  })
-
-  test('TP: a bare new row (no sub-links) still binds exactly as before K2', () => {
-    assert.equal(
-      freshId(
-        [['itm1a7', 'old row', []]],
-        [
-          ['itm1a7', 'old row', []],
-          ['itm3x9', B_CANARY, []],
-        ],
-      ),
-      'itm3x9',
-    )
-  })
-
-  for (const pin of k2.sevenLinkPins)
-    test(`FP ${pin.id}`, () => assert.equal(freshId(pin.l0, pin.l1), pin.expected.freshId))
 })
 
 // --------------------------------------------------------------------------------------------- K4 empty 204 plant

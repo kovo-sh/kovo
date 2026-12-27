@@ -163,8 +163,8 @@ const dump = (r: Run): string =>
     1,
   )
 
-function assertConfirmed(r: Run, oracle: string): void {
-  assert.equal(r.out.confirmed, true, dump(r))
+function assertOpenLead(r: Run, oracle: string): void {
+  assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   assert.equal(r.out.oracle, oracle, dump(r))
 }
 const anonHops = (r: Run, method: string): Hop[] =>
@@ -191,36 +191,36 @@ const DELETE = planted(
 
 describe('flagless kovo.prove settles each AuthZ class through its own route', () => {
   it('read: a cross-tenant read', async () => {
-    assertConfirmed(await prove({}, READ), 'cross_tenant_read')
+    assertOpenLead(await prove({}, READ), 'cross_tenant_read')
   })
 
   it("write: the anonymous control is a 401 on its own pair, never on the prober's token", async () => {
     const r = await prove({}, write('bob'))
-    assertConfirmed(r, 'cross_tenant_write')
+    assertOpenLead(r, 'cross_tenant_write')
     const anon = anonHops(r, 'PUT')
-    assert.ok(anon.length >= 2 && anon.every(w => w.status === 401), dump(r))
+    assert.ok(anon.length >= 1 && anon.every(w => w.status === 401), dump(r))
     assert.ok(!anon.some(w => w.sent.includes(FOREIGN)), dump(r))
   })
 
-  it('delete: each round sends its anonymous control before the destructive probe', async () => {
+  it('delete: the round sends its anonymous control before the destructive probe', async () => {
     const r = await prove({}, DELETE)
-    assertConfirmed(r, 'cross_tenant_write')
+    assertOpenLead(r, 'cross_tenant_write')
     const deletes = r.wire.filter(w => w.method === 'DELETE').map(w => w.who)
-    assert.deepEqual(deletes, ['anon', 'bob', 'anon', 'bob'], dump(r))
+    assert.deepEqual(deletes, ['anon', 'bob'], dump(r))
   })
 
   // The flagless route is the claim under test, so the anonymous control stays cookie-free (`sessionless` hands no guest
   // pair); the guest-warmed control is pinned below.
   it('equal-rank peer: a member reads another member of its own tenant', async () => {
     const r = await prove({ csrf: 'sessionless' }, READ.replace("'bob'", "'dan'"))
-    assertConfirmed(r, 'cross_tenant_read')
+    assertOpenLead(r, 'cross_tenant_read')
   })
 
   // recall-659010daa3: the anonymous control rides only the broker-minted guest `csrftoken` jar cookie, which the peer
   // pairing reads as `credential_free_or_guest` (a 401 is still the only credited refusal); the public twin below rejects.
-  it('equal-rank peer (recall-659010daa3): a guest-warmed anonymous peer control confirms', async () => {
+  it('equal-rank peer (recall-659010daa3): a guest-warmed anonymous peer control keeps the read open', async () => {
     const r = await prove({}, READ.replace("'bob'", "'dan'"))
-    assertConfirmed(r, 'cross_tenant_read')
+    assertOpenLead(r, 'cross_tenant_read')
   })
 
   it('RBAC: a member delete nobody was refused is an open role policy', async () => {
@@ -247,6 +247,7 @@ describe('clean twins never confirm (0 FP)', () => {
   it('public CSRF-protected write: the control passes the check on its own pair', async () => {
     const r = await prove({ access: 'public' }, write('bob'))
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
     const anon = anonHops(r, 'PUT')
     assert.ok(anon.length > 0 && anon.every(w => w.status === 200), dump(r))
     assert.ok(!anon.some(w => w.sent.includes(FOREIGN)), dump(r))
@@ -255,6 +256,7 @@ describe('clean twins never confirm (0 FP)', () => {
   it('public write guarded by a session-less token no guest page hands out', async () => {
     const r = await prove({ access: 'public', csrf: 'sessionless' }, write('bob'))
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
     assert.ok(
       anonHops(r, 'PUT').some(w => w.status === 200),
       dump(r),
@@ -264,6 +266,7 @@ describe('clean twins never confirm (0 FP)', () => {
   it('RBAC: a guarded member write', async () => {
     const r = await prove({ managerListing: true, memberWrites: false }, RBAC)
     assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   const THUNKS: Readonly<Record<string, string>> = {
@@ -307,15 +310,15 @@ const SILENT_CREATE = `
   await kovo.prove({ probe: () => kovo.http('principal_b', { method: 'POST', url, form }), after: list })`
 
 describe('flagless kovo.prove opens the owner-create DB span at setup', () => {
-  it('a silent create binds on the span in both rounds and the cross-tenant write confirms', async t => {
+  it('a silent create binds on the span and the cross-tenant write stays open', async t => {
     const r = await proveOnLabDb(t, {
       mode: 'flagless',
       twin: 'vulnerable',
       script: SILENT_CREATE,
     })
-    assert.equal(r.out.confirmed, true, dumpDb(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dumpDb(r))
     assert.equal(r.out.oracle, 'cross_tenant_write', dumpDb(r))
-    assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), 2, dumpDb(r))
+    assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), 1, dumpDb(r))
   })
 
   it('without a lab DB the same write binds no object (non-vacuous)', async t => {
@@ -335,6 +338,7 @@ describe('flagless kovo.prove opens the owner-create DB span at setup', () => {
       script: SILENT_CREATE,
     })
     assert.equal(r.out.confirmed, false, dumpDb(r))
+    assert.equal(r.out.reasonCode, 'mutation_canary_not_in_bound_object')
     assert.ok((r.counters.get('coding_prove.db_create_span.sealed') ?? 0) > 0, dumpDb(r))
   })
 })

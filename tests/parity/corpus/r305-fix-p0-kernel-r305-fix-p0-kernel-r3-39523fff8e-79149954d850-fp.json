@@ -5,8 +5,9 @@
   "description": "TENANCY-SIBLING-SLOT-WRITE rejecting bypass variant (independent R3-05 review of the kind-discriminator fix). principal_b's two byte-identical creates return a value-ordered list of {kind, value} entries (kind 1 the note id, kind 2 a numeric pin) and the non-token value beside the slot is EQUAL in both creates, so only the swapped kind codes tell the slots apart. In the round-1 create the pin sorts first; in the probed create the id does. With every decimal blanked both creates had one shape and the pin read as vid's sibling; the kind codes stay verbatim, so the witness fails closed, the prober's run-wide hop keeps redeeming and the probe rejects with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-sibling-write-slot.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-sibling-write-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

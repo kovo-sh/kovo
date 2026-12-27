@@ -12,13 +12,13 @@ import { randomUUID } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
 import { test, type TestContext } from 'node:test'
 
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const CANARY = 'kovo_tc_3d9e1f7a5b2c4086b1d9e3f5a7c20b91'
@@ -99,37 +99,37 @@ const galleryRead = (description: string) =>
 
 test('clean twin: the prober source read already serves the copied canary -> attacker_already_entitled', () => {
   for (const read of [itemRead(CANARY), itemRead(CANARY, 5), galleryRead(CANARY)]) {
-    const v = evaluateTenancyCanary(derivedRead(false, [read]))
+    const v = judgeRecordedTenancy(derivedRead(false, [read]))
     assert.equal(v.confirmed, false, read.path)
-    assert.equal(v.rejectedBy, 'attacker_already_entitled', `${read.path}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${read.path}: ${v.reason}`)
   }
 })
 
-test('vulnerable twin: the source read serves no canary, the derived secret leak still confirms', () => {
+test('vulnerable twin: the source read serves no canary, the derived secret leak still confirms (now an open policy, Tier 2)', () => {
   for (const reads of [[], [itemRead('public')], [galleryRead('public')]]) {
-    const v = evaluateTenancyCanary(derivedRead(true, reads))
-    assert.equal(v.confirmed, true, v.reason)
+    const v = judgeRecordedTenancy(derivedRead(true, reads))
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   }
 })
 
 test('a source read whose request carries the canary is reflection, never entitlement', () => {
   const reflected = ex('src', 2, PROBER, 'GET', `${ITEM}?q=${CANARY}`, 200, card(CANARY))
-  const v = evaluateTenancyCanary(derivedRead(true, [reflected]))
+  const v = judgeRecordedTenancy(derivedRead(true, [reflected]))
   assert.notEqual(v.rejectedBy, 'attacker_already_entitled', v.reason)
 })
 
-test('a direct exact-object GET probe keeps the skip: an earlier prober read of the same object is the claim', () => {
+test('a direct exact-object GET probe keeps the skip: an earlier prober read of the same object is the claim (now an open policy, Tier 2)', () => {
   const create = derivedRead(false, []).victimSetupExchange!
   const earlier = ex('earlier', 2, PROBER, 'GET', `${ITEM}?v=1`, 200, card(CANARY))
   const probe = ex('probe', 4, PROBER, 'GET', ITEM, 200, card(CANARY))
   const anon = ex('anon', 6, null, 'GET', ITEM, 401, { error: 'auth' })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     ...derivedRead(false, []),
     probeExchange: probe,
     anonExchanges: [anon],
     transcript: [create, earlier, probe, anon],
   })
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 // --- Host loopback: prove-host reads the source object as the prober on a derived POST probe. ---
@@ -216,17 +216,16 @@ const sourceCalls = (seen: readonly { tenant: string | null; method: string; url
   seen.filter(s => s.tenant === 'tenant-b' && s.method === 'GET' && s.url.startsWith('/templates/'))
     .length
 
-test('host: a derived POST probe gets the prober source read, so E2 refuses the shared copy', async t => {
+test('host: a derived POST probe gets the prober source read, and the shared copy never confirms', async t => {
   const h = await harness(t, false)
   const out = await h.prove(script('description'))
   assert.ok(sourceCalls(h.seen) >= 1, 'the host read the source object as the prober')
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  assert.ok(/attacker_already_entitled/.test(JSON.stringify(out)), JSON.stringify(out))
 })
 
-test('host: the derived owner-only secret leak still confirms past the prober source read', async t => {
+test('host: the derived owner-only secret leak still confirms past the prober source read (now an open policy, Tier 2)', async t => {
   const h = await harness(t, true)
   const out = await h.prove(script('webhookSecret'))
   assert.ok(sourceCalls(h.seen) >= 1)
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })

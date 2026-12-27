@@ -5,10 +5,8 @@
   "description": "R3-05 independent review bypass of the OB-B1 post-probe audience fix-forward (`object-binding-parent-guards.ts`, `servedRecordsAttested`). Same shape as `r305-ob-b1-post-probe-audience-728a175e9d7f-fp`: the victim server-mints parent list `P` whose create response omits the server-defaulted audience, nests the canary item inside `P`, the cross-tenant probe reads `P`, and only a post-probe owner readback of `P` reveals `visibility: public`. One extra pre-probe owner read of an unrelated object (a profile) serves the same `(visibility, public)` pair. The fix-forward attested every pair any pre-probe owner exchange sent or was served, so that unrelated pair attested `P`'s audience and the parent promoted and confirmed. Attestation must be scoped to `P` itself (the mint's own request, requests addressing `P`, and response records holding `P`): the innermost item id stays bound and the probe rejects with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/support/object-binding-parent-guards.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,13 +1,9 @@
 /**
- * OB-W2A prep3: pure response-leaf / object-id primitives shared by the tenancy oracles, moved verbatim out of
- * `oracles/tenancy-secondary-fk.ts` and `oracles/tenancy-created-id.ts` (which re-export them for zero caller churn).
+ * OB-W2A prep3: pure response-leaf / object-id primitives shared by the tenancy oracles.
  * k2: imports no `kernel/oracles/**` file. Pure, deterministic, zero I/O.
  */
 import { isErrorMember } from '../../protocol/operation-ir.ts'
-import { walkJsonLeaves } from '../wire-leaves.ts'
-import { objectScopeAdmits, type ObjectTouch } from './object-address.ts'
 import { boundedContains } from './bounded-contains.ts'
-import { normStr } from './tenant-identity.ts'
 
 type Rec = Record<string, unknown>
 const isSc = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
@@ -45,30 +41,3 @@ export function valueMatchesId(node: unknown, id: string, d = 0): boolean {
     valueMatchesId(x, id, d + 1),
   )
 }
-/**
- * C84-W2 (M4): the k2 refutation of an object-target credit. The request's sealed address surface proves it never carries
- * `id` in any decoded plane (`!objectScopeAdmits(touch, 'veto')` = `does_not_address`), or a plane repeats a name
- * (`duplicate_key`: a first-wins and a last-wins reader address different objects). Two slots carrying the same id
- * (`value_collision`, `/orgs/2/groups/2`) refute nothing here: the callers' positional bindings already decide which slot is
- * the target, and both slots name the same value.
- */
-export function touchRefutesTargetCredit(touch: ObjectTouch): boolean {
-  return (
-    !objectScopeAdmits(touch, 'veto') ||
-    (touch.kind === 'undecidable' && touch.gap === 'duplicate_key')
-  )
-}
-/**
- * Veto walk, fail-closed: the principal_b anchor's data view names principal_a's host-attested tenant as one exact scalar
- * leaf (any key: the value, never a tenant-marker key name, attributes the record), or overflows the walk bounds.
- */
-export function namesTenantValue(node: unknown, tenant: string): boolean {
-  const w = walkJsonLeaves(node, { onOverflow: 'fail' })
-  return !w.ok || w.leaves.some(l => normStr(l.value) === tenant)
-}
-/** A plain (non-array) JSON object record. */
-export const isRec = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v)
-/** An id scalar: any string, or a safe-integer number. */
-export const isIdScalar = (v: unknown): v is string | number =>
-  typeof v === 'string' || (typeof v === 'number' && Number.isSafeInteger(v))

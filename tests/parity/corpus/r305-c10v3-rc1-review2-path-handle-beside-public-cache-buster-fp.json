@@ -5,7 +5,8 @@
   "description": "C10V3-RC1-HTML-NAV-AND-STATIC-ASSETS R3-05 review 2 rejecting bypass variant. A cache-busted static asset that was public before issue must not launder a handle carried beside it. An anonymous landing page (first in the host fact log) renders both an asset URL with a public cache-bust value and a team join link with an opaque handle. The tenant-A owner's settings read (after setup) returns the same join handle and asset URL. The tenant-B member, refused on the document (403), fetches a static-looking script whose PATH carries the join handle and whose single query pair carries the public cache-bust value (200 `text/javascript`, no Set-Cookie, no Location, no Cache-Control). The member then reads the document by id while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

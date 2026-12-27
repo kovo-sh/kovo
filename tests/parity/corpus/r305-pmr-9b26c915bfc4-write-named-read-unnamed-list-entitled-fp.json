@@ -5,7 +5,8 @@
   "description": "Write-mode E2 near-miss for the read-mode scoping of the derived source-read path (pmr-9b26c915bfc4). The tenant-B attacker issues a by-id read of the tenant-A note that serves its private canary (named: in write mode this is another attack, not prior entitlement, so E2 skips it), AND the attacker's own unfiltered note list (unnamed) already returned the tenant-A note with the same canary before the probe. Scoping the named-read skip must never lift the unnamed-list witness: BoundaryWitness E2 still rejects with `attacker_already_entitled` on `attacker_list`. Removing only `attacker_list` confirms on HEAD (the named by-id read alone never vetoes a write probe).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

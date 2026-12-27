@@ -5,9 +5,8 @@
   "description": "OB R9 independent-review rejecting twin of the any-origin reference read (`refSegments`, called by `freshPrgMint`, `object-binding-controls.ts`). Before the create, the owner loads the form page `GET /en/123/records/item/add/`; besides a benign CDN stylesheet and docs link, it carries an opaque-path (non-hierarchical scheme) script reference whose percent-decoded path segments name `item/3` (the id digit escaped, so no raw-text plane names `item/3`; only the decoded reference read does). The opaque scheme has a `null` origin: before R9 it vetoed as a cross-origin `null`; after R9 it must still veto by its decoded path. The create `POST /en/123/records/item/add/` answers `302 Location: /en/123/records/item/3/change/`, the owner reads it back twice and tenant-B is served the canary there. The id 3 was addressed before the create, so the create never provably minted it: the claim rejects with `victim_object_binding_missing`. A reference read that skips opaque-origin references, or reads them without decoding their path, confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

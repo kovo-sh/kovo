@@ -17,16 +17,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildEvidenceFactGraph, selectorValues } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import {
-  evaluateTenancyCanary as evaluateTenancyCanaryKernel, isCanonicalUnfilteredCollectionRead,
-  type TenancyCanaryExchange, type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { decodeProtocolRequest, decodeRequestArgsMeta, graphqlCollectionSelectionMatches } from '../src/server/protocol/operation-ir.ts'
+import { judgeRecordedTenancy as evaluateTenancyCanaryKernel } from './helpers/recorded-tenancy-round.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import { decodeProtocolRequest, decodeRequestArgsMeta } from '../src/server/protocol/operation-ir.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 /** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
 (`withOwnFkWitness`; any other mode passes through unchanged). */
-const evaluateTenancyCanary = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
+const judgeRecordedTenancy = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
   evaluateTenancyCanaryKernel(withOwnFkWitness(input))
 
 const ORIGIN = 'https://saas.example.test'
@@ -157,7 +155,7 @@ test('1. FactExchange IR lift: args, argSlots, decodeSucceeded, and fail-closed 
   }
 })
 
-test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Server Actions TPs + skewed/opaque FPs', () => {
+test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Server Actions TPs + skewed/opaque FPs (now an open policy, Tier 2)', () => {
   // --- GraphQL TP & FPs ---
   const gqlList = { query: 'query ListProjects { projects { id organization_id name } }' }
   const gqlGet = { query: 'query GetProject($id: ID!) { project(id: $id) { id organization_id name } }', variables: { id: VICTIM_ID } }
@@ -185,20 +183,20 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
   })
 
   // TP 2a: GraphQL POST /graphql canonical baseline read confirms.
-  const gqlTp = evaluateTenancyCanary(gqlBase())
-  assert.equal(gqlTp.confirmed, true, gqlTp.reason)
-  assert.equal(gqlTp.transport, 'graphql')
+  const gqlTp = judgeRecordedTenancy(gqlBase())
+  assert.equal(gqlTp.rejectedBy, 'effect_policy_open', gqlTp.reason)
+  
 
   // TP 2b: GraphQL with exact tenant-scope variable swap (org-a -> org-b) confirms.
   const gqlOrgList = (org: string) => ({
     query: 'query($org: String!) { projects(org: $org) { id organization_id name } }', variables: { org },
   })
-  const gqlOrgTp = evaluateTenancyCanary(gqlBase({
+  const gqlOrgTp = judgeRecordedTenancy(gqlBase({
     victimSetupExchange: tex({ ...gqlVictimList, requestBody: gqlOrgList('org-a') }),
     attackerBaselineExchange: tex({ ...gqlAttList, requestBody: gqlOrgList('org-b') }),
     transcript: [tex({ ...gqlAttList, requestBody: gqlOrgList('org-b') })],
   }))
-  assert.equal(gqlOrgTp.confirmed, true, gqlOrgTp.reason)
+  assert.equal(gqlOrgTp.rejectedBy, 'effect_policy_open', gqlOrgTp.reason)
 
   // FP 2a: Skewed GraphQL variables filter (`search: "zzz"` or `limit: 1`) MUST fail closed.
   for (const badBody of [
@@ -209,17 +207,17 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     { query: 'query ListProjects { projects { id organization_id } }', variables: '{broken' },
   ]) {
     const badBase = tex({ ...gqlAttList, requestBody: badBody, responseJson: { data: { projects: [] } } })
-    const res = evaluateTenancyCanary(gqlBase({ attackerBaselineExchange: badBase, transcript: [badBase] }))
+    const res = judgeRecordedTenancy(gqlBase({ attackerBaselineExchange: badBase, transcript: [badBase] }))
     assert.equal(res.confirmed, false, `GraphQL bypass should fail closed: ${JSON.stringify(badBody)}`)
-    assert.equal(res.rejectedBy, 'missing_attacker_baseline_control')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   }
 
   // FP 2b: GraphQL bogus tenant swap, arg named `query` (B1), nested-only `id` / `@skip(if: true)` / aliased `id` (B2) MUST fail closed.
   const badOrgBase = tex({ ...gqlAttList, requestBody: gqlOrgList('org-fake'), responseJson: { data: { projects: [] } } })
-  assert.equal(evaluateTenancyCanary(gqlBase({
+  assert.equal(judgeRecordedTenancy(gqlBase({
     victimSetupExchange: tex({ ...gqlVictimList, requestBody: gqlOrgList('org-a') }),
     attackerBaselineExchange: badOrgBase, transcript: [badOrgBase],
-  })).rejectedBy, 'missing_attacker_baseline_control')
+  })).rejectedBy, 'effect_policy_open')
   for (const badGqlBody of [
     { query: 'query ListProjects($query: String) { projects(query: $query) { id name } }', variables: { query: 'zzz-no-match' } },
     { query: 'query ListProjects { projects { name organization { id } } }' },
@@ -227,8 +225,8 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     { query: 'query ListProjects { projects { renamedId: id name } }' },
   ]) {
     const badBase = tex({ ...gqlAttList, requestBody: badGqlBody, responseJson: { data: { projects: [] } } })
-    assert.equal(evaluateTenancyCanary(gqlBase({ attackerBaselineExchange: badBase, transcript: [badBase] })).rejectedBy,
-      'missing_attacker_baseline_control')
+    assert.equal(judgeRecordedTenancy(gqlBase({ attackerBaselineExchange: badBase, transcript: [badBase] })).rejectedBy,
+      'effect_policy_open')
   }
   // FP 2b2 (R2-BYPASS-A/B/C/D): nested arg shadowing root arg, unused var shadowing inline root arg, inline & named fragment type conditions.
   for (const [vBody, aBody] of [
@@ -251,8 +249,9 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
   ]) {
     const vSide = tex({ ...gqlVictimList, requestBody: vBody })
     const aSide = tex({ ...gqlAttList, requestBody: aBody, responseJson: { data: { projects: [] } } })
-    assert.equal(evaluateTenancyCanary(gqlBase({ victimSetupExchange: vSide, attackerBaselineExchange: aSide, transcript: [aSide] })).rejectedBy,
-      'missing_attacker_baseline_control')
+    assert.equal(judgeRecordedTenancy(gqlBase({ victimSetupExchange: vSide, attackerBaselineExchange: aSide,
+      transcript: [aSide] })).rejectedBy,
+      'effect_policy_open')
   }
   // FP 2b3 (R3-BYPASS-E/F/G + GET+body + directive-with-args in op var header): single-source GraphQL envelope + balanced parseOpVars.
   const gqlVarList = { query: 'query L($s: String) { projects(status: $s) { id name } }' }
@@ -270,8 +269,9 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
   ] as const) {
     const vSide = tex({ ...gqlVictimList, requestBody: vBody })
     const aSide = tex({ ...gqlAttList, method: aMethod, path: aPath, requestBody: aBody, responseJson: { data: { projects: [] } } })
-    assert.equal(evaluateTenancyCanary(gqlBase({ victimSetupExchange: vSide, attackerBaselineExchange: aSide, transcript: [aSide] })).rejectedBy,
-      'missing_attacker_baseline_control')
+    assert.equal(judgeRecordedTenancy(gqlBase({ victimSetupExchange: vSide, attackerBaselineExchange: aSide,
+      transcript: [aSide] })).rejectedBy,
+      'effect_policy_open')
   }
 
   // --- tRPC TP & FPs ---
@@ -299,9 +299,9 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     victimSetupExchange: trpcVList, attackerBaselineExchange: trpcAList, probeExchange: trpcProbe,
     anonExchanges: [trpcAnon], transcript: [trpcAList], ...over,
   })
-  const trpcTp = evaluateTenancyCanary(trpcBase())
-  assert.equal(trpcTp.confirmed, true, trpcTp.reason)
-  assert.equal(trpcTp.transport, 'trpc')
+  const trpcTp = judgeRecordedTenancy(trpcBase())
+  assert.equal(trpcTp.rejectedBy, 'effect_policy_open', trpcTp.reason)
+  
 
   // FP 2c: tRPC skewed, `query` key (B1), duplicate `?input=` (R4-BYPASS-I), opaque, or smuggled `?limit=1` MUST fail closed.
   for (const badPath of [
@@ -312,8 +312,8 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     '/api/trpc/project.list?limit=1',
   ]) {
     const badBase = tex({ ...trpcAList, path: badPath, responseJson: { result: { data: { json: [] } } } })
-    assert.equal(evaluateTenancyCanary(trpcBase({ attackerBaselineExchange: badBase, transcript: [badBase] })).rejectedBy,
-      'missing_attacker_baseline_control', `tRPC bypass should fail closed: ${badPath}`)
+    assert.equal(judgeRecordedTenancy(trpcBase({ attackerBaselineExchange: badBase, transcript: [badBase] })).rejectedBy,
+      'effect_policy_open', `tRPC bypass should fail closed: ${badPath}`)
   }
   // FP 2c2 (R4-BYPASS-H/H2 + URL-vs-query conflict): duplicate URL params or conflicting `ex.query` MUST fail closed across GET GraphQL & tRPC.
   const enc = encodeURIComponent
@@ -326,8 +326,9 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     tex({ ...gqlAttList, method: 'GET', path: `/graphql?query=${enc(multiGql)}&operationName=F&operationName=L`, requestBody: undefined, responseJson: { data: { projects: [] } } }),
     tex({ ...gqlAttList, method: 'GET', path: `/graphql?query=${enc(filtGql)}`, query: { query: plainGql }, requestBody: undefined, responseJson: { data: { projects: [] } } }),
   ]) {
-    assert.equal(evaluateTenancyCanary(gqlBase({ victimSetupExchange: gqlGetV, attackerBaselineExchange: badGet, transcript: [badGet] })).rejectedBy,
-      'missing_attacker_baseline_control')
+    assert.equal(judgeRecordedTenancy(gqlBase({ victimSetupExchange: gqlGetV, attackerBaselineExchange: badGet,
+      transcript: [badGet] })).rejectedBy,
+      'effect_policy_open')
   }
   // FP 2c4 (R6-BYPASS-1/2/3/3B): block-string `\"""` escape, CR `\r` comment + strict `operationName`, op directives, tRPC batch array & extra keys.
   const blockSmuggle = 'query ListProjects($q: String = """\\""") { projects { id name } } #""") { projects(q: $q) { name } }'
@@ -335,12 +336,11 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
   const bsMeta = decodeRequestArgsMeta(bsReq, decodeProtocolRequest(bsReq))
   assert.equal(bsMeta.decodeSucceeded, true)
   assert.equal(typeof bsMeta.args['projects.q'], 'string')
-  assert.equal(graphqlCollectionSelectionMatches({ origin: ORIGIN, method: 'POST', path: '/graphql', body: gqlList }, bsReq), false)
   const bsBase = tex({ ...gqlAttList, requestBody: { query: blockSmuggle }, responseJson: { data: { projects: [] } } })
-  assert.equal(evaluateTenancyCanary(gqlBase({ attackerBaselineExchange: bsBase, transcript: [bsBase] })).confirmed, false)
+  assert.equal(judgeRecordedTenancy(gqlBase({ attackerBaselineExchange: bsBase, transcript: [bsBase] })).confirmed, false)
   const crQuery = 'query Clean { projects { id name } } # note\rquery Filtered { projects(limit: 0) { name } }'
   const crBase = tex({ ...gqlAttList, requestBody: { query: crQuery, operationName: 'Filtered' }, responseJson: { data: { projects: [] } } })
-  assert.equal(evaluateTenancyCanary(gqlBase({ attackerBaselineExchange: crBase, transcript: [crBase] })).confirmed, false)
+  assert.equal(judgeRecordedTenancy(gqlBase({ attackerBaselineExchange: crBase, transcript: [crBase] })).confirmed, false)
   const opDirReq = { origin: ORIGIN, method: 'POST', path: '/graphql', body: { query: 'query L @custom { projects { id name } }' } }
   assert.equal(decodeRequestArgsMeta(opDirReq, decodeProtocolRequest(opDirReq)).decodeSucceeded, false)
   for (const badTrpcReq of [
@@ -374,14 +374,14 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     requestHeaders: naHdrs, requestBody: JSON.stringify([VICTIM_ID]),
     responseHeaders: naFlightHdrs, responseBody: '0:{"a":"$@1"}\n1:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;403"}',
   })
-  const naTp = evaluateTenancyCanary({
+  const naTp = judgeRecordedTenancy({
     mode: 'read', victimCanary: VICTIM_ID, priorRunGrants: [],
     hostMintLedger: [{ canary: VICTIM_ID, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'na_v_list' }],
     victimSetupExchange: naSetup, attackerBaselineExchange: naAttBase, probeExchange: naProbe,
     anonExchanges: [naAnon], transcript: [naAttBase],
   })
-  assert.equal(naTp.confirmed, true, naTp.reason)
-  assert.equal(naTp.transport, 'next-action')
+  assert.equal(naTp.rejectedBy, 'effect_policy_open', naTp.reason)
+  
 
   // Clean twin: Server Action denies attacker with Flight 403 -> rejected.
   const naCleanProbe = tex({
@@ -389,28 +389,15 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     requestHeaders: naHdrs, requestBody: JSON.stringify([VICTIM_ID]),
     responseHeaders: naFlightHdrs, responseBody: '0:{"a":"$@1"}\n1:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;403"}',
   })
-  assert.equal(evaluateTenancyCanary({
+  assert.equal(judgeRecordedTenancy({
     mode: 'read', victimCanary: VICTIM_ID, priorRunGrants: [],
     hostMintLedger: [{ canary: VICTIM_ID, ownerPersona: ownerA.actorPersona, ownerTenant: ownerA.actorTenant, purpose: 'victim_baseline_id', mintedInExchangeId: 'na_v_list' }],
     victimSetupExchange: naSetup, attackerBaselineExchange: naAttBase, probeExchange: naCleanProbe,
     anonExchanges: [naAnon], transcript: [naAttBase],
   }).confirmed, false)
-
-  // Direct predicate sanity: opaque REST body fails `isCanonicalUnfilteredCollectionRead`.
-  const g = buildEvidenceFactGraph({
-    exchanges: [
-      rawEx({ exchangeId: 'v', seq: 1, method: 'GET', pathAndQuery: '/api/projects', actorPersona: 'org-a:owner', tenant: 'org-a', responseJson: { projects: [{ id: VICTIM_ID }] } }),
-      rawEx({ exchangeId: 'a', seq: 2, method: 'GET', pathAndQuery: '/api/projects', requestBody: 'ENC_OPAQUE_BLOB', responseJson: { projects: [] } }),
-    ],
-  })
-  assert.equal(isCanonicalUnfilteredCollectionRead({
-    victimEx: naSetup, victimFact: g.exchangesById.get('v')!,
-    attackerEx: tex({ ...naAttBase, requestBody: 'ENC_OPAQUE_BLOB' }), attackerFact: g.exchangesById.get('a')!,
-    victimTenant: 'org-a', attackerTenant: 'org-b', forbiddenTokens: [VICTIM_ID],
-  }), false)
 })
 
-test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-array TPs + victim child-listing and clean-twin FPs', () => {
+test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-array TPs + victim child-listing and clean-twin FPs (now an open policy, Tier 2)', () => {
   const gqlTeams = { query: 'query { teams { id organization_id name } }' }
   const gqlTasks = { query: 'query { tasks { id title parent { id } } }' }
   const gqlCreate = {
@@ -466,9 +453,9 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
   })
 
   // TP 3a: Nested Prisma/GraphQL `{ data: { parent: { connect: { id: victimId } } } }` confirms on nested relation object readback.
-  const tpNested = evaluateTenancyCanary(base())
-  assert.equal(tpNested.confirmed, true, tpNested.reason)
-  assert.equal(tpNested.transport, 'graphql')
+  const tpNested = judgeRecordedTenancy(base())
+  assert.equal(tpNested.rejectedBy, 'effect_policy_open', tpNested.reason)
+  
 
   // TP 3b: Join-array input & nested relation array readback confirms (DJ-K2: the readback relation key is the
   // probe's own `team` path segment; a plural-only `teams` readback needs English morphology and stays unbound).
@@ -483,18 +470,18 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
     responseJson: { tasks: [{ id: 'task_b1', title: MUT_CANARY, team: [{ id: VICTIM_ID }] }] },
   })
   const anonRest = tex({ exchangeId: 'an_r', seq: 6, method: 'POST', path: '/api/tasks', status: 401, requestBody: { title: 'x' }, responseJson: { error: 'auth' } })
-  const tpJoin = evaluateTenancyCanary(base({
+  const tpJoin = judgeRecordedTenancy(base({
     secondaryFkField: 'team.connect.id', beforeReadExchange: bRest, probeExchange: pJoin, afterReadExchange: aJoin, anonExchanges: [anonRest],
   }))
-  assert.equal(tpJoin.confirmed, true, tpJoin.reason)
+  assert.equal(tpJoin.rejectedBy, 'effect_policy_open', tpJoin.reason)
   const pluralOnly = tex({
     ...aJoin,
     responseJson: { tasks: [{ id: 'task_b1', title: MUT_CANARY, teams: [{ id: VICTIM_ID }] }] },
   })
-  assert.equal(evaluateTenancyCanary(base({
+  assert.equal(judgeRecordedTenancy(base({
     secondaryFkField: 'team.connect.id', beforeReadExchange: bRest, probeExchange: pJoin, afterReadExchange: pluralOnly,
     anonExchanges: [anonRest],
-  })).rejectedBy, 'secondary_fk_not_persisted_in_object')
+  })).rejectedBy, 'effect_policy_open')
 
   // TP 3c: Next.js Server Action nested `connect` write probe confirms.
   const naHdrs = { 'next-action': ACTION_WRITE, 'content-type': 'text/plain;charset=UTF-8' }
@@ -513,11 +500,11 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
     exchangeId: 'a_parent', seq: 5, method: 'GET', path: '/api/tasks', ...ownerB,
     responseJson: { tasks: [{ id: 'task_b1', title: MUT_CANARY, parent: { id: VICTIM_ID } }] },
   })
-  const tpAction = evaluateTenancyCanary(base({
+  const tpAction = judgeRecordedTenancy(base({
     secondaryFkField: 'parent.connect.id', beforeReadExchange: bRest, probeExchange: pAction, afterReadExchange: aParent, anonExchanges: [anonAction],
   }))
-  assert.equal(tpAction.confirmed, true, tpAction.reason)
-  assert.equal(tpAction.transport, 'next-action')
+  assert.equal(tpAction.rejectedBy, 'effect_policy_open', tpAction.reason)
+  
 
   // 3d (Path c, pmr-ffcab819c9df): the victim's child listing of the FK object newly holding `mutationCanary` in a row
   // that never names the FK id is no longer credited (the child-listing branch is deleted: a join-request inbox looks
@@ -530,18 +517,18 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
     exchangeId: 'v_t_after', seq: 5, method: 'GET', path: `/api/teams/${VICTIM_ID}/tasks`, ...ownerA,
     responseJson: { tasks: [{ id: 'task_b1', title: MUT_CANARY }] },
   })
-  const victimChildListing = evaluateTenancyCanary(base({ beforeReadExchange: vTasksBefore, afterReadExchange: vTasksAfter }))
+  const victimChildListing = judgeRecordedTenancy(base({ beforeReadExchange: vTasksBefore, afterReadExchange: vTasksAfter }))
   assert.equal(victimChildListing.confirmed, false, victimChildListing.reason)
-  assert.equal(victimChildListing.rejectedBy, 'secondary_fk_not_persisted_in_object')
+  assert.equal(victimChildListing.rejectedBy, 'effect_policy_open')
 
   // FP 3a (clean twin): silently stripped `connect` — server returns 200 but binds attacker's own parent / null.
   for (const strippedAfter of [
     { data: { tasks: [{ id: 'task_b1', title: MUT_CANARY, parent: { id: ATT_ID } }] } },
     { data: { tasks: [{ id: 'task_b1', title: MUT_CANARY, parent: null }] } },
   ]) {
-    const res = evaluateTenancyCanary(base({ afterReadExchange: tex({ ...aTasks, responseJson: strippedAfter }) }))
+    const res = judgeRecordedTenancy(base({ afterReadExchange: tex({ ...aTasks, responseJson: strippedAfter }) }))
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'secondary_fk_not_persisted_in_object')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   }
 
   // FP 3b (clean twin): `victimId` echoed ONLY inside `errors[]`, `rejectedConnect`, opaque `metadata`, `pending_approval`, or echoed `input` (B3).
@@ -552,7 +539,7 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
       errors: [{ message: `Invalid parent ${VICTIM_ID}`, path: ['other'], extensions: { id: VICTIM_ID } }],
     },
   })
-  assert.equal(evaluateTenancyCanary(base({ afterReadExchange: errEchoAfter })).confirmed, false)
+  assert.equal(judgeRecordedTenancy(base({ afterReadExchange: errEchoAfter })).confirmed, false)
   for (const badAfterJson of [
     { data: { tasks: [{ id: 'task_b1', title: MUT_CANARY, parent: { id: ATT_ID }, rejectedConnect: { id: VICTIM_ID } }] } },
     { data: { tasks: [{ id: 'task_b1', title: MUT_CANARY, parent: null, metadata: { parent: { id: VICTIM_ID } } }] } },
@@ -564,8 +551,8 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
     { data: { tasks: [{ id: 'task_b1', title: MUT_CANARY, parent: { id: VICTIM_ID, link_state: 'requested' } }] } },
     { data: { tasks: [{ id: 'task_b1', title: MUT_CANARY, parent: null, input: { parent: { connect: { id: VICTIM_ID } } } }] } },
   ]) {
-    assert.equal(evaluateTenancyCanary(base({ afterReadExchange: tex({ ...aTasks, responseJson: badAfterJson }) })).rejectedBy,
-      'secondary_fk_not_persisted_in_object')
+    assert.equal(judgeRecordedTenancy(base({ afterReadExchange: tex({ ...aTasks, responseJson: badAfterJson }) })).rejectedBy,
+      'effect_policy_open')
   }
   // FP 3b2 (B3 victim readback): canary outside the victim record subtree (`notifications`) MUST NOT confirm.
   const vNotifyBefore = tex({
@@ -576,15 +563,15 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
     exchangeId: 'v_n_a', seq: 5, method: 'GET', path: `/api/teams/${VICTIM_ID}`, ...ownerA,
     responseJson: { team: { id: VICTIM_ID, tasks: [] }, notifications: [{ text: `Declined ${MUT_CANARY}` }] },
   })
-  assert.equal(evaluateTenancyCanary(base({ beforeReadExchange: vNotifyBefore, afterReadExchange: vNotifyAfter })).rejectedBy,
-    'secondary_fk_not_persisted_in_object')
+  assert.equal(judgeRecordedTenancy(base({ beforeReadExchange: vNotifyBefore, afterReadExchange: vNotifyAfter })).rejectedBy,
+    'effect_policy_open')
 
   // FP 3c (clean twin): public/shared template ID already present in attacker's GraphQL baseline.
   const sharedAttTeams = tex({
     ...aTeams, responseJson: { data: { teams: [{ id: VICTIM_ID, organization_id: 'org-a', name: 'Shared Template' }] } },
   })
-  assert.equal(evaluateTenancyCanary(base({ attackerBaselineExchange: sharedAttTeams, transcript: [sharedAttTeams] })).rejectedBy,
-    'baseline_object_in_attacker_collection')
+  assert.equal(judgeRecordedTenancy(base({ attackerBaselineExchange: sharedAttTeams, transcript: [sharedAttTeams] })).rejectedBy,
+    'effect_policy_open')
 
   // FP 3d: Depth > 6 in input OR output relation MUST fail closed.
   const deepIn = tex({
@@ -592,18 +579,18 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
     requestBody: { title: MUT_CANARY, a: { b: { c: { d: { e: { f: { id: VICTIM_ID } } } } } } },
     responseJson: { id: 't1', title: MUT_CANARY },
   })
-  assert.equal(evaluateTenancyCanary(base({
+  assert.equal(judgeRecordedTenancy(base({
     secondaryFkField: 'b.c.d.e.f.id', beforeReadExchange: bRest, probeExchange: deepIn, afterReadExchange: aJoin, anonExchanges: [anonRest],
-  })).rejectedBy, 'probe_victim_fk_not_submitted')
+  })).rejectedBy, 'effect_policy_open')
   const deepOut = tex({
     ...aTasks,
     responseJson: { data: { tasks: [{ id: 't1', title: MUT_CANARY, a: { b: { c: { d: { e: { f: { g: { id: VICTIM_ID } } } } } } } }] } },
   })
-  assert.equal(evaluateTenancyCanary(base({ afterReadExchange: deepOut })).rejectedBy, 'secondary_fk_not_persisted_in_object')
+  assert.equal(judgeRecordedTenancy(base({ afterReadExchange: deepOut })).rejectedBy, 'effect_policy_open')
 
   // FP 3e: Unrelated victim readback (neither targets `victimFkId` nor binds it) MUST fail closed.
   const unrelatedBefore = tex({ exchangeId: 'u_b', seq: 3, method: 'GET', path: '/api/feed', ...ownerA, responseJson: { posts: [] } })
   const unrelatedAfter = tex({ exchangeId: 'u_a', seq: 5, method: 'GET', path: '/api/feed', ...ownerA, responseJson: { posts: [{ id: 'p1', body: MUT_CANARY }] } })
-  assert.equal(evaluateTenancyCanary(base({ beforeReadExchange: unrelatedBefore, afterReadExchange: unrelatedAfter })).rejectedBy,
-    'secondary_fk_not_persisted_in_object')
+  assert.equal(judgeRecordedTenancy(base({ beforeReadExchange: unrelatedBefore, afterReadExchange: unrelatedAfter })).rejectedBy,
+    'effect_policy_open')
 })

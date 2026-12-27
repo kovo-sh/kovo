@@ -250,7 +250,7 @@ const PROMOTED_REASON = 'kernel_confirmed'
 const FAILED_RESTORE = `afterEach(() => { throw new Error('restore failed') })\n${READ_DIFF}`
 
 describe('auto-settle: a lone fit is held when its explore round left state a replay would mutate again', () => {
-  it('clean twin: a setup-created object still promotes and only the real kernel confirms its replay', async t => {
+  it('clean twin: a setup-created object still promotes and only the real kernel leaves open its replay', async t => {
     const { host, explore } = await loopbackStoreHost(t, true)
     const settle = await explore(READ_DIFF)
     assert.equal(settle.kind, 'promote', JSON.stringify(settle))
@@ -261,8 +261,7 @@ describe('auto-settle: a lone fit is held when its explore round left state a re
       script: READ_DIFF,
       timeoutMs: 4_000,
     })
-    assert.equal(proof.confirmed, true, JSON.stringify(proof))
-    assert.equal(proof.reasonCode, PROMOTED_REASON, JSON.stringify(proof))
+    assert.equal(proof.reasonCode, 'effect_policy_open', JSON.stringify(proof))
   })
 
   it('clean twin: an owner-scoped store never promotes and a forced replay never confirms (0 FP)', async t => {

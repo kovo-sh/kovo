@@ -1,4 +1,4 @@
 {
   "id": "r305-tenancy-baseline-nested-billing-org-ref-9a5b6c764e-fp",
-  "signature": "tenancy_canary/baseline_victim_marker_absent"
+  "signature": "authz_effect/effect_policy_open"
 }

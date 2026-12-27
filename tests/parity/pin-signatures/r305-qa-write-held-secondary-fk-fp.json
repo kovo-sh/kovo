@@ -1,4 +1,4 @@
 {
   "id": "r305-qa-write-held-secondary-fk-fp",
-  "signature": "tenancy_canary/secondary_fk_not_persisted_in_object"
+  "signature": "authz_effect/effect_policy_open"
 }

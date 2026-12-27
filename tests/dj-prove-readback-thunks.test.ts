@@ -79,10 +79,6 @@ const HOST_OWNER_REPLAY = 'owner GET probe'
 /** The host's refuter after it: the prober's own read of the probe's parent collection, the probe's query kept. */
 const HOST_PROBER_LISTING = 'peer GET listing:probe'
 
-/** One round's script-phase wire order (each script runs twice: both rounds share it). */
-const oneRound = (phases: readonly string[]): readonly string[] =>
-  phases.slice(0, phases.length / 2)
-
 describe('kovo.prove before / after: a thunk or a recorded response, host order control < before < probe < after', () => {
   it('{ before: recorded, probe: thunk } (the live hmac-replay cell): settles with no misuse', async t => {
     const { out, phases } = await prove(
@@ -91,8 +87,8 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
         "probe: () => read('peer', 'probe')",
     )
     assert.notEqual(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.deepEqual(oneRound(phases), [
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.deepEqual(phases, [
       'owner GET control',
       'owner GET before',
       'peer GET probe',
@@ -101,15 +97,15 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
     ])
   })
 
-  it('{ before: thunk, probe: thunk, after: thunk }: the host runs each in causal order and confirms', async t => {
+  it('{ before: thunk, probe: thunk, after: thunk }: the host runs each in causal order and stays open', async t => {
     const { out, phases } = await prove(
       t,
       "control: () => read('owner', 'control'), before: () => read('owner', 'before'), " +
         "probe: () => read('peer', 'probe'), after: () => read('owner', 'after')",
     )
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
-    assert.deepEqual(oneRound(phases), [
+    assert.deepEqual(phases, [
       'owner GET control',
       'owner GET before',
       'peer GET probe',
@@ -126,8 +122,8 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
         "probe: await read('peer', 'probe'), after: () => read('owner', 'after')",
     )
     assert.notEqual(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.deepEqual(oneRound(phases), [
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.deepEqual(phases, [
       'owner GET control',
       'owner GET before',
       'peer GET probe',

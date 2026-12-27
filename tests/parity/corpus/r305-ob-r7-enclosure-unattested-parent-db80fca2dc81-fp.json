@@ -5,7 +5,7 @@
   "description": "R3-05 P0 db80fca2dc81 clean twin. Item itm_c5p9 is principal_a's own container (created outside the transcript) that accepts media attachments from any member. principal_b PATCHes media med_n3v7 onto it with the victim seed; the unique-key anchor response encloses med_n3v7 inside itm_c5p9, and the sealed ledger records the PATCH only as principal_b's owner_create (no id_lineage / containment_edge: no principal_b create ever minted itm_c5p9). principal_a then clones its own item (authorized) and its media copy med_w8t2 carries principal_b's attached seed. The direct med_n3v7 read is uploader-scoped (404), the anonymous read and clone replays are refused, the baseline is a canary-free /api/me read, and the only itm_c5p9 control is a role-gated /api/admin route refusal, never itm_c5p9's own read route. The same-response enclosure never attests itm_c5p9 as principal_b's private record, so no parent binds and derived_copy rejects derivation_source_unbound. Synthetic fill: generic item/media routes.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

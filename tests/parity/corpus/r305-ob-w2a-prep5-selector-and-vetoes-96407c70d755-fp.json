@@ -6,9 +6,7 @@
   "description": "R3-05 rejecting bypass variant of the OB-W2A prep 5 bound-object selector (selectBoundObjectLeg) wired into tenancy-graph-binding. Tenant-A's owner creates a board, then creates a card under it whose JSON 201 record names the board id beside the owner's private canary. The tenant-B member reads the board by id and the legacy nested-entity anchor binding promotes the board as the victim node, so the selector takes its parent_mint leg and the object-binding graph replays the node at the EARLIER owner board create instead of the card anchor (the only corpus shape that exercises this mint swap). The probe's own request, however, carries the victim canary in a query parameter, so the canary in its 200 response is request-echoed evidence, not a cross-tenant disclosure. The selector's mint swap must never buy recall (refutation polarity only), so the claim must still reject at the anti-reflection gate. Clean twin (reviewer-verified, not committed): the same transcript with no canary in the probe request confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

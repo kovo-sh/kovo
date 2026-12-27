@@ -5,7 +5,8 @@
   "description": "Independent R3-05 review bypass pin for pmr-c653944758e6 (`tenancy-visibility.ts`): a REST write probe (`PATCH /api/v1/notes/note_7Kq2xV9mPz4R`) succeeds under `content-type: application/json` on a publicly writable endpoint that only enforces a JSON media-type / CSRF guard returning 403 for `text/plain`. The anonymous control sends a distinct unambiguous JSON body (`{\"title\":\"other\"}`) under `content-type: text/plain` and receives 403. Because `sameBodyReading` previously enforced `content-type` parity on REST only when `ra.text === rb.text`, any distinct (or whitespace-padded) REST body bypassed media-type parity and let the 403 satisfy the denied-control and E1 witnesses. `sameBodyReading` must require matching `content-type` across all bodied REST control/probe pairs, so this rejects with `missing_same_operation_denied_control`. Clean twin (matching `content-type: application/json` on the distinct-body anonymous control) confirms in `tests/kernel-r305-pmr-c6539447-rest-body-binding.test.ts`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

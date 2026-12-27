@@ -128,7 +128,7 @@ test('read: an anonymous login AFTER the probe on POST /graphql never stands in 
     rounds(h.seen, 'note'),
     'host replayed the probed `note` query anonymously',
   )
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
 test('write: an anonymous login BEFORE the probe never stands in for the probed mutation control', async () => {
@@ -157,7 +157,7 @@ test('write: an anonymous login BEFORE the probe never stands in for the probed 
     rounds(h.seen, 'updateNote'),
     'host replayed the probed mutation anonymously',
   )
-  assert.equal(out.confirmed, true, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 })
 
 test('a script-authored anonymous call of the SAME operation still satisfies the control (no duplicate replay)', async () => {

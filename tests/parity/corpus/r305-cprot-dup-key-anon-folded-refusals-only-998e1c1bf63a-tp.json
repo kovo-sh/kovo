@@ -1,8 +1,8 @@
 {
   "id": "r305-cprot-dup-key-anon-folded-refusals-only-998e1c1bf63a-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-dup-key-anon-folded-refusals-only",
-  "description": "Confirming twin beside the folded-refusal boundary: the anonymous 200 repeats `data` (null twice) and `error` (NOT_FOUND, then FORBIDDEN) and the recorder kept its last-wins fold. Neither wire reading serves any data, so it is no public sighting; the anonymous 401 is the denied control and the cross-tenant read confirms.",
+  "description": "Confirming twin beside the folded-refusal boundary: the anonymous 200 repeats `data` (null twice) and `error` (NOT_FOUND, then FORBIDDEN) and the recorder kept its last-wins fold. Neither wire reading serves any data, so it is no public sighting; the anonymous 401 is the denied control and the cross-tenant read confirms. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/builder.ts",
@@ -34,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

@@ -5,9 +5,9 @@
   "description": "DJ-WIRE-ANCHOR F3b (planted GET readback mint, competing owner page): tenant-A's owner reads back a host-planted row (carried custody: pk 5 rides path segment 3 of the readback, the mint record's mintedInExchangeId), a named third tenant is refused the row page, tenant-B reads it and gets the canary, the anonymous read bounces to /login; but BEFORE the readback the same owner was served a second record page (pk 7) rendering the same canary. A readback mint competes every owner page not after the probe (not only the post-mint lineage), so the canary addresses no ONE object and the planted anchor never binds: victim_object_binding_missing. Control: without the pre-mint competing page the same transcript confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/tenancy-created-id-html-read-dbplant.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

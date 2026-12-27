@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { htmlDomTokens } from '../src/server/core/http/html-dom-codec.ts'
-import { enclosingSpan, htmlElementSpans } from '../src/server/kernel/support/html-element-spans.ts'
+import { htmlElementSpans } from '../src/server/kernel/support/html-element-spans.ts'
 
 const hrefsOf = (html: string): string[] =>
   (htmlElementSpans(html) ?? []).flatMap(s =>
@@ -17,22 +17,6 @@ const hrefsOf = (html: string): string[] =>
   )
 
 describe('html element spans project the canonical tokenizer', () => {
-  test('an abrupt empty comment `<!-->` ends at its `>` and hides no element', () => {
-    for (const opener of ['<!-->', '<!--->']) {
-      const html = `<ul><li><a href="/n/new">open</a></li>${opener}<li><a href="/n/old">open</a> <span>CANARY</span></li><!-- end --></ul>`
-      assert.deepEqual(hrefsOf(html), ['/n/new', '/n/old'], opener)
-      const spans = htmlElementSpans(html)!
-      const canary = html.indexOf('CANARY')
-      const newAt = html.indexOf('/n/new')
-      const [lo, hi] = enclosingSpan(spans, html.length, [
-        [canary, canary + 6],
-        [newAt, newAt + 6],
-      ])
-      const oldAt = html.indexOf('/n/old')
-      assert.ok(lo <= oldAt && oldAt < hi, 'the neighbour record bleeds into the enclosing span')
-    }
-  })
-
   test('attribute value offsets are exact source offsets (quoted, unquoted, valueless)', () => {
     const html = `<p><a data-x href='/a?q=1' title=t1 hidden>x</a></p>`
     const a = htmlElementSpans(html)!.find(s => s.name === 'a')!

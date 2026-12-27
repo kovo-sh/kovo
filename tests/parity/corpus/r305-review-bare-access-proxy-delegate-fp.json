@@ -5,10 +5,11 @@
   "description": "R3-05 review of R305-GRANT-04: owner-a proxy-access delegation (access=proxy + delegateEmail) must veto.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/fact-graph/predicates.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

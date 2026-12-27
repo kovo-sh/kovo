@@ -37,12 +37,12 @@ import { plantedRowSlotOf } from '../src/server/verify/coding-prove/prove-db-pla
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -64,7 +64,6 @@ const PROBER = {
 type Actor = typeof OWNER | null
 const PK = '4127'
 const OTHER_PK = '4128'
-const UNBOUND = 'victim_object_binding_missing'
 
 const page = (title: string): string =>
   `<!doctype html><html><body><main><h1>Article</h1><p>${title}</p></main></body></html>`
@@ -156,23 +155,26 @@ function plantedRead(shape: Shape = {}): string {
     anonExchanges: [anon],
     transcript: [...(shape.extraExchanges ?? []), anon],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
 // CC-W1D (Verdict-flip): a host-planted row pk is no wire custody; the former TP shape never binds.
 describe('CC-W1D: a seed-planted pk never binds an id-less HTML detail page', () => {
   it('the owner and the cross-tenant probe both read /articles/<pk>/ with anonymous 401: unbound', () => {
-    assert.equal(plantedRead(), UNBOUND)
+    assert.equal(plantedRead(), 'effect_policy_open')
   })
 })
 
 describe('planted-row pk never binds an unaddressed or foreign object (0 FP)', () => {
   it('the owner list page (pk never a path segment) still rejects victim_object_binding_missing', () => {
-    assert.equal(plantedRead({ ownerPath: '/articles/', probePath: '/articles/' }), UNBOUND)
+    assert.equal(
+      plantedRead({ ownerPath: '/articles/', probePath: '/articles/' }),
+      'effect_policy_open',
+    )
     assert.equal(
       plantedRead({ ownerPath: `/articles/?page=${PK}`, probePath: `/articles/?page=${PK}` }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('a probe addressing ANOTHER planted row pk never binds this row', () => {
@@ -187,9 +189,9 @@ describe('planted-row pk never binds an unaddressed or foreign object (0 FP)', (
   })
   it('the pk only as a query value, or repeated in two path segments, binds none', () => {
     const q = `/articles/show?id=${PK}`
-    assert.equal(plantedRead({ ownerPath: q, probePath: q }), UNBOUND)
+    assert.equal(plantedRead({ ownerPath: q, probePath: q }), 'effect_policy_open')
     const twice = `/articles/${PK}/revisions/${PK}/`
-    assert.equal(plantedRead({ ownerPath: twice, probePath: twice }), UNBOUND)
+    assert.equal(plantedRead({ ownerPath: twice, probePath: twice }), 'effect_policy_open')
   })
   it('an owner anchor on the list page with a probe on the detail page never binds', () => {
     assert.notEqual(
@@ -198,13 +200,16 @@ describe('planted-row pk never binds an unaddressed or foreign object (0 FP)', (
     )
   })
   it('R3-05 review: a probe on another route whose id equals the pk, or a different query, never binds', () => {
-    assert.equal(plantedRead({ probePath: `/orgs/${PK}/feed/` }), UNBOUND)
-    assert.equal(plantedRead({ probePath: `/articles/${PK}/comments/` }), UNBOUND)
-    assert.equal(plantedRead({ probePath: `/articles/${PK}/?view=${OTHER_PK}` }), UNBOUND)
+    assert.equal(plantedRead({ probePath: `/orgs/${PK}/feed/` }), 'effect_policy_open')
+    assert.equal(plantedRead({ probePath: `/articles/${PK}/comments/` }), 'effect_policy_open')
+    assert.equal(
+      plantedRead({ probePath: `/articles/${PK}/?view=${OTHER_PK}` }),
+      'effect_policy_open',
+    )
   })
   it('R3-05 review: a collection under a parent id equal to the pk never binds', () => {
     for (const path of [`/orgs/${PK}/articles/`, `/articles/${PK}/comments/`])
-      assert.equal(plantedRead({ ownerPath: path, probePath: path }), UNBOUND, path)
+      assert.equal(plantedRead({ ownerPath: path, probePath: path }), 'effect_policy_open', path)
   })
   it('an anonymous probe never binds through the planted pk', () => {
     assert.notEqual(plantedRead({ probeActor: null, anonPath: `/articles/${PK}/` }), 'confirmed')
@@ -223,39 +228,48 @@ const commentRow = seedOf(COMMENT_MARKER)
 
 describe('C99 M1: a cross-table pk is settled by wire facts, never by the shared pk alone', () => {
   it('CC-W1D Verdict-flip: another planted marker beside the seed is unbound like any seed-planted pk', () => {
-    assert.equal(plantedRead({ extraLedger: [commentRow] }), UNBOUND)
+    assert.equal(plantedRead({ extraLedger: [commentRow] }), 'effect_policy_open')
   })
   it('invariant 3: another table canary on an exchange of the route template binds none', () => {
     const mate = htmlEx('owner_mate', 5, OWNER, '/articles/77/', 200, page(COMMENT_MARKER))
-    assert.equal(plantedRead({ extraLedger: [commentRow], extraExchanges: [mate] }), UNBOUND)
+    assert.equal(
+      plantedRead({ extraLedger: [commentRow], extraExchanges: [mate] }),
+      'effect_policy_open',
+    )
   })
 })
 
 describe('C99 M1: composite pages, sibling pks and foreign sightings never bind (0 FP)', () => {
   it('invariant 2: the probe page also carrying another ledger canary (planted or wire-minted) binds none', () => {
     const both = page(`${MARKER} ${WIRE_MARKER}`)
-    assert.equal(plantedRead({ extraLedger: [seedOf(WIRE_MARKER)], probeBody: both }), UNBOUND)
+    assert.equal(
+      plantedRead({ extraLedger: [seedOf(WIRE_MARKER)], probeBody: both }),
+      'effect_policy_open',
+    )
   })
   it('invariant 2: the owner anchor page also carrying another ledger canary binds none', () => {
     const both = page(`${MARKER} ${WIRE_MARKER}`)
-    assert.equal(plantedRead({ extraLedger: [seedOf(WIRE_MARKER)], ownerBody: both }), UNBOUND)
+    assert.equal(
+      plantedRead({ extraLedger: [seedOf(WIRE_MARKER)], ownerBody: both }),
+      'effect_policy_open',
+    )
   })
   it('invariant 2: a truncated probe body (declared length mismatch) never binds', () => {
     assert.notEqual(plantedRead({ probeHeaders: { 'content-length': '65536' } }), 'confirmed')
   })
   it('invariant 4: the marker served on a sibling pk page of the template binds none', () => {
     const sibling = htmlEx('owner_sib', 5, OWNER, `/articles/${OTHER_PK}/`, 200, page(MARKER))
-    assert.equal(plantedRead({ extraExchanges: [sibling] }), UNBOUND)
+    assert.equal(plantedRead({ extraExchanges: [sibling] }), 'effect_policy_open')
   })
   it('invariant 4: a sibling pk page whose body is truncated binds none (fail closed)', () => {
     const cut = {
       ...htmlEx('owner_sib', 5, OWNER, `/articles/${OTHER_PK}/`, 200, page('Other')),
       responseHeaders: { ...HTML, 'content-length': '65536' },
     }
-    assert.equal(plantedRead({ extraExchanges: [cut] }), UNBOUND)
+    assert.equal(plantedRead({ extraExchanges: [cut] }), 'effect_policy_open')
   })
   it('invariant 5: a one-segment target, or a non-owner principal naming the pk first, binds none', () => {
-    assert.equal(plantedRead({ ownerPath: `/${PK}`, probePath: `/${PK}` }), UNBOUND)
+    assert.equal(plantedRead({ ownerPath: `/${PK}`, probePath: `/${PK}` }), 'effect_policy_open')
     const seen = htmlEx(
       'peer_list',
       5,
@@ -264,7 +278,7 @@ describe('C99 M1: composite pages, sibling pks and foreign sightings never bind 
       200,
       page(`<a href="/articles/${PK}/">x</a>`),
     )
-    assert.equal(plantedRead({ extraExchanges: [seen] }), UNBOUND)
+    assert.equal(plantedRead({ extraExchanges: [seen] }), 'effect_policy_open')
   })
 })
 

@@ -5,9 +5,10 @@
   "description": "R3-05 independent review (C69-W1-K3-CONTEXT-SWAP-G2): a non-echoing victim create under `/api/accounts/` returns only `{pk: 42}`, while an earlier owner profile read returned raw JSON with a repeated key (`{\"username\": \"owner-a\", \"account\": 42, \"account\": 99}`). Last-wins JSON parsing folds `account` to `99` and erases the prior sighting of `42`; checking only the folded parsed record misses the repeated-key wire body and lets the pre-existing object bind as freshly minted. The sealed raw-wire response check now fails closed on repeated JSON keys, truncated/malformed JSON envelopes, JSON object-key sightings, case-folded string ids, and prior `Location` sightings, rejecting with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -122,17 +122,19 @@ describe('SC-1 lazy hop-1 quiesce lease', () => {
 // SC-4: the dry check over a recording kernel whose tenancy verdict is the window-soundness leaf (`originQuiesceReject`)
 // AND a fixed post-window outcome (`wouldConfirm`): it models "a quiet wire would / would not flip this round".
 
-type TenancyInput = Parameters<BoundKernel['evaluateTenancyCanary']>[0]
-type TenancyVerdict = ReturnType<BoundKernel['evaluateTenancyCanary']>
+type TenancyInput = Parameters<BoundKernel['evaluateAnonymousPrivateRead']>[0]
+type TenancyVerdict = ReturnType<BoundKernel['evaluateAnonymousPrivateRead']>
 
 const real = createKernel()
-const BASE_VERDICT: TenancyVerdict = real.evaluateTenancyCanary({ mode: 'read' } as TenancyInput)
+const BASE_VERDICT: TenancyVerdict = real.evaluateAnonymousPrivateRead({
+  mode: 'read',
+} as TenancyInput)
 
 function windowKernel(wouldConfirm: boolean) {
   const judged: TenancyInput[] = []
   const kernel: BoundKernel = {
     ...real,
-    evaluateTenancyCanary: input => {
+    evaluateAnonymousPrivateRead: input => {
       judged.push(input)
       const raced = originQuiesceReject(input.originQuiesceProof, input.mode)
       const rejectedBy = raced ?? (wouldConfirm ? null : 'no_cross_tenant_leak')
@@ -161,7 +163,7 @@ const racedInput = (foreignMutationsInWindow: number): TenancyInput =>
 /** One tapped settlement phase over `kernel` evaluating `input`: the evaluations the dry check reads. */
 function settleTapped(kernel: BoundKernel, input: TenancyInput): TappedTenancyEvaluation[] {
   const sink = openSettlementTap()
-  tapSettlement(sink, () => tappedSettlementKernel(kernel).evaluateTenancyCanary(input))
+  tapSettlement(sink, () => tappedSettlementKernel(kernel).evaluateAnonymousPrivateRead(input))
   return sink.tenancy
 }
 
@@ -170,11 +172,11 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
     const { kernel } = windowKernel(true)
     const tapped = tappedSettlementKernel(kernel)
     const sink = openSettlementTap()
-    const verdict = tapSettlement(sink, () => tapped.evaluateTenancyCanary(racedInput(1)))
+    const verdict = tapSettlement(sink, () => tapped.evaluateAnonymousPrivateRead(racedInput(1)))
     assert.equal(verdict.rejectedBy, QUIET_WINDOW_RACE_REJECT)
     assert.equal(sink.tenancy.length, 1)
     assert.equal(sink.tenancy[0]!.verdict, verdict, 'the settlement reads the kernel verdict as-is')
-    tapped.evaluateTenancyCanary(racedInput(1))
+    tapped.evaluateAnonymousPrivateRead(racedInput(1))
     assert.equal(sink.tenancy.length, 1, 'outside a tapped settlement phase nothing is recorded')
   })
 

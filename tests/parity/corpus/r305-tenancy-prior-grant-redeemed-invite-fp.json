@@ -5,10 +5,11 @@
   "description": "Gate-2 #3a rejecting FP (tenancy_canary): a sibling worker's tenant-a owner invites a third-party mailbox to org 1 (recipient unlinked to the prober, whose own mailbox identity is attested), then the prober performs a tokenless 2xx join on the invited org container. The invite was redeemed by the prober side, so the third-party addressing exemption must not apply: fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/authz/wire-rbac-core.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/wire-rbac-core.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

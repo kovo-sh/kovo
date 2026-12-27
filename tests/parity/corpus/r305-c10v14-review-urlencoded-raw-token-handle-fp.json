@@ -5,8 +5,9 @@
   "description": "FIX-C10V14-P0-1 R3-05 independent review rejecting bypass pin. An undecoded `application/x-www-form-urlencoded` owner write strips form keys ONLY when every non-empty `&`-segment is a `key=value` pair. Here the tenant-A owner sends a `POST /api/items` declaring `application/x-www-form-urlencoded` whose body carries a non-`key=value` segment containing an invite handle (`a=1&inv_9Kq4mX7p2w`), so `URLSearchParams` would parse the handle as a field key with an empty value and erase it from the issuer plane. The tenant-B member redeems that handle on `POST /api/search` and then reads the tenant-A document by id (200, victim canary) while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

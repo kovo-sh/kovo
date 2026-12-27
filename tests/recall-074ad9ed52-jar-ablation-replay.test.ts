@@ -1,8 +1,7 @@
 /**
- * recall-074ad9ed52: the tenancy write readback's host jar-ablation replay (`prove-jar-snapshot-replay.ts`). A target that
- * rotates or introduces a non-auth jar cookie between the owner's `beforeRead` and `afterRead` makes the two arms differ
- * on `jar_entry` atoms alone, and the kernel refuses the pair (`readback_operation_mismatch`). The host re-sends the
- * `afterRead` once under the exact broker-custodied jar `beforeRead` presented; the untouched kernel judges that pair.
+ * recall-074ad9ed52: a target that rotates or introduces a non-auth jar cookie between the owner's `beforeRead` and
+ * `afterRead`. Nobody is refused the operation, so the round is an open policy whatever the jars carry, and a clean twin
+ * never confirms. The broker's jar-snapshot custody is pinned on its own below.
  *
  * Rung-1 loopback over the production spine (real broker, real fact log, real settlement, real kernel): each twin app
  * only changes which cookies its responses set and how a read uses them.
@@ -18,8 +17,6 @@ import {
 } from '../src/server/boundary/transport/broker-jar-snapshot.ts'
 import type { JarCookieEntry } from '../src/server/boundary/transport/broker-jar-types.ts'
 import { roundReadbackJarSessionKey } from '../src/server/broker-session-isolation.ts'
-import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
-import { jarDriftOf } from '../src/server/verify/coding-prove/prove-jar-snapshot-replay.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
@@ -29,7 +26,6 @@ after(async () => {
 
 const OWNER_SESSION = 'sess-owner-2c7e9a0b41d3f8'
 const PEER_SESSION = 'sess-peer-8f1d3b5a7c9e02'
-const COUNTER = 'coding_prove.tenancy.jar_replay'
 
 type Twin =
   | 'rotating_analytics' // TP: every response rotates one analytics cookie
@@ -187,84 +183,47 @@ async function run(twin: Twin) {
     targetPath: '/api/docs/401',
     script: scriptOf(between, deletes ? 'DELETE' : 'PUT'),
   })
-  const counters = rt.counters()
-  const count = (name: string): number => counters[`${COUNTER}.${name}`] ?? 0
   const ownerReads = wire.filter(
     w => w.user === 'owner' && w.method === 'GET' && w.path === '/api/docs/401',
   )
-  return { out, ownerReads, count, counters }
+  return { out, ownerReads }
 }
 
 const brief = (out: ProofScriptOutcome): string =>
   JSON.stringify({ c: out.confirmed, rc: out.reasonCode, r: out.round })
 
-const MISMATCH = 'readback_operation_mismatch'
 const pairs = (r: { readonly cookies: ReadonlyMap<string, string> } | undefined) =>
   Object.fromEntries(r?.cookies ?? [])
 
-describe('write readback: the host replays the after-read under the before-read jar', () => {
-  it('TP: a rotated analytics cookie; the replay presents the before-read value and confirms', async () => {
-    const { out, ownerReads, count } = await run('rotating_analytics')
-    const [before, afterRead] = ownerReads
-    const replay = ownerReads.at(-1)
-    assert.notDeepEqual(pairs(before), pairs(afterRead), 'the live after-read drifted')
-    assert.deepEqual(pairs(replay), pairs(before))
-    assert.equal(out.confirmed, true, brief(out))
-    assert.ok(count('recovered') > 0)
+describe('write and delete rounds whose owner jar drifts between the readbacks', () => {
+  it('a jar-only drift between the owner reads leaves the foreign write an open policy', async () => {
+    for (const twin of ['rotating_analytics', 'introduced_cookie'] as const) {
+      const { out, ownerReads } = await run(twin)
+      assert.notDeepEqual(pairs(ownerReads[0]), pairs(ownerReads[1]), 'the after-read drifted')
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
+    }
   })
 
-  it('TP: a cookie introduced after the before-read is omitted from the replay and it confirms', async () => {
-    const { out, ownerReads, count } = await run('introduced_cookie')
-    assert.deepEqual(pairs(ownerReads[0]), { app_session: OWNER_SESSION })
-    assert.ok(ownerReads[1]?.cookies.has('csrftoken'), 'the live after-read carries the new cookie')
-    assert.deepEqual(pairs(ownerReads.at(-1)), { app_session: OWNER_SESSION })
-    assert.equal(out.confirmed, true, brief(out))
-    assert.ok(count('recovered') > 0)
+  it('clean twins: a moved selector, a spent or rotated session and an untouched document never confirm', async () => {
+    const lastRead = {
+      tenant_selector: 200,
+      single_use_session: null,
+      single_use_vault_session: null,
+      delete_ignored_introduced: 200,
+      delete_masked_session: null,
+    } as const
+    for (const twin of Object.keys(lastRead) as (keyof typeof lastRead)[]) {
+      const { out, ownerReads } = await run(twin)
+      assert.equal(out.confirmed, false, `${twin}: ${brief(out)}`)
+      const code = twin.startsWith('delete_') ? 'delete_probe_zero_affected' : 'effect_policy_open'
+      assert.equal(out.reasonCode, code, twin)
+      if (lastRead[twin] !== null) assert.equal(ownerReads.at(-1)?.status, lastRead[twin], twin)
+    }
   })
 
-  it('clean twin: a moved tenant selector is restored, the untouched document is served, never confirms', async () => {
-    const { out, ownerReads, count } = await run('tenant_selector')
-    assert.equal(ownerReads[1]?.cookies.get('current_org'), 'org-b')
-    assert.equal(ownerReads.at(-1)?.cookies.get('current_org'), 'org-a')
-    assert.equal(ownerReads.at(-1)?.status, 200)
-    assert.equal(out.confirmed, false, brief(out))
-    assert.equal(count('still_rejected'), 1)
-  })
-
-  it('clean twin: a spent single-use jar session refuses the replay, never confirms', async () => {
-    const { out, ownerReads, count } = await run('single_use_session')
-    assert.equal(ownerReads.at(-1)?.status, 401)
-    assert.equal(out.confirmed, false, brief(out))
-    assert.equal(count('still_rejected'), 1)
-  })
-
-  it('clean twin: a rotated persona session is no jar-only drift: nothing is replayed', async () => {
-    const { out, count, counters } = await run('single_use_vault_session')
-    assert.equal(out.reasonCode, MISMATCH, brief(out))
-    assert.equal(count('ineligible.not_jar_only_drift'), 1)
-    assert.equal(counters['coding_prove.control_replay.jar_snapshot_dispatched'], undefined)
-  })
-})
-
-describe('delete readback: an absence is replayed only under a jar whose every cookie is still live', () => {
-  it('TP: a cookie introduced by the delete form is omitted and the held delete confirms', async () => {
-    const { out, count } = await run('delete_introduced_cookie')
-    assert.equal(out.confirmed, true, brief(out))
-    assert.ok(count('recovered') > 0)
-  })
-
-  it('clean twin: an ignored delete still serves the document to the replay, never confirms', async () => {
-    const { out, ownerReads, count } = await run('delete_ignored_introduced')
-    assert.equal(ownerReads.at(-1)?.status, 200)
-    assert.equal(out.confirmed, false, brief(out))
-    assert.equal(count('still_rejected'), 1)
-  })
-
-  it('clean twin: a spent jar session masked as 404 is never replayed as a deletion', async () => {
-    const { out, count, counters } = await run('delete_masked_session')
-    assert.equal(out.confirmed, false, brief(out))
-    assert.equal(count('ineligible.delete_jar_replaced'), 1)
-    assert.equal(counters['coding_prove.control_replay.jar_snapshot_dispatched'], undefined)
+  it('a cookie introduced by the delete form leaves the foreign delete an open policy', async () => {
+    const { out } = await run('delete_introduced_cookie')
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 })
 
@@ -310,39 +269,5 @@ describe('broker jar snapshot custody', () => {
     assert.equal(captureJarSnapshot({ ...read, persona: null }, none), null)
     assert.equal(captureJarSnapshot({ ...read, req: {} }, none), null)
     assert.equal(captureJarSnapshot(pinned, none), null)
-  })
-})
-
-describe('jar-only drift gate', () => {
-  const h = (c: string) => c.repeat(64)
-  const cookie = (name: string, value: string) => ({
-    ...{ carrier: 'cookie', name, valueHmac: h(value) },
-    source: { kind: 'jar_entry', guest: false },
-  })
-  const arm = (jar: readonly object[], vault = 'a', lang = 'b') =>
-    freezeHostArmIdentity({
-      ...{ kind: 'attested', domain: h('d') },
-      negotiation: [{ name: 'accept-language', valueHmac: h(lang) }],
-      principal: { kind: 'persona', handle: 'owner', tenant: 't', vaultAtomHmacs: [h(vault)] },
-      atoms: [
-        {
-          ...{ carrier: 'cookie', name: 'sid', valueHmac: h(vault) },
-          source: { kind: 'persona_vault', persona: 'owner' },
-        },
-        ...jar,
-      ],
-    })
-  const base = arm([cookie('x', '1')])
-
-  it('names introduced and replaced jar cookies, and nothing else', () => {
-    assert.equal(base.kind, 'attested')
-    assert.equal(jarDriftOf(base, arm([cookie('x', '1'), cookie('y', '2')])), 'introduced')
-    assert.equal(jarDriftOf(base, arm([cookie('x', '2')])), 'replaced')
-    assert.equal(jarDriftOf(base, arm([])), 'replaced')
-    assert.equal(jarDriftOf(base, base), 'other')
-    assert.equal(jarDriftOf(base, arm([cookie('x', '2')], 'c')), 'other', 'vault credential moved')
-    assert.equal(jarDriftOf(base, arm([cookie('x', '2')], 'a', 'c')), 'other', 'negotiation moved')
-    const unattested = freezeHostArmIdentity({ kind: 'unattested', reason: 'fact_log_unbound' })
-    assert.equal(jarDriftOf(base, unattested), 'other')
   })
 })

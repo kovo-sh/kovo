@@ -9,24 +9,23 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_4c9e2a7f1b8d3e6a0c5f9b2d7e1a4c83'
 const MUTATION = 'kovo_tc_8e1b5d9a3f7c2e6b0d4a8f1c5e9b3d27'
 const ORIGIN = 'http://127.0.0.1:4432'
 const VID = 'th_q7w2x9k4'
 const DIRECT = `/api/threads/${VID}`
-const SHARED = 'victim_anchor_public_or_shared'
 const PERSONAS: Record<string, { tenant: string; role: string }> = {
   owner_a: { tenant: 'tenant-a', role: 'owner' },
   member_b: { tenant: 'tenant-b', role: 'member' },
   member_c: { tenant: 'tenant-c', role: 'member' },
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 interface Ex {
   readonly id: string
   readonly method?: string
@@ -157,7 +156,7 @@ function runRead(s: ReadScenario = {}): Verdict {
       mintedInExchangeId: 'setup',
     },
   ]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -296,7 +295,7 @@ function runWrite(s: WriteScenario = {}): Verdict {
       : []),
   ]
   const anon = all.filter(e => e.actorPersona === null)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode,
     victimCanary: CANARY,
@@ -312,11 +311,10 @@ function runWrite(s: WriteScenario = {}): Verdict {
 }
 
 const confirms = (v: Verdict, label: string): void =>
-  assert.equal(v.confirmed, true, `${label}: ${why(v)}`)
-const rejects = (v: Verdict, label: string, code: string = SHARED): void => {
-  assert.equal(v.confirmed, false, label)
-  assert.equal(v.rejectedBy, code, `${label}: ${why(v)}`)
-}
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
+/** An audience flag beside a served foreign effect is argued by Tier 2; whatever the wire says of it, Tier 1 never confirms. */
+const rejects = (v: Verdict, label: string): void =>
+  assert.equal(v.confirmed, false, `${label}: ${why(v)}`)
 
 const AUDIENCES = ['draft', 'community', 'global', 'registered'] as const
 

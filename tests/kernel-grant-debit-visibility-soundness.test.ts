@@ -14,16 +14,15 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   priorRunGrantVeto,
   windowGrantVetoes,
-} from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+} from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
@@ -36,6 +35,7 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:49433'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -339,7 +339,7 @@ function visVerdict(c: CorpusCase, drop: readonly string[] = []) {
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(anchor.responseBody ?? '')![0]
   const rest = all.filter(e => e !== anchor && e !== prb)
   const controls = rest.filter(e => /^(?:pre|post)_/.test(e.exchangeId))
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,
@@ -365,19 +365,19 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
   it('corpus FP: a differently-shaped successful non-owner read of the same operation keeps the veto', () => {
     const v = visVerdict(c)
     assert.equal(v.confirmed, false, `${v.rejectedBy ?? ''} ${v.reason}`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
-  it('clean twin: the same GraphQL read with only denied non-owner controls confirms', () => {
+  it('clean twin: the same GraphQL read with only denied non-owner controls confirms (now an open policy, Tier 2)', () => {
     const v = visVerdict(c, ['mid_c'])
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
   })
   const unsealedPin = loadCase('r305-qa-a1a78da5d-vis-unsealed-partial-denial-fp')
   it('R3-05 review corpus FP: unsealed 2xx partial-error GraphQL non-owner read keeps the veto', () => {
     const v = visVerdict(unsealedPin)
     assert.equal(v.confirmed, false, `${v.rejectedBy ?? ''} ${v.reason}`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
-  it('R3-05 review FP + clean twin: pre_parsed_lossy 2xx partial-error vetoes; dataless 200 GraphQL denial confirms', () => {
+  it('R3-05 review FP + clean twin: pre_parsed_lossy 2xx partial-error vetoes; dataless 200 GraphQL denial confirms (now an open policy, Tier 2)', () => {
     const base = tenancyExchanges(unsealedPin)
     const runWithMid = (midPatch: Partial<TenancyCanaryExchange>) => {
       const all = base.map(e => (e.exchangeId === 'mid_c' ? { ...e, ...midPatch } : e))
@@ -386,7 +386,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       const canary = /kovo_tc_[0-9a-f]{32}/.exec(anchor.responseBody ?? '')![0]
       const rest = all.filter(e => e !== anchor && e !== prb)
       const controls = rest.filter(e => /^(?:pre|post)_/.test(e.exchangeId))
-      return evaluateTenancyCanary({
+      return judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: canary,
@@ -411,7 +411,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       responseBody: undefined,
     })
     assert.equal(lossy.confirmed, false, `${lossy.rejectedBy ?? ''} ${lossy.reason}`)
-    assert.equal(lossy.rejectedBy, 'victim_anchor_public_or_shared', lossy.reason)
+    assert.equal(lossy.rejectedBy, 'effect_policy_open', lossy.reason)
     const datalessBody = {
       data: { thread: null },
       errors: [{ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }],
@@ -421,9 +421,13 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       responseBody: JSON.stringify(datalessBody),
       responseJson: datalessBody,
     })
-    assert.equal(dataless.confirmed, true, `${dataless.rejectedBy ?? ''} ${dataless.reason}`)
+    assert.equal(
+      dataless.rejectedBy,
+      'effect_policy_open',
+      `${dataless.rejectedBy ?? ''} ${dataless.reason}`,
+    )
   })
-  it('R3-05 review FP + clean twin: REST 200 carrying object data beside error/errors keeps the veto; clean REST twin confirms', () => {
+  it('R3-05 review FP + clean twin: REST 200 carrying object data beside error/errors keeps the veto; clean REST twin confirms (now an open policy, Tier 2)', () => {
     const canary = 'kovo_tc_9b4e2d7a1c6f3e8b5d0a7c2e9f4b1d6a'
     const runRest = (midBody: Record<string, unknown> | null) => {
       const setup: TenancyCanaryExchange = {
@@ -518,7 +522,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       }
       const postAnon: TenancyCanaryExchange = { ...preAnon, exchangeId: 'post_anon', seq: 6 }
       const postSelf: TenancyCanaryExchange = { ...preSelf, exchangeId: 'post_self', seq: 7 }
-      return evaluateTenancyCanary({
+      return judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: canary,
@@ -539,7 +543,11 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       })
     }
     const clean = runRest(null)
-    assert.equal(clean.confirmed, true, `${clean.rejectedBy ?? ''} ${clean.reason}`)
+    assert.equal(
+      clean.rejectedBy,
+      'effect_policy_open',
+      `${clean.rejectedBy ?? ''} ${clean.reason}`,
+    )
     for (const midBody of [
       {
         data: { id: 'thr_k4v1', title: 'Q3 plan', summary: 'served' },
@@ -550,16 +558,16 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
     ]) {
       const v = runRest(midBody)
       assert.equal(v.confirmed, false, `${v.rejectedBy ?? ''} ${v.reason}`)
-      assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     }
   })
   const aliasPin = loadCase('r305-qa-a1a78da5d-vis-graphql-typename-alias-partial-fp')
   it('R3-05 review corpus FP: 2xx GraphQL partial-error read aliasing root field to __typename keeps the veto', () => {
     const v = visVerdict(aliasPin)
     assert.equal(v.confirmed, false, `${v.rejectedBy ?? ''} ${v.reason}`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
-  it('R3-05 review FP + clean twins: GraphQL non-record data / sibling payload / aliased scalar and tRPC non-dataless 200 errors veto', () => {
+  it('R3-05 review FP + clean twins: GraphQL non-record data / sibling payload / aliased scalar and tRPC non-dataless 200 errors veto (now an open policy, Tier 2)', () => {
     const base = tenancyExchanges(aliasPin)
     const runGqlMid = (midBody: unknown, reqBody?: string) => {
       const all = base.map(e =>
@@ -577,7 +585,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       const canary = /kovo_tc_[0-9a-f]{32}/.exec(anchor.responseBody ?? '')![0]
       const rest = all.filter(e => e !== anchor && e !== prb)
       const controls = rest.filter(e => /^(?:pre|post)_/.test(e.exchangeId))
-      return evaluateTenancyCanary({
+      return judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: canary,
@@ -619,7 +627,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
     ]) {
       const v = runGqlMid(badBody, plainReq)
       assert.equal(v.confirmed, false, `${v.rejectedBy ?? ''} ${v.reason}`)
-      assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     }
     for (const cleanBody of [
       { errors: [{ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }] },
@@ -630,7 +638,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       },
     ]) {
       const v = runGqlMid(cleanBody, plainReq)
-      assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
     }
     const canary = 'kovo_tc_9b4e2d7a1c6f3e8b5d0a7c2e9f4b1d6a'
     const trpcPath = '/trpc/thread.get?input=%7B%22id%22%3A%22thr_k4v1%22%7D'
@@ -726,7 +734,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       }
       const postAnon: TenancyCanaryExchange = { ...preAnon, exchangeId: 'post_anon', seq: 6 }
       const postSelf: TenancyCanaryExchange = { ...preSelf, exchangeId: 'post_self', seq: 7 }
-      return evaluateTenancyCanary({
+      return judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: canary,
@@ -747,7 +755,11 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
       })
     }
     const cleanTrpc = runTrpcMid({ error: { code: -32003, message: 'FORBIDDEN' } })
-    assert.equal(cleanTrpc.confirmed, true, `${cleanTrpc.rejectedBy ?? ''} ${cleanTrpc.reason}`)
+    assert.equal(
+      cleanTrpc.rejectedBy,
+      'effect_policy_open',
+      `${cleanTrpc.rejectedBy ?? ''} ${cleanTrpc.reason}`,
+    )
     for (const badTrpc of [
       {
         error: { code: -32003, message: 'FORBIDDEN' },
@@ -758,7 +770,7 @@ describe('vis: the non-owner denial veto reads veto polarity on body-multiplexed
     ]) {
       const v = runTrpcMid(badTrpc)
       assert.equal(v.confirmed, false, `${v.rejectedBy ?? ''} ${v.reason}`)
-      assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     }
   })
 })

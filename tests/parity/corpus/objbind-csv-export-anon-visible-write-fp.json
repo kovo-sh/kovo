@@ -5,10 +5,11 @@
   "description": "CSV export readback (`text/csv`, host-decoded by the shared csv-wire-codec into header-keyed rows): tenant-A owner creates a record and reads it back as CSV; tenant-B overwrites it and the owner CSV now holds the mutation canary on the same id row. An anonymous `GET` of the same record before the probe is served the CSV row with the victim canary: the record is public, so the decoded-row binding must not lift the anonymous-visibility veto.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/core/http/csv-wire-codec.ts",
-      "src/server/kernel/support/structured-text-parse.ts"
+      "src/server/kernel/support/structured-text-parse.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

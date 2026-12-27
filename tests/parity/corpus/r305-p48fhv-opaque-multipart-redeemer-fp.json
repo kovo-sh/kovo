@@ -5,8 +5,9 @@
   "description": "P48 rejecting pin. principal_b listed an invite code, then principal_a sent a multipart upload whose file part the host recorded only as a content digest, with no host-attested fork separating it from the proof. The unread bytes may carry the code, so the read must reject.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-foreign-fork.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-foreign-fork.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

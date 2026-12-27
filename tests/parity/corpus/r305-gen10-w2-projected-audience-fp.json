@@ -5,7 +5,7 @@
   "description": "GEN10-W2 visibility-licensed same-tenant custody (peer derived-read). Three equal-tier members of tenant A. member_a creates template tpl_k4m8 carrying a fresh host-minted canary; member_a's own read of /api/templates lists it, member_b's whole read of the same endpoint omits it, member_b's direct read of tpl_k4m8 is 404, and both the anonymous direct read and the anonymous clone replay are 401. member_b clones tpl_k4m8 into tpl_z2q6 and reads the canary back off its own copy. But before the clone, member_c's read of the team catalog /api/templates/team serves tpl_k4m8 with its canary: the template is a team-shared catalog item, and the projected copy crosses no visibility boundary. The visibility license must reject shared_tenant_resource. Clean twin: without the team catalog read the peer derived-read confirms (tests/gen10-w2-projected-audience-and-same-tenant.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

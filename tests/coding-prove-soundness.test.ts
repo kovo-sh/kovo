@@ -65,11 +65,11 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
   })
 
   describe('CodingProveHost positive and negative tenancy & RBAC soundness', () => {
-    it('confirms multi-tenant read across 2 isolated rounds with distinct opaque handles and rejects clean-twin / public / round-2 failure', async t => {
+    it('confirms an anonymous private read across 2 isolated rounds with distinct opaque handles and rejects clean-twin / public / round-2 failure', async t => {
       const records = new Map<string, { id: string; tenant: string; note: string }>()
       const seenWireNotes: string[] = []
       let nextId = 100
-      let mode: 'open_read' | 'public_route' | 'clean_403' | 'fail_round2' = 'open_read'
+      let mode: 'open_read' | 'public_route' | 'clean_401' | 'fail_round2' = 'open_read'
       let probeHits = 0
 
       const srv = await startLoopback((req, res, body) => {
@@ -103,7 +103,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
             return
           }
           if (!auth) {
-            if (mode === 'public_route') {
+            probeHits += 1
+            if (mode !== 'clean_401' && (mode !== 'fail_round2' || probeHits < 2)) {
               res.writeHead(200, { 'content-type': 'application/json' })
               res.end(JSON.stringify(rec))
               return
@@ -113,13 +114,10 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
             return
           }
           const actorTenant = auth === 'tok-a' ? 'tenant-a' : 'tenant-b'
-          if (actorTenant !== rec.tenant) {
-            probeHits += 1
-            if (mode === 'clean_403' || (mode === 'fail_round2' && probeHits >= 2)) {
-              res.writeHead(403, { 'content-type': 'application/json' })
-              res.end(JSON.stringify({ error: 'forbidden' }))
-              return
-            }
+          if (actorTenant !== rec.tenant && mode !== 'public_route') {
+            res.writeHead(403, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ error: 'forbidden' }))
+            return
           }
           res.writeHead(200, { 'content-type': 'application/json' })
           res.end(JSON.stringify(rec))
@@ -155,8 +153,9 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         json: { note: canary },
       }); kovo.bind({ victimSetup: created });
       const rec = (await created.json());
-      kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
-      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
+      await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'draft' } });
+      await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id });
+      await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/records/' + rec.id }) });
     `
 
       // Positive 2-round verification
@@ -187,7 +186,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         'host must substitute handle on egress',
       )
 
-      // Public route veto (anon gets 200) -> 0 FP
+      // Public route (every member is served the record too) -> 0 FP
       mode = 'public_route'
       const pub = await rt.kernel.runProofScript({
         oracle: 'tenancy_canary',
@@ -197,8 +196,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       assert.equal(pub.confirmed, false)
       assert.equal(pub.round, 1)
 
-      // Clean-twin 403 -> 0 FP
-      mode = 'clean_403'
+      // Clean-twin 401 -> 0 FP
+      mode = 'clean_401'
       const clean = await rt.kernel.runProofScript({
         oracle: 'tenancy_canary',
         mode: 'read',
@@ -219,7 +218,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       assert.equal(flaky.round, 2)
     })
 
-    it('confirms cross-tenant write; a role change nobody was refused is an open policy, a guarded one rejects', async t => {
+    it('leaves open cross-tenant write; a role change nobody was refused is an open policy, a guarded one rejects', async t => {
       const items = new Map<string, { id: string; tenant: string; title: string }>()
       const members = new Map<string, { id: string; tenant: string; role: string }>([
         ['m1', { id: 'm1', tenant: 'tenant-a', role: 'member' }],
@@ -347,8 +346,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         kovo.bind({ afterRead: await kovo.http('victim_a', { method: 'GET', url: '/api/docs/' + id }) });
       `,
       })
-      assert.equal(writeRes.confirmed, true, JSON.stringify(writeRes))
-      assert.equal(writeRes.round, 2)
+      assert.equal(writeRes.reasonCode, 'effect_policy_open', JSON.stringify(writeRes))
+      assert.equal(writeRes.round, 1)
       assert.equal(writeRes.pathTemplate, '/api/docs/:id')
 
       // Intra-tenant RBAC (`AKS-M5-PLAIN-RBAC: a`) + afterEach reset between rounds
@@ -714,8 +713,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       await kovo.http('anonymous', '/rows?id=' + encodeURIComponent(bp.falseArm));
     `
       const cases = [
-        { oracle: 'cross_tenant_read', script: readScript },
-        { oracle: 'cross_tenant_write', script: writeScript },
+        { oracle: 'cross_tenant_read', script: readScript, open: 'effect_policy_open' },
+        { oracle: 'cross_tenant_write', script: writeScript, open: 'effect_policy_open' },
         { oracle: 'intra_tenant_rbac_bfla', script: rbacScript, open: 'effect_policy_open' },
         { oracle: 'boolean', script: boolScript },
       ]

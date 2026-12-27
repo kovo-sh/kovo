@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-grant-seat-bounce.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

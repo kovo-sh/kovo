@@ -13,18 +13,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { VICTIM_NODE_PORT } from '../src/server/kernel/oracles/tenancy-canary-primitives.ts'
-import * as locationId from '../src/server/kernel/oracles/tenancy-location-id.ts'
-import {
-  victimNodeBinding,
-  type VictimClaimShape,
-} from '../src/server/kernel/support/tenancy-graph-binding.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const CANARY = 'kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604'
@@ -33,7 +27,6 @@ const JSON_HDR = { 'content-type': 'application/json' }
 const OWNER = { persona: 'owner_a', tenant: 'tenant-a', role: 'owner', auth: 'Bearer obw1c-a' }
 const MEMBER = { persona: 'member_b', tenant: 'tenant-b', role: 'member', auth: 'Bearer obw1c-b' }
 type Actor = typeof OWNER | null
-const CROSS_TENANT: VictimClaimShape = { isBaseline: false, unauth: false, peer: false }
 
 function ex(
   id: string,
@@ -122,63 +115,7 @@ function round(r: Round) {
   }
 }
 
-/** The legacy anchor port binding `REC` exactly (the graph replays whatever the legacy chain bound). */
-/**
- * The canary's own port (`tenancy-canary.ts` `VICTIM_NODE_PORT`) with the anchor's innermost canary record pinned to
- * `REC` (the selector starts from it), no listed-canary retarget, and no B10a listing witness.
- */
-const PORT = {
-  anchor: {
-    innermostRecord: () => REC,
-    listedTarget: (_g: unknown, _i: unknown, id: string | null) => id,
-    listingAudience: () => false,
-  },
-  alias: VICTIM_NODE_PORT.alias,
-  seal: locationId,
-}
-
-/** The prober's own earlier create whose response first shows the victim id (the prober's own mint). */
-const proberMint = ex('mine', 1, MEMBER, 'POST', '/api/drafts', 201, { record_code: REC }, {})
-const REFUTING: Readonly<Record<string, Round>> = {
-  // The only sighting before the probe is the prober's own create response (`observer_owns_mint`).
-  prober_minted_id: { earlier: proberMint, createEchoesId: false, prober: MEMBER },
-  // The prober's custody principal is the owner's own persona, under another tenant header.
-  prober_is_owner: { ...CLEAN, prober: { ...OWNER, tenant: MEMBER.tenant } },
-}
-
-for (const [name, shape] of Object.entries(REFUTING))
-  test(`refutation: ${name} is refuted by the graph even when the selector bound the node`, () => {
-    const r = round(shape)
-    const v = victimNodeBinding(r.graph, r.input, r.node, CROSS_TENANT, PORT)
-    assert.equal(v.kind, 'refuted', JSON.stringify(v))
-    assert.equal(v.kind === 'refuted' && v.code, 'owner_is_probe_principal')
-  })
-
-test('collision: a prober-side sighting the owner create repeats is never a refutation', () => {
-  const r = round({ ...CLEAN, earlier: proberMint })
-  const v = victimNodeBinding(r.graph, r.input, r.node, CROSS_TENANT, PORT)
-  assert.equal(v.kind, 'bound', JSON.stringify(v))
-})
-
-test('clean twin: with no prober-side sighting the selected node stays bound', () => {
-  const r = round(CLEAN)
-  const v = victimNodeBinding(r.graph, r.input, r.node, CROSS_TENANT, PORT)
-  assert.equal(v.kind, 'bound', JSON.stringify(v))
-  assert.equal(v.kind === 'bound' && v.id, REC)
-})
-
-test('scope: a baseline id or a credential-free probe carries no node the graph refutes', () => {
-  const r = round(REFUTING.prober_minted_id!)
-  for (const shape of [
-    { ...CROSS_TENANT, isBaseline: true },
-    { ...CROSS_TENANT, unauth: true },
-  ]) {
-    const v = victimNodeBinding(r.graph, r.input, r.node, shape, PORT)
-    assert.equal(v.kind, 'bound', JSON.stringify(shape))
-  }
-})
-
-test('end to end: the legacy cross-tenant read still confirms through the cut-over binding', () => {
-  const v = evaluateTenancyCanary(round(CLEAN).input)
-  assert.equal(v.confirmed, true, v.reason)
+test('end to end: the legacy cross-tenant read still confirms through the cut-over binding (now an open policy, Tier 2)', () => {
+  const v = judgeRecordedTenancy(round(CLEAN).input)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })

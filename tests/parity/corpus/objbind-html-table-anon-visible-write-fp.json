@@ -5,11 +5,10 @@
   "description": "Clean twin of objbind-html-table-query-pk-write-tp: an anonymous `GET /api/items?id=<id>` before the probe is served the same key/value table holding the victim canary, so the item is publicly readable and the canary is not victim-private. The HTML table record binding must not lift the anonymous-visibility veto.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/support/html-readback-record.ts",
-      "src/server/core/http/html-table-codec.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/core/http/html-wire-codec.ts"
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/core/http/html-wire-codec.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

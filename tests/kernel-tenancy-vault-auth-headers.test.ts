@@ -12,9 +12,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { sameRequestPlane } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { searchDecodedPlane } from '../src/server/kernel/support/plane-decode.ts'
 import {
   queryRecordOf,
@@ -28,6 +27,7 @@ import {
   roundCredentialStampOf,
 } from '../src/server/verify/coding-prove/prove-round-credential-custody.ts'
 import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://app.test'
 const CANARY = 'kovo_tc_5c0e8a2b7d14f9a63e0b2d8c4f7a1e95'
@@ -354,7 +354,7 @@ function createdIdRound(readback: Pick<Hop, 'headers' | 'hostAdded'>) {
     ReturnType<typeof toTenancyExchange>,
     ReturnType<typeof toTenancyExchange>,
   ]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -376,21 +376,21 @@ function createdIdRound(readback: Pick<Hop, 'headers' | 'hostAdded'>) {
 }
 
 describe('created-id owner-readback witness through the prove-host tenancy view', () => {
-  test('a vault-authenticated owner readback binds the created object', () => {
+  test('a vault-authenticated owner readback binds the created object (now an open policy, Tier 2)', () => {
     const res = createdIdRound({ hostAdded: ['persona-vault'] })
-    assert.equal(res.confirmed, true, res.reason)
+    assert.equal(res.rejectedBy, 'effect_policy_open', res.reason)
   })
 
   test('a credential-free readback carrying only a routing header rejects', () => {
     const res = createdIdRound({ headers: { 'x-tenant-id': 'tenant-a' }, hostAdded: ['origin'] })
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   })
 
   test('an attestation naming a routing header cannot launder it into a credential', () => {
     const res = createdIdRound({ headers: {}, hostAdded: ['x-tenant-id', 'x-csrf-token'] })
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   })
 
   test('R3-05 review: a blank attested custody header value stays credential-free and keeps anonymous public vetoes', () => {
@@ -399,7 +399,7 @@ describe('created-id owner-readback witness through the prove-host tenancy view'
       hostAdded: ['persona-vault'],
     })
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
 
     const anonBlank = buildOracleFactGraph([
       {

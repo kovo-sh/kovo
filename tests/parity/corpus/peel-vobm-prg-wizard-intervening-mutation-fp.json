@@ -5,9 +5,10 @@
   "description": "PEEL-VOBM-PRG-WIZARD rejecting pin (0% FP). Same delete bracket as the positive pin, but the owner sends an unrelated form mutation between the canary step and the canary-free commit POST. The commit is no longer the ONE next step after the canary bounce, so the server-minted redirect id is never bound to the victim seed (victim_object_binding_missing).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

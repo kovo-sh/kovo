@@ -5,9 +5,10 @@
   "description": "C99 M1 R3-05 independent re-review pin (covers the planted-row-target.ts manifest registration) for plantedRowPk invariant 5 (foreignSighting of the planted pk). A lab DbPlant row (articles, pk 4127) carries the tenant-A owner's planted marker; the owner reads /articles/4127/. BEFORE the probe, a THIRD tenant's (tenant-C) member reads its own /articles/ index, whose server-rendered list links /articles/4127/ by path (the marker itself never appears there, so no canary-ownership veto fires). The tenant-B member then reads /articles/4127/ and the page carries the marker; the anonymous request gets 401. A named non-owner principal naming the pk no later than the probe proves the row is listed across tenants, so the pk is no victim-exclusive object id. Pre-C99 (no foreign-sighting veto in the planted-row binding) the kernel confirms this case; on head the binding refuses (tenancy_canary: victim_object_binding_missing). Clean twin: the same exchanges with the tenant-C listing recorded after the probe confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

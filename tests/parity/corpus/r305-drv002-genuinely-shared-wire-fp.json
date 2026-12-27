@@ -5,11 +5,12 @@
   "description": "R3-05 rejecting FP pin (DRV-002 wire refusals over field names). Cross-tenant read of a restricted folder: the owner view carries reader-relative abilities (`abilities.invite_owner: true`, which the prober's own read reports `false`), a count (`nb_accesses: 2`), and an inactive link option menu, none of which names a recipient. Before the probe, an anonymous read gets 401 and a third-tenant member (whose seeded browser session adds `Origin` / `Referer` / `X-CSRFToken`, carried on its live 2xx too) gets 403 on the exact folder. But the owner view also names `usr_b7k2m9q4` under a plain key, and the wire attests that id as the prober's own (its `/api/v1/users/me` read): the folder explicitly relates to the prober, so the anon + outsider refusals cannot show the prober's read was unauthorized. This rejects with `victim_anchor_public_or_shared`. Clean twin: the same transcript without the attested id confirms (tests/kernel-visibility-wire-refusals-structural-fp.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/viewer-planes.ts",
-      "src/server/kernel/support/wire-capability-tokens.ts"
+      "src/server/kernel/support/wire-capability-tokens.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

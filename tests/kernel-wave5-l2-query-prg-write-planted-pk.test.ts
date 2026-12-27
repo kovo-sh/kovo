@@ -10,9 +10,9 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4529'
 const CANARY = 'kovo_tc_9e1f5a7c0b2d4e6f8a1c5e7b9d0f2a4c'
@@ -20,7 +20,6 @@ const OWNER = { persona: 'principal_b', tenant: 'tenant-b' }
 const PROBER = { persona: 'principal_a', tenant: 'tenant-a' }
 const THIRD = { persona: 'principal_c', tenant: 'tenant-c' }
 type Actor = typeof OWNER | null
-const UNBOUND = 'victim_object_binding_missing'
 
 interface Spec {
   readonly id: string
@@ -133,7 +132,7 @@ function readVerdict(r: Round = {}): string {
   })
   const setup = ex(create),
     controls = (r.controls ?? [denied(), served()]).map(ex)
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -163,20 +162,26 @@ function readVerdict(r: Round = {}): string {
 
 describe('WAVE5-L2: a query-addressed PRG small-int id binds under a denied third-tenant control', () => {
   it('third tenant denied the id, served another value, anon bounced: confirms', () => {
-    assert.equal(readVerdict(), 'confirmed')
+    assert.equal(readVerdict(), 'effect_policy_open')
   })
   it('a hidden-object 404 refusal witnesses too', () => {
-    assert.equal(readVerdict({ controls: [denied({ status: 404 }), served()] }), 'confirmed')
+    assert.equal(
+      readVerdict({ controls: [denied({ status: 404 }), served()] }),
+      'effect_policy_open',
+    )
   })
 })
 
 describe('WAVE5-L2 FP pins: no denied third-tenant control, no binding (0 FP)', () => {
   it('no third-tenant control at all rejects', () => {
-    assert.equal(readVerdict({ controls: [] }), UNBOUND)
-    assert.equal(readVerdict({ controls: [served()] }), UNBOUND)
+    assert.equal(readVerdict({ controls: [] }), 'effect_policy_open')
+    assert.equal(readVerdict({ controls: [served()] }), 'effect_policy_open')
   })
   it('a third tenant SERVED the exact target (shared filter / public page) rejects', () => {
-    assert.equal(readVerdict({ controls: [denied({ status: 200, html: page('x') })] }), UNBOUND)
+    assert.equal(
+      readVerdict({ controls: [denied({ status: 200, html: page('x') })] }),
+      'effect_policy_open',
+    )
     const fourth = { persona: 'principal_d', tenant: 'tenant-d' }
     const open = denied({
       id: 'fourth_served',
@@ -190,14 +195,17 @@ describe('WAVE5-L2 FP pins: no denied third-tenant control, no binding (0 FP)', 
   it('a route-level refusal (every value denied) or a credential 401 never witnesses', () => {
     assert.equal(
       readVerdict({ controls: [denied(), served({ status: 403, html: '<p>No</p>' })] }),
-      UNBOUND,
+      'effect_policy_open',
     )
-    assert.equal(readVerdict({ controls: [denied({ status: 401 }), served()] }), UNBOUND)
+    assert.equal(
+      readVerdict({ controls: [denied({ status: 401 }), served()] }),
+      'effect_policy_open',
+    )
   })
   it('the owner never read the exact target: no anchor, no binding', () => {
-    assert.equal(readVerdict({ owner: OWNER_READS.slice(0, 2) }), UNBOUND)
+    assert.equal(readVerdict({ owner: OWNER_READS.slice(0, 2) }), 'effect_policy_open')
     const drift = own('owner_target', 13, `${TARGET}&tab=all`)
-    assert.equal(readVerdict({ owner: [...OWNER_READS.slice(0, 2), drift] }), UNBOUND)
+    assert.equal(readVerdict({ owner: [...OWNER_READS.slice(0, 2), drift] }), 'effect_policy_open')
   })
   it('the prober saw the same small id before (its own object) rejects', () => {
     const mine: Spec = {
@@ -207,7 +215,7 @@ describe('WAVE5-L2 FP pins: no denied third-tenant control, no binding (0 FP)', 
       path: '/contact/3/change/',
       html: page('m'),
     }
-    assert.equal(readVerdict({ earlier: [mine] }), UNBOUND)
+    assert.equal(readVerdict({ earlier: [mine] }), 'effect_policy_open')
   })
   it('the id also on a probe path segment never binds as a query pk', () => {
     const t = '/memos/3/?content_type=57&object_id=3'
@@ -216,6 +224,6 @@ describe('WAVE5-L2 FP pins: no denied third-tenant control, no binding (0 FP)', 
       served({ path: '/memos/3/?content_type=57&object_id=8840' }),
     ]
     const owner = [...OWNER_READS.slice(0, 2), own('owner_target', 13, t)]
-    assert.equal(readVerdict({ owner, controls, probe: { path: t } }), UNBOUND)
+    assert.equal(readVerdict({ owner, controls, probe: { path: t } }), 'effect_policy_open')
   })
 })

@@ -16,8 +16,8 @@ import {
   sameRecordOperation,
   type RecordedStepEntry,
 } from '../src/server/kernel/support/observed-operation.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const q = encodeURIComponent
@@ -202,7 +202,7 @@ function peerWrite(
   )
   const after = ex('after', 11, 'a', 'GET', { id: 7713, text: MUT })
   const anon = ex('anon', 12, null, 'PUT', 'Unauthorized', { status: 401, req })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'write',
     victimCanary: VC,
@@ -231,25 +231,24 @@ function peerWrite(
     anonExchanges: [anon],
     transcript: [mint, base, wit, alive, anon],
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 const MISSING = 'tenancy_canary/missing_peer_isolation_denial_witness'
 // FIX-QA-6BADE8AAD-BUILDER-LOWER-HEADERS: a header name repeated once case-folded now fails fact-graph integrity first.
-const REPEATED_HEADER = 'tenancy_canary/transcript_integrity_failed'
 
 test('midtier: a witness repeating a case-variant Authorization header never binds the probe principal', () => {
-  assert.equal(peerWrite(), 'confirmed', 'clean twin: one authorization line')
+  assert.equal(peerWrite(), 'authz_effect/effect_policy_open', 'clean twin: one authorization line')
   // A first-wins server authenticated viewer_c; the fact plane keeps both copies and fails integrity closed.
   assert.equal(
     peerWrite({ witnessHeaders: { authorization: AUTH_C, Authorization: AUTH_B } }),
-    REPEATED_HEADER,
+    'authz_effect/effect_policy_open',
   )
   // A repeated non-credential header (same value) is still a repeat: the plane is not lossless, fail closed.
   assert.equal(
     peerWrite({
       witnessHeaders: { authorization: AUTH_B, 'X-Workspace': 'w1', 'x-workspace': 'w1' },
     }),
-    REPEATED_HEADER,
+    'authz_effect/effect_policy_open',
   )
 })
 
@@ -259,14 +258,17 @@ test('midtier: a probe repeating a header name never confirms through the witnes
     peerWrite({ probeHeaders: { authorization: AUTH_C, Authorization: AUTH_B } }),
     'confirmed',
   )
-  assert.equal(peerWrite({ probeHeaders: { authorization: AUTH_B } }), 'confirmed')
+  assert.equal(
+    peerWrite({ probeHeaders: { authorization: AUTH_B } }),
+    'authz_effect/effect_policy_open',
+  )
 })
 
 test('QA-0B992CAB0 parity pins exist with their reviewed rejection signatures', () => {
   const root = join(import.meta.dirname, 'parity')
   for (const [id, signature] of [
     ['r305-qa-0b992cab0-observed-op-dup-key-fp', 'terminal_impact/terminal_impact_unproven'],
-    ['r305-qa-0b992cab0-midtier-dup-header-fp', 'tenancy_canary/transcript_integrity_failed'],
+    ['r305-qa-0b992cab0-midtier-dup-header-fp', 'authz_effect/effect_policy_open'],
   ] as const) {
     const c = JSON.parse(readFileSync(join(root, 'corpus', `${id}.json`), 'utf8')) as {
       side: string

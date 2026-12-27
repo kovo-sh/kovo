@@ -5,7 +5,8 @@
   "description": "R3-05 review bypass for TENANCY-CANARY-SEEDS-WRITE-PUB: a cross-tenant delete probe answers 200 and the owner's readback answers 404, but in the window the attacker also deleted another object on the same route. The victim's before-read omits any reference to it; only the victim's own create request (the mint exchange, in the transcript, not a victimSetup/beforeRead view) names that id as `parentId`. The collateral exemption must scan every victim-tenant exchange, so the possible cascade parent still vetoes with `intervening_mutation`. Without the `parentId` in the create body the same transcript confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

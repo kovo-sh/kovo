@@ -5,8 +5,9 @@
   "description": "The attacker's DELETE probe returns 2xx but does nothing, and the after-readback is performed by a DIFFERENT victim-tenant persona that gets 404 because of per-user visibility. A 404 for another persona does not prove deletion, so the after-readback must be the exact anchor persona (`normStr(after.actorPersona) === normStr(anchor.actorPersona)`) for both write and delete. Rejected with `after_readback_persona_mismatch` (R3-05 B12).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": ["bola", "authorization"]
   },

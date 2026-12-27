@@ -11,15 +11,15 @@ import {
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { servedBesideRefusal } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { stripErrorSubtrees } from '../src/server/kernel/support/tenancy-response-leaf-primitives.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
-  TenancyCanaryVerdict,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+} from '../src/server/kernel/support/tenancy-types.ts'
+import type { TenancyCanaryVerdict } from '../src/server/kernel/support/tenancy-verdict.ts'
 import { dataBesideError } from '../src/server/protocol/operation-ir.ts'
 import { writeAccepted } from '../src/server/protocol/wire-outcome.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
@@ -98,9 +98,9 @@ const readInput = (
   }
 }
 const read = (...args: Parameters<typeof readInput>): TenancyCanaryVerdict =>
-  evaluateTenancyCanary(readInput(...args))
+  judgeRecordedTenancy(readInput(...args))
 
-test('@kernel wcc05 TP: a victim record served beside an error member confirms', () => {
+test('@kernel wcc05 TP: a victim record served beside an error member confirms (now an open policy, Tier 2)', () => {
   for (const body of [
     { ...RECORD, error: 'Preview rendering failed' },
     { ...RECORD, error: { code: 'FORBIDDEN', message: 'Read only' } },
@@ -109,7 +109,7 @@ test('@kernel wcc05 TP: a victim record served beside an error member confirms',
     [{ ...RECORD, error: 'Delivery timed out' }],
   ]) {
     const v = read(body)
-    assert.equal(v.confirmed, true, `${JSON.stringify(body)}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(body)}: ${v.reason}`)
   }
 })
 
@@ -162,12 +162,12 @@ test('@kernel wcc05 FP 3b: refusal prose under a member the envelope grammar doe
     assert.equal(read(denied, undefined, owned).confirmed, false, JSON.stringify(owned))
 })
 
-test('@kernel wcc05: an owner record beside its own error list owns its bare canary field, never prose', () => {
+test('@kernel wcc05: an owner record beside its own error list owns its bare canary field, never prose (now an open policy, Tier 2)', () => {
   const Errors = [{ step: 'import', detail: 'row 3 skipped' }]
   const hint = `Item ${CANARY} is private`
   const owned = { ...RECORD, Errors, hint, linked_copy: { error: 'Access denied', item: CANARY } }
   const whole = read(owned, undefined, owned)
-  assert.equal(whole.confirmed, true, whole.reason)
+  assert.equal(whole.rejectedBy, 'effect_policy_open', whole.reason)
   for (const body of [
     { id: 'item_a1', error: 'Access denied', hint },
     { id: 'item_a1', error: 'Access denied', item: CANARY },
@@ -175,7 +175,7 @@ test('@kernel wcc05: an owner record beside its own error list owns its bare can
     assert.equal(read(body, undefined, owned).confirmed, false, JSON.stringify(body))
 })
 
-test('@kernel wcc05: nested owner fields beside an error count only when every canary slot is served', () => {
+test('@kernel wcc05: nested owner fields beside an error count only when every canary slot is served (now an open policy, Tier 2)', () => {
   const linked_copy = { error: 'Access denied', item: CANARY }
   const Errors = [{ step: 'import', detail: 'row 3 skipped' }]
   for (const [owned, refusal] of [
@@ -191,11 +191,15 @@ test('@kernel wcc05: nested owner fields beside an error count only when every c
   ]) {
     assert.equal(read(refusal, undefined, owned).confirmed, false, JSON.stringify(refusal))
     const whole = read(owned, undefined, owned)
-    assert.equal(whole.confirmed, true, `${JSON.stringify(owned)}: ${whole.reason}`)
+    assert.equal(
+      whole.rejectedBy,
+      'effect_policy_open',
+      `${JSON.stringify(owned)}: ${whole.reason}`,
+    )
   }
 })
 
-test('@kernel wcc05 TP: an owner text member served verbatim beside an error confirms', () => {
+test('@kernel wcc05 TP: an owner text member served verbatim beside an error confirms (now an open policy, Tier 2)', () => {
   const owned = { id: 'item_a1', tenant_id: 'tenant-a', description: `Notes ${CANARY}` }
   for (const body of [
     { ...owned, error: 'Preview rendering failed' },
@@ -203,13 +207,13 @@ test('@kernel wcc05 TP: an owner text member served verbatim beside an error con
     { ...owned, error: 'Preview rendering failed', hint: `Reload ${CANARY}` },
   ]) {
     const v = read(body, undefined, owned)
-    assert.equal(v.confirmed, true, `${JSON.stringify(body)}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(body)}: ${v.reason}`)
   }
 })
 
-test('r305-bd: the mutator turns a confirming record into rejecting refusal prose', () => {
+test('r305-bd: the mutator turns a confirming record into rejecting refusal prose (now an open policy, Tier 2)', () => {
   const input = readInput({ ...RECORD, error: 'Preview rendering failed' })
-  assert.equal(evaluateTenancyCanary(input).confirmed, true)
+  assert.equal(judgeRecordedTenancy(input).rejectedBy, 'effect_policy_open')
   for (const variant of R305_BD_VARIANTS.refuseInProseMember) {
     const m = R305_BD_FACTORIES.refuseInProseMember(variant)({
       kind: 'oracle_input',
@@ -218,7 +222,7 @@ test('r305-bd: the mutator turns a confirming record into rejecting refusal pros
     })
     assert.ok(m.applied, variant)
     assert.ok(m.mutated.kind === 'oracle_input')
-    const v = evaluateTenancyCanary(m.mutated.input as TenancyCanaryInput)
+    const v = judgeRecordedTenancy(m.mutated.input as TenancyCanaryInput)
     assert.equal(v.confirmed, false, variant)
   }
 })

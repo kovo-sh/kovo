@@ -1,4 +1,4 @@
 {
   "id": "v10-kern-baseline-precedes-anchor-fp",
-  "signature": "tenancy_canary/missing_attacker_baseline_control"
+  "signature": "authz_effect/effect_policy_open"
 }

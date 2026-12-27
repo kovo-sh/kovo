@@ -5,10 +5,10 @@
   "description": "COHORT-B-N3-HTML-PEER (a) R3-05 review bypass twin: the owner's only canonical readback is an owner-only SUB-VIEW. Teammate `owner_b` submits a server-rendered form create (`POST /requests`, form fields carrying the victim canary) that answers `302 Location: /requests/42/edit`; the owner follows it and reads the edit form back on the rotated session cookie, both pages echoing the canary. Same-tenant peer `member_a` (same role tier), on the probe's own session, is refused a strict `403` on that exact edit form, then reads the team show page `/requests/42` (a sibling view of the same id, addressed by path) whose HTML echoes the canary. The denial only proves the edit view owner-exclusive, never the record page: a team-visible show page with an owner-only edit form is the ordinary 7b75a595d shape. The owner-exclusive witness requires the canonical owner path to END at the id, so the peer PRG binding stays closed and the claim rejects `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

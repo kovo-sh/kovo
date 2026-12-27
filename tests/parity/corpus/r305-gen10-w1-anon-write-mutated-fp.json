@@ -5,8 +5,9 @@
   "description": "GEN10-W1 state-based anon write refusal. A tenant-C outsider's PUT is denied 403. A tenant-B member's PUT sets the tenant-A note title to a minted token M. The credential-free anonymous replay of the same PUT (title = minted token V) is answered by a 419 HTML page rather than a bare 401/403. The owner's exact repeat of the anchor read, sent after the anonymous replay, serves V: the anonymous write landed, so the endpoint is unauthenticated, never a tenancy boundary the prober crossed. The state-based refusal must not credit this control: reject missing_same_object_anon_control. Clean twin: the post-anon owner readback still serves M (and never V) and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/support/anon-refusal-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/anon-refusal-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

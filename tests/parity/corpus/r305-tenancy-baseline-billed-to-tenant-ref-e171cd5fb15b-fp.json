@@ -6,8 +6,9 @@
   "description": "Opus R3-05 P0 bypass pin (okT): the principal_a's own record carries a billed_to reference equal to the principal_b tenant label under a key the principal_b baseline never holds. A reference leaf is not a tenant-ownership leaf, so verifyBaselineAttribution fails closed with baseline_victim_marker_absent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-peer-binding.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-peer-binding.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

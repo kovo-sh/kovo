@@ -11,11 +11,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { OracleExchangeLike } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/support/tenancy-prior-grant-scope.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   pinnedCase,
   pinnedVerdict,
@@ -157,7 +157,7 @@ describe('P35: the victim-shared `/api/v1` mount is no identity tie; every M5 co
     assert.deepEqual([pin3.side, pin3.expected.confirmed], ['fp', false])
     assert.deepEqual(pinSignature(FP3), {
       id: FP3,
-      signature: 'tenancy_canary/intervening_share_or_grant',
+      signature: 'authz_effect/effect_policy_open',
     })
     assert.equal(pinnedVerdict(pin3).confirmed, false)
     const want = {

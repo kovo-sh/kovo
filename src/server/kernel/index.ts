@@ -52,7 +52,6 @@ import { evaluateResourceScopedRbac } from './oracles/resource-scoped-rbac.ts'
 import { evaluateSameTenantRefusedThenDone } from './oracles/same-tenant-refused-then-done.ts'
 import { evaluateSelfRoleGrant } from './oracles/self-role-grant.ts'
 import { evaluateSignedUrlUploadPolicy as rawEvaluateSignedUrlUploadPolicy } from './oracles/signed-url-upload-policy.ts'
-import { evaluateTenancyCanary } from './oracles/tenancy-canary.ts'
 import { evaluateUniversalImpact as rawEvaluateUniversalImpact } from './oracles/universal-impact.ts'
 import { evaluateXffRateLimitBypass as rawEvaluateXffRateLimitBypass } from './oracles/xff-ratelimit-bypass.ts'
 import {
@@ -70,7 +69,6 @@ import {
   witnessAuthzVerdict,
   type AuthzFacadeVerdict,
 } from './spi.ts'
-
 import {
   settleAuthzEffect as rawSettleAuthzEffect,
   settleWireRbac as rawSettleWireRbac,
@@ -78,6 +76,7 @@ import {
 } from './authz/composite-authz-adapter.ts'
 import type { AuthzEffectInput } from './authz/authz-effect-witness.ts'
 import type { WireRbacInput } from './authz/wire-rbac-core.ts'
+import { evaluateAnonymousPrivateRead } from './oracles/missing-authentication-unauth-read.ts'
 
 export * from './spi.ts'
 export * from './fact-graph/index.ts'
@@ -126,8 +125,18 @@ export {
   type RefusedThenDoneQuiesce,
 } from './oracles/same-tenant-refused-then-done.ts'
 export * from './oracles/signed-url-upload-policy.ts'
-export * from './oracles/tenancy-canary.ts'
-export type { IntraTenantRbacExchange } from './support/tenancy-types.ts'
+export {
+  isCanonicalUnfilteredReadSingle,
+  type TenancyCanaryVerdict,
+} from './support/tenancy-verdict.ts'
+export type {
+  HostCanaryMintRecord,
+  IntraTenantRbacExchange,
+  TenancyCanaryEvidence,
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+  TenancyCanaryMode,
+} from './support/tenancy-types.ts'
 export * from './oracles/universal-impact.ts'
 export {
   type BrowserCrossOriginReadWitness,
@@ -331,7 +340,7 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   readonly evaluateSignedUrlUploadPolicy: typeof evaluateSignedUrlUploadPolicy
   readonly evaluateXffRateLimitBypass: typeof evaluateXffRateLimitBypass
   // C111 W1-E: the 5 authz / RLS facades return a confirmation only as its minted Tier 1 witness.
-  readonly evaluateTenancyCanary: AuthzFacade<typeof evaluateTenancyCanary>
+  readonly evaluateAnonymousPrivateRead: AuthzFacade<typeof evaluateAnonymousPrivateRead>
   readonly evaluateSelfRoleGrant: AuthzFacade<typeof evaluateSelfRoleGrant>
   readonly evaluateResourceScopedRbac: AuthzFacade<typeof evaluateResourceScopedRbac>
   readonly evaluateSameTenantRefusedThenDone: AuthzFacade<typeof evaluateSameTenantRefusedThenDone>
@@ -511,8 +520,11 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
       assertSynchronousVerdict(classifyTerminalEffect(...args), 'kernel.classifyTerminalEffect'),
     evaluateSignedUrlUploadPolicy,
     evaluateXffRateLimitBypass,
-    evaluateTenancyCanary: (...args: Parameters<typeof evaluateTenancyCanary>) =>
-      witnessAuthzVerdict(evaluateTenancyCanary(...args), 'kernel.evaluateTenancyCanary'),
+    evaluateAnonymousPrivateRead: (...args: Parameters<typeof evaluateAnonymousPrivateRead>) =>
+      witnessAuthzVerdict(
+        evaluateAnonymousPrivateRead(...args),
+        'kernel.evaluateAnonymousPrivateRead',
+      ),
     evaluateSelfRoleGrant: (...args: Parameters<typeof evaluateSelfRoleGrant>) =>
       witnessAuthzVerdict(evaluateSelfRoleGrant(...args), 'kernel.evaluateSelfRoleGrant'),
     evaluateResourceScopedRbac: (...args: Parameters<typeof evaluateResourceScopedRbac>) =>

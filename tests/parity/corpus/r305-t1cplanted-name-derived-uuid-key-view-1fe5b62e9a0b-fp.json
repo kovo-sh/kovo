@@ -5,7 +5,7 @@
   "description": "The planted row of owner_a is keyed by a name-based (version 5) UUID derived from a calendar period. A calendar shared with subscribed tenants derives its period filter from the same name, so `/calendar?period=<uuid>` carries the same 128 bits without naming the row. The page shows the period key and owner_a's published text in one section. The named third tenant has no subscription (404). A name-based UUID repeats wherever the name does, so an equal filter value must not bind the planted row.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-planted-credit.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

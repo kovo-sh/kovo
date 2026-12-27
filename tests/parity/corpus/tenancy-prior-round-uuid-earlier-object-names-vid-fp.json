@@ -5,8 +5,9 @@
   "description": "TENANCY-PRIOR-ROUND-ID-SLOT rejecting twin. As in the UUID true positive, but the earlier round's probe response of document `X` also names the settling round's victim object `V` as a direct member: the hop touched the current object, so the prior-round exemption never applies and the hop stays a redeemer of the victim-issued `X`. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-prior-round-id-slot.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-prior-round-id-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

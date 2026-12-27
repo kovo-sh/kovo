@@ -5,8 +5,9 @@
   "description": "JUDGE-C-ANCHOR-TAG-CREATED-ID R3-05 review bypass variant. The owner's `POST /api/loanproducts {name: <canary>}` answers a non-echoing `{loanProductId: 5, resourceId: 3}`: the server DECLARES the created loan product under the collection-named key (`5`), and the generic `resourceId` (`3`) names some other resource. The owner then reads `/api/loanproducts/3` on the create's credential lineage (record 3 holds the canary) and the cross-tenant probe reads the same `/api/loanproducts/3`. The generic owner-readback binding only applies to a BARE create (no collection-named or plain id key), so a generic key beside a declared created id is never the created object (`victim_object_binding_missing`). The twin `{resourceId: 3}` alone confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

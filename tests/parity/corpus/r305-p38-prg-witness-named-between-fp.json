@@ -6,8 +6,7 @@
   "description": "P38 slice 1a R3-05 FP pin (witness id sighted between mint2 and r2). The confirming two-create witness shape (distinct fresh ids `7041` and `7042`, identical `/console/entries/new` nav chrome at the id slot, a minted witness canary read twice outside its flash slot), but between the witness create and its readbacks the other tenant's member reads a page whose form lists `7042` as a bare `<option>` value. The witness id is then not attested as an owner-only fresh id over the witness window, so `namedBetween` refuses the witness and the nav link at the id slot still refuses the bind: `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-prg-source.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

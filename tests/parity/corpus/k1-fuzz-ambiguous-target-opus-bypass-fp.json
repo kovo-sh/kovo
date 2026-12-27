@@ -5,9 +5,10 @@
   "description": "Independent R3-05 post-merge review bypass variant for k1-fuzz-ambiguous-target (dfbfc745). The strict binding only refused a literal `#`, so a terminal probe whose request target appends a percent-encoded dot segment after the victim id still bound by path segment and confirmed. RFC 3986 section 5.2.4 removes dot segments, so the server routed the parent collection, not the victim object: the routed object is ambiguous and must be rejected with `probe_target_object_mismatch`. Sibling class (live adapter only): a `#` after the query string was erased by `parsePathAndQuery` before the kernel saw it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

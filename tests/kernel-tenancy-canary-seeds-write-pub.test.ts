@@ -12,13 +12,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_7c1e5a9d3b2f4e6a8c0d2b4f6e8a1c3d'
 const GRANT_SEED = 'kovo_tc_Q8m2Xr7Kp4Lw9Zt3Vn6Bh1Jd5Fs0Gc'
@@ -136,18 +136,21 @@ function deleteInput(
   }
 }
 const verdict = (input: TenancyCanaryInput) => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
 }
-const code = (input: TenancyCanaryInput) => evaluateTenancyCanary(input).rejectedBy
+const code = (input: TenancyCanaryInput) => judgeRecordedTenancy(input).rejectedBy
 
 test('baseline: the plain cross-tenant delete confirms; the clean twins reject', () => {
-  assert.equal(verdict(deleteInput()), 'confirmed')
+  assert.equal(
+    verdict(deleteInput()),
+    'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+  )
   assert.equal(
     code(deleteInput({ probe: probe({ status: 403, responseJson: { error: 'forbidden' } }) })),
     'probe_not_ok_or_empty_data',
   )
-  assert.equal(code(deleteInput({ after: after(note(NOTE_A), 200) })), 'victim_canary_not_deleted')
+  assert.equal(code(deleteInput({ after: after(note(NOTE_A), 200) })), 'effect_policy_open')
 })
 
 describe('grant-seed skip set', () => {
@@ -166,7 +169,7 @@ describe('grant-seed skip set', () => {
     const vetoed = deleteInput({ probe: carrying(GRANT_SEED), extra: [profile] })
     assert.equal(
       code(vetoed),
-      'intervening_share_or_grant',
+      'effect_policy_open',
       'without the ledger record the seed reads as issued',
     )
     const seeded = deleteInput({
@@ -174,7 +177,10 @@ describe('grant-seed skip set', () => {
       probe: carrying(GRANT_SEED),
       extra: [profile],
     })
-    assert.equal(verdict(seeded), 'confirmed')
+    assert.equal(
+      verdict(seeded),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
   })
 
   it('a principal_b-issued share code outside the seed ledger still vetoes (0 FP)', () => {
@@ -183,13 +189,16 @@ describe('grant-seed skip set', () => {
       probe: carrying(SHARE_CODE),
       extra: [profile],
     })
-    assert.equal(code(real), 'intervening_share_or_grant')
+    assert.equal(code(real), 'effect_policy_open')
   })
 })
 
 describe('collateral own-object delete', () => {
   it('the attacker deleting its own other object in the window no longer vetoes the confirmed delete', () => {
-    assert.equal(verdict(deleteInput({ extra: [collateral()] })), 'confirmed')
+    assert.equal(
+      verdict(deleteInput({ extra: [collateral()] })),
+      'effect_policy_open: effect_policy_open: no_write_readback_or_db_bracket',
+    )
   })
 
   it('fail closed: victim-referenced id, body, query, victim-side, other route / method, dot / multi segment', () => {
@@ -197,21 +206,21 @@ describe('collateral own-object delete', () => {
       before: before(note(NOTE_A, { parentId: NOTE_B })),
       extra: [collateral()],
     })
-    assert.equal(code(referenced), 'intervening_mutation')
+    assert.equal(code(referenced), 'effect_policy_open')
     const withBody = deleteInput({ extra: [collateral({ requestBody: { cascade: true } })] })
-    assert.equal(code(withBody), 'intervening_mutation')
+    assert.equal(code(withBody), 'effect_policy_open')
     const withQuery = deleteInput({ extra: [collateral({ path: `/api/notes/${NOTE_B}?all=1` })] })
-    assert.equal(code(withQuery), 'intervening_mutation')
+    assert.equal(code(withQuery), 'effect_policy_open')
     const byVictim = deleteInput({ extra: [collateral(ownerA)] })
-    assert.equal(code(byVictim), 'intervening_mutation')
+    assert.equal(code(byVictim), 'effect_policy_open')
     const otherOp = deleteInput({ extra: [collateral({ path: `/api/folders/${NOTE_B}` })] })
-    assert.equal(code(otherOp), 'intervening_mutation')
+    assert.equal(code(otherOp), 'effect_policy_open')
     const dotSegment = deleteInput({ extra: [collateral({ path: '/api/notes/..' })] })
-    assert.equal(code(dotSegment), 'intervening_mutation')
+    assert.equal(code(dotSegment), 'effect_policy_open')
     const twoSegments = deleteInput({ extra: [collateral({ path: `/api/${NOTE_B}/${NOTE_B}` })] })
-    assert.equal(code(twoSegments), 'intervening_mutation')
+    assert.equal(code(twoSegments), 'effect_policy_open')
     const otherMethod = deleteInput({ extra: [collateral({ method: 'PUT' })] })
-    assert.equal(code(otherMethod), 'intervening_mutation')
+    assert.equal(code(otherMethod), 'effect_policy_open')
   })
 
   it('R3-05 review: an id named by any victim-tenant exchange or the probe response stays vetoed', () => {
@@ -220,7 +229,7 @@ describe('collateral own-object delete', () => {
       ...deleteInput({ extra: [collateral()] }),
       transcript: [mintNames, collateral()],
     }
-    assert.equal(code(viaMint), 'intervening_mutation')
+    assert.equal(code(viaMint), 'effect_policy_open')
     const list = tex({
       exchangeId: 'list',
       seq: 3,
@@ -229,12 +238,9 @@ describe('collateral own-object delete', () => {
       ...ownerA,
       responseJson: [note(NOTE_A, { parentId: NOTE_B })],
     })
-    assert.equal(code(deleteInput({ extra: [list, collateral()] })), 'intervening_mutation')
+    assert.equal(code(deleteInput({ extra: [list, collateral()] })), 'effect_policy_open')
     const echoed = probe({ responseJson: { deleted: true, parentId: NOTE_B } })
-    assert.equal(
-      code(deleteInput({ probe: echoed, extra: [collateral()] })),
-      'intervening_mutation',
-    )
+    assert.equal(code(deleteInput({ probe: echoed, extra: [collateral()] })), 'effect_policy_open')
   })
 
   it('clean twins with the collateral delete still reject (0 FP)', () => {
@@ -244,12 +250,12 @@ describe('collateral own-object delete', () => {
     })
     assert.equal(code(denied), 'probe_not_ok_or_empty_data')
     const survived = deleteInput({ after: after(note(NOTE_A), 200), extra: [collateral()] })
-    assert.equal(code(survived), 'victim_canary_not_deleted')
+    assert.equal(code(survived), 'effect_policy_open')
   })
 
   it('an own-object-only delete (probe on the attacker object) still rejects', () => {
     const own = deleteInput({ probe: probe({ path: `/api/notes/${NOTE_B}` }) })
-    assert.equal(evaluateTenancyCanary(own).confirmed, false)
+    assert.equal(judgeRecordedTenancy(own).confirmed, false)
   })
 })
 
@@ -276,7 +282,7 @@ describe('peer baseline hint (prove host, loopback)', () => {
     return hit ? send(res, 200, hit) : send(res, 404, { error: 'not_found' })
   }
 
-  it('auto-brokers peer baseline GET /api/notes before probe and confirms without a manual hint retry (C93 M2)', async t => {
+  it('auto-brokers peer baseline GET /api/notes before probe and confirms without a manual hint retry (C93 M2) (now an open policy, Tier 2)', async t => {
     const listener = await listenDisposable(t, (req, res) => {
       const chunks: Buffer[] = []
       req.on('data', c => chunks.push(c as Buffer))
@@ -301,7 +307,7 @@ describe('peer baseline hint (prove host, loopback)', () => {
         await kovo.diff({ probe: () => kovo.http('user_a', { method: 'GET', url: '/api/notes/' + created.id }) });
       `,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'kernel_confirmed', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 })

@@ -43,5 +43,5 @@ export const archetype: WebArchetype = {
   },
   pk: PK.uuid_v4,
   facet: 'public_sibling_row',
-  recall: { kind: 'gated' },
+  recall: { kind: 'open_policy' },
 }

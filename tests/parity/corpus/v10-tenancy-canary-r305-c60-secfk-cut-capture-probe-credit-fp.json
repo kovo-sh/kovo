@@ -5,9 +5,10 @@
   "description": "R3-05 review of C60-FINAL-SECONDARY-FK-HELPERS: a cross-tenant read whose probe response is a non-JSON body the broker marked as a cut capture. The victim canary appears in the recorded prefix, but the view cannot show the whole body. The credit reading (dataPayloadContainsCanary -> responseCanaryPresence) must treat it as unobserved and never credit. Main credited the raw substring. The same complete text/plain probe still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

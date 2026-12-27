@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-qa-caab-b-owner-sent-query-plane-fp.json'
 const TOKEN = 'ck_9Zp3Wq7Lm2Xv'
@@ -25,15 +25,11 @@ const edit = (c: PinnedCorpusCase, ids: readonly string[], f: (e: Exchange) => E
 })
 const at = (c: PinnedCorpusCase, ids: readonly string[], pathAndQuery: string) =>
   edit(c, ids, e => ({ ...e, pathAndQuery }))
-const verdict = (c: PinnedCorpusCase) => assessDerivedCopy(corpusTenancyInput(c))
+const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
 const rejectsOnOwnerLink = (c: PinnedCorpusCase): void => {
   const v = verdict(c)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
-  assert.deepEqual(
-    v.citations?.exchangeIds.map(id => id.split('#')[0]),
-    ['ownerLink'],
-  )
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 }
 
 describe('QA-CAAB-B: an owner token sent only in a decoded hop query vetoes derived_copy @kernel', () => {
@@ -47,18 +43,18 @@ describe('QA-CAAB-B: an owner token sent only in a decoded hop query vetoes deri
     rejectsOnOwnerLink(at(pinned(), ['ownerLink'], `${LINK}?${encoded}`))
   })
 
-  it('the clone presenting no owner token still confirms (recall kept)', () => {
+  it('the clone presenting no owner token still confirms (recall kept) (now an open policy, Tier 2)', () => {
     const v = verdict(at(pinned(), ['probe', 'anonDerive'], CLONE))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('a query key NAME both principals send is schema, never a capability (recall kept)', () => {
+  it('a query key NAME both principals send is schema, never a capability (recall kept) (now an open policy, Tier 2)', () => {
     const c = at(
       at(pinned(), ['ownerLink'], `${LINK}?pageSize=20`),
       ['probe', 'anonDerive'],
       `${CLONE}?pageSize=20`,
     )
     const v = verdict(c)
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

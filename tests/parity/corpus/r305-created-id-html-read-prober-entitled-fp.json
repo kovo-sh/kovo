@@ -5,9 +5,10 @@
   "description": "CANARY10-READ-MODE-HTML-ANCHOR R3-05 review bypass variant: the owner show page id is fresh at the create but already listed to the prober. `owner_b` submits a server-rendered form create (`POST /submissions/start/`, `302 Location: /dashboard/`, no object id), follows to the dashboard, then reads `/submissions/42/`, whose HTML echoes the canary. Before the probe, cross-tenant `member_a` is served a canary-free board page linking `/submissions/42/`: the object sits in a container the prober can browse, not a fresh owner-exclusive created object. `member_a` then reads `/submissions/42/` and gets the canary while the anonymous read is sent to login. The read-mode HTML anchor's foreign-sighting veto keeps the id unbound: `victim_object_binding_missing`. Dropping that veto confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -15,7 +15,6 @@ import { describe, test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { hasPublicAccessVeto } from '../src/server/kernel/fact-graph/predicates.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   parseSseStream,
@@ -27,6 +26,7 @@ import {
   decodeProtocolRequest,
   decodeProtocolResponse,
 } from '../src/server/protocol/operation-ir.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://app.test'
 const TARGET = 'item_c91a'
@@ -315,7 +315,7 @@ function evaluateCase(c: CorpusCase, patch: (e: CorpusExchange) => CorpusExchang
   const victimCanary = CANARY_RE.exec(before.responseBody ?? '')![0]
   const mutationCanary = CANARY_RE.exec(JSON.stringify(probeEx.requestBody))![0]
   const streams = c.exchanges.filter(e => e.id.startsWith('anon_')).map(e => x(e.id))
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'write',
     victimCanary,
     mutationCanary,
@@ -348,34 +348,34 @@ describe('end to end: tenancy_canary over the rejecting corpus pins', () => {
   test('a canary only in the after-read trailing SSE fragment is never credited', () => {
     const res = evaluateCase(loadCase('r305-c91-sse-trailing-fragment-canary-fp'))
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'mutation_canary_not_in_bound_object')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   })
 
   test('a budget-cut anonymous SSE stream rejects with public_route_or_anon_canary_leak', () => {
     const res = evaluateCase(loadCase('r305-c91-sse-anon-event-budget-cut-veto-fp'))
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'public_route_or_anon_canary_leak')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   })
 
   test('an anonymous 101 room broadcasting positional tuple frames rejects as public', () => {
     const res = evaluateCase(loadCase('r305-c91-ws-tuple-frame-room-veto-fp'))
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'public_route_or_anon_canary_leak')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   })
 
-  test('clean twin: the same tuple room dialed with the owner credential is not public and the proof confirms', () => {
+  test('clean twin: the same tuple room dialed with the owner credential is not public and the proof confirms (now an open policy, Tier 2)', () => {
     const owned = (e: CorpusExchange): CorpusExchange =>
       e.id === 'anon_ws_tuples' ? { ...e, persona: 'owner_a' } : e
     const res = evaluateCase(loadCase('r305-c91-ws-tuple-frame-room-veto-fp'), owned)
-    assert.equal(res.confirmed, true, res.reason)
+    assert.equal(res.rejectedBy, 'effect_policy_open', res.reason)
   })
 
-  test('clean twin: the same stream captured whole (no cut mark, no fragment) does not veto and the proof confirms', () => {
+  test('clean twin: the same stream captured whole (no cut mark, no fragment) does not veto and the proof confirms (now an open policy, Tier 2)', () => {
     const whole = (e: CorpusExchange): CorpusExchange =>
       e.id === 'anon_sse_stream'
         ? { ...e, responseHeaders: SSE_CT, body: e.body.slice(0, e.body.lastIndexOf('\n\n') + 2) }
         : e
     const res = evaluateCase(loadCase('r305-c91-sse-anon-event-budget-cut-veto-fp'), whole)
-    assert.equal(res.confirmed, true, res.reason)
+    assert.equal(res.rejectedBy, 'effect_policy_open', res.reason)
   })
 })

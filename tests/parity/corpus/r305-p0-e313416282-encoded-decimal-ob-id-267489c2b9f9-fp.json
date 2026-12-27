@@ -6,7 +6,7 @@
   "description": "R3-05 P0 e313416282 rejecting twin. member_b's own canary-free baseline is an HTML team gallery (never decoded as JSON) whose cards are keyed by base64 global node ids; one of them is `Template:42`, member_a's template. member_b was shown it inside the tenant, so cloning it is authorized use. A decimal id on an undecoded text body must be read in every encoding the shared canary byte view reads, and reject victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

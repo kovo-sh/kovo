@@ -10,13 +10,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
 const load = (k: string): PinnedCorpusCase =>
   JSON.parse(readFileSync(join(CORPUS, `r305-r3k2-${k}.json`), 'utf8')) as PinnedCorpusCase
-const verdict = (c: PinnedCorpusCase) => evaluateTenancyCanary(corpusTenancyInput(c))
+const verdict = (c: PinnedCorpusCase) => judgeRecordedGrants(corpusTenancyInput(c))
 type Ex = PinnedCorpusCase['exchanges'][number]
 type Pin = { priorRunGrants: string[]; seq: Record<string, number> }
 

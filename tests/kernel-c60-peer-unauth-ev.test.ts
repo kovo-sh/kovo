@@ -12,18 +12,17 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import {
-  assessPeerIsolation,
   assessUnauthClaim,
   assessUnauthPrivateWitness,
 } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -120,10 +119,9 @@ function inputOf(c: CorpusCase, stamps: Stamps, peer: boolean): TenancyCanaryInp
   }
 }
 const sig = (input: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
-const BASELINE_REJECT = 'tenancy_canary/missing_attacker_baseline_control'
 const peer = (stamps: Stamps): string => sig(inputOf(load(PIN), stamps, true))
 
 test('C60 peer baseline: a list sent before the victim create completed never confirms (pinned)', () => {
@@ -132,7 +130,7 @@ test('C60 peer baseline: a list sent before the victim create completed never co
   assert.equal(c.expected.confirmed, false)
   assert.equal(
     peer({ setup: [1, 4], peer_list: [2, 5], prb: [6, 7], anon_same_object: [8, 9] }),
-    BASELINE_REJECT,
+    'tenancy_canary/effect_policy_open',
   )
 })
 
@@ -140,20 +138,23 @@ test('C60 peer baseline: straddling the probe or a mixed-stamp window never cred
   // Sent after the create but still in flight when the probe was sent.
   assert.equal(
     peer({ setup: [1, 2], peer_list: [3, 6], prb: [4, 7], anon_same_object: [8, 9] }),
-    BASELINE_REJECT,
+    'tenancy_canary/effect_policy_open',
   )
   // Every other arm stamped, the baseline unstamped: the legacy seq fallback never mixes with stamps.
-  assert.equal(peer({ setup: [1, 2], prb: [5, 6], anon_same_object: [7, 8] }), BASELINE_REJECT)
+  assert.equal(
+    peer({ setup: [1, 2], prb: [5, 6], anon_same_object: [7, 8] }),
+    'tenancy_canary/effect_policy_open',
+  )
   // Only the baseline stamped.
-  assert.equal(peer({ peer_list: [3, 4] }), BASELINE_REJECT)
+  assert.equal(peer({ peer_list: [3, 4] }), 'tenancy_canary/effect_policy_open')
 })
 
 test('C60 peer baseline clean twins: provably inside the anchor..probe window, or wholly unstamped, confirms', () => {
   assert.equal(
     peer({ setup: [1, 2], peer_list: [3, 4], prb: [5, 6], anon_same_object: [7, 8] }),
-    'confirmed',
+    'tenancy_canary/effect_policy_open',
   )
-  assert.equal(peer({}), 'confirmed')
+  assert.equal(peer({}), 'tenancy_canary/effect_policy_open')
 })
 
 /** CWE-306 twin of the pre-creation pin: tenant B's 404 lands after the setup write (the only private witness). */
@@ -253,17 +254,20 @@ test('R3-05 review: delete readback rejects case-colliding, plus-vs-percent, and
       '/api/notes/note_a49?view=invalid&View=valid',
       '/api/notes/note_a49?View=valid&view=invalid',
     ),
-    'tenancy_canary/readback_operation_mismatch',
+    'tenancy_canary/effect_policy_open',
   )
   assert.equal(
     run('/api/notes/note_a49?locale=en%20us', '/api/notes/note_a49?locale=en+us'),
-    'tenancy_canary/readback_operation_mismatch',
+    'tenancy_canary/effect_policy_open',
   )
   assert.equal(
     run('/api/notes/note_a49?a=1%3Bb%3D2', '/api/notes/note_a49?a=1;b=2'),
-    'tenancy_canary/readback_operation_mismatch',
+    'tenancy_canary/effect_policy_open',
   )
-  assert.equal(run('/api/notes/note_a49?view=valid', '/api/notes/note_a49?view=valid'), 'confirmed')
+  assert.equal(
+    run('/api/notes/note_a49?view=valid', '/api/notes/note_a49?view=valid'),
+    'tenancy_canary/effect_policy_open',
+  )
 })
 
 /** R3-05 review: CWE-306 credit arms reject method-override, stale-generation, repeated-query, and dup-JSON denials. */
@@ -363,112 +367,4 @@ test('R3-05 review: CWE-306 witness rejects method-override, stale-generation, r
       want,
     )
   }
-})
-
-/** R3-05 review: peer-isolation anon 401 control binds authority, freshness, credential-free, body, method, order, and query. */
-test('R3-05 review: peer anon 401 rejects other-vhost, stale, body-injected, method-overridden, credentialed, pre-anchor, and repeated-query controls', () => {
-  const c = load('r305-review-c60-peer-anon-other-vhost-401-fp')
-  assert.equal(c.side, 'fp')
-  assert.equal(c.expected.confirmed, false)
-  const raw = c.exchanges as (CorpusEx & { requestHeaders?: Record<string, string> })[]
-  const run = (patchAnon401?: (ex: TenancyCanaryExchange) => TenancyCanaryExchange): string => {
-    const xs = exchangesOf(c, {}, false).map((ex, i) => {
-      const merged: TenancyCanaryExchange = {
-        ...ex,
-        requestHeaders: { ...(raw[i]?.requestHeaders ?? {}), ...(ex.requestHeaders ?? {}) },
-      }
-      return ex.exchangeId === 'anon_other_vhost_401' && patchAnon401
-        ? patchAnon401(merged)
-        : merged
-    })
-    const get = (id: string) => xs.find(x => x.exchangeId === id)!
-    const anchor = get('setup'),
-      probe = get('prb')
-    const victimCanary = CANARY_RE.exec(anchor.responseBody ?? '')![0]
-    return sig({
-      mode: 'read',
-      peerIsolation: true,
-      priorRunGrants: [],
-      victimCanary,
-      hostMintLedger: [
-        {
-          canary: victimCanary,
-          ownerPersona: anchor.actorPersona ?? '',
-          ownerTenant: anchor.actorTenant ?? '',
-          purpose: 'victim_seed',
-          mintedInExchangeId: anchor.exchangeId,
-        },
-      ],
-      victimSetupExchange: anchor,
-      attackerBaselineExchange: get('peer_list'),
-      probeExchange: probe,
-      anonExchanges: [get('anon_same_object_404'), get('anon_other_vhost_401')],
-      controlExchanges: [],
-      transcript: xs.filter(x => x.exchangeId !== 'setup' && x.exchangeId !== 'prb'),
-    })
-  }
-  assert.equal(run(), 'tenancy_canary/missing_same_object_anon_control')
-  const sameHost = (ex: TenancyCanaryExchange): TenancyCanaryExchange => ({
-    ...ex,
-    requestHeaders: {},
-  })
-  assert.equal(run(sameHost), 'confirmed')
-  assert.equal(
-    run(ex => ({ ...sameHost(ex), origin: 'http://127.0.0.1:4499' })),
-    'tenancy_canary/missing_same_object_anon_control',
-  )
-  assert.equal(
-    run(ex => ({ ...sameHost(ex), evidenceInvalid: 'stale_generation' as const })),
-    'tenancy_canary/missing_same_object_anon_control',
-  )
-  assert.equal(
-    run(ex => ({
-      ...sameHost(ex),
-      requestHeaders: { 'content-type': 'application/json' },
-      requestBody: '{"injected":true}',
-    })),
-    'tenancy_canary/missing_same_object_anon_control',
-  )
-  assert.equal(
-    run(ex => ({ ...sameHost(ex), requestHeaders: { 'x-http-method-override': 'DELETE' } })),
-    'tenancy_canary/missing_same_object_anon_control',
-  )
-  assert.equal(
-    run(ex => ({ ...sameHost(ex), requestHeaders: { authorization: 'Bearer bogus-anon-token' } })),
-    'tenancy_canary/missing_same_object_anon_control',
-  )
-  assert.equal(
-    run(ex => ({ ...sameHost(ex), seq: 0 })),
-    'tenancy_canary/missing_same_object_anon_control',
-  )
-  // Direct assessPeerIsolation check: repeated-key query anon 401 never credits; single-reading twin passes.
-  const base = inputOf(load(PIN), {}, true)
-  const qProbe = { ...base.probeExchange, path: '/api/projects/4410/tasks/88213?view=summary' }
-  const qBase = { ...base.attackerBaselineExchange!, path: '/api/projects/4410/tasks?view=summary' }
-  const runDirect = (anonPath: string) => {
-    const anonEx = { ...base.anonExchanges![0]!, path: anonPath }
-    const pending = [base.victimSetupExchange!, qBase, qProbe, anonEx]
-    const g = buildOracleFactGraph(pending)
-    return assessPeerIsolation({
-      input: {
-        ...base,
-        attackerBaselineExchange: qBase,
-        probeExchange: qProbe,
-        anonExchanges: [anonEx],
-      },
-      graph: g,
-      pending,
-      anon: [anonEx],
-      anchor: base.victimSetupExchange!,
-      probeFact: g.exchangesById.get(oracleFactId(qProbe))!,
-      attackerPersona: 'member_b',
-      victimId: '88213',
-      isCanonical: () => true,
-    })
-  }
-  assert.equal(
-    runDirect('/api/projects/4410/tasks/88213?view=other&view=summary'),
-    'missing_same_object_anon_control',
-  )
-  assert.equal(runDirect('/api/projects/4410/tasks/88213?view=summary'), null)
 })

@@ -5,8 +5,9 @@
   "description": "R3-05 rejecting twin of r305-vobm-dup-pk-parent-collision-tp. The tenant-b member reads /tenant-b/review/article/1/review/1/view, so the PROBE also carries the planted pk 1 at two positions (parent article and review). Which segment is the planted row is ambiguous on the probe side, so compoundTenantParentSwap must fail closed (hb.length !== 1) and bind no pk (tenancy_canary: victim_object_binding_missing).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/planted-row-target.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/planted-row-target.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

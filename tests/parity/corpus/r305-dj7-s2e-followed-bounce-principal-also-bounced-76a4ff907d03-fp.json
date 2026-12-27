@@ -6,16 +6,16 @@
   "description": "pmr-76a4ff907d03 R3-05 rejecting FP pin (DJ-7 S2e D2 veto, now read by every anonymous-replay refusal caller). Same transcript as the followed-bounce TP, plus an authenticated owner request to the same URL (another method) that the route also redirects to the same login target: the redirect is not anonymous-specific, so the followed bounce never credits as a refusal and the anon control stays missing. Twin: r305-dj7-s2e-followed-bounce-admin-login-tp (no credentialed bounce) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/support/boundary-witness.ts",
       "src/server/kernel/authz/wire-rbac-core.ts",
       "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
       "src/server/kernel/oracles/tenancy-peer-isolation.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/support/tenancy-secondary-fk-settlement.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
       "src/server/kernel/support/anon-replay-refusal.ts",
-      "src/server/kernel/support/followed-login-bounce.ts"
+      "src/server/kernel/support/followed-login-bounce.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -1,13 +1,14 @@
 {
   "id": "r305-cfvc-get-post-email-fresh-tp",
-  "side": "tp",
+  "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "r305-cfvc-formatted-canary-custody",
-  "description": "CFVC GET->POST laundering clean twin: the same cross-tenant read of a host-drawn email victim_seed, minus the pre-send owner listing, confirms (the pre-birth veto alone separates r305-cfvc-get-post-email-laundering-fp).",
+  "description": "CFVC GET->POST laundering clean twin: the same cross-tenant read of a host-drawn email victim_seed, minus the pre-send owner listing, confirms (the pre-birth veto alone separates r305-cfvc-get-post-email-laundering-fp). Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/support/formatted-canary-custody.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +36,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

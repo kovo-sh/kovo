@@ -5,7 +5,8 @@
   "description": "C10V11-P1-PARENT-FK-ANCHOR-BINDING rejecting bypass variant: the victim server-mints parent list `P` (first sight, never foreign-held) and then creates the canary item inside `P`, so the round-minted parent FK is otherwise bindable. The cross-tenant probe addresses `P` but also carries a high-entropy query id that no authenticated 2xx response of the victim tenant ever issued (unissuedProbeIds > 0: an external / prober-chosen reference, not the victim's record). The parent FK never binds; the innermost item id stays bound and the probe rejects with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

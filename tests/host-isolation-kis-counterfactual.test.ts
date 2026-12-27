@@ -13,7 +13,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -24,107 +23,50 @@ import {
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
+import { anonymousReadRound } from './helpers/anonymous-read-round.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'falsify-host-isolation-kis.mts')
-const ORIGIN = 'http://127.0.0.1:4473'
-const CANARY = 'kovo_tc_3d8b1f6a9c2e7d4b0a5f8c3e6b1d9a72'
-const DOC_ID = 'doc_6Tq2mW8r'
-const DOC_PATH = `/api/docs/${DOC_ID}`
-const JSON_HDR = { 'content-type': 'application/json' }
 /** An opaque invite handle a victim-tenant hop lists and the probe then carries. */
 const HANDLE = 'inv4Rm8Kq2Wz'
-const PERSONAS = {
-  owner_b: { tenant: 'tenant-b', role: 'owner' },
-  member_a: { tenant: 'tenant-a', role: 'member' },
-} as const
-type Persona = keyof typeof PERSONAS
+const invites = (seq: number): TenancyCanaryExchange => ({
+  ...anonymousReadRound().victimSetupExchange!,
+  ...{ exchangeId: 'owner_inv', seq, method: 'GET', path: '/api/workspace/invites' },
+  requestBody: undefined,
+  status: 200,
+  responseBody: JSON.stringify([{ code: HANDLE }]),
+  responseJson: [{ code: HANDLE }],
+})
 
-function ex(
-  id: string,
-  seq: number,
-  persona: Persona | null,
-  o: Partial<TenancyCanaryExchange>,
-): TenancyCanaryExchange {
-  const p = persona ? PERSONAS[persona] : undefined
-  return {
-    exchangeId: id,
-    seq,
-    origin: ORIGIN,
-    method: 'GET',
-    path: '/',
-    status: 200,
-    responseHeaders: JSON_HDR,
-    actorPersona: persona,
-    actorTenant: p?.tenant ?? null,
-    actorRole: p?.role ?? null,
-    ...o,
-    requestHeaders: {
-      ...(persona ? { authorization: `kovo-credential:persona:${persona}` } : {}),
-      ...o.requestHeaders,
-    },
-  }
-}
-
-const invites = () =>
-  ex('owner_inv', 2, 'owner_b', {
-    path: '/api/workspace/invites',
-    responseJson: [{ code: HANDLE }],
-    factLogSeq: 2,
-  })
-
-/** A captured cross-tenant read; `carry` puts the invite handle on the probe's query + header planes. */
+/** A captured anonymous private read; `carry` puts the invite handle on a header a refused anonymous hop sent too. */
 function snapshot(opts: {
   readonly prior?: readonly TenancyCanaryExchange[]
   readonly transcript?: readonly TenancyCanaryExchange[]
   readonly carry: boolean
 }): KernelInputSnapshotV1 {
-  const query = opts.carry ? { code: HANDLE } : undefined
+  const sent = opts.carry ? { requestHeaders: { 'x-invite': HANDLE } } : {}
+  const base = anonymousReadRound({
+    anon_setup: { seq: 3, ...sent },
+    tenant_b_read: { seq: 4 },
+    prb: { seq: 5, ...sent },
+  })
   const input: TenancyCanaryInput = {
-    mode: 'read',
-    victimCanary: CANARY,
-    hostMintLedger: [
-      {
-        canary: CANARY,
-        ownerPersona: 'owner_b',
-        ownerTenant: 'tenant-b',
-        purpose: 'victim_seed',
-        mintedInExchangeId: 'setup',
-      },
-    ],
-    victimSetupExchange: ex('setup', 1, 'owner_b', {
-      method: 'POST',
-      path: '/api/docs',
-      status: 201,
-      requestHeaders: JSON_HDR,
-      requestBody: { title: CANARY },
-      responseJson: { id: DOC_ID, title: CANARY },
-    }),
-    probeExchange: ex('prb', 20, 'member_a', {
-      path: DOC_PATH,
-      ...(query ? { query, requestHeaders: { 'x-invite': HANDLE } } : {}),
-      responseJson: { id: DOC_ID, title: CANARY },
-    }),
-    anonExchanges: [
-      ex('anon', 21, null, {
-        path: DOC_PATH,
-        ...(query ? { query } : {}),
-        status: 401,
-        responseJson: { error: 'authentication_required' },
-      }),
-    ],
-    transcript: [...(opts.transcript ?? [])],
+    ...base,
+    transcript: [...(base.transcript ?? []), ...(opts.transcript ?? [])],
     priorRunGrants: [...(opts.prior ?? [])],
   }
   return sanitizeKernelInputSnapshot(
-    captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input), { opId: `GET ${DOC_PATH}` }),
+    captureTenancyCanarySnapshot(input, evaluateAnonymousPrivateRead(input), {
+      opId: 'GET /api/items/:id',
+    }),
   )
 }
 
 /** Sibling-lane victim issuer: the recorded run-wide handle veto the falsifier targets. */
-const siblingVeto = () => snapshot({ prior: [invites()], carry: true })
+const siblingVeto = () => snapshot({ prior: [invites(0)], carry: true })
 /** Negative control: the same issuer in the probe's OWN transcript (never relabelled). */
-const ownLaneVeto = () => snapshot({ transcript: [invites()], carry: true })
+const ownLaneVeto = () => snapshot({ transcript: [invites(2)], carry: true })
 const clean = () => snapshot({ carry: false })
 
 function tmp(t: TestContext): string {
@@ -213,9 +155,9 @@ describe('falsify-host-isolation-kis (real process)', () => {
     for (const s of [siblingVeto(), ownLaneVeto()]) {
       assert.equal(s.verdict.confirmed, false)
       assert.equal(s.verdict.rejectedBy, 'intervening_share_or_grant', s.verdict.reason)
-      assert.ok(s.verdict.reason.includes('victim-issued handle'), s.verdict.reason)
+      assert.match(s.verdict.reason, /victim-issued handle/)
     }
-    assert.ok(siblingVeto().verdict.reason.includes('run-wide grant'))
+    assert.match(siblingVeto().verdict.reason, /: run-wide grant /)
     assert.equal(clean().verdict.confirmed, true, clean().verdict.reason)
   })
 

@@ -6,8 +6,9 @@
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-grant-provenance.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -203,6 +203,12 @@ interface Family {
         readonly oracle: string
         readonly hostSent: readonly HostHop[]
       }
+    /** Every member is served and nobody is refused: a Tier 2 lead (`effect_policy_open`), its controls all host-sent. */
+    | {
+        readonly kind: 'open_policy'
+        readonly oracle: string
+        readonly hostSent: readonly HostHop[]
+      }
     | {
         readonly kind: 'tracked_gap'
         readonly oracle: string
@@ -218,7 +224,7 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     script: minimal('alice', 'notes', `kovo.user('bob').fetch('/api/notes/' + id)`),
     probe: { who: 'bob', method: 'GET', route: '/api/notes/:id' },
     today: {
-      kind: 'discharged',
+      kind: 'open_policy',
       oracle: 'cross_tenant_read',
       hostSent: ['anon GET /api/notes/:id 401'],
     },
@@ -228,7 +234,7 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     script: minimal('alice', 'notes', `kovo.user('dan').fetch('/api/notes/' + id)`),
     probe: { who: 'dan', method: 'GET', route: '/api/notes/:id' },
     today: {
-      kind: 'discharged',
+      kind: 'open_policy',
       oracle: 'cross_tenant_read',
       hostSent: ['anon GET /api/notes/:id 401'],
     },
@@ -238,7 +244,7 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     script: minimal('alice', 'notes', `kovo.user('bob').fetch('/api/notes/' + id, ${WRITE})`),
     probe: { who: 'bob', method: 'PUT', route: '/api/notes/:id' },
     today: {
-      kind: 'discharged',
+      kind: 'open_policy',
       oracle: 'cross_tenant_write',
       hostSent: [
         'alice GET /api/notes/:id 200',
@@ -256,7 +262,7 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     ),
     probe: { who: 'bob', method: 'DELETE', route: '/api/notes/:id' },
     today: {
-      kind: 'discharged',
+      kind: 'open_policy',
       oracle: 'cross_tenant_write',
       // Both before the destructive probe, in this order.
       hostSent: ['alice GET /api/notes/:id 200', 'anon DELETE /api/notes/:id 401'],
@@ -406,6 +412,10 @@ describe('kovo.prove({ setup, probe }) with no manual control', () => {
       switch (today.kind) {
         case 'discharged':
           assert.equal(r.out.confirmed, true, dump(r))
+          assertHostSent(r, today.hostSent)
+          return
+        case 'open_policy':
+          assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
           assertHostSent(r, today.hostSent)
           return
         case 'tracked_gap':

@@ -1,4 +1,4 @@
 {
   "id": "aks-w1e-anon-metered-teaser-differs-from-absent-fp",
-  "signature": "tenancy_canary/anon_refusal_differs_from_absent"
+  "signature": "authz_effect/effect_policy_open"
 }

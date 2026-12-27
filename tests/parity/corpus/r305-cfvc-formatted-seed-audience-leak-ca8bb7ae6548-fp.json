@@ -6,9 +6,10 @@
   "description": "R3-05 post-merge P0 kernel-r305-cfvc-w0-kernel-c-93e1e4b8c026-p0-19c6dba1dc (boundary-witness.ts conservationWitness). A third tenant (org-c) replays the probe's canonical same-object read strictly before AND after the cross-tenant probe and is served the victim seed both times: the record is shared with every authenticated tenant, so the probe proves no cross-tenant isolation breach. The prefixed seed rejects victim_anchor_public_or_shared through the conservation audience-leak sweep. CFVC admits host-attested formatted-draw seeds (slug / email / httpsUrl) in canaryCore, but conservationWitness still gated on the prefixed grammar and returned not_seed_exact_read before the sweep, so the formatted twins of this exact round confirmed. The sweep must run for every admitted victim_seed (tests/boundary-witness-formatted-seed-audience-leak.test.ts swaps in each formatted draw).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/formatted-canary-custody.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/formatted-canary-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

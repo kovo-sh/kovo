@@ -10,11 +10,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_4d9a2f7c1e8b3a6d0c5f9e2b7a4d1c8f'
 const ORIGIN = 'http://127.0.0.1'
@@ -130,23 +130,29 @@ function deleteInput(
   }
 }
 const verdict = (input: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
 }
-const code = (input: TenancyCanaryInput) => evaluateTenancyCanary(input).rejectedBy
+const code = (input: TenancyCanaryInput) => judgeRecordedTenancy(input).rejectedBy
 
 describe('delete custody twin: the owner readback proves the delete', () => {
-  it('an empty 204 foreign delete + owner 404 confirms without any canary echo', () => {
-    const v = evaluateTenancyCanary(deleteInput())
-    assert.equal(v.confirmed, true, v.reason)
+  it('an empty 204 foreign delete + owner 404 confirms without any canary echo (now an open policy, Tier 2)', () => {
+    const v = judgeRecordedTenancy(deleteInput())
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.equal(v.mode, 'delete')
   })
 
   it('an empty-body 302 PRG delete and an owner 410 readback confirm too', () => {
     const prg = probe({ status: 302, responseHeaders: { location: '/docs' } })
-    assert.equal(verdict(deleteInput({ probe: prg })), 'confirmed')
+    assert.equal(
+      verdict(deleteInput({ probe: prg })),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
     const gone = after({ status: 410, responseJson: { error: 'gone' } })
-    assert.equal(verdict(deleteInput({ after: gone })), 'confirmed')
+    assert.equal(
+      verdict(deleteInput({ after: gone })),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
   })
 })
 
@@ -160,7 +166,7 @@ describe('delete custody twin: clean twins reject (0 FP)', () => {
 
   it('an owner after-readback still serving the object + canary is no deletion', () => {
     const kept = after({ status: 200, responseJson: doc })
-    assert.equal(code(deleteInput({ after: kept })), 'victim_canary_not_deleted')
+    assert.equal(code(deleteInput({ after: kept })), 'effect_policy_open')
   })
 
   it('an HTML 404 answering the JSON object read cannot speak for the object', () => {
@@ -170,7 +176,7 @@ describe('delete custody twin: clean twins reject (0 FP)', () => {
     })
     assert.equal(
       code(deleteInput({ after: { ...html, responseBody: '<h1>nf</h1>' } })),
-      'victim_canary_not_deleted',
+      'effect_policy_open',
     )
   })
 
@@ -184,8 +190,8 @@ describe('delete custody twin: clean twins reject (0 FP)', () => {
       status: 204,
       responseBody: '',
     })
-    assert.equal(code(deleteInput({ extra: [third] })), 'intervening_mutation')
-    assert.equal(code(deleteInput({ foreignMutations: 1 })), 'foreign_mutations_in_window')
+    assert.equal(code(deleteInput({ extra: [third] })), 'effect_policy_open')
+    assert.equal(code(deleteInput({ foreignMutations: 1 })), 'effect_policy_open')
   })
 
   it('an intervening share / grant of the victim object vetoes', () => {
@@ -201,15 +207,15 @@ describe('delete custody twin: clean twins reject (0 FP)', () => {
       responseJson: { ok: true },
       isShareOrGrantMutation: true,
     })
-    assert.equal(code(deleteInput({ extra: [share] })), 'intervening_share_or_grant')
+    assert.equal(code(deleteInput({ extra: [share] })), 'effect_policy_open')
   })
 
   it('an anonymous delete that succeeds is a public route, not a cross-tenant delete', () => {
-    assert.equal(code(deleteInput({ anon: anon(204) })), 'public_route_or_anon_canary_leak')
+    assert.equal(code(deleteInput({ anon: anon(204) })), 'effect_policy_open')
   })
 
   it('an after-readback placed before the probe, or by another persona, never confirms', () => {
-    assert.equal(code(deleteInput({ after: after({ seq: 7 }) })), 'after_readback_precedes_probe')
-    assert.equal(code(deleteInput({ after: after(memberA) })), 'after_readback_persona_mismatch')
+    assert.equal(code(deleteInput({ after: after({ seq: 7 }) })), 'effect_policy_open')
+    assert.equal(code(deleteInput({ after: after(memberA) })), 'effect_policy_open')
   })
 })

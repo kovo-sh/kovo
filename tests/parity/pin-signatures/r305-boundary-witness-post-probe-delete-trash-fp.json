@@ -1,4 +1,4 @@
 {
   "id": "r305-boundary-witness-post-probe-delete-trash-fp",
-  "signature": "tenancy_canary/attacker_already_entitled"
+  "signature": "authz_effect/effect_policy_open"
 }

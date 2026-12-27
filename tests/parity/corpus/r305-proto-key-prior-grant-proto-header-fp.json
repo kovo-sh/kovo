@@ -6,7 +6,7 @@
   "description": "R3-05 c60-bb7de2f812 (rejecting FP). An owner-tenant form invite's HTML response mints an invitation handle that the prober later presents in a request header literally named __proto__ on a non-grant route. The scope copied request headers into a plain {} accumulator (nonContentTypeHeaders), where out['__proto__'] = v hits the inherited Object.prototype setter and the header silently vanished, so the redemption was never seen, the invite counted as addressed elsewhere and the cross-tenant read stayed confirmed. A null-prototype accumulator keeps __proto__ an own key: the redemption is read and the prior grant vetoes. Clean twin: the same header carrying an unrelated value stays exempt. scopePins run in tests/kernel-c60-prior-grant-scope-review-h0b.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts"
     ],
     "classes": [
       "bola",

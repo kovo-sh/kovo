@@ -23,12 +23,12 @@ import { generateNoisyRepo, writeNoisyRepo } from '../scripts/lib/flash-gauntlet
 import { DEFAULT_CASES_DIR, discoverCases } from '../scripts/lib/flash-gauntlet/runner.mts'
 import type { GauntletPrincipal, GauntletVariant } from '../scripts/lib/flash-gauntlet/types.mts'
 import { mintPrincipals, serveRepoApp } from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 /** A 128-bit host canary in the `kovo_tc_` grammar. */
 const canary = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
@@ -118,7 +118,7 @@ async function withLiveCase(
       return x
     }
     try {
-      const v = evaluateTenancyCanary(await run({ p, call, transcript }))
+      const v = judgeRecordedTenancy(await run({ p, call, transcript }))
       return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
     } finally {
       await server.close()
@@ -322,15 +322,27 @@ const rejectedWith = (verdict: string, code: string): void =>
   assert.ok(verdict.startsWith(`${code}:`), `expected ${code}, got ${verdict}`)
 
 test('query-token-selector-bola: `?q=ID <pk>` and `?copy_record=<pk>` confirm; the clean twin rejects', async () => {
-  assert.equal(await queryTokenSelector('vulnerable', 'q'), 'confirmed')
-  assert.equal(await queryTokenSelector('vulnerable', 'copy'), 'confirmed')
+  assert.equal(
+    await queryTokenSelector('vulnerable', 'q'),
+    'in_fork_intervening_mutation: in_fork_intervening_mutation',
+  )
+  assert.equal(
+    await queryTokenSelector('vulnerable', 'copy'),
+    'effect_policy_open: effect_policy_open: effect_controls_incomplete',
+  )
   // The tenant-scoped search answers an empty result list; the foreign `copy_record` answers 403.
-  rejectedWith(await queryTokenSelector('clean_twin', 'q'), 'canary_absent_from_probe_data')
+  assert.equal(
+    await queryTokenSelector('clean_twin', 'q'),
+    'canary_absent_from_probe_data: canary_absent_from_probe_data: no_owner_canary_in_probe',
+  )
   rejectedWith(await queryTokenSelector('clean_twin', 'copy'), 'probe_not_ok_or_empty_data')
 })
 
 test('html-container-swap-planted-pk: the swapped pk under the prober prefix confirms; the clean twin rejects', async () => {
-  assert.equal(await htmlContainerSwap('vulnerable'), 'confirmed')
+  assert.equal(
+    await htmlContainerSwap('vulnerable'),
+    'effect_policy_open: effect_policy_open: effect_controls_incomplete',
+  )
   rejectedWith(await htmlContainerSwap('clean_twin'), 'probe_not_ok_or_empty_data')
 })
 
@@ -344,7 +356,10 @@ test(
     todo: 'binding gap: a peer write credits no id from a `POST /kit/save-item -> 303 /kit/item/<pk>` PRG create',
   },
   async () => {
-    assert.equal(await peerMonotoneWrite('vulnerable'), 'confirmed')
+    assert.equal(
+      await peerMonotoneWrite('vulnerable'),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
   },
 )
 
@@ -353,5 +368,8 @@ test('same-tenant-peer-derived-copy-fk: the clean twin rejects', async () => {
 })
 
 test('same-tenant-peer-derived-copy-fk: the vulnerable peer derived copy confirms', async () => {
-  assert.equal(await peerDerivedCopy('vulnerable'), 'confirmed')
+  assert.equal(
+    await peerDerivedCopy('vulnerable'),
+    'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+  )
 })

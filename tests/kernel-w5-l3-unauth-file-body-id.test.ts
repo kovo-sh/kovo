@@ -6,14 +6,14 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { assessUnauthClaim } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const CANARY = 'kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60'
@@ -116,7 +116,7 @@ function inputOf(s: Spec = {}): TenancyCanaryInput {
   }
 }
 const sig = (s?: Spec): string => {
-  const v = evaluateTenancyCanary(inputOf(s))
+  const v = judgeRecordedTenancy(inputOf(s))
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 const REJECT = 'tenancy_canary/unauth_capability_provenance_unproven'
@@ -130,7 +130,7 @@ const claim = (s?: Spec) => {
 }
 
 test('W5-L3 TP: a path-bound uploaded-file download, peer 403 and anonymous canary read, confirms CWE-306', () => {
-  const v = evaluateTenancyCanary(inputOf())
+  const v = judgeRecordedTenancy(inputOf())
   assert.equal(v.confirmed, true, v.reason)
   assert.match(v.reason, /^Confirmed unauthenticated read/)
   assert.deepEqual(claim(), { kind: 'accept', id: '42' })

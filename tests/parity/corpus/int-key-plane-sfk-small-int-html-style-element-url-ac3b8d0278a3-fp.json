@@ -8,7 +8,7 @@
     "files": [
       "src/server/kernel/support/int-key-plane.ts",
       "src/server/kernel/support/first-sight.ts",
-      "src/server/kernel/support/object-binding-scope.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

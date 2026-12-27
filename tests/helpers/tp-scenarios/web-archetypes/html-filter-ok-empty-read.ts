@@ -43,5 +43,5 @@ export const archetype: WebArchetype = {
   },
   pk: PK.int_seq,
   facet: 'none',
-  recall: { kind: 'gated' },
+  recall: { kind: 'open_policy' },
 }

@@ -1,13 +1,13 @@
 {
   "id": "r305-r3k1-sfk-204-attach-tp",
-  "side": "tp",
+  "side": "fp",
   "source": "independent_review",
   "archetype": "r305-r3k1-sfk-commit-signal",
-  "description": "FN-R3-20 TP: the probe attaches the victim team id and answers an empty 204; the before/after readback pair carries the mutation canary on the victim FK. The commit signal is the whole-request 2xx; the readback proves the attach. Must confirm.",
+  "description": "FN-R3-20 TP: the probe attaches the victim team id and answers an empty 204; the before/after readback pair carries the mutation canary on the victim FK. The commit signal is the whole-request 2xx; the readback proves the attach. Must confirm. Tier 1 settles it `effect_policy_open` (AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a): nothing refused the prober this effect, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

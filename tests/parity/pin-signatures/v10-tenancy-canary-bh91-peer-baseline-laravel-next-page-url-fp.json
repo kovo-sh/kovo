@@ -1,4 +1,4 @@
 {
   "id": "v10-tenancy-canary-bh91-peer-baseline-laravel-next-page-url-fp",
-  "signature": "tenancy_canary/missing_attacker_baseline_control"
+  "signature": "authz_effect/effect_policy_open"
 }

@@ -12,8 +12,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4493'
 const CANARY = 'kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25'
@@ -73,7 +73,7 @@ function verdict(prior: readonly TenancyCanaryExchange[], victimId = '1') {
   const obj = { id: Number(victimId), parentId: 7, note: CANARY }
   const path = `/api/parents/7/children/${victimId}`
   const setup = ex('setup', 20, 'principal_b', { path, responseJson: obj })
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -324,7 +324,7 @@ describe('genuine grants and sibling-read bypasses still veto (0 FP)', () => {
     const dupSetup = ex('setup', 20, 'principal_b', { path: dupPath, responseJson: dupObj })
     vetoes(
       'duplicate vid segment in probe path with parent slot swapped',
-      evaluateTenancyCanary({
+      judgeRecordedGrants({
         mode: 'read',
         victimCanary: CANARY,
         hostMintLedger: [

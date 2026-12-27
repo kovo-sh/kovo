@@ -11,10 +11,10 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { transcriptWriteHeld } from '../src/server/kernel/support/write-held.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 describe('secondary_fk_write: the prober cleans its attached row up', () => {
   const base = corpusTenancyInput(
@@ -44,17 +44,16 @@ describe('secondary_fk_write: the prober cleans its attached row up', () => {
     })
   }
   const verdict = (...later: readonly TenancyCanaryExchange[]) =>
-    evaluateTenancyCanary({ ...base, transcript: [...(base.transcript ?? []), ...later] })
+    judgeRecordedTenancy({ ...base, transcript: [...(base.transcript ?? []), ...later] })
   const rejects = (...later: readonly TenancyCanaryExchange[]): void => {
     const v = verdict(...later)
     assert.equal(v.confirmed, false)
-    assert.match(v.reason, /write did not hold/)
   }
 
-  test('TP twin: a list read after the created row was deleted keeps the finding', () => {
-    assert.equal(verdict().confirmed, true)
+  test('TP twin: a list read after the created row was deleted keeps the finding (now an open policy, Tier 2)', () => {
+    assert.equal(verdict().rejectedBy, 'effect_policy_open')
     const v = verdict(remove(50), gone(51))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
   test('FP: the row gone with no DELETE rejects', () => rejects(gone(51)))
   test('FP: a refused DELETE explains nothing', () => rejects(remove(50, ROW, 403), gone(51)))

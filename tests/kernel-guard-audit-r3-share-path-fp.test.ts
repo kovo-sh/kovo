@@ -10,11 +10,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const CANARY = 'kovo_tc_7e4b1d9a3c6f0e2b8d5a1c7e9f3b6d2a'
@@ -113,7 +114,7 @@ function crossTenantRead(
   }
 }
 const verdict = (input: TenancyCanaryInput): string => {
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedGrants(input)
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
 }
 
@@ -132,7 +133,7 @@ test('negative FP: a safe-read GET redemption hop in the window keeps its route-
   const path = `/api/records/${ID}`
   assert.equal(verdict(crossTenantRead(path)), 'confirmed', 'clean twin')
   for (const hop of ['/join/k7Qm2Xv9Rp4L', '/t/k7Qm2Xv9Rp4L/accept', '/api/team-members/redeem']) {
-    const v = evaluateTenancyCanary(
+    const v = judgeRecordedGrants(
       crossTenantRead(path, { window: s => [ex('hop', s, 'GET', hop, prober, 200, { ok: true })] }),
     )
     assert.equal(v.confirmed, false, hop)
@@ -154,7 +155,7 @@ test('negative FP (QA-5F6F-N4): an inflected share path noun on a safe-read hop 
     '/api/invitation_links/k7Qm2Xv9Rp4L',
     '/api/workspace-members/k7Qm2Xv9Rp4L',
   ]) {
-    const v = evaluateTenancyCanary(
+    const v = judgeRecordedGrants(
       crossTenantRead(path, { window: s => [ex('hop', s, 'GET', hop, prober, 200, { ok: true })] }),
     )
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${hop}: ${v.reason}`)
@@ -175,12 +176,12 @@ test('negative FP: a state-changing anchor or window hop keeps its membership / 
     '/api/teams/t1/access.json',
   ]) {
     const anchor = ex('setup', 1, 'POST', route, owner, 201, REC, { secret: CANARY })
-    const v = evaluateTenancyCanary(crossTenantRead(path, { anchor }))
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', `${route}: ${v.reason}`)
+    const v = judgeRecordedTenancy(crossTenantRead(path, { anchor }))
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${route}: ${v.reason}`)
     const hop = (s: number) => [
       ex('grant', s, 'POST', route, owner, 200, { ok: true }, { user: 'member_b' }),
     ]
-    const w = evaluateTenancyCanary(crossTenantRead(path, { window: hop }))
+    const w = judgeRecordedGrants(crossTenantRead(path, { window: hop }))
     assert.equal(w.rejectedBy, 'intervening_share_or_grant', `${route} hop: ${w.reason}`)
   }
   const clean = ex('setup', 1, 'POST', '/api/teams/t1/team-notes', owner, 201, REC, {
@@ -203,8 +204,8 @@ test('negative FP (R3-05 review): a GET anchor carrying a grant / action verb is
     `/api/records/${ID}/publish`,
   ]) {
     const anchor = ex('entitled', 1, 'GET', route, owner, 200, REC)
-    const v = evaluateTenancyCanary(crossTenantRead(path, { anchor }))
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', `${route}: ${v.reason}`)
+    const v = judgeRecordedTenancy(crossTenantRead(path, { anchor }))
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${route}: ${v.reason}`)
   }
   // Noun-only routes (Row 3) stay exempt on a safe read.
   const noun = ex('entitled', 1, 'GET', `/api/records/${ID}/members/member_b`, owner, 200, REC)
@@ -233,6 +234,6 @@ test(
         ),
       ],
     })
-    assert.equal(evaluateTenancyCanary(input).confirmed, false)
+    assert.equal(judgeRecordedTenancy(input).confirmed, false)
   },
 )

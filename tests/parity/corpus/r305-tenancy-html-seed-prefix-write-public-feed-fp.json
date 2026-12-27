@@ -5,8 +5,9 @@
   "description": "Write mode over an HTML victim seed with a declared tenant_ref path prefix (J-N2 + J-N1). The owner (tenant-b) seeds an item, lists it, then reads `/tenant-b/items/42` whose server-rendered page echoes the victim canary. The prober (tenant-a) submits its mutation canary to `/tenant-a/items/42/edit`: its own tenant prefix and the same numeric id, i.e. its own same-id object under a per-tenant id counter. The owner's later readback of `/tenant-b/items/42` echoes the mutation canary only inside a design-public activity feed widget, and an anonymous visitor is served that same feed carrying the mutation canary. A mutation canary that any principal other than the owner and the prober was served shows a public / cross-tenant feed, never a write to the owner's object, so the HTML readback tie must not hold and the oracle rejects with `mutation_canary_not_in_bound_object`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

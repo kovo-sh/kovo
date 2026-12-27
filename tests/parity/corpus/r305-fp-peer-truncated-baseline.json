@@ -5,10 +5,10 @@
   "description": "Two equal-tier members of one tenant share a team folder collection that is paginated. The victim creates a folder with a fresh canary; the peer's unfiltered folder list returns only page 1 (a has-more flag and a next cursor are set), so the object's absence from that page does not show it is private to the victim. A direct peer read of the team folder is visibility by design, not a horizontal peer IDOR. `peerIsolation` must reject with `missing_attacker_baseline_control`. Clean twin (same page without the truncation signals) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "bola",

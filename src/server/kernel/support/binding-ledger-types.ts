@@ -1,8 +1,6 @@
 /**
- * OB-W1D: the pure sealed host binding-ledger value types (`layer: kernel`, type-only). The verify-layer ledger
- * (`prove-binding-ledger.ts`) produces and re-exports them; the kernel input (`TenancyCanaryInput.bindingLedger`) and
- * the KIS replay hydration carry the identical sealed value, so the kernel never imports `src/server/verify/**`.
- * No runtime code: every observation is re-checked by the host ledger before it is sealed.
+ * OB-W1D: the pure sealed host binding-ledger value types (`layer: kernel`, type-only). No live round seals a ledger any
+ * more; the KIS replay of a recorded capsule still carries one (its planted rows feed the Tier 2 public-serving veto).
  */
 import type { SealedPlantedRow } from '../../../domain/persona.ts'
 import type { DbOwnerCreateSpan } from '../causal/db-row-diff-types.ts'

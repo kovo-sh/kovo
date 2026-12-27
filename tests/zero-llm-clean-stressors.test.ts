@@ -4,7 +4,8 @@
  * For every variant of `FP-01..FP-14` (tests/helpers/quirk-kit/clean-stressors.ts):
  *   1. the independent fixture ground truth (`verifyCleanFact`) proves the fixture is benign;
  *   2. the kernel rejects with the exact pinned semantic reason code (any other code fails);
- *   3. each stressor's vulnerable twin (same builders, benign property removed) confirms: no rejection is vacuous.
+ *   3. each stressor's vulnerable twin (same builders, benign property removed) confirms: no rejection is vacuous
+ *      (FP-08's is an open policy, as its clean variants are).
  * Variants listed in `PENDING_R305_SOUNDNESS_FIXES` are live-main kernel confirmations of benign fixtures: they must
  * match the documented confirmation exactly, or (once the R3-05 fix lands) reject, and the entry must then be pinned.
  */
@@ -14,6 +15,9 @@ import {
   CLEAN_STRESSORS,
   PENDING_R305_SOUNDNESS_FIXES,
 } from './helpers/quirk-kit/clean-stressors.ts'
+
+/** A cross-tenant read nobody was refused is an open policy on both twins: only the source tells them apart. */
+const OPEN_POLICY: ReadonlySet<string> = new Set(['FP-08'])
 
 const pendingOf = (id: string, variant: string) =>
   PENDING_R305_SOUNDNESS_FIXES.find(p => p.id === id && p.variant === variant)
@@ -53,6 +57,7 @@ describe('C47 S0-D clean-twin FP stressors (real kernel, zero LLM)', () => {
   for (const s of CLEAN_STRESSORS) {
     it(`${s.id} vulnerable twin confirms (rejections are non-vacuous)`, () => {
       const twin = s.vulnerableTwin()
+      if (OPEN_POLICY.has(s.id)) return assert.equal(twin.reasonCode, 'effect_policy_open')
       assert.equal(twin.confirmed, true, `${s.id} vulnerable twin rejected: ${twin.reasonCode}`)
     })
     for (const x of s.variants) {

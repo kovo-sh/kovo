@@ -5,9 +5,10 @@
   "description": "C69-W1-K3-CONTEXT-SWAP-G2: a NON-echoing victim create under `/api/accounts/` returns only `{pk: 42}`, but an earlier owner profile read already served `42` under a NON-created-id key (`account: 42`), so the create named a pre-existing object (get-or-create) instead of minting one. The attacker reads `/api/accounts/42/` and sees the canary. Before C69 the first-sight scan was scoped to created-id key spellings and treated `42` as freshly minted, confirming. A sighting under ANY key now counts, so the oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

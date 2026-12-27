@@ -5,7 +5,8 @@
   "description": "FIX-TENANCY-SIBLING-SLOT-READ bypass pin. Same earlier-round victim child create and prober same-operation sibling read as the true positive, but the sibling response nests the victim object `{id: 1, note: <canary>}` instead of carrying the canary as a direct member of the served object `9093001`. A mark outside the served object's own members may mean the sibling id resolved to the victim object, so the hop stays a redeemer of the victim-issued id. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

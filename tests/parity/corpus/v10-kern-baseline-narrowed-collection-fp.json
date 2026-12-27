@@ -6,7 +6,8 @@
   "description": "Opus R3-05 B7 FP bypass pin: org_b_owner's collection GET baseline uses narrowed query parameters (/api/projects?search=zzznomatch&limit=1) so a shared/public project appears absent from the narrowed page. Attacker baseline must match victim anchor query string and forbid pagination/filter/search params; fails closed with missing_attacker_baseline_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

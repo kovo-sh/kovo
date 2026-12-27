@@ -5,8 +5,9 @@
   "description": "A non-echoing victim create under a parent collection returns the parent `orgId` and the created `itemId`; the attacker probes a DIFFERENT child object under the same parent. A parent-collection foreign key never binds as the created object id and the created id is not the probed segment, so the oracle rejects with `victim_object_binding_missing` (R3-05 W10).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

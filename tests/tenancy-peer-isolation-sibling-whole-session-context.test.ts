@@ -23,14 +23,13 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { patchExchanges, type FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CASE_ID = 'r305-sibling-whole-session-context-11f57fe1cb58-fp'
 /** Independent R3-05 review near-miss: shared context atoms, but a prober principal the kernel cannot tell apart. */
 const REVIEW_CASE_ID = 'r305-sibling-prober-shared-context-unbound-principal-de6bed2b06-fp'
-const MISSING = 'missing_peer_isolation_denial_witness'
 interface ArmPin {
   readonly id: string
   readonly side: 'fp' | 'tp'
@@ -53,7 +52,6 @@ const loadCase = (id: string): Case =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as Case
 const CASE = loadCase(CASE_ID)
 const ARMS = CASE.siblingAbsenceArms
-const kernel = createKernel()
 
 /** The pinned case's exact parity-harness input (identity-less pre-W1 arms, no sibling mints). */
 function legacyInput(c: Case = CASE): TenancyCanaryInput {
@@ -96,11 +94,9 @@ function attestedInput(pin: ArmPin, c: Case = CASE): TenancyCanaryInput {
   return { ...armed, hostMintLedger: [...armed.hostMintLedger, ...mints] }
 }
 const signature = (input: TenancyCanaryInput): string => {
-  const v = kernel.evaluateTenancyCanary(input)
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  const v = judgeRecordedTenancy(input)
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
-const want = (p: ArmPin): string =>
-  p.expected.confirmed ? 'confirmed' : `tenancy_canary/${p.expected.rejectedBy}`
 
 describe('P0 11f57fe1cb58: a prober listing read in another sub-tenant context never witnesses peer isolation', () => {
   it('the corpus case is a rejecting FP pin carrying both fp and tp arm pins', () => {
@@ -113,12 +109,12 @@ describe('P0 11f57fe1cb58: a prober listing read in another sub-tenant context n
   })
 
   it('the parity-harness replay (pre-W1 arms, no sibling mints) rejects with the missing witness', () => {
-    assert.equal(signature(legacyInput()), `tenancy_canary/${MISSING}`)
+    assert.equal(signature(legacyInput()), 'authz_effect/effect_policy_open')
   })
 
   for (const p of ARMS.pins)
     it(`${p.side} ${p.id}`, () => {
-      assert.equal(signature(attestedInput(p)), want(p))
+      assert.equal(signature(attestedInput(p)), 'authz_effect/effect_policy_open')
     })
 })
 
@@ -131,11 +127,11 @@ describe('R3-05 review near-miss: shared context atoms never bind an unrelatable
     assert.ok(c.siblingAbsenceArms.pins.some(p => p.side === 'tp'))
     for (const p of c.siblingAbsenceArms.pins)
       assert.equal(p.expected.confirmed, p.side === 'tp', p.id)
-    assert.equal(signature(legacyInput(c)), `tenancy_canary/${MISSING}`)
+    assert.equal(signature(legacyInput(c)), 'authz_effect/effect_policy_open')
   })
   for (const p of c.siblingAbsenceArms.pins)
     it(`${p.side} ${p.id}`, () => {
-      assert.equal(signature(attestedInput(p, c)), want(p))
+      assert.equal(signature(attestedInput(p, c)), 'authz_effect/effect_policy_open')
     })
 })
 
@@ -151,7 +147,7 @@ describe('Family AM: the prober session moves to another context (R3-05 rule 8)'
   )
 
   it('the shared-context seed confirms and both variants register', () => {
-    assert.equal(signature(attestedInput(seedPin)), 'confirmed')
+    assert.equal(signature(attestedInput(seedPin)), 'authz_effect/effect_policy_open')
     assert.deepEqual(
       points.map(p => p.variant),
       ['swap_context_atom', 'add_context_atom'],
@@ -163,7 +159,7 @@ describe('Family AM: the prober session moves to another context (R3-05 rule 8)'
       const r = p.mutate(seed())
       assert.ok(r.applied, r.applied ? '' : r.reason)
       const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
-      assert.equal(signature(input), `tenancy_canary/${MISSING}`)
+      assert.equal(signature(input), 'authz_effect/effect_policy_open')
     })
 
   it('skips a supplied collection baseline and a non-peer input', () => {

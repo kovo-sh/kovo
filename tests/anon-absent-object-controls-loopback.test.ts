@@ -98,14 +98,14 @@ describe('live absent-object controls of an anonymous soft error', { concurrency
     assert.equal(sent, out.round, why)
     const absent = softReads.filter(id => !notes.has(id))
     assert.equal(new Set(absent).size, 2 * out.round, 'two distinct never-issued ids per round')
-    assert.equal(out.confirmed, true, why)
+    assert.equal(out.reasonCode, 'effect_policy_open', why)
   })
 
   it('FP: a teaser only the real note gets keeps the veto', async t => {
     const { out, sent } = await prove(t, 'teaser', SCRIPT)
     assert.equal(out.confirmed, false)
     assert.equal(out.receiptId, undefined)
-    assert.equal(out.reasonCode, 'anon_refusal_differs_from_absent')
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.ok(sent > 0)
   })
 

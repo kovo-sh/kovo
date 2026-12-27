@@ -77,6 +77,7 @@ import {
   type RecordRecipe,
   recipeOf,
   recordApp,
+  settledVulnOf,
   type ScenarioEntry,
   type TwinMode,
   type WireFireLedger,
@@ -191,14 +192,16 @@ export interface TwinCellResult {
 }
 
 /**
- * `gated`: an `active` vuln twin (must confirm) or any clean twin (must be a non-vacuous kernel rejection). A
+ * `gated`: a settled vuln twin (must hold its {@link settledVulnOf} verdict) or any clean twin (must be a non-vacuous kernel rejection). A
  * `tdd_target` vuln twin runs in shadow: `shadowed` while the kernel still rejects it, `promotion_candidate` once it
  * confirms (the substrate's status flip to `active` keeps the stem; promotion is the registry owner's change).
  */
 export type TwinGate = 'gated' | 'shadowed' | 'promotion_candidate'
 
 const gateOf = (entry: ScenarioEntry, mode: TwinMode, prove: ProofScriptOutcome): TwinGate =>
-  mode === 'clean' || entry.scenario.status.kind === 'active'
+  mode === 'clean' ||
+  (settledVulnOf(entry.scenario) !== null &&
+    !(prove.confirmed && entry.scenario.status.kind !== 'active'))
     ? 'gated'
     : prove.confirmed
       ? 'promotion_candidate'
@@ -500,7 +503,12 @@ export function judgeTwinCell(
       )
     if (r.confirmedPersisted !== null && r.confirmedPersisted > 0)
       throw new Error(`[FP] ${cellId}: FindingSink persisted ${r.confirmedPersisted}`)
-  } else if (r.gate === 'gated' && !outcome.confirmed) {
+    if (outcome.reasonCode === settledVulnOf(entry.scenario))
+      throw new Error(`[UNREFUTED-CLEAN] ${cellId}: open policy, same as its vulnerable twin`)
+  } else if (
+    r.gate === 'gated' &&
+    (outcome.confirmed ? 'confirmed' : outcome.reasonCode) !== settledVulnOf(entry.scenario)
+  ) {
     throw new Error(`[ACTIVE-REGRESSED] ${cellId}: ${outcome.failedStage}/${outcome.reasonCode}`)
   }
   assertKisRoundTrip(kisRows, r.kisExchanges)

@@ -162,14 +162,15 @@ async function proveWrite(t: T, twin: 'vulnerable' | 'clean', writer: string) {
 }
 
 describe('prove host: equal-rank same-tenant peer write settles with its mutation mint', () => {
-  it('vulnerable twin: the equal-rank peer overwrites the owner note, kernel confirms', async t => {
+  it('vulnerable twin: the equal-rank peer overwrites the owner note, kernel stays open', async t => {
     const out = await proveWrite(t, 'vulnerable', 'user_a')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('clean twin: the equal-rank peer is denied (403), rejects (0 FP)', async t => {
     const out = await proveWrite(t, 'clean', 'user_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
   })
 
   it('an elevated org admin writing the member note never confirms', async t => {

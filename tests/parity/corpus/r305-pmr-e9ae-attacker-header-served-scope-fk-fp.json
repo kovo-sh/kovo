@@ -5,8 +5,9 @@
   "description": "PMR-E9AED9593BE3 (R2) custody gate, header channel: after the victim create mints `workspace_id` server-side, the prober's own 2xx session read returns that value only in a response header (`set-cookie`), i.e. the server bound the container to the prober's session. The custody gate must treat the whole response (headers included) as returned to a non-victim, so the FK never binds. Pre-fix kernel rejected via key vocabulary; must reject `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

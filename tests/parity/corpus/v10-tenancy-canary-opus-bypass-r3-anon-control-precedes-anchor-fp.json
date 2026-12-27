@@ -5,8 +5,9 @@
   "description": "An anonymous same-object request returns 404 BEFORE the victim record exists, and that pre-creation denial is the only anonymous control. A pre-creation 404 describes a state without the object, not tenant isolation, so it must never count as the same-object publicness control. The oracle rejects with `missing_same_object_anon_control` because the control must be strictly after both the anchor and the probe (R3-05 B9a).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": ["bola", "authorization"]
   },

@@ -6,7 +6,7 @@
  * Sent only on the round's own fork, for a read, when no later hop already repeats the refusal. It carries the prober's
  * own refused bytes, so it can grant nothing.
  */
-import { isAuthRefusal } from '../../../kernel/support/object-binding-credential-plane.ts'
+import { isAuthRefusal } from '../../../kernel/support/auth-refusal.ts'
 import { sameAddress, sameWire } from '../projector/round-hops.ts'
 import { replayExchange } from '../prove-control-replay.ts'
 import { roundDbUniverseOf } from '../prove-fork-round-ledger.ts'

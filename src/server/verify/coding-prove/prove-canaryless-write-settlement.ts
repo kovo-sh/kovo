@@ -263,8 +263,8 @@ function unarmedSettlement(
 /**
  * DJ-DBDIFF: settles `probe` on the kernel's DB row-diff plane when the host bracketed it with lab DB row snapshots
  * (`null`: no bracket, so the caller's own exit stands; a bracket the host cannot complete is `causal_write_unarmed`).
- * PULSE9: the legacy tenancy settlement also calls this after the HTTP canary kernel refuses an empty or
- * command-envelope write response (`isCommandEnvelopeWriteMiss`): the DB row, not the response body, witnesses it.
+ * PULSE9: the tenancy settlement also calls this when a write's own answer shows nothing of it (an empty body or a
+ * command envelope): the DB row, not the response body, witnesses it.
  */
 export async function settleBracketedDbRowDiff(
   buffer: JudgeBuffer,
@@ -288,13 +288,6 @@ export async function settleBracketedDbRowDiff(
   )
   return { kind: 'settled', result }
 }
-
-/**
- * The legacy HTTP canary kernel's write-response misses a bracketed DB row diff still settles: an empty / non-2xx-data
- * probe body or one whose payload omits the baseline object (a `{ ok: true }` command envelope answering a PUT / POST).
- */
-export const isCommandEnvelopeWriteMiss = (rejectedBy: string | null | undefined): boolean =>
-  rejectedBy === 'probe_not_ok_or_empty_data' || rejectedBy === 'canary_absent_from_probe_data'
 
 /** The kernel's DB row-diff verdict on a sealed bracket, relayed (a miss verbatim; a confirm with its cited arms). */
 function relayDbRowDiff(

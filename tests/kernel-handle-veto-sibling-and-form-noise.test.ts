@@ -15,9 +15,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
 const CANARY = 'kovo_tc_5e2b8d1f4a7c3e9b6d0a2f8c1e4b7d36'
@@ -116,7 +116,7 @@ function verdict(
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

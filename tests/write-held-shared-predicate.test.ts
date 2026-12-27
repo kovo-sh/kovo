@@ -135,10 +135,6 @@ describe('a recorded later write to the target ends the window', () => {
 
 test('every write-credit site routes through the one predicate', () => {
   const root = join(import.meta.dirname, '../src/server/kernel')
-  for (const file of [
-    'authz/authz-effect-witness.ts',
-    'oracles/tenancy-canary-settlement.ts',
-    'oracles/tenancy-secondary-fk-settlement.ts',
-  ])
+  for (const file of ['authz/authz-effect-witness.ts', 'causal/evaluator.ts'])
     assert.match(readFileSync(join(root, file), 'utf8'), /\b(?:writeHeld|transcriptWriteHeld)\(\{/)
 })

@@ -6,8 +6,9 @@
   "description": "PGI Wave 0 clean-twin checklist row 5 (create-into-restricted-collection). The org-b owner creates a task carrying the org-a team id (secondary FK write), but a sibling worker's org-a owner had just added an org-b partner address to that team (`POST /api/teams/<team>/members`, a run-wide grant naming a recipient never attested as a non-prober identity). The write may be entitled by that membership, so it must reject with `intervening_share_or_grant` on W0 and after W2 (prober writes are never discharged). Dropping the team grant restores the confirming twin `dj-k2-sfk-dynamic-tail-listing-anchor-tp` (non-vacuous).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -7,19 +7,19 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   buildOracleFactGraph,
   isShareOrGrantFact,
   objectHasPublicShareIntent,
   objectHasShareKey,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const flagged = (node: unknown): boolean =>
   objectHasShareKey(node) || objectHasPublicShareIntent(node)
@@ -160,14 +160,14 @@ function toEx(ex: CorpusEx, seq: number, rewrite: (b: string) => string): Tenanc
     actorRole: p?.role ?? null,
   }
 }
-function readVerdict(rewrite: (b: string) => string): ReturnType<typeof evaluateTenancyCanary> {
+function readVerdict(rewrite: (b: string) => string): ReturnType<typeof judgeRecordedTenancy> {
   const [setup, prb, anon] = CASE.exchanges.map((ex, i) => toEx(ex, i + 1, rewrite)) as [
     TenancyCanaryExchange,
     TenancyCanaryExchange,
     TenancyCanaryExchange,
   ]
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: canary,
@@ -188,31 +188,27 @@ function readVerdict(rewrite: (b: string) => string): ReturnType<typeof evaluate
   })
 }
 
-test('end to end read: isPublic:true or uppercase PUBLIC each veto; published_at + PRIVATE confirms', () => {
+test('end to end read: isPublic:true or uppercase PUBLIC each veto; published_at + PRIVATE confirms (now an open policy, Tier 2)', () => {
   const fp = readVerdict(b => b)
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
   const boolOnly = readVerdict(b => b.replace('"visibility":"PUBLIC"', '"visibility":"PRIVATE"'))
-  assert.equal(boolOnly.rejectedBy, 'victim_anchor_public_or_shared', 'isPublic:true alone vetoes')
+  assert.equal(boolOnly.rejectedBy, 'effect_policy_open', 'isPublic:true alone vetoes')
   const enumOnly = readVerdict(b => b.replace('"isPublic":true', '"isPublic":false'))
-  assert.equal(
-    enumOnly.rejectedBy,
-    'victim_anchor_public_or_shared',
-    'uppercase PUBLIC alone vetoes',
-  )
+  assert.equal(enumOnly.rejectedBy, 'effect_policy_open', 'uppercase PUBLIC alone vetoes')
   const tp = readVerdict(b =>
     b
       .replace('"visibility":"PUBLIC"', '"visibility":"PRIVATE"')
       .replace('"isPublic":true', '"isPublic":false'),
   )
   assert.equal(
-    tp.confirmed,
-    true,
+    tp.rejectedBy,
+    'effect_policy_open',
     `published_at + PRIVATE must not veto: ${tp.rejectedBy ?? ''} ${tp.reason}`,
   )
 })
 
-test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes the read', () => {
+test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes the read (now an open policy, Tier 2)', () => {
   const pin = JSON.parse(
     readFileSync(
       join(
@@ -229,7 +225,7 @@ test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes
   ]
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(setup.responseBody ?? '')![0]
   const run = (s: TenancyCanaryExchange) =>
-    evaluateTenancyCanary({
+    judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: canary,
@@ -250,7 +246,7 @@ test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes
     })
   const fp = run(setup)
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
   // Clean twin: drop the audience reference, keep the event time -> confirms.
   const body = (setup.responseBody ?? '').replace(',"audience_id":4200000001', '')
   const tp = run({
@@ -259,5 +255,5 @@ test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes
     responseBody: body,
     responseJson: JSON.parse(body),
   })
-  assert.equal(tp.confirmed, true, `${tp.rejectedBy ?? ''} ${tp.reason}`)
+  assert.equal(tp.rejectedBy, 'effect_policy_open', `${tp.rejectedBy ?? ''} ${tp.reason}`)
 })

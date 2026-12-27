@@ -36,7 +36,6 @@ import {
 } from '../inline/live-resource-scoped-witnesses.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import { isFollowedLoginBounceRefusal } from '../../kernel/support/anon-replay-refusal.ts'
-import { pathSegments } from '../../kernel/oracles/tenancy-peer-denial-witness.ts'
 import { walkJsonLeavesBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { opKey } from '../../kernel/support/capability-lattice.ts'
 import { findMarkerLeaf, readJsonLeafAt } from '../inline/live-tenancy-baseline-helpers.ts'
@@ -56,6 +55,10 @@ import {
   type ProbeMarkerRead,
 } from './support/prove-probe-marker.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
+
+/** Non-empty path segments of a request target (query / fragment dropped). */
+const pathSegments = (raw: string): string[] =>
+  (raw.split('#')[0] ?? '').split('?')[0]!.split('/').filter(Boolean)
 
 /** Scoped dominance of the control persona over the probe persona was bound on the probe's resource. */
 export const RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND =

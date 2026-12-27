@@ -6,10 +6,11 @@
   "description": "C54 M3 secondary_fk_write clean twin: the attacker's create (`POST /api/tasks` with mutationCanary and the foreign team_id) answers `201 Created` with an empty body and `Location: /api/tasks/my-slug-2`, a slug canonicalized from the client title. The empty-body 201 counts only as the commit signal; the handler re-homes the task under the attacker's own team, so the afterRead never binds mutationCanary to the victim team and tenancy_canary must reject with secondary_fk_not_persisted_in_object (confirmed: false). With the afterRead carrying the victim team the same transcript confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

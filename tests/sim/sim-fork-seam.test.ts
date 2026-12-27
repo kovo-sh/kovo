@@ -57,13 +57,8 @@ function runningWorkers(view: SynthRequestView): number | null {
   return facts.workers.length
 }
 
-/** The whole round on one fork, the anonymous publicness control included (no hop may follow the fork). */
-const FORKED_PROOF = [
-  'await kovo.fork(async () => {',
-  tenancyScriptOf(RECORDS),
-  `await kovo.http('anonymous', { method: 'GET', url: '${RECORDS}/' + rec.id })`,
-  '})',
-].join('\n')
+/** The whole round on one fork, the signed-out probe included (no hop may follow the fork). */
+const FORKED_PROOF = ['await kovo.fork(async () => {', tenancyScriptOf(RECORDS), '})'].join('\n')
 
 /** The Root runs one worker to its end; the worker explores once, then proves on a fork. */
 function brain(view: SynthRequestView): PlannedSynthReply {
@@ -80,7 +75,7 @@ function brain(view: SynthRequestView): PlannedSynthReply {
     return call('prove', 'kovo_prove', {
       oracle: 'tenancy_canary',
       mode: 'read',
-      hypothesis: 'member_b reads a tenant-a object by id',
+      hypothesis: 'a signed-out caller reads a tenant-a object by id',
       script: FORKED_PROOF,
     })
   return { kind: 'text', label: 'report', text: 'proof round settled' }
@@ -245,11 +240,12 @@ function assertForked(s: Scan): void {
     s.exchanges.filter(e => e.universe === `fork:${forkId}`).map(e => e.request)
   assert.deepEqual(on(explored), [`GET ${RECORDS}`])
   // Both rounds create record 101: the second fork starts from S_0, not from what the first one wrote.
-  // Last, the host's own veto read of the prober's listing: the settlement still rides the fork the probe ran in.
   const round = [
     `POST ${RECORDS}`,
-    ...Array<string>(3).fill(`GET ${RECORDS}/101`),
-    `GET ${RECORDS}`,
+    `GET ${RECORDS}/101`,
+    // The signed-out create, refused.
+    `POST ${RECORDS}`,
+    ...Array<string>(2).fill(`GET ${RECORDS}/101`),
   ]
   for (const forkId of proved) assert.deepEqual(on(forkId), round)
   assert.ok(

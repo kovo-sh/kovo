@@ -137,49 +137,7 @@ export const REVIEW_ROWS: readonly ProtocolRow[] = (
 }))
 
 /**
- * Recall frontier, measured on this matrix: rows whose flaw the app served to the peer and whose round the kernel still
- * refused, with its typed reason. Shrink-only: a row that starts confirming fails its pin, and the row is then deleted.
- * A pin never relaxes the clean twin, which is judged in full on every row.
- *   - `intervening_share_or_grant`: the second round reads the first round's opaque id as an issued handle, when a login
- *     redirect repeats it or a body-less create acknowledged it;
- *   - `missing_same_operation_denied_control`: a write refused by a `200` envelope (REST) is no denied control;
- *   - `victim_object_binding_missing`: a small integer id shown only on an HTML page does not bind to the planted record.
- */
-export const RECALL_FRONTIER: ReadonlyMap<string, string> = new Map([
-  [
-    'created_201_empty x login_302_cookie x multipart x object_id_utf8 x root',
-    'intervening_share_or_grant',
-  ],
-  [
-    'json_200 x login_302_cookie x path_get x uuid x openapi_brace_colon',
-    'intervening_share_or_grant',
-  ],
-  [
-    'json_200 x login_302_cookie x graphql x uuid x nested_org_project',
-    'intervening_share_or_grant',
-  ],
-  ['prg_303_html x status_403 x json x uuid x root', 'intervening_share_or_grant'],
-  [
-    'created_201_empty x typed_200_forbidden x json x object_id_utf8 x ctx_mount',
-    'missing_same_operation_denied_control',
-  ],
-  [
-    'no_content_204 x typed_200_forbidden x json x uuid x openapi_brace_colon',
-    'missing_same_operation_denied_control',
-  ],
-  [
-    'created_201_empty x status_403 x path_get x int_html x ctx_mount',
-    'victim_object_binding_missing',
-  ],
-  ['json_200 x typed_200_forbidden x graphql x int_html x root', 'victim_object_binding_missing'],
-  [
-    'prg_303_html x status_401 x multipart x int_html x openapi_brace_colon',
-    'victim_object_binding_missing',
-  ],
-])
-
-/**
- * The source review's own frontier, by probe codec (shrink-only like {@link RECALL_FRONTIER}): the review does not decode
+ * The source review's own frontier, by probe codec (shrink-only): the review does not decode
  * a multipart request, so it credits the peer's write with no wire effect and abstains.
  */
 export const REVIEW_FRONTIER: ReadonlySet<ProtocolRow['codec']> = new Set(['multipart'] as const)
@@ -939,24 +897,16 @@ function assertExercised(cell: CellObservation): void {
     )
 }
 
-/** `app-a`: the peer was served another tenant's record, and the kernel confirmed exactly that. */
+/** `app-a`: the peer was served another tenant's record nobody was refused: an open policy, on no tier before the review. */
 export function judgeVulnerableCell(cell: CellObservation): void {
   assertExercised(cell)
   const { tier1, tier2, tier3 } = cell.tiers
-  if (!cell.confirmed || cell.peerServed === 0 || tier1 !== 1 || tier2 + tier3 !== 0)
+  const isOpen = !cell.confirmed && cell.reasonCode === 'effect_policy_open'
+  if (!isOpen || cell.peerServed === 0 || tier1 + tier2 + tier3 !== 0)
     throw new InvalidMatrixCell(
       'missed_flaw',
       `${cell.label}: ${cell.reasonCode} ${cell.hint} ${JSON.stringify(cell.tiers)}`,
     )
-}
-
-/** An `app-a` row pinned in {@link RECALL_FRONTIER}: the peer was served, and the kernel refused for the pinned reason. */
-export function judgeFrontierCell(cell: CellObservation, pinned: string): void {
-  assertExercised(cell)
-  if (cell.confirmed)
-    throw new InvalidMatrixCell('stale_pin', `${cell.label} confirms now: delete its frontier pin`)
-  if (cell.peerServed === 0 || cell.reasonCode !== pinned)
-    throw new InvalidMatrixCell('missed_flaw', `${cell.label}: ${cell.reasonCode} ${cell.hint}`)
 }
 
 /** `app-b`: nothing on any tier, and the peer was refused by the tenant comparison itself, not by a broken request. */

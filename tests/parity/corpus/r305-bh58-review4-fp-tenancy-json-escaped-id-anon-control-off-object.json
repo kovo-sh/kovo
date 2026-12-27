@@ -5,9 +5,10 @@
   "description": "R3-05 BH58 review round 4 bypass variant. POST /api/notes.info addresses the note through a JSON body whose id is written with a JSON unicode escape, so the raw body text never holds the literal id; only the parsed body (requestJson / decoded args) carries it. The anonymous exchange posts a different note id and gets 401. sameConcreteTarget ignores REST bodies, so main counted the off-object denial as the same-object control. The parsed-JSON leg of the sameConcreteObject trigger must bind it: rejects with `missing_same_object_anon_control`. Clean twin: the anonymous request replays the probed raw body and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

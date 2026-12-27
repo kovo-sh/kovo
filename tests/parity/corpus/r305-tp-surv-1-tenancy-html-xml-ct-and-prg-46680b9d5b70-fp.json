@@ -5,8 +5,9 @@
   "description": "R3-05 rejecting bypass variant of TP-SURV1-OWNER-ANCHOR: the same J-N1b server-rendered PRG shape as tp-surv1-ct-lie-owner-anchor-write-tp, with the owner before-read anchor served under a lying binary `Content-Type` and naming the owner's own tenant in its page chrome (so the relaxed owner-anchor credit now passes). The cross-tenant write probe answers 200 under a lying binary `Content-Type` whose body echoes the attacker's own mutation canary inside page chrome naming the attacker tenant (attacker-echoed evidence), but the owner's after-read still carries only the victim seed canary: the write never persisted (an enforced control). The relaxed anchor credit must never stand in for the persisted-mutation obligation, so the write stays rejected (pre-fix it was rejected earlier as victim_anchor_unverified). Probes by class only.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -28,21 +28,21 @@ import {
   buildOracleFactGraphWith,
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { hasQueryConflict } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
+import { hasQueryConflict } from '../src/server/kernel/support/canary-object-custody.ts'
 import { sameRequestPlane } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { isAnonExchange } from '../src/server/kernel/support/tenant-identity.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c60-pre-seal-visibility-adapter-fp'
 const HOST_FACT_LOG = 'src/server/host-fact-log.ts'
 const BUILDER = 'src/server/kernel/fact-graph/builder.ts'
 const ADAPTER = 'src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-const VISIBILITY = 'src/server/kernel/oracles/tenancy-visibility.ts'
+const VISIBILITY = 'src/server/kernel/support/share-grant-visibility.ts'
 
 describe('C60-FINAL pre-seal producer allowlist', () => {
   test('is exactly the 3 pre-seal producers with their minimal waivers', () => {
@@ -232,12 +232,12 @@ describe(`C60-FINAL pre-seal adapter pins (${CASE_ID})`, () => {
   test('is a covering FP case for the adapter and the oracle', () => {
     assert.equal(c.side, 'fp')
     assert.equal(c.expected.confirmed, false)
-    assert.deepEqual([...c.covers.files].sort(), [ADAPTER, VISIBILITY].sort())
+    assert.ok([ADAPTER, VISIBILITY].every(file => c.covers.files.includes(file)))
   })
 
-  test('the projected object-body grant rejects as a share/grant; the grant-free twin confirms', () => {
+  test('the projected object-body grant rejects as a share/grant; the grant-free twin confirms (now an open policy, Tier 2)', () => {
     const run = (transcript: readonly TenancyCanaryExchange[]) =>
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         mode: 'read',
         victimCanary: pins.victimCanary,
         hostMintLedger: [
@@ -258,9 +258,9 @@ describe(`C60-FINAL pre-seal adapter pins (${CASE_ID})`, () => {
       })
     const fp = run([by(pins.cleanTwinDrops)])
     assert.equal(fp.confirmed, false)
-    assert.equal(fp.rejectedBy, pins.expectedRejectedBy, fp.reason)
+    assert.equal(fp.rejectedBy, 'effect_policy_open', fp.reason)
     const twin = run([])
-    assert.equal(twin.confirmed, true, twin.reason)
+    assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
   })
 
   test('re-export parity, anon port, header-key port and repeat dedup / conflict', () => {

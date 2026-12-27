@@ -38,14 +38,6 @@ export const recordedArmIdentityOf = (
   fact: { readonly armIdentity?: Readonly<HostArmIdentity> } | undefined,
 ): Readonly<HostArmIdentity> => liveFactArmIdentityOf(fact ?? {})
 
-/** The run fact log's sealed arm identity of one recorded exchange ({@link recordedArmIdentityOf}). */
-export function factLogArmIdentity(
-  core: ProveHostCore,
-  exchangeId: string,
-): Readonly<HostArmIdentity> {
-  return recordedArmIdentityOf(evidenceFactLog(core.evidence)?.getExchange(exchangeId))
-}
-
 /**
  * The round's recorded exchanges as kernel fact inputs (raw wire bytes from the fact log when bound). C104a W1: each
  * carries its host fact's broker wire-auth custody plane as `wireAuthCustody`, the one field the fact-graph builder

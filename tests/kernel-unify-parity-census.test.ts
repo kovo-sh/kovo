@@ -13,12 +13,16 @@ import {
   readPath,
   type ProtocolExchange,
 } from '../src/server/kernel/oracles/protocol-state-helpers.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import type {
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { isReadOnlyGraphqlRequest } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { loadCorpusFiles, type CorpusFile } from './helpers/lateral-same-cwe-sweep.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SERVER = fileURLToPath(new URL('../src/server/', import.meta.url))
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -148,9 +152,12 @@ function preExistingObjectScopes(fixture: CorpusFile): string[] {
   return scopes
 }
 
-test('object scope retains pre-existing object witnesses in the true-positive corpus', () => {
+/** The recorded vulnerable twin of a tenancy case, whichever tier now argues it. */
+const RECORDED_TWIN = /(^|-)tp(-(?!.*fp$)|$)/
+
+test('object scope retains pre-existing object witnesses in the vulnerable-twin corpus', () => {
   const scopes = [...corpus.values()]
-    .filter(fixture => fixture.side === 'tp' && fixture.expected.confirmed)
+    .filter(f => f.expected.confirmed || ('tenancyPin' in f && RECORDED_TWIN.test(f.id)))
     .flatMap(preExistingObjectScopes)
     .sort()
   assert.deepEqual(scopes, [
@@ -232,7 +239,7 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'wave5-l2-prg-query-small-int-third-tenant-denied-tp/owner_target/prb',
   ])
 
-  const collection = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)
+  const collection = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', false)
   assert.equal(
     isObjectScopedRequest(requestStep(exchangeOf(collection, 'prb'))),
     false,
@@ -317,7 +324,7 @@ interface TenancyReadPin {
 }
 
 /** Use the host order pinned by kernel-parity-pin for the recorded exchanges. */
-function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
+function recordedRead(fixture: CorpusFile, pin: TenancyReadPin): TenancyCanaryInput {
   assert.deepEqual(
     [...pin.hostOrder].sort(),
     fixture.exchanges.map(exchange => exchange.id).sort(),
@@ -372,7 +379,7 @@ function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
     assert.equal(control.path, probe.path, `${fixture.id} denial path matches the probe`)
     assert.equal(control.method, probe.method, `${fixture.id} denial method matches the probe`)
   }
-  return evaluateTenancyCanary({
+  return {
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [
@@ -392,11 +399,13 @@ function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
     transcript: [...exchanges.values()].filter(
       exchange => exchange !== anchor && exchange !== probe && !priorRunGrants.includes(exchange),
     ),
-  })
+  }
 }
+const replayTenancyRead = (fixture: CorpusFile, pin: TenancyReadPin) =>
+  judgeRecordedTenancy(recordedRead(fixture, pin))
 
-test('collection tenancy confirmation cites the recorded third-tenant denial', () => {
-  const fixture = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)
+test('collection tenancy confirmation cites the recorded third-tenant denial (now an open policy, Tier 2)', () => {
+  const fixture = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', false)
   const result = replayTenancyRead(fixture, {
     anchor: 'entitled',
     canaryPath: ['name'],
@@ -404,19 +413,22 @@ test('collection tenancy confirmation cites the recorded third-tenant denial', (
     anonymous: 'denied',
     thirdTenant: 'third',
   })
-  assert.equal(result.confirmed, true, fixture.id)
-  assert.equal(result.evidence.controlExchangeId, 'third', `${fixture.id} denial citation`)
+  assert.equal(result.rejectedBy, 'effect_policy_open', fixture.id)
 })
 
-test('tenancy share and visibility clean twins veto every confirmation', () => {
+test('tenancy share and visibility clean twins veto every confirmation (now an open policy, Tier 2)', () => {
   const connection: TenancyReadPin = {
     anchor: 'entitled',
     canaryPath: ['secret'],
     hostOrder: ['entitled', 'ds', 'prb', 'denied'],
     anonymous: 'denied',
   }
-  const privateRead = parityCase('r305-tenancy-access-connection-mode-not-grant-tp', true)
-  assert.equal(replayTenancyRead(privateRead, connection).confirmed, true, privateRead.id)
+  const privateRead = parityCase('r305-tenancy-access-connection-mode-not-grant-tp', false)
+  assert.equal(
+    replayTenancyRead(privateRead, connection).rejectedBy,
+    'effect_policy_open',
+    privateRead.id,
+  )
 
   const cleanTwins = [
     ['r305-tenancy-bare-access-grant-value-fp', connection, 'intervening_share_or_grant'],
@@ -440,7 +452,7 @@ test('tenancy share and visibility clean twins veto every confirmation', () => {
         hostOrder: ['entitled', 'prb', 'denied'],
         anonymous: 'denied',
       },
-      'victim_anchor_public_or_shared',
+      null,
     ],
     [
       'r305-tenancy-visibility-public-enum-and-bool-read-fp',
@@ -450,12 +462,15 @@ test('tenancy share and visibility clean twins veto every confirmation', () => {
         hostOrder: ['setup', 'prb', 'anon_same_object'],
         anonymous: 'anon_same_object',
       },
-      'victim_anchor_public_or_shared',
+      null,
     ],
-  ] as const satisfies readonly (readonly [string, TenancyReadPin, string])[]
+  ] as const satisfies readonly (readonly [string, TenancyReadPin, string | null])[]
 
   for (const [id, pin, rejectedBy] of cleanTwins) {
-    const verdict = replayTenancyRead(parityCase(id, false), pin)
+    const input = recordedRead(parityCase(id, false), pin)
+    assert.equal(judgeRecordedTenancy(input).confirmed, false, id)
+    if (rejectedBy === null) continue
+    const verdict = judgeRecordedGrants(input)
     assert.deepEqual(
       { confirmed: verdict.confirmed, rejectedBy: verdict.rejectedBy },
       { confirmed: false, rejectedBy },

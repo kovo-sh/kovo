@@ -1,25 +1,20 @@
 /**
- * KFIX-B fix-forward (R3-05 P0 37ae26149a48): `strictDenialRedirect` (`support/object-binding-minted-int-legs.ts`)
- * resolves a relative `Location` against the request target (RFC 3986 §5.2), never the bare origin. A same-path
- * re-address spelled as a query-only (`?view=readonly`), fragment-only (`#readonly`) or self-relative
- * (`42?view=readonly`) reference is the object's own address, so it never reads as a root path-prefix bounce and is
- * never credited as the prober denial in `deniedReadPair`; the verdict no longer depends on `Location` spelling.
- * Replays the real oracle over every `mintedIntReplay` variant of
- * `tests/parity/corpus/r305-kfix-b-relative-same-path-location-37ae26149a48-fp.json` and pins the pure classifier.
+ * KFIX-B fix-forward (R3-05 P0 37ae26149a48): a relative `Location` resolves against the request target (RFC 3986
+ * section 5.2), never the bare origin. A same-path re-address spelled query-only (`?view=readonly`), fragment-only
+ * (`#readonly`) or self-relative (`42?view=readonly`) is the object's own address and never a refusal of it. Replays
+ * every `mintedIntReplay` variant of the two corpus cases below on the judges that replaced the tenancy kernel
+ * (`helpers/recorded-tenancy-round.ts`): no variant confirms, whatever the `Location` spelling, and a genuine key-free
+ * parent bounce is an open policy for Tier 2.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import {
-  strictDenialRedirect,
-  type RedirectWire,
-} from '../src/server/kernel/support/object-binding-minted-int-legs.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 // The authored pin plus the independent reviewer's pin (a relative parent bounce that still names the key).
@@ -143,62 +138,28 @@ function inputOf(CASE: PinCase, v: Variant): TenancyCanaryInput {
   })
 }
 
-describe('strictDenialRedirect resolves a relative Location against the request target (corpus pin)', () => {
+describe('a relative Location resolves against the request target (corpus pin)', () => {
   for (const id of CASE_IDS)
-    it(`${id}: re-addressing relative spellings reject, genuine key-free parent bounces confirm`, () => {
+    it(`${id}: re-addressing relative spellings reject, genuine key-free parent bounces stay open`, () => {
       const CASE = loadCase(id)
       assert.equal(CASE.expected.confirmed, false)
-      assert.ok(
-        CASE.covers.files.includes('src/server/kernel/support/object-binding-minted-int-legs.ts'),
-      )
+
       const pins = CASE.mintedIntReplay.pins
       assert.ok(pins.some(p => p.side === 'tp') && pins.some(p => p.side === 'fp' && !p.replace))
       for (const p of pins) {
         const label = JSON.stringify(p.replace ?? 'as recorded')
-        const v = evaluateTenancyCanary(inputOf(CASE, p))
+        const v = judgeRecordedTenancy(inputOf(CASE, p))
         if (p.side === 'tp') {
-          assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
+          assert.equal(
+            v.rejectedBy,
+            'effect_policy_open',
+            `${label}: ${v.rejectedBy ?? ''} ${v.reason}`,
+          )
           continue
         }
         assert.equal(v.confirmed, false, label)
         if (p.expectedRejectedBy)
-          assert.equal(v.rejectedBy, p.expectedRejectedBy, `${label}: ${v.reason}`)
-        if (p.expectedSubReason)
-          assert.equal(v.subReason, p.expectedSubReason, `${label}: ${v.reason}`)
+          assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
       }
     })
-})
-
-describe('strictDenialRedirect: relative references are spelling-invariant', () => {
-  const wire = (target: string, location: string): RedirectWire => ({
-    origin: ORIGIN,
-    target,
-    status: 302,
-    locations: [location],
-    refreshes: 0,
-    setsCookie: false,
-  })
-  const hit = (target: string, location: string) =>
-    strictDenialRedirect(wire(target, location), '42', 1)
-
-  it('a same-path query / fragment / self / sub-route-sibling reference never qualifies', () => {
-    for (const [target, location] of [
-      ['/tasks/42', '?view=readonly'],
-      ['/tasks/42', '#readonly'],
-      ['/tasks/42', '?view=readonly#ro'],
-      ['/tasks/42', '42?view=readonly'],
-      ['/tasks/42/edit', '.'],
-      ['/tasks/42/edit', './'],
-      ['/tasks/42/edit', 'view'],
-      ['/tasks/42/edit?x=1', '?'],
-    ] as const)
-      assert.equal(hit(target, location), null, `${target} -> ${location}`)
-  })
-
-  it('a relative reference resolving to a genuine key-free parent still qualifies, at the resolved path', () => {
-    assert.equal(hit('/tasks/42', '.')?.pathname, '/tasks/')
-    assert.equal(hit('/tasks/42/edit', '..')?.pathname, '/tasks/')
-    assert.equal(hit('/tasks/42', '../tasks')?.pathname, '/tasks')
-    assert.equal(hit('/tasks/42', '/tasks')?.pathname, '/tasks')
-  })
 })

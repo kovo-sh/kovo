@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/support/anon-replay-refusal.ts",
-      "src/server/kernel/oracles/boundary-witness.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

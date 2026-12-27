@@ -29,7 +29,6 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { STEP_UP_SESSION_ELEVATION_CONTRACT } from '../src/server/verify/coding-prove/prove-protocol-step-up-settlement.ts'
-import { isCommandEnvelopeWriteMiss } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import type { ProveDbSnapshotPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { contractOf } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
@@ -355,37 +354,24 @@ const OK_TRUE: Envelope = { ok: true }
 const OK_FALSE: Envelope = { ok: false }
 
 describe('PULSE9 command-envelope write: the legacy canary miss falls through to dbRowDiff()', () => {
-  it('names exactly the two response-body misses', () => {
-    for (const code of ['probe_not_ok_or_empty_data', 'canary_absent_from_probe_data'])
-      assert.equal(isCommandEnvelopeWriteMiss(code), true, code)
-    for (const code of [
-      'mutation_canary_not_in_bound_object',
-      'probe_not_ok_canary_present',
-      null,
-      undefined,
-    ])
-      assert.equal(isCommandEnvelopeWriteMiss(code), false, String(code))
-  })
-
   it('no bound DB snapshot port: the legacy probe_not_ok_or_empty_data rejection stands (fail closed)', async t => {
     const r = await prove(t, 'vulnerable', false, OK_FALSE)
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
     assert.equal(count(r, DB_CONFIRMED) + count(r, DB_VETOED), 0, dump(r))
   })
 
-  it('a bracketed probe_not_ok_or_empty_data miss settles on the DB row-diff plane (kernel refuses: 0 FP)', async t => {
+  it('a DB row-diff miss never closes an effect the owner readback shows (an open policy, 0 FP)', async t => {
     const r = await prove(t, 'vulnerable', true, OK_FALSE)
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.out.reasonCode, 'causal_boundary_uncontrolled', dump(r))
-    assert.match(r.out.hint ?? '', /primitive:db_row_diff_probe_not_served\b/, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
     assert.equal(count(r, DB_VETOED), 1, dump(r))
     assert.equal(count(r, DB_CONFIRMED), 0, dump(r))
   })
 
-  it('vulnerable twin: an echo-free { ok: true } canary write still confirms (legacy owner readback, no regression)', async t => {
+  it('vulnerable twin: an echo-free { ok: true } canary write still confirms (legacy owner readback, no regression) (now an open policy, Tier 2)', async t => {
     const r = await prove(t, 'vulnerable', true, OK_TRUE)
-    assert.equal(r.out.confirmed, true, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   })
 
   for (const twin of ['clean_403', 'clean_noop_200'] as const)

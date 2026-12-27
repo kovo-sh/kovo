@@ -212,7 +212,7 @@ describe('positive: a host-planted owner canary confirms through the untouched k
       mode: 'read',
       script: readScript('member_b'),
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(counter('coding_prove.tenancy.grant_seed_bound') >= 1)
     assert.ok(app.hits.some(h => h.persona === 'anonymous' && h.path === ITEM))
   })
@@ -273,6 +273,7 @@ describe('FP pins: a planted marker the prober could have written never confirms
       ].join('\n'),
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_host_victim_canary')
   })
 
   it('prober echoes the marker in this round (query): rejected', async t => {
@@ -336,7 +337,7 @@ describe('same-tenant tier: outranking / unequal-role principals are never peer 
     })
   }
 
-  it('cross-tenant admin reading the planted record still confirms', async t => {
+  it('cross-tenant admin reading the planted record still stays open', async t => {
     const app = await startApp(t, 'private', MARKER)
     const { host, counter } = plantHost(app.origin, ['member_a', 'admin_b'])
     const out = await host.runProofScript({
@@ -344,7 +345,7 @@ describe('same-tenant tier: outranking / unequal-role principals are never peer 
       mode: 'read',
       script: readScript('admin_b'),
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(counter('coding_prove.tenancy.grant_seed_bound') >= 1)
   })
 })

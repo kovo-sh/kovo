@@ -5,9 +5,9 @@
   "description": "R3-05 independent review of ORACLE-SHAPE-14: a non-echoing victim create `POST /api/records` returns only the created `recordId`; the cross-tenant member then reads `GET /api/export` carrying the created-id query key alongside a semicolon-separated second parameter spelling the same key (`record_id=8&x=1;record_id=9`). Semicolon-splitting parsers (Rack, WSGI, CGI) read a duplicate `record_id` with last-wins `9`, while `&`-only parsers read one `record_id=8`. The decoded request-plane binding (`planeCarriedIdKey` / `decodedRequestFields`) must fail closed on semicolon delimiters and PHP/bracket query-syntax ambiguity, rejecting with `victim_object_binding_missing`. Its single-parameter clean twin (`GET /api/export?record_id=8`) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/canary-object-custody.ts"
     ],
     "classes": [
       "bola",

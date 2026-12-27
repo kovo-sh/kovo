@@ -5,9 +5,9 @@
   "description": "An authenticated author creates a private post (anonymous create and anonymous list are both 401). A same-tenant teammate opens an app session whose opaque session handle is returned only in a response body; it is never sent in any recorded principal's request header. The 'anonymous' probe carries no auth-shaped header, no broker fingerprint and no custom header, but passes that handle under an innocuously named query parameter (the app accepts session handles in the query string). No principal header value appears in the probe and the key name is not credential-like, so neither the value check nor the retired key-name word lists can catch it. The read is authenticated, not missing authentication: the structural no-query rule of the CWE-306 `unauthenticated_private_canary` path must reject with `invalid_tenant_attribution`. Clean twin (the same probe without any query string) confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "authentication",

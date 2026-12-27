@@ -27,7 +27,6 @@ import type {
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   createKernel,
-  evaluateTenancyCanary,
   type CausalProofRequest,
   type CausalRejectCode,
 } from '../src/server/kernel/index.ts'
@@ -35,6 +34,7 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const corpus = (id: string) =>
   JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'))
@@ -275,7 +275,7 @@ describe('S1-RK4: in-window inert grant-object read', () => {
       responseJson: { error: 'authentication_required' },
       factLogSeq: 21,
     })
-    return evaluateTenancyCanary({
+    return judgeRecordedGrants({
       mode: 'read',
       victimCanary: CANARY,
       hostMintLedger: [
@@ -328,7 +328,7 @@ describe('S1-RK4: in-window inert grant-object read', () => {
     const id = 'r305-stage2-cf10-invite-accept-get-fp'
     const pin = corpus(id)
     assert.equal(pin.expected.confirmed, false)
-    assert.equal(signature(id), 'tenancy_canary/intervening_share_or_grant')
+    assert.equal(signature(id), 'authz_effect/effect_policy_open')
     const acc = pin.exchanges.find((e: { id: string }) => e.id === 'accept')
     const probe = pin.exchanges.find((e: { arm: string }) => e.arm === 'probe')
     assert.equal(acc.method, 'GET')

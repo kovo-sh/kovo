@@ -28,7 +28,6 @@ import type { KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
 import type { ProveCorsReadPort } from './prove-cors-browser-witness.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
-import type { SealedHostBindingLedger } from './prove-binding-ledger.ts'
 import type { RunGrantIsolationCustody } from './prove-prior-run-custody.ts'
 
 /**
@@ -95,11 +94,10 @@ export type ProveWebsocketPort =
 export type ProveKernelSnapshotPort =
   | {
       readonly kind: 'bound'
-      /** OB-W1C / PGI E5: the sealed host binding ledger and the probe's run-grant custody ride into the capsule. */
+      /** PGI E5: the probe's run-grant custody rides into the capsule. */
       readonly onTenancyCanaryEvaluated: (
         input: TenancyCanaryInput,
         verdict: TenancyCanaryVerdict,
-        bindingLedger: SealedHostBindingLedger,
         runGrantCustody: RunGrantIsolationCustody,
       ) => void
       /** Every projector-settled round whose family has a KIS codec (`header_contract`, `query_differential`). */

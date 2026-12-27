@@ -97,7 +97,6 @@ export {
   decodeRequestArgsMeta,
   extractSelectorPlanes,
   extractSelectorValues,
-  graphqlCollectionSelectionMatches,
 } from './operation-args.ts'
 
 export type {

@@ -5,7 +5,8 @@
   "description": "FIX-C10V17-P0-4A R3-05 independent review rejecting bypass pin. Run-wide (`priorRunGrants`), the principal_b owner listed workspace invites issuing a 10-character mixed-case alphabetic capability code (`sHrKpWmNqX`, zero digits, 57 bits of entropy), and the principal_a member opened the bare valueless capability URL (`/s?sHrKpWmNqX`, no `=`) answered 200 with an unrelated listing and no cookie or redirect. Previously, `formPlanes`/`rawFormPlanes` routed a valueless `?token` segment into the key-only schema plane (`c.k`) and `keyGraded` dropped digit-free tokens shorter than 12 characters, flipping a `main` reject into a false confirmation. Treating valueless query segments lacking `=` as positional values (and grading random mixed-case keys as handle-grade) restores the fail-closed `intervening_share_or_grant` reject.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

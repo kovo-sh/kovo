@@ -131,20 +131,21 @@ async function forkedRead(t: TestContext, enforced: boolean) {
 }
 
 describe('(1) a kovo.fork round settles on the fork its probe ran in', () => {
-  test('vulnerable: the host controls reach the fork and the round confirms, with no live hop', async t => {
+  test('vulnerable: the host controls reach the fork and the round stays open, with no live hop', async t => {
     const { out, live, forks, disposed, counters } = await forkedRead(t, false)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.deepEqual(live.wire, [])
-    assert.equal(forks.length, 2, 'one fork per round')
+    assert.equal(forks.length, 1, 'one fork for the one round')
     for (const fork of forks)
       assert.ok(fork.wire.includes('anonymous GET 401'), fork.wire.join(', '))
-    assert.equal(disposed.length, 2)
+    assert.equal(disposed.length, 1)
     assert.ok((counters.get('coding_prove.fork.settlement_hop_dialed') ?? 0) > 0)
   })
 
   test('clean twin: the enforcing app never confirms, and its fork is disposed too (0 FP)', async t => {
     const { out, live, forks, disposed } = await forkedRead(t, true)
     assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
     assert.ok(forks[0]?.wire.includes('attacker GET 404'), forks[0]?.wire.join(', '))
     assert.deepEqual(live.wire, [])
     assert.equal(disposed.length, forks.length)

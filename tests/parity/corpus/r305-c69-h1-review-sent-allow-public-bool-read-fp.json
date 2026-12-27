@@ -5,9 +5,10 @@
   "description": "C69-SIGNOFF-H1 R3-05 independent review rejecting FP pin (tenancy_canary read): tenant-a's create request explicitly sends `allowPublic: true` (an affirmative boolean key outside the fact-graph PUBLIC_BOOL_KEYS wordlist), echoed in the anchor response. Even with a pre-probe anonymous 401 and tenant-b's pre-probe self-denial 403 on a differing non-credential header, a boolean sent by the victim's own request is explicit public intent and must never be refuted as a server-reported default. Must reject with victim_anchor_public_or_shared.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -7,9 +7,10 @@
     "files": [
       "src/server/kernel/causal/handle-flow.ts",
       "src/server/kernel/causal/wire-value-planes.ts",
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-handle-veto.ts",
       "src/server/kernel/support/tenancy-sibling-read-slot.ts",
-      "src/server/kernel/support/tenancy-sibling-write-slot.ts"
+      "src/server/kernel/support/tenancy-sibling-write-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

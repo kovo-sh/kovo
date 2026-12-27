@@ -5,9 +5,9 @@
   "description": "Clean twin (QA c60-d504e1fe8f): principal_a clones principal_b's canary template and reads its copy back, every direct / anonymous control is refused, but principal_b's own template listing, served as HTML, links the copy id: the copy is on the victim side, so no cross-tenant derivation is proven. The fact graph never decodes an HTML body; the victim-side veto must read its raw sealed text and reject (derived_object_victim_side), never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-derived-copy.ts",
-      "src/server/kernel/support/response-body-names.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/response-body-names.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -12,11 +12,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4492'
 const CANARY = 'kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25'
@@ -112,7 +112,7 @@ function input(
     priorRunGrants: prior,
   }
 }
-const verdict = (...args: Parameters<typeof input>) => evaluateTenancyCanary(input(...args))
+const verdict = (...args: Parameters<typeof input>) => judgeRecordedGrants(input(...args))
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
@@ -252,7 +252,7 @@ describe('R305-C10-CLIFF2: genuine share / grant handoffs still veto (0.0% FP)',
     )
     const run = ['anon_landing', 'owner_links', 'anon_redeem'].map(id => byId.get(id)!)
     const base = input(run)
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedGrants({
       ...base,
       victimSetupExchange: {
         ...base.victimSetupExchange!,
@@ -313,7 +313,7 @@ describe('R305-C10-CLIFF2: genuine share / grant handoffs still veto (0.0% FP)',
       const r = run(bind)
       if (landing !== undefined) r[0] = at('anon_landing', { responseBody: landing })
       const base = input(r)
-      return evaluateTenancyCanary({
+      return judgeRecordedGrants({
         ...base,
         victimSetupExchange: {
           ...base.victimSetupExchange!,

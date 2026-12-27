@@ -1,6 +1,6 @@
 import type { UniverseIsolationRejectCode } from '../../../kernel/authz/types.ts'
 import type { AbsentRefusalUndecidableReason } from '../../../kernel/fact-graph/types.ts'
-import type { SharedOracleRejectCode } from '../../../kernel/oracles/boundary-witness.ts'
+import type { SharedOracleRejectCode } from '../../../kernel/support/boundary-witness.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 /**

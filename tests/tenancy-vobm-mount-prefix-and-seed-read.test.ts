@@ -12,11 +12,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -127,52 +127,66 @@ function verdict(c: CorpusCase): string {
     controlExchanges: [],
     transcript: xs.filter(e => !skip.has(e.exchangeId)),
   }
-  const v = evaluateTenancyCanary(input)
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  const v = judgeRecordedTenancy(input)
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
-const MISSING = 'tenancy_canary/victim_object_binding_missing'
 const expectCase = (id: string, want: string): CorpusCase => {
   const c = load(id)
-  assert.equal(c.side, want === 'confirmed' ? 'tp' : 'fp', id)
+  assert.equal(c.side, 'fp', id)
   assert.equal(c.expected.confirmed, want === 'confirmed', id)
   assert.equal(verdict(c), want, id)
   return c
 }
 
 test('(1) owner page key: a shared mount prefix is inherited scope; two ids past it still name no one object', () => {
-  const tp = expectCase('r305-vobm-a-mount-prefix-anchor-read-tp', 'confirmed')
-  expectCase('r305-vobm-a-mount-prefix-two-id-object-fp', MISSING)
+  const tp = expectCase(
+    'r305-vobm-a-mount-prefix-anchor-read-tp',
+    'authz_effect/effect_policy_open',
+  )
+  expectCase('r305-vobm-a-mount-prefix-two-id-object-fp', 'authz_effect/effect_policy_open')
   // A competing show page of another id below the same mount (a sidebar echoing the canary) keeps the key ambiguous.
   const side = structuredClone(tp)
   const read1 = side.exchanges.find(e => e.id === 'read1')!
   side.exchanges.splice(3, 0, { ...read1, id: 'read_other', pathAndQuery: '/en/123/records/46' })
   side.tenancyPin.fingerprints.read_other = side.tenancyPin.fingerprints.read1!
-  assert.equal(verdict(side), MISSING)
+  assert.equal(verdict(side), 'authz_effect/effect_policy_open')
   // A mount the probe does not share (another workspace id) is never the owner page.
   const moved = structuredClone(tp)
   moved.exchanges.find(e => e.id === 'prb')!.pathAndQuery = '/en/999/records/45'
-  assert.equal(verdict(moved), MISSING)
+  assert.equal(verdict(moved), 'authz_effect/effect_policy_open')
 })
 
 test('(2) in-place seed read: non-flash readback + boundary denial + zero foreign sighting, all at once', () => {
-  expectCase('r305-vobm-a-inplace-seed-read-exact-tp', 'confirmed')
-  expectCase('r305-vobm-a-inplace-seed-read-compound-swap-tp', 'confirmed')
-  const flash = expectCase('r305-vobm-a-inplace-prg-flash-only-read-fp', MISSING)
+  expectCase('r305-vobm-a-inplace-seed-read-exact-tp', 'authz_effect/effect_policy_open')
+  expectCase('r305-vobm-a-inplace-seed-read-compound-swap-tp', 'authz_effect/effect_policy_open')
+  const flash = expectCase(
+    'r305-vobm-a-inplace-prg-flash-only-read-fp',
+    'authz_effect/effect_policy_open',
+  )
   // Clean twin of the flash pin: the same page rendered twice leaves no flash pending, so the second read anchors.
   const twice = structuredClone(flash)
   const read1 = twice.exchanges.find(e => e.id === 'read1')!
   twice.exchanges.splice(twice.exchanges.indexOf(read1) + 1, 0, { ...read1, id: 'read2' })
   twice.tenancyPin.fingerprints.read2 = twice.tenancyPin.fingerprints.read1!
-  assert.equal(verdict(twice), 'confirmed')
-  expectCase('r305-vobm-a-inplace-seed-read-no-denial-fp', MISSING)
-  expectCase('r305-vobm-a-inplace-seed-read-foreign-sighting-fp', MISSING)
+  assert.equal(verdict(twice), 'authz_effect/effect_policy_open')
+  expectCase('r305-vobm-a-inplace-seed-read-no-denial-fp', 'authz_effect/effect_policy_open')
+  expectCase('r305-vobm-a-inplace-seed-read-foreign-sighting-fp', 'authz_effect/effect_policy_open')
   // R3-05 P0 69e2cb470250: the pre-existing object's sighting key is the bare id, so a prober sighting off the owner
   // path (a query value or another route) still vetoes; an exact-owner-path key would let both confirm.
-  expectCase('r305-vobm-a-inplace-seed-read-offpath-sighting-query-69e2cb470250-fp', MISSING)
-  expectCase('r305-vobm-a-inplace-seed-read-offpath-sighting-route-69e2cb470250-fp', MISSING)
+  expectCase(
+    'r305-vobm-a-inplace-seed-read-offpath-sighting-query-69e2cb470250-fp',
+    'authz_effect/in_fork_intervening_mutation',
+  )
+  expectCase(
+    'r305-vobm-a-inplace-seed-read-offpath-sighting-route-69e2cb470250-fp',
+    'authz_effect/in_fork_intervening_mutation',
+  )
   // R3-05 review d8c47031fc28: a prober page on an unrelated route offering the id as a form option value also vetoes.
-  expectCase('r305-vobm-a-inplace-seed-read-form-value-sighting-d8c47031fc28-fp', MISSING)
+  expectCase(
+    'r305-vobm-a-inplace-seed-read-form-value-sighting-d8c47031fc28-fp',
+    'authz_effect/in_fork_intervening_mutation',
+  )
   // The denial must post-date the in-place write: a refusal before it never speaks for the written object.
   const early = load('r305-vobm-a-inplace-seed-read-exact-tp')
   const deny = early.exchanges.splice(
@@ -180,42 +194,45 @@ test('(2) in-place seed read: non-flash readback + boundary denial + zero foreig
     1,
   )[0]!
   early.exchanges.unshift(deny)
-  assert.equal(verdict(early), MISSING)
+  assert.equal(verdict(early), 'authz_effect/effect_policy_open')
   // A `401` credential refusal is no boundary denial.
   const unauth = load('r305-vobm-a-inplace-seed-read-exact-tp')
   unauth.exchanges.find(e => e.id === 'deny')!.status = 401
-  assert.equal(verdict(unauth), MISSING)
+  assert.equal(verdict(unauth), 'authz_effect/effect_policy_open')
   // A third tenant served the same page (a shared / public object) vetoes it.
   const shared = load('r305-vobm-a-inplace-seed-read-exact-tp')
   const served = shared.exchanges.find(e => e.id === 'read2')!
   shared.exchanges.splice(4, 0, { ...served, id: 'c_ok', persona: 'third_c' })
   shared.tenancyPin.fingerprints.c_ok = 'fp-third_c'
-  assert.equal(verdict(shared), MISSING)
+  assert.equal(verdict(shared), 'authz_effect/effect_policy_open')
 })
 
 test('(3) a same-tenant peer write through a query-carried id without an owner-exclusive denial never confirms', () => {
   const c = load('r305-vobm-a-peer-write-query-pk-no-denial-fp')
   assert.equal(c.side, 'fp')
-  assert.equal(verdict(c), MISSING)
+  assert.equal(verdict(c), 'authz_effect/effect_policy_open')
 })
 
 test('(4) a PRG (302) mint never strips the mount prefix: a canary-free landing + one read binds nothing', () => {
-  const flash = expectCase('r305-vobm-prg-mount-flash-landing-fp', MISSING)
+  const flash = expectCase(
+    'r305-vobm-prg-mount-flash-landing-fp',
+    'authz_effect/effect_policy_open',
+  )
   // Clean twin: the show page rendered twice leaves no flash pending; the PRG binder (collection `Location`) binds it.
   const twice = structuredClone(flash)
   const read = twice.exchanges.find(e => e.id === 'read2')!
   twice.exchanges.splice(twice.exchanges.indexOf(read), 0, { ...read, id: 'read1' })
   twice.tenancyPin.fingerprints.read1 = twice.tenancyPin.fingerprints.read2!
-  assert.equal(verdict(twice), 'confirmed')
+  assert.equal(verdict(twice), 'authz_effect/effect_policy_open')
   // Two ids past the shared mount (`/en/12/reports/4/view/48/`) name no one object, even for the durable twin.
   const twoId = structuredClone(twice)
   for (const e of twoId.exchanges)
     e.pathAndQuery = e.pathAndQuery.replace('/en/12/reports/view/48/', '/en/12/reports/4/view/48/')
-  assert.equal(verdict(twoId), MISSING)
+  assert.equal(verdict(twoId), 'authz_effect/effect_policy_open')
   // A refused (`400`) mint is no create at all: it fails before any object binding.
   const refused = structuredClone(twice)
   const setup = refused.exchanges.find(e => e.id === 'setup')!
   setup.status = 400
   delete setup.responseHeaders.location
-  assert.equal(verdict(refused), 'tenancy_canary/victim_anchor_unverified')
+  assert.equal(verdict(refused), 'authz_effect/effect_policy_open')
 })

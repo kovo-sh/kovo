@@ -5,8 +5,8 @@
   "description": "C10 cliff 5 clean twin (R3-05 `listedCanaryTarget`): `owner_a` creates item `rec7a91c` carrying the victim canary (`201` JSON record). Cross-tenant `member_b` reads `GET /api/items/rec7a91c` and is served a JSON array: the targeted id rides on one element WITHOUT the canary, while the canary rides on a different id-bearing element (`pub40b2e`, another object of the listing, e.g. a path-ignoring feed serving an owner-published record). The canary never sits on the record the probe addressed, so the kernel leaves `victimId` unbound (`tenancy_canary` rejects `victim_object_binding_missing`; the base kernel confirmed it); the proof-receipt entry point rejects it too. Moving the canary onto the targeted element (the single element carrying BOTH the id and the canary) confirms; tests/kernel-c10-cliff5-html-nested-binding-fp.test.ts replays these exchanges through `evaluateTenancyCanary` for both twins.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts"
     ],
     "classes": [
       "bola",

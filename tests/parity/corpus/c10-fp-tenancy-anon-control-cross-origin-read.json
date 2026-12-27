@@ -5,9 +5,9 @@
   "description": "The only anonymous control replays the probed note path on a different origin (a gateway that answers 401 for every /api route), while the probe and anchor ran on the API origin. Nothing shows the probed note denies anonymous callers on the origin it was read from. BoundaryWitness E1 binds the anon control to the probe operation through bindEvidence (origin included) and rejects with `missing_same_object_anon_control`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/evidence-binding.ts"
     ],
     "classes": [

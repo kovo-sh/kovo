@@ -19,7 +19,7 @@ import {
 import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   all,
   evaluateObligationTree,

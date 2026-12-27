@@ -5,8 +5,8 @@
   "description": "R3-05 C29 independent-review bypass pin (canary-guided RSC scope, ancestor grant). The victim project holding the canary sits in an RSC settings page whose layout props carry chrome (nav, members roster, roles, capability flags) AND an `acl` map granting the reader's tenant (env-b) on the enclosing layout, two levels above the project. The narrowed canary scope must keep ancestor share/grant keys (dropping only member rosters and non-share caller-relation values), so env-b reading the project is inherited access and must reject with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "bola",

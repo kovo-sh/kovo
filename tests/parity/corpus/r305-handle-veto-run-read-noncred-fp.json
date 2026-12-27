@@ -5,7 +5,8 @@
   "description": "FIX-HANDLE-VETO-RUN-READ-OWN-CRED rejecting bypass pin. A principal_b owner's warmup homepage GET (run-wide `priorRunGrants`, host fact #4, before principal_a sent anything) was cut by the broker (reserved `x-kovo-truncated` mark); an opaque invite handle sat in the cut tail. The principal_a admin then reads the principal_b timesheet by id. Its broker-injected session cookie is host-attested (`attestedAuthHeaders: [cookie]`, credential fingerprint set) and carries the invite handle as an extra cookie pair, and the same handle is also copied onto the probe query. A token the probe carries ONLY inside host-attested custody headers is exempt from pairing with a session-free run-wide victim read; a token also present on a non-credential plane (path, query, body, a custom header) never is, so the cut page may have issued it and the read must still reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

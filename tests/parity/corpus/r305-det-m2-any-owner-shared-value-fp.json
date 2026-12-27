@@ -6,7 +6,7 @@
   "description": "DET-M2 any-owner custody (tenancy-canary.ts holderConfinesValue). An admin of tenant A holds a host-planted integration signing secret, read back by the admin (the owner wire readback that binds the plant). A member of tenant A reads the same integration on the admin's exact operation and the server withholds the secret (the field-confinement differential), then reads the export sub-route that carries it; the anonymous export read is denied. But another member of tenant A (same role as the prober) is served the very value by the integration collection before the probe: members are entitled to the value on another operation, so the detail view's omission is presentation, not confinement. The holder path skips the peer shared_tenant_resource veto, so before the R3-05 fix this confirmed as holder custody. Clean twin (tests/kernel-custody-any-owner.test.ts): the same round without the third member's sighting confirms as holder custody.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

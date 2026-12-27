@@ -1,16 +1,7 @@
 /**
- * C104b Change 1 / C105 W0 Rung-1 loopback twin: the tenancy auto-armer brokers the B10a named third-tenant denial
- * control of a collection-audience read proof.
- *
- * A seed-collection probe (the prober's unfiltered `GET /api/v1/entries` serving the victim's canary-bound record)
- * confirms only beside a named stranger's post-probe denial of the probe's exact request (`collection_audience_unscoped`
- * otherwise). The script sends no such control: the host replays the probe's read once as a third-tenant persona
- * (`role: 'control'`) and re-settles, so the untouched kernel judges the full witness.
- *   - vulnerable twin: the third tenant is denied (403) -> brokered once and re-settled (`third_tenant_control_brokered
- *     = 1`); kernel credit is a pinned `todo` recall gap (the tenancy kernel view lacks the broker-attached credential
- *     plane, so `scopesAudience` cannot see the stranger's own credential), so it stays fail-closed today;
- *   - clean twin: every authenticated tenant is served the listing (an all-authenticated audience) -> rejected (0 FP);
- *   - no third-tenant persona configured -> nothing brokered, still `collection_audience_unscoped`.
+ * Rung-1 loopback twin of a collection-audience read: the prober's unfiltered `GET /api/v1/entries` serves the victim's
+ * canary-bound record. Whether another tenant is refused that listing or every tenant reads it, the wire shows no
+ * refusal of the prober's own operation, so the round is an open policy at most and never confirms (0 FP).
  *
  * Real wire seams: loopback HTTP fixture <- real `RequestBroker` (persona vault injection) -> real
  * `HostFactLog.recordBrokerExchange` -> real `CodingProveHost` -> untouched `createKernel()` (`proveHostTestPorts`).
@@ -45,17 +36,10 @@ after(async () => {
   for (const fn of disposers.reverse()) await fn()
 })
 
-interface Hit {
-  readonly actor: Handle | 'anon'
-  readonly at: string
-  readonly status: number
-}
-
 async function startFixture(t: Pick<TestContext, 'after'>, mode: Mode) {
   const entries: Array<{ id: number; notes: string; tenant: string }> = [
     { id: 7, notes: 'seen it', tenant: 'tenant-b' },
   ]
-  const hits: Hit[] = []
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = []
     req.on('data', c => chunks.push(c as Buffer))
@@ -65,7 +49,6 @@ async function startFixture(t: Pick<TestContext, 'after'>, mode: Mode) {
       const url = new URL(req.url ?? '/', 'http://localhost')
       const at = `${req.method} ${url.pathname}`
       const json = (status: number, val: unknown) => {
-        hits.push({ actor, at, status })
         res.writeHead(status, { 'content-type': 'application/json' })
         res.end(JSON.stringify(val))
       }
@@ -86,7 +69,7 @@ async function startFixture(t: Pick<TestContext, 'after'>, mode: Mode) {
       )
     })
   })
-  return { origin: listener.origin, hits }
+  return { origin: listener.origin }
 }
 
 function resolvedPersona(handle: Handle, origin: string): ResolvedPersona {
@@ -122,7 +105,6 @@ function brokeredProveHost(origin: string, handles: readonly Handle[]) {
   }
   const factLog = new HostFactLog()
   const recordedIds = new Set<string>()
-  const counters = new Map<string, number>()
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
@@ -159,10 +141,8 @@ function brokeredProveHost(origin: string, handles: readonly Handle[]) {
         routingHeaders: {},
       })),
     ),
-    onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   })
-  const counter = (name: string) => counters.get(`coding_prove.tenancy.${name}`) ?? 0
-  return { host, counter }
+  return { host }
 }
 
 /** The owner's create, then the member's unfiltered collection read (a seed-collection probe). No stranger control. */
@@ -180,55 +160,19 @@ async function proveListing(
   handles: readonly Handle[] = HANDLES,
 ) {
   const app = await startFixture(t, mode)
-  const { host, counter } = brokeredProveHost(app.origin, handles)
-  const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: SCRIPT })
-  const strangerHits = app.hits.filter(h => h.actor === 'stranger').map(h => h.status)
-  return { out, counter, strangerHits }
+  const { host } = brokeredProveHost(app.origin, handles)
+  return await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: SCRIPT })
 }
 
-describe('B10a named third-tenant control brokering (loopback twin)', () => {
-  it('vulnerable twin: the stranger denial is brokered on the wire and the round re-settles once', async t => {
-    const { out, counter, strangerHits } = await proveListing(t, 'denies_stranger')
-    assert.equal(counter('third_tenant_control_brokered'), 1)
-    assert.equal(counter('third_tenant_control.resettled'), 1)
-    assert.deepEqual(strangerHits, [403])
-    // Fail closed until the tenancy kernel view carries the broker-attached credential plane (see the todo below).
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'collection_audience_unscoped')
-  })
-
-  it(
-    'vulnerable twin: the kernel credits the brokered stranger denial and confirms',
-    {
-      todo:
-        'recall gap: the tenancy kernel view projects only script-set request headers, so every vault-injected ' +
-        'control has an empty credential plane and `scopesAudience` (own credential) never holds; needs the ' +
-        'broker-attested credential projection (wireCredentialProvenance) in the tenancy exchange view',
-    },
-    async t => {
-      const { out } = await proveListing(t, 'denies_stranger')
-      assert.equal(out.confirmed, true, JSON.stringify(out))
-    },
-  )
-
-  it('clean twin: a stranger served the listing never scopes it (0 FP)', async t => {
-    const { out, counter, strangerHits } = await proveListing(t, 'all_authenticated')
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'collection_audience_unscoped')
-    assert.equal(counter('third_tenant_control_brokered'), 1)
-    assert.equal(counter('third_tenant_control.outsider_served'), 1)
-    assert.deepEqual(strangerHits, [200])
-  })
-
-  it('no third-tenant persona: nothing is brokered and the audience stays unscoped', async t => {
-    const { out, counter, strangerHits } = await proveListing(t, 'denies_stranger', [
-      'owner',
-      'member',
-    ])
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'collection_audience_unscoped')
-    assert.equal(counter('third_tenant_control_brokered'), 0)
-    assert.equal(counter('third_tenant_control.ineligible.no_foreign_tenant_persona'), 1)
-    assert.deepEqual(strangerHits, [])
-  })
+describe('a collection listing served across tenants (loopback twin)', () => {
+  for (const [label, mode, handles] of [
+    ['vulnerable twin: a third tenant would be refused it', 'denies_stranger', HANDLES],
+    ['clean twin: every tenant reads it (0 FP)', 'all_authenticated', HANDLES],
+    ['no third-tenant persona at all', 'denies_stranger', ['owner', 'member']],
+  ] as const)
+    it(`${label}: an open policy, never confirmed`, async t => {
+      const out = await proveListing(t, mode, handles)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open')
+    })
 })

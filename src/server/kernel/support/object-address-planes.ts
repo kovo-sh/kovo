@@ -56,7 +56,6 @@ import { parseQueryFilterTerm } from '../../protocol/query-filter-term.ts'
 import { sealedBodyText } from './body-presence.ts'
 import { collectJsonLeavesBounded, KERNEL_JSON_WALK_MAX_DEPTH } from './bounded-json-walk.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
-import { carriesToken } from './carries-token.ts'
 import {
   decodeKeyCarriers,
   type DecodedKeyAddressPlane,
@@ -678,40 +677,6 @@ function multipartPlane(body: string, declared: string, sink: Sink): PlaneResult
     sink.incidental.push(foldedKey)
   }
   return OK
-}
-
-/**
- * DJ6-S1: an isolated selector token carrier: a whole query / form value that embeds a key as exactly ONE whole token
- * (`carriesToken`: `?q=ID 5`, `?ids=5`, never `?q=ID 55` or `?q=5 and 5`). Never a member of `slots`.
- */
-export interface TokenSlot {
-  readonly carrier: {
-    readonly plane: 'query' | 'form'
-    readonly foldedKey: string
-    readonly token: true
-  }
-  /** The whole folded value that embeds the token. */
-  readonly folded: string
-}
-
-/** The {@link TokenSlot}s of decoded `planes` embedding the folded `key` once (a value equal to `key` is a whole slot). */
-export function selectorTokenSlots(
-  planes: Extract<DecodedAddressPlanes, { readonly kind: 'decoded' }>,
-  key: string,
-): readonly TokenSlot[] {
-  return planes.slots.flatMap(s => {
-    const c = s.carrier
-    if ((c.plane !== 'query' && c.plane !== 'form') || 'filterKey' in c || s.folded === key)
-      return []
-    return carriesToken(s.folded, key) && !carriesToken(s.folded, key, 2)
-      ? [
-          {
-            carrier: { plane: c.plane, foldedKey: c.foldedKey, token: true as const },
-            folded: s.folded,
-          },
-        ]
-      : []
-  })
 }
 
 /**

@@ -7,11 +7,6 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { KernelInputSnapshotRow } from '../src/server/store.ts'
 import {
@@ -25,6 +20,7 @@ import {
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { anonymousItemRead } from './helpers/anonymous-read-round.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import {
@@ -36,68 +32,19 @@ import {
 } from './helpers/seam-test-factory.ts'
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore, STORE_DB_FILE } from './helpers/store-template.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
-/** A tenancy evaluation with no binding claims (the tap still carries a sealed, empty ledger). */
-const NO_BINDING_LEDGER = sealHostBindingLedger({
-  kind: 'replay',
-  recorded: { entries: [], refusals: [], principals: [] },
-})
-
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'replay-gate2-transcripts.mts')
-const CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
+const CANARY = anonymousItemRead('probe', true).victimCanary
 
 function scratch(t: TestContext): string {
   const root = mkdtempSync(join(REPO_ROOT, '.replay-gate2-test-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   return root
-}
-
-function tenancyInput(probeId: string, confirmed: boolean): TenancyCanaryInput {
-  const fact = (
-    exchangeId: string,
-    seq: number,
-    actorPersona: string | null,
-    actorTenant: string | null,
-    status: number,
-  ): TenancyCanaryExchange => ({
-    exchangeId,
-    seq,
-    origin: 'https://catalog.example.test',
-    method: 'GET',
-    path: '/items/demo',
-    status,
-    actorPersona,
-    actorTenant,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: JSON.stringify(
-      status === 200 ? { id: 'demo', tenant_id: 'tenant-a', marker: CANARY } : { denied: true },
-    ),
-  })
-  const setup = fact('setup', 1, 'owner-a', 'tenant-a', 200)
-  const anon = fact('anon', 3, null, null, 401)
-  return {
-    mode: 'read',
-    victimCanary: CANARY,
-    hostMintLedger: [
-      {
-        canary: CANARY,
-        ownerPersona: 'owner-a',
-        ownerTenant: 'tenant-a',
-        purpose: 'victim_seed',
-        mintedInExchangeId: 'setup',
-      },
-    ],
-    victimSetupExchange: setup,
-    probeExchange: fact(probeId, 2, 'member-b', 'tenant-b', confirmed ? 200 : 403),
-    anonExchanges: [anon],
-    transcript: [anon],
-    priorRunGrants: [],
-  }
 }
 
 const SCHEMA = `
@@ -119,8 +66,8 @@ function fixture(
   db.exec(SCHEMA)
   const insert = db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   for (const [index, [before, after]] of attempts.entries()) {
-    const input = tenancyInput('probe', after)
-    const current = evaluateTenancyCanary(input)
+    const input = anonymousItemRead('probe', after)
+    const current = judgeRecordedTenancy(input)
     assert.equal(current.confirmed, after, current.reason)
     const historical = {
       ...current,
@@ -275,10 +222,10 @@ function linkedFixture(root: string, cell: string, attempts: readonly boolean[])
   const sink = { seam, kis: kis.linkage, bump }
   for (const [i, confirmed] of attempts.entries()) {
     const probe = `probe-${i}`
-    const input = tenancyInput(probe, confirmed)
-    const verdict = evaluateTenancyCanary(input)
+    const input = anonymousItemRead(probe, confirmed)
+    const verdict = judgeRecordedTenancy(input)
     assert.equal(verdict.confirmed, confirmed, verdict.reason)
-    kis.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
+    kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
     const settled = {
       confirmed: verdict.confirmed,
       oracle: 'tenancy_canary',
@@ -498,13 +445,13 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     assert.equal(kis.port.kind, 'bound')
     if (kis.port.kind !== 'bound') return
     for (const [i, confirmed] of [true, false].entries()) {
-      const input = tenancyInput(`probe-${i}`, confirmed)
-      const verdict = evaluateTenancyCanary(input)
+      const input = anonymousItemRead(`probe-${i}`, confirmed)
+      const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      kis.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
+      kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
       assert.deepEqual(verdict, before, 'the tap never mutates the live verdict')
       assert.deepEqual(
-        evaluateTenancyCanary(input),
+        judgeRecordedTenancy(input),
         before,
         'capture never perturbs a re-evaluation',
       )
@@ -531,14 +478,9 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     const sizing = seamKernelSnapshotPort(sizingRun.seam, sizingRun.runId, () => {}, 1024 * 1024)
     assert.equal(sizing.port.kind, 'bound')
     if (sizing.port.kind !== 'bound') return
-    const keptInput = tenancyInput('kept', false)
-    const keptVerdict = evaluateTenancyCanary(keptInput)
-    sizing.port.onTenancyCanaryEvaluated(
-      keptInput,
-      keptVerdict,
-      NO_BINDING_LEDGER,
-      NO_RUN_GRANT_CUSTODY,
-    )
+    const keptInput = anonymousItemRead('kept', false)
+    const keptVerdict = judgeRecordedTenancy(keptInput)
+    sizing.port.onTenancyCanaryEvaluated(keptInput, keptVerdict, NO_RUN_GRANT_CUSTODY)
     const [keptRow] = sizingRun.rows()
     assert.ok(keptRow)
     const keptBytes = Buffer.byteLength(keptRow.snapshotJson, 'utf8')
@@ -547,10 +489,10 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     assert.equal(clip.port.kind, 'bound')
     if (clip.port.kind !== 'bound') return
     for (const probe of ['kept', 'clipped-1', 'clipped-2']) {
-      const input = tenancyInput(probe, false)
-      const verdict = evaluateTenancyCanary(input)
+      const input = anonymousItemRead(probe, false)
+      const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      clip.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
+      clip.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY)
       assert.deepEqual(verdict, before)
     }
     assert.equal(clippedRun.rows().length, 1)

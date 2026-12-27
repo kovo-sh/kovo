@@ -14,12 +14,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { ownFkWitnessOf, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 interface CorpusExchange {
@@ -158,7 +158,7 @@ function sfkVerdict(c: CorpusCase, patch: Patch = {}) {
     transcript: xs.filter(x => !roles.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 
 describe('DJ7-S3: SV05 embedded-JSON markup readback for intra-tenant RBAC write markers', () => {
@@ -177,23 +177,23 @@ describe('DJ7-S3: small-int FK substring veto deduplicated into leg (d)', () => 
   const listing = (extra: string): string =>
     `{"tasks":[{"id":"task_b0_6e1a95","title":"Ops backlog","team_id":17,"organization_id":"org-b"${extra}}]}`
 
-  test('TP3: id 3 appearing only as substrings (task_b0_6e1a93, #333, 2023, 13) of the baseline confirms', () => {
+  test('TP3: id 3 appearing only as substrings (task_b0_6e1a93, #333, 2023, 13) of the baseline confirms (now an open policy, Tier 2)', () => {
     assert.ok(twinBody.includes('task_b0_6e1a93'))
     const v = sfkVerdict(LOSSY, baseline(twinBody))
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
   })
 
   test('FP3: a lossy (pre-parsed only) prober-tenant baseline stays a collision (corpus pin)', () => {
     const v = sfkVerdict(LOSSY)
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'baseline_object_in_attacker_collection', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   test('FP3: a whole-token sighting of the id in the prober-tenant baseline rejects', () => {
     for (const extra of [',"parent":3', ',"css":"mt-3"', ',"ref":"/teams/3"']) {
       const v = sfkVerdict(LOSSY, baseline(listing(extra)))
       assert.equal(v.confirmed, false, `${extra}: ${v.reason}`)
-      assert.equal(v.rejectedBy, 'baseline_object_in_attacker_collection', `${extra}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${extra}: ${v.reason}`)
     }
   })
 })

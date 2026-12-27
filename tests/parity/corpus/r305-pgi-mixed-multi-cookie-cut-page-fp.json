@@ -6,7 +6,8 @@
   "description": "PGI Wave 0 mixed multi-cookie cut page pin. A sibling explore worker's tenant-b member loaded the home page (`GET /`, text/html cut by the broker with the reserved `x-kovo-truncated` mark, rolling `Set-Cookie`); a partner access key table starts right before the cut. The tenant-a member's attested cookie header mixes its own session with a `partner_key` atom (`app_session=...; partner_key=...`) seen on no other request plane, and reads the tenant-b owner's timesheet 13 while anonymous and authenticated third-tenant controls are denied. A blind issuer may have issued that atom and not every atom on the cookie carrier is the prober's pre-run vault, so carrier subtraction must not apply: reject with `intervening_share_or_grant` on W0 and after W2. Dropping the cut page confirms (non-vacuous). Scenario 1 (`pgiFalsifier.w2Variants`) is this exact wire with the prober cookie reduced to its own session: a real TP the legacy kernel still rejects, which W2 per-persona `pre_run_vault` custody must confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

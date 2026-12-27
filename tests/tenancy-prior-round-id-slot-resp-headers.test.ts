@@ -7,10 +7,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import { type TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4493'
 const C1 = 'kovo_tc_9d4b7e2a6c1f8e3b5a0d7c9e2f4b6a81'
@@ -70,7 +68,7 @@ function verdict(
   const obj = { id: V, note: C2 }
   const path = `/api/docs/${V}`
   const setup = create('setup', 20, obj)
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: C2,
     hostMintLedger: [

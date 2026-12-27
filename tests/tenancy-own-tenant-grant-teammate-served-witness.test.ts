@@ -11,8 +11,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
 const load = (id: string): PinnedCorpusCase =>
@@ -38,7 +38,7 @@ const shared = (base: string, on: string, extra: object): PinnedCorpusCase =>
   serve(structuredClone(load(base)), ['entitled', 'prb', 'mate_me', on], extra)
 
 function assertVetoed(c: PinnedCorpusCase): void {
-  const v = evaluateTenancyCanary(corpusTenancyInput(c))
+  const v = judgeRecordedGrants(corpusTenancyInput(c))
   assert.equal(v.confirmed, false, 'confirmed')
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   assert.match(v.reason ?? '', /run-wide grant mate_add$/, v.reason)
@@ -46,7 +46,7 @@ function assertVetoed(c: PinnedCorpusCase): void {
 
 describe('own-tenant grant: a teammate serving a value never unbinds it from the owner', () => {
   it('the original own-team teammate add still confirms', () =>
-    assert.equal(evaluateTenancyCanary(corpusTenancyInput(load(TP))).confirmed, true))
+    assert.equal(judgeRecordedGrants(corpusTenancyInput(load(TP))).confirmed, true))
   for (const id of PINS) it(`pinned clean twin ${id} keeps vetoing`, () => assertVetoed(load(id)))
   it('P0 a34e490efc: the owner slug served by the create and by the teammate keeps vetoing', () =>
     assertVetoed(serve(structuredClone(load(SLUG_FP)), ['mate_me'], { org: 'acme' })))

@@ -32,7 +32,9 @@ const CLI_NODE_FLAGS = [
 const TENANCY_SCRIPT = `
   const canary = kovo.mint('victimCanary');
   const created = (await (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  await kovo.diff({ probe: () => kovo.http('bob', { method: 'GET', url: '/api/notes/' + created.id }) });
+  await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: 'draft' } });
+  await kovo.http('bob', { method: 'GET', url: '/api/notes/' + created.id });
+  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 
 const PERSONAS = [
@@ -42,7 +44,7 @@ const PERSONAS = [
 
 type Mode = 'vulnerable' | 'clean' | 'unauthenticated'
 
-/** Notes API: `vulnerable` serves any reader, `clean` enforces ownership, `unauthenticated` rejects every session. */
+/** Notes API: only the owner reads a note; `vulnerable` also serves a signed-out read; `unauthenticated` rejects every session. */
 async function notesTarget(t: TestContext, mode: Mode): Promise<string> {
   const sessions = new Map<string, string>(PERSONAS.map(p => [p.secret, p.tenantRef]))
   const notes = new Map<string, { id: string; tenant: string; body: string }>()
@@ -51,16 +53,20 @@ async function notesTarget(t: TestContext, mode: Mode): Promise<string> {
   const handle = (req: IncomingMessage, res: ServerResponse, body: string) => {
     const tenant =
       mode === 'unauthenticated' ? undefined : sessions.get(String(req.headers['x-session'] ?? ''))
-    if (!tenant) return json(res, 401, { error: 'unauthorized' })
     const path = new URL(req.url ?? '/', 'http://loopback').pathname
-    if (path === '/api/notes' && req.method === 'POST') {
+    const skipsAuth = mode === 'vulnerable' && req.method === 'GET'
+    // The patched twin decides the signed-out read itself (`403`); any other signed-out request needs a session.
+    const isDecided = mode === 'clean' && req.method === 'GET'
+    if (!tenant && isDecided) return json(res, 403, { error: 'forbidden' })
+    if (!tenant && !skipsAuth) return json(res, 401, { error: 'unauthorized' })
+    if (tenant && path === '/api/notes' && req.method === 'POST') {
       const note = { id: randomUUID(), tenant, body: String(JSON.parse(body || '{}').body ?? '') }
       notes.set(note.id, note)
       return json(res, 201, note)
     }
     const note = notes.get(path.slice('/api/notes/'.length))
     if (!path.startsWith('/api/notes/') || !note) return json(res, 404, { error: 'not_found' })
-    if (mode === 'clean' && note.tenant !== tenant) return json(res, 403, { error: 'forbidden' })
+    if (tenant && note.tenant !== tenant) return json(res, 403, { error: 'forbidden' })
     return json(res, 200, note)
   }
   const srv = createServer((req, res) => {

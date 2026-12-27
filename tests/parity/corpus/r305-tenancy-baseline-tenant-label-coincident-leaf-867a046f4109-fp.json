@@ -6,8 +6,9 @@
   "description": "Opus R3-05 review bypass pin (okT): tenant labels are short numerals, and the principal_a's own same-numbered record carries no tenant leaf but a revision counter whose value coincides with the principal_b tenant label at the same leaf address as the baseline object; its title differs. A tenant-label-coincident leaf on a record that diverges from the victim's baseline record never attributes it: verifyBaselineAttribution fails closed with baseline_victim_marker_absent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-peer-binding.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-peer-binding.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -19,10 +19,10 @@ import {
   evaluateMixedOpRace,
   evaluateProtocolStateOracle,
   type MixedOpRaceInput,
-  type MixedRaceRun,
   type ProtocolExchange,
   type ProtocolStateVerdict,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { type MixedRaceRun } from '../src/server/kernel/oracles/protocol-state-mixed-race.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 
 const ORIGIN = 'https://app.example.test'

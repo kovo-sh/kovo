@@ -5,8 +5,8 @@
   "description": "Independent R3-05 review pin for pmr-ccb07ef0d9ae (boundary-witness.ts mayAliasProbeRequest / leakAudience / audienceLeak and tenancy-canary.ts unauthControl). Pins five clean-twin FP bypass classes closed on the branch: (1) ignored transport-hijacking header on a REST or GraphQL third-tenant leak bypassing mayAliasProbeRequest; (2) application/x-www-form-urlencoded GraphQL repeated query key leak bypassing JSON-only vetoBodyMayAlias; (3) third-tenant canary leak whose actorPersona label matches the prober or anchor persona bypassing leakAudience; (4) normalized path alias (double slash, case, percent-encoding) or method-override header leak bypassing raw sameBasePath/routeShell; and (5) unauthControl non-victim 2xx alias carrying an ignored transport-hijacking header. Includes byte-identical clean TP twins whose alias responses omit the canary or deny with 403.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",

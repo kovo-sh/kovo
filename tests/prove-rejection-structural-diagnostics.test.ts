@@ -208,7 +208,7 @@ describe('missing_host_victim_canary on integer ids', () => {
     assert.doesNotMatch(out.hint ?? '', /Recipe|Unbindable victim ids/)
   })
 
-  it('a minted canary principal_b writes in a 2xx setup binds and confirms; the clean twin rejects', async () => {
+  it('a minted canary principal_b writes in a 2xx setup binds and stays open; the clean twin rejects', async () => {
     const { prove, setClean } = await tenancyHarness()
     const script = `
       const canary = kovo.mint('victimCanary');
@@ -216,7 +216,7 @@ describe('missing_host_victim_canary on integer ids', () => {
       await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id }) });
     `
     const vuln = await prove(script)
-    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
     assert.doesNotMatch(vuln.reasonCode ?? '', /^missing_/)
     setClean()
     const cleanOut = await prove(script)

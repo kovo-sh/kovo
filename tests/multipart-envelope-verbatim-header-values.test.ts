@@ -10,12 +10,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
-import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
-import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { decodeMultipartEnvelope } from '../src/server/protocol/multipart-envelope.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN =
   'tests/parity/corpus/r305-qa-7d42-b-owner-sent-multipart-param-name-case-be7201957292-fp.json'
@@ -43,12 +40,12 @@ describe('P0 be7201957292: multipart part headerValues are verbatim wire segment
   })
 
   it('the clone presenting an owner key sent as a mixed-case disposition parameter name rejects (0 FP)', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(pinned()))
+    const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('the keyless cross-tenant clone of the same multipart-created template still confirms (recall kept)', () => {
+  it('the keyless cross-tenant clone of the same multipart-created template still confirms (recall kept) (now an open policy, Tier 2)', () => {
     const c = pinned()
     const twin = {
       ...c,
@@ -56,37 +53,7 @@ describe('P0 be7201957292: multipart part headerValues are verbatim wire segment
         e.id === 'probe' || e.id === 'anonDerive' ? { ...e, requestJson: {} } : e,
       ),
     }
-    const v = assessDerivedCopy(corpusTenancyInput(twin))
-    assert.equal(v.confirmed, true, v.reason)
-  })
-
-  it('clean-twin mutator presentOwnerMultipartParamNameKey: the confirmed twin becomes a rejected clean twin', () => {
-    const m = CLEAN_TWIN_MUTATORS.find(x => x.name === 'presentOwnerMultipartParamNameKey')
-    assert.ok(m !== undefined)
-    assert.equal(mutatorCategoryOf(m.name), 'owner_sent')
-    const seed = pinned()
-    const jsonSeed: PinnedCorpusCase = {
-      ...seed,
-      exchanges: seed.exchanges.map(e =>
-        e.id === 'setup'
-          ? {
-              ...e,
-              requestHeaders: { 'content-type': 'application/json' },
-              requestJson: { name: 'quarterly', body: 'kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468' },
-            }
-          : e.id === 'probe' || e.id === 'anonDerive'
-            ? { ...e, requestJson: {} }
-            : e,
-      ),
-      tenancyPin: { ...(seed.tenancyPin as object), rawRequestBodies: {} },
-    }
-    const input = corpusTenancyInput(jsonSeed) as TenancyCanaryInput
-    const subject = { kind: 'oracle_input', oracle: 'tenancy_canary', input } as const
-    assert.equal(evaluateFuzzSubject(subject).confirmed, true)
-    const r = m.mutate(subject)
-    assert.ok(r.applied, r.applied ? '' : r.reason)
-    const v = evaluateFuzzSubject(r.mutated)
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    const v = judgeRecordedTenancy(corpusTenancyInput(twin))
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

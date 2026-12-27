@@ -5,9 +5,10 @@
   "description": "The anonymous replay is answered `400` but its error body echoes the victim canary: the record leaked to anonymous callers, so the 400 is no refusal control and the read rejects with `public_route_or_anon_canary_leak`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

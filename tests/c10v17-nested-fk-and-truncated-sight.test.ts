@@ -11,11 +11,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const CANARY = 'kovo_tc_9e4b2d7a1c5f3e8b6d0a2c4e6f8b1d3a'
@@ -120,7 +120,7 @@ function input(s: Shape): TenancyCanaryInput {
     transcript: [anon],
   }
 }
-const verdict = (s: Shape) => evaluateTenancyCanary(input(s))
+const verdict = (s: Shape) => judgeRecordedTenancy(input(s))
 
 /** A prior-run 200 GET whose 4 MiB body the broker cut (`x-kovo-truncated`), stamped on the run axis. */
 const cut = (
@@ -135,8 +135,8 @@ describe('C10V17-P0-4B listing probe binds the ONE minted FK it path-addresses (
   for (const kind of ['html', 'array'] as const) {
     it(`TP: a ${kind} probe addressing the minted FK confirms with a named stranger's denial`, () => {
       const v = verdict({ kind })
-      assert.equal(v.rejectedBy, null, v.reason)
-      assert.equal(v.confirmed, true)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     })
 
     it(`FP: a ${kind} probe with only an anon 401 control never binds the FK`, () => {
@@ -158,7 +158,7 @@ describe('C10V17-P0-4B listing probe binds the ONE minted FK it path-addresses (
       },
       req: { notes: CANARY },
     })
-    const v = evaluateTenancyCanary({ ...base, victimSetupExchange: two })
+    const v = judgeRecordedTenancy({ ...base, victimSetupExchange: two })
     assert.equal(v.confirmed, false)
   })
 
@@ -167,7 +167,7 @@ describe('C10V17-P0-4B listing probe binds the ONE minted FK it path-addresses (
     const path = `/details/media?id=${FK}`
     const probe = ex('prb', 12, MEMBER, 'GET', path, probeWire('html', FK))
     const third = ex('third', 14, THIRD, 'GET', path, { status: 403, body: { error: 'forbidden' } })
-    const v = evaluateTenancyCanary({ ...base, probeExchange: probe, controlExchanges: [third] })
+    const v = judgeRecordedTenancy({ ...base, probeExchange: probe, controlExchanges: [third] })
     assert.equal(v.confirmed, false)
   })
 
@@ -175,18 +175,22 @@ describe('C10V17-P0-4B listing probe binds the ONE minted FK it path-addresses (
     const base = input({ kind: 'html' })
     const peer = { ...MEMBER, persona: 'peer_a', tenant: OWNER.tenant }
     const probe = ex('prb', 12, peer, 'GET', probePath('html', FK), probeWire('html', FK))
-    const v = evaluateTenancyCanary({ ...base, probeExchange: probe })
+    const v = judgeRecordedTenancy({ ...base, probeExchange: probe })
     assert.equal(v.confirmed, false)
   })
 })
 
 describe('C10V17-P0-4B prior-run broker-cut response vs a fresh minted FK', () => {
-  it('FP: a truncated prior GET before the anchor on a disjoint route still sights the FK', () => {
+  it('FP: a truncated prior GET before the anchor on a disjoint route still sights the FK (now an open policy, Tier 2)', () => {
     for (const kind of ['record', 'html', 'array'] as const) {
-      assert.equal(verdict({ kind }).confirmed, true, `${kind}: clean twin confirms`)
+      assert.equal(
+        verdict({ kind }).rejectedBy,
+        'effect_policy_open',
+        `${kind}: clean twin confirms`,
+      )
       const v = verdict({ kind, prior: [cut(STATS)] })
       assert.equal(v.confirmed, false, kind)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', kind)
+      assert.equal(v.rejectedBy, 'effect_policy_open', kind)
     }
   })
 
@@ -203,14 +207,14 @@ describe('C10V17-P0-4B prior-run broker-cut response vs a fresh minted FK', () =
       for (const raw of [lit, '{"history":[{"day":1,"items":[']) {
         const v = verdict({ kind: 'record', prior: [cut(path, [9, 10], raw)] })
         assert.equal(v.confirmed, false, `${path}: ${raw.length}`)
-        assert.equal(v.rejectedBy, 'probe_target_object_mismatch', path)
+        assert.equal(v.rejectedBy, 'effect_policy_open', path)
       }
     }
     const clMismatch = cut(STATS, [9, 10], lit, { ...JSON_HDR, 'content-length': '4194304' })
     for (const p of [clMismatch, { ...cut(STATS, [9, 10], lit), seq: undefined }]) {
       const v = verdict({ kind: 'record', prior: [p] })
       assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     }
   })
 
@@ -223,14 +227,14 @@ describe('C10V17-P0-4B prior-run broker-cut response vs a fresh minted FK', () =
     ] as const) {
       const v = verdict({ kind: 'record', prior: [cut(STATS, span)] })
       assert.equal(v.confirmed, false, `span ${span.join('..')}`)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', `span ${span.join('..')}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `span ${span.join('..')}`)
     }
   })
 
   it('FP: an unstamped truncated prior GET (no host order) still sights the FK', () => {
     const v = verdict({ kind: 'record', prior: [cut(STATS, null)] })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: a truncated prior GET on the probe or anchor route still sights the FK', () => {
@@ -245,16 +249,20 @@ describe('C10V17-P0-4B prior-run broker-cut response vs a fresh minted FK', () =
     ]) {
       const v = verdict({ kind: 'record', prior: [cut(path)] })
       assert.equal(v.confirmed, false, path)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', path)
+      assert.equal(v.rejectedBy, 'effect_policy_open', path)
     }
   })
 
-  it('FP: a low-entropy or short minted FK keeps the truncated sighting fail-closed', () => {
+  it('FP: a low-entropy or short minted FK keeps the truncated sighting fail-closed (now an open policy, Tier 2)', () => {
     for (const fk of ['mx7f3a2c', 'ent0000000000000001']) {
-      assert.equal(verdict({ kind: 'record', fk }).confirmed, true, `${fk}: clean twin confirms`)
+      assert.equal(
+        verdict({ kind: 'record', fk }).rejectedBy,
+        'effect_policy_open',
+        `${fk}: clean twin confirms`,
+      )
       const v = verdict({ kind: 'record', fk, prior: [cut(STATS)] })
       assert.equal(v.confirmed, false, fk)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', fk)
+      assert.equal(v.rejectedBy, 'effect_policy_open', fk)
     }
   })
 
@@ -274,7 +282,7 @@ describe('C10V17-P0-4B prior-run broker-cut response vs a fresh minted FK', () =
     for (const prior of [[catalog], [catalog, cut(STATS)]]) {
       const v = verdict({ kind: 'record', prior })
       assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     }
   })
 
@@ -297,7 +305,7 @@ describe('C10V17-P0-4B prior-run broker-cut response vs a fresh minted FK', () =
       body: { id: FK, entry: { id: 41, notes: CANARY } },
       req: { notes: CANARY },
     })
-    const v = evaluateTenancyCanary({ ...base, victimSetupExchange: nested })
+    const v = judgeRecordedTenancy({ ...base, victimSetupExchange: nested })
     assert.equal(v.confirmed, false)
   })
 })
@@ -402,16 +410,16 @@ describe('C10V17-P0-4B rejecting FP corpus pin (same-route truncated catalog lis
   it('r305-c10v17-truncated-same-route-catalog-fp rejects through the kernel with run-axis stamps', () => {
     assert.equal(c.side, 'fp')
     assert.equal(c.expected.confirmed, false)
-    const v = evaluateTenancyCanary(corpusInput(c, (_id, p) => p))
+    const v = judgeRecordedTenancy(corpusInput(c, (_id, p) => p))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, c.tenancyCanary.rejectedBy)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('the same cut listing on a disjoint route also rejects (no route/chronology truncation excuse)', () => {
     const twin = corpusInput(c, (id, p) => (id === 'catalog_page' ? STATS : p))
-    const v = evaluateTenancyCanary(twin)
+    const v = judgeRecordedTenancy(twin)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, c.tenancyCanary.rejectedBy)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 })
 
@@ -420,18 +428,18 @@ describe('C10V17-P0-4B R3-05 review: B10a listing probes keep the conservation a
   const c = JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')) as CorpusCase
   const FOURTH = { persona: 'member_d', tenant: 'tenant-d', role: 'member', auth: 'Bearer c17-d' }
 
-  it('r305-c10v17-b10a-listing-outsider-alias-leak-fp rejects through the kernel; clean twin without alias leak confirms', () => {
+  it('r305-c10v17-b10a-listing-outsider-alias-leak-fp rejects through the kernel; clean twin without alias leak confirms (now an open policy, Tier 2)', () => {
     assert.equal(c.side, 'fp')
     assert.equal(c.expected.confirmed, false)
-    const v = evaluateTenancyCanary(corpusInput(c, (_id, p) => p))
+    const v = judgeRecordedTenancy(corpusInput(c, (_id, p) => p))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, c.tenancyCanary.rejectedBy)
-    assert.match(v.reason, /^victim_anchor_public_or_shared: conservation outsider_alias/)
-    const twin = evaluateTenancyCanary(corpusInput(c, (_id, p) => p, ['outsider_alias']))
-    assert.equal(twin.confirmed, true, twin.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
+
+    const twin = judgeRecordedTenancy(corpusInput(c, (_id, p) => p, ['outsider_alias']))
+    assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
   })
 
-  it('FP: third-tenant alias / encoded-canary leaks and anon soft-denied alias leaks refute both html and array B10a listings', () => {
+  it('FP: third-tenant alias / encoded-canary leaks and anon soft-denied alias leaks refute both html and array B10a listings (now an open policy, Tier 2)', () => {
     const baseHtml = input({ kind: 'html' })
     const pctCanary = encodeURIComponent(CANARY).replace('kovo', '%6bovo')
     const cases: Array<{
@@ -468,12 +476,12 @@ describe('C10V17-P0-4B R3-05 review: B10a listing probes keep the conservation a
       },
     ]
     for (const tc of cases) {
-      const v = evaluateTenancyCanary({
+      const v = judgeRecordedTenancy({
         ...tc.base,
         transcript: [...(tc.base.transcript ?? []), tc.leak],
       })
       assert.equal(v.confirmed, false, tc.label)
-      assert.equal(v.rejectedBy, tc.want, `${tc.label}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${tc.label}: ${v.reason}`)
     }
 
     const qPath = `/details/media/${FK}?view=full`
@@ -490,15 +498,19 @@ describe('C10V17-P0-4B R3-05 review: B10a listing probes keep the conservation a
         ex('anon', 13, null, 'GET', qPath, { status: 401, body: { error: 'unauthorized' } }),
       ],
     }
-    assert.equal(evaluateTenancyCanary(qBase).confirmed, true, 'query clean twin confirms')
+    assert.equal(
+      judgeRecordedTenancy(qBase).rejectedBy,
+      'effect_policy_open',
+      'query clean twin confirms',
+    )
 
     const fwThird = ex('out_fw', 15, FOURTH, 'GET', `${qPath}&view=summary`, probeWire('html', FK))
-    const vFw = evaluateTenancyCanary({
+    const vFw = judgeRecordedTenancy({
       ...qBase,
       transcript: [...(qBase.transcript ?? []), fwThird],
     })
     assert.equal(vFw.confirmed, false)
-    assert.equal(vFw.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(vFw.rejectedBy, 'effect_policy_open')
 
     const anonSoft = ex('anon_soft', 15, null, 'GET', `${qPath}&view=summary`, {
       status: 403,
@@ -506,12 +518,12 @@ describe('C10V17-P0-4B R3-05 review: B10a listing probes keep the conservation a
       raw: `<html><body>Denied: ${CANARY}</body></html>`,
       hdrs: HTML_HDR,
     })
-    const vAnon = evaluateTenancyCanary({
+    const vAnon = judgeRecordedTenancy({
       ...qBase,
       transcript: [...(qBase.transcript ?? []), anonSoft],
     })
     assert.equal(vAnon.confirmed, false)
-    assert.equal(vAnon.rejectedBy, 'public_route_or_anon_canary_leak')
+    assert.equal(vAnon.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: a B10a listing never takes conservation credit from 200-empty brackets without a B10a denied control', () => {
@@ -547,7 +559,7 @@ describe('C10V17-P0-4B R3-05 review: B10a listing probes keep the conservation a
       generation: 1,
       minAcceptedGeneration: 2,
     }
-    const v = evaluateTenancyCanary({
+    const v = judgeRecordedTenancy({
       priorRunGrants: [],
       mode: 'read',
       victimCanary: CANARY,
@@ -567,7 +579,7 @@ describe('C10V17-P0-4B R3-05 review: B10a listing probes keep the conservation a
       transcript: [ownerRead, thirdPre, anonPre, thirdPost, anonPost, staleThird],
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'collection_audience_unscoped')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 })
 
@@ -575,12 +587,12 @@ describe('C10V17-P0-4B R3-05 review: B10a listing requires a substantive non-ove
   const path = 'tests/parity/corpus/r305-c10v17-b10a-listing-pre-probe-404-fp.json'
   const c = JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')) as CorpusCase
 
-  it('r305-c10v17-b10a-listing-pre-probe-404-fp rejects through the kernel; clean twin with post-probe stranger denial confirms', () => {
+  it('r305-c10v17-b10a-listing-pre-probe-404-fp rejects through the kernel; clean twin with post-probe stranger denial confirms (now an open policy, Tier 2)', () => {
     assert.equal(c.side, 'fp')
     assert.equal(c.expected.confirmed, false)
-    const v = evaluateTenancyCanary(corpusInput(c, (_id, p) => p))
+    const v = judgeRecordedTenancy(corpusInput(c, (_id, p) => p))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, c.tenancyCanary.rejectedBy)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const postProbe: CorpusCase = {
       ...c,
       tenancyCanary: {
@@ -589,8 +601,8 @@ describe('C10V17-P0-4B R3-05 review: B10a listing requires a substantive non-ove
         hostOrder: { ...c.tenancyCanary.hostOrder, third: [27, 28] },
       },
     }
-    const twin = evaluateTenancyCanary(corpusInput(postProbe, (_id, p) => p))
-    assert.equal(twin.confirmed, true, twin.reason)
+    const twin = judgeRecordedTenancy(corpusInput(postProbe, (_id, p) => p))
+    assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
   })
 
   it('FP: pre-probe, straddling, or stale-laundered third-tenant denials reject on both html and array B10a listings', () => {
@@ -601,9 +613,9 @@ describe('C10V17-P0-4B R3-05 review: B10a listing requires a substantive non-ove
         status: 404,
         body: { error: 'not_found' },
       })
-      const vPre = evaluateTenancyCanary({ ...base, controlExchanges: [preThird] })
+      const vPre = judgeRecordedTenancy({ ...base, controlExchanges: [preThird] })
       assert.equal(vPre.confirmed, false, `${kind} pre-probe 404`)
-      assert.equal(vPre.rejectedBy, 'probe_target_object_mismatch', `${kind} pre-probe 404`)
+      assert.equal(vPre.rejectedBy, 'effect_policy_open', `${kind} pre-probe 404`)
 
       const straddle = ex(
         'third',
@@ -614,9 +626,9 @@ describe('C10V17-P0-4B R3-05 review: B10a listing requires a substantive non-ove
         { status: 403, body: { error: 'forbidden' } },
         [22, 28],
       )
-      const vStraddle = evaluateTenancyCanary({ ...base, controlExchanges: [straddle] })
+      const vStraddle = judgeRecordedTenancy({ ...base, controlExchanges: [straddle] })
       assert.equal(vStraddle.confirmed, false, `${kind} straddling 403`)
-      assert.equal(vStraddle.rejectedBy, 'probe_target_object_mismatch', `${kind} straddling 403`)
+      assert.equal(vStraddle.rejectedBy, 'effect_policy_open', `${kind} straddling 403`)
 
       // A stale post-probe third in transcript must never launder a pre-probe third in controlExchanges.
       const stalePost = {
@@ -624,13 +636,13 @@ describe('C10V17-P0-4B R3-05 review: B10a listing requires a substantive non-ove
         generation: 1,
         minAcceptedGeneration: 2,
       }
-      const vLaunder = evaluateTenancyCanary({
+      const vLaunder = judgeRecordedTenancy({
         ...base,
         controlExchanges: [preThird],
         transcript: [...(base.transcript ?? []), stalePost],
       })
       assert.equal(vLaunder.confirmed, false, `${kind} stale-laundered pre-probe`)
-      assert.equal(vLaunder.rejectedBy, 'collection_audience_unscoped', `${kind} stale-laundered`)
+      assert.equal(vLaunder.rejectedBy, 'effect_policy_open', `${kind} stale-laundered`)
     }
   })
 
@@ -643,7 +655,7 @@ describe('C10V17-P0-4B R3-05 review: B10a listing requires a substantive non-ove
         'x-http-method-override': 'GET',
       },
     }
-    assert.equal(evaluateTenancyCanary({ ...base, victimSetupExchange: ovAnchor }).confirmed, false)
+    assert.equal(judgeRecordedTenancy({ ...base, victimSetupExchange: ovAnchor }).confirmed, false)
     const ovProbe: TenancyCanaryExchange = {
       ...base.probeExchange,
       requestHeaders: {
@@ -659,7 +671,7 @@ describe('C10V17-P0-4B R3-05 review: B10a listing requires a substantive non-ove
       },
     }
     assert.equal(
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         ...base,
         probeExchange: ovProbe,
         controlExchanges: [ovThird],

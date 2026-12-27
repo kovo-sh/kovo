@@ -1,4 +1,4 @@
 {
   "id": "r305-rec53d-anon-record-scalar-beside-error-fp",
-  "signature": "tenancy_canary/missing_absent_controls"
+  "signature": "authz_effect/effect_policy_open"
 }

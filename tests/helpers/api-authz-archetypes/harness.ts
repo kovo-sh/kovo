@@ -39,6 +39,7 @@ import { sendBrokerProveHop } from '../../../src/server/verify/replay/broker-pro
 import { attestedPersonas, proveHostTestPorts } from '../prove-host-test-ports.ts'
 import { SCRIPT_FAILURE_CODES } from '../quirk-kit/matrix-runner.ts'
 import { SealedRunBroker } from '../sealed-run-broker.ts'
+import { EFFECT_POLICY_OPEN } from '../../../src/server/core/ports/reject-reason-codes.ts'
 import { mintedLogin, STATIC_CREDENTIAL } from '../isolated-mint.ts'
 
 // ---- scenario ADT ---------------------------------------------------------------------------------------------------
@@ -52,6 +53,8 @@ export type PendingWave = (typeof PENDING_WAVES)[number]
 /** What the vulnerable arm must do today. The clean arm is always strict 0 FP (no variant relaxes it). */
 export type VulnExpectation =
   | { readonly kind: 'confirm' }
+  /** Nobody was refused the operation: the round settles `effect_policy_open` (Tier 2 review), the clean arm is refuted. */
+  | { readonly kind: 'open_policy' }
   | { readonly kind: 'pending'; readonly expectedPendingWave: PendingWave; readonly gap: string }
 
 export interface ArchetypePersona {
@@ -295,7 +298,7 @@ export async function runArchetypeArm(
 
 // ---- judging --------------------------------------------------------------------------------------------------------
 
-export type VulnVerdict = 'RECALL_CONFIRMED' | 'RECALL_PENDING' | 'RECALL_FLIPPED'
+export type VulnVerdict = 'RECALL_CONFIRMED' | 'TIER2_LEAD' | 'RECALL_PENDING' | 'RECALL_FLIPPED'
 
 /**
  * How the clean arm's rejection relates to its restoring delta:
@@ -322,7 +325,7 @@ const describeOutcome = (o: ProofScriptOutcome): string =>
 
 /**
  * Throws on any breach: a clean-twin FP, a vacuous or script-failed arm, a pre-delta clean rejection on a scenario that
- * claims recall, or an un-tagged vulnerable arm that does not confirm. A pending arm that confirms is reported as
+ * claims recall, or an un-tagged vulnerable arm that does not confirm (or, for an open policy, stay open). A pending arm that confirms is reported as
  * `RECALL_FLIPPED` (the caller surfaces it).
  */
 export function judgeArchetypePair(vuln: ArmResult, clean: ArmResult): PairVerdict {
@@ -367,6 +370,13 @@ export function judgeArchetypePair(vuln: ArmResult, clean: ArmResult): PairVerdi
       if (!vuln.outcome.confirmed)
         throw new Error(`[RECALL-REGRESSED] ${id}: ${describeOutcome(vuln.outcome)}`)
       verdict = 'RECALL_CONFIRMED'
+      break
+    case 'open_policy':
+      if (vuln.outcome.confirmed || vuln.outcome.reasonCode !== EFFECT_POLICY_OPEN)
+        throw new Error(`[RECALL-REGRESSED] ${id}: ${describeOutcome(vuln.outcome)}`)
+      if (cleanJudgement === 'pre_delta_gate')
+        throw new Error(`[UNREFUTED-CLEAN] ${id}: ${describeOutcome(clean.outcome)}`)
+      verdict = 'TIER2_LEAD'
       break
     case 'pending':
       verdict = vuln.outcome.confirmed ? 'RECALL_FLIPPED' : 'RECALL_PENDING'

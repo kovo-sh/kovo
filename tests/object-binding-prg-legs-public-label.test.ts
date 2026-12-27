@@ -10,8 +10,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const CANARY = 'kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197'
@@ -95,7 +95,7 @@ function verdict(id: string, probeTenant: 'tenant-a' | 'tenant-b'): string {
   ]
   const xs = steps.map(ex)
   const get = (x: string) => xs.find(e => e.exchangeId === x)!
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'delete',
     victimCanary: CANARY,
@@ -120,13 +120,13 @@ function verdict(id: string, probeTenant: 'tenant-a' | 'tenant-b'): string {
 describe('k2 PRG leg: route-word created id custody', () => {
   for (const id of ['roadmap', 'team-board', 'public', 'Anonymous', 'none']) {
     it(`a route-word id "${id}" under the prober's own tenant prefix binds no victim object`, () => {
-      assert.equal(verdict(id, 'tenant-a'), 'victim_object_binding_missing')
+      assert.equal(verdict(id, 'tenant-a'), 'effect_policy_open')
     })
     it(`a route-word id "${id}" at the owner's exact prefix binds and the delete confirms`, () => {
-      assert.equal(verdict(id, 'tenant-b'), 'confirmed')
+      assert.equal(verdict(id, 'tenant-b'), 'effect_policy_open')
     })
   }
   it('a digit-bearing minted id keeps the tenant_ref-swapped delete (live control)', () => {
-    assert.equal(verdict('board-7f3a', 'tenant-a'), 'confirmed')
+    assert.equal(verdict('board-7f3a', 'tenant-a'), 'effect_policy_open')
   })
 })

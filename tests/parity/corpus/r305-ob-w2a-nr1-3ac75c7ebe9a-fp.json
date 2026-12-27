@@ -5,7 +5,7 @@
   "description": "R3-05 independent review rejecting FP bypass pin for OB-W2A (deletion of the dead C111-W1 re-export block from `tenancy-context-swap.ts`; the context-swap verdict path must stay byte-identical after the helpers are imported only from `kernel/support/tenancy-context-helpers.ts`). Variant of the prior-sighting class with a COMPLETE (untruncated) earlier response: before the victim create `POST /api/records` returns `{record_code, title}`, an earlier owner `GET /api/records/search` JSON response already spelled the same record code, so the code was observable before the create and is not a fresh server mint bound to the victim canary. The cross-tenant probe read of that code and the anon 401 control therefore never prove a victim-object binding; rejects with `victim_object_binding_missing`. Run through the proof-receipt and replay entry points by tests/kernel-parity-pin.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/canary-object-custody.ts"
     ],
     "classes": [
       "bola",

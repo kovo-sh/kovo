@@ -111,9 +111,9 @@ describe('1) write / delete: a tagged non-echoing create re-anchors on the owner
     ['write', WRITE_PROBE],
     ['delete', DELETE_PROBE],
   ] as const) {
-    it(`${mode}: vulnerable twin confirms (1/1), clean twin rejects (0/1 FP)`, async t => {
+    it(`${mode}: vulnerable twin stays open (1/1), clean twin rejects (0/1 FP)`, async t => {
       const vuln = await proveOn(t, 'no_id', 'vulnerable', mode, mutationScript(probe))
-      assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
+      assert.equal(vuln.out.reasonCode, 'effect_policy_open', JSON.stringify(vuln.out))
       assert.ok((vuln.counters['coding_prove.tenancy.before_read_anchored'] ?? 0) > 0)
       const clean = await proveOn(t, 'no_id', 'clean', mode, mutationScript(probe))
       assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
@@ -145,9 +145,9 @@ const READ_ADOPT = `
 `
 
 describe('2) read: an owner-GET firstSight binding binds when the create returned no bindable id', () => {
-  it('vulnerable twin confirms via adopt_get_fallback (1/1), clean twin rejects (0/1 FP)', async t => {
+  it('vulnerable twin stays open via adopt_get_fallback (1/1), clean twin rejects (0/1 FP)', async t => {
     const vuln = await proveOn(t, 'no_id', 'vulnerable', 'read', READ_ADOPT)
-    assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
+    assert.equal(vuln.out.reasonCode, 'effect_policy_open', JSON.stringify(vuln.out))
     assert.ok((vuln.counters['coding_prove.tenancy.adopt_get_fallback'] ?? 0) > 0)
     const clean = await proveOn(t, 'no_id', 'clean', 'read', READ_ADOPT)
     assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
@@ -157,7 +157,9 @@ describe('2) read: an owner-GET firstSight binding binds when the create returne
     for (const twin of ['vulnerable', 'clean'] as const) {
       const { out, counters } = await proveOn(t, 'id', twin, 'read', READ_ADOPT)
       assert.equal(counters['coding_prove.tenancy.adopt_get_fallback'] ?? 0, 0, twin)
-      assert.equal(out.confirmed, twin === 'vulnerable', `${twin}: ${JSON.stringify(out)}`)
+      assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
+      const isOpen = out.reasonCode === 'effect_policy_open'
+      assert.equal(isOpen, twin === 'vulnerable', `${twin}: ${JSON.stringify(out)}`)
     }
   })
 })

@@ -5,8 +5,8 @@
   "description": "R3-05 P0 c60-578ba1d0ca (I3): a third-tenant denial never refutes a recipient-relative unsent visibility enum. Tenant-A owner creates a folder without sending an audience; the server defaults `visibility: \"PARTNERS\"`, which on this clean app means tenants partnered with tenant-A. Tenant-B is a partner, so its read returning the canary is legitimate. A credential-free anon read is refused 401 and a non-partner tenant-C member is refused 403 on the same object. The legacy C26 `serverDefaultedEnums` credit read those two denials as proof the defaulted enum was private, stripped `PARTNERS`, and lifted the `victim_anchor_public_or_shared` veto (false positive): an audience relative to the recipient admits B while denying C, so C's denial says nothing about B. The C26 credit is retired; only the self-denied wire control may strip an audience pair, so this rejects with `victim_anchor_public_or_shared`. Clean twin (`visibility: null`, no audience) confirms: tests/tenancy-server-default-outsider-credit-audience.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

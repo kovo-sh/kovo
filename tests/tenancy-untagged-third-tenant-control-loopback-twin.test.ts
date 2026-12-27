@@ -1,16 +1,11 @@
 /**
- * Real-wire loopback twin for the tenancy settlement control pool (`prove-tenancy-control-pool.ts`, wired in
- * `prove-host-settlement.ts`): an UNTAGGED named third-tenant denial of the probe's exact request reaches the kernel's
- * same-operation denied-control search, so a script never loses a `principal_c` control to a missing
- * `role: 'control'` tag.
- *
- * Exact-object cross-tenant read: the owner (tenant-a) creates a canary-bound entry, the member (tenant-b) reads it by
- * id (`role: 'probe'`), then a stranger (tenant-c) replays the same read with NO role tag.
- *   - vulnerable twin: the member is served, the stranger is refused (403) -> the untouched kernel confirms and cites
- *     the untagged stranger denial as its control (it ranks ahead of the host-brokered anon 401 once in the pool);
- *   - no stranger exchange: the kernel falls back to the host-brokered anon 401 control;
+ * Real-wire loopback twin of an exact-object cross-tenant read beside an UNTAGGED third tenant: the owner (tenant-a)
+ * creates a canary-bound entry, the member (tenant-b) reads it by id (`role: 'probe'`), then a stranger (tenant-c)
+ * replays the same read with no role tag.
+ *   - vulnerable twin: the member is served; the stranger's 403 or the host's anon 401 is another party's refusal, never
+ *     the member's own, so the policy stays open for the Tier 2 review;
  *   - clean twin: only the owner tenant reads its entry (404 to everyone else) -> rejected (0 FP);
- *   - stranger served: every authenticated tenant reads it -> `victim_anchor_public_or_shared` (0 FP).
+ *   - stranger served: every authenticated tenant reads it -> never confirms (0 FP).
  *
  * Real wire seams: loopback HTTP fixture <- real `RequestBroker` (persona vault injection) -> real
  * `HostFactLog.recordBrokerExchange` -> real `CodingProveHost` -> untouched `createKernel()` (`proveHostTestPorts`).
@@ -24,7 +19,6 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -116,8 +110,6 @@ function brokeredProveHost(origin: string) {
   }
   const factLog = new HostFactLog()
   const recordedIds = new Set<string>()
-  /** Host exchange id -> the actor the broker sent it as (the receipt's control is resolved against this). */
-  const actorOf = new Map<string, string>()
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
@@ -139,7 +131,6 @@ function brokeredProveHost(origin: string) {
       const exchangeId = `untagged-control-twin:x${++seq}`
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
       recordedIds.add(exchangeId)
-      actorOf.set(exchangeId, actor)
       return {
         status: ex.status,
         headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
@@ -156,7 +147,7 @@ function brokeredProveHost(origin: string) {
       })),
     ),
   })
-  return { host, actorOf }
+  return { host }
 }
 
 /** The owner's create, the member's by-id read, then (optionally) the stranger's UNTAGGED replay of that read. */
@@ -172,42 +163,26 @@ const script = (withStranger: boolean) => `
 
 async function proveRead(t: Pick<TestContext, 'after'>, mode: Mode, withStranger = true) {
   const app = await startFixture(t, mode)
-  const { host, actorOf } = brokeredProveHost(app.origin)
+  const { host } = brokeredProveHost(app.origin)
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     mode: 'read',
     script: script(withStranger),
   })
-  return { out, strangerStatuses: app.strangerStatuses, actorOf }
-}
-
-type RoundReceipt = { readonly evidence: { readonly controlExchangeId: string | null } }
-
-/** The actor of each confirmed round's kernel-cited control exchange (round 1, round 2). */
-function controlActors(out: ProofScriptOutcome, actorOf: ReadonlyMap<string, string>): string[] {
-  const receipt = out.receipt as { round1: RoundReceipt; round2: RoundReceipt } | undefined
-  assert.ok(receipt?.round1 && receipt.round2, JSON.stringify(out))
-  return [receipt.round1, receipt.round2].map(
-    r => actorOf.get(r.evidence.controlExchangeId ?? '') ?? 'unrecorded',
-  )
+  return { out, strangerStatuses: app.strangerStatuses }
 }
 
 describe('untagged named third-tenant control (loopback twin)', () => {
-  it('vulnerable twin: the kernel cites the untagged stranger denial as the same-operation control', async t => {
-    const { out, strangerStatuses, actorOf } = await proveRead(t, 'leaks_to_member')
+  it('vulnerable twin: a stranger denial beside the served member read stays open', async t => {
+    const { out, strangerStatuses } = await proveRead(t, 'leaks_to_member')
     assert.deepEqual([...new Set(strangerStatuses)], [403])
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'kernel_confirmed')
-    // Before the pool admitted untagged third-tenant exchanges, the host-brokered anon 401 was the only control.
-    assert.deepEqual(controlActors(out, actorOf), ['stranger', 'stranger'])
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
-  it('no stranger exchange: the host-brokered anon denial is the control instead', async t => {
-    const { out, strangerStatuses, actorOf } = await proveRead(t, 'leaks_to_member', false)
+  it('no stranger exchange: the host anon denial leaves it open too', async t => {
+    const { out, strangerStatuses } = await proveRead(t, 'leaks_to_member', false)
     assert.deepEqual(strangerStatuses, [])
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'kernel_confirmed')
-    assert.deepEqual(controlActors(out, actorOf), ['anonymous', 'anonymous'])
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('clean twin: a tenant-scoped read never confirms (0 FP)', async t => {
@@ -217,10 +192,10 @@ describe('untagged named third-tenant control (loopback twin)', () => {
     assert.notEqual(out.reasonCode, 'kernel_confirmed', JSON.stringify(out))
   })
 
-  it('stranger served: an untagged third tenant reading the entry vetoes it as shared (0 FP)', async t => {
+  it('stranger served: an untagged third tenant reading the entry never confirms (0 FP)', async t => {
     const { out, strangerStatuses } = await proveRead(t, 'all_authenticated')
     assert.deepEqual([...new Set(strangerStatuses)], [200])
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'victim_anchor_public_or_shared', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 })

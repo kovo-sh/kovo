@@ -17,10 +17,6 @@ import {
   refusedWriteLeadSink,
 } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  prefixKeyOf,
-  sharedNumericPrefixesOf,
-} from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import type {
   ProveForkRefusal,
   ProveForkUniversePort,
@@ -147,24 +143,5 @@ describe('refused-write lead: honest host fork fact', () => {
       reason: 'checkout failed: launch refused',
     })
     assert.deepEqual(persisted, ['checkout failed: launch refused'])
-  })
-})
-
-describe('sharedNumericPrefixesOf: shared numeric mount prefix', () => {
-  test('a slot rooting two unrelated trees is a mount prefix; the object id slot is not', () => {
-    const shared = sharedNumericPrefixesOf([
-      { path: '/en/123/users/me' },
-      { path: '/en/123/items/42' },
-    ])
-    assert.deepEqual([...shared], [prefixKeyOf(['en', '123'], 1)])
-  })
-
-  test('with one recorded tree the slot stays a candidate object id (no prefix evidence)', () => {
-    assert.equal(sharedNumericPrefixesOf([{ path: '/en/123/items/42' }]).size, 0)
-  })
-
-  test('a slot recorded with another id stays an object id', () => {
-    const paths = ['/en/123/users/me', '/en/123/items/42', '/en/456/users/me']
-    assert.equal(sharedNumericPrefixesOf(paths.map(path => ({ path }))).size, 0)
   })
 })

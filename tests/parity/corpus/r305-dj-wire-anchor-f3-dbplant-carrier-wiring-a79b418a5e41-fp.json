@@ -5,9 +5,9 @@
   "description": "R3-05 independent review of DJ-WIRE-ANCHOR F3 (quiet-window negative control): tenant-A's owner updates a pre-existing host-planted row in place (303 back to the row page), the PRG landing and a second read render the canary, and a named third tenant is refused the row page after the write. Then, BETWEEN that third-tenant refusal and the probe, the owner sends an opaque same-origin settings write that may have committed (303) and names no prober identity: an audience change that may have shared the row, so the earlier refusal no longer speaks for the probe's audience. Tenant-B then reads the page and gets the canary; the anonymous read bounces to /login. With a host custody carrier on the planted row, F3 plantedQuietDenials leaves no quiet refusal and the claim rejects (the pre-F3 kernel confirmed this transcript under a custody carrier); the pin harness admits only a bare { table, pk } handle, which rejects on the same signature (victim_object_binding_missing).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-id-plane.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

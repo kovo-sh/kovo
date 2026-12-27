@@ -14,18 +14,13 @@ import type {
   CausalProofFacadeResult, CausalProofRequest, TenancyCanaryInput,
   TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
-import {
-  captureCausalProofSnapshot,
-  captureTenancyCanarySnapshot, saveKernelInputSnapshot,
-  type KernelInputSnapshotV1, type KisCaptureMeta, type KisOracle, type KisPersona,
-} from '../replay/kernel-input-snapshot.ts'
+import { captureCausalProofSnapshot, captureTenancyCanarySnapshot, saveKernelInputSnapshot, type KernelInputSnapshotV1, type KisOracle, type KisPersona } from '../replay/kernel-input-snapshot.ts'
 import { ContractViolationError } from '../../core/contracts/index.ts'
 import {
   checkKisParity, readBackPersistedKis, type KisReadBack, type KisReadBackStore,
 } from '../replay/kis-live-parity.ts'
 import type { KernelInputSnapshotRow } from '../../store.ts'
 import { captureScenarioSnapshot, type KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
-import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
 
 /** Persona roster a KIS capture records (handle -> vault persona; secrets are never read). */
@@ -123,7 +118,7 @@ export function persistV11Kis(
 /** Observer callbacks of `evaluateLiveTenancyOrRbac` (structurally identical to its `onTenancyCanaryEvaluated`). */
 export interface LiveKernelKisTaps {
   readonly onTenancyCanaryEvaluated: (
-    i: TenancyCanaryInput, v: TenancyCanaryVerdict, b: SealedHostBindingLedger, c: RunGrantIsolationCustody,
+    i: TenancyCanaryInput, v: TenancyCanaryVerdict, c: RunGrantIsolationCustody,
   ) => void
   readonly onProjectorSettled: (s: KernelInputSnapshotV1) => void
   readonly onCausalProofEvaluated: (r: CausalProofRequest, v: CausalProofFacadeResult) => void
@@ -150,8 +145,8 @@ export function liveKernelKisTaps(
     persistV11Kis({ kisSink, personas }, oracle, ps => capture(kisSink?.opId ?? null, ps))
   }
   return {
-    onTenancyCanaryEvaluated: (i, v, bindingLedger, runGrantCustody) =>
-      tap('tenancy_canary', (opId, ps) => captureTenancyCanarySnapshot(i, v, { opId, personas: ps, bindingLedger, runGrantCustody })),
+    onTenancyCanaryEvaluated: (i, v, runGrantCustody) =>
+      tap('tenancy_canary', (opId, ps) => captureTenancyCanarySnapshot(i, v, { opId, personas: ps, runGrantCustody })),
     onProjectorSettled: s => tap(s.oracle, (opId, ps) => withRunContext(s, opId, ps)),
     onCausalProofEvaluated: (r, v) => tap('causal_authz', (opId, ps) => captureCausalProofSnapshot(r, v, { opId, personas: ps })),
     onScenarioOracleEvaluated: e => tap(e.family, (opId, ps) => captureScenarioSnapshot(e, { opId, personas: ps })),

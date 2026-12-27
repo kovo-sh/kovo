@@ -191,13 +191,13 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     assert.deepEqual(candidatesOf(f), ['tenancy_handle_squat'])
   })
 
-  it('global-read twin, no witness: confirms only the genuine cross-tenant read, never the squat family', async t => {
-    // The global-read twin is ALSO a plain IDOR (any tenant reads any item): the tenancy kernel rightly confirms that
-    // read; without the witness the squat family is never a candidate, so it never confirms as a handle squat.
+  it('global-read twin, no witness: stays open only the genuine cross-tenant read, never the squat family', async t => {
+    // The global-read twin is ALSO a plain cross-tenant read (any tenant reads any item): nobody was refused it, so it
+    // stays an open policy; without the witness the squat family is never a candidate, so it never confirms as a handle squat.
     const { out, counters } = await proveSquat(t, 'vulnerable', false)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
-    assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 2)
+    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
     assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat') ?? 0, 0)
   })
 
@@ -401,7 +401,7 @@ const TENANCY_PERSONAS: readonly LoopbackPersona[] = [
   { handle: 'peer', tenant: 'tenant-b', role: 'member', token: 'peer-session-90ab3f6e12' },
 ]
 
-function recordsApp(mode: 'public_read' | 'auth_required') {
+function recordsApp(mode: 'public_read' | 'auth_required' | 'signed_out_read') {
   const records = new Map<string, { id: string; tenant: string; note: string }>()
   let nextId = 100
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
@@ -414,7 +414,10 @@ function recordsApp(mode: 'public_read' | 'auth_required') {
     }
     const rec = records.get(url.pathname.split('/')[3] ?? '')
     if (!rec) return [404, { error: 'not_found' }]
-    // The flaw under test: no tenant check on the read. The public twin also answers anonymously (a decoy).
+    // The flaw under test: no tenant check on the read. The public twin also answers anonymously (a decoy);
+    // `signed_out_read` checks the tenant of a signed-in read alone, and serves a signed-out one.
+    if (mode === 'signed_out_read' && tenant !== undefined && rec.tenant !== tenant)
+      return [403, { error: 'forbidden' }]
     if (mode === 'auth_required' && tenant === undefined) return [401, { error: 'unauthorized' }]
     return [200, rec]
   }
@@ -542,20 +545,20 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
 
-  it('auth-required twin: confirms in one shot as cross_tenant_read with no oracle token', async t => {
+  it('auth-required twin: stays open in one shot as cross_tenant_read with no oracle token', async t => {
     const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
     const { host, counters } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
     const out = await host.runProofScript({
       oracle: UNIVERSAL_PROVE_ORACLE,
       script: RECORDS_SCRIPT,
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
-    assert.ok(out.receiptId, 'host-minted receipt id')
-    assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 2)
+    assert.equal(out.receiptId, undefined)
+    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
 
-  it('a recorded probe response marks the same proof (no thunk) and confirms the same oracle', async t => {
+  it('a recorded probe response marks the same proof (no thunk) and leaves open the same oracle', async t => {
     const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
     const { host } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
     const recordedProbe = RECORDS_SCRIPT.replace(
@@ -564,7 +567,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     )
     assert.notEqual(recordedProbe, RECORDS_SCRIPT)
     const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: recordedProbe })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
   })
 
@@ -690,7 +693,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
 
 /** Both apps on one origin plus a round counter the script branches on (an adversarial per-round proof). */
 function twoProofApp() {
-  const [records, links] = [recordsApp('auth_required'), signedLinksApp('vulnerable')]
+  const [records, links] = [recordsApp('signed_out_read'), signedLinksApp('vulnerable')]
   let round = 0
   return (req: FixtureRequest): FixtureReply =>
     req.url.pathname === '/api/round'
@@ -700,10 +703,20 @@ function twoProofApp() {
         : links(req)
 }
 
-// Round 1 marks the cross-tenant record read, round 2 the cross-org signed-link replay: one universal proof.
+// The owner's record, refused to another tenant and to a signed-out create, is read signed out.
+const SIGNED_OUT_SCRIPT = `
+  const canary = kovo.mint('victimCanary');
+  const created = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } });
+  const url = '/api/records/' + (await created.json()).id;
+  await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'draft' } });
+  await kovo.http('peer', { method: 'GET', url });
+  await kovo.prove({ setup: created, probe: () => kovo.http('anonymous', { method: 'GET', url }) });
+`
+
+// Round 1 marks the signed-out record read, round 2 the cross-org signed-link replay: one universal proof.
 const TWO_PROOF_SCRIPT = `
   const { round } = await (await kovo.http('anonymous', { method: 'GET', url: '/api/round' })).json()
-  if (round === 1) {${RECORDS_SCRIPT}} else {${SIGNED_SCRIPT}}
+  if (round === 1) {${SIGNED_OUT_SCRIPT}} else {${SIGNED_SCRIPT}}
 `
 
 describe('F2b: real-host ambiguous_multi_oracle through settleRound (round 2 confirms another oracle)', () => {

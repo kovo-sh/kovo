@@ -52,6 +52,7 @@ const seedWhere = (f: (r: RecordRecipe) => boolean): ScenarioEntry => {
   if (e === undefined) throw new Error('no passing seed matches')
   return e
 }
+const anonymousRead = seeds.find(s => s.scenario.status.kind === 'active')!
 const jsonRead = seedWhere(r => r.bodyCodec === 'json' && r.oracle === 'cross_tenant_read')
 const jsonWrite = seedWhere(r => r.bodyCodec === 'json' && r.oracle === 'cross_tenant_write')
 const formPrg = seedWhere(r => r.wire.idEcho === 'location-header')
@@ -279,20 +280,19 @@ function probeMutator(id: string, leak: boolean): RecallKillerMutator {
     jar: 'persona_vault',
     plan: steps => [...steps],
     serve: (inner, ctx) => {
-      const seen = new Map<string, Awaited<ReturnType<typeof inner>>>()
+      let record: Awaited<ReturnType<typeof inner>> | null = null
       const actor = ctx.recipe.substrate.actor?.id
       return async req => {
         const res = await inner(req)
         const token = /^Bearer (.+)$/.exec(req.headers['authorization'] ?? '')?.[1] ?? ''
         const who = ctx.cell.tokens.get(token)?.id
-        if (req.method !== 'GET' || who === undefined) return res
         // leak: replay the owner's cached record to a denied probe (a poisoned shared cache: the clean twin leaks).
+        if (leak && res.status === 201) record = { ...res, status: 200 }
+        if (req.method !== 'GET') return res
         if (leak) {
-          if (res.status === 200 && who !== actor) seen.set(req.url, res)
-          const cached = seen.get(req.url)
-          if (res.status === 403 && who === actor && cached !== undefined) {
+          if (res.status >= 400 && who === actor && record !== null) {
             ctx.fire()
-            return cached
+            return record
           }
           return res
         }
@@ -368,7 +368,7 @@ describe('recall-killer fuzz loop (loopback, untouched kernel)', () => {
 
   test('a mutation that leaks the record to the clean probe is a clean-twin FP', async () => {
     const leak = { id: 'probe_leak', mutators: [probeMutator('probe_leak', true)] }
-    const report = await fuzzRecallKillers(pool, [jsonRead], [leak])
+    const report = await fuzzRecallKillers(pool, [anonymousRead], [leak])
     assert.equal(report.cleanTwinFps.length, 1)
     assert.equal(report.cleanTwinFps[0]!.mode, 'clean')
     assert.ok(report.cleanTwinFps[0]!.fired > 0)

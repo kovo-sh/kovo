@@ -81,8 +81,16 @@ const unsealed = (reason: string): RoleRoundVerdict => ({
   reason,
 })
 
-/** The round sealed as the projector reads it, or why the seal refused it. */
-function sealRecordedRoleRound(round: RecordedRoleRound): AttestedRound | string {
+const sealRecordedRoleRound = ({ exchanges, probeId, marker }: RecordedRoleRound) =>
+  sealRecordedRound({ exchanges, probeId, canaries: marker === null ? [] : [marker] })
+
+/** The round sealed as an AuthZ projector reads it, or why the seal refused it. */
+export function sealRecordedRound(round: {
+  readonly exchanges: readonly IntraTenantRbacExchange[]
+  readonly probeId: string
+  /** The host canaries the round planted or sent, oldest first. */
+  readonly canaries: readonly string[]
+}): AttestedRound | string {
   const inOrder = [...round.exchanges].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
   const rawExchanges = inOrder.map(rawOf)
   const graph = buildEvidenceFactGraph({ exchanges: rawExchanges, mintedCanaries: [] })
@@ -107,6 +115,7 @@ function sealRecordedRoleRound(round: RecordedRoleRound): AttestedRound | string
       pathAndQuery: raw.pathAndQuery!,
       requestBody: raw.requestBody ?? undefined,
       status: e.status,
+      responseHeaders: e.responseHeaders ?? {},
       responseBody: raw.responseBody ?? '',
       rawRequestHeaders: e.requestHeaders ?? {},
       requestHeaders: e.requestHeaders ?? {},
@@ -128,7 +137,7 @@ function sealRecordedRoleRound(round: RecordedRoleRound): AttestedRound | string
     sessionCustody: 's0_immutable_vault',
     ledgerDispatches: ledger.map(x => x.ref),
   }
-  const canaries = round.marker === null ? [] : [round.marker as HostCanary]
+  const canaries = round.canaries as readonly HostCanary[]
   return {
     ...{ view, rawExchanges, universe, hops, ledger, probe, canaries, canaryLeaves: canaries },
     isRead: h => {

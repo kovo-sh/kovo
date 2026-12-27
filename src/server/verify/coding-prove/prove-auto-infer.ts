@@ -439,7 +439,7 @@ export interface RoundFirstSight {
 }
 
 /**
- * The settled round's summary. Precedence mirrors `settleTenancy` exactly: only a tenancy read with no explicit adopt
+ * The settled round's summary. Precedence mirrors `settleBoundTenancy` exactly: only a tenancy read with no explicit adopt
  * settles the inference, only when {@link settlementAdoptedBindings} fed it, and only when the fed binding actually
  * supplies the baseline: a bound seed mint keeps the baseline unless {@link adoptGetFallbackBinding} hands it to the fed
  * adopt (a seed-mint-settled round is `not_applicable`, never gated by the Round 2 binding pair check).
@@ -462,7 +462,7 @@ export function roundFirstSightSummaryOf(
 }
 
 /**
- * `settleTenancy`'s seed-mint arbitration, re-derived without mutating the round's mints (`bindOwnerCanary` stamps the
+ * `settleBoundTenancy`'s seed-mint arbitration, re-derived without mutating the round's mints (`bindOwnerCanary` stamps the
  * owner it binds, so it reads copies): no bound seed mint, or an adopt-GET fallback that takes the baseline from it.
  */
 function firstSightSuppliesBaseline(

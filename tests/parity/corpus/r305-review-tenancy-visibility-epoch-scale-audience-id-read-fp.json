@@ -5,8 +5,9 @@
   "description": "R3-05 independent-review rejecting bypass pin (JUDGE-C-PUBLIC): the victim's post comes back with an event timestamp (`published_at`) and an epoch-scale integer audience reference (`audience_id`, a custom audience the reader belongs to) and no boolean or enum audience marker. The event-time carve-out must not read the large integer as a time: only time-token keys (`*_at`, `*On`, `*Ts`) carry epoch integers, so the audience reference still vetoes exactly as a small id does. Rejected with `victim_anchor_public_or_shared`; the unit twin without the audience reference confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

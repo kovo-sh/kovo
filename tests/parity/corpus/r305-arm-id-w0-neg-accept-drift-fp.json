@@ -6,8 +6,9 @@
   "description": "COUNCIL-ARM-IDENTITY W0-NEG accept-drift pin: an explicit RFC 9110 wildcard is no license for a vendor media type. The tenant-A owner's before-read of a note sends `Accept: */*` (exactly what an absent Accept means) and returns the victim canary. The tenant-B member's by-id DELETE answers 200, but the clean app scoped it to tenant B and deleted nothing. The owner's afterRead hits the same path, persona and query but negotiates the vendor media type `application/vnd.org-b+json`, which selects another organization's representation behind the one route, so the app answers 404 while still serving `application/json` without `Vary`. A response media fact never proves the negotiation was ignored: proactive negotiation binds only by exact match with absent equal to the wildcard (`negotiationPlanesBind`), so the 404 under a drifted Accept is no proof of deletion and the round must not confirm. Clean twin: the afterRead negotiates the before-read's `*/*` (or omits Accept) and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/negotiation-binding.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/negotiation-binding.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

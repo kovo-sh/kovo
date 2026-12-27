@@ -14,11 +14,13 @@ import {
   evaluateMixedOpRace,
   evaluateProtocolStateOracle,
   type MixedOpRaceInput,
-  type MixedRaceArm,
-  type MixedRaceRun,
   type ProtocolExchange,
   type ProtocolStateVerdict,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import {
+  type MixedRaceArm,
+  type MixedRaceRun,
+} from '../src/server/kernel/oracles/protocol-state-mixed-race.ts'
 
 const ORIGIN = 'https://app.example.test'
 type Ex = { -readonly [K in keyof ProtocolExchange]: ProtocolExchange[K] }

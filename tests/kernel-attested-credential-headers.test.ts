@@ -13,7 +13,6 @@ import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { credKey } from '../src/server/kernel/support/request-credentials.ts'
-import { tenantHeaderSwaps } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
 import {
   ANTI_FORGERY_HEADER_NAMES,
   NON_CREDENTIAL_SHAPING_HEADERS,
@@ -26,7 +25,6 @@ import {
 
 const ORIGIN = 'http://127.0.0.1'
 const TOKEN_HDR = 'api_access_token'
-const SMUGGLED = ['x-tenant-id', 'x-role', 'next-action', 'accept'] as const
 
 function facts(...raws: Array<Omit<RawFactExchangeInput, 'seq' | 'method' | 'origin'>>) {
   const graph = buildEvidenceFactGraph({
@@ -99,58 +97,6 @@ test('c49: attested auth header is excluded from parity; clean twin with distinc
   assert.equal(nonCredHeadersMatch(a, b), true)
   assert.notEqual(credKey(a), credKey(b), 'distinct attested tokens are distinct principals')
   assert.notEqual(credKey(a), '')
-})
-
-test('c49_fp_shaping_header_smuggle: smuggled shaping names never become credentials (fail-closed)', () => {
-  const att = [TOKEN_HDR, ...SMUGGLED]
-  for (const h of SMUGGLED) {
-    const [a, b] = pair(
-      { [TOKEN_HDR]: 'tok-owner', [h]: 'value-a' },
-      { [TOKEN_HDR]: 'tok-member', [h]: 'value-b' },
-      att,
-      att,
-    )
-    assert.deepEqual(
-      a.attestedAuthHeaders,
-      [TOKEN_HDR],
-      `${h} must be filtered from the attestation`,
-    )
-    assert.equal(nonCredHeadersMatch(a, b), false, `${h} difference must fail parity`)
-    assert.equal(exchangeAuthHeaderPredicate(a)(h), false)
-    // credKey projects credentials only: the smuggled header never splits or forges a principal.
-    const [c] = pair({ [TOKEN_HDR]: 'tok-owner', [h]: 'value-b' }, {}, att, att)
-    assert.equal(credKey(a), credKey(c!))
-  }
-  // Tenant-context header swaps are still counted (never ignored as a credential).
-  const [ta, tb] = pair(
-    { [TOKEN_HDR]: 'tok-owner', 'x-tenant-id': 'tenant-a' },
-    { [TOKEN_HDR]: 'tok-owner', 'x-tenant-id': 'tenant-b' },
-    att,
-    att,
-  )
-  assert.equal(tenantHeaderSwaps(ta, tb, 'tenant-a', 'tenant-b'), 1)
-  // A smuggled role selector differing between context-swap arms is a non-tenant difference: misaligned.
-  const [ra, rb] = pair(
-    { [TOKEN_HDR]: 'tok-owner', 'x-role': 'member' },
-    { [TOKEN_HDR]: 'tok-owner', 'x-role': 'admin' },
-    att,
-    att,
-  )
-  assert.equal(tenantHeaderSwaps(ra, rb, 'tenant-a', 'tenant-a'), -1)
-  // An anonymous request carrying only smuggled "attested" shaping headers stays anonymous.
-  const [anon] = facts({
-    exchangeId: 'anon',
-    pathAndQuery: '/api/projects/p1',
-    actorPersona: null,
-    requestHeaders: { 'x-tenant-id': 'tenant-a', 'x-role': 'admin', accept: 'application/json' },
-    attestedAuthHeaders: [...SMUGGLED],
-  })
-  assert.equal(anon!.hasAuthHeaders, false)
-  assert.equal(anon!.isAnonymous, true)
-  // A hand-built fact bypassing the builder cannot smuggle a shaping header into the predicate either.
-  const forged = { ...ta, attestedAuthHeaders: ['x-tenant-id', TOKEN_HDR] } as FactExchange
-  assert.equal(exchangeAuthHeaderPredicate(forged)('x-tenant-id'), false)
-  assert.equal(exchangeAuthHeaderPredicate(forged)(TOKEN_HDR), true)
 })
 
 test('c49_fp_one_sided_header_drop: one-sided x-mode fails parity; attested auth header is never anonymous', () => {

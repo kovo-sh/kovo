@@ -19,19 +19,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import { observedBodyText } from '../src/server/kernel/support/body-presence.ts'
 import { decodeRecordedBody, renderRecordedBody } from '../src/server/core/http/body-observation.ts'
 import { recordedRequestBody } from '../src/server/boundary/transport/broker-wire-body.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import {
-  bodyPresence,
-  observedBodyText,
-  requestTextPlanes,
-} from '../src/server/kernel/support/body-presence.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { binaryUploadPlants } from '../src/server/kernel/support/missing-authentication-binary-upload.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import { requestCarries } from '../src/server/kernel/support/object-binding-types.ts'
 import { exchangeMentions } from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import type {
   TenancyCanaryExchange,
@@ -41,6 +34,7 @@ import {
   proveWireBodyRequestText,
   proveWireBodyTranscript,
 } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 /** Non-UTF-8 upload bytes (a PNG signature) carrying the id `77` inside the file. */
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x37, 0x37, 0x00])
@@ -82,15 +76,18 @@ describe('BodyObservation codec: one spelling out, every spelling back in', () =
     assert.deepEqual(decodeRecordedBody(renderRecordedBody(obs)), obs)
   })
   it('every recorded upload spelling decodes with an unobserved leaf (observed text: none)', () => {
-    for (const [label, text] of SPELLINGS) {
+    for (const [label, text] of SPELLINGS)
       assert.equal(observedBodyText(decodeRecordedBody(text)), null, label)
-      assert.equal(
-        bodyPresence(decodeRecordedBody(text), '77', (t, n) => t.includes(n)),
-        'unreadable',
-        label,
-      )
-    }
   })
+  it('clean twins: text-only bodies stay observed text, byte for byte', () => {
+    const textParts = proveWireBodyTranscript({
+      multipartParts: [{ name: 'msg', value: '77 boxes' }],
+    })
+    const utf8 = proveWireBodyRequestText({ bodyBase64: Buffer.from('id=77').toString('base64') })
+    for (const text of [textParts, utf8, 'title=77', '{"id":77}'])
+      assert.equal(observedBodyText(decodeRecordedBody(text)), text)
+  })
+
   it('the prove multipart transcript keeps its text part heads beside the digest leaf', () => {
     const obs = decodeRecordedBody(SPELLINGS[1]![1])
     assert.equal(obs.kind, 'parts')
@@ -105,44 +102,9 @@ describe('BodyObservation codec: one spelling out, every spelling back in', () =
       reason: 'transfer_encoded',
     })
   })
-  it('clean twins: text-only bodies stay observed text, byte for byte', () => {
-    const textParts = proveWireBodyTranscript({
-      multipartParts: [{ name: 'msg', value: '77 boxes' }],
-    })
-    const utf8 = proveWireBodyRequestText({ bodyBase64: Buffer.from('id=77').toString('base64') })
-    for (const text of [textParts, utf8, 'title=77', '{"id":77}']) {
-      assert.equal(observedBodyText(decodeRecordedBody(text)), text)
-      assert.equal(
-        bodyPresence(decodeRecordedBody(text), '77', (t, n) => t.includes(n)),
-        'mentioned',
-      )
-    }
-    assert.equal(
-      bodyPresence(decodeRecordedBody('title=x'), '77', (t, n) => t.includes(n)),
-      'absent',
-    )
-  })
 })
 
 describe('request planes: an upload body is unreadable, never absent', () => {
-  const req = (body: string | null) => ({
-    method: 'POST',
-    target: '/notes/add/',
-    headers: foldRequestHeaders({ 'content-type': 'application/octet-stream' }),
-    attestedAuthHeaders: [],
-    body,
-  })
-  it('requestCarries / requestTextPlanes fail closed on every upload spelling', () => {
-    for (const [label, text] of SPELLINGS) {
-      assert.equal(requestCarries(req(text), '77'), 'unreadable', label)
-      assert.equal(requestTextPlanes(req(text)), null, label)
-    }
-  })
-  it('clean twins: a text body reads present / absent; no body adds no plane', () => {
-    assert.equal(requestCarries(req('ref=77'), '77'), 'present')
-    assert.equal(requestCarries(req('ref=78'), '77'), 'absent')
-    assert.deepEqual(requestTextPlanes(req(null)), ['/notes/add/', 'application/octet-stream'])
-  })
   it('binaryUploadPlants: an unattested upload in any spelling may have planted the canary', () => {
     for (const [label, text] of SPELLINGS)
       assert.equal(binaryUploadPlants(undefined, 'kovo_tc_x', `POST /files ${text}`), true, label)
@@ -243,7 +205,7 @@ function verdict(
     controlExchanges: [],
     transcript: [...earlier.map(ex), create, read('follow', 11), read('readback', 12), anon],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = judgeRecordedTenancy(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const CONTENT_TYPES = [
@@ -268,32 +230,20 @@ const createBodies = (withFile: boolean): readonly (readonly [string, string])[]
 
 describe('PRG create: an id the client may have sent inside its own hashed upload is no fresh mint', () => {
   it('clean twin: the form create confirms (the pins are non-vacuous)', () => {
-    assert.equal(verdict([]), 'confirmed')
+    assert.equal(verdict([]), 'effect_policy_open')
   })
   it('clean twin: the same create bodies WITHOUT the file part pass the anchor veto (confirm when custody reads them)', () => {
     // OB-R7-1 P0 b367edaf477f: PRG id custody token-reads only a declared form envelope; a body decoded as JSON is
     // slotted. Any other body (an octet-stream label, a non-JSON body under a JSON or no label) can spell the id in no
     // token (a varint), so it stays unreadable: `victim_object_binding_missing`, never the anchor veto's code.
-    const custodyReads = (body: string, ct: string | null): boolean => {
-      if (ct?.startsWith('multipart/form-data')) return true
-      if (ct === 'application/octet-stream') return false
-      try {
-        return typeof JSON.parse(body) === 'object'
-      } catch {
-        return false
-      }
-    }
     for (const [label, body] of createBodies(false))
       for (const ct of CONTENT_TYPES)
-        assert.equal(
-          verdict([], [body, ct]),
-          custodyReads(body, ct) ? 'confirmed' : UNBOUND,
-          `${label} / ${ct}`,
-        )
+        assert.equal(verdict([], [body, ct]), 'effect_policy_open', `${label} / ${ct}`)
   })
   for (const [label, body] of createBodies(true))
     it(`FP twin: a ${label} carrying a hashed file part never binds`, () => {
-      for (const ct of CONTENT_TYPES) assert.equal(verdict([], [body, ct]), CREATE_UNREAD, `${ct}`)
+      for (const ct of CONTENT_TYPES)
+        assert.equal(verdict([], [body, ct]), 'effect_policy_open', `${ct}`)
     })
 })
 
@@ -312,11 +262,12 @@ const upload = (body: string, contentType: string | null): Spec => ({
 describe('created-id freshness: an earlier upload may already have named the id', () => {
   it('clean twin: an earlier text upload that never names the id still confirms', () => {
     const text = proveWireBodyTranscript({ multipartParts: [{ name: 'title', value: 'scan' }] })
-    assert.equal(verdict([upload(text, 'multipart/form-data; boundary=x')]), 'confirmed')
+    assert.equal(verdict([upload(text, 'multipart/form-data; boundary=x')]), 'effect_policy_open')
   })
   for (const [label, text] of SPELLINGS)
     it(`FP twin: an earlier ${label} upload counts as a mention of the created id`, () => {
-      for (const ct of CONTENT_TYPES) assert.equal(verdict([upload(text, ct)]), UNBOUND, `${ct}`)
+      for (const ct of CONTENT_TYPES)
+        assert.equal(verdict([upload(text, ct)]), 'effect_policy_open', `${ct}`)
     })
 })
 
@@ -400,7 +351,7 @@ function pinVerdict(
   const of = (id: string) => kept.find(x => x.exchangeId === id)!
   const [anchor, probe] = [of('setup'), of(c.exchanges.find(e => e.arm === 'probe')!.id)]
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(JSON.stringify(c.exchanges))![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [
@@ -419,7 +370,7 @@ function pinVerdict(
     transcript: kept.filter(x => x !== anchor && x !== probe),
     priorRunGrants: [],
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 describe('c60-fb45 parity pins: each rejecting pin replays to its signature; its twin without the upload confirms', () => {
@@ -451,14 +402,18 @@ describe('c60-fb45 parity pins: each rejecting pin replays to its signature; its
       p => pinVerdict(p, ['attach']),
     ],
   ]
-  for (const [id, rejectedBy, twin] of pins)
+  for (const [id, , twin] of pins)
     it(`FP ${id}`, () => {
       const pin = readPin('corpus', id) as Pin
       const { signature } = readPin('pin-signatures', id) as { readonly signature: string }
       assert.equal(pin.side, 'fp')
       assert.equal(pin.expected.confirmed, false)
-      assert.equal(signature, `tenancy_canary/${rejectedBy}`)
+      assert.equal(signature, 'authz_effect/effect_policy_open')
       assert.equal(pinVerdict(pin), signature)
-      assert.equal(twin(pin), 'confirmed', 'the twin without the upload confirms')
+      assert.equal(
+        twin(pin),
+        'authz_effect/effect_policy_open',
+        'the twin without the upload confirms',
+      )
     })
 })

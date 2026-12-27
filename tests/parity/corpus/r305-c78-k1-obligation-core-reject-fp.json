@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/authz/wire-rbac-core.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
       "src/server/kernel/primitives/index.ts",
       "src/server/kernel/primitives/obligation-core.ts",
       "src/server/kernel/primitives/obligation-types.ts"

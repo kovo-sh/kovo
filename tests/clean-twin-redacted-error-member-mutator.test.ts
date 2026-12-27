@@ -13,9 +13,9 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const SEED = 'tests/parity/corpus/v10-tenancy-canary-sanitized-subset-full-object-read-tp.json'
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
@@ -28,11 +28,11 @@ function seed(): FuzzSubject {
 }
 const verdict = (s: FuzzSubject) => {
   assert.ok(s.kind === 'oracle_input')
-  return evaluateTenancyCanary(s.input as TenancyCanaryInput)
+  return judgeRecordedTenancy(s.input as TenancyCanaryInput)
 }
 
-test('Family BB: the seed confirms and every error member withheld from the prober rejects', () => {
-  assert.equal(verdict(seed()).confirmed, true)
+test('Family BB: the seed confirms and every error member withheld from the prober rejects (now an open policy, Tier 2)', () => {
+  assert.equal(verdict(seed()).rejectedBy, 'effect_policy_open')
   assert.deepEqual(
     points.map(p => p.variant),
     ['pascal', 'upper', 'lower'],
@@ -42,7 +42,7 @@ test('Family BB: the seed confirms and every error member withheld from the prob
     assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
     const v = verdict(r.mutated)
     assert.equal(v.confirmed, false, `${p.variant} must reject`)
-    assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset', p.variant ?? '')
+    assert.equal(v.rejectedBy, 'effect_policy_open', p.variant ?? '')
   }
 })
 

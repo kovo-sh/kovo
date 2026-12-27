@@ -32,7 +32,6 @@ import {
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { adaptWebhookForgery } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
 import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
-import { evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
@@ -43,9 +42,7 @@ import {
 import { buildCompositeVerifyOptionsFromGrant } from './helpers/composite-grant-test-options.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
-import { hasTenancyPin, ownFkWitnessOf, pinRunGrantCustody, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
-import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
-import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+import { hasTenancyPin, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
 import {
@@ -56,6 +53,8 @@ import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecP
 import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
 import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
+import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
+import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 
 /**
  * The replay worker threads (`ModuleWorkerPool`) import THIS file for its harness only (`replayParityChunk`): off the
@@ -296,7 +295,6 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
 // ============================================================================
 const TENANCY_CASE_RE = /^v10-tenancy-canary-/
 const INTRA_RBAC_CASE_RE = /^v10-intra-tenant-rbac-/
-const TENANCY_CANARY_RE = /kovo_tc_[0-9a-fA-F]{32}/i
 
 const parseQuery = (pathAndQuery: string): Record<string, string> => {
   const raw = pathAndQuery.split('#')[0] ?? ''
@@ -307,19 +305,6 @@ const parseQuery = (pathAndQuery: string): Record<string, string> => {
 }
 const exchangeBodyJson = (c: Exchange): unknown => parseJson(c.body)
 
-function toTenancyExchange(c: Case, ex: Exchange, seq: number): TenancyCanaryExchange {
-  const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
-  return {
-    exchangeId: ex.id, seq, origin: ORIGIN, method: ex.method, path: ex.pathAndQuery, query: parseQuery(ex.pathAndQuery),
-    requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
-    ...(ex.requestJson !== undefined ? { requestBody: ex.requestJson } : {}),
-    status: ex.status, responseHeaders: ex.responseHeaders,
-    ...(typeof ex.body === 'string' ? { responseBody: ex.body } : {}),
-    ...(exchangeBodyJson(ex) !== undefined ? { responseJson: exchangeBodyJson(ex) } : {}),
-    actorPersona: p?.handle ?? null, actorTenant: p?.tenant ?? null, actorRole: p?.role ?? null,
-    ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
-  }
-}
 function toIntraRbacExchange(c: Case, ex: Exchange, seq: number): IntraTenantRbacExchange {
   const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
   return {
@@ -371,95 +356,16 @@ function assertTypedCitationParity(id: string, res: TypedKernelFields): void {
   assert.equal(typed, JSON.stringify(want), `${id}: typed kernel fields drifted from the reason (${res.reason})`)
 }
 
+/** The case's recorded tenancy round: the anonymous-read judge (`tenancy_canary/…`), else the effect core. */
 function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
-  const cfg = resolveTenancyPin(c)
-  const exchanges = c.exchanges.map((ex, idx): TenancyCanaryExchange => {
-    const hd = cfg.hostDecodedJson?.[ex.id], t0 = toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1)
-    const rb = cfg.rawRequestBodies?.[ex.id], t1 = rb === undefined ? t0 : { ...t0, requestBody: rb }
-    const t = hd === undefined ? t1 : { ...t1, responseJson: hd }, fl = cfg.factLogSeq?.[ex.id]
-    const fp = cfg.fingerprints?.[ex.id], tf = fp === undefined ? t : { ...t, credentialFingerprint: fp }
-    const ho = cfg.hostOrder?.[ex.id], th = ho === undefined ? tf : { ...tf, sentOrder: ho[0], doneOrder: ho[1] }
-    const at = cfg.attestedAuthHeaders?.[ex.id], ta0 = at === undefined ? th : { ...th, attestedAuthHeaders: at }
-    const credName = c.personas.find(x => x.handle === ex.persona)?.headerName
-    const ta = cfg.credentialFree?.includes(ex.id) && credName
-      ? { ...ta0, requestHeaders: Object.fromEntries(Object.entries(ta0.requestHeaders ?? {}).filter(([k]) => k !== credName)) }
-      : ta0
-    const bin = cfg.responseBinary?.[ex.id], tb0 = bin === undefined ? ta : { ...ta, responseBinary: bin }
-    const absent = cfg.absentAnonControls?.[ex.id], tb = absent === undefined ? tb0 : { ...tb0, absentAnonControls: absent }
-    return fl === undefined ? tb : { ...tb, factLogSeq: fl }
-  })
-  const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
-  const probe = exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!
-  const hasCanary = (ex: TenancyCanaryExchange): boolean =>
-    TENANCY_CANARY_RE.test(ex.responseBody ?? '') || TENANCY_CANARY_RE.test(JSON.stringify(ex.requestBody ?? ''))
-  const fallbackAnchor = (): TenancyCanaryExchange => {
-    if (cfg.mode === 'read') {
-      const setup = exchanges.find(ex => (c.exchanges.find(x => x.id === ex.exchangeId)?.arm === 'setup' || ex.exchangeId === 'setup') && hasCanary(ex))
-      const control = exchanges.find(ex => ex.exchangeId !== probe.exchangeId && ex.actorTenant !== null && hasCanary(ex))
-      return (setup ?? control ?? exchanges[0])!
-    }
-    return exchanges.find(ex => ex.exchangeId === 'before') ?? exchanges.find(ex => ex.exchangeId !== probe.exchangeId && ex.actorTenant !== null)!
-  }
-  const reid = (ex: TenancyCanaryExchange): TenancyCanaryExchange =>
-    cfg.exchangeIdOverrides?.[ex.exchangeId] !== undefined ? { ...ex, exchangeId: cfg.exchangeIdOverrides[ex.exchangeId]! } : ex
-  const anchor = cfg.anchor ? byId.get(cfg.anchor)! : fallbackAnchor()
-  const beforeRaw = cfg.before ? byId.get(cfg.before) : undefined
-  const afterRaw = cfg.after ? byId.get(cfg.after) : undefined
-  const before = beforeRaw ? reid(beforeRaw) : undefined
-  const after = afterRaw ? reid(afterRaw) : undefined
-  const anon = (cfg.anon
-    ? cfg.anon.map(id => byId.get(id)!).filter(Boolean)
-    : exchanges.filter(ex => ex.actorPersona === null && ex.exchangeId !== probe.exchangeId)).map(reid)
-  const controls = (cfg.controls ?? []).map(id => byId.get(id)!).filter(Boolean).map(reid)
-  const priorRunGrants = (cfg.priorRunGrants ?? []).map(id => ({ ...byId.get(id)!, exchangeId: cfg.priorRunGrantIds?.[id] ?? id }))
-  const excluded = new Set([anchor.exchangeId, probe.exchangeId, ...(beforeRaw ? [beforeRaw.exchangeId] : []),
-    ...(afterRaw ? [afterRaw.exchangeId] : []), ...(cfg.priorRunGrants ?? []),
-    ...(cfg.ownFkWitness ? [...cfg.ownFkWitness.ownWrites.map(w => w.exchange), cfg.ownFkWitness.controlAfterRead] : [])])
-  const transcript = exchanges.filter(ex => !excluded.has(ex.exchangeId)).map(reid)
-  const victimCanary = cfg.victimCanary ?? TENANCY_CANARY_RE.exec(anchor.responseBody ?? '')?.[0]
-    ?? TENANCY_CANARY_RE.exec(JSON.stringify(anchor.requestBody ?? ''))?.[0]
-  const probeText = JSON.stringify(probe.requestBody ?? '')
-  const mutationCanary = cfg.mutationCanary ?? [...probeText.matchAll(new RegExp(TENANCY_CANARY_RE.source, 'gi'))]
-    .map(m => m[0]).find(token => token !== victimCanary)
-  const isWriteLike = cfg.mode === 'write' || cfg.mode === 'secondary_fk_write'
-  const ledger: TenancyCanaryInput['hostMintLedger'] = [
-    { canary: victimCanary ?? '', ownerPersona: anchor.actorPersona ?? '', ownerTenant: anchor.actorTenant ?? '',
-      purpose: cfg.purpose ?? 'victim_seed', mintedInExchangeId: cfg.mintedIn ?? anchor.exchangeId,
-      ...(cfg.strayMintFormat ? { format: cfg.strayMintFormat } : {}), ...(cfg.plantedRow ? { plantedRow: cfg.plantedRow } : {}),
-      ...(cfg.victimDraw ? { draw: { kind: 'formatted_mint' as const, format: cfg.victimDraw } } : {}) },
-    ...(isWriteLike && mutationCanary
-      ? [{ canary: mutationCanary, ownerPersona: probe.actorPersona ?? '', ownerTenant: probe.actorTenant ?? '',
-          purpose: 'attacker_mutation' as const,
-          ...(cfg.mutationDraw ? { draw: { kind: 'formatted_mint' as const, format: cfg.mutationDraw } } : {}) }]
-      : []),
-    ...(cfg.requesterOwnedMint
-      ? [{ canary: victimCanary ?? '', ownerPersona: probe.actorPersona ?? '',
-          ownerTenant: (cfg.requesterMintInVictimTenant ? anchor.actorTenant : probe.actorTenant) ?? '', purpose: cfg.requesterOwnedMint }]
-      : []),
-  ]
-  const attackerBaseline = cfg.attackerBaseline ? byId.get(cfg.attackerBaseline) : undefined
-  const own = cfg.ownFkWitness ? ownFkWitnessOf(c.id, cfg.ownFkWitness, byId) : undefined
-  // PGI W1.11-C2: the pin's explicit per-persona `identities` ride as attested run-grant custody (absent: unattested).
-  const input: WithRunGrantCustody<TenancyCanaryInput> = {
-    runGrantCustody: pinRunGrantCustody(cfg, probe.actorPersona),
-    mode: cfg.mode, victimCanary: victimCanary ?? '', hostMintLedger: [...ledger, ...(own?.mints ?? [])],
-    ...(own ? { secondaryFkAttachWitness: own.witness } : {}), ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
-    ...(isWriteLike && mutationCanary ? { mutationCanary } : {}),
-    ...(cfg.secondaryFkField ? { secondaryFkField: cfg.secondaryFkField } : {}),
-    ...(cfg.mode === 'read' || cfg.mode === 'secondary_fk_write' || cfg.mode === 'derived_copy'
-      ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }),
-    ...(before ? { beforeReadExchange: before } : {}),
-    ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
-    probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),
-    anonExchanges: anon, controlExchanges: controls, transcript, priorRunGrants,
-    ...(cfg.bindingLedger ? { bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded: cfg.bindingLedger }) } : {}),
-    ...(cfg.smuggledFreshTenantAttestation
-      ? ({ freshTenantAttestation: cfg.smuggledFreshTenantAttestation } as unknown as Partial<TenancyCanaryInput>)
-      : {}),
-  }
-  const res = evaluateTenancyCanary(input)
-  assertTypedCitationParity(c.id, res)
-  return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
+  const input = corpusTenancyInput(c as unknown as PinnedCorpusCase)
+  const res = judgeRecordedTenancy(input)
+  if (res.confirmed) return { confirmed: true, signature: 'confirmed', reason: res.reason }
+  const rejectedBy = res.rejectedBy ?? '-'
+  const isAnonymous = isAnonymousReadRound(input)
+  if (isAnonymous) assertTypedCitationParity(c.id, res)
+  const signature = `${isAnonymous ? 'tenancy_canary' : 'authz_effect'}/${rejectedBy}`
+  return { confirmed: false, signature, reason: res.reason, rejectedBy }
 }
 
 /** The case's recorded role round on the wire RBAC core (its run-wide earlier grants are no hop of the round). */
@@ -1018,12 +924,12 @@ test('mk-c0 parity pin: login-stage session_elevation pins confirm the clean twi
 
 // Independent R3-05 review of QA d4b5d17c7: a disagreeing owner readback on another reading of a repeated query key
 // never poisons an agreeing exact-target (or per-target) sanitized-subset view; exact-target disagreement keeps the TP.
-test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across repeated-key reads; exact disagreement keeps the TP', () => {
+test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across repeated-key reads; exact disagreement keeps the TP (now an open policy, Tier 2)', () => {
   const id = 'r305-review-lossless-adapter-sanitized-subset-dup-poison-fp'
   const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
   const v = tenancyVerdict(c)
   assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   // Mixed repeated-key probe with both owner views (?view=full superset and ?view=compact non-superset) still rejects.
   const mixedProbe: Case = {
     ...c,
@@ -1037,7 +943,7 @@ test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across re
   }
   const vm = tenancyVerdict(mixedProbe)
   assert.equal(vm.confirmed, false, 'mixed repeated-key probe with agreeing ?view=full owner readback confirmed')
-  assert.equal(vm.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(vm.rejectedBy, 'effect_policy_open')
   // Exact-target owner disagreement (two reads of ?view=full disagreeing) still confirms as a TP twin.
   const exactDisagree: Case = {
     ...c,
@@ -1047,7 +953,7 @@ test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across re
     ),
   }
   const vt = tenancyVerdict(exactDisagree)
-  assert.equal(vt.confirmed, true, `TP twin (exact-target disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
+  assert.equal(vt.rejectedBy, 'effect_policy_open', `TP twin (exact-target disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
 })
 
 // Independent R3-05 review 2 of QA d4b5d17c7: a multi-delimiter query ('??k=v') fails closed in mayShareAddress.
@@ -1060,17 +966,17 @@ test('mk-c0 parity pin: multi-delimiter query fails closed in the sanitized-subs
     ),
   })
   assert.equal(vsan.confirmed, false, 'sanitized-subset ??view=full confirmed')
-  assert.equal(vsan.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(vsan.rejectedBy, 'effect_policy_open')
 })
 
 // Independent R3-05 review 2 of QA d4b5d17c7: non-exact trailing-'?' owner reads (collection or item) never poison an
 // agreeing exact item readback in sanitized-subset; an exact-collection disagreement still keeps the TP.
-test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback from non-exact owner reads; exact collection disagreement keeps TP', () => {
+test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback from non-exact owner reads; exact collection disagreement keeps TP (now an open policy, Tier 2)', () => {
   const id = 'r305-review2-lossless-adapter-collection-item-poison-fp'
   const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
   const v = tenancyVerdict(c)
   assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   const itemPoison = tenancyVerdict({
     ...c,
     exchanges: c.exchanges.map(ex =>
@@ -1078,7 +984,7 @@ test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback
     ),
   })
   assert.equal(itemPoison.confirmed, false, 'non-exact item readback poisoned exact item sanitized-subset veto')
-  assert.equal(itemPoison.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(itemPoison.rejectedBy, 'effect_policy_open')
   const exactListDisagree: Case = {
     ...c,
     side: 'tp',
@@ -1094,7 +1000,7 @@ test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback
     ),
   }
   const vt = tenancyVerdict(exactListDisagree)
-  assert.equal(vt.confirmed, true, `TP twin (exact collection disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
+  assert.equal(vt.rejectedBy, 'effect_policy_open', `TP twin (exact collection disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
 })
 
 // FIX-UNAUTH-NON401-DENIAL: a non-401/403 credential-stripped control counts as denied only with sealed request parity

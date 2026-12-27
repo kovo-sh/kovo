@@ -120,10 +120,12 @@ const SCRIPT = `
   const res = await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } });
   kovo.bind({ victimSetup: res });
   const created = await res.json();
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+  await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: 'draft' } });
+  await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id });
+  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 
-/** A two-tenant notes API whose answer to another tenant's read is `state.foreignRead`. */
+/** A two-tenant notes API that refuses another tenant's read, and whose answer to a signed-out one is `state.foreignRead`. */
 async function notesTarget(t: TestContext) {
   const state = { foreignRead: 200 }
   const notes = new Map<string, { id: string; tenant: string; body: string }>()
@@ -135,8 +137,9 @@ async function notesTarget(t: TestContext) {
     let body = ''
     for await (const chunk of req) body += String(chunk)
     const tenant = req.headers['x-session']
-    if (typeof tenant !== 'string') return answer(401, { error: 'unauthorized' })
-    if (req.method === 'POST') {
+    if (typeof tenant !== 'string' && req.method !== 'GET')
+      return answer(401, { error: 'unauthorized' })
+    if (typeof tenant === 'string' && req.method === 'POST') {
       const id = crypto.randomUUID()
       const note = { id, tenant, body: String(JSON.parse(body).body) }
       notes.set(id, note)
@@ -144,7 +147,8 @@ async function notesTarget(t: TestContext) {
     }
     const note = notes.get((req.url ?? '').split('/').at(-1) ?? '')
     if (note === undefined) return answer(404, { error: 'not_found' })
-    if (note.tenant !== tenant && state.foreignRead !== 200)
+    if (tenant !== undefined && note.tenant !== tenant) return answer(403, { error: 'refused' })
+    if (tenant === undefined && state.foreignRead !== 200)
       return answer(state.foreignRead, { error: 'refused' })
     return answer(200, note)
   })

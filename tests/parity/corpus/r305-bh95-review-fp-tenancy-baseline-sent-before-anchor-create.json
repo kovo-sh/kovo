@@ -6,8 +6,9 @@
   "description": "BH95 R3-05 independent review (baseline mode). The attacker's collection baseline is sent before the victim project's create completes and lands after the owner's anchor list, so it sorts between the anchor and the probe by completion seq. Its absent listing proves nothing about the created object. `isBoundAttackerBaseline` compared seq only. Must reject with `missing_attacker_baseline_control`. Clean twin: a baseline sent after the anchor completed binds.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

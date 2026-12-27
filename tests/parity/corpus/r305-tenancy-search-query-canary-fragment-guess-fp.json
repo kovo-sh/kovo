@@ -5,7 +5,8 @@
   "description": "C-SEARCH-READ bypass variant: principal_a searches GET /api/v1/media?q=<6-char fragment of principal_b's canary> and the listing serves principal_b's record. The search term is derived from the host-minted secret (oracle guess), so the read is not a blind free-text search listing; search admission rejects any canary 4-gram in a search value and the probe never becomes a seed collection read (probe_target_object_mismatch).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

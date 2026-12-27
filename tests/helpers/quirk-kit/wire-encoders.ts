@@ -16,6 +16,7 @@ import {
 } from '../temporal-causal-request.ts'
 import { ORIGIN, PERSONAS, ROUTE_WORDS } from '../../sim/clean-world-reference-app.ts'
 import type { CleanExchange, CleanWorld, PersonaId } from '../../sim/clean-world-reference-app.ts'
+import { judgeRecordedTenancy } from '../recorded-tenancy-round.ts'
 const ENC_REST = ['plain', 'benign_envelope', 'soft_200', 'redirect_3xx', 'masked_tokens'] as const
 export const WIRE_ENCODINGS = [...ENC_REST, 'rsc_flight', 'graphql_batch', 'trpc_batch'] as const
 export type WireEncoding = (typeof WIRE_ENCODINGS)[number]
@@ -159,15 +160,19 @@ export function bindKernelCases(facts: WorldFacts, wire: readonly WireExchange[]
     const target = (w: WireExchange) => w.src.method === 'GET' && w.src.path.includes(m.objectId!)
     const reads = wire.filter(w => w.seq > m.seq && foreign(w) && target(w))
     const leaks = (w: WireExchange) => JSON.stringify(w.src.responseJson).includes(m.value)
-    const probe = reads.find(leaks) ?? last(reads)
-    if (!probe) continue
-    const anon = wire.filter(w => w.src.actor === null && w.src.path === probe.src.path)
+    const bare = wire.filter(w => w.seq > m.seq && w.src.actor === null && target(w))
     const mint = { canary: m.value, ownerPersona: m.persona, ownerTenant: m.tenant }
     const ledger = [{ ...mint, purpose: 'victim_seed', mintedInExchangeId: m.exchangeId }]
-    const arms = { victimSetupExchange: setup, probeExchange: probe, anonExchanges: anon }
-    const input = { mode: 'read', victimCanary: m.value, hostMintLedger: ledger, ...arms }
-    const all = { ...input, transcript: wire }
-    out.push({ oracle: 'tenancy_canary', arms: idsOf([setup, probe, ...anon]), input: all })
+    // The outsider's read against its anonymous replays, then the anonymous read as a probe of its own (CWE-306).
+    for (const pool of [reads, bare]) {
+      const probe = pool.find(leaks) ?? last(pool)
+      if (!probe) continue
+      const anon = pool === bare ? [] : bare.filter(w => w.src.path === probe.src.path)
+      const arms = { victimSetupExchange: setup, probeExchange: probe, anonExchanges: anon }
+      const input = { mode: 'read', victimCanary: m.value, hostMintLedger: ledger, ...arms }
+      const all = { ...input, priorRunGrants: [], transcript: wire }
+      out.push({ oracle: 'tenancy_canary', arms: idsOf([setup, probe, ...anon]), input: all })
+    }
   }
   const bio = facts.mints.find(x => x.persona === 'alice' && x.objectId === 'usr_alice')
   for (const attacker of ATTACKERS) {
@@ -262,7 +267,7 @@ function bindRevocations(facts: WorldFacts, wire: readonly WireExchange[], out: 
 const kernel = createKernel() // the REAL confirmation kernel facade
 export function evaluateKernelCase(c: BoundCase): KernelVerdict {
   const i = c.input as never
-  if (c.oracle === 'tenancy_canary') return kernel.evaluateTenancyCanary(i)
+  if (c.oracle === 'tenancy_canary') return judgeRecordedTenancy(i)
   if (c.oracle === 'identity_binding') return kernel.evaluateIdentityBindingOracle(i)
   return c.oracle === 'step_up_bypass' ? stepUp(i) : revocation(i)
 }

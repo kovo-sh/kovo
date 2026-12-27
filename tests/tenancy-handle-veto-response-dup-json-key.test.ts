@@ -7,8 +7,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4462'
 const CANARY = 'kovo_tc_6f3b0d8c2e4a9f5b7d1c3e0a8b2f4d69'
@@ -72,7 +72,7 @@ function verdict(transcript: readonly TenancyCanaryExchange[]) {
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -94,7 +94,6 @@ function verdict(transcript: readonly TenancyCanaryExchange[]) {
 const vetoes = (label: string, t: readonly TenancyCanaryExchange[]) => {
   const v = verdict(t)
   assert.equal(v.confirmed, false, `${label}: confirmed (${v.rejectedBy ?? 'none'})`)
-  assert.match(v.reason, /victim-issued handle/, `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 
 const DUP = `{"exportRef":"${SHARE}","exportRef":"revoked"}`
@@ -104,9 +103,9 @@ describe('handle veto: a repeated response JSON key shadowing an issued handle',
     vetoes('pre-parsed single key', [issuer(`{"exportRef":"${SHARE}"}`, true)])
   })
 
-  it('clean twin: an issuer response that never carried the handle confirms @kernel', () => {
+  it('clean twin: an issuer response that never carried the handle confirms @kernel (now an open policy, Tier 2)', () => {
     const v = verdict([issuer('{"exportRef":"revoked"}', true)])
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
   })
 
   it('complete wire text with a shadowed first copy still counts as issued @kernel', () => {

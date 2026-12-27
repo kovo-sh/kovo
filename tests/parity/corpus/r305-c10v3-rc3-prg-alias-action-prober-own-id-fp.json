@@ -5,8 +5,9 @@
   "description": "R3-05 independent review pin for C10V3-RC3 seam B (per-tenant id counter near-miss). Write mode over a server-rendered PRG create. The owner (tenant-b) submits a form create carrying the victim canary to `/partners/requests`, which answers `302 Location: /partners/requests/352`; the owner reads that page back and then (before-read) once more, each echoing the victim canary. Before the probe, the prober (tenant-a) reads its OWN same-id object on the alias route (`/requests/352`, a per-tenant counter hands it id 352 too). The prober then posts its mutation canary to the same-collection alias action `/requests/352/cancelation` (the exact route class the relaxation admits), and the owner's later read of the object page echoes the mutation canary. Because a non-owner named principal already addressed the id before the probe (foreign sighting), the alias action must not bind the victim object (`victim_object_binding_missing`). The twin, where the prober's earlier read is its digit-free list page instead, confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

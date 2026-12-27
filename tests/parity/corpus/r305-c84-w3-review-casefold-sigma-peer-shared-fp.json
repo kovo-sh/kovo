@@ -5,11 +5,11 @@
   "description": "R3-05 independent-review rejecting FP pin (C84-W3-CUSTODY-TENANCY): the migrated veto matcher (`servedCustodyMayHold`) must stay a superset of the exact substring match it replaced. Peer-isolation read between equal-tier members of one tenant: the victim creates a folder whose server-minted opaque id ends in a cased letter then a Greek capital sigma; the peer's own list omits it; a THIRD same-tenant member's 2xx listing (before the probe) spells the id verbatim immediately followed by a cased letter. JavaScript case folding is context-sensitive (word-final capital sigma folds to final sigma, medial to plain sigma), so the folded k2 carrier (`custodyWitness`, absence polarity) alone witnesses the id absent and lifts `shared_tenant_resource`, while the exact matcher (`rawResponseContainsCanary`, main) sights it. `servedCustodyMayHold` keeps the exact match as a conjunct and the oracle rejects. Clean twin (the third listing names an unrelated id) confirms. Run through evaluateTenancyCanary by tests/tenancy-custody-casefold-peer-shared.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-peer-binding.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/custody-token.ts"
     ],
     "classes": [

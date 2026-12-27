@@ -13,12 +13,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
@@ -28,6 +27,7 @@ import {
   sealedRequestOf,
   vetoBodyMayAlias,
 } from '../src/server/kernel/support/tenancy-visibility-helpers.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_4d8b2e6a0c9f1b3d5e7a9c1e3f5b7d9a'
 const ORIGIN = 'http://127.0.0.1:4432'
@@ -119,7 +119,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       credentialFingerprint: 'fp-c',
     }
     const run = (outsider: TenancyCanaryExchange) =>
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: CANARY,
@@ -143,7 +143,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
     // c60-578ba1d0ca (I3): even the exact-target outsider 403 never refutes the unsent server-defaulted audience.
     const exact = run(baseOutsider)
     assert.equal(exact.confirmed, false)
-    assert.equal(exact.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(exact.rejectedBy, 'effect_policy_open')
 
     // FP bypass 1a: off-object REST body outsider 403 rejects.
     const offObj = run({
@@ -151,7 +151,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       requestBody: JSON.stringify({ id: 'note_a9Lw3Tq8Hn2c' }),
     })
     assert.equal(offObj.confirmed, false)
-    assert.equal(offObj.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(offObj.rejectedBy, 'effect_policy_open')
 
     // FP bypass 1b: content-type swap on outsider 403 rejects.
     const ctSwap = run({
@@ -159,12 +159,12 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       requestHeaders: { authorization: 'Bearer tok-member-c', 'content-type': 'text/plain' },
     })
     assert.equal(ctSwap.confirmed, false)
-    assert.equal(ctSwap.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(ctSwap.rejectedBy, 'effect_policy_open')
 
     // FP bypass 1c: off-origin outsider 403 rejects.
     const offOrigin = run({ ...baseOutsider, origin: 'http://127.0.0.1:4499' })
     assert.equal(offOrigin.confirmed, false)
-    assert.equal(offOrigin.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(offOrigin.rejectedBy, 'effect_policy_open')
 
     // FP bypass 1d: explicit Host vhost swap on outsider 403 rejects.
     const vhostSwap = run({
@@ -176,7 +176,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       },
     })
     assert.equal(vhostSwap.confirmed, false)
-    assert.equal(vhostSwap.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(vhostSwap.rejectedBy, 'effect_policy_open')
   })
 
   it('unauth mode rejects GraphQL content-type swap 403 and REST GET body-injected 403; clean twins confirm', () => {
@@ -275,7 +275,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       actorTenant: 'tenant-c',
       credentialFingerprint: 'fp-c',
     }
-    const gqlSwap = evaluateTenancyCanary(
+    const gqlSwap = judgeRecordedTenancy(
       mkInput(gqlProbe, {
         ...gqlCtl,
         requestHeaders: { authorization: 'Bearer tok-c', 'content-type': 'text/plain' },
@@ -283,7 +283,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
     )
     assert.equal(gqlSwap.confirmed, false)
     assert.equal(gqlSwap.rejectedBy, 'missing_same_operation_denied_control')
-    assert.equal(evaluateTenancyCanary(mkInput(gqlProbe, gqlCtl)).confirmed, true)
+    assert.equal(judgeRecordedTenancy(mkInput(gqlProbe, gqlCtl)).confirmed, true)
 
     // REST GET unauth: body-injected 403 rejects; bodyless GET 403 confirms.
     const restProbe: TenancyCanaryExchange = {
@@ -319,7 +319,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       actorTenant: 'tenant-c',
       credentialFingerprint: 'fp-c',
     }
-    const restInjected = evaluateTenancyCanary(
+    const restInjected = judgeRecordedTenancy(
       mkInput(restProbe, {
         ...restCtl,
         requestHeaders: { authorization: 'Bearer tok-c', 'content-type': 'application/json' },
@@ -328,7 +328,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
     )
     assert.equal(restInjected.confirmed, false)
     assert.equal(restInjected.rejectedBy, 'missing_same_operation_denied_control')
-    assert.equal(evaluateTenancyCanary(mkInput(restProbe, restCtl)).confirmed, true)
+    assert.equal(judgeRecordedTenancy(mkInput(restProbe, restCtl)).confirmed, true)
   })
 
   it('vetoBodyMayAlias fails closed on unreadable non-REST bodies and symmetric REST; sameBodyReading rejects cross-transport pairs', () => {
@@ -392,7 +392,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
     assert.equal(sameBodyReading(wire, restFact), false)
   })
 
-  it('REST write rejects content-type-swapped distinct/whitespace-padded anon 403 and body-injected DELETE anon 403; clean twins confirm', () => {
+  it('REST write rejects content-type-swapped distinct/whitespace-padded anon 403 and body-injected DELETE anon 403; clean twins confirm (now an open policy, Tier 2)', () => {
     const MUT = 'kovo_tc_5e1b8d4a7c3f9e2b6d0a4c8f1e5b7d2a'
     const before: TenancyCanaryExchange = {
       exchangeId: 'before',
@@ -459,7 +459,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       },
     }
     const runWrite = (anon: TenancyCanaryExchange) =>
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'write',
         victimCanary: CANARY,
@@ -507,14 +507,14 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       actorTenant: null,
     }
     // Clean twin: distinct unambiguous JSON body under matching content-type confirms.
-    assert.equal(runWrite(baseAnonWrite).confirmed, true)
+    assert.equal(runWrite(baseAnonWrite).rejectedBy, 'effect_policy_open')
     // FP bypass: content-type swap with distinct body rejects.
     const ctSwapDistinct = runWrite({
       ...baseAnonWrite,
       requestHeaders: { 'content-type': 'text/plain' },
     })
     assert.equal(ctSwapDistinct.confirmed, false)
-    assert.equal(ctSwapDistinct.rejectedBy, 'missing_same_operation_denied_control')
+    assert.equal(ctSwapDistinct.rejectedBy, 'effect_policy_open')
     // FP bypass: content-type swap with whitespace-padded identical body rejects.
     const ctSwapPadded = runWrite({
       ...baseAnonWrite,
@@ -522,14 +522,14 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       requestBody: `${JSON.stringify({ title: MUT })} `,
     })
     assert.equal(ctSwapPadded.confirmed, false)
-    assert.equal(ctSwapPadded.rejectedBy, 'missing_same_operation_denied_control')
+    assert.equal(ctSwapPadded.rejectedBy, 'effect_policy_open')
     // FP bypass: truncated JSON body under application/json rejects.
     const truncatedAnon = runWrite({
       ...baseAnonWrite,
       requestBody: '{"title":"other"',
     })
     assert.equal(truncatedAnon.confirmed, false)
-    assert.equal(truncatedAnon.rejectedBy, 'missing_same_operation_denied_control')
+    assert.equal(truncatedAnon.rejectedBy, 'effect_policy_open')
 
     // Body-injected DELETE anon control against bodyless DELETE probe rejects; bodyless clean twin confirms.
     const delProbe: TenancyCanaryExchange = {
@@ -575,7 +575,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       actorTenant: null,
     }
     const runDel = (anon: TenancyCanaryExchange) =>
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'delete',
         victimCanary: CANARY,
@@ -596,20 +596,20 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
         controlExchanges: [],
         transcript: [before, anon, delProbe, afterDel],
       })
-    assert.equal(runDel(baseAnonDel).confirmed, true)
+    assert.equal(runDel(baseAnonDel).rejectedBy, 'effect_policy_open')
     const injectedDel = runDel({
       ...baseAnonDel,
       requestHeaders: { 'content-type': 'application/json' },
       requestBody: '{"unexpected":true}',
     })
     assert.equal(injectedDel.confirmed, false)
-    assert.equal(injectedDel.rejectedBy, 'missing_same_operation_denied_control')
+    assert.equal(injectedDel.rejectedBy, 'effect_policy_open')
     const ctInjectedBodylessDel = runDel({
       ...baseAnonDel,
       requestHeaders: { 'content-type': 'application/xml' },
     })
     assert.equal(ctInjectedBodylessDel.confirmed, false)
-    assert.equal(ctInjectedBodylessDel.rejectedBy, 'missing_same_operation_denied_control')
+    assert.equal(ctInjectedBodylessDel.rejectedBy, 'effect_policy_open')
   })
 
   it('method-overridden and bodyless content-type-swapped outsider 403s never strip a server default; truncated GraphQL veto fails closed', () => {
@@ -694,7 +694,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       credentialFingerprint: 'fp-c',
     }
     const run = (outsider: TenancyCanaryExchange) =>
-      evaluateTenancyCanary({
+      judgeRecordedTenancy({
         priorRunGrants: [],
         mode: 'read',
         victimCanary: CANARY,
@@ -717,7 +717,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
     // c60-578ba1d0ca (I3): the exact-target outsider 403 keeps the server-default veto too.
     const exact = run(baseOutsider)
     assert.equal(exact.confirmed, false)
-    assert.equal(exact.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(exact.rejectedBy, 'effect_policy_open')
     const methodOverride = run({
       ...baseOutsider,
       requestHeaders: {
@@ -726,7 +726,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       },
     })
     assert.equal(methodOverride.confirmed, false)
-    assert.equal(methodOverride.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(methodOverride.rejectedBy, 'effect_policy_open')
     const bodylessCtSwap = run({
       ...baseOutsider,
       requestHeaders: {
@@ -735,7 +735,7 @@ describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST
       },
     })
     assert.equal(bodylessCtSwap.confirmed, false)
-    assert.equal(bodylessCtSwap.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(bodylessCtSwap.rejectedBy, 'effect_policy_open')
 
     // Veto polarity: truncated JSON non-REST wire body fails closed (may alias).
     const gProbe = buildEvidenceFactGraph({

@@ -6,7 +6,8 @@
   "description": "PGI Wave 0 clean-twin checklist row 4 (intervening grants, FP-3 residual R1->R2). An earlier round's tenant-b admin added a member (`userId:12`, never attested as a non-prober identity) to the victim document. The later tenant-a read must reject with `intervening_share_or_grant` on W0 and after W2. Dropping the admin grant confirms (non-vacuous).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

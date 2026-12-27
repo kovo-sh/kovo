@@ -6,7 +6,7 @@
   "description": "KFIX-B2 R3-05 rejecting FP (tenancy_canary secondary_fk_write): victim-minted small-int FK 42 with a refused unissued-id control, a post-denial live own-record read and no prober-tenant collision; the prober read of /api/teams/42 was answered by a strict same-origin path-prefix 302 bounce to /api/teams that SETS A COOKIE (cookie name never inspected), and a later prober-principal 2xx answers the SAME denied object path spelled through a percent-encoded key segment and a trailing slash (normalized to the denied path's segments), its body lacking the key. A cookie that granted the prober the object on retry never denied it: the KFIX-B2 cookie-only retry veto in redirectDenial must fire on the segment-normalized denied path (any query, any method), leaving leg (b) without a denial pair (baseline_id_invalid, small_int_fk). 1-change clean twin (not pinned here): the same transcript whose later prober 2xx is the key-free parent listing confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-minted-int-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,10 +5,10 @@
   "description": "Two equal-tier members of one tenant. The victim creates a folder with a fresh canary; the peer's own unfiltered folder list already contains it, so it is a shared team resource, not a horizontal peer IDOR. `peerIsolation` must reject: the peer's own sighting is persona-scoped E2 `attacker_already_entitled` (C62; a third member's sighting stays `shared_tenant_resource`). Clean twin (peer list holds only the peer's own folder) confirms; an org admin reading the member's folder is pinned in tests/unauthenticated-exposure-and-peer-idor.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/share-grant-visibility.ts"
     ],
     "classes": [
       "bola",

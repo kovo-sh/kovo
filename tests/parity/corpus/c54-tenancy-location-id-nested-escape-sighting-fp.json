@@ -5,10 +5,11 @@
   "description": "A non-JSON victim create (`POST /api/boards`, `303`, empty body) names `Location: /api/boards/brd_Q4n8ZtWm2k`, but an earlier attacker-visible HTML page already linked that object with its id hidden under two percent-escape layers (`%25XX`). Nested escape layers are opaque to first-appearance custody and count as a sighting (fail closed), so the Location id never binds as a server-minted victim object and the oracle rejects with `victim_object_binding_missing`. R3-05 review: custody used to peel escapes layer by layer until stable, which ran in quadratic time on a target-controlled body; one decode pass plus an opaque-on-residue veto keeps the rejection in linear time.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

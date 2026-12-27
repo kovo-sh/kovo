@@ -7,7 +7,6 @@
  * (`scripts/check-zero-contention-registries.ts`, `absent_anchor`). The validator below fails closed on any unknown
  * key or wrong value type.
  */
-import type { SealedHostBindingLedger } from '../../src/server/kernel/support/binding-ledger-types.ts'
 import type { RunGrantCustodyInput } from '../../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { AbsentAnonControls } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
@@ -82,13 +81,8 @@ export interface TenancyPin {
   mutationDraw?: HostCanaryFormat
   /** pmr-ffcab819c9df: the host's `own_fk_differential` attach witness (exchange ids + own canaries). */
   ownFkWitness?: OwnFkWitnessPin
-  /**
-   * OB R6: the round's recorded sealed host binding ledger (`TenancyCanaryInput.bindingLedger`, re-sealed on replay).
-   * Only `containment_edge` (R6-1 `derived_copy`), `owner_create` / `bracket_span` (R6-2 creation bracket) and DJ6 G4
-   * `planted_row_custody` (an exact-shape row) and DB-BINDING S1 `db_create_span` (an exact-shape owner
-   * create DB span; the kernel re-judges every signed read) observations with exact keys, host order spans, exact-shape principals and empty refusals validate.
-   */
-  bindingLedger?: SealedHostBindingLedger
+  /** The host binding ledger the round was recorded with: kept as recorded, read by no judge. */
+  bindingLedger?: Readonly<Record<string, unknown>>
   /**
    * PGI W1.11-C2: the exact identity values the fixture declares per persona handle (the corpus analogue of the host's
    * vault login identifier / `sub`, `deriveVaultProberIdentities`). Declared on the pin, never derived from a recorded
@@ -182,7 +176,6 @@ type FieldKind =
   | 'binaryRecord'
   | 'ownFkWitness'
   | 'canaryFormat'
-  | 'bindingLedger'
   | 'identityRecord'
   | 'absentControlsRecord'
 
@@ -213,6 +206,7 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   fingerprints: 'stringRecord',
   strayMintFormat: 'string',
   hostDecodedJson: 'unknownRecord',
+  bindingLedger: 'unknownRecord',
   attestedAuthHeaders: 'stringArrayRecord',
   credentialFree: 'stringArray',
   smuggledFreshTenantAttestation: 'freshTenantAttestation',
@@ -222,7 +216,6 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   ownFkWitness: 'ownFkWitness',
   victimDraw: 'canaryFormat',
   mutationDraw: 'canaryFormat',
-  bindingLedger: 'bindingLedger',
   identities: 'identityRecord',
   absentAnonControls: 'absentControlsRecord',
 }
@@ -254,139 +247,6 @@ const isRecordOf = (v: unknown, each: (x: unknown) => boolean): boolean =>
 
 const hasExactKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean =>
   Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k))
-const isOrderStamp = (n: unknown): boolean => typeof n === 'number' && Number.isSafeInteger(n)
-
-const isOrderSpan = (a: unknown): boolean =>
-  isPlainObject(a) &&
-  hasExactKeys(a, ['exchangeId', 'sentOrder', 'doneOrder']) &&
-  typeof a.exchangeId === 'string' &&
-  isOrderStamp(a.sentOrder) &&
-  isOrderStamp(a.doneOrder) &&
-  Number(a.sentOrder) < Number(a.doneOrder)
-
-/** The exact string-valued keys of each pinnable observation kind (`BindingObservation`). */
-const PINNED_OBSERVATION_KEYS: Readonly<Record<string, readonly string[]>> = {
-  containment_edge: ['owner', 'container', 'containerId', 'child'],
-  owner_create: ['owner', 'create'],
-  bracket_span: ['owner', 'listBefore', 'create', 'listAfter'],
-}
-
-/**
- * One planted row by shape: exact keys, string columns, exact-shape FK parent edges. The host seals only an `owned` walk
- * (`sealPlantedRow`); a clean twin may pin `owner_fk_foreign` to prove the kernel itself refuses it.
- */
-function isPinnedPlantedRow(r: unknown): boolean {
-  const cols = ['plaintext', 'table', 'pkCol', 'markerCol', 'pk'] as const
-  const edge = ['fkCol', 'parentTable', 'parentPkCol', 'parentPk'] as const
-  return (
-    isPlainObject(r) &&
-    hasExactKeys(r, [...cols, 'fkParents', 'ownerFkWalk']) &&
-    cols.every(k => typeof r[k] === 'string') &&
-    (r.ownerFkWalk === 'owned' || r.ownerFkWalk === 'owner_fk_foreign') &&
-    Array.isArray(r.fkParents) &&
-    r.fkParents.every(
-      e => isPlainObject(e) && hasExactKeys(e, edge) && edge.every(k => typeof e[k] === 'string'),
-    )
-  )
-}
-
-const DB_SPAN_READS = ['sCreatePre', 'sCreatePost', 'sPreProbe'] as const
-const SNAPSHOT_KEYS = ['snapshotId', 'epochId', 'phase', 'ownershipDigest', 'span', 'catalogDigest']
-/** One host-signed DB read (`HostDbRowSnapshotFact`) by shape: the kernel re-checks its digest and signature. */
-const isPinnedSnapshot = (f: unknown): boolean =>
-  isPlainObject(f) &&
-  hasExactKeys(f, [...SNAPSHOT_KEYS, 'tables', 'capture', 'hostSignature']) &&
-  SNAPSHOT_KEYS.every(k => k === 'span' || typeof f[k] === 'string') &&
-  isPlainObject(f.span) &&
-  hasExactKeys(f.span, ['startOrder', 'endOrder']) &&
-  isOrderStamp(f.span.startOrder) &&
-  isOrderStamp(f.span.endOrder) &&
-  isStringArray(f.tables) &&
-  isPlainObject(f.capture) &&
-  typeof f.hostSignature === 'string'
-
-/** DB-BINDING S1: one exact-shape owner-create DB span (`DbOwnerCreateSpan`). */
-function isPinnedDbCreateSpan(s: unknown): boolean {
-  const ids = ['canary', 'createExchangeId', 'probeExchangeId'] as const
-  if (!isPlainObject(s) || s.kind !== 'db_owner_create') return false
-  const keys = ['kind', ...ids, ...DB_SPAN_READS, 'sPostProbe', 'originQuiesce']
-  const post = s.sPostProbe
-  const postOk =
-    isPlainObject(post) &&
-    ((post.kind === 'absent' && hasExactKeys(post, ['kind'])) ||
-      (post.kind === 'read' && hasExactKeys(post, ['kind', 'fact']) && isPinnedSnapshot(post.fact)))
-  return (
-    hasExactKeys(s, keys) &&
-    ids.every(k => typeof s[k] === 'string') &&
-    DB_SPAN_READS.every(k => isPinnedSnapshot(s[k])) &&
-    postOk &&
-    isPlainObject(s.originQuiesce) &&
-    typeof s.originQuiesce.kind === 'string'
-  )
-}
-
-function isPinnedObservation(o: unknown): boolean {
-  if (isPlainObject(o) && o.kind === 'db_create_span')
-    return (
-      hasExactKeys(o, ['kind', 'owner', 'create', 'probe', 'span']) &&
-      typeof o.owner === 'string' &&
-      typeof o.create === 'string' &&
-      typeof o.probe === 'string' &&
-      isPinnedDbCreateSpan(o.span)
-    )
-  if (isPlainObject(o) && o.kind === 'planted_row_custody')
-    return (
-      hasExactKeys(o, ['kind', 'holders', 'row', 'readback']) &&
-      isStringArray(o.holders) &&
-      typeof o.readback === 'string' &&
-      isPinnedPlantedRow(o.row)
-    )
-  if (
-    !isPlainObject(o) ||
-    typeof o.kind !== 'string' ||
-    !Object.hasOwn(PINNED_OBSERVATION_KEYS, o.kind)
-  )
-    return false
-  const keys = PINNED_OBSERVATION_KEYS[o.kind]
-  return hasExactKeys(o, ['kind', ...keys]) && keys.every(k => typeof o[k] === 'string')
-}
-
-const isNullableString = (v: unknown): boolean => v === null || typeof v === 'string'
-
-/** One sealed principal: host order span, custody key, role tier, `{ name, value }` wire lines, fingerprint. */
-function isPinnedPrincipal(p: unknown): boolean {
-  return (
-    isPlainObject(p) &&
-    hasExactKeys(p, ['span', 'principal', 'roleTier', 'wireHeaders', 'credentialFingerprint']) &&
-    isOrderSpan(p.span) &&
-    isNullableString(p.principal) &&
-    isNullableString(p.roleTier) &&
-    isNullableString(p.credentialFingerprint) &&
-    Array.isArray(p.wireHeaders) &&
-    p.wireHeaders.every(
-      h =>
-        isPlainObject(h) &&
-        hasExactKeys(h, ['name', 'value']) &&
-        typeof h.name === 'string' &&
-        typeof h.value === 'string',
-    )
-  )
-}
-
-/** A sealed ledger of pinnable entries (exact keys, host order spans, exact-shape principals, no refusals). */
-function isPinnedLedger(v: unknown): boolean {
-  if (!isPlainObject(v) || !hasExactKeys(v, ['entries', 'refusals', 'principals'])) return false
-  if (!Array.isArray(v.entries) || !Array.isArray(v.refusals) || !Array.isArray(v.principals))
-    return false
-  if (v.refusals.length > 0 || !v.principals.every(isPinnedPrincipal)) return false
-  return v.entries.every(
-    e =>
-      isPlainObject(e) &&
-      hasExactKeys(e, ['observation', 'anchor']) &&
-      isPinnedObservation(e.observation) &&
-      isOrderSpan(e.anchor),
-  )
-}
 
 function fieldMatches(kind: FieldKind, v: unknown): boolean {
   switch (kind) {
@@ -455,8 +315,6 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
     }
     case 'canaryFormat':
       return CANARY_FORMATS.some(f => f === v)
-    case 'bindingLedger':
-      return isPinnedLedger(v)
     case 'identityRecord':
       return isRecordOf(
         v,

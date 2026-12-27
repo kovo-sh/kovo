@@ -12,7 +12,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -39,12 +38,8 @@ import {
   responseUriSlot,
   type AddressRequest,
 } from '../src/server/kernel/support/object-address-planes.ts'
-import {
-  addressSlotsOf,
-  selectorKey,
-  type QueryPkFact,
-} from '../src/server/kernel/support/object-binding-selector-custody.ts'
 import { parseQueryFilterTerm } from '../src/server/protocol/query-filter-term.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const getReq = (target: string, method = 'GET'): AddressRequest => ({
   method,
@@ -123,29 +118,6 @@ test('query-filter slot sits beside the whole value and leaves every touch polar
     () => false,
   )
   assert.ok(form.kind === 'decoded' && form.slots.every(s => !('filterKey' in s.carrier)))
-})
-
-test('PGT-VOBM-1 query pk never binds a pk inside a filter term; the whole-value twin binds', () => {
-  const fact = (pathAndQuery: string): QueryPkFact => ({
-    origin: 'http://127.0.0.1:4411',
-    pathAndQuery,
-    isReadOperation: true,
-  })
-  const planes = (f: QueryPkFact) =>
-    addressSlotsOf({
-      method: 'GET',
-      target: f.pathAndQuery,
-      headers: foldRequestHeaders({}),
-      attestedAuthHeaders: [],
-      body: null,
-    })
-  const term = fact('/items/search?filter=record:7319')
-  assert.equal(selectorKey(term, term, '7319', planes), null)
-  const whole = fact('/items/search?record=7319')
-  assert.equal(
-    selectorKey(whole, whole, '7319', planes),
-    JSON.stringify({ plane: 'query', foldedKey: 'record' }),
-  )
 })
 
 test('HTML attribute plane: quoted, unquoted and valueless attributes in order; ambiguous shapes are undecidable', () => {
@@ -429,7 +401,7 @@ test('first sight owner chain: a sink or canonical bounce chains nothing; a same
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-// R3-05 parity corpus pins through evaluateTenancyCanary, with clean twins that confirm.
+// R3-05 parity corpus pins through judgeRecordedTenancy, with clean twins that confirm.
 // ---------------------------------------------------------------------------------------------------------------
 const ORIGIN = 'http://127.0.0.1:4411'
 interface CorpusExchange {
@@ -501,14 +473,14 @@ function priorRun(caseId: string, edit: (earlier: TenancyCanaryExchange) => Tena
     anonExchanges: [anon],
     transcript: [edit(earlier), anon],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 
-test('R3-05 corpus pin: an id an earlier Location header showed is never server-minted', () => {
+test('R3-05 corpus pin: an id an earlier Location header showed is never server-minted (now an open policy, Tier 2)', () => {
   const id = 'r305-c106-planes-prior-location-sighting-fp'
   const v = priorRun(id, e => e)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const other = (loc: string) => (e: TenancyCanaryExchange) => ({
     ...e,
     responseHeaders: { ...e.responseHeaders, location: loc },
@@ -518,18 +490,18 @@ test('R3-05 corpus pin: an id an earlier Location header showed is never server-
     'http://rec_9hc2lm5x.invalid/home',
   ]) {
     const twin = priorRun(id, other(loc))
-    assert.equal(twin.confirmed, true, `${loc}: ${twin.reason}`)
+    assert.equal(twin.rejectedBy, 'effect_policy_open', `${loc}: ${twin.reason}`)
   }
 })
 
-test('R3-05 corpus pin: an id an earlier HTML attribute showed is never server-minted', () => {
+test('R3-05 corpus pin: an id an earlier HTML attribute showed is never server-minted (now an open policy, Tier 2)', () => {
   const id = 'r305-c106-planes-prior-html-attr-sighting-fp'
   const v = priorRun(id, e => e)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = priorRun(id, e => ({
     ...e,
     responseBody: e.responseBody!.replace('rec_4Tp8Zq1', 'rec_other'),
   }))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })

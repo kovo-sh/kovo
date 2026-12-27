@@ -40,9 +40,7 @@ import { R305_MINT_PREFIX as P } from '../scripts/lib/clean-twin-mutators-r305-a
 import { SHAPE_FAMILIES } from './helpers/clean-twin-family-shards.ts'
 
 /**
- * The synthetic-shape meta-tests' scope is Families A–L (`SHAPE_FAMILIES`). Family M (the 12 DB-plane owner-create
- * arms) needs a sealed `db_create_span`, so it runs on its corpus seed in
- * `tests/kernel-clean-twin-dbrow-mutators.test.ts`; Family N needs a confirming `prerequisite_omission` input
+ * The synthetic-shape meta-tests' scope is Families A–L (`SHAPE_FAMILIES`). Family N needs a confirming `prerequisite_omission` input
  * (`tests/protocol-state-prerequisite-clean-twin-mutator.test.ts`); Family O needs a confirming composite Flight corpus
  * TP (`tests/clean-twin-flight-auth-sink-row-mutator.test.ts`); Family P needs a confirming `signed_url_mint` input
  * (`tests/signed-url-parse-ambiguous-key-arm.test.ts`); Family Q needs a confirming `browser_cswsh` input

@@ -5,9 +5,8 @@
   "description": "DB-BINDING clean-twin class (e): the TP seed `r305-dbob-create-binding-tp` with a still-valid `db_create_span` (`sPreProbe` moved before the share, so no DB window sees it) and the owner's `POST /notes/4821/share` (`with=member_b`) landing after `sPreProbe` and before tenant-b's probe, the anonymous and unissued controls following it. The span still attests 4821, but the wire grant veto stands: `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-db-create-credit.ts",
-      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
-      "src/server/kernel/causal/db-row-create-binding.ts"
+      "src/server/kernel/causal/db-row-create-binding.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,8 +5,9 @@
   "description": "JUDGE-C-ANCHOR-TAG-CREATED-ID R3-05 review (round 3) near-miss. The owner's `POST /api/loanproducts {name: <canary>}` answers a bare `{resourceId: 3}`. The owner's lineage readback of `/api/loanproducts/3` returns a canary-bearing record whose primary `id` is 9 and only a secondary `uid` alias equals 3, and the cross-tenant probe reads the same target. `createdRecordHolds` accepts any plain id scalar, but the canary must sit ON the record owning the created id (`objectBoundCanary`), and record 9 is another object, so the bare id never binds (`victim_object_binding_missing`). The twin whose readback record has `id: 3` confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

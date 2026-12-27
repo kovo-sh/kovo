@@ -6,12 +6,11 @@
   "description": "R3-05 review pin (C54 K2b) secondary_fk_write split-object bypass on the empty-body 201 path: the attacker's create (`POST /api/tasks` with mutationCanary and the foreign team_id) answers `201 Created` with an empty body and a fresh server-minted `Location: /api/tasks/tsk_mqzrwv`, so the new Location commit signal passes the probe success gate. The afterRead returns the minted task carrying mutationCanary under the attacker's own team plus an unrelated decoy task carrying the victim team without mutationCanary. Neither record binds both, so tenancy_canary must reject with secondary_fk_not_persisted_in_object (confirmed: false): the Location gate is a commit signal only and never relaxes the single-object attach binding.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/created-location-id.ts",
       "src/server/kernel/support/typed-outcome.ts",
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

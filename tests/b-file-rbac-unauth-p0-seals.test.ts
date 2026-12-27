@@ -14,7 +14,6 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   attestFileBoundarySentinel,
   evaluateFileBoundaryOracle,
@@ -26,6 +25,7 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Rec = Record<string, unknown>
 const corpus = <T = Rec>(id: string): T =>
@@ -227,7 +227,7 @@ function unauth(c: Case) {
     anonExchanges: exs.filter(e => e.actorPersona === null),
     transcript: exs.filter(e => e !== anchor && e !== probe),
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 
 describe('P0-5: CWE-306 unauth-read tenant denial bound to probe-time state', () => {

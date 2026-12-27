@@ -8,8 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_5d1e8a3c7b9f2e4a6c0d8b1f3a5e7c9d'
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -18,7 +18,7 @@ const PERSONAS: Record<string, { tenant: string; role: string }> = {
   owner_a: { tenant: 'tenant-a', role: 'member' },
   member_b: { tenant: 'tenant-b', role: 'member' },
 }
-type Verdict = ReturnType<typeof evaluateTenancyCanary>
+type Verdict = ReturnType<typeof judgeRecordedTenancy>
 interface Ex {
   readonly id: string
   readonly seq: number
@@ -115,7 +115,7 @@ function run(s: Scenario = {}): Verdict {
   ]
   const anon = [...pre, ...post].filter(e => e.actorPersona === null)
   const controls = [...pre, ...post].filter(e => e.actorPersona !== null)
-  return evaluateTenancyCanary({
+  return judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -136,23 +136,22 @@ function run(s: Scenario = {}): Verdict {
   })
 }
 const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
-const SHARED = 'victim_anchor_public_or_shared'
 const UNPUBLISHED = ['draft', 'review', 'pending', 'unpublished', 'in_review', 'Pending-Approval']
 
-test('TP (a): unpublished anchor + pre-probe attacker 403 + anon 401/403 confirms', () => {
+test('TP (a): unpublished anchor + pre-probe attacker 403 + anon 401/403 confirms (now an open policy, Tier 2)', () => {
   for (const visibility of UNPUBLISHED) {
     for (const preAnon of [401, 403]) {
       const v = run({ audience: { visibility }, preAnon })
-      assert.equal(v.confirmed, true, `${visibility}/anon ${preAnon}: ${why(v)}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${visibility}/anon ${preAnon}: ${why(v)}`)
     }
   }
-  assert.equal(run({ preSelf: { status: 404 } }).confirmed, true)
+  assert.equal(run({ preSelf: { status: 404 } }).rejectedBy, 'effect_policy_open')
 })
 
-test('TP: pre-probe wire denials refute an unlisted lexical audience enum (no wordlist needed)', () => {
+test('TP: pre-probe wire denials refute an unlisted lexical audience enum (no wordlist needed) (now an open policy, Tier 2)', () => {
   for (const audience of [{ visibility: 'moderation' }, { publishState: 'staged' }]) {
     const v = run({ audience })
-    assert.equal(v.confirmed, true, `${JSON.stringify(audience)}: ${why(v)}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(audience)}: ${why(v)}`)
   }
 })
 
@@ -165,7 +164,7 @@ test('FP (pmr-f2a0102aa030): with no pre-probe wire control, no audience wordlis
     ] satisfies Scenario[]) {
       const v = run({ audience: { visibility }, ...s })
       assert.equal(v.confirmed, false, `${visibility} ${JSON.stringify(s)}`)
-      assert.equal(v.rejectedBy, SHARED, `${visibility}: ${why(v)}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${visibility}: ${why(v)}`)
     }
   }
 })
@@ -179,7 +178,7 @@ test('FP (b): a genuinely public anchor (pre-probe 2xx) rejects fail-closed', ()
   ] satisfies Scenario[]) {
     const v = run(s)
     assert.equal(v.confirmed, false, JSON.stringify(s))
-    assert.equal(v.rejectedBy, SHARED, why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
 })
 
@@ -192,7 +191,7 @@ test('FP (c): public-marked anchor with no pre-probe denial control rejects fail
   ] satisfies Scenario[]) {
     const v = run(s)
     assert.equal(v.confirmed, false, JSON.stringify(s))
-    assert.equal(v.rejectedBy, SHARED, why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
 })
 
@@ -209,7 +208,7 @@ test('FP: wire denials never lift public-ish tokens, booleans, share keys, or an
   ]) {
     const v = run({ audience })
     assert.equal(v.confirmed, false, JSON.stringify(audience))
-    assert.equal(v.rejectedBy, SHARED, `${JSON.stringify(audience)}: ${why(v)}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(audience)}: ${why(v)}`)
   }
 })
 
@@ -239,7 +238,7 @@ test('FP: a degraded or non-attacker self-control, an identical request, or a vi
   for (const s of cases) {
     const v = run({ audience: community, ...s })
     assert.equal(v.confirmed, false, JSON.stringify(s))
-    assert.equal(v.rejectedBy, SHARED, `${JSON.stringify(s)}: ${why(v)}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(s)}: ${why(v)}`)
   }
 })
 
@@ -272,6 +271,6 @@ test('R3-05 review: a write-override self-control or an attacker-side mutation n
   for (const s of cases) {
     const v = run({ audience: community, ...s })
     assert.equal(v.confirmed, false, JSON.stringify(s))
-    assert.equal(v.rejectedBy, SHARED, `${JSON.stringify(s)}: ${why(v)}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(s)}: ${why(v)}`)
   }
 })

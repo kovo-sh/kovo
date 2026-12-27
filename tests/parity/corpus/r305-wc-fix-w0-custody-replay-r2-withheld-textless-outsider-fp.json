@@ -7,7 +7,7 @@
     "files": [
       "src/server/kernel/evidence-view/seal.ts",
       "src/server/kernel/evidence-view/wire-body-custody.ts",
-      "src/server/kernel/oracles/tenancy-control-audience.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,10 +5,11 @@
   "description": "FIX-C10V8-VISIBILITY-INDEX-LOGIN-ANCHOR R3-05 rejecting FP pin (tenancy_canary read, HTML created-id anchor): `auth` in LOGIN_HTML_RE is now boundary-anchored, so an authenticated page whose form posts to an embedded `-oauth` import route is no longer a login shell. The prober's page here posts to a boundary-anchored `/auth/session` endpoint (no `login`/`signin` token, no password input): it is still an auth shell, its text is not substantive data, and the read must keep rejecting. Its `/import/trakt-oauth` twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/fact-graph/builder.ts",
       "src/server/kernel/authz/composite-authz-adapter.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

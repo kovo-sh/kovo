@@ -5,10 +5,11 @@
   "description": "A server-rendered form create posts straight into its collection (`POST /boards/`, form fields carrying the victim canary) and answers `302 Location: /boards/99/?tab=overview`, the id segment sitting directly below the POST path; the owner follows it and reads it back on the rotated session cookie, both HTML pages echoing the canary, and a cross-tenant `GET /boards/99/` returns the same HTML. The owner's earlier `GET /boards/` page never links the id through an `href` / `action` attribute: it only embeds the existing object as an `<img src>` below `/boards/99/` and names `/boards/99/` in a script string, next to `<option value=\"99\">` / `width: 99%` noise. URL-target custody must still treat an earlier whole id path segment in any plane as a mention (the collection POST updated an existing, possibly shared object, not a server-minted victim object), so the HTML PRG binding fails closed and the oracle rejects with `victim_object_binding_missing` (0 FP).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

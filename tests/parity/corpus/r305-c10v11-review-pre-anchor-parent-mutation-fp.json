@@ -5,7 +5,8 @@
   "description": "Independent R3-05 review bypass variant for C10V11-P1-PARENT-FK-ANCHOR-BINDING: the victim creates parent container `P` privately, then an intervening mutation targeting `P` executes strictly between the parent mint and the child-create anchor (an activation/enrollment write that alters `P`'s visibility or audience before the anchor). Because the `(parent_mint, anchor)` interval lies outside the post-anchor `hostWindowOf` window, `roundParentMinted` must refuse to bind `P` when a committed-or-uncertain mutation targeted `P` between the parent mint and the anchor; the innermost child id stays bound and the cross-tenant read probe rejects with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

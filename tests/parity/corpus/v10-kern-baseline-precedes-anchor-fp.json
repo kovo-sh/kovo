@@ -6,7 +6,8 @@
   "description": "Opus R3-05 R2 N3 FP bypass pin: org_b_owner's collection GET baseline (seq 1) ran BEFORE the object was created (seq 2) and observed in victim anchor (seq 3), so its absence from seq 1 proves nothing about visibility at probe time (seq 4). Strict anchor.seq < baseline.seq < probe.seq fails closed with missing_attacker_baseline_control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

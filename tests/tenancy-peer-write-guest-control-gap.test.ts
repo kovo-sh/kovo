@@ -103,20 +103,21 @@ async function provePeerWrite(t: TestContext, app: App) {
 }
 
 describe('same-tenant peer write: the anonymous control and its sealed arm identity', () => {
-  it('TP: a cookie-free anonymous control pairs credential_free -> confirms', async t => {
+  it('TP: a cookie-free anonymous control pairs credential_free -> stays open', async t => {
     const { out, brief } = await provePeerWrite(t, { guestSession: false, ownerChecked: false })
-    assert.equal(out.confirmed, true, brief)
+    assert.equal(out.reasonCode, 'effect_policy_open', brief)
   })
 
-  it('TP (recall-659010daa3): a CSRF-warmed guest control refused 401 pairs as a guest arm -> confirms', async t => {
+  it('TP (recall-659010daa3): a CSRF-warmed guest control refused 401 pairs as a guest arm -> stays open', async t => {
     const { out, brief } = await provePeerWrite(t, { guestSession: true, ownerChecked: false })
-    assert.equal(out.confirmed, true, brief)
+    assert.equal(out.reasonCode, 'effect_policy_open', brief)
   })
 
   it('clean twin: an owner-checked write never confirms, warmed guest control or not', async t => {
     for (const guestSession of [false, true]) {
       const { out, brief } = await provePeerWrite(t, { guestSession, ownerChecked: true })
       assert.equal(out.confirmed, false, brief)
+      assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data')
     }
   })
 })

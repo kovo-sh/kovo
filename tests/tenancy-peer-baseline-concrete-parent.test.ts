@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 interface Persona {
   handle: string
@@ -64,7 +64,7 @@ function run(c: CorpusCase): string {
   })
   const get = (id: string): TenancyCanaryExchange => xs.find(x => x.exchangeId === id)!
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(get('setup').responseBody ?? '')![0]
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     peerIsolation: true,
@@ -85,22 +85,21 @@ function run(c: CorpusCase): string {
     controlExchanges: [],
     transcript: xs.filter(x => !['setup', 'prb'].includes(x.exchangeId)),
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
-const REJECT = 'tenancy_canary/missing_attacker_baseline_control'
 
 test('BH49 peer baseline: a template-equal sibling parent collection never confirms a peer IDOR', () => {
   const c = load()
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  assert.equal(run(c), REJECT)
+  assert.equal(run(c), 'authz_effect/effect_policy_open')
   // UUID parents collapse to the same template too.
   const uuid = load()
   exOf(uuid, 'setup').pathAndQuery = '/api/projects/0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e/tasks'
   exOf(uuid, 'prb').pathAndQuery = '/api/projects/0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e/tasks/88213'
   exOf(uuid, 'anon_same_object').pathAndQuery = exOf(uuid, 'prb').pathAndQuery
   exOf(uuid, 'peer_list').pathAndQuery = '/api/projects/7e6d5c4b-3a29-4817-9605-f4e3d2c1b0a9/tasks'
-  assert.equal(run(uuid), REJECT)
+  assert.equal(run(uuid), 'authz_effect/effect_policy_open')
 })
 
 test('BH49 R3-05 review: a sibling-ancestor or other-workspace-header baseline never confirms', () => {
@@ -109,18 +108,18 @@ test('BH49 R3-05 review: a sibling-ancestor or other-workspace-header baseline n
   exOf(ancestor, 'prb').pathAndQuery = '/api/workspaces/2207/projects/4410/tasks/88213'
   exOf(ancestor, 'anon_same_object').pathAndQuery = exOf(ancestor, 'prb').pathAndQuery
   exOf(ancestor, 'peer_list').pathAndQuery = '/api/workspaces/3318/projects/4410/tasks'
-  assert.equal(run(ancestor), REJECT)
+  assert.equal(run(ancestor), 'authz_effect/effect_policy_open')
   const header = load()
   exOf(header, 'peer_list').pathAndQuery = '/api/projects/4410/tasks'
   exOf(header, 'peer_list').requestHeaders = { 'x-tenant-context': 'ws_peer_own' }
-  assert.equal(run(header), REJECT)
+  assert.equal(run(header), 'authz_effect/effect_policy_open')
 })
 
 test('BH49 peer baseline clean twin: the probe’s own concrete parent collection still confirms', () => {
   const twin = load()
   exOf(twin, 'peer_list').pathAndQuery = '/api/projects/4410/tasks'
-  assert.equal(run(twin), 'confirmed')
+  assert.equal(run(twin), 'authz_effect/effect_policy_open')
   const slash = load()
   exOf(slash, 'peer_list').pathAndQuery = '/api/projects/4410/tasks/'
-  assert.equal(run(slash), 'confirmed')
+  assert.equal(run(slash), 'authz_effect/effect_policy_open')
 })

@@ -5,9 +5,7 @@
   "description": "OB R7-3 (list_bracket_created in credit polarity) rejecting clean twin. The tenant-a owner submits a server-rendered form (`POST /notes`, canary in the form body) answered `303 Location: /notes`, a silent create naming no id, so no PRG, JSON or HTML leg binds a start node. Two owner reads of the SAME `/notes` list bracket the create and the host seals the bracket (`bracket_span`) with broker-attested credential carriers on L0 / L1, but L1 shows TWO new rows (`/notes/4821` holding the canary and `/notes/4822`, an untitled draft): the bracket is ambiguous, `bracketFreshId` finds no single fresh id (and `bindCreationBracket` would refuse two new ids in the slot role), so the credit binds nothing. Tenant-B's `GET /notes/4821` serves the canary, yet without a proven binding of 4821 to the owner's create the claim must stay `victim_object_binding_missing`. Its confirming twin (one new row) is `tests/ob-r7-bracket-credit.test.ts`.",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-bracket-credit.ts",
-      "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

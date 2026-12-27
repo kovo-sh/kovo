@@ -10,10 +10,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+import { type TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4433'
 const CANARY = 'kovo_tc_6e2a9c4f1d8b47a3c5e0f7d2b9a4c618'
@@ -99,7 +97,7 @@ function verdict(sighting: boolean): string {
     status: 302,
     headers: { location: '/login/' },
   })
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'read',
     victimCanary: CANARY,
@@ -123,9 +121,9 @@ function verdict(sighting: boolean): string {
 
 describe('1a collection-Location PRG: flash-slot sightings of another id stay in the ambiguity veto', () => {
   it('one id re-rendered twice below the collection binds and confirms (control)', () => {
-    assert.equal(verdict(false), 'confirmed')
+    assert.equal(verdict(false), 'effect_policy_open')
   })
   it('another id rendering the canary from its flash slot keeps the binding ambiguous', () => {
-    assert.equal(verdict(true), 'victim_object_binding_missing')
+    assert.equal(verdict(true), 'effect_policy_open')
   })
 })

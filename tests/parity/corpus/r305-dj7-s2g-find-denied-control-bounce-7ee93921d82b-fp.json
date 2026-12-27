@@ -6,9 +6,9 @@
   "description": "DJ-7 S2g independent-review FP twin: the anonymous same-origin redirect of the probe request is itself clean (empty body, location to the sign-in page), but the FOLLOWED credential-free landing page, otherwise a standalone single-credential login gate, also renders the host-minted victim canary. The anonymous principal was therefore served the canary on the bounce path, so neither the followed-bounce refusal nor findDeniedControl may credit the arm as a denied control; the claim rejects as a public route / anon canary leak.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
       "src/server/kernel/support/anon-replay-refusal.ts",
-      "src/server/kernel/support/followed-login-bounce.ts"
+      "src/server/kernel/support/followed-login-bounce.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

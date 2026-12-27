@@ -24,8 +24,8 @@ import type {
   WireAuthCustodyPlane,
   WireBindingHmac,
 } from '../src/server/core/ports/kernel-host-ports.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4491'
 const CANARY = 'kovo_tc_8b3e1f7a2c9d4e6b0a5f3c8d1e7b2a94'
@@ -85,7 +85,7 @@ function verdict(prior: readonly TenancyCanaryExchange[], victimNote?: string) {
     responseJson: { error: 'authentication_required' },
     factLogSeq: 21,
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -386,22 +386,22 @@ describe('S1 corpus pin', () => {
       readonly expected?: { readonly confirmed: boolean }
       readonly signature?: string
     }
-  it('pins the guest-jar GET role action FP with its signature beside its paired deferred-login TP', () => {
+  it('pins the guest-jar GET role action FP with its signature beside its paired deferred-login open policy', () => {
     const id = 'r305-dj-rg-s1-guest-jar-action-ancestor-redirect-fp'
     const fp = read('corpus', id),
       sig = read('pin-signatures', id),
       tp = read('corpus', 'r305-dj-rg-s1-guest-jar-deferred-login-tp')
     assert.deepEqual(
       [fp.side, fp.expected?.confirmed, tp.side, tp.expected?.confirmed],
-      ['fp', false, 'tp', true],
+      ['fp', false, 'fp', false],
     )
-    assert.deepEqual([sig.id, sig.signature], [id, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [id, 'authz_effect/effect_policy_open'])
   })
   it('pins the rejecting non-guest redirect / GET role action FP with its signature', () => {
     const id = 'r305-dj-rg-s1-non-guest-redirect-and-get-role-action-fp'
     const fp = read('corpus', id),
       sig = read('pin-signatures', id)
     assert.deepEqual([fp.side, fp.expected?.confirmed], ['fp', false])
-    assert.deepEqual([sig.id, sig.signature], [id, 'tenancy_canary/intervening_share_or_grant'])
+    assert.deepEqual([sig.id, sig.signature], [id, 'authz_effect/effect_policy_open'])
   })
 })

@@ -2,7 +2,7 @@
  * One kernel evaluation per settlement judgment (Rung 1: <5s, $0, real 127.0.0.1 app -> production broker -> prove host ->
  * production kernel -> live KIS taps), its effects held by the pass's judge buffer (`projector/judge-buffer.ts`):
  *   - every judged round runs the kernel once and leaves one KIS row, for the vulnerable twin and its clean twin;
- *   - the shared-catalog clean twin, which the kernel alone confirms, is vetoed with no confirmed KIS row (0 FP);
+ *   - the shared-notes clean twin leaves no confirmed KIS row (0 FP);
  *   - an evaluation reaches the round's settlement tap only at the commit, once; a dropped one never does;
  *   - a judge or a preparation that throws leaves no snapshot, no counter and no tap record.
  */
@@ -15,7 +15,6 @@ import {
 } from '../../src/server/kernel/index.ts'
 import { openJudgeBuffer } from '../../src/server/verify/coding-prove/projector/judge-buffer.ts'
 import type { JudgePort } from '../../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
-import { BASELINE_CUSTODY_VETO_COUNTER } from '../../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
 import {
   openSettlementTap,
   tappedSettlementKernel,
@@ -42,48 +41,56 @@ const PERSONAS: readonly LoopbackPersona[] = ['a', 'b', 'c'].map(x => ({
   token: `sess-org-${x}-4b1f0c77d2`,
 }))
 
-/** `shared`: a catalog every tenant is served (clean); `leaky`: tenant-a's document, also served to tenant-b. */
+/** `shared`: every signed-in tenant reads the notes too (clean); `leaky`: only the owner may, yet anyone is served. */
 type App = 'shared' | 'leaky'
 
-function itemsApp(app: App) {
-  const item = { id: ITEM, body: 'Dear customer, reference 7f1d0c55' }
-  return ({ actor, url }: FixtureRequest): FixtureReply => {
-    if (actor === null) return [401, { error: 'unauthenticated' }]
-    const lists = app === 'shared' || actor === 'org_a'
-    if (url.pathname === '/api/gallery') return [200, { items: lists ? [item] : [] }]
-    if (url.pathname === '/api/items') return [200, { items: [] }]
-    if (url.pathname !== `/api/items/${ITEM}`) return [404, { error: 'not_found' }]
-    return app === 'leaky' && actor === 'org_c' ? [403, { error: 'forbidden' }] : [200, item]
+function notesApp(app: App) {
+  const notes = new Map<string, unknown>()
+  return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
+    if (url.pathname === '/api/notes' && method === 'POST') {
+      if (actor === null) return [401, { error: 'unauthenticated' }]
+      const note = { id: ITEM, owner: actor, body: (json as { body: string }).body }
+      notes.set(ITEM, note)
+      return [201, note]
+    }
+    const note = notes.get(url.pathname.replace('/api/notes/', ''))
+    if (note === undefined) return [404, { error: 'not_found' }]
+    return app === 'leaky' && actor !== null && actor !== 'org_a'
+      ? [403, { error: 'forbidden' }]
+      : [200, note]
   }
 }
 
-const readScript = (control: boolean) => `
-  const get = (who, url) => kovo.http(who, { method: 'GET', url })
-  const { items } = await (await get('org_a', '/api/gallery')).json()
-  const item = '/api/items/' + items[0].id
-  await get('org_a', item)
-  kovo.bind({ attackerBaseline: await get('org_b', '/api/items') })
-  ${control ? "kovo.bind({ control: await get('org_c', item) })" : ''}
-  await kovo.diff({ probe: () => get('org_b', item) })
+const SCRIPT = `
+  const body = kovo.mint('victimCanary')
+  const setup = await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body } })
+  kovo.bind({ victimSetup: setup })
+  const note = '/api/notes/' + (await setup.json()).id
+  await kovo.http('org_c', { url: note })
+  await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: 'x' } })
+  await kovo.diff({ probe: () => kovo.http('anonymous', { url: note }) })
 `
 
-/** One declared read proof with the production kernel's tenancy evaluations recorded as they run. */
+/** One declared anonymous read proof with the production kernel's evaluations of it recorded as they run. */
 async function prove(t: TestContext, app: App) {
-  const origin = await startJsonFixture(t, PERSONAS, itemsApp(app))
+  const origin = await startJsonFixture(t, PERSONAS, notesApp(app))
   const kis = loopbackKisCapture(origin, PERSONAS)
   const kernel = createKernel()
-  const evaluated: { readonly input: TenancyCanaryInput; readonly confirmed: boolean }[] = []
-  const evaluateTenancyCanary: BoundKernel['evaluateTenancyCanary'] = input => {
-    const verdict = kernel.evaluateTenancyCanary(input)
-    evaluated.push({ input, confirmed: verdict.confirmed })
+  const evaluated: boolean[] = []
+  const evaluateAnonymousPrivateRead: BoundKernel['evaluateAnonymousPrivateRead'] = input => {
+    const verdict = kernel.evaluateAnonymousPrivateRead(input)
+    evaluated.push(verdict.confirmed)
     return verdict
   }
   const { host, counters } = loopbackProveHost(t, origin, PERSONAS, {
-    kernel: { ...kernel, evaluateTenancyCanary },
+    kernel: { ...kernel, evaluateAnonymousPrivateRead },
     kernelSnapshots: kis.port,
   })
-  const script = readScript(app === 'leaky')
-  const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
+  const out = await host.runProofScript({
+    oracle: 'missing_authentication',
+    mode: 'read',
+    script: SCRIPT,
+  })
   return { out, evaluated, rows: kis.rows, count: (name: string) => counters.get(name) ?? 0 }
 }
 
@@ -91,7 +98,7 @@ describe('one kernel evaluation per judgment', () => {
   test('the vulnerable twin confirms: one evaluation and one confirmed KIS row per round', async t => {
     const { out, evaluated, rows, count } = await prove(t, 'leaky')
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(evaluated.length, 2, 'two rounds, one evaluation each')
+    assert.deepEqual(evaluated, [true, true], 'two rounds, one evaluation each')
     assert.equal(count(JUDGED), evaluated.length)
     assert.deepEqual(
       rows.map(r => r.outcome),
@@ -99,13 +106,11 @@ describe('one kernel evaluation per judgment', () => {
     )
   })
 
-  test('the shared-catalog clean twin is vetoed after its one evaluation, with no confirmed KIS row', async t => {
+  test('the shared-notes clean twin rejects on its one evaluation, with no confirmed KIS row', async t => {
     const { out, evaluated, rows, count } = await prove(t, 'shared')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_same_operation_denied_control')
-    assert.equal(evaluated.filter(e => e.confirmed).length, 1, 'the kernel alone confirms it')
+    assert.ok(evaluated.length > 0 && !evaluated.includes(true))
     assert.equal(count(JUDGED), evaluated.length)
-    assert.equal(count(BASELINE_CUSTODY_VETO_COUNTER), 1)
     assert.deepEqual(
       rows.filter(r => r.outcome === 'confirmed'),
       [],
@@ -126,7 +131,7 @@ describe('the judge buffer holds every effect until its commit', () => {
       ...{ actorPersona: 'org_b', actorTenant: 'tenant-b' },
     },
   }
-  const { confirmed: direct } = createKernel().evaluateTenancyCanary(input)
+  const { confirmed: direct } = createKernel().evaluateAnonymousPrivateRead(input)
 
   /** A live port over the tapped production kernel, and one evaluation of the claim through it. */
   function harness() {
@@ -141,7 +146,7 @@ describe('the judge buffer holds every effect until its commit', () => {
     const evaluate =
       (id: string) =>
       (held: JudgePort): boolean => {
-        const { confirmed } = held.kernel.evaluateTenancyCanary(input)
+        const { confirmed } = held.kernel.evaluateAnonymousPrivateRead(input)
         held.onCounter?.(id)
         if (held.kernelSnapshots.kind === 'bound')
           held.kernelSnapshots.onDirectKernelEvaluated([id])

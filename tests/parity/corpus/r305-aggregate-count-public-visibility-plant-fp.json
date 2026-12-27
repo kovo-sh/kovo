@@ -5,7 +5,7 @@
   "description": "PGT2-K4 R3-05 review (rejecting FP, tenancy_aggregate_count). Correctly scoped listing summary on an authenticated-only app: each reader counts the listings VISIBLE to it (its own tenant's listings plus listings their owners published to every tenant). The owner tenant B creates 2 listings with every-tenant (published) visibility, each carrying its own host victimCanary, and deletes one. Every panel reader (prober A, owner B, control C) sees its own visible count step +1, +1, -1 with a 0 null step at the same path; the anonymous replay is denied and the origin is quiesced. The plants are published to every tenant, so their count is no cross-tenant disclosure; the reader panel cannot tell a published plant from a missing tenant filter, and nothing in the round proves a plant is private to its owner. The kernel must keep rejecting this round.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-count-delta-witness.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

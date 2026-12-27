@@ -279,7 +279,6 @@ export function hydrateTenancyCanaryInput(
     ...hydrateOwnFkWitness(c.secondaryFkAttachWitness, ex),
     ...lists,
     ...windowPremises(c),
-    ...(s.bindingLedger ? { bindingLedger: s.bindingLedger } : {}), // OB-W1D: re-sealed ledger
     runGrantCustody: hydrateRunGrantCustody(s),
     tenantHierarchy: hydrateKisTenantHierarchy(c),
   }

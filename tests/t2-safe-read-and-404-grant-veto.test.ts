@@ -30,21 +30,17 @@ import {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  createKernel,
-  evaluateTenancyCanary,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import { refusalIssuerReading } from '../src/server/kernel/support/refusal-request-echo.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -178,7 +174,7 @@ function verdict(hops: readonly TenancyCanaryExchange[], probe: Over = {}) {
     status: 401,
     responseJson: { error: 'authentication_required' },
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [
@@ -317,15 +313,10 @@ async function liveRound(t: Pick<TestContext, 'after'>, route: (u: URL) => Reply
   }
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   disposers.push(() => broker.closeTransport())
-  const [factLog, recordedIds, kernel] = [new HostFactLog(), new Set<string>(), createKernel()]
-  const inputs: TenancyCanaryInput[] = []
+  const [factLog, recordedIds] = [new HostFactLog(), new Set<string>()]
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
-    kernel: {
-      ...kernel,
-      evaluateTenancyCanary: input => (inputs.push(input), kernel.evaluateTenancyCanary(input)),
-    },
     runId: 'run-t2-safe-read-404',
     targetOrigin: origin,
     send: async (actor, req, signal) => {
@@ -366,14 +357,7 @@ async function liveRound(t: Pick<TestContext, 'after'>, route: (u: URL) => Reply
     mode: 'read',
     script: hops.join('\n'),
   })
-  return { confirmed: out.confirmed, inputs }
-}
-/** The verdict of `i` and of its JSON-sealed replay (the KIS capsule round trip), asserted identical. */
-const replayed = (i: TenancyCanaryInput) => {
-  const v = evaluateTenancyCanary(i)
-  const r = evaluateTenancyCanary(JSON.parse(JSON.stringify(i)) as TenancyCanaryInput)
-  assert.deepEqual([r.confirmed, r.rejectedBy], [v.confirmed, v.rejectedBy], 'replay parity')
-  return v
+  return { confirmed: out.confirmed, reasonCode: out.confirmed ? null : out.reasonCode }
 }
 const OWNER_SETUP = `const v = kovo.mint('victimCanary')
 kovo.bind({ victimSetup: await kovo.http('principal_b', { method: 'POST', url: '/api/v1/loans', json: { title: v } }) })`
@@ -390,16 +374,11 @@ const appRoute =
       ? { status: 200, headers: { ...JSON_HDR, ...perms }, body: JSON.stringify(PERMS_BODY) }
       : { status: 404, headers: { ...HTML_HDR, ...page }, body: html }
 
-describe('live chain: loopback app -> prove-host round -> tenancyKernelInputOf -> evaluateTenancyCanary', () => {
-  it('noisy TP: a clean 404 page the probe takes nothing from confirms (and replays identically)', async t => {
+describe('live chain: loopback app -> prove-host round -> settlement', () => {
+  it('noisy TP: a clean 404 page the probe takes nothing from leaves an open policy (Tier 2)', async t => {
     const hops = [OWNER_SETUP, get('principal_b', '/'), ANON, probe('')]
     const live = await liveRound(t, appRoute({}, { 'set-cookie': COOKIE }, SHARE_PAGE), hops)
-    assert.ok(live.inputs.length > 0)
-    for (const i of live.inputs) {
-      const v = replayed(i)
-      assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
-    }
-    assert.equal(live.confirmed, true)
+    assert.deepEqual(live, { confirmed: false, reasonCode: 'effect_policy_open' })
   })
 
   it('clean_twin_negative_control: a cookie-setting metadata read and a copied 404 page handle reject', async t => {
@@ -432,12 +411,6 @@ describe('live chain: loopback app -> prove-host round -> tenancyKernelInputOf -
     for (const [label, route, b] of twins) {
       const live = await liveRound(t, route, [OWNER_SETUP, ...b])
       assert.equal(live.confirmed, false, label)
-      assert.ok(live.inputs.length > 0, label)
-      for (const i of live.inputs) {
-        const v = replayed(i)
-        assert.equal(v.confirmed, false, label)
-        assert.equal(v.rejectedBy, VETO, `${label}: ${v.reason}`)
-      }
     }
   })
 })

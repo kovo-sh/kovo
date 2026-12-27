@@ -5,7 +5,7 @@
   "description": "R3-05 independent review of fix-forward C106-W0-DENIED-THEN-SERVED (servedAfter in object-binding-audience.ts). Outer case (live replay + proof-receipt paths): an entitled reader of a flat route is refused the card's plain view, then served the same view under a rotated credential on another target spelling (trailing slash) before the probe; the refusal flipped in time, so the probe's 200 is no cross-tenant leak. `objectGraphPins` encodes the strongest graph variant tried: a compound-route equal-tier outsider refused the exact node read and later served the node under a rotated credential fingerprint on a trailing-slash spelling before the probe; it binds before the fix and rejects with it (missing_same_operation_denied_control).",
   "covers": {
     "files": [
-      "src/server/kernel/support/object-binding-audience.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

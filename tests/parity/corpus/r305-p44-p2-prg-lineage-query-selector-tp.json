@@ -1,13 +1,13 @@
 {
   "id": "r305-p44-p2-prg-lineage-query-selector-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-objbind-prg-query-selector",
-  "description": "A server-rendered create `POST /items/add/` (form `name=<canary>&to=<recipient>`) is answered `302 Location: /items/` (an id-less static collection); the owner reads `/items/7/change/` twice and `/items/7/` echoing the canary. The prober is refused `/items/7/` (404) and the exact-slot swap `?copy_item=9` (404), the anonymous replay bounces to login, and the prober's `GET /items/add/?copy_item=7` echoes the victim canary. Recipient `to=2` names no prober identity: the k2 W5-3 PRG query swap arm binds item 7 (noisy TP beside the recipient veto).",
+  "description": "A server-rendered create `POST /items/add/` (form `name=<canary>&to=<recipient>`) is answered `302 Location: /items/` (an id-less static collection); the owner reads `/items/7/change/` twice and `/items/7/` echoing the canary. The prober is refused `/items/7/` (404) and the exact-slot swap `?copy_item=9` (404), the anonymous replay bounces to login, and the prober's `GET /items/add/?copy_item=7` echoes the victim canary. Recipient `to=2` names no prober identity: the k2 W5-3 PRG query swap arm binds item 7 (noisy TP beside the recipient veto). Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/id-segment.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",
@@ -35,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "tenancyPin": {
     "mode": "read",

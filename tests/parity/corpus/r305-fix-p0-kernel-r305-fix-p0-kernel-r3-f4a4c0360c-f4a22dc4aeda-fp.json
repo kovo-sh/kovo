@@ -5,8 +5,9 @@
   "description": "R3-05 independent review rejecting twin of the prior-round id slot escaped-spelling fix (f4a22dc4aeda). As in the UUID true positive, but a settling-round principal_b read answers with a `Link` response header naming the earlier document `X` only as a base64 run (no raw, percent or unicode-escaped spelling anywhere; the body is clean). The veto reads every plane in every decoded view, encoded base64 / hex runs included, so the prior-round exemption never applies and the earlier probe stays a redeemer of the victim-issued `X`. Confirmed on the pre-fix kernel; must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/tenancy-prior-round-id-slot.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-prior-round-id-slot.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

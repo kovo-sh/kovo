@@ -5,8 +5,9 @@
   "description": "4D-01 R3-05 rejecting bypass pin. The handle-veto tokenizer now cuts every standalone RFC 3339 literal (raw `:` or `URLSearchParams` `%3A`) out as one whole token, so a probe's own `since` timestamp no longer collides with a same-hour victim `createdAt` on `2026-12-24t15` / `00.000z` fragments. The cut must not blind the veto to a real handle glued onto a timestamp: the tenant-B owner's dashboard issues an invite code `2026-12-24T15:00:00Z-x9k2m` beside a `createdAt`, and the tenant-A member reads the tenant-B document by id presenting that code %3A-encoded beside a distinct same-hour `since` (200, victim canary) while an anonymous replay is 401. The glued code is not a standalone literal, keeps its fragments on both planes and still matches, so the read must reject with `intervening_share_or_grant`. TP twin: `r305-r4k2-rfc3339-tp` (same read with only the `since` timestamp confirms).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/rfc3339-token.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/rfc3339-token.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

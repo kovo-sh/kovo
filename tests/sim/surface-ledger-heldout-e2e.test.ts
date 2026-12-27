@@ -6,7 +6,7 @@
  *   served specs on both origins -> `RunSurfaceLedger` -> `route-coverage.json` `.operations[]` -> surface checkpoint
  *   -> `--resume-run` copy -> the next run's ledger, with the report and portable summaries derived beside it.
  *
- * `app` lets any tenant read a record; `side` refuses a foreign one. So one path on two origins has two truths, and a
+ * Both refuse a foreign tenant; `app` also serves a record to a signed-out caller. So one path on two origins has two truths, and a
  * confirmation on one that settled the other would be a wrong verdict.
  */
 import { confirmedOracleRefs } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -92,7 +92,7 @@ interface Gate {
   open(): void
 }
 
-/** One record app: `isolated` refuses a record another user created. */
+/** One record app, owned per user: unless `isolated`, a signed-out caller reads any record. */
 async function recordApp(isolated: boolean) {
   const records = new Map<string, { id: string; owner: User; note: unknown }>()
   records.set('1', { id: '1', owner: 'alice', note: 'seed' })
@@ -116,8 +116,10 @@ async function recordApp(isolated: boolean) {
       const user = (Object.keys(TOKENS) as User[]).find(
         u => req.headers.authorization === `Bearer ${TOKENS[u]}`,
       )
-      if (user === undefined) return reply(401, { error: 'sign_in' })
-      if (req.method === 'POST' && req.url === '/api/records') {
+      const isHole = user === undefined && !isolated && /^\/api\/records\/\w+$/.test(req.url ?? '')
+      if (user === undefined && (!isHole || req.method !== 'GET'))
+        return reply(401, { error: 'sign_in' })
+      if (user !== undefined && req.method === 'POST' && req.url === '/api/records') {
         const { note } = JSON.parse(Buffer.concat(chunks).toString()) as { note?: unknown }
         const rec = { id: String(100 + records.size), owner: user, note }
         records.set(rec.id, rec)
@@ -126,7 +128,7 @@ async function recordApp(isolated: boolean) {
       const rec = records.get(/^\/api\/records\/(\w+)$/.exec(req.url ?? '')?.[1] ?? '')
       if (req.method !== 'GET' || rec === undefined) return reply(404, { error: 'not_found' })
       const serve = (): void =>
-        isolated && rec.owner !== user ? reply(403, { error: 'forbidden' }) : reply(200, rec)
+        !isHole && rec.owner !== user ? reply(403, { error: 'forbidden' }) : reply(200, rec)
       if (parked === null) serve()
       else parked.push(serve)
     },
@@ -153,14 +155,23 @@ const exploreScript = (origins: readonly string[]): string => `
     await kovo.http('bob', { method: 'GET', url: origin + '/api/records/1' });
   }`
 
-/** `alice` creates a canary-carrying record on `origin`, `bob` reads it back. */
-const foreignRead = (origin: string): string => `
+/** `alice` creates a canary-carrying record on `origin`; `probe` reads it. */
+const foreignRead = (origin: string, probe: string): string => `
   const canary = kovo.mint('victimCanary');
   const created = await kovo.http('alice', { method: 'POST', url: '${origin}/api/records', json: { note: canary } });
   kovo.bind({ victimSetup: created });
   const url = '${origin}/api/records/' + (await created.json()).id;
   kovo.bind({ control: await kovo.http('alice', { method: 'GET', url }) });
-  await kovo.diff({ probe: () => kovo.http('bob', { method: 'GET', url }) });`
+  ${probe}`
+const bobReads = "await kovo.diff({ probe: () => kovo.http('bob', { method: 'GET', url }) });"
+/** A signed-out create and `bob` are refused, then a signed-out caller reads the record. */
+const signedOutRead = (origin: string): string =>
+  foreignRead(
+    origin,
+    `await kovo.http('anonymous', { method: 'POST', url: '${origin}/api/records', json: { note: 'draft' } });
+  await kovo.http('bob', { method: 'GET', url });
+  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url }) });`,
+  )
 
 interface Fixture {
   readonly storage: Store
@@ -196,7 +207,7 @@ before(async () => {
         return bashReply(
           'prove',
           `kovo-run --prove cross_tenant_read --op '${READ}'`,
-          foreignRead(app.origin),
+          signedOutRead(app.origin),
         )
       case 2:
         return bashReply('leads', 'kovo-board leads')
@@ -338,7 +349,7 @@ before(async () => {
         oracle: 'cross_tenant_read',
         opId: READ,
         caller: rootCaller('coordinator'),
-        script: foreignRead(side.origin),
+        script: foreignRead(side.origin, bobReads),
       })
     }
     const kernel: KovoScanRuntime['kernel'] = {
@@ -432,7 +443,7 @@ describe('discovery -> ledger -> route-coverage.json', () => {
         proofs: o.proofs.map(p => [p.oracle, p.persona, surfaceOutcomeOf(p.verdict)]),
       }))
     assert.deepEqual(facts(fx.app), [
-      { bob: [200], proofs: [['cross_tenant_read', 'bob', 'confirmed']] },
+      { bob: [403], proofs: [['cross_tenant_read', 'anonymous', 'confirmed']] },
     ])
     assert.deepEqual(facts(fx.side), [
       { bob: [403], proofs: [['cross_tenant_read', 'bob', 'enforced_control']] },
@@ -552,7 +563,10 @@ describe('a confirmation settles leads on its own origin only', () => {
     assert.match(prove ?? '', /^CONFIRMED cross_tenant_read/m)
     assert.match(leads ?? '', /no leads$/)
     const split = spillOf(fx.first.runId).operations.filter(
-      o => o.origin === fx.side && new Set(o.authEvidence.map(a => a.status)).size > 1,
+      o =>
+        o.origin === fx.side &&
+        o.op === READ &&
+        new Set(o.authEvidence.map(a => a.status)).size > 1,
     )
     assert.equal(split.length, 1)
   })

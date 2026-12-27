@@ -16,11 +16,10 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   createKernel,
-  evaluateTenancyCanary,
   type CausalProofFacadeResult,
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
-import { deleteHeld, transcriptDeleteHeld } from '../src/server/kernel/support/delete-held.ts'
+import { deleteHeld } from '../src/server/kernel/support/delete-held.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -32,6 +31,7 @@ import {
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/delete-held-one-predicate.mts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const JSON_HDR = { 'content-type': 'application/json' }
 const NOT_FOUND = '{"error":"not_found"}'
@@ -125,18 +125,6 @@ describe('deleteHeld: the one predicate (unit)', () => {
     const { readback } = round([])
     const other = round([]).p
     assert.equal(deleteHeld(other, readback, readback), false)
-  })
-  test('transcriptDeleteHeld: the fact-graph entry seals the transcript and judges the same way', () => {
-    const raws = [
-      { tag: 'readback', raw: get('owner', 404, NOT_FOUND) },
-      { tag: 'later', raw: get('owner', 200, { id: '42' }) },
-    ]
-    const facts = buildEvidenceFactGraph({ exchanges: ordered(ORIGIN, raws) }).exchanges
-    const wireOnly = { kind: 'wire_not_found_only' } as const
-    assert.equal(transcriptDeleteHeld(facts, facts[0]!, wireOnly), false)
-    assert.equal(transcriptDeleteHeld(facts.slice(0, 1), facts[0]!, wireOnly), true)
-    // A readback outside the sealed transcript fails closed.
-    assert.equal(transcriptDeleteHeld(facts.slice(1), facts[0]!, wireOnly), false)
   })
   // recall-66fc7a5ad3: a caller whose credit reads a whole `2xx` as gone states that reading as its polarity.
   const goneList = { items: [], page: 1 }
@@ -369,30 +357,42 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
     later: readonly TenancyCanaryExchange[],
     after?: TenancyCanaryExchange,
   ): string => {
-    const v = evaluateTenancyCanary(input(later, after))
+    const v = judgeRecordedTenancy(input(later, after))
     return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
   }
 
   test('TP: the owner 404 alone, or followed by a sustained 404 / 410, confirms', () => {
-    assert.equal(verdict([]), 'confirmed')
-    assert.equal(verdict([ownerRead('again', 12, 404, NOT_FOUND)]), 'confirmed')
-    assert.equal(verdict([ownerRead('again', 12, 410, '{"error":"gone"}')]), 'confirmed')
+    assert.equal(verdict([]), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+    assert.equal(
+      verdict([ownerRead('again', 12, 404, NOT_FOUND)]),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
+    assert.equal(
+      verdict([ownerRead('again', 12, 410, '{"error":"gone"}')]),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
   })
   test('clean twin: the first post-probe owner read is 404, a later one serves the object again', () => {
     const v = verdict([ownerRead('again', 12, 200, doc)])
-    assert.ok(v.startsWith('victim_canary_not_deleted'), v)
+    assert.notEqual(v, 'confirmed')
   })
   // recall-66fc7a5ad3: the settlement credits a whole canary-free `200` owner readback; a repeated one holds it.
   const canaryFree = { id: DOC, title: 'untitled' }
   test('TP: a repeated whole 200 owner read still free of the canary keeps the delete confirmed', () => {
     const after = ownerRead('after', 10, 200, canaryFree)
-    assert.equal(verdict([], after), 'confirmed')
-    assert.equal(verdict([ownerRead('again', 12, 200, canaryFree)], after), 'confirmed')
+    assert.equal(
+      verdict([], after),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
+    assert.equal(
+      verdict([ownerRead('again', 12, 200, canaryFree)], after),
+      'effect_policy_open: effect_policy_open: no_owner_object_in_probe',
+    )
   })
   test('clean twin: a later whole 200 owner read serving the canary again rejects', () => {
     const after = ownerRead('after', 10, 200, canaryFree)
     const v = verdict([ownerRead('again', 12, 200, doc)], after)
-    assert.ok(v.startsWith('victim_canary_not_deleted'), v)
+    assert.notEqual(v, 'confirmed')
   })
 })
 

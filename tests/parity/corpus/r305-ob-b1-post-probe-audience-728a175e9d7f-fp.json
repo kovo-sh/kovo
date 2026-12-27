@@ -5,10 +5,8 @@
   "description": "R3-05 post-merge P0 kernel-r305-ob-b1-anchor-cut-25f7da2473a4-p0-412ffb9876 (OB-B1 selector cutover, `object-binding-parent-guards.ts`). The victim server-mints parent list `P` (first sight, owner 2xx write, current generation, never foreign-held) whose create response omits the server-defaulted audience, then creates the canary item nested inside `P` (`POST /api/lists/P/items`). The cross-tenant probe reads `P` on its own collection and serves exactly the item record the owner create served, so every pre-probe arm-3 guard holds. Only a post-probe owner readback of `P` reveals the server-defaulted `visibility: public` the owner never wrote or saw before the probe: `P` is a public parent, so the probe proves no cross-tenant read. Legacy `roundParentMinted` vetoed this via its subsequent-2xx public/shared readback check (`cleanBetween`); the cutover exempted every exchange surely after the probe from parent custody and confirmed. The selector must not promote `P`: the innermost item id stays bound and the probe rejects with `probe_target_object_mismatch`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/support/object-binding-parent-guards.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

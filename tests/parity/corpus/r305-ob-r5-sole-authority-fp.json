@@ -5,9 +5,7 @@
   "description": "OB-R5 sole graph authority rejecting FP pin (`support/tenancy-graph-binding.ts`): the tenant-A owner creates a board, then a canary card inside it; the tenant-B member reads the board and is served the nested canary card; a tenant-C member's listing served the board id after the probe. The k2 selector promotes the probe to the owner-minted board, but a non-owner exchange holds the board id, so the selector vetoes it (`foreign_held`). The victim-node binding now enforces that veto as a refutation, surfaced with the legacy ladder's code (`probe_target_object_mismatch`) at admission instead of leaving the unpromoted card bound for later gates. The clean twin without the tenant-C listing confirms (tests/ob-r5-sole-authority.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/support/tenancy-graph-binding.ts",
-      "src/server/kernel/support/object-binding-legs.ts",
-      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

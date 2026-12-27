@@ -40,7 +40,7 @@ const USAGE = [
 export const ORACLE_LANES = [
   {
     id: 'tenancy',
-    oracleFiles: ['src/server/kernel/oracles/tenancy-canary.ts'],
+    oracleFiles: ['src/server/kernel/authz/scope-proof-core.ts'],
     rejectCodes: ['tenancy'],
     buckets: [
       'victim_object_binding_missing',

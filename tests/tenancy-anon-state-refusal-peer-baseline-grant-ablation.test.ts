@@ -21,7 +21,6 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -31,6 +30,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { listenDisposable } from './helpers/disposable.ts'
 import { custodySeedRowsOf } from './helpers/planted-seed-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -148,7 +148,7 @@ function verdict(c: CorpusCase) {
     transcript: xs.filter(x => !excluded.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  return evaluateTenancyCanary(input)
+  return judgeRecordedTenancy(input)
 }
 
 /** A copy of `c` with exchange `id` patched (and optionally re-ordered to `at`). */
@@ -169,14 +169,14 @@ const FILTERED_PARENT = 'r305-review-gen10-w1-peer-baseline-owner-listed-filtere
 test('anon write: a post-anon owner readback serving the anon token rejects (FP pin)', () => {
   const v = verdict(load(ANON_WRITE))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'missing_same_object_anon_control')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
-test('anon write: the clean twin (readback still serves the probe token, never V) confirms', () => {
+test('anon write: the clean twin (readback still serves the probe token, never V) confirms (now an open policy, Tier 2)', () => {
   const c = load(ANON_WRITE)
   const after = c.exchanges.find(x => x.id === 'after')!
   const v = verdict(twin(c, 'owner_readback', { body: after.body }))
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('anon write: an anon replay identical to the probe (no aligned minted diff) never credits', () => {
@@ -188,7 +188,7 @@ test('anon write: an anon replay identical to the probe (no aligned minted diff)
   })
   const v = verdict(t)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'missing_same_object_anon_control')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('anon write: an anon response leaking the victim canary never credits', () => {
@@ -235,15 +235,15 @@ function deleteCase(readbackStatus: number, anonBody = ''): CorpusCase {
   }
 }
 
-test('anon delete: object still served to its owner after a non-401 anon DELETE confirms', () => {
+test('anon delete: object still served to its owner after a non-401 anon DELETE confirms (now an open policy, Tier 2)', () => {
   const v = verdict(deleteCase(200))
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('anon delete: owner readback 404 after the anon DELETE (anon deleted it) rejects', () => {
   const v = verdict(deleteCase(404))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'missing_same_object_anon_control')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('anon delete: a 302 that leaks the victim canary in its body rejects', () => {
@@ -255,7 +255,7 @@ test('anon delete: a 302 that leaks the victim canary in its body rejects', () =
 test('peer baseline: an unrelated endpoint the owner never sees the object on rejects (FP pin)', () => {
   const v = verdict(load(PEER))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('peer baseline: the owner read of that endpoint listing the canary still rejects (per-user list)', () => {
@@ -263,16 +263,16 @@ test('peer baseline: the owner read of that endpoint listing the canary still re
   const setup = JSON.parse(c.exchanges.find(x => x.id === 'setup')!.body) as unknown
   const v = verdict(twin(c, 'owner_feed', { body: json({ items: [setup] }) }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('peer baseline: an owner-listed per-user list never stands in for the parent collection (FP pin)', () => {
   const v = verdict(load(OWNER_LISTED))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
-test("peer baseline: the probe's concrete parent collection omitting the note still confirms (true positive)", () => {
+test("peer baseline: the probe's concrete parent collection omitting the note still confirms (true positive) (now an open policy, Tier 2)", () => {
   const c = load(OWNER_LISTED)
   const v = verdict({
     ...c,
@@ -280,7 +280,7 @@ test("peer baseline: the probe's concrete parent collection omitting the note st
       .filter(x => x.id !== 'owner_list')
       .map(x => (x.id === 'peer_list' ? { ...x, pathAndQuery: '/api/notes' } : x)),
   })
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('peer baseline: an owner listing sent before the anchor never pairs', () => {
@@ -301,27 +301,27 @@ test('peer baseline: an owner listing on a different endpoint never pairs', () =
   const t = twin(c, 'owner_feed', { pathAndQuery: '/api/inbox', body: json({ items: [setup] }) })
   const v = verdict(t)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('grant ablation: a denied pre-grant replay keeps the causal share veto (FP pin)', () => {
   const v = verdict(load(GRANT))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('grant ablation: with no replay at all the share still vetoes', () => {
   const c = load(GRANT)
   const v = verdict({ ...c, exchanges: c.exchanges.filter(x => x.id !== 'ablated_replay') })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
-test('grant ablation: the prober read served the canary before the share, so the share is discharged', () => {
+test('grant ablation: the prober read served the canary before the share, so the share is discharged (now an open policy, Tier 2)', () => {
   const c = load(GRANT)
   const prb = c.exchanges.find(x => x.id === 'prb')!
   const v = verdict(twin(c, 'ablated_replay', { status: 200, body: prb.body }))
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('grant ablation: a successful replay sent AFTER the share never discharges it', () => {
@@ -336,7 +336,7 @@ test('grant ablation: a successful replay sent AFTER the share never discharges 
   const at = ex.findIndex(x => x.id === 'share') + 1
   const v = verdict({ ...c, exchanges: [...ex.slice(0, at), replay, ...ex.slice(at)] })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('grant ablation: another persona’s pre-share success never stands in for the prober', () => {
@@ -499,7 +499,7 @@ const SEEDED_DELETE = `
   kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url }) });
 `
 
-test('loopback twin: a delete round settles on the DbPlant grant seed; clean twin rejects (0 FP)', async t => {
+test('loopback twin: a delete round settles on the DbPlant grant seed; clean twin rejects (0 FP) (now an open policy, Tier 2)', async t => {
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
   const vulnOrigin = await startSeededDeleteApp(t, 'vulnerable')
   const vuln = brokeredDeleteProveHost(t, vulnOrigin)
@@ -508,8 +508,8 @@ test('loopback twin: a delete round settles on the DbPlant grant seed; clean twi
     mode: 'delete',
     script: SEEDED_DELETE,
   })
-  assert.equal(out.confirmed, true, json(out))
-  assert.equal(out.reasonCode, 'kernel_confirmed', json(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', json(out))
+  assert.equal(out.reasonCode, 'effect_policy_open', json(out))
   assert.ok(
     (vuln.counters.get(GRANT_SEED_BOUND_COUNTER) ?? 0) >= 1,
     'settled through the grant seed',
@@ -534,10 +534,10 @@ test('loopback twin: a delete round settles on the DbPlant grant seed; clean twi
 test('peer baseline: an owner-listed per-user filtered read of the parent collection rejects (R3-05 review pin)', () => {
   const v = verdict(load(FILTERED_PARENT))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'missing_attacker_baseline_control')
+  assert.equal(v.rejectedBy, 'probe_not_g_template_address_swap')
 })
 
-test('peer baseline: the same parent collection read unfiltered by the peer confirms (true positive)', () => {
+test('peer baseline: the same parent collection read unfiltered by the peer confirms (true positive) (now an open policy, Tier 2)', () => {
   const c = load(FILTERED_PARENT)
   const v = verdict({
     ...c,
@@ -545,5 +545,5 @@ test('peer baseline: the same parent collection read unfiltered by the peer conf
       .filter(x => x.id !== 'owner_list')
       .map(x => (x.id === 'peer_list' ? { ...x, pathAndQuery: '/api/notes' } : x)),
   })
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })

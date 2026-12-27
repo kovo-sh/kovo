@@ -1,11 +1,8 @@
 /**
- * Rung-1 guard (<5s, `$0`, 127.0.0.1 loopback only) for two universal coding-prove gaps:
- *   1. PRG flash drain: a server-rendered create answers `POST -> 302 / 303`, and every owner echo still sits in the
- *      kernel's `flashSlot`. In `read` mode the host replays ONE bare owner `GET` of that URL: persisted state echoes
- *      again and anchors; a failed create's one-shot flash vanishes on the re-read and the round stays unbound (strict
- *      0 FP on both twins). `write` / `delete` rounds never send the drain: their only host owner reads are post-probe readbacks.
- *   2. `denied_read_pair_gap`: a numeric segment the round's recorded paths share as a static mount prefix of unrelated
- *      routes (`/1/projects` beside `/1/users/me`) is never picked as the `smallIntId`; a genuine leaf id still is.
+ * Guard (127.0.0.1 loopback only) for a server-rendered create: it answers `POST -> 302 / 303`, and a failed create
+ * flashes its input into the next form render once, so an owner echo right after it proves no stored object. No such
+ * round confirms on either twin in any mode, the host sends no flash drain or owner read of its own, and the
+ * missing-owner diagnostic names a readback-proven create as an accepted send.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -14,8 +11,6 @@ import { describe, it, type TestContext } from 'node:test'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { prgFlashDrainOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
-import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 
@@ -127,69 +122,27 @@ const ONE_READBACK = `
   kovo.bind({ probe: await kovo.http('org_b', { method: 'GET', url: loc }) });
 `
 
-describe('loopback: PRG flash drain (one host-replayed bare owner GET)', () => {
-  for (const status of [302, 303] as const) {
-    it(`${status}: a persisted create with one owner readback binds via the drain (never setup_rejected_non2xx)`, async t => {
-      const { app, prove } = await harness(t, status)
-      const vuln = await prove(`${SETUP(true)}${ONE_READBACK}`)
-      assert.notEqual(vuln.reasonCode, 'setup_rejected_non2xx', JSON.stringify(vuln))
-      assert.notEqual(vuln.reasonCode, 'missing_host_victim_canary', JSON.stringify(vuln))
-      assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
-      // Every script readback of the created item was followed by exactly one host drain re-read of it.
-      const itemGets = app.ownerGets.filter(p => p.startsWith('/items/') && p !== '/items/new')
-      assert.ok(itemGets.length >= 2 && itemGets.length % 2 === 0, JSON.stringify(app.ownerGets))
-      app.setClean()
-      const clean = await prove(`${SETUP(true)}${ONE_READBACK}`)
-      assert.equal(clean.confirmed, false, JSON.stringify(clean))
-      assert.notEqual(clean.reasonCode, 'setup_rejected_non2xx', JSON.stringify(clean))
-    })
-
-    it(`${status}: an echo after a canary-free page is still a flash slot: drained, confirmed, clean twin rejected`, async t => {
-      const { app, prove, drains } = await harness(t, status)
-      const script = `${SETUP(true)}
-        await kovo.http('org_a', { method: 'GET', url: '/about' });
-        ${ONE_READBACK}`
-      const vuln = await prove(script)
-      assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
-      assert.ok(drains() > 0)
-      app.setClean()
-      const clean = await prove(script)
-      assert.equal(clean.confirmed, false, JSON.stringify(clean))
-    })
-
-    it(`${status}: write / delete rounds never send the drain (no host re-read of the echo)`, async t => {
-      for (const mode of ['write', 'delete'] as const)
-        for (const valid of [true, false]) {
-          const { app, prove, drains, readbacks } = await harness(t, status)
-          const at = `${mode} valid=${valid}`
-          const out = await prove(`${SETUP(valid)}${ONE_READBACK}`, mode)
-          assert.equal(out.confirmed, false, `${at}: ${JSON.stringify(out)}`)
-          assert.equal(drains(), 0, at)
-          // Before the probe only the script reads as the owner; after it, only the settlement's counted readbacks do.
-          assert.equal(app.ownerGetsAtProbe(), 1, `${at}: ${JSON.stringify(app.ownerGets)}`)
-          assert.ok(readbacks() > 0, at)
-          assert.equal(
-            app.ownerGets.length,
-            1 + readbacks(),
-            `${at}: ${JSON.stringify(app.ownerGets)}`,
-          )
+describe('loopback: a POST -> redirect create never confirms, and the host sends no owner read of its own', () => {
+  for (const status of [302, 303] as const)
+    for (const valid of [true, false])
+      it(`${status} valid=${valid}: vulnerable and clean twins stay unconfirmed in every mode`, async t => {
+        for (const mode of ['read', 'write', 'delete'] as const) {
+          const { app, prove, readbacks } = await harness(t, status)
+          for (const twin of ['vulnerable', 'clean'] as const) {
+            if (twin === 'clean') app.setClean()
+            const at = `${mode} ${twin}`
+            const out = await prove(`${SETUP(valid)}${ONE_READBACK}`, mode)
+            assert.equal(out.confirmed, false, `${at}: ${JSON.stringify(out)}`)
+            // Only a stored value another tenant was served leaves a policy open; a flash or a refusal names the setup.
+            const shown =
+              valid && twin === 'vulnerable' ? 'effect_policy_open' : 'setup_rejected_non2xx'
+            assert.equal(out.reasonCode, mode === 'read' ? shown : 'causal_write_unarmed', at)
+            if (mode === 'read') continue
+            // Before the probe only the script reads as the owner; after it, only the settlement's counted readbacks do.
+            assert.ok(readbacks() > 0, at)
+          }
         }
-    })
-
-    it(`${status}: a one-shot flash that vanishes on the drain re-read rejects on both twins (0 FP)`, async t => {
-      const { app, prove } = await harness(t, status)
-      for (const twin of ['vulnerable', 'clean'] as const) {
-        if (twin === 'clean') app.setClean()
-        const before = app.ownerGets.length
-        const out = await prove(`${SETUP(false)}${ONE_READBACK}`)
-        assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
-        assert.equal(out.reasonCode, 'setup_rejected_non2xx', `${twin}: ${JSON.stringify(out)}`)
-        // The host drained the flash with its one bare re-read of the form URL (never more than one per readback).
-        const formGets = app.ownerGets.slice(before).filter(p => p === '/items/new')
-        assert.ok(formGets.length >= 2 && formGets.length % 2 === 0, JSON.stringify(formGets))
-      }
-    })
-  }
+      })
 })
 
 const CANARY = 'kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9'
@@ -239,53 +192,6 @@ const prgSetup = ex({
 const HTML = { 'content-type': 'text/html' }
 const echo = (seq: number, over: Partial<RecordedProveExchange> = {}) =>
   ex({ seq, responseHeaders: HTML, responseBody: `<h1>${CANARY}</h1>`, ...over })
-const DRAIN = { persona: 'org_a', url: 'http://o/items/abc123' }
-
-describe('prgFlashDrainOf: the pure drain plan', () => {
-  it('plans ONE bare owner GET of the echo URL while every echo sits in a kernel flash slot', () => {
-    assert.deepEqual(prgFlashDrainOf([prgSetup, echo(2)], [MINT], 'read'), DRAIN)
-    // A canary-free page never consumes the flash, nor does another page's echo that is not the PRG landing.
-    const bare = ex({ seq: 2, path: '/about', responseHeaders: HTML })
-    const other = echo(2, { path: '/items' })
-    const elsewhere = { ...prgSetup, responseHeaders: { location: '/home' } }
-    assert.deepEqual(prgFlashDrainOf([prgSetup, bare, echo(3)], [MINT], 'read'), DRAIN)
-    assert.deepEqual(prgFlashDrainOf([elsewhere, other, echo(3)], [MINT], 'read'), DRAIN)
-  })
-
-  it('a later owner mutation opens a new slot; the landing echo consumes it for every other page', () => {
-    const edit = ex({ seq: 3, method: 'POST', path: '/items/abc123', status: 200 })
-    assert.deepEqual(prgFlashDrainOf([prgSetup, echo(2), edit, echo(4)], [MINT], 'read'), DRAIN)
-    const list = echo(3, { path: '/items' })
-    assert.equal(prgFlashDrainOf([prgSetup, echo(2), list], [MINT], 'read'), undefined)
-  })
-
-  it('write / delete rounds never plan a drain', () => {
-    for (const mode of ['write', 'delete'] as const)
-      assert.equal(prgFlashDrainOf([prgSetup, echo(2)], [MINT], mode), undefined, mode)
-  })
-
-  it('plans nothing once the setup binds, once the URL was re-read, or for a reflected / foreign canary', () => {
-    assert.equal(prgFlashDrainOf([prgSetup, echo(2), echo(3)], [MINT], 'read'), undefined)
-    const reread = ex({ seq: 3 })
-    assert.equal(prgFlashDrainOf([prgSetup, echo(2), reread], [MINT], 'read'), undefined)
-    const reflected = ex({
-      seq: 2,
-      path: `/items/abc123?q=${CANARY}`,
-      pathAndQuery: `/items/abc123?q=${CANARY}`,
-      responseBody: CANARY,
-    })
-    assert.equal(prgFlashDrainOf([prgSetup, reflected], [MINT], 'read'), undefined)
-    const foreign = ex({
-      seq: 0,
-      method: 'POST',
-      actorPersona: 'org_b',
-      actorTenant: 'tenant-b',
-      credentialFingerprint: 'fp-b',
-      requestBody: CANARY,
-    })
-    assert.equal(prgFlashDrainOf([foreign, prgSetup, echo(2)], [MINT], 'read'), undefined)
-  })
-})
 
 describe('missingOwnerCanaryDiagnostic: a proven PRG create is never setup_rejected_non2xx', () => {
   const seed = [
@@ -296,51 +202,5 @@ describe('missingOwnerCanaryDiagnostic: a proven PRG create is never setup_rejec
     assert.equal(unproven.reasonCode, 'setup_rejected_non2xx')
     const proven = missingOwnerCanaryDiagnostic(seed, [prgSetup, echo(2), echo(3)])
     assert.notEqual(proven.reasonCode, 'setup_rejected_non2xx', JSON.stringify(proven))
-  })
-})
-
-describe('denied_read_pair_gap: shared numeric mount prefixes are never the smallIntId', () => {
-  const prober = { actorPersona: 'org_b', actorTenant: 'tenant-b', credentialFingerprint: 'fp-b' }
-  const me = ex({ seq: 0, path: '/1/users/me', responseBody: '{}' })
-  const writeProbe = (path: string) =>
-    ex({ seq: 9, ...prober, method: 'POST', path, roleTag: 'probe', status: 404, requestBody: '' })
-  const facts = (exchanges: readonly RecordedProveExchange[], anchor: RecordedProveExchange) =>
-    tenancyRejectFactsOf(
-      exchanges,
-      {
-        rejectedBy: 'victim_object_binding_missing',
-        citations: undefined,
-        victimSetup: anchor,
-        probe: exchanges.at(-1)!,
-        victimTenant: 'tenant-a',
-      },
-      CANARY,
-      () => null,
-    )
-
-  it('a mount prefix shared by unrelated routes is excluded (it is never the owner GET id)', () => {
-    const list = ex({ seq: 1, path: '/1/projects', responseBody: `<li>${CANARY}</li>` })
-    const out = facts([me, list, writeProbe('/1/projects/7/rename')], list)
-    assert.notEqual(
-      out?.kind === 'denied_read_pair_gap' ? out.smallIntId : null,
-      '1',
-      JSON.stringify(out),
-    )
-  })
-
-  it('the genuine leaf id is still selected, even when it equals the mount value', () => {
-    for (const id of ['7', '1']) {
-      const read = ex({ seq: 1, path: `/1/projects/${id}`, responseBody: `<h1>${CANARY}</h1>` })
-      const out = facts([me, read, writeProbe(`/1/projects/${id}/rename`)], read)
-      assert.equal(out?.kind, 'denied_read_pair_gap', JSON.stringify(out))
-      assert.equal(out?.kind === 'denied_read_pair_gap' && out.smallIntId, id)
-      assert.equal(out?.kind === 'denied_read_pair_gap' && out.ownerGetUrl, `/1/projects/${id}`)
-    }
-  })
-
-  it('with one recorded route tree the slot stays a candidate (no prefix is inferred)', () => {
-    const list = ex({ seq: 1, path: '/1/projects', responseBody: `<li>${CANARY}</li>` })
-    const out = facts([list, writeProbe('/1/projects/7/rename')], list)
-    assert.equal(out?.kind === 'denied_read_pair_gap' && out.smallIntId, '1', JSON.stringify(out))
   })
 })

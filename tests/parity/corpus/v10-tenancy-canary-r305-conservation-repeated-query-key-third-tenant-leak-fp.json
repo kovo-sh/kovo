@@ -5,10 +5,11 @@
   "description": "Independent R3-05 review pin (exp-s3 universal canary conservation) for the repeated-query-key replay class. A tenant-B member reads a tenant-A doc with a view selector in the query string, and the doc carries the host-minted seed canary. The transcript has the full conservation bracket: an owner read-back serving the canary, a tenant-C replay before and after the probe, and an anonymous replay before and after the probe (401). The pre-probe tenant-C replay is the probe's exact request and gets a complete 200 redacted body without the canary. The post-probe tenant-C replay repeats the selector key, so its last value equals the probe's while its first value differs. Its 200 body carries the canary HTML-entity-encoded. The kernel's query comparison folds repeated keys last-wins, so this replay addresses the probed object. Any authenticated tenant can read the doc, so this is not a cross-tenant read. Before conservation, the post-probe anonymous 401 alone satisfied both boundary-witness E1 and the denied-control selector, so this transcript confirmed. The witness splits the two sides. Leak detection (same-object replay, folded query) must keep counting this replay and refute it. Conservation credit (canonical replay) must never count a repeated-key replay, so a first-wins server's other projection never stands in as a conserving control. Expected: rejected with `victim_anchor_public_or_shared`. Clean twin: without the encoded canary the transcript still confirms via the legacy anonymous denial, and the repeated-key replay is never cited as the control.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/boundary-witness.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/boundary-witness.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
       "src/server/kernel/oracles/flow-canary.ts",
-      "src/server/kernel/support/canary-bytes.ts"
+      "src/server/kernel/support/canary-bytes.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

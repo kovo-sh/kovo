@@ -156,7 +156,7 @@ test('wire selector settlement (real Store): leads persist the KIS row id + miss
 
 test('counterfactual diff: deterministic sorted opId samples, total tuple comparator, bounded maxSnapshots', () => {
   // A probe recorded without its tenant: `backfillTenantRef` alone unlocks it.
-  const base = tenancySnapshot({ probeTenant: null })
+  const base = tenancySnapshot({ peerTenant: null })
   const ops = ['POST /z', 'POST /a', 'POST /m', 'POST /c', 'POST /y', 'POST /b', 'POST /k']
   const snaps = ops.map(opId => ({ ...base, opId }))
   const forward = analyzeCounterfactuals(snaps)
@@ -194,7 +194,7 @@ test('counterfactual diff: deterministic sorted opId samples, total tuple compar
 test('kovo-why CLI (real process): --max-snapshots bounds the analysis and reports skippedOverBudget', () => {
   const { dir, data, store, runA } = storeHarness()
   try {
-    const base = tenancySnapshot({ probeTenant: null })
+    const base = tenancySnapshot({ peerTenant: null })
     for (const opId of ['POST /a', 'POST /b', 'POST /c'])
       assert.ok(saveKernelInputSnapshot(store, { ...base, opId }, { runId: runA }).saved)
     store.close()

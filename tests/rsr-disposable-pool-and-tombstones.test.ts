@@ -400,7 +400,7 @@ function notesProveHost(app: Awaited<ReturnType<typeof startNotesApp>>) {
   return { host, logins }
 }
 
-describe('RSR-W0 real-wire loopback twin: per-round fresh sign-ins reproduce the firstSight binding', () => {
+describe('RSR-W0 real-wire loopback twin: a fresh sign-in keeps the firstSight binding', () => {
   const script = `
     const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json());
     await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
@@ -411,15 +411,13 @@ describe('RSR-W0 real-wire loopback twin: per-round fresh sign-ins reproduce the
   `
   const read = { oracle: 'tenancy_canary', mode: 'read', script } as const
 
-  it('vulnerable: org_b#g0 and org_b#g1 bind the same slot and the kernel confirms', async t => {
+  it('vulnerable: the fresh sign-in reads the owner note, an open policy on one round', async t => {
     const app = await startNotesApp(t)
     const { host, logins } = notesProveHost(app)
     const out = await host.runProofScript(read)
-    assert.equal(out.reasonCode, 'kernel_confirmed', JSON.stringify(out))
-    assert.equal(out.confirmed, true)
-    assert.equal(logins.length, 2, 'one fresh upstream sign-in per round')
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(logins.length, 1, 'one fresh upstream sign-in per round')
     assert.match(logins[0]!, /#g0$/)
-    assert.match(logins[1]!, /#g1$/)
   })
 
   it('clean twin: the fresh sign-in is denied the owner note, the round rejects (0 FP)', async t => {

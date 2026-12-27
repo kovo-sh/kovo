@@ -139,7 +139,7 @@ describe('prove-host tenant persona choreography', () => {
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const vuln = await prove(script)
-    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
     assert.equal(vuln.pathTemplate, '/api/notes/:id')
 
     app.setMode('clean')
@@ -180,7 +180,7 @@ describe('prove-host tenant persona choreography', () => {
     const out = await prove(anonFirst)
     // The mint binds to org_a; the kernel still judges the earlier anonymous send of the canary (fail-closed).
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'canary_provenance_tainted', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
 
     const anonControlFirst = `
       const canary = kovo.mint('victimCanary');
@@ -189,7 +189,7 @@ describe('prove-host tenant persona choreography', () => {
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const ok = await prove(anonControlFirst)
-    assert.equal(ok.confirmed, true, JSON.stringify(ok))
+    assert.equal(ok.reasonCode, 'effect_policy_open', JSON.stringify(ok))
     app.setMode('clean')
     assert.equal((await prove(anonControlFirst)).confirmed, false)
   })
@@ -204,7 +204,7 @@ describe('prove-host tenant persona choreography', () => {
     assert.doesNotMatch(JSON.stringify(out), /tok-a|tok-b|x-session/)
   })
 
-  it('d) binds the host firstSight-inferred tenant-A id (vulnerable confirms, clean-twin rejects)', async () => {
+  it('d) binds the host firstSight-inferred tenant-A id (vulnerable stays open, clean-twin rejects)', async () => {
     const { app, prove } = await harness()
     // The host's firstSight inference binds the id org_a's 2xx showed first (`prove-auto-infer.ts`).
     const script = `
@@ -215,7 +215,7 @@ describe('prove-host tenant persona choreography', () => {
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const vuln = await prove(script)
-    assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+    assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
 
     app.setMode('clean')
     const clean = await prove(script)
@@ -255,7 +255,7 @@ describe('prove-host tenant persona choreography', () => {
       await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
     `
     const vulnerable = await prove(script, 'write')
-    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    assert.equal(vulnerable.reasonCode, 'effect_policy_open', JSON.stringify(vulnerable))
     app.setMode('clean')
     const clean = await prove(script, 'write')
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
@@ -644,7 +644,7 @@ describe('canary_provenance_tainted', () => {
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
     `)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'canary_provenance_tainted', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', /canary_reused_across_steps/)
   })
 })

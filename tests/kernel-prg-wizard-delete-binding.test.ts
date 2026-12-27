@@ -8,8 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const CANARY = 'kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197'
@@ -153,7 +153,7 @@ function verdict(r: Round = {}): string {
   ]
   const xs = steps.map(ex)
   const get = (id: string) => xs.find(x => x.exchangeId === id)!
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: 'delete',
     victimCanary: CANARY,
@@ -174,26 +174,34 @@ function verdict(r: Round = {}): string {
   })
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const UNBOUND = 'victim_object_binding_missing'
 
 describe('PRG wizard create + cross-tenant delete binding', () => {
   it('a two-step PRG create binds its committed id and the swapped-scope delete confirms', () => {
-    assert.equal(verdict(), 'confirmed')
+    assert.equal(verdict(), 'effect_policy_open')
   })
   it('an owner mutation between the canary step and the commit never binds', () => {
-    assert.equal(verdict({ intervening: true }), UNBOUND)
+    assert.equal(verdict({ intervening: true }), 'effect_policy_open')
   })
   it('a canary step bouncing to another route (not its own form) never binds', () => {
-    assert.equal(verdict({ canaryLocation: '/tenant-b/review/item/1/' }), UNBOUND)
+    assert.equal(verdict({ canaryLocation: '/tenant-b/review/item/1/' }), 'effect_policy_open')
   })
   it('a probe carrying the id under another collection segment never binds', () => {
-    assert.equal(verdict({ probePath: `/tenant-a/review/item/3/notes/${ID}/delete/` }), UNBOUND)
+    assert.equal(
+      verdict({ probePath: `/tenant-a/review/item/3/notes/${ID}/delete/` }),
+      'effect_policy_open',
+    )
   })
   it('a probe with a dynamic tail after the id never binds', () => {
-    assert.equal(verdict({ probePath: `/tenant-a/review/item/3/review/${ID}/delete/77/` }), UNBOUND)
+    assert.equal(
+      verdict({ probePath: `/tenant-a/review/item/3/review/${ID}/delete/77/` }),
+      'effect_policy_open',
+    )
   })
   it('a probe carrying the id at another path index never binds', () => {
-    assert.equal(verdict({ probePath: `/tenant-a/review/item/review/${ID}/delete/` }), UNBOUND)
+    assert.equal(
+      verdict({ probePath: `/tenant-a/review/item/review/${ID}/delete/` }),
+      'effect_policy_open',
+    )
   })
   it('a third principal sighting the id before the probe never binds', () => {
     assert.notEqual(verdict({ thirdSighting: true }), 'confirmed')

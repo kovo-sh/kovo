@@ -9,11 +9,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
-import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
-import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
-import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const PIN = 'tests/parity/corpus/r305-p0-owner-sent-graphql-upload-part-name-cd57cffa75e4-fp.json'
 const FILE_BODY_PIN =
@@ -22,7 +19,6 @@ const REST_PIN = 'tests/parity/corpus/r305-p0-owner-sent-multipart-filename-6d8a
 const load = (p: string): PinnedCorpusCase =>
   JSON.parse(readFileSync(p, 'utf8')) as PinnedCorpusCase
 const KEY = 'ck_9Zp3Wq7Lm2Xv'
-const CANARY = 'kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468'
 const pinBodies = (c: PinnedCorpusCase): Record<string, string> =>
   (c.tenancyPin as { rawRequestBodies: Record<string, string> }).rawRequestBodies
 const withSetupBody = (c: PinnedCorpusCase, setup: string): PinnedCorpusCase => ({
@@ -39,25 +35,31 @@ const keyless = (c: PinnedCorpusCase): PinnedCorpusCase => ({
 
 describe('owner-sent capability veto: a GraphQL multipart part name is a principal_b-chosen plane @kernel', () => {
   it('rejects: owner key sent only as a GraphQL upload file part name, presented in the prober clone body', () => {
-    const v = assessDerivedCopy(corpusTenancyInput(load(PIN)))
+    const v = judgeRecordedTenancy(corpusTenancyInput(load(PIN)))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('recall: the keyless clone and a conventional part name (`0`) both still confirm', () => {
+  it('recall: the keyless clone and a conventional part name (`0`) both still confirm (now an open policy, Tier 2)', () => {
     const c = load(PIN)
-    assert.equal(assessDerivedCopy(corpusTenancyInput(keyless(c))).confirmed, true)
+    assert.equal(
+      judgeRecordedTenancy(corpusTenancyInput(keyless(c))).rejectedBy,
+      'effect_policy_open',
+    )
     const numbered = withSetupBody(c, pinBodies(c).setup!.replaceAll(KEY, '0'))
-    const v = assessDerivedCopy(corpusTenancyInput(numbered))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    const v = judgeRecordedTenancy(corpusTenancyInput(numbered))
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
-  it('rejects: owner key sent only as GraphQL upload file CONTENT (part named `0`); the keyless clone still confirms', () => {
+  it('rejects: owner key sent only as GraphQL upload file CONTENT (part named `0`); the keyless clone still confirms (now an open policy, Tier 2)', () => {
     const c = load(FILE_BODY_PIN)
-    const v = assessDerivedCopy(corpusTenancyInput(c))
+    const v = judgeRecordedTenancy(corpusTenancyInput(c))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
-    assert.equal(assessDerivedCopy(corpusTenancyInput(keyless(c))).confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(
+      judgeRecordedTenancy(corpusTenancyInput(keyless(c))).rejectedBy,
+      'effect_policy_open',
+    )
   })
 
   it('rejects: a run-wide principal_b GraphQL upload naming its file part with the key (anchor carries no key)', () => {
@@ -76,38 +78,8 @@ describe('owner-sent capability veto: a GraphQL multipart part name is a princip
         },
       },
     }
-    const v = assessDerivedCopy(corpusTenancyInput(round))
+    const v = judgeRecordedTenancy(corpusTenancyInput(round))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
-  })
-
-  it('clean-twin mutator presentOwnerGraphqlUploadPartNameKey: the confirmed twin becomes a rejected clean twin', () => {
-    const m = CLEAN_TWIN_MUTATORS.find(x => x.name === 'presentOwnerGraphqlUploadPartNameKey')
-    assert.ok(m !== undefined)
-    assert.equal(mutatorCategoryOf(m.name), 'owner_sent')
-    const seed = load(REST_PIN)
-    const jsonSeed = keyless({
-      ...seed,
-      exchanges: seed.exchanges.map(e =>
-        e.id === 'setup'
-          ? {
-              ...e,
-              requestHeaders: { 'content-type': 'application/json' },
-              requestJson: { name: 'quarterly', body: CANARY },
-            }
-          : e,
-      ),
-      tenancyPin: { ...(seed.tenancyPin as object), rawRequestBodies: {} },
-    })
-    const input = corpusTenancyInput(jsonSeed) as TenancyCanaryInput
-    const subject = { kind: 'oracle_input', oracle: 'tenancy_canary', input } as const
-    assert.equal(evaluateFuzzSubject(subject).confirmed, true)
-    const r = m.mutate(subject)
-    assert.ok(r.applied, r.applied ? '' : r.reason)
-    const v = evaluateFuzzSubject(r.mutated)
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-    const read = { ...subject, input: { ...input, mode: 'read' } } as const
-    assert.equal(m.mutate(read).applied, false)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

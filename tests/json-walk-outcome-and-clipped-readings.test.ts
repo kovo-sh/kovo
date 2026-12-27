@@ -4,15 +4,13 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import {
+  requestStringLeaves,
+  requestTargetsReading,
+} from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { walkJsonBfs } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 import { servedFreshStateValue } from '../src/server/verify/coding-prove/prove-race-fresh-state.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  requestScalarLeaves,
-  requestStringLeaves,
-  requestTargetsReading,
-  smallIntIdValues,
-} from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { sameOperationOutsiderDenied } from '../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
 
 /** `leaf` under `depth` nested objects (the root is depth 0). */
@@ -83,25 +81,18 @@ describe('walkJsonBfs outcome', () => {
   })
 })
 
-describe('request / response readers of a clipped walk', () => {
+describe('request readers of a clipped walk', () => {
   const whole = { id: 'n-1', n: 7, ...nested(8, { deep: 'n-2' }) }
   const cut = { id: 'n-1', n: 7, ...nested(9, { deep: 'n-2' }) }
 
   it('yield every leaf of a whole body and none of a clipped one; the reading keeps what it saw', () => {
     const ok = ex({ requestJson: whole })
     assert.deepEqual(requestStringLeaves(ok), ['n-1', 'n-2'])
-    assert.deepEqual(requestScalarLeaves(ok), ['n-1', 'n-2', '7'])
     assert.equal(requestTargetsReading(ok).kind, 'complete')
     const clipped = ex({ requestJson: cut })
     assert.deepEqual(requestStringLeaves(clipped), [])
-    assert.deepEqual(requestScalarLeaves(clipped), [])
     const reading = requestTargetsReading(clipped)
     assert.ok(reading.kind === 'clipped' && reading.seen.includes('n-1'))
-  })
-
-  it('response ids come only from a whole response', () => {
-    assert.deepEqual(smallIntIdValues({ id: 5, ...nested(8, { x: 1 }) }), ['5'])
-    assert.deepEqual(smallIntIdValues({ id: 5, ...nested(9, { x: 1 }) }), [])
   })
 })
 

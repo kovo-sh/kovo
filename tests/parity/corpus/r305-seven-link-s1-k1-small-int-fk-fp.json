@@ -5,8 +5,7 @@
   "description": "K1 R3-05 rejecting FP: a small-int secondary FK (team_id 42) is read on its whole-token response plane (tenancy-secondary-fk-readback.ts smallIntFkResponseShown: responseShowsIntKey plus decoded JSON string keys / leaves), never as a raw substring, so a refusal code 1420 no longer reads as a leak of 42. Every pin replaces the anonymous control of the confirming small-int TP twin (r305-sfk-small-int-401-dead-session-fp, prober own read moved after its denial) with a body that DOES show the id (a nested team.id, a JSON-escaped \\u0034\\u0032 string) or a cut body; a showing body loses its anonymous refusal (missing_same_operation_anon_control), and a cut one already fails the small-int sighting leg at admission (baseline_id_invalid). sevenLinkPins are replayed by tests/seven-link-recall-k-s1.test.ts through evaluateTenancyCanary.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts"
+      "src/server/kernel/support/tenancy-secondary-fk-settlement.ts"
     ],
     "classes": [
       "idor",

@@ -5,10 +5,11 @@
   "description": "R3-05 independent review bypass of COHORT-B-N2 cross-surface alias (`addressesByAlias`). A server-rendered form create (`POST /items`, form fields carrying the victim canary) answers `302 Location: /items/edit/42`: a `controller/action/id` route whose segment before the id is the action verb `edit`, not the created collection. The owner follows it and reads it back on the rotated session cookie, both HTML pages echoing the canary. The cross-tenant probe reads `/invoices/edit/42`, ANOTHER resource's edit page under the same verb with a numerically equal id, and its HTML carries the canary (a session-wide 'recently edited' panel). Matching only the segment directly before the id let the verb stand in for the collection, so the invoice page bound the owner's item object (cross-resource numeric collision). The alias must sit under the create's server-attested collection (the `POST` path or the 1a collection `Location`) and may only add or drop leading namespace segments, so the binding stays missing and the oracle rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

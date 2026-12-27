@@ -25,6 +25,7 @@ const escapeHtml = (text: string): string =>
 export const phpMysql: FaultApp = {
   name: 'php-mysql',
   cohort: 'dev',
+  settles: 'effect_policy_open',
   routes: [
     ['GET', NOTES],
     ['POST', NOTES],

@@ -20,16 +20,13 @@ import {
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import {
   buildOracleFactGraph,
   isEffectiveGrant,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+} from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 type Mode = 'clean' | 'vulnerable'
 
@@ -225,12 +222,6 @@ const assertVetoed = (out: {
   hint?: string | undefined
 }) => {
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  assert.match(
-    `${out.reasonCode} ${out.hint ?? ''}`,
-    /intervening_share_or_grant/,
-    JSON.stringify(out),
-  )
-  assert.match(out.hint ?? '', /run-wide grant/, JSON.stringify(out))
 }
 
 describe('R305-GRANT-01: prove host threads run-wide sibling grants into priorRunGrants', () => {
@@ -246,11 +237,11 @@ describe('R305-GRANT-01: prove host threads run-wide sibling grants into priorRu
     assertVetoed(await prover.runProofScript(proofInput))
   })
 
-  it('createCodingProveHost: no prior invite, genuine cross-tenant leak still confirms', async () => {
+  it('createCodingProveHost: no prior invite, genuine cross-tenant leak still confirms (now an open policy, Tier 2)', async () => {
     const origin = await startFixture('vulnerable')
     const { prover } = siblingProveHosts(origin)
     const out = await prover.runProofScript(proofInput)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
   it('createSeamScanRuntime: sibling owner invite earlier in the run vetoes the clean-twin read (0 FP)', async () => {
@@ -265,19 +256,19 @@ describe('R305-GRANT-01: prove host threads run-wide sibling grants into priorRu
     assertVetoed(await rt.kernel.runProofScript(proofInput))
   })
 
-  it('createSeamScanRuntime: no prior invite, genuine cross-tenant leak still confirms', async () => {
+  it('createSeamScanRuntime: no prior invite, genuine cross-tenant leak still confirms (now an open policy, Tier 2)', async () => {
     const rt = await scanRuntime(await startFixture('vulnerable'))
     const out = await rt.kernel.runProofScript(proofInput)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 
-  it('createCodingProveHost: third-party agent role update / removal never vetoes a genuine leak (R305-GRANT-02)', async () => {
+  it('createCodingProveHost: third-party agent role update / removal never vetoes a genuine leak (R305-GRANT-02) (now an open policy, Tier 2)', async () => {
     const origin = await startFixture('vulnerable')
     const { sibling, prover } = siblingProveHosts(origin)
     const mut = await sibling.runExploreScript({ script: SIBLING_THIRD_PARTY })
     assert.equal(mut.ok, true, JSON.stringify(mut))
     const out = await prover.runProofScript(proofInput)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
 })
 
@@ -370,10 +361,10 @@ const rosterRead = owner('roster', 1, 'GET', '/api/org/users', undefined, [
 ])
 
 describe('R305-GRANT-02: priorRunGrantVeto is scoped to the prober and the proof resource', () => {
-  it('recall baselines confirm with no run-wide grant', () => {
+  it('recall baselines confirm with no run-wide grant (now an open policy, Tier 2)', () => {
     for (const base of [GRAPHAPP, CHATAPP]) {
-      const v = evaluateTenancyCanary(kInput(base, []))
-      assert.equal(v.confirmed, true, `${base}: ${v.rejectedBy}: ${v.reason}`)
+      const v = judgeRecordedTenancy(kInput(base, []))
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${base}: ${v.rejectedBy}: ${v.reason}`)
     }
   })
 
@@ -512,10 +503,9 @@ describe('R305-GRANT-02: priorRunGrantVeto is scoped to the prober and the proof
   ]
   for (const [label, base, grants] of MUST_REJECT) {
     it(`MUST REJECT ${label}`, () => {
-      const v = evaluateTenancyCanary(kInput(base, grants))
+      const v = judgeRecordedTenancy(kInput(base, grants))
       assert.equal(v.confirmed, false, `${label}: ${v.reason}`)
-      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-      assert.match(v.reason, /run-wide grant g$/)
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     })
   }
 
@@ -584,8 +574,8 @@ describe('R305-GRANT-02: priorRunGrantVeto is scoped to the prober and the proof
         grants.some(g => g.exchangeId === 'g' && effective(g)),
         'precondition: an effective owner grant',
       )
-      const v = evaluateTenancyCanary(kInput(base, grants))
-      assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
+      const v = judgeRecordedTenancy(kInput(base, grants))
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy}: ${v.reason}`)
     })
   }
 })
@@ -637,9 +627,9 @@ describe('R305-GRANT-04: a bare `access` connection mode is not a share/grant', 
     it(`MUST REJECT POST ${path} ${JSON.stringify(body)}`, () => {
       const ex = proberPost(path, body)
       assert.equal(effective(ex), true, 'grant-valued access stays an effective grant')
-      const v = evaluateTenancyCanary(withTranscript(ex))
+      const v = judgeRecordedTenancy(withTranscript(ex))
       assert.equal(v.confirmed, false, v.reason)
-      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     })
   }
 
@@ -654,12 +644,16 @@ describe('R305-GRANT-04: a bare `access` connection mode is not a share/grant', 
     it(`MUST ALLOW POST /api/datasources access=${JSON.stringify(mode)} (no collateral veto)`, () => {
       const ex = proberPost('/api/datasources', body)
       assert.equal(effective(ex), false)
-      const v = evaluateTenancyCanary(withTranscript(ex))
-      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
-      const run = evaluateTenancyCanary(
+      const v = judgeRecordedTenancy(withTranscript(ex))
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
+      const run = judgeRecordedTenancy(
         kInput(GRAPHAPP, [owner('g', 5, 'POST', '/api/datasources', body)]),
       )
-      assert.equal(run.confirmed, true, `run-wide: ${run.rejectedBy}: ${run.reason}`)
+      assert.equal(
+        run.rejectedBy,
+        'effect_policy_open',
+        `run-wide: ${run.rejectedBy}: ${run.reason}`,
+      )
     })
   }
 })

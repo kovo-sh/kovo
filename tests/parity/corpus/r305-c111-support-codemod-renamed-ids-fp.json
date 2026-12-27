@@ -6,15 +6,16 @@
   "covers": {
     "files": [
       "src/server/kernel/causal/grant-window.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
       "src/server/kernel/support/tenancy-context-helpers.ts",
       "src/server/kernel/support/tenancy-grant-scope-helpers.ts",
       "src/server/kernel/support/tenancy-types.ts",
       "src/server/kernel/support/tenancy-visibility-helpers.ts",
-      "src/server/kernel/support/tenancy-window-soundness.ts"
+      "src/server/kernel/support/tenancy-window-soundness.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

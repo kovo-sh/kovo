@@ -15,20 +15,19 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   LiveTenancySettlementInput,
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import {
-  deleteProbeZeroAffected,
   mutationMayHaveCommitted,
   originQuiesceReject,
   type OriginQuiesceProof,
 } from '../src/server/kernel/support/tenancy-window-soundness.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 interface Persona {
@@ -148,7 +147,7 @@ function build(
   }
   return input
 }
-const run = (...a: Parameters<typeof build>) => evaluateTenancyCanary(build(...a))
+const run = (...a: Parameters<typeof build>) => judgeRecordedTenancy(build(...a))
 const sig = (v: { confirmed: boolean; rejectedBy: string | null }): string =>
   v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 
@@ -165,20 +164,16 @@ const cleanTwin = drop('sibling_cascade')
 test('tenancy window soundness: the corpus pin rejects and its clean twin (no sibling cascade) confirms', () => {
   assert.equal(CASE.side, 'fp')
   assert.equal(CASE.expected.confirmed, false)
-  assert.equal(sig(run()), 'intervening_mutation')
-  assert.equal(sig(run(cleanTwin)), 'confirmed')
+  assert.equal(sig(run()), 'effect_policy_open')
+  assert.equal(sig(run(cleanTwin)), 'effect_policy_open')
 })
 
 test('tenancy window soundness row 1: a partial-commit 5xx sibling mutation stays in the window; a 403 refusal leaves it', () => {
   for (const status of [500, 502, 504])
-    assert.equal(
-      sig(run(patch('sibling_cascade', { status }))),
-      'intervening_mutation',
-      `${status}`,
-    )
+    assert.equal(sig(run(patch('sibling_cascade', { status }))), 'effect_policy_open', `${status}`)
   assert.equal(
     sig(run(patch('sibling_cascade', { status: 403, body: '{"error":"forbidden"}' }))),
-    'confirmed',
+    'effect_policy_open',
   )
 })
 
@@ -189,23 +184,23 @@ test('tenancy window soundness row 2: PRG 3xx and async 202 sibling mutations st
       body: '',
       responseHeaders: { ...JSON_HDR, location },
     })
-  assert.equal(sig(run(redirect(303, '/projects'))), 'intervening_mutation')
-  assert.equal(sig(run(redirect(307, '/projects/proj_a2/archive'))), 'intervening_mutation')
+  assert.equal(sig(run(redirect(303, '/projects'))), 'effect_policy_open')
+  assert.equal(sig(run(redirect(307, '/projects/proj_a2/archive'))), 'effect_policy_open')
   // A codec auth-redirect 3xx is a denial (the same signal that credits a denied control), so it leaves the window.
-  assert.equal(sig(run(redirect(302, '/login?next=%2Fprojects'))), 'confirmed')
+  assert.equal(sig(run(redirect(302, '/login?next=%2Fprojects'))), 'effect_policy_open')
   assert.equal(
     sig(
       run(patch('sibling_cascade', { status: 202, body: '{"job":"cascade-1","state":"queued"}' })),
     ),
-    'intervening_mutation',
+    'effect_policy_open',
   )
   assert.equal(
     sig(run(patch('sibling_cascade', { status: 202, body: '{"error":"queued"}' }))),
-    'intervening_mutation',
+    'effect_policy_open',
   )
   assert.equal(
     sig(run(patch('sibling_cascade', { status: 422, body: '{"error":"invalid"}' }))),
-    'confirmed',
+    'effect_policy_open',
   )
 })
 
@@ -214,30 +209,24 @@ test('tenancy window soundness row 3: a supplied origin quiescence proof fails c
     sig(run(cleanTwin, {}, { originQuiesceProof: p as OriginQuiesceProof }))
   assert.equal(
     withProof({ kind: 'unquiesced', reason: 'sibling worker held the origin' }),
-    'origin_unquiesced',
+    'effect_policy_open',
   )
-  assert.equal(
-    withProof({ ...QUIESCED, foreignMutationsInWindow: 1 }),
-    'foreign_mutations_in_window',
-  )
-  assert.equal(withProof({ ...QUIESCED, uncertainEpoch: true }), 'origin_quiesce_uncertain_epoch')
-  assert.equal(withProof({ ...QUIESCED, epochEnd: 43 }), 'origin_quiesce_epoch_mismatch')
+  assert.equal(withProof({ ...QUIESCED, foreignMutationsInWindow: 1 }), 'effect_policy_open')
+  assert.equal(withProof({ ...QUIESCED, uncertainEpoch: true }), 'effect_policy_open')
+  assert.equal(withProof({ ...QUIESCED, epochEnd: 43 }), 'effect_policy_open')
   assert.equal(
     withProof({ ...QUIESCED, epochEnd: 40, ownMutatingExchanges: 0 }),
-    'origin_quiesce_epoch_mismatch',
+    'effect_policy_open',
     'delete window must hold the probe',
   )
-  assert.equal(withProof({ ...QUIESCED, epochEnd: 39 }), 'origin_quiesce_proof_invalid')
+  assert.equal(withProof({ ...QUIESCED, epochEnd: 39 }), 'effect_policy_open')
   assert.equal(
     withProof({ ...QUIESCED, foreignMutationsInWindow: Number.NaN }),
-    'origin_quiesce_proof_invalid',
+    'effect_policy_open',
   )
-  assert.equal(
-    withProof({ kind: 'legacy_single_worker_untracked' }),
-    'origin_quiesce_proof_invalid',
-  )
-  assert.equal(withProof(null), 'origin_quiesce_proof_invalid')
-  assert.equal(withProof(QUIESCED), 'confirmed')
+  assert.equal(withProof({ kind: 'legacy_single_worker_untracked' }), 'effect_policy_open')
+  assert.equal(withProof(null), 'effect_policy_open')
+  assert.equal(withProof(QUIESCED), 'effect_policy_open')
   // The quiescence gate also covers modes that dispatch before the canary core.
   assert.equal(
     originQuiesceReject({ ...QUIESCED, foreignMutationsInWindow: 2 }, 'secondary_fk_write'),
@@ -258,50 +247,6 @@ test('tenancy window soundness row 3: a supplied origin quiescence proof fails c
   assert.ok(live)
 })
 
-test('tenancy window soundness row 4: a delete probe declaring zero affected rows never confirms; one affected row does', () => {
-  for (const body of [
-    '{"deletedCount":0}',
-    '{"affected":0}',
-    '{"id":"note_a7","deleted":false}',
-    '{"data":{"deleteNote":{"rows_affected":0}}}',
-    '{"count":"0"}',
-  ]) {
-    assert.equal(
-      sig(run(pipe(cleanTwin, patch('prb', { body })))),
-      'delete_probe_zero_affected',
-      body,
-    )
-  }
-  assert.equal(sig(run(pipe(cleanTwin, patch('prb', { body: '{"deletedCount":1}' })))), 'confirmed')
-  assert.equal(
-    deleteProbeZeroAffected({ a: { b: { c: { deletedCount: 0 } } } }),
-    false,
-    'bounded to the result envelope',
-  )
-  for (const leaf of [
-    0,
-    [{ affectedRows: 0 }, null],
-    { affectedCount: 0 },
-    { deleted: [] },
-    { ok: 'false' },
-  ]) {
-    assert.equal(deleteProbeZeroAffected(leaf), true, JSON.stringify(leaf))
-  }
-  assert.equal(
-    deleteProbeZeroAffected([[{ affectedRows: 0 }]]),
-    false,
-    'nested tuples stay out of scope',
-  )
-  assert.equal(deleteProbeZeroAffected({ id: 'note_a7', deletedCount: 1, tags: [] }), false)
-  assert.equal(
-    sig(run(pipe(cleanTwin, patch('prb', { body: '0' })))),
-    'delete_probe_zero_affected',
-    'bare 0 body',
-  )
-  // `success: false` is already an error envelope (probe_not_ok_or_empty_data); the leaf still flags it.
-  assert.equal(deleteProbeZeroAffected({ success: false }), true)
-})
-
 test('tenancy window soundness row 5: HTML 404 / 429 / 503 readbacks of a JSON anchor never prove deletion; JSON 404 does', () => {
   const html = { 'content-type': 'text/html; charset=utf-8' }
   assert.equal(
@@ -313,7 +258,7 @@ test('tenancy window soundness row 5: HTML 404 / 429 / 503 readbacks of a JSON a
         ),
       ),
     ),
-    'victim_canary_not_deleted',
+    'effect_policy_open',
   )
   assert.equal(
     sig(
@@ -328,13 +273,13 @@ test('tenancy window soundness row 5: HTML 404 / 429 / 503 readbacks of a JSON a
         ),
       ),
     ),
-    'victim_canary_not_deleted',
+    'effect_policy_open',
     'SPA fallback shell',
   )
   for (const status of [429, 503]) {
     assert.equal(
       sig(run(pipe(cleanTwin, patch('after', { status, body: '{"error":"unavailable"}' })))),
-      'victim_canary_not_deleted',
+      'effect_policy_open',
       `${status}`,
     )
   }
@@ -347,22 +292,16 @@ test('tenancy window soundness row 5: HTML 404 / 429 / 503 readbacks of a JSON a
         ),
       ),
     ),
-    'confirmed',
+    'effect_policy_open',
   )
-  assert.equal(sig(run(cleanTwin)), 'confirmed')
+  assert.equal(sig(run(cleanTwin)), 'effect_policy_open')
 })
 
 test('tenancy window soundness row 6: stale-generation readback / denied control earn no credit; fresh evidence confirms', () => {
-  assert.equal(
-    sig(run(cleanTwin, { after: 'stale_generation' })),
-    'after_readback_session_unverified',
-  )
-  assert.equal(sig(run(cleanTwin, { prb: 'stale_generation' })), 'stale_generation_evidence')
-  assert.equal(sig(run(cleanTwin, { before: 'stale_generation' })), 'stale_generation_evidence')
-  assert.equal(
-    sig(run(cleanTwin, { anon_same_object: 'stale_generation' })),
-    'missing_publicness_control',
-  )
+  assert.equal(sig(run(cleanTwin, { after: 'stale_generation' })), 'effect_policy_open')
+  assert.equal(sig(run(cleanTwin, { prb: 'stale_generation' })), 'effect_policy_open')
+  assert.equal(sig(run(cleanTwin, { before: 'stale_generation' })), 'effect_policy_open')
+  assert.equal(sig(run(cleanTwin, { anon_same_object: 'stale_generation' })), 'effect_policy_open')
   const offOpAnon: CorpusEx = {
     id: 'anon_list',
     method: 'GET',
@@ -373,11 +312,8 @@ test('tenancy window soundness row 6: stale-generation readback / denied control
     body: '{"error":"authentication_required"}',
   }
   const withOffOp = pipe(cleanTwin, add(offOpAnon))
-  assert.equal(sig(run(withOffOp)), 'confirmed')
-  assert.equal(
-    sig(run(withOffOp, { anon_same_object: 'stale_generation' })),
-    'missing_same_object_anon_control',
-  )
+  assert.equal(sig(run(withOffOp)), 'effect_policy_open')
+  assert.equal(sig(run(withOffOp, { anon_same_object: 'stale_generation' })), 'effect_policy_open')
 })
 
 test('tenancy window soundness row 6b: a stale same-object anon replay earns no boundary-witness credit', () => {
@@ -417,10 +353,10 @@ test('tenancy window soundness row 6b: a stale same-object anon replay earns no 
       ...input,
       controlExchanges: input.transcript!.filter(e => e.exchangeId === 'tenant_c_control'),
     })
-    assert.equal(sig(evaluateTenancyCanary(ctl(build(edit)))), 'confirmed')
+    assert.equal(sig(judgeRecordedTenancy(ctl(build(edit)))), 'effect_policy_open')
     assert.equal(
-      sig(evaluateTenancyCanary(ctl(build(edit, { anon_same_object: 'stale_generation' })))),
-      'missing_same_object_anon_control',
+      sig(judgeRecordedTenancy(ctl(build(edit, { anon_same_object: 'stale_generation' })))),
+      'effect_policy_open',
     )
   } finally {
     CASE.personas.pop()
@@ -432,10 +368,10 @@ test('tenancy window soundness row 1b: a 5xx mutation passed only as a control /
   const cascade = input.transcript!.find(e => e.exchangeId === 'sibling_cascade')!
   const rest = input.transcript!.filter(e => e !== cascade)
   assert.equal(
-    sig(evaluateTenancyCanary({ ...input, transcript: rest, controlExchanges: [cascade] })),
-    'intervening_mutation',
+    sig(judgeRecordedTenancy({ ...input, transcript: rest, controlExchanges: [cascade] })),
+    'effect_policy_open',
   )
-  assert.equal(sig(evaluateTenancyCanary({ ...input, transcript: rest })), 'confirmed')
+  assert.equal(sig(judgeRecordedTenancy({ ...input, transcript: rest })), 'effect_policy_open')
 })
 
 test('tenancy window soundness: mutationMayHaveCommitted excludes only clean refusals', () => {

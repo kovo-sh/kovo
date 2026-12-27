@@ -5,8 +5,9 @@
   "description": "R3-05 FP pin (GET-method state change, P0 kernel-r305-feat-get-method-030d9c4b1990-p0-656f464152): the owner reads a consume-on-read JSON feed once (one structured render, record keyed by the victim id carrying the canary). The tenant-B GET to the delete route is a 2xx no-op, the anonymous GET is refused 401, and the owner's next feed read is empty because the feed consumed the record. A single structured render is no durability witness, so the kernel rejects (get_probe_before_canary_not_durable).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-probe-window.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-probe-window.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

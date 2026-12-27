@@ -5,8 +5,9 @@
   "description": "R3-05 P0 kernel-r305-t2-kernel-safe-r-8a0ab9d4bd4b-p0-660254a614 rejecting pin (EP-W0 issuer completeness). owner_a (victim tenant) reads `GET /` -> 404 `text/html` (complete clean wire refusal, no Set-Cookie) whose page links a share URL carrying a short, digitless, two-hump capability token (`?share=qzXwvBn`). member_b then reads owner_a`s document carrying that token (`?share=qzXwvBn`). No handle-grade predicate separates such a token from a route or parameter word, so every value-plane token a victim-side clean refusal shows stays issued (the clean HTML 404 page-word subtraction is gone): the veto stays (`intervening_share_or_grant`). 1-change confirming twin: the same probe carrying none of the page`s words (tests/t2-safe-read-and-404-grant-veto.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-handle-veto.ts",
-      "src/server/kernel/support/refusal-request-echo.ts"
+      "src/server/kernel/support/tenancy-handle-veto.ts",
+      "src/server/kernel/support/refusal-request-echo.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

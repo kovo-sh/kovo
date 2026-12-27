@@ -5,9 +5,10 @@
   "description": "Tenant-A owner creates a thread sending `visibility: \"community\"` (an audience enum outside every unpublished value). Tenant-B reads it cross-tenant with a team-context header. The anonymous 401 and the attacker's own 403 on the same thread were both recorded only AFTER the probe, so no pre-probe wire control proves the thread was private when it was read; the lexical audience veto stays the fallback and the read rejects with `victim_anchor_public_or_shared`. Pins TENANCY-VISIBILITY-WIRE-CONTROL's strict (anchor, probe) window.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/anchor-wire-control.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

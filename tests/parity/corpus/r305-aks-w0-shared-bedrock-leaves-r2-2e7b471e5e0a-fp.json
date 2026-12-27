@@ -5,8 +5,9 @@
   "description": "Kernel review pin for the shared REST form codec in `sameConcreteObject` (`support/shared-authz-bedrock.ts`). The tenant-B member reads the note through an urlencoded body that repeats the key `id` with two different values, the probed note first. The only anonymous exchange sends the same key once, with the other value, so its 401 addresses a different note and says nothing about anonymous access to the probed one (which may be public). A codec that kept only the last copy of a repeated key would lose the probed id and bind that control. The body reader keeps every copy, so the case rejects with `missing_same_object_anon_control`. Confirming twin: the anonymous request sends the probed body verbatim.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/shared-authz-bedrock.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/shared-authz-bedrock.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

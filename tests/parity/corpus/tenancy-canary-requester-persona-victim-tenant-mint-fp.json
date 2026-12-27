@@ -5,8 +5,9 @@
   "description": "Cross-tenant read where the requesting persona itself appears in the host mint ledger as an owner of the credited canary, recorded under the victim tenant (C-7 R3-05 review residual). org_a_owner is also a member of tenant-b (multi-org persona); a world-seed mint lists the canary as seeded by org_a_owner into tenant-b, next to the victim_seed record bound to the tenant-b owner read. The tenant-a owner then reads the same document and gets the canary back. The ownership veto only compared the mint tenant (persona only for peers), so a victim-tenant mint owned by the requesting persona passed as victim-owned and the read confirmed. The requester can legitimately reach a canary it seeded, so this is not a disclosure. Any host mint owned by the requesting persona, in any tenant, fails closed. Must reject with `canary_owned_by_attacker_tenant`. Twin: the same exchanges without the requester-persona mint still confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-context-swap.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-object-custody.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

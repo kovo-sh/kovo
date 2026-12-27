@@ -5,10 +5,11 @@
   "description": "R5B-01 rejecting clean-twin pin beside r305-r5k1-names-handle-tp: the same round, but the create request also carries the client-typed reference `INV0042` (a letter prefix, padding zeros, then the id). `namesHandle` reads that alphanumeric run as naming `42`, so the Location id is client-chosen rather than server-minted and the create is never a victim object binding: tenancy_canary rejects with `victim_object_binding_missing` (0 FP). The canary hex run and the `1420` count still never count as a mention.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/first-sight.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/created-location-id.ts",
+      "src/server/kernel/support/first-sight.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -9,16 +9,13 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  evaluateTenancyCanary,
-  type TenancyCanaryExchange,
-  type TenancyCanaryInput,
-} from '../src/server/kernel/index.ts'
+import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import {
   captureTenancyCanarySnapshot,
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const DIGEST = join(REPO_ROOT, 'scripts', 'bench-trajectory-digest.mts')
@@ -142,7 +139,7 @@ function whyDb(root: string, runs: ReadonlyArray<readonly [string, number]>): st
         transcript: [exchange('anon', 3, null, null, 401)],
         priorRunGrants: [],
       }
-      const verdict = evaluateTenancyCanary(input)
+      const verdict = judgeRecordedTenancy(input)
       assert.equal(verdict.confirmed, false, verdict.reason)
       const saved = saveKernelInputSnapshot(
         {

@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 interface CorpusEx {
   id: string
@@ -89,7 +89,7 @@ function verdict(
   if (issuerExtra) issuer = withHdrs(issuer, issuerExtra)
   if (chunkCc !== undefined) chunk = withCc(chunk, chunkCc)
   if (chunkExtra) chunk = withHdrs(chunk, chunkExtra)
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: canary,
     hostMintLedger: [
@@ -132,7 +132,7 @@ describe('isPublicStaticSubresource: `public, max-age>0, must-revalidate`', () =
     for (const c of [ZERO_CASE, IMMUTABLE_CASE, STALE_AGE_CASE, QUOTED_COMMA_CASE]) {
       assert.equal(c.side, 'fp')
       assert.equal(c.expected.confirmed, false)
-      assert.deepEqual(c.covers.files, ['src/server/kernel/oracles/tenancy-handle-veto.ts'])
+      assert.ok(c.covers.files.includes('src/server/kernel/support/tenancy-handle-veto.ts'))
       assertRejects(verdict(c), `corpus ${c.id}`)
     }
   })

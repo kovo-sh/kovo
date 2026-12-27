@@ -5,8 +5,9 @@
   "description": "W0 shared AuthZ bedrock pin. POST /api/notes.info addresses the note through the JSON body member `id`, and the tenant-B member gets the tenant-A note back. The only anonymous exchange sends the same media type and the same note id, but under a member the endpoint does not read (`ref`), so its 401 addresses no note and says nothing about anonymous access to the probed one (which may be public). `sameConcreteObject` (`support/shared-authz-bedrock.ts`) binds the whole body, so the case rejects with `missing_same_object_anon_control`. Confirming twin: the anonymous request sends the probed body verbatim.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/shared-authz-bedrock.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/shared-authz-bedrock.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

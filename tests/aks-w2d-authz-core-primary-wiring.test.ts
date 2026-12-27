@@ -85,9 +85,8 @@ describe('a foreign read on an attested fork', () => {
         assert.equal(evaluateSnapshot(snapshot)?.confirmed, snapshot.verdict.confirmed, why)
   }
 
-  test('a read nobody was ever refused is an open policy, whatever the legacy kernel confirmed', async () => {
+  test('a read nobody was ever refused is an open policy, never a confirmation', async () => {
     const r = await proveOnForks({ ...round, script: singleRoute(false), guard: 'none' })
-    assert.ok((r.counters[REOPENED] ?? 0) > 0, r.why)
     assert.equal(r.out.confirmed, false, r.why)
     assert.equal(r.out.reasonCode, 'effect_policy_open', r.why)
     assert.ok(r.rows.length > 0, r.why)
@@ -136,11 +135,10 @@ describe('a foreign read on an attested fork', () => {
     const r = await proveOnForks({ ...round, script: singleRoute(true), guard: 'none' })
     const refused = 'coding_prove.authz.authz_effect.refused.in_fork_intervening_mutation'
     assert.ok((r.counters[refused] ?? 0) > 0, r.why)
-    assert.equal(r.out.confirmed, true, r.why)
-    assert.ok(
-      r.rows.some(x => x.snapshot.outcome === 'confirmed'),
-      r.why,
-    )
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.why)
+    assert.equal(r.out.confirmed, false, r.why)
+    assert.ok(r.rows.length > 0, r.why)
+    for (const { snapshot } of r.rows) assert.equal(snapshot.outcome, 'rejected', r.why)
     assertReplays(r)
   })
 })

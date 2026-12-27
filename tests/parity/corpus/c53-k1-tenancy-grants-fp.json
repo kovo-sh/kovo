@@ -5,8 +5,9 @@
   "description": "C53 K1 clean_twin_negative_control. The principal_b owner's document read issues an invite token as a JSON value (its Set-Cookie carries SameSite / HttpOnly attributes). The principal_a member redeems it in an earlier hop whose JSON body carries the token as a leaf value under a schema key (`POST /api/invites/accept` -> 200 opaque ok), then reads the document by id. Value-only redeemer extraction (no JSON keys, header names, or cookie attributes) must still see the leaf-value handle, so the shared read is an intervening grant, not a cross-tenant read. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -7,10 +7,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { recordedExchangeOfFact } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const ORIGIN = 'http://127.0.0.1:4461'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -88,7 +88,7 @@ function verdict(redeem: { status: number | null; path: string }) {
   const probe = ex('prb', 2, 'member_a', { responseJson: { id: DOC_ID, title: CANARY } })
   const anon = ex('anon', 3, null, { status: 401, responseJson: { error: 'unauthenticated' } })
   const { priorRunGrants } = provePriorRunGrantsWithCustody(evidence, [], dir)
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

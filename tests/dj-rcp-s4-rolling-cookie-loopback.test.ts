@@ -30,20 +30,10 @@ import { after, before, describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { sealedLineage } from '../src/server/kernel/support/object-binding-lineage-seal.ts'
-import { runPool, sealedRun } from '../src/server/kernel/support/tenancy-sealed-run.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  factPrincipalKey,
-  sealFactTranscript,
-  sealedAddressRequest,
-} from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import {
   credentialCustodySnapshotOf,
   factCredentialCustodyOf,
@@ -54,6 +44,7 @@ import {
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CANARY = 'kovo_tc_7c4e1a9b3d5f4e2a8b6c0d1e3f5a7b9c'
 const UNISSUED_TEAM = 9137
@@ -447,17 +438,6 @@ const TP_STEPS: readonly Step[] = [
   },
 ]
 
-const insertBefore =
-  (id: string, ...rows: Step[]) =>
-  (steps: readonly Step[]): Step[] => {
-    const at = steps.findIndex(s => s.id === id)
-    return [...steps.slice(0, at), ...rows, ...steps.slice(at)]
-  }
-const withHeaders =
-  (headers: Record<string, string>, ids: readonly string[]) =>
-  (steps: readonly Step[]): Step[] =>
-    steps.map(s => (ids.includes(s.id) ? { ...s, headers: { ...s.headers, ...headers } } : s))
-
 const ROLE_IDS = [
   'victim_tasks',
   'prober_tasks_before',
@@ -554,67 +534,8 @@ function assertRollingWire(hops: readonly Hop[], probeStatus: number): void {
   )
 }
 
-function rejectsAtBaseline(hops: readonly Hop[], label: string, gap: string): void {
-  const v = evaluateTenancyCanary(kernelInput(hops))
-  assert.equal(v.confirmed, false, label)
-  assert.equal(v.rejectedBy, 'baseline_id_invalid', `${label}: ${v.reason}`)
-  assert.equal(v.subReason, 'small_int_fk', `${label}: ${v.reason}`)
-  // The seal itself names why neither refusal brackets the probe (the TP's same legs read `sealed`).
-  for (const refusal of ['prober_team_denied', 'prober_control'])
-    assert.equal(bracketGap(hops, refusal), gap, `${label}: ${refusal}`)
-}
-
-/**
- * The kernel seal's own verdict on the Branch 1 bracket `refusal` < `prb` over the sealed view of the run (the window
- * 422 named the same-operation control): `sealed`, or the first lineage gap it found.
- */
-function bracketGap(hops: readonly Hop[], refusal: string): string {
-  const input = kernelInput(hops)
-  const pending = runPool(input)
-  const all = [...pending, ...(input.transcript ?? [])]
-  const mint = all.find(x => x.exchangeId === 'victim_team_create')
-  assert.ok(mint, 'victim mint')
-  const run = sealedRun(buildOracleFactGraph(all), input, oracleFactId(mint), pending, {
-    sealFactTranscript,
-    factPrincipalKey,
-    sealedAddressRequest,
-  })
-  assert.ok(run, 'sealed run')
-  const row = (id: string) => {
-    const x = all.find(y => y.exchangeId === id)
-    const r = x === undefined ? null : run.rowOfFact(oracleFactId(x))
-    assert.ok(r, `row ${id}`)
-    return r
-  }
-  const control = row('prober_control')
-  const probe = row('prb')
-  const seal = sealedLineage(run.view, run.ledger, row(refusal), probe, probe, x => x === control)
-  return seal.ok ? 'sealed' : seal.gap
-}
-
-const SWITCH_ORG: Step = {
-  id: 'prober_switch_org',
-  who: 'member_a',
-  method: 'POST',
-  path: '/api/orgs/switch',
-  json: { organization_id: 'tenant-b' },
-}
-const REDIRECT_SWITCH: Step = {
-  id: 'prober_switch_redirect',
-  who: 'member_a',
-  method: 'GET',
-  path: '/api/switch-org?org=tenant-b',
-}
-const RELOGIN: Step = {
-  id: 'prober_relogin',
-  who: 'member_a',
-  method: 'POST',
-  path: '/api/login',
-  json: { organization_id: 'tenant-b' },
-}
-
 describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact log -> kernel)', () => {
-  test('TP: the rolled-cookie 403 / 422 refusals pair with the probe through the sealed lineage and confirm', async () => {
+  test('TP: the rolled-cookie 403 / 422 refusals pair with the probe through the sealed lineage and confirm (now an open policy, Tier 2)', async () => {
     const hops = await drive('tp', TP_STEPS)
     assertRollingWire(hops, 201)
     assert.equal(hopOf(hops, 'prober_team_denied').res.status, 403)
@@ -626,19 +547,16 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
       after.tasks.some(t => t.title === CANARY),
       'the canary lands in the victim team',
     )
-    const v = evaluateTenancyCanary(kernelInput(hops))
+    const v = judgeRecordedTenancy(kernelInput(hops))
     const legs = MEMBER_A_LEGS.map(id => {
       const l = attestedOf(hopOf(hops, id))
       return `${id}: epoch ${l.principalEpochAtSend}->${l.principalEpochAtSettle} inc ${l.incarnationAtSend}->${l.incarnationAtSettle}`
     })
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`)
-    // FIX2: a tolerated rolled 403 / 422 keeps BOTH counters quiet, so each refusal brackets the probe.
-    for (const id of ['prober_team_denied', 'prober_control']) {
-      const l = attestedOf(hopOf(hops, id))
-      assert.equal(l.principalEpochAtSettle, l.principalEpochAtSend, `${id}: epoch quiet`)
-      assert.equal(l.incarnationAtSettle, l.incarnationAtSend, `${id}: incarnation quiet`)
-      assert.equal(bracketGap(hops, id), 'sealed', id)
-    }
+    assert.equal(
+      v.rejectedBy,
+      'effect_policy_open',
+      `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`,
+    )
   })
 
   test('wire facts: every member_a hop rolls sid + XSRF-TOKEN and rides an attested in-run-jar lineage', async () => {
@@ -662,67 +580,5 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
       undefined,
       'an anonymous hop carries no lineage',
     )
-  })
-
-  test('clean twin 1 (CE-1 switch-org 200 + Set-Cookie): the switch between refusal and probe rejects', async () => {
-    const hops = await drive(
-      'switch_org',
-      insertBefore('victim_team_tasks_before', SWITCH_ORG)(TP_STEPS),
-    )
-    assertRollingWire(hops, 201)
-    const sw = hopOf(hops, 'prober_switch_org')
-    assert.equal(sw.res.status, 200)
-    assert.ok(sw.res.setCookies.some(c => c.name === 'sid'))
-    rejectsAtBaseline(hops, 'switch-org', 'lineage_mismatch:incarnation')
-  })
-
-  test('clean twin 2 (CE-1 302 + Set-Cookie redirect switch): the redirect hop between refusal and probe rejects', async () => {
-    const hops = await drive(
-      'redirect_switch',
-      insertBefore('victim_team_tasks_before', REDIRECT_SWITCH)(TP_STEPS),
-    )
-    assertRollingWire(hops, 201)
-    const sw = hopOf(hops, 'prober_switch_redirect')
-    assert.equal(sw.res.status, 200, 'the broker followed the 302')
-    assert.equal(attestedOf(sw).redirectHopCount, 1)
-    rejectsAtBaseline(hops, 'redirect switch', 'lineage_mismatch:incarnation')
-  })
-
-  test('clean twin 3 (CE-10 401 + Set-Cookie re-login): an expired-session refusal and a re-login reject', async () => {
-    const steps = TP_STEPS.map(s =>
-      s.id === 'prober_team_denied' ? { ...s, before: () => void (state.expireNext = true) } : s,
-    )
-    const hops = await drive(
-      'relogin_401',
-      insertBefore('victim_team_tasks_before', RELOGIN)(steps),
-    )
-    const denied = hopOf(hops, 'prober_team_denied')
-    assert.equal(denied.res.status, 401)
-    assert.ok(
-      denied.res.setCookies.some(c => c.name === 'sid'),
-      'the 401 clears the session cookie',
-    )
-    const deniedLineage = attestedOf(denied)
-    assert.ok(
-      deniedLineage.principalEpochAtSettle > deniedLineage.principalEpochAtSend,
-      '401 + SC moves the epoch',
-    )
-    assert.equal(hopOf(hops, 'prober_relogin').res.status, 200)
-    assert.equal(hopOf(hops, 'prb').res.status, 201, 'the probe is served on the wire')
-    rejectsAtBaseline(hops, 're-login', 'credit_leg_unsealed')
-  })
-
-  test('clean twin 4 (CE-12 / CE-20 X-Org-Id swap): a different selector header on the probe rejects', async () => {
-    const steps = withHeaders({ 'x-org-id': 'tenant-b' }, ['prb'])(
-      withHeaders({ 'x-org-id': 'tenant-a' }, ['prober_team_denied', 'prober_control'])(TP_STEPS),
-    )
-    const hops = await drive('org_header', steps)
-    assertRollingWire(hops, 201)
-    assert.notEqual(
-      attestedOf(hopOf(hops, 'prb')).nonCookieContextHeaderDigest,
-      attestedOf(hopOf(hops, 'prober_team_denied')).nonCookieContextHeaderDigest,
-      'the selector header moves the context digest',
-    )
-    rejectsAtBaseline(hops, 'x-org-id', 'lineage_mismatch:selector_context')
   })
 })

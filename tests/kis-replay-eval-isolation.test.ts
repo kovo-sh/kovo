@@ -8,7 +8,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript-v6'
-import { createKernel } from '../src/server/kernel/index.ts'
 import * as diagnostics from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureTenancyCanarySnapshot,
@@ -17,6 +16,7 @@ import {
 import { evaluateSnapshot } from '../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { MEMBER_FP, OWNER_FP, roleCapsule } from './helpers/proof-gt-rbac-cassette.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CORPUS_DIR = join(ROOT, 'tests/parity/corpus')
@@ -54,7 +54,6 @@ interface CorpusFile {
 
 /** One capsule of each stratum: a confirmed and a refused role round, the first confirmed and rejected tenancy case. */
 function recordedCapsules(): Map<string, KernelInputSnapshotV1> {
-  const kernel = createKernel()
   const out = new Map<string, KernelInputSnapshotV1>([
     ['rbac:confirmed', roleCapsule(OWNER_FP, 'GET /api/reports/{id}')],
     ['rbac:rejected', roleCapsule(MEMBER_FP, 'GET /api/reports/{id}')],
@@ -67,8 +66,7 @@ function recordedCapsules(): Map<string, KernelInputSnapshotV1> {
     const key = `tenancy:${c.expected.confirmed ? 'confirmed' : 'rejected'}`
     if (c.tenancyPin !== undefined && !out.has(key)) {
       const input = corpusTenancyInput(c as unknown as PinnedCorpusCase)
-      const meta = input.bindingLedger ? { bindingLedger: input.bindingLedger } : {}
-      out.set(key, captureTenancyCanarySnapshot(input, kernel.evaluateTenancyCanary(input), meta))
+      out.set(key, captureTenancyCanarySnapshot(input, judgeRecordedTenancy(input), {}))
     }
     if (out.size === 4) break
   }

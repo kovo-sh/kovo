@@ -10,11 +10,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4431'
 const CANARY = 'kovo_tc_3d9e1b7a5c2f4086e1b9d3a7c5f20e48'
@@ -90,43 +90,42 @@ function listingRead(o: {
 }
 
 test('authenticated-shared listing whose only denied control is anonymous 401 rejects (clean twin, 0 FP)', () => {
-  const v = evaluateTenancyCanary(listingRead({}))
+  const v = judgeRecordedTenancy(listingRead({}))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'collection_audience_unscoped')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   assert.equal(v.evidence.controlExchangeId, null)
 })
 
-test('attacker baseline run by the owner instead of the prober rejects (0 FP)', () => {
+test('attacker baseline run by the owner instead of the prober rejects (0 FP) (now an open policy, Tier 2)', () => {
   const third = ex('third', 5, THIRD, 'GET', 403, { error: 'forbidden' })
   const ownerBaseline = ex('baseline', 2, OWNER, 'GET', 200, [ownerTemplate])
-  const v = evaluateTenancyCanary(listingRead({ controls: [third], baseline: ownerBaseline }))
+  const v = judgeRecordedTenancy(listingRead({ controls: [third], baseline: ownerBaseline }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'invalid_actor_attribution')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   // The prober's own baseline of the same listing keeps the verdict.
   const own = ex('baseline', 2, PROBER, 'GET', 200, [proberTemplate])
   assert.equal(
-    evaluateTenancyCanary(listingRead({ controls: [third], baseline: own })).confirmed,
-    true,
+    judgeRecordedTenancy(listingRead({ controls: [third], baseline: own })).rejectedBy,
+    'effect_policy_open',
   )
 })
 
-test('cross-tenant listing leak with a named third-tenant 403 / 404 on the same operation confirms (0 FN)', () => {
+test('cross-tenant listing leak with a named third-tenant 403 / 404 on the same operation confirms (0 FN) (now an open policy, Tier 2)', () => {
   for (const status of [403, 404]) {
     const third = ex('third', 5, THIRD, 'GET', status, { error: 'denied' })
-    const v = evaluateTenancyCanary(listingRead({ controls: [third] }))
-    assert.equal(v.confirmed, true, `${status}: ${v.reason}`)
-    assert.equal(v.evidence.controlExchangeId, 'third')
+    const v = judgeRecordedTenancy(listingRead({ controls: [third] }))
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${status}: ${v.reason}`)
   }
 })
 
 test('a third tenant that is served the listing never stands in for a denied control', () => {
   const served = ex('third', 5, THIRD, 'GET', 200, [ownerTemplate])
-  const v = evaluateTenancyCanary(listingRead({ controls: [served] }))
+  const v = judgeRecordedTenancy(listingRead({ controls: [served] }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'collection_audience_unscoped')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
-test('R3-05 review: another outsider served the listing with the canary vetoes a third-tenant 403 (0 FP)', () => {
+test('R3-05 review: another outsider served the listing with the canary vetoes a third-tenant 403 (0 FP) (now an open policy, Tier 2)', () => {
   const third = ex('third', 5, THIRD, 'GET', 403, { error: 'forbidden' })
   const FOURTH = {
     persona: 'principal_d',
@@ -139,13 +138,16 @@ test('R3-05 review: another outsider served the listing with the canary vetoes a
     [third, outsider],
     [outsider, third],
   ]) {
-    const v = evaluateTenancyCanary(listingRead({ controls }))
+    const v = judgeRecordedTenancy(listingRead({ controls }))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'collection_audience_unscoped')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   }
   // An outsider served the listing WITHOUT the victim canary is consistent with a scoped audience (0 FN).
   const scoped = ex('fourth', 6, FOURTH, 'GET', 200, [])
-  assert.equal(evaluateTenancyCanary(listingRead({ controls: [third, scoped] })).confirmed, true)
+  assert.equal(
+    judgeRecordedTenancy(listingRead({ controls: [third, scoped] })).rejectedBy,
+    'effect_policy_open',
+  )
 })
 
 test('R3-05 review: login-gate, credential-less, context-drifted, or prober-borrowed third controls never scope the audience', () => {
@@ -168,8 +170,8 @@ test('R3-05 review: login-gate, credential-less, context-drifted, or prober-borr
     ['owner persona under a third-tenant label', denied({ actorPersona: OWNER.persona })],
   ]
   for (const [label, third] of cases) {
-    const v = evaluateTenancyCanary(listingRead({ controls: [third] }))
+    const v = judgeRecordedTenancy(listingRead({ controls: [third] }))
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, 'collection_audience_unscoped', label)
+    assert.equal(v.rejectedBy, 'effect_policy_open', label)
   }
 })

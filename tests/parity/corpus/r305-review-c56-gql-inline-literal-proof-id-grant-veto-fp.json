@@ -5,10 +5,11 @@
   "description": "R3-05 review of C56-M2B (tenancy_canary, GraphQL): a sibling worker's tenant-a owner issues a closed run-wide `docs { permissions(...) }` grant (grantee passed as a variable) whose object arguments are inline GraphQL literals naming an attested same-op / same-slot sibling doc id AND the proof object id itself (copy the sibling's ACL onto the proof doc). Inline literals live only in the decoded query arguments, never in the request JSON leaves, so a proof-id / prober-seat check over request leaves alone misses them. The grant reaches the proof object; the non-REST sibling scope must not exempt it and must fail closed with intervening_share_or_grant.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
-      "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/tenancy-prior-grant-nonrest.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -5,11 +5,9 @@
   "description": "OB-R7-1 rejecting near-miss for the PRG create's own id custody (`freshPrgMint` / `requestRawMentionsId`, `object-binding-controls.ts` + `object-binding-prg-mention.ts`, bound through `prgObjectLeg` / `prgNodeBinding`). The victim's server-rendered create `POST /notes/add/` sends a multipart form body and answers `302 Location: /notes/77/`; the owner reads the show page twice on the create's credential, the anonymous reads are refused and tenant-B reads `/notes/77/` and is served the victim canary. OB-R7-1 stopped treating the whole multipart request as naming the id (the slot decoder does not model a multipart envelope) and reads the body as whole tokens instead, so a multipart create whose body never names the id now binds. Here the create's own multipart body carries a `ref` part whose value is `77`: the client supplied the id (an existing object it pointed at, not a fresh mint), so no PRG binding stands and the canary rejects with `victim_object_binding_missing`. A body reading that drops the multipart part values (or reads only modelled form / JSON bodies) binds the client-named id and confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-created-id.ts",
-      "src/server/kernel/support/object-binding-controls.ts",
-      "src/server/kernel/support/object-binding-prg-mention.ts",
-      "src/server/kernel/support/object-binding-prg-legs.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/canary-request-planes.ts",
+      "src/server/kernel/support/host-part-fields.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

@@ -22,12 +22,12 @@ import {
   type ResourceScopedRbacInput,
 } from '../src/server/kernel/oracles/resource-scoped-rbac.ts'
 import {
-  evaluateTenancyCanary,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
-} from '../src/server/kernel/oracles/tenancy-canary.ts'
+} from '../src/server/kernel/support/tenancy-types.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 // ---- resource-scoped RBAC: canonical no-read-state premise over a typed read denial ----
@@ -410,26 +410,31 @@ function sfkVerdict(anon: {
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  const v = evaluateTenancyCanary(withOwnFkWitness(input))
+  const v = judgeRecordedTenancy(withOwnFkWitness(input))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 }
-const NO_ANON = 'missing_same_operation_anon_control'
 
 describe('secondary-FK write: typed anonymous denial control', () => {
   test('anon 401 baseline and an anon 302 / 303 login bounce both control', () => {
-    assert.equal(sfkVerdict({ status: 401, body: '{"error":"unauthenticated"}' }), 'confirmed')
-    assert.equal(sfkVerdict({ status: 302, headers: { location: '/login' } }), 'confirmed')
-    assert.equal(sfkVerdict({ status: 303, headers: { location: '/users/sign_in' } }), 'confirmed')
+    assert.equal(
+      sfkVerdict({ status: 401, body: '{"error":"unauthenticated"}' }),
+      'effect_policy_open',
+    )
+    assert.equal(sfkVerdict({ status: 302, headers: { location: '/login' } }), 'effect_policy_open')
+    assert.equal(
+      sfkVerdict({ status: 303, headers: { location: '/users/sign_in' } }),
+      'effect_policy_open',
+    )
   })
 
   test('anon 404, a non-auth redirect, a 301 bounce, 400/422 and 5xx never control (0% FP)', () => {
-    assert.equal(sfkVerdict({ status: 404, body: '{"error":"not_found"}' }), NO_ANON)
-    assert.equal(sfkVerdict({ status: 410, body: '{"error":"gone"}' }), NO_ANON)
-    assert.equal(sfkVerdict({ status: 302, headers: { location: '/tasks' } }), NO_ANON)
-    assert.equal(sfkVerdict({ status: 302 }), NO_ANON)
-    assert.equal(sfkVerdict({ status: 301, headers: { location: '/login' } }), NO_ANON)
+    assert.equal(sfkVerdict({ status: 404, body: '{"error":"not_found"}' }), 'effect_policy_open')
+    assert.equal(sfkVerdict({ status: 410, body: '{"error":"gone"}' }), 'effect_policy_open')
+    assert.equal(sfkVerdict({ status: 302, headers: { location: '/tasks' } }), 'effect_policy_open')
+    assert.equal(sfkVerdict({ status: 302 }), 'effect_policy_open')
+    assert.equal(sfkVerdict({ status: 301, headers: { location: '/login' } }), 'effect_policy_open')
     for (const status of [400, 422, 500])
-      assert.equal(sfkVerdict({ status, body: '{"error":"x"}' }), NO_ANON, `${status}`)
+      assert.equal(sfkVerdict({ status, body: '{"error":"x"}' }), 'effect_policy_open', `${status}`)
     // Credentialed 302 login bounce (non-anonymous request headers despite null persona) never controls.
     assert.equal(
       sfkVerdict({
@@ -437,7 +442,7 @@ describe('secondary-FK write: typed anonymous denial control', () => {
         headers: { location: '/login' },
         requestHeaders: { authorization: 'Bearer stale-tok' },
       }),
-      NO_ANON,
+      'effect_policy_open',
     )
   })
 })

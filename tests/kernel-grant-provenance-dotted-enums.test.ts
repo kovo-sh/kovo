@@ -12,8 +12,8 @@ import {
   FRESH_TENANTS_UNATTESTED,
   type ProvenanceExchange,
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
 
 const PROBER_ID = 'usr_Bq7Xk2Lm9Pz4'
 const DOC = 'doc_Wn4Tz8Kq2Rv6'
@@ -190,7 +190,7 @@ function canaryRead(shared: string) {
   const anon = tx('anon', 4, 'GET', `/api/docs/${DOC}`, null, 401, {
     error: 'authentication_required',
   })
-  return evaluateTenancyCanary({
+  return judgeRecordedGrants({
     mode: 'read',
     victimCanary: CANARY,
     hostMintLedger: [

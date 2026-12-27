@@ -5,7 +5,7 @@
   "description": "pmr-863adfcef5e3 (R3-05 rejecting FP, tenancy_aggregate_count): the verdict of a round in which no candidate integer leaf witnesses the count must never depend on JSON key order. A listing summary serves {\"page\":1,\"visible\":N} (the constant pagination leaf FIRST in key order). The owner tenant B creates 2 listings (each with its own host victimCanary) and deletes one, but the delete is soft (an archived listing stays counted): every panel reader (prober A, owner B, control C) sees its own count step +1, +1, 0 with a 0 null step; the anonymous replay is denied and the origin is quiesced. The count leaf is ambiguous (a soft delete, or a monotone leaf: aggregate_count_unplant_not_unit_decrement, inconclusive); the constant `page` leaf steps 0 per plant (aggregate_count_non_unit_step, a refutation). The pre-fix kernel settled on the first failing leaf in key order, so it REFUTED the round through `page` (a confident negative that marks a retest 'fixed' and escrows the lead) although the count leaf was never ruled out. The second pin omits the count from every baseline render ({\"page\":1}): the pre-fix kernel only judged baseline leaves, so `page` alone refuted; the count leaf (unread at the baseline) must keep the round inconclusive. Run by tests/kernel-count-only-aggregate-witness.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-count-delta-witness.ts"
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

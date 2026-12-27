@@ -1,4 +1,4 @@
 {
   "id": "v10-tenancy-canary-unminted-fp",
-  "signature": "tenancy_canary/canary_entropy_insufficient"
+  "signature": "authz_effect/effect_policy_open"
 }

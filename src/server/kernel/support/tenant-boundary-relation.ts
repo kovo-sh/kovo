@@ -12,7 +12,7 @@
  * The relation is a classification of host-attested actor facts only; it never credits a claim by itself.
  */
 import { canonicalRole, isPlatformScopeToken } from '../../core/auth/declared-role-rank.ts'
-import { isAnonExchange, isNamedTenant, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
+import { isAnonExchange, isNamedTenant, normStr } from './tenant-identity.ts'
 
 /** One side of the boundary, read off host-attested actor facts (`actorPersona` / `actorTenant` / `actorRole`). */
 export interface BoundaryParty {
@@ -58,35 +58,6 @@ export type TenantBoundaryRelation =
       readonly prober: BoundaryParty
     }
   | { readonly kind: 'rejected'; readonly code: TenantBoundaryRejectCode; readonly detail: string }
-export type AdmittedBoundaryRelation = Exclude<TenantBoundaryRelation, { kind: 'rejected' }>
-/** Where an exchange's actor stands relative to an admitted relation. */
-export type BoundarySide = 'owner' | 'prober' | 'owner_tenant_other' | 'foreign' | 'anonymous'
-
-/** One sibling arm of the double-sided `S⁻ < O_b < S⁺` witness (exchange ids; `mint` is the sibling canary). */
-export interface SiblingArm {
-  readonly mint: string
-  readonly create: string
-  readonly ownerBefore: string
-  readonly proberRead: string
-  readonly ownerAfter: string
-}
-/** The peer isolation witness a `same_tenant_peer` claim carries (exchange ids of the crediting hops). */
-export type PeerIsolationWitness =
-  | { readonly kind: 'collection_absence'; readonly baseline: string }
-  | { readonly kind: 'monotone_same_object'; readonly denial: string }
-  | {
-      readonly kind: 'sibling_canary_absence'
-      readonly older: SiblingArm
-      readonly newer: SiblingArm
-    }
-  | { readonly kind: 'direct_read_refused'; readonly control: string }
-export type PeerWitnessVerdict =
-  | { readonly kind: 'witnessed'; readonly witness: PeerIsolationWitness }
-  | { readonly kind: 'refuted'; readonly code: 'shared_tenant_resource' }
-  | {
-      readonly kind: 'missing'
-      readonly code: 'missing_peer_isolation_denial_witness' | 'missing_attacker_baseline_control'
-    }
 
 /**
  * Same-tenant peer tier of a principal_b / principal_a role pair, or `null` (elevated, opaque or unequal): both roles
@@ -212,83 +183,6 @@ export function isAncestorTenant(
 }
 
 /**
- * DJ-GFT S3 (fail closed): `prober_platform_scope` when the prober, or any exchange of the pool sent by the same
- * principal, holds platform scope (an `isPlatformScopeToken` role). The principal is keyed by its non-empty,
- * non-public `actorPersona` OR its non-empty `credentialFingerprint` (never its tenant, so a wider match only rejects
- * more): a platform-scope role the prober shows anywhere in the round is never a cross-tenant isolation break.
- */
-export function proberScopeReject(
-  prober: Parameters<typeof boundaryPartyOf>[0],
-  pool: readonly Parameters<typeof boundaryPartyOf>[0][],
-): Extract<TenantBoundaryRejectCode, 'prober_platform_scope'> | null {
-  const persona = normStr(prober.actorPersona),
-    fingerprint = normStr(prober.credentialFingerprint)
-  const named = persona !== '' && !PUBLIC_TENANTS.has(persona)
-  const samePrincipal = (x: Parameters<typeof boundaryPartyOf>[0]): boolean =>
-    (named && normStr(x.actorPersona) === persona) ||
-    (fingerprint !== '' && normStr(x.credentialFingerprint) === fingerprint)
-  return holdsPlatformScope(prober) || pool.some(x => samePrincipal(x) && holdsPlatformScope(x))
-    ? 'prober_platform_scope'
-    : null
-}
-
-/** The exchanges of a tenancy claim (the `TenancyCanaryInput` shape) the prober seal and the holder witness read. */
-export interface ClaimExchanges<E extends BoundaryActor> {
-  readonly victimSetupExchange?: E
-  readonly probeExchange: E
-  readonly attackerBaselineExchange?: E
-  readonly beforeReadExchange?: E
-  readonly afterReadExchange?: E
-  readonly controlExchanges?: readonly E[]
-  readonly anonExchanges?: readonly E[]
-  readonly transcript?: readonly E[]
-  readonly priorRunGrants?: readonly E[] // absent on legacy inputs: read as `[]`
-  readonly tenantHierarchy?: TenantHierarchyAttestation
-}
-
-/** A claim's round exchanges in order: setup, probe, baseline, readbacks, controls, anon pool, transcript. */
-export function claimExchanges<E extends BoundaryActor>(input: ClaimExchanges<E>): E[] {
-  const hops = [
-    input.victimSetupExchange,
-    input.probeExchange,
-    input.attackerBaselineExchange,
-    input.beforeReadExchange,
-    input.afterReadExchange,
-  ]
-  return [
-    ...hops.filter((x): x is E => x !== undefined),
-    ...(input.controlExchanges ?? []),
-    ...(input.anonExchanges ?? []),
-    ...(input.transcript ?? []),
-  ]
-}
-
-/** A claim's host-sealed tenant hierarchy (absent: `unattested`, no ancestor veto). */
-export const hierarchyOf = (input: ClaimExchanges<BoundaryActor>): TenantHierarchyAttestation =>
-  input.tenantHierarchy ?? UNATTESTED_TENANT_HIERARCHY
-
-/**
- * DJ-GFT S3: the cross-tenant prober seal of a tenancy claim: `prober_platform_scope` over the claim's round exchanges
- * and run-wide prior grants ({@link proberScopeReject}), else `prober_tenant_ancestor` when the caller's ancestor walk
- * (`anc`, {@link isAncestorTenant} over {@link hierarchyOf}) holds; `null` when neither applies.
- */
-export function proberSealReject<E extends BoundaryActor>(
-  input: ClaimExchanges<E>,
-  anc: { readonly ancestor: boolean; readonly cycle: boolean },
-): {
-  readonly code: Extract<
-    TenantBoundaryRejectCode,
-    'prober_platform_scope' | 'prober_tenant_ancestor'
-  >
-  readonly detail: string
-} | null {
-  const pool = [...claimExchanges(input), ...(input.priorRunGrants ?? [])]
-  if (proberScopeReject(input.probeExchange, pool))
-    return { code: 'prober_platform_scope', detail: PLATFORM_SCOPE_DETAIL }
-  return anc.ancestor ? { code: 'prober_tenant_ancestor', detail: ancestorDetail(anc) } : null
-}
-
-/**
  * Classify the owner / prober pair. `claim` is the caller's host-attested peer claim (`peerIsolation: true`): an
  * unclaimed same-tenant pair is never a peer, whatever its roles (fail closed). A holder-custody pair is classified
  * either way: it stays uncredited until its own server witness holds (the caller's obligation). DJ-GFT S3: a
@@ -347,62 +241,6 @@ const ancestorDetail = (anc: { readonly cycle: boolean }): string =>
     ? 'tenant hierarchy cycle between prober and owner tenants (fail closed)'
     : 'prober tenant is a host-attested ancestor of the owner tenant'
 
-/**
- * The reject code of a same-tenant owner / prober pair that is no equal peer (`null` for a `same_tenant_peer`): an
- * unclaimed pair, an asymmetric rank pair, or holder custody (credited only by its own server witness, never here).
- */
-export function peerClaimReject(
-  owner: Parameters<typeof boundaryPartyOf>[0],
-  prober: Parameters<typeof boundaryPartyOf>[0],
-  claimed: boolean,
-): TenantBoundaryRejectCode | null {
-  // Same-tenant only (the caller's `peer` gate): the hierarchy never reads a same-tenant pair.
-  const rel = assessTenantBoundaryRelation(
-    owner,
-    prober,
-    { sameTenantPeer: claimed ? 'claimed' : 'not_claimed' },
-    UNATTESTED_TENANT_HIERARCHY,
-  )
-  if (rel.kind === 'same_tenant_peer') return null
-  return rel.kind === 'rejected' ? rel.code : 'same_tenant_not_cross_tenant'
-}
-
-/**
- * The side of an exchange's actor. `cross_tenant` draws the boundary tenant-wide (any prober-tenant principal is on the
- * `prober` side, any other owner-tenant principal is `owner_tenant_other`); a same-tenant relation draws it per persona
- * (a third same-tenant principal is `owner_tenant_other`, never the prober).
- */
-export function boundarySideOf(
-  rel: AdmittedBoundaryRelation,
-  ex: { readonly actorPersona?: string | null; readonly actorTenant?: string | null },
-): BoundarySide {
-  const p = boundaryPartyOf(ex)
-  if (p.anonymous) return 'anonymous'
-  if (p.tenant === rel.owner.tenant && p.persona === rel.owner.persona) return 'owner'
-  switch (rel.kind) {
-    case 'cross_tenant':
-      if (p.tenant === rel.prober.tenant) return 'prober'
-      return p.tenant === rel.owner.tenant ? 'owner_tenant_other' : 'foreign'
-    case 'same_tenant_peer':
-    case 'same_tenant_holder_custody':
-      if (p.tenant !== rel.owner.tenant) return 'foreign'
-      return p.persona === rel.prober.persona ? 'prober' : 'owner_tenant_other'
-    default:
-      return assertNeverRelation(rel)
-  }
-}
-
-/**
- * The owner side of a readback / anchor: tenant-wide under `cross_tenant` (any owner-tenant principal), only the owner
- * persona itself under a same-tenant relation (a third peer is not principal_b).
- */
-export const onOwnerSide = (rel: AdmittedBoundaryRelation, side: BoundarySide): boolean =>
-  side === 'owner' || (rel.kind === 'cross_tenant' && side === 'owner_tenant_other')
-
 function assertNeverPrivilege(p: never): never {
   throw new Error(`unhandled persona privilege: ${String(p)}`)
-}
-
-function assertNeverRelation(r: never): never {
-  throw new Error(`tenant boundary: unhandled relation ${JSON.stringify(r)}`)
 }

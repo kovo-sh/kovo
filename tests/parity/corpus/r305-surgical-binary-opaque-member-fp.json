@@ -5,9 +5,9 @@
   "description": "SURGICAL-BINARY-AND-SFK S2 R3-05 pin for the tenancy read credit from host binary export custody (`dataPayloadContainsCanary` -> `binaryExportCredits` -> `binaryExportCarries`) and the probe canary-absence diagnostic (`probeCanaryAbsenceCode`). The tenant-a owner creates an item whose title is the host-minted victim canary; the cross-tenant member GETs an XLSX export answering 200 with a deflated, namespaced workbook (`[Content_Types].xml`, `docProps/app.xml`, `Sheet1`) in host binary custody. The workbook carries the canary in shared strings plus one opaque binary (non-UTF-8) media member (`binaryMembers > 0`). The requester-tenant refusal cannot read inside opaque bytes, so the export never credits and is never read as clean absence (0 FP). Probes by class only.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary-probe.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
-      "src/server/kernel/support/response-leaves.ts"
+      "src/server/kernel/support/tenancy-secondary-fk-primitives.ts",
+      "src/server/kernel/support/response-leaves.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

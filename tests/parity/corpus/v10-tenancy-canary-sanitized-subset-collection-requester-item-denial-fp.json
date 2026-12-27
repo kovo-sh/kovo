@@ -5,10 +5,11 @@
   "description": "Tenant-B member lists a shared directory (top-level array); the tenant-B member's own item read of <collection>/<id> is denied, while the tenant-A owner's item readback returns the listed object plus a substantive owner-only key. Only victim-persona views witness the projection, so the requester's denial must not cancel the veto.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts",
-      "src/server/protocol/operation-ir.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/canary-sanitized-subset.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

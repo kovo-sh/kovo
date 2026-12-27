@@ -30,7 +30,7 @@ import {
   isFoldedJsonParam,
   isProtocolSucceedingEntry,
 } from '../support/protocol-entry-codec.ts'
-import { hostPartFields } from '../support/object-binding-prg-mention.ts'
+import { hostPartFields } from '../support/host-part-fields.ts'
 import { jsonText, readResponseJson, walkJson } from '../support/response-json.ts'
 import { freshLeaves, setupAuthoredValues } from '../support/value-provenance.ts'
 import { isVolatileStateKey, snakeKey } from '../support/volatile-state-keys.ts'

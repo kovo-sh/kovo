@@ -5,10 +5,7 @@
  "description": "C106-W0 k2 object-binding graph rejecting FP pin for fix-forward C106-W0-SAME-OPERATION-CONTROL (post-merge findings kernel-r305-c106-w0-k2-objec-7f2e41f03d0c-p0-cbf8ab7be2 / -5ed938108c, kernel-r305-fix-p0-kernel-r3-8d76523c1141-p0-10dc2521ba and kernel-r305-fix-p0-kernel-r3-4413828e90d4-p0-fe828c1332). Outer case: an entitled reader of a flat route is refused a role-gated view of the card and served the plain view. `objectGraphPins` replay resolveObjectBindingGraph: a denied control must perform the probe's own operation (every decoded path / query value equal), so a denial of a different query value never stands in, flat self-denial or compound outsider alike, and the prober's own denial of its own operation is a time flip, so a flat route never binds; a compound outsider denied the exact operation still binds. The delete bracket's owner liveness needs a credential-free refusal twin that differs only by the credential (a twin missing a tenant-scope header never counts) and no later 401 on that credential, while a credential-only twin keeps it bound. Run by tests/kernel-c106-object-graph.test.ts.",
  "covers": {
   "files": [
-   "src/server/kernel/support/object-binding-graph.ts",
-   "src/server/kernel/support/object-binding-audience.ts",
-   "src/server/kernel/support/object-binding-scope.ts",
-   "src/server/kernel/support/object-binding-types.ts",
+   "src/server/kernel/support/object-reject-codes.ts",
    "src/server/kernel/support/entity-handle.ts",
    "src/server/kernel/support/object-address.ts"
   ],

@@ -5,8 +5,9 @@
   "description": "PMR-B69F419592AF independent R3-05 reviewer pin (tenancy_canary read): a public community post sits in an array element whose `preventDiscovery: \"yes\"` only drops it from a discovery feed. The blamed FIX-C10V8 verb list flipped the key-final `discover` stem to private, so negReading(\"yes\") lifted the public-anchor veto. A key-name verb can only fail the key closed to `ambig`; the record keeps vetoing (victim_anchor_public_or_shared) for every boolean spelling.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/support/tenancy-verdict.ts",
+      "src/server/kernel/support/share-grant-visibility.ts",
+      "src/server/kernel/authz/scope-proof-core.ts"
     ],
     "classes": [
       "bola",

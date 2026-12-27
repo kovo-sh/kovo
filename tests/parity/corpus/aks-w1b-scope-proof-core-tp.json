@@ -1,12 +1,12 @@
 {
   "id": "aks-w1b-scope-proof-core-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "aks-w1b-scope-proof-core",
-  "description": "AuthZ kernel W1b (M4, H2-strict): the noisy confirming twin of the scope proof, replayed through the live tenancy path because verifyScopeProof is not routed yet. The tenant-A owner's first create is refused with a 422, the retry mints the record with a timestamp and a view counter, and the tenant-B member then reads the owner's canary. scopeProofPins replay the scope proof itself on whole sealed fork rounds.",
+  "description": "AuthZ kernel W1b (M4, H2-strict): the noisy confirming twin of the scope proof, replayed through the live tenancy path because verifyScopeProof is not routed yet. The tenant-A owner's first create is refused with a 422, the retry mints the record with a timestamp and a view counter, and the tenant-B member then reads the owner's canary. scopeProofPins replay the scope proof itself on whole sealed fork rounds. Tier 1 settles it `effect_policy_open` (AKS-M4-READ-IDOR: a): nothing refused the prober this read, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/authz/scope-proof-core.ts",
-      "src/server/kernel/oracles/tenancy-canary.ts"
+      "src/server/kernel/support/tenancy-verdict.ts"
     ],
     "classes": [
       "bola",
@@ -34,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

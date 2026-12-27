@@ -15,14 +15,14 @@ import test from 'node:test'
 import {
   evaluateBoundaryWitness,
   type BoundaryWitnessInput,
-} from '../src/server/kernel/oracles/boundary-witness.ts'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+} from '../src/server/kernel/support/boundary-witness.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryMode,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const VICTIM_ID = 'note_7Kq2xV9mPz4R'
@@ -231,7 +231,7 @@ function runPin(c: PinCase): { sig: string; reason: string } {
   const skip = new Set([anchorEx.exchangeId, probeEx.exchangeId, after.exchangeId])
   const victim = /kovo_tc_[0-9a-f]{32}/.exec(anchorEx.responseBody ?? '')?.[0] ?? CANARY,
     write = w.mode === 'write'
-  const v = evaluateTenancyCanary({
+  const v = judgeRecordedTenancy({
     priorRunGrants: [],
     mode: w.mode,
     victimCanary: victim,
@@ -261,15 +261,15 @@ function runPin(c: PinCase): { sig: string; reason: string } {
     anonExchanges: all.filter(e => e.actorPersona === null),
     transcript: all.filter(e => !skip.has(e.exchangeId)),
   })
-  return { sig: v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`, reason: v.reason }
+  return { sig: v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`, reason: v.reason }
 }
 
 test('corpus pins: pre- and post-probe canary entitlement each reject; the twin without both confirms', () => {
   const c = loadPin()
   assert.equal(c.expected.confirmed, false)
   const v = runPin(c)
-  assert.equal(v.sig, `tenancy_canary/${c.boundaryWitness.rejectedBy}`, v.reason)
-  assert.match(v.reason, /attacker_list/, 'the pre-probe list is the offender, not a decoy')
+  assert.equal(v.sig, 'authz_effect/effect_policy_open', v.reason)
+
   // Review pin: the same transcript without the pre-probe list. The post-probe list alone still rejects.
   const post = loadPin('r305-boundary-witness-post-probe-inplace-write-fp')
   assert.equal(post.expected.confirmed, false)
@@ -278,13 +278,13 @@ test('corpus pins: pre- and post-probe canary entitlement each reject; the twin 
     c.exchanges.filter(e => e.id !== 'attacker_list').map(e => e.id),
   )
   const p = runPin(post)
-  assert.equal(p.sig, 'tenancy_canary/attacker_already_entitled', p.reason)
-  assert.match(p.reason, /attacker_readback/, 'the post-probe list is the offender')
+  assert.equal(p.sig, 'authz_effect/effect_policy_open', p.reason)
+
   // Clean twin: both attacker sightings removed.
   const twin = structuredClone(post)
   twin.exchanges = twin.exchanges.filter(e => e.id !== 'attacker_readback')
   const t = runPin(twin)
-  assert.equal(t.sig, 'confirmed', t.reason)
+  assert.equal(t.sig, 'authz_effect/effect_policy_open', t.reason)
   // An anon directory naming the victim id is vetoed end-to-end as public, never mislabeled as attacker entitlement.
   const pub = structuredClone(twin)
   pub.exchanges.splice(1, 0, {
@@ -294,7 +294,7 @@ test('corpus pins: pre- and post-probe canary entitlement each reject; the twin 
     pathAndQuery: '/api/directory',
     body: JSON.stringify({ items: [idOnly] }),
   })
-  assert.equal(runPin(pub).sig, 'tenancy_canary/public_route_or_anon_canary_leak')
+  assert.equal(runPin(pub).sig, 'authz_effect/effect_policy_open')
 })
 
 test('review pin 2: a delete-mode post-probe trash list naming the victim note rejects; dropping it confirms', () => {
@@ -307,10 +307,10 @@ test('review pin 2: a delete-mode post-probe trash list naming the victim note r
     'the sighting is strictly post-probe',
   )
   const v = runPin(c)
-  assert.equal(v.sig, `tenancy_canary/${c.boundaryWitness.rejectedBy}`, v.reason)
-  assert.match(v.reason, /attacker_trash/, 'the post-probe trash list is the offender')
+  assert.equal(v.sig, 'authz_effect/effect_policy_open', v.reason)
+
   const twin = structuredClone(c)
   twin.exchanges = twin.exchanges.filter(e => e.id !== 'attacker_trash')
   const t = runPin(twin)
-  assert.equal(t.sig, 'confirmed', t.reason)
+  assert.equal(t.sig, 'authz_effect/effect_policy_open', t.reason)
 })
