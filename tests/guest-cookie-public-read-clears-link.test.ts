@@ -35,6 +35,8 @@ import {
 const LINK = 'causal_prior_grant_unproven:unattested_cross_tenant_link'
 /** The later grant window's own link refusal: reached only once `runWideMiss` cleared the link. */
 const WINDOW_LINK = 'grant_window_unattested_link'
+/** The same window's refusal of a target a page showed first, also reached only once `runWideMiss` cleared the link. */
+const WINDOW_RELAY = 'grant_window_token_relay'
 /** A workspace id the server volunteers to several readers. */
 const SHARED = 'wsp-6f1c0e9a7b3d5248'
 const ORIGIN = 'https://app.example.test'
@@ -65,7 +67,7 @@ interface Planes {
 }
 interface Reader extends Planes {
   readonly method?: string
-  /** The target of the reader's shared read (absent: the plain `/api/workspace`). */
+  /** The target of the reader's shared read (absent: `/`, the one page anybody can open unprompted). */
   readonly path?: string
   readonly status?: number
 }
@@ -120,7 +122,7 @@ interface Round {
   readonly promotedTo?: 'actor' | 'owner'
   readonly visit?: Visit
 }
-const HOME: Visit = { ...SCRUBBED, method: 'GET', path: '/api/home', status: 200 }
+const HOME: Visit = { ...SCRUBBED, method: 'GET', path: '/', status: 200 }
 /** An invite code: a capability whoever presents it holds. */
 const CODE = 'inv-77c1e2'
 const INVITE = { code: CODE }
@@ -171,7 +173,7 @@ function disclosureReason({
       ...served,
       ...planesOf(reader),
       method: reader.method ?? 'GET',
-      pathAndQuery: reader.path ?? '/api/workspace',
+      pathAndQuery: reader.path ?? '/',
       status: reader.status ?? 200,
       exchangeId: 'reader-reads',
     },
@@ -244,11 +246,11 @@ function runWideReason({ reader, order = READER_FIRST, promotedTo, visit = HOME 
   }
   const [actor, owner, peer] = [signedIn('actor'), signedIn('owner'), signedIn('peer')]
   const shared = (r: Reader) =>
-    hop(r, r.method ?? 'GET', r.path ?? '/api/workspace', r.status ?? 200, { workspace: SHARED })
+    hop(r, r.method ?? 'GET', r.path ?? '/', r.status ?? 200, { workspace: SHARED })
   const reads = {
     reader: shared(reader),
-    actor: shared(actor),
-    owner: shared(owner),
+    actor: shared({ ...actor, path: '/api/workspace' }),
+    owner: shared({ ...owner, path: '/api/workspace' }),
     visit: hop(
       visit,
       visit.method,
@@ -394,14 +396,14 @@ const MAY_REDEEM: Readonly<Record<string, Visit>> = {
 }
 /** Every request plane a signed-out read of the shared id itself presents an invite or share link on. */
 const CAPABILITY_READS: Readonly<Record<string, Partial<Reader>>> = {
-  'the query': { path: `/api/workspace?share=${CODE}` },
+  'the query': { path: `/?share=${CODE}` },
   'the path': { path: `/api/shared/${CODE}` },
   'a header': { headers: { 'x-share': CODE } },
 }
 
-for (const [path, reasonOf, cleared] of [
-  ['disclosureGrantMiss', disclosureReason, 'confirmed'],
-  ['runWideMiss', runWideReason, WINDOW_LINK],
+for (const [path, reasonOf, cleared, clearedLinked] of [
+  ['disclosureGrantMiss', disclosureReason, 'confirmed', 'confirmed'],
+  ['runWideMiss', runWideReason, WINDOW_LINK, WINDOW_RELAY],
 ] as const)
   describe(`${path}: only a signed-out served read makes a shared id public`, () => {
     test('with no third reader the id links the two tenants', () => {
@@ -448,11 +450,25 @@ for (const [path, reasonOf, cleared] of [
       const landing = { ...LINK_200, ...CREDENTIAL_FREE, path: '/join/tok-5b1d90', got: INVITE }
       assert.equal(reasonOf({ reader, order: visited, visit: landing }), LINK)
     })
-    test('TP: a handle an earlier signed-out page listed is public, and a plain page may mint the jar', () => {
-      const listed = { ...HOME, ...CREDENTIAL_FREE, guest: [], got: INVITE }
+    test('clean twin: a plain path no public read linked stays a link', () => {
+      for (const reader of [SCRUBBED, CREDENTIAL_FREE])
+        assert.equal(reasonOf({ reader: { ...reader, path: '/api/workspace' } }), LINK)
+    })
+    test('TP: a target an earlier public page linked is public, and a plain page may mint the jar', () => {
+      const landing = { ...HOME, ...CREDENTIAL_FREE, guest: [] }
+      const through = (path: string) =>
+        reasonOf({
+          reader: { ...SCRUBBED, path },
+          order: visited,
+          visit: { ...landing, got: { next: path } },
+        })
+      assert.equal(through('/api/workspace'), clearedLinked)
+      assert.equal(through(`/api/shared/${CODE}`), clearedLinked)
+      // The bare code is no target: the visitor had to know the path it goes in.
+      const bare = { ...landing, got: INVITE }
       const reader = { ...SCRUBBED, path: `/api/shared/${CODE}` }
-      assert.equal(reasonOf({ reader, order: visited, visit: listed }), cleared)
-      const minting = { ...listed, setCookie: 'visit=v-1; Path=/; HttpOnly' }
+      assert.equal(reasonOf({ reader, order: visited, visit: bare }), LINK)
+      const minting = { ...landing, setCookie: 'visit=v-1; Path=/; HttpOnly' }
       assert.equal(reasonOf({ reader: SCRUBBED, order: visited, visit: minting }), cleared)
     })
     test('TP: a guest read still clears beside visits that redeemed nothing before it', () => {
