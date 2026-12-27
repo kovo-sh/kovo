@@ -21,10 +21,10 @@ export const spec: RouteRow = {
         varied: ['variedAllowed', 'probe'],
         recheck: ['recheckDenied'],
       },
-      ex: `const hit = (headers = {}) => kovo.http(a.id, '/fixture-a/r', { headers })
-kovo.bind({ baseline: await hit() })
-kovo.bind({ varied: await hit({ 'X-Hop': kovo.mint('mutationCanary') }) })
-kovo.bind({ recheck: await hit() })`,
+      ex: `const hit = (headers = {}) => a.fetch('/fixture-a/r', { headers })
+await kovo.control('baseline', () => hit())
+await kovo.probe(() => hit({ 'X-Hop': kovo.mint('mutationCanary') }))
+await kovo.control('recheck', () => hit())`,
     },
   ],
 }

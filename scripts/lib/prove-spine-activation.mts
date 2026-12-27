@@ -7,7 +7,6 @@ export const PROVE_SPINE_CAPABILITY_COUNTERS = {
   http: 'broker.exchanges',
   mint: 'coding_prove.compute_expr.algebraic_eval.challenge_unsolved',
   bind: 'coding_prove.explicit_bindings.settled',
-  diff: 'coding_prove.sdk.primitive_calls.diff',
   auto_armer: 'coding_prove.auto_armer.settlement_dispatched.compute_expr',
   control_replay: 'coding_prove.control_replay.algebraic_twins_dispatched',
   settlement: 'coding_prove.route_settlement.dispatched.compute_expr',

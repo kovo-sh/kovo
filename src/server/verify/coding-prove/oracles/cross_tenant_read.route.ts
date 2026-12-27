@@ -20,7 +20,7 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'tenancy_read read | victimCanary +anon | victimSetup > probe ? attackerBaseline control',
-      ex: `${TENANCY_SEED}\nawait kovo.diff({ probe: () => kovo.http(a.id, '/fixture-a/items/' + id) })`,
+      ex: `${TENANCY_SEED}\nawait kovo.probe(() => a.fetch('/fixture-a/items/' + id))`,
     },
   ],
   menuRank: 10,

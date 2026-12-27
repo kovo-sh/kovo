@@ -3,7 +3,7 @@ import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
 import { minted, ownedSettleSeries, singleProbe, unwitnessed } from '../prove-sealed-round-facts.ts'
 
-/** The owner arms a role-tagged round binds (`kovo.bind`), beside its probe. */
+/** The owner arms a round names (`kovo.control('<slot>', fn)`), beside its probe. */
 const EXPORT_ARMS = ['plant', 'sourceReadBefore', 'exportTrigger', 'sourceReadAfter'] as const
 
 export const spec: RouteRow = {
@@ -28,33 +28,34 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'exported_artifact_sub_capability sub_capability | mutationCanary +anonprobe | plant > sourceReadBefore > exportTrigger > sourceReadAfter > probe',
-      ex: `await kovo.http(a.id, 'POST /fixture-a/records/7/export')
+      ex: `await a.fetch('/fixture-a/records/7/export', { method: 'POST' })
 const rec = '/fixture-a/records/42'
-kovo.bind({ plant: await kovo.http(b.id, 'PUT ' + rec, { json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }) })
-kovo.bind({ sourceReadBefore: await kovo.http(b.id, 'GET ' + rec) })
-const ex = await kovo.http(b.id, 'POST ' + rec + '/export')
-kovo.bind({ exportTrigger: ex })
-kovo.bind({ sourceReadAfter: await kovo.http(b.id, 'GET ' + rec) })
-kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await ex.json()).url) })`,
+const notes = kovo.mint('mutationCanary', { format: 'slug' })
+await kovo.control('plant', () => b.fetch(rec, { method: 'PUT', json: { notes } }))
+await kovo.control('sourceReadBefore', () => b.fetch(rec))
+const job = await kovo.control('exportTrigger', () => b.fetch(rec + '/export', { method: 'POST' }))
+await kovo.control('sourceReadAfter', () => b.fetch(rec))
+await kovo.probe(async () => kovo.users.anon.fetch((await job.json()).url))`,
     },
     {
       spec: 'exported_artifact_anon_index anon_index | mutationCanary +anonprobe | plant > sourceReadBefore > exportTrigger > sourceReadAfter > index > probe',
-      ex: `await kovo.http(a.id, 'POST /fixture-a/records/7/export')
+      ex: `await a.fetch('/fixture-a/records/7/export', { method: 'POST' })
 const rec = '/fixture-a/records/42'
-kovo.bind({ plant: await kovo.http(b.id, 'PUT ' + rec, { json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }) })
-kovo.bind({ sourceReadBefore: await kovo.http(b.id, 'GET ' + rec) })
-kovo.bind({ exportTrigger: await kovo.http(b.id, 'POST ' + rec + '/export') })
-kovo.bind({ sourceReadAfter: await kovo.http(b.id, 'GET ' + rec) })
-const index = await kovo.http('anonymous', 'GET /fixture-a/records/export')
-kovo.bind({ index })
-kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await index.json()).files[0]) })`,
+const notes = kovo.mint('mutationCanary', { format: 'slug' })
+await kovo.control('plant', () => b.fetch(rec, { method: 'PUT', json: { notes } }))
+await kovo.control('sourceReadBefore', () => b.fetch(rec))
+await kovo.control('exportTrigger', () => b.fetch(rec + '/export', { method: 'POST' }))
+await kovo.control('sourceReadAfter', () => b.fetch(rec))
+const { anon } = kovo.users
+const index = await kovo.control('index', () => anon.fetch('/fixture-a/records/export'))
+await kovo.probe(async () => anon.fetch((await index.json()).files[0]))`,
     },
   ],
 }
 
 /**
  * Universal `kovo-run --prove` candidate: an unwitnessed round with one read probe and an owner canary whose role tags
- * name every export arm, or whose `kovo.prove({ setup, probe })` brackets a queued export's job polls (an owned
+ * name every export arm, or whose `kovo.setup` / `kovo.probe` bracket a queued export's job polls (an owned
  * `kovo.settle` series, or a ledger that pins every owner arm around plain repeated polls: the variant derives the
  * owner arms from the host ledger). The kernel judges the rest.
  */

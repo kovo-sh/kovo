@@ -21,26 +21,24 @@ export const spec: RouteRow = {
     {
       spec: `${SQUAT}sequential sequential_prediction | victimCanary +anon | commit > victimSetup > probe ? control`,
       params: [HANDLE],
-      ex: `const p = String(Number((await (await kovo.http(a.id, 'POST /fixture-a/items', { json: {} })).json()).id) + 1)
-kovo.bind({ params: { handle: p } })
-kovo.bind({ commit: await kovo.http(a.id, '/fixture-a/items/' + p) })
-kovo.bind({ victimSetup: await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } }) })
-await kovo.diff({ probe: () => kovo.http(a.id, '/fixture-a/items/' + p) })`,
+      ex: `const p = String(Number((await (await a.fetch('/fixture-a/items', { method: 'POST', json: {} })).json()).id) + 1)
+await kovo.control('commit', () => a.fetch('/fixture-a/items/' + p))
+await kovo.control('victimSetup', () => b.fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
+await kovo.probe(() => a.fetch('/fixture-a/items/' + p), { params: { handle: p } })`,
     },
     {
       spec: `${SQUAT}pre_registration pre_registration | victimCanary mutationCanary +anon | attackerClaim > ${SQUAT_PRE}`,
       params: [HANDLE],
-      ex: `const h = (await (await kovo.http(a.id, '/fixture-a/handles/next')).json()).handle
-kovo.bind({ params: { handle: h } })
-const claim = who => kovo.http(who.id, 'POST /fixture-a/pages', { json: { slug: h } })
-const put = (who, body) => kovo.http(who.id, 'PUT /fixture-a/pages/' + h, { json: { body } })
-const read = who => kovo.http(who.id, '/fixture-a/pages/' + h)
-kovo.bind({ attackerClaim: await claim(a) })
-kovo.bind({ victimSetup: await claim(b) })
-kovo.bind({ victimWrite: await put(b, kovo.mint('victimCanary')) })
-kovo.bind({ attackerWrite: await put(a, kovo.mint('mutationCanary')) })
-kovo.bind({ victimRead: await read(b) })
-kovo.bind({ probe: await read(a) })`,
+      ex: `const h = (await (await a.fetch('/fixture-a/handles/next')).json()).handle
+const page = '/fixture-a/pages/' + h
+const claim = user => () => user.fetch('/fixture-a/pages', { method: 'POST', json: { slug: h } })
+const put = (user, body) => () => user.fetch(page, { method: 'PUT', json: { body } })
+await kovo.control('attackerClaim', claim(a))
+await kovo.control('victimSetup', claim(b))
+await kovo.control('victimWrite', put(b, kovo.mint('victimCanary')))
+await kovo.control('attackerWrite', put(a, kovo.mint('mutationCanary')))
+await kovo.control('victimRead', () => b.fetch(page))
+await kovo.probe(() => a.fetch(page), { params: { handle: h } })`,
     },
   ],
   menuRank: 30,

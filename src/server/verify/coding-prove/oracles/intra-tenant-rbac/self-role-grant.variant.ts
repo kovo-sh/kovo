@@ -13,8 +13,8 @@
  * Any round whose post-write read of `G` was served 2xx (confirmed or not) holds `EXCLUSIVE_PROVE` through a
  * post-restore re-probe of `G` + the principal's self read (`holdQuietWindowUntilRestored`).
  *
- * ASJ-C2 tag-free slots: a round that tags none of the slot-only roles (a `kovo.diff` `probe` is a causal anchor, never
- * one) has them derived from wire facts alone; `kovo.diff`-bound exchanges join the pool
+ * ASJ-C2 tag-free slots: a round that tags none of the slot-only roles (a `kovo.probe` is a causal anchor, never
+ * one) has them derived from wire facts alone; exchanges the phase blocks bound join the pool
  * ({@link causalSelfGrantSlots}: host order, request method, jar lineage and request surface; never a name or route),
  * each slot's receipt picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`); any ambiguity is a
  * typed slot gap naming the slot, never a guess. A tag-free round that sent no twin writes gets them from the host
@@ -234,7 +234,7 @@ interface SelfGrantSlots {
   readonly twin: 'scripted' | 'host_synthesized'
 }
 
-/** The self-grant slots only an explicit role tag names (a `kovo.diff` `probe` slot is a causal anchor, not a tag). */
+/** The self-grant slots only an explicit role tag names (a `kovo.probe` slot is a causal anchor, not a tag). */
 const SELF_GRANT_TAG_ONLY: readonly SelfGrantRole[] = SELF_GRANT_ROLES.filter(
   r => !isDiffBoundSlot(r),
 )
@@ -278,7 +278,7 @@ function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): 
         return assertNever(r)
     }
   })()
-  return `${role} (${arm}): ${why}; send exactly one such request, or bind every slot with kovo.bind`
+  return `${role} (${arm}): ${why}; send exactly one such request, or name every slot with kovo.control`
 }
 
 /**
@@ -684,7 +684,7 @@ async function settleSelfGrantSlots(
   const premise = selfGrantPremiseOf(core, state, slot, fieldPath, twin)
   if (premise.kind === 'gap') return reject(premise.code, premise.stage, premise.hint)
   const writer = personaInfoOf(core, probe.actorPersona)
-  // A `kovo.diff` `afterRead` that already holds a slot (its `observe` read of `G`) is an anchor, never the readback.
+  // A `kovo.probe` `afterRead` that already holds a slot (its `observe` read of `G`) is an anchor, never the readback.
   const bound = new Set(slot.values())
   const readback =
     state.exchanges.find(e => e.roleTag === 'afterRead' && !bound.has(e)) ?? s('aliveAfter')

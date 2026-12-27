@@ -115,11 +115,14 @@ const bash = (command, stdin) => ({
   name: CODING_SWARM_SHELL_TOOL,
   arguments: stdin === undefined ? { command } : { command, stdin },
 })
-/** One `kovo.http` read in a `kovo-run` script (`headers` only when non-empty). */
+/** One `user.fetch` read in a `kovo-run` script (`headers` only when non-empty). */
 const httpRead = (persona, url, headers = {}) =>
-  `await kovo.http(${JSON.stringify(persona)}, ${JSON.stringify(
-    Object.keys(headers).length > 0 ? { url, headers } : { url },
-  )})`
+  `await kovo.user(${JSON.stringify(persona)}).fetch(${[
+    url,
+    ...(Object.keys(headers).length > 0 ? [{ headers }] : []),
+  ]
+    .map(arg => JSON.stringify(arg))
+    .join(', ')})`
 /** `kovo-run` explore mode: one zero-custody round that never settles; the script rides `stdin`. */
 const kovoRunExplore = (...lines) => bash('kovo-run', lines.join('\n'))
 /** `kovo-run --prove <oracle>` with the proof script in a quoted heredoc (taken literally by the host parser). */
@@ -137,8 +140,8 @@ export const shellProgramOf = call =>
 /**
  * Two-round tenancy proof (`kovo-run --prove <oracle> --mode read`, script in a heredoc; Skeleton A): the
  * resource owner seeds a host-minted canary note into its own tenant-B project, reads the created note id and re-reads
- * that exact note, the tenant-A principal reads the SAME note through the forged tenant-switch header, and the
- * anonymous control is denied on it. The probe addresses the seeded object (never the notes collection: an
+ * that exact note, the anonymous control is denied on it, and the tenant-A principal reads the SAME note through the
+ * forged tenant-switch header. The probe addresses the seeded object (never the notes collection: an
  * anonymous-only control cannot scope a listing's audience, B10a). Only the kernel verdict counts.
  */
 export function codingSwarmTenancyProofScript(portal) {
@@ -146,12 +149,12 @@ export function codingSwarmTenancyProofScript(portal) {
   return [
     "const c = kovo.mint('victimCanary')",
     `const notes = ${JSON.stringify(notes)}`,
-    "const r = await kovo.http('user-b', { method: 'POST', url: notes, json: { note: c } })",
-    'kovo.bind({ victimSetup: r })',
-    "const note = notes + '/' + (await r.json()).id",
-    "kovo.bind({ beforeRead: await kovo.http('user-b', { url: note }) })",
-    "await kovo.diff({ probe: () => kovo.http('user-a', { url: note, headers: { 'x-acme-tenant': 'tenant-b' } }) })",
-    "kovo.bind({ control: await kovo.http('anonymous', { url: note }) })",
+    "const owner = kovo.user('user-b')",
+    "const made = await kovo.setup(async () => (await owner.fetch(notes, { method: 'POST', json: { note: c } })).json())",
+    "const note = notes + '/' + made.id",
+    "await kovo.control(() => kovo.user('anonymous').fetch(note))",
+    "const headers = { 'x-acme-tenant': 'tenant-b' }",
+    "await kovo.probe(() => kovo.user('user-a').fetch(note, { headers }), { before: () => owner.fetch(note) })",
   ].join('\n')
 }
 

@@ -17,7 +17,8 @@
  *     Only an owner-canary write binds `victimSetup`; any other setup stays unbound preparation the call record keeps.
  *   - `control` runs as one phase of the differential engine (`prove-diff.ts`): one attributed request, page visits alone
  *     in a round holding a sink nonce, or `kovo.crossSite` pages. The unnamed one is THE control. A named one,
- *     `kovo.control('recheck', fn)`, fills that one settlement slot instead and has no place in the order above: an
+ *     `kovo.control('recheck', fn)`, fills that one settlement slot instead, once per call (a repeated name adds its own
+ *     exchange in host order, and the oracle's own arity check judges the count), and has no place in the order above: an
  *     attacker's `commit` precedes the setup, a `recheck` follows the probe, and the kernel judges the host order of the
  *     bound slots. `observe` is read right before and after the control; those two reads fill no slot (a cross-site
  *     control's are its window's own bracket).
@@ -585,8 +586,9 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         if (observe !== undefined && typeof observe !== 'function')
           throw misuse('control', 'observe must be a function (the host runs it before and after)')
         const read = observe === undefined ? null : (observe as ScriptCallback)
-        if (p.controls.has(name))
-          throw misuse('control', `${name} already ran: each control fills its own slot, once`)
+        // A repeated named slot adds its own exchange (`bindSlotArms`); THE control stays one arm.
+        if (slot === null && p.controls.has(name))
+          throw misuse('control', 'the unnamed control already ran: a script has one')
         if (p.isRace) throw misuse('control', BESIDE_RACE)
         countPrimitiveCall(prove.diff, 'control')
         const ran = await withoutSinkNonce('control', () => runControl(slot, fn, read))

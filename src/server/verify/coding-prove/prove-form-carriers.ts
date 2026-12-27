@@ -287,14 +287,3 @@ export function browserInputFilesOf(
     return { name: resolveText(name), mimeType, content: text, encoding }
   })
 }
-
-/** Name or decoded content of any uploaded file carries the nonce (the session itself delivered the variant input). */
-export const inputFilesCarry = (
-  files: readonly RuntimeBrowserInputFile[],
-  nonce: string,
-): boolean =>
-  files.some(f => {
-    const text =
-      f.encoding === 'utf8' ? f.content : Buffer.from(f.content, 'base64').toString('utf8')
-    return f.name.includes(nonce) || text.includes(nonce)
-  })

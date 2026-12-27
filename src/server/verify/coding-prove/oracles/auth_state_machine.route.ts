@@ -26,18 +26,19 @@ export const spec: RouteRow = {
       spec: `${id} ${mode} | +anon | baseline > control > probe > afterRead`,
       aliases: { probe: ['transition'], afterRead: ['readback'] },
       params: [p('flawedParameter', 'string', 'The parameter the transition wrongly trusts.')],
-      ex: `kovo.bind({ baseline: await kovo.http(a.id, '/fixture-a/orders/7') })
-kovo.bind({ control: await kovo.http(a.id, 'POST /fixture-a/orders/7/approve', { json: {} }) })
-await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/orders/7/approve', { json: { [kovo.args.flawedParameter]: true } }) })
-kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/orders/7') })`,
+      ex: `const order = () => a.fetch('/fixture-a/orders/7')
+const approve = json => a.fetch('/fixture-a/orders/7/approve', { method: 'POST', json })
+await kovo.control('baseline', order)
+await kovo.control(() => approve({}))
+await kovo.probe(() => approve({ [kovo.args.flawedParameter]: true }), { after: order })`,
     })),
     {
       spec: 'identity_binding identity_binding | victimCanary | baseline > probe > afterRead',
       ex: `const c = kovo.mint('victimCanary')
-await kovo.http(b.id, 'PATCH /fixture-a/me', { json: { bio: c } })
-kovo.bind({ baseline: await kovo.http(a.id, '/fixture-a/me') })
-await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/recovery/confirm', { json: { ref: 'r-7c1a9e2' } }) })
-kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/me') })`,
+await b.fetch('/fixture-a/me', { method: 'PATCH', json: { bio: c } })
+const me = () => a.fetch('/fixture-a/me')
+await kovo.control('baseline', me)
+await kovo.probe(() => a.fetch('/fixture-a/recovery/confirm', { method: 'POST', json: { ref: 'r-7c1a9e2' } }), { after: me })`,
     },
   ],
   menuRank: 120,

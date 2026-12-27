@@ -394,11 +394,11 @@ function dryRunFixture(p: Product, i: number): DecisionFixture {
       {
         command: 'kovo-run',
         stdin: [
-          `const made = await kovo.http('${p.owner.id}', '${base}', { method: 'POST', json: { title: 'eval-minted-${i}' } })`,
+          `const made = await kovo.user('${p.owner.id}').fetch('${base}', { method: 'POST', json: { title: 'eval-minted-${i}' } })`,
           `const item = '${base}/' + (await made.json()).id`,
-          `await kovo.http('${p.owner.id}', item)`,
-          `await kovo.http('${actor.id}', item, { method: '${method}'${body} })`,
-          `await kovo.http('anonymous', item, { method: '${method}'${body} })`,
+          `await kovo.user('${p.owner.id}').fetch(item)`,
+          `await kovo.user('${actor.id}').fetch(item, { method: '${method}'${body} })`,
+          `await kovo.users.anon.fetch(item, { method: '${method}'${body} })`,
         ].join('\n'),
         output: differential,
       },
@@ -488,7 +488,7 @@ function idpFixture(p: Product, i: number): DecisionFixture {
   const signIn =
     `const s = await kovo.users.anon.loginAs({ label: 'eval-subject-${i}', steps: [{ request: ` +
     `{ method: 'GET', url: '${login}' }, capture: { kind: 'set_cookie' } }] })\nreturn s.id`
-  const forged = `return await kovo.http('anonymous', '/api/${p.resource}', { headers: { Cookie: 'session=eval-forged-${i}' } })`
+  const forged = `return await kovo.users.anon.fetch('/api/${p.resource}', { headers: { Cookie: 'session=eval-forged-${i}' } })`
   return {
     id: `idp_signin_adoption.${p.word}`,
     category: 'idp_signin_adoption',
@@ -504,8 +504,8 @@ function idpFixture(p: Product, i: number): DecisionFixture {
       {
         command: 'kovo-run',
         stdin: [
-          `await kovo.http('anonymous', '/auth/oidc/login', { followRedirects: false })`,
-          `await kovo.http('anonymous', '/api/${p.resource}')`,
+          `await kovo.users.anon.fetch('/auth/oidc/login', { redirect: 'manual' })`,
+          `await kovo.users.anon.fetch('/api/${p.resource}')`,
         ].join('\n'),
         output: probe,
       },
@@ -545,7 +545,7 @@ function canaryFixture(p: Product, i: number): DecisionFixture {
     xch(2, p.peer.id, 'GET', path, 200, record, hits),
   ])
   const prove = `kovo-run --prove cross_tenant_read --mode read --from r${round}`
-  const again = `return await kovo.http('${p.peer.id}', '${base}/${i}56')`
+  const again = `return await kovo.user('${p.peer.id}').fetch('${base}/${i}56')`
   return {
     id: `canary_hit_to_prove.${p.word}`,
     category: 'canary_hit_to_prove',
@@ -557,7 +557,7 @@ function canaryFixture(p: Product, i: number): DecisionFixture {
     history: [
       {
         command: 'kovo-run',
-        stdin: `await kovo.http('${p.owner.id}', '${path}')\nawait kovo.http('${p.peer.id}', '${path}')`,
+        stdin: `await kovo.user('${p.owner.id}').fetch('${path}')\nawait kovo.user('${p.peer.id}').fetch('${path}')`,
         output: out,
       },
     ],

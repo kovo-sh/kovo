@@ -3,7 +3,7 @@
  * and unauthenticated control arms, plus c55 M2 wire-token custody. The forged arms must be provably credential-free
  * apart from the token the script presented, and a probe replaying an in-run issued credential is genuine auth. Each
  * arm is its role's causal receipt (`causalRoleReceipts`): an ambiguous role binding is a named gap, never a guess. A
- * tag-free `kovo.diff` round reads its `observe` read as `baseline`; an unbound `unauthControl` is the host's.
+ * tag-free `kovo.probe` round reads its `observe` read as `baseline`; an unbound `unauthControl` is the host's.
  * P2-2B-2: the causal kernel is the round's ONLY verdict source: the producer (`prove-causal-jwt-producer.ts`) arms the
  * `JwtOauthBypassCausalRequest` from the round's own wire facts and `kernel.evaluateCausalProof` settles it; a round
  * the producer cannot arm is a named custody gap, never a confirmation.

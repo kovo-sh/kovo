@@ -1,6 +1,6 @@
 /**
  * Rendering half of the `kovo-run --prove` script builder (`kovo-run-prove-script.ts`): value and capture expressions,
- * request arms and the `kovo.http(...)` calls that fill settlement slots.
+ * request arms and the `user.fetch(...)` calls the phase blocks mark.
  */
 import {
   ANONYMOUS_PERSONA,
@@ -87,6 +87,11 @@ function canaryBodyExpr(body: string): string | null {
  */
 export function renderProveScript(requests: readonly ProveScriptRequest[]): string {
   const lines = [CAP_HELPER]
+  const probeAt = requests.findIndex(r => r.role === 'probe')
+  // A script has one unnamed control, before its probe: any other control request is sent unmarked.
+  const controlAt = requests.findLastIndex(
+    (r, i) => r.role === 'control' && (probeAt < 0 || i < probeAt),
+  )
   let minted = false
   requests.forEach((r, i) => {
     const canaryBody =
@@ -97,12 +102,12 @@ export function renderProveScript(requests: readonly ProveScriptRequest[]): stri
     }
     const fields = [
       `method: ${JSON.stringify(r.method.toUpperCase())}`,
-      `url: ${bindExpr(r.path)}`,
       ...(r.headers ? [`headers: ${JSON.stringify(r.headers)}`] : []),
       ...(r.body !== undefined ? [`body: ${canaryBody ?? bindExpr(r.body)}`] : []),
     ]
-    const call = `kovo.http(${JSON.stringify(normalizePersona(r.principalId))}, { ${fields.join(', ')} })`
-    lines.push(`const r${i} = ${slottedCallExpr(call, r.role)}`)
+    const call = fetchExpr(normalizePersona(r.principalId), bindExpr(r.path), fields)
+    const role = r.role === 'control' && i !== controlAt ? undefined : r.role
+    lines.push(`const r${i} = ${slottedCallExpr(call, role)}`)
   })
   return `${lines.join('\n')}\n`
 }
@@ -249,22 +254,25 @@ export function formatHttpCall(
 ): string {
   const fields = [
     `method: ${JSON.stringify(method)}`,
-    `url: ${urlExpr}`,
     ...(hdrExpr ? [`headers: ${hdrExpr}`] : []),
     ...(bodyExpr ? [`body: ${bodyExpr}`] : []),
   ]
-  return slottedCallExpr(`kovo.http(${JSON.stringify(persona)}, { ${fields.join(', ')} })`, role)
+  return slottedCallExpr(fetchExpr(persona, urlExpr, fields), role)
 }
 
+const fetchExpr = (persona: string, urlExpr: string, init: readonly string[]): string =>
+  `kovo.user(${JSON.stringify(persona)}).fetch(${urlExpr}, { ${init.join(', ')} })`
+
 /**
- * The awaited response expression of one `kovo.http` call filling settlement slot `role`: the probe is a `kovo.diff`
- * probe arm (the host arms its pre-probe controls on it), any other slot a `kovo.bind` of the response. The probe
- * thunk is `async`: its call args may `await cap(rN, ...)` a prior step's capture (`await` is illegal in a sync arrow).
+ * The awaited response expression of one `user.fetch` call in its phase block: `kovo.probe`, the unnamed `kovo.control`,
+ * or the named control that fills any other slot. The thunk is `async`: its call args may `await cap(rN, ...)` a prior
+ * step's capture (`await` is illegal in a sync arrow).
  */
 function slottedCallExpr(call: string, role: ProveExchangeRole | undefined): string {
   if (role === undefined) return `await ${call}`
-  if (role === 'probe') return `(await kovo.diff({ probe: async () => ${call} })).probe`
-  return `await ${call}.then(res => (kovo.bind({ ${role}: res }), res))`
+  if (role === 'probe') return `(await kovo.probe(async () => ${call})).probe`
+  if (role === 'control') return `await kovo.control(async () => ${call})`
+  return `await kovo.control(${JSON.stringify(role)}, async () => ${call})`
 }
 
 export function renderHttpCall(

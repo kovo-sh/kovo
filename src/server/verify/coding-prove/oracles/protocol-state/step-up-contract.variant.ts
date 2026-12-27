@@ -5,7 +5,7 @@
  * `session_elevation` login-stage roles and the `factor_removal` jar-consequence roles) first resolves to its causal
  * receipt (`causalRoleReceipts`), and the shaper cites only those receipts: an ambiguous role binding, or a role whose
  * earliest binding in host order (`seq`) is not its receipt (a preparation request bound before it), is a named gap,
- * never a guess. A tag-free `kovo.diff` round reads its `control` arm as `wrongFactor`; an unbound `unauthControl` is
+ * never a guess. A tag-free round reads its `kovo.control` arm as `wrongFactor`; an unbound `unauthControl` is
  * the host's (`prove-protocol-state-diff-synthesis.ts`).
  */
 import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-views.ts'

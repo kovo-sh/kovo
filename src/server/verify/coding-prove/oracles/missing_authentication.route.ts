@@ -24,16 +24,18 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'missing_authentication anonymous_state_creation | +anon | control probe',
-      ex: `kovo.bind({ control: await kovo.http(a.id, 'POST /fixture-a/tickets', { json: { t: 'x' } }) })
-await kovo.diff({ probe: () => kovo.http('anonymous', 'POST /fixture-a/tickets', { json: { t: 'y' } }) })`,
+      ex: `const create = (user, t) => user.fetch('/fixture-a/tickets', { method: 'POST', json: { t } })
+await kovo.control(() => create(a, 'x'))
+await kovo.probe(() => create(kovo.users.anon, 'y'))`,
     },
     {
       spec: 'missing_authentication_read read | victimCanary +anon +anonprobe | victimSetup > probe ? control',
       personas: 'cross_tenant',
       ex: `${TENANCY_SEED}
-await kovo.http('anonymous', 'POST /fixture-a/items', { json: { name: 'x' } })
-kovo.bind({ control: await kovo.http(a.id, '/fixture-a/items/' + id) })
-await kovo.diff({ probe: () => kovo.http('anonymous', '/fixture-a/items/' + id) })`,
+const { anon } = kovo.users
+await anon.fetch('/fixture-a/items', { method: 'POST', json: { name: 'x' } })
+await kovo.control(() => a.fetch('/fixture-a/items/' + id))
+await kovo.probe(() => anon.fetch('/fixture-a/items/' + id))`,
     },
   ],
   menuRank: 140,

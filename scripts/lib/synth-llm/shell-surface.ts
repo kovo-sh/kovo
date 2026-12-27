@@ -10,8 +10,8 @@
  *
  *   - request:  `bash` calls / `exit=<n>` outputs -> virtual `http_send` / `kovo_prove` calls + structured results;
  *   - reply:    virtual calls -> `bash` command lines (quoted for the product's builtin command parser). A virtual
- *     `http_send` becomes a one-expression explore script `await kovo.http(<persona>, <request>)` whose arguments
- *     are JSON literals, so the decoder reads them back without evaluating any script. A virtual `kovo_prove` becomes
+ *     `http_send` becomes a one-expression explore script `await kovo.user(<persona>).fetch(<url>, <init>)` whose
+ *     arguments are JSON literals, so the decoder reads them back without evaluating any script. A virtual `kovo_prove` becomes
  *     `kovo-run --prove` with its script, else `--from <r<N>>`, else (an exchange citation alone: `kovo-run` has no
  *     citation flag) a proof script that only returns the cited ids, so the kernel settles the claim on the wire.
  *
@@ -122,21 +122,21 @@ const splitInlineFlags = (argv: readonly string[]): string[] =>
     a.startsWith(`${PROVE_FLAG}=`) ? [PROVE_FLAG, a.slice(PROVE_FLAG.length + 1)] : [a],
   )
 
-/** The canonical explore probe this codec emits: `await kovo.http(<json>, <json>)` (one expression, JSON args). */
-const EXPLORE_PROBE_RE = /^await kovo\.http\((.*)\);?$/s
+/** The canonical explore probe this codec emits: `await kovo.user(<json>).fetch(<json>, <json>)` (one expression). */
+const EXPLORE_PROBE_RE = /^await kovo\.user\(("(?:[^"\\]|\\.)*")\)\.fetch\((.*)\);?$/s
 
 /** An explore script -> the virtual `http_send` args it encodes (`null`: not this codec's canonical probe). */
 function decodeExploreProbe(script: string): JsonRecord | null {
   const m = EXPLORE_PROBE_RE.exec(script.trim())
   let parsed: unknown
   try {
-    parsed = m ? JSON.parse(`[${m[1]}]`) : null
+    parsed = m ? JSON.parse(`[${m[1]},${m[2]}]`) : null
   } catch {
     return null // not JSON-literal arguments: a model-authored script, not this codec's probe
   }
-  if (!Array.isArray(parsed) || parsed.length !== 2 || typeof parsed[0] !== 'string') return null
-  const req = asRecord(parsed[1])
-  const target = str(req?.url)
+  if (!Array.isArray(parsed) || parsed.length !== 3 || typeof parsed[0] !== 'string') return null
+  const target = str(parsed[1])
+  const req = asRecord(parsed[2])
   if (!req || !target) return null
   let origin: string | undefined
   let path = target
@@ -311,14 +311,14 @@ function encodeArgs(name: string, args: JsonRecord): ShellArgs {
     const headers = Object.entries(asRecord(args.headers) ?? {}).filter(
       ([, v]) => typeof v === 'string',
     )
-    const req: JsonRecord = {
+    const init: JsonRecord = {
       method,
-      url,
       ...(headers.length > 0 ? { headers: Object.fromEntries(headers) } : {}),
       ...(str(args.body) ? { body: str(args.body)! } : {}),
     }
     const persona = JSON.stringify(str(args.principalId) ?? 'anon')
-    return { command: RUN_BUILTIN, stdin: `await kovo.http(${persona}, ${JSON.stringify(req)})` }
+    const probe = `await kovo.user(${persona}).fetch(${JSON.stringify(url)}, ${JSON.stringify(init)})`
+    return { command: RUN_BUILTIN, stdin: probe }
   }
   if (name === SHELL_PROVE_TOOL) {
     // An omitted oracle auto-selects the first canonical route.

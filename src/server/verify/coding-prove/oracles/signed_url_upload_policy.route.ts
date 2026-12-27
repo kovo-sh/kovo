@@ -27,8 +27,8 @@ export const spec: RouteRow = {
     {
       spec: 'signed_url_upload_mint upload_url_mint | +witness | probe',
       params: [p('handler', 'json', 'Mint handler ref { handlerFile, handlerSymbol }.')],
-      ex: `const sign = () => kovo.http(a.id, 'POST /fixture-a/uploads/sign', { json: { name: 'a.png' } })
-const r = (await kovo.diff({ probe: sign })).probe
+      ex: `const { probe: r } = await kovo.probe(() =>
+  a.fetch('/fixture-a/uploads/sign', { method: 'POST', json: { name: 'a.png' } }))
 console.log('minted', r.status)`,
     },
   ],

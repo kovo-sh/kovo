@@ -20,7 +20,7 @@ export const spec: RouteRow = {
       spec:
         'credential_redemption_leaked_secret leaked_secret | +anon | actorBaselineDenied anonControl leakWrite > ' +
         'wrongSecretControl redeem ownRedeem > ownProbe > probe',
-      // Tag-free `kovo.diff`: `control` = the own-credential probe (`ownProbe`), `probe` = the leaked-credential probe.
+      // Unnamed blocks: `kovo.control` = the own-credential probe (`ownProbe`), `kovo.probe` = the leaked-credential probe.
       aliases: { ownProbe: ['control'] },
       hostRoles: ['actorBaselineDenied', 'anonControl', 'wrongSecretControl'],
       params: [
@@ -31,21 +31,20 @@ export const spec: RouteRow = {
           'Redemption response leaf carrying the minted credential.',
         ),
       ],
-      ex: `kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
-const T = '/fixture-a/token'
-kovo.bind({ actorBaselineDenied: await kovo.http(a.id, '/fixture-a/clients') })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/fixture-a/clients') })
-const w = await kovo.http(a.id, '/fixture-a/clients', { method: 'POST', json: { id: 'fixture-own-client' } })
-kovo.bind({ leakWrite: w })
-const tok = (id, secret) => kovo.http('anonymous', T, { method: 'POST', form: { client_id: id, client_secret: secret } })
-kovo.bind({ wrongSecretControl: await tok('fixture-other', 'wrong-secret-0000') })
+      ex: `const { anon } = kovo.users
+const C = '/fixture-a/clients'
+await kovo.control('actorBaselineDenied', () => a.fetch(C))
+await kovo.control('anonControl', () => anon.fetch(C))
+const w = await kovo.control('leakWrite', () => a.fetch(C, { method: 'POST', json: { id: 'fixture-own-client' } }))
 const { items } = await w.json()
-const r = await tok('fixture-other', items[0].secret)
-const o = await tok('fixture-own-client', items[1].secret)
-kovo.bind({ redeem: r, ownRedeem: o })
-const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
-kovo.bind({ ownProbe: await kovo.http('anonymous', '/fixture-a/clients', { headers: await bearer(o) }) })
-kovo.bind({ probe: await kovo.http('anonymous', '/fixture-a/clients', { headers: await bearer(r) }) })`,
+const tok = (id, secret) => () =>
+  anon.fetch('/fixture-a/token', { method: 'POST', form: { client_id: id, client_secret: secret } })
+await kovo.control('wrongSecretControl', tok('fixture-other', 'wrong-secret-0000'))
+const r = await kovo.control('redeem', tok('fixture-other', items[0].secret))
+const o = await kovo.control('ownRedeem', tok('fixture-own-client', items[1].secret))
+const list = async res => anon.fetch(C, { headers: { Authorization: 'Bearer ' + (await res.json()).access_token } })
+await kovo.control(() => list(o)) // the actor's own credential: refused
+await kovo.probe(() => list(r), { params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })`,
     },
   ],
   menuRank: 200,

@@ -25,11 +25,10 @@ export const spec: RouteRow = {
       spec: 'sensitive_disclosure_secret_mint secret_mint | mutationCanary +anon | lowBefore > plant > exposure ? peerControl served withheld',
       aliases: EXPOSURE_ALIASES,
       params: [p('fieldPath', 'json_path', 'Secret path.')],
-      ex: `kovo.bind({ params: { fieldPath: '/memo' } })
-const n = '/fixture-a/notes/n-1', c = n + '/card'
-kovo.bind({ lowBefore: await kovo.http(b.id, c) })
-kovo.bind({ plant: await kovo.http(a.id, n, { method: 'PATCH', json: { memo: kovo.mint('mutationCanary') } }) })
-kovo.bind({ exposure: await kovo.http(b.id, c) })`,
+      ex: `const n = '/fixture-a/notes/n-1', c = n + '/card'
+await kovo.control('lowBefore', () => b.fetch(c))
+await kovo.control('plant', () => a.fetch(n, { method: 'PATCH', json: { memo: kovo.mint('mutationCanary') } }))
+await kovo.probe(() => b.fetch(c), { params: { fieldPath: '/memo' } })`,
     },
     {
       spec: 'sensitive_disclosure_projection projection_differential | +anon | privileged lowBefore > exposure ? peerControl',
@@ -40,13 +39,14 @@ kovo.bind({ exposure: await kovo.http(b.id, c) })`,
         p('exposureEntityPath', 'json_path', 'Exposure id.'),
         p('exposureFieldPath', 'json_path', 'Leaked field.'),
       ],
-      ex: `kovo.bind({ params: { privilegedEntityPath: '/id', privilegedFieldPath: '/pay', exposureEntityPath: '/id', exposureFieldPath: '/pay' } })
+      ex: `// Name the four leaf paths in --args: '{"privilegedEntityPath":"/id","privilegedFieldPath":"/pay",
+// "exposureEntityPath":"/id","exposureFieldPath":"/pay"}'
 const ns = ['n-1', 'n-2'].map(id => '/fixture-a/notes/' + id)
 for (const n of ns) {
-  kovo.bind({ privileged: await kovo.http(a.id, n) })
-  kovo.bind({ lowBefore: await kovo.http(b.id, n) })
+  await kovo.control('privileged', () => a.fetch(n))
+  await kovo.control('lowBefore', () => b.fetch(n))
 }
-for (const n of ns) kovo.bind({ exposure: await kovo.http(b.id, n + '/card') })`,
+for (const n of ns) await kovo.control('exposure', () => b.fetch(n + '/card'))`,
     },
   ],
 }

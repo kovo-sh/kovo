@@ -28,8 +28,9 @@ export const spec: RouteRow = {
   ).map(([id, mode]) => ({
     spec: `${id} ${mode} | timingDose | probe`,
     ex: `const d = kovo.mint('timingDose', { unitSeconds: 1, mechanism: '${mode}' })
-kovo.bind({ baseline: await kovo.http(a.id, '/fixture-b/report', { query: { id: '1' } }) })
-await kovo.diff({ probe: () => kovo.http(a.id, '/fixture-b/report', { query: { id: '1 ' + d } }) }) // d inside the ${mode} delay call`,
+const report = id => a.fetch('/fixture-b/report', { query: { id } })
+await kovo.control('baseline', () => report('1'))
+await kovo.probe(() => report('1 ' + d)) // d inside the ${mode} delay call`,
   })),
 }
 

@@ -1,11 +1,11 @@
 /**
- * The closed `kovo.bind` slot vocabulary (`layer: verify`, selection only) of `prove-explicit-bindings.ts`: the
+ * The closed settlement slot vocabulary (`layer: verify`, selection only) of `prove-explicit-bindings.ts`: the
  * single-exchange slots, the multi-exchange array slots and the control slot spellings. The single slots are DERIVED:
  * every role an `ORACLE_SPEC_REGISTRY` mode names (`modeRoles`: required, optional, chronology and v8 control / probe
  * roles, and every role synonym but a kernel request field),
  * the `economic_conservation` readback slots (`prove-econ-slot-roles.ts`, derived from the kernel's
  * `ECON_ROLES`), and the few host-read slots no registry row names. So
- * `kovo.bind({ superiorControl })` binds exactly what `role: 'superiorControl'` tags, and the slot names, the registry
+ * `kovo.control('superiorControl', fn)` binds exactly the `superiorControl` role, and the slot names, the registry
  * and the kernel role fields never drift apart. The kernel itself still judges every bound exchange (ordering, arms,
  * readback binding).
  */
@@ -49,7 +49,7 @@ export const modeRoles = (m: ModeSpec): string[] => [
 ]
 
 export const CONTROL_SLOT = 'control'
-/** Multi-exchange slots: `kovo.bind` array key -> the role tag every listed exchange receives. */
+/** Multi-exchange slots: array key -> the role tag every listed exchange receives. */
 export const ARRAY_SLOTS: ReadonlyMap<string, string> = new Map([
   ['controls', CONTROL_SLOT],
   ['parallel', 'parallel'],
@@ -75,7 +75,7 @@ export const HOST_CONTROL_TAGS: ReadonlySet<string> = new Set([
 /**
  * Host provenance tag of a `kovo.crossSite` page exchange Chromium put on the wire (CDP-observed, enrolled into the
  * round ledger by `prove-cross-site-enrol.ts`): it carries no broker-attested principal or jar lineage, so no
- * `kovo.bind` slot ever takes it (a script cannot promote a CDP observation into a settlement role).
+ * settlement slot ever takes it (a script cannot promote a CDP observation into a settlement role).
  */
 export const CROSS_SITE_CDP_TAG = 'crossSiteCdp'
 

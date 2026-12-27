@@ -41,10 +41,10 @@ type Token = { readonly id: string; readonly token: string }
 
 const RUN_FIX =
   'three sibling runs in order refusal < omission < control, each opened by its own freshState setup ' +
-  '(kovo.bind({ freshState: res })) and bracketed by beforeRead / afterRead GET readbacks: refusal = the control ' +
-  'terminal request with no prerequisite, omission = a DIFFERENT terminal request writing only ' +
-  'params.restrictedWritePath (kovo.bind({ omission })), control = the prerequisite then the terminal ' +
-  '(kovo.bind({ prerequisite }), kovo.bind({ terminal }))'
+  "(kovo.control('freshState', fn)) and bracketed by beforeRead / afterRead GET readbacks: refusal = the control " +
+  "terminal request with no prerequisite (kovo.control('terminal', fn)), omission = a DIFFERENT terminal request " +
+  'writing only params.restrictedWritePath (kovo.probe(fn, { observe })), control = the prerequisite then the terminal ' +
+  "(kovo.control('prerequisite', fn), kovo.control('terminal', fn))"
 
 const gap = (detail: string, reasonCode = 'missing_protocol_state_custody'): ShapeOutcome => ({
   gap: `prerequisite_omission ${detail}: ${RUN_FIX}`,

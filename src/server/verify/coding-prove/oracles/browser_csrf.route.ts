@@ -19,9 +19,10 @@ export const spec: RouteRow = {
   summary:
     "A real cross-site page's request rides the victim's cookies and changes its protected state.",
   note:
-    'Open one `kovo.crossSite(routes?)` virtual origin and drive it inside `kovo.diff({ observe, control, probe })`: ' +
-    'the `control` arm opens `xs.newPage(anon)` (cookie-less twin), the `probe` arm opens `xs.newPage(owner)` ' +
-    '(victim cookies), and `observe()` reads the victim state before and after each. Fields carry only cross-site-known values.',
+    'Open one `kovo.crossSite(routes?)` virtual origin and drive it in both blocks: ' +
+    '`kovo.control(fn, { observe })` opens `xs.newPage(anon)` (cookie-less twin), `kovo.probe(fn, { observe })` opens ' +
+    '`xs.newPage(owner)` (victim cookies), and `observe()` reads the victim state before and after each. ' +
+    'Fields carry only cross-site-known values.',
   modes: [
     {
       spec: 'browser_csrf_write write | +witness |',
@@ -33,23 +34,21 @@ const xs = await kovo.crossSite({
     <input name="email" value="\${email}">
   </form><script>document.forms[0].submit()</script>\`,
 })
-await kovo.diff({
-  observe: () => owner.fetch('/fixture-a/me'),
-  control: async () => {
-    const page = await xs.newPage(anon)
-    await page.goto(xs.origin)
-  },
-  probe: async () => {
-    const page = await xs.newPage(owner)
-    await page.goto(xs.origin)
-  },
-})`,
+const observe = () => owner.fetch('/fixture-a/me')
+await kovo.control(async () => {
+  const page = await xs.newPage(anon)
+  await page.goto(xs.origin)
+}, { observe })
+await kovo.probe(async () => {
+  const page = await xs.newPage(owner)
+  await page.goto(xs.origin)
+}, { observe })`,
     },
   ],
 }
 
 /**
- * Universal `kovo-run --prove` candidate: a `kovo.diff` cross-site recording whose page neither opened a target socket
+ * Universal `kovo-run --prove` candidate: a cross-site recording whose page neither opened a target socket
  * nor clicked inside a framed target.
  */
 export const canSettle: RouteCanSettle = f => crossSiteClaimOf(f) === 'request'

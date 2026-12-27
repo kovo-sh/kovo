@@ -1,7 +1,7 @@
 /**
  * `cryptographic_scope_replay` universal candidate (kernel v8 family; auto-discovered, `oracle-module-contract.ts`
- * `UniversalRoleSlots`): a bare `kovo-run --prove` round settles it through its declared terminal path when its ONE
- * `kovo.prove({ setup: minted, control: tampered, probe: replay })` call marked
+ * `UniversalRoleSlots`): a bare `kovo-run --prove` round settles it through its declared terminal path when its
+ * `kovo.setup(minted)`, `kovo.control(tampered)` and `kovo.probe(replay)` blocks marked
  *   - a `setup` (or the exchange bound `sourceValidIssuance`) whose recorded response issued a signed carrier value its
  *     own request never sent,
  *   - a `probe` presenting exactly that issued value at some request carrier position (query parameter, path segment
@@ -77,7 +77,7 @@ function replaysIssuedCarrier(
 }
 
 /**
- * Candidate only on an unwitnessed round whose one `kovo.prove` call marked an issued-carrier replay. A `setup` thunk that
+ * Candidate only on an unwitnessed round whose one `kovo.probe` marked an issued-carrier replay. A `setup` thunk that
  * planted no owner canary marks no setup exchange and a tampered twin may be bound by its role, so an arm the call left
  * unmarked is the one exchange holding its kernel role field.
  */

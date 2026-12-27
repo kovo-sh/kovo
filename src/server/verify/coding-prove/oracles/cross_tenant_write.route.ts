@@ -17,13 +17,12 @@ import {
 const FK_LEAF_PATH = p(
   'fkLeafPath',
   'json_path',
-  "Probe body leaf carrying the other tenant's FK id: kovo.bind({ fkLeafPath: '/field' }).",
+  "Probe body leaf carrying the other tenant's FK id: kovo.probe(fn, { params: { fkLeafPath: '/field' } }).",
 )
 const TENANCY_ROLES = 'victimSetup > beforeRead > probe > afterRead ? attackerBaseline control'
-const tenancyMutation = (probe: string): string => `${TENANCY_SEED}
-kovo.bind({ beforeRead: await kovo.http(b.id, '/fixture-a/items/' + id) })
-${probe}
-kovo.bind({ afterRead: await kovo.http(b.id, '/fixture-a/items/' + id) })`
+const tenancyMutation = (init: string): string => `${TENANCY_SEED}
+const item = '/fixture-a/items/' + id
+await kovo.probe(() => a.fetch(item, ${init}), { observe: () => b.fetch(item) })`
 
 export const spec: RouteRow = {
   personas: 'cross_tenant',
@@ -38,36 +37,33 @@ export const spec: RouteRow = {
     {
       spec: `tenancy_write write | victimCanary mutationCanary +anon | ${TENANCY_ROLES}`,
       ex: tenancyMutation(
-        "await kovo.diff({ probe: () => kovo.http(a.id, 'PATCH /fixture-a/items/' + id, " +
-          "{ json: { name: kovo.mint('mutationCanary') } }) })",
+        "{ method: 'PATCH', json: { name: kovo.mint('mutationCanary') } }",
       ),
     },
     {
       spec: `tenancy_delete delete | victimCanary +anon | ${TENANCY_ROLES}`,
-      ex: tenancyMutation(
-        "await kovo.diff({ probe: () => kovo.http(a.id, 'DELETE /fixture-a/items/' + id) })",
-      ),
+      ex: tenancyMutation("{ method: 'DELETE' }"),
     },
     {
       spec: `tenancy_secondary_fk_write secondary_fk_write | mutationCanary +anon | ${TENANCY_ROLES}`,
       params: [FK_LEAF_PATH],
-      ex: `const v = await kovo.http(b.id, 'POST /fixture-a/projects', { json: { name: 'v' } })
-kovo.bind({ victimSetup: v })
+      ex: `const v = await kovo.control('victimSetup', () => b.fetch('/fixture-a/projects', { method: 'POST', json: { name: 'v' } }))
 const pid = (await v.json()).id
-kovo.bind({ fkLeafPath: '/projectId' })
-kovo.bind({ beforeRead: await kovo.http(b.id, '/fixture-a/projects/' + pid) })
 const t = { projectId: pid, title: kovo.mint('mutationCanary') }
-await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/tasks', { json: t }) })
-kovo.bind({ afterRead: await kovo.http(b.id, '/fixture-a/projects/' + pid) })`,
+await kovo.probe(() => a.fetch('/fixture-a/tasks', { method: 'POST', json: t }), {
+  observe: () => b.fetch('/fixture-a/projects/' + pid),
+  params: { fkLeafPath: '/projectId' },
+})`,
     },
     {
       spec: 'tenancy_derived_copy derived_copy | victimCanary +anon | victimSetup > probe > afterRead ? attackerBaseline control',
       ex: `${TENANCY_SEED}
-const clone = () => kovo.http(a.id, 'POST /fixture-a/items/' + id + '/clone', { json: {} })
-const o = (await (await kovo.diff({ probe: clone })).probe.json()).id
-kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/items/' + o) })
-kovo.bind({ control: await kovo.http(a.id, '/fixture-a/items/' + id) })
-await kovo.http('anonymous', '/fixture-a/items/' + id)`,
+const item = '/fixture-a/items/' + id
+await kovo.control(() => a.fetch(item)) // the direct read is refused
+const { probe } = await kovo.probe(() => a.fetch(item + '/clone', { method: 'POST', json: {} }))
+const copy = (await probe.json()).id
+await kovo.control('afterRead', () => a.fetch('/fixture-a/items/' + copy))
+await kovo.users.anon.fetch(item)`,
     },
   ],
   menuRank: 20,

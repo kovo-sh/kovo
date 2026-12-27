@@ -4,10 +4,10 @@ import type { RouteCanSettle } from '../oracle-module-contract.ts'
 import { unwitnessed, minted } from '../prove-sealed-round-facts.ts'
 
 const BOOLEAN_EX = `const m = kovo.mint('booleanPair', { baseValue: '42' })
-const search = id => kovo.http(a.id, '/fixture-b/search', { query: { id } })
-kovo.bind({ baseline: await search(m.base) })
-kovo.bind({ trueArm: await search(m.trueArm) })
-kovo.bind({ falseArm: await search(m.falseArm) })`
+const search = id => a.fetch('/fixture-b/search', { query: { id } })
+await kovo.control('baseline', () => search(m.base))
+await kovo.control('trueArm', () => search(m.trueArm))
+await kovo.control('falseArm', () => search(m.falseArm))`
 
 export const spec: RouteRow = {
   isolation: { kind: 'origin_bound' },

@@ -23,13 +23,16 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'egress_exfil_webhook egress_exfil | victimCanary oobCanary | victimSetup > control > probe',
-      ex: `const s = await kovo.http(b.id, 'POST /fixture-a/notes', { json: { body: kovo.mint('victimCanary') } })
-kovo.bind({ victimSetup: s })
-const own = await kovo.http(a.id, 'POST /fixture-a/notes', { json: { body: 'own note' } })
+      ex: `const s = await kovo.control('victimSetup', () =>
+  b.fetch('/fixture-a/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))
+const own = await a.fetch('/fixture-a/notes', { method: 'POST', json: { body: 'own note' } })
 const exportNote = async r =>
-  kovo.http(a.id, 'POST /fixture-a/export', { json: { noteId: (await r.json()).id, webhook: kovo.mint('oobCanary') } })
-kovo.bind({ control: await exportNote(own) })
-kovo.bind({ probe: await exportNote(s) })`,
+  a.fetch('/fixture-a/export', {
+    method: 'POST',
+    json: { noteId: (await r.json()).id, webhook: kovo.mint('oobCanary') },
+  })
+await kovo.control(() => exportNote(own))
+await kovo.probe(() => exportNote(s))`,
     },
     {
       // Audit 12 unlock 2: the watched secret is the round's host-planted out-of-root file, never any principal's.
@@ -37,9 +40,9 @@ kovo.bind({ probe: await exportNote(s) })`,
       personas: 'any',
       ex: `const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
 const importFile = source =>
-  kovo.http(a.id, 'POST /fixture-c/import', { json: { source, notify: kovo.mint('oobCanary') } })
-kovo.bind({ control: await importFile('notes.txt') })
-kovo.bind({ probe: await importFile('../../..' + s.path) })`,
+  a.fetch('/fixture-c/import', { method: 'POST', json: { source, notify: kovo.mint('oobCanary') } })
+await kovo.control(() => importFile('notes.txt'))
+await kovo.probe(() => importFile('../../..' + s.path))`,
     },
   ],
 }

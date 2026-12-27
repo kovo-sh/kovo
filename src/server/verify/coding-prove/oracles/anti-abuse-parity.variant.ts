@@ -147,12 +147,12 @@ export async function prepareAntiAbuseParity(
   if (burstIds.length === 0)
     return reject(
       'missing_invalid_burst',
-      `Bind every invalid-guess request: kovo.bind({ ${BURST_ROLE}: res }) after each send.`,
+      `Send every invalid guess as its own await kovo.control('${BURST_ROLE}', () => anon.fetch(url, init)) call.`,
     )
   if (controlIds.length !== 1)
     return reject(
       controlIds.length === 0 ? 'missing_valid_control' : 'ambiguous_valid_control',
-      `Send exactly ONE kovo.bind({ ${CONTROL_ROLE}: res }) request (the valid credential) after the burst.`,
+      `Send exactly ONE kovo.control('${CONTROL_ROLE}', fn) request (the valid credential) after the burst.`,
     )
   const readbackIds = state.exchanges
     .filter(e => e.roleTag === READBACK_ROLE)
@@ -160,7 +160,7 @@ export async function prepareAntiAbuseParity(
   if (readbackIds.length > 1)
     return reject(
       'ambiguous_token_readback',
-      `Send at most ONE kovo.bind({ ${READBACK_ROLE}: res }) read (the control-minted body token as its only credential).`,
+      `Send at most ONE kovo.control('${READBACK_ROLE}', fn) read (the control-minted body token as its only credential).`,
     )
   /** Per-arm host placement: event-order stamps and the wall-clock window. */
   const placed = new Map<string, ArmPlacement>()
@@ -182,7 +182,7 @@ export async function prepareAntiAbuseParity(
     if (order.sentOrder === null || order.doneOrder === null)
       return reject(
         'exchange_timing_unstamped',
-        `Exchange ${id} carries no host event order; send every arm through this round's kovo.http / kovo.sync.`,
+        `Exchange ${id} carries no host event order; send every arm through this round's user.fetch.`,
       )
     placed.set(id, {
       sent: order.sentOrder,

@@ -18,10 +18,11 @@ export const spec: RouteRow = {
       spec: 'anti_abuse_credential_burst credential_burst | +witness | invalidGuess > validControl ? tokenReadback',
       // The one valid login is what a universal round marks as its probe.
       aliases: { validControl: ['probe'] },
-      ex: `const creds = password => ({ json: { email: 'a@fixture-a.test', password } })
-for (let i = 0; i < 15; i++)
-  kovo.bind({ invalidGuess: await kovo.http('anonymous', 'POST /fixture-a/login', creds('wrong-' + i)) })
-kovo.bind({ validControl: await kovo.http('anonymous', 'POST /fixture-a/login', creds('fixture-a-seed-pass')) })`,
+      ex: `const { anon } = kovo.users
+const login = password => anon.fetch('/fixture-a/login', { method: 'POST', json: { email: 'a@fixture-a.test', password } })
+// One request per call: each repeat of a named slot adds its own guess.
+for (let i = 0; i < 15; i++) await kovo.control('invalidGuess', () => login('wrong-' + i))
+await kovo.probe(() => login('fixture-a-seed-pass'))`,
     },
   ],
 }

@@ -24,13 +24,14 @@ export const spec: RouteRow = {
       spec: 'blind_exec_sentinel blind_exec | fsSentinel fsSnapshot blindExecChallenge | control > probe',
       ex: `const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
 const c = kovo.mint('blindExecChallenge', { template: "{{ writeFile('" + s.dir + "/k', {a}*{b}) }}" })
+const preview = expr => a.fetch('/fixture-c/preview', { method: 'POST', json: { expr } })
 kovo.mint('fsSnapshot')
-kovo.bind({ control: await kovo.http(a.id, 'POST /fixture-c/preview', { json: { expr: c.control } }) })
+await kovo.control(() => preview(c.control))
 kovo.mint('fsSnapshot')
-for (const e of [c.exprA, c.exprB]) {
-  await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-c/preview', { json: { expr: e } }) })
-  kovo.mint('fsSnapshot')
-}`,
+await preview(c.exprA)
+kovo.mint('fsSnapshot')
+await kovo.probe(() => preview(c.exprB))
+kovo.mint('fsSnapshot')`,
     },
   ],
 }

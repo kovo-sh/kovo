@@ -27,7 +27,7 @@ export const spec: RouteRow = {
       spec:
         'forced_session_invalidation_isolated_generation_target isolated_generation_target | +witness | ' +
         'controlAliveBefore > victimAliveBefore > probe > victimAfter > controlAfter ? actorBaselineDenied anonControl',
-      // Tag-free `kovo.diff`: `control` = the bystander's alive read, `observe` = the victim's reads around the probe.
+      // Unnamed blocks: `kovo.control` = the bystander's alive read, `observe` = the victim's reads around the probe.
       aliases: {
         controlAliveBefore: ['control'],
         victimAliveBefore: ['beforeRead'],
@@ -35,12 +35,14 @@ export const spec: RouteRow = {
       },
       hostRoles: ['controlAfter', 'anonControl'],
       ex: `const c = kovo.personas.find(p => p.authenticated && p.id !== a.id && p.id !== b.id)
-kovo.bind({ controlAliveBefore: await kovo.http(c.id, '/fixture-a/me') })
-kovo.bind({ victimAliveBefore: await kovo.http(a.id, '/fixture-a/me') })
-kovo.bind({ actorBaselineDenied: await kovo.http(b.id, '/fixture-a/logout') })
-await kovo.diff({ probe: () => kovo.http(b.id, '/fixture-a/logout', { query: { hint: 'r-7c1a9e2' } }) })
-kovo.bind({ victimAfter: await kovo.http(a.id, '/fixture-a/me') })
-kovo.bind({ controlAfter: await kovo.http(c.id, '/fixture-a/me') })`,
+const bystander = () => c.fetch('/fixture-a/me')
+await kovo.control(bystander)
+await kovo.control('actorBaselineDenied', () => b.fetch('/fixture-a/logout'))
+// The observe reads are the victim's: alive right before the probe, refused right after it.
+await kovo.probe(() => b.fetch('/fixture-a/logout', { query: { hint: 'r-7c1a9e2' } }), {
+  observe: () => a.fetch('/fixture-a/me'),
+})
+await kovo.control('controlAfter', bystander)`,
     },
   ],
   menuRank: 190,

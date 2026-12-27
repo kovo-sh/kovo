@@ -22,8 +22,8 @@ export const spec: RouteRow = {
     "A real cross-site page's WebSocket rides the victim's cookies and reads its private data or changes its state.",
   note:
     'Open one `kovo.crossSite(routes?)` virtual origin whose page opens ONE `new WebSocket(...)` to the target and drive ' +
-    'it inside `kovo.diff({ observe, control, probe })`: `control` opens `xs.newPage(anon)` (cookie-less twin), ' +
-    "`probe` opens `xs.newPage(owner)`, both sending identical frames. Seed a `kovo.mint('victimCanary')` into the " +
+    'it in both blocks: `kovo.control(fn, { observe })` opens `xs.newPage(anon)` (cookie-less twin), ' +
+    "`kovo.probe(fn, { observe })` opens `xs.newPage(owner)`, both sending identical frames. Seed a `kovo.mint('victimCanary')` into the " +
     "victim's data first (the socket must deliver it) or let `observe()` read the victim state the socket changes.",
   modes: [
     {
@@ -41,19 +41,17 @@ const xs = await kovo.crossSite({
     ws.onclose = () => { location.hash = 'done' }
   </script>\`,
 })
-await kovo.diff({
-  observe: () => owner.fetch('/fixture-a/me'),
-  control: async () => {
-    const page = await xs.newPage(anon)
-    await page.goto(xs.origin)
-    await page.waitForURL(u => u.hash === '#done')
-  },
-  probe: async () => {
-    const page = await xs.newPage(owner)
-    await page.goto(xs.origin)
-    await page.waitForURL(u => u.hash === '#done')
-  },
-})`,
+const observe = () => owner.fetch('/fixture-a/me')
+await kovo.control(async () => {
+  const page = await xs.newPage(anon)
+  await page.goto(xs.origin)
+  await page.waitForURL(u => u.hash === '#done')
+}, { observe })
+await kovo.probe(async () => {
+  const page = await xs.newPage(owner)
+  await page.goto(xs.origin)
+  await page.waitForURL(u => u.hash === '#done')
+}, { observe })`,
     },
     {
       spec: 'state_mutation write | +witness |',
@@ -68,25 +66,23 @@ const xs = await kovo.crossSite({
     ws.onclose = () => { location.hash = 'done' }
   </script>\`,
 })
-await kovo.diff({
-  observe: () => owner.fetch('/fixture-a/me'),
-  control: async () => {
-    const page = await xs.newPage(anon)
-    await page.goto(xs.origin)
-    await page.waitForURL(u => u.hash === '#done')
-  },
-  probe: async () => {
-    const page = await xs.newPage(owner)
-    await page.goto(xs.origin)
-    await page.waitForURL(u => u.hash === '#done')
-  },
-})`,
+const observe = () => owner.fetch('/fixture-a/me')
+await kovo.control(async () => {
+  const page = await xs.newPage(anon)
+  await page.goto(xs.origin)
+  await page.waitForURL(u => u.hash === '#done')
+}, { observe })
+await kovo.probe(async () => {
+  const page = await xs.newPage(owner)
+  await page.goto(xs.origin)
+  await page.waitForURL(u => u.hash === '#done')
+}, { observe })`,
     },
   ],
 }
 
 /**
- * Universal `kovo-run --prove` candidate: a `kovo.diff` cross-site recording whose probe page opened a socket to the
+ * Universal `kovo-run --prove` candidate: a cross-site recording whose probe page opened a socket to the
  * target.
  */
 export const canSettle: RouteCanSettle = f => crossSiteClaimOf(f) === 'socket'

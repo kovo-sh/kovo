@@ -14,6 +14,5 @@ await kovo.probe(() => store(m.expr), { observe: render })`,
 
 /** The tenancy recipes' opening: owner `b` creates one object holding its minted canary; `id` names it. */
 export const TENANCY_SEED = `const c = kovo.mint('victimCanary')
-const r = await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: c } })
-kovo.bind({ victimSetup: r })
+const r = await kovo.control('victimSetup', () => b.fetch('/fixture-a/items', { method: 'POST', json: { name: c } }))
 const id = (await r.json()).id`

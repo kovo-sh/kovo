@@ -82,5 +82,5 @@ await control.close()`,
   ],
 }
 
-/** Universal `kovo-run --prove` candidate: cross-site pages driven outside `kovo.diff`. */
+/** Universal `kovo-run --prove` candidate: cross-site pages driven outside the `kovo.control` / `kovo.probe` blocks. */
 export const canSettle: RouteCanSettle = f => crossSiteClaimOf(f) === 'sso_callback'

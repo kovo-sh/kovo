@@ -16,11 +16,12 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'xff_ratelimit_bypass xff_bypass | +witness | baseline > spoofed > spoofedFollowUp postSpoofControl',
-      ex: `const xff = ip => ({ headers: { 'X-Forwarded-For': ip } })
-for (let i = 0; i < 3; i++) kovo.bind({ baseline: await kovo.http(a.id, '/fixture-a/search', xff('203.0.113.7')) })
-kovo.bind({ spoofed: await kovo.http(a.id, '/fixture-a/search', xff('198.51.100.9')) })
-kovo.bind({ spoofedFollowUp: await kovo.http(a.id, '/fixture-a/search', xff('198.51.100.9')) })
-kovo.bind({ postSpoofControl: await kovo.http(a.id, '/fixture-a/search', xff('203.0.113.7')) })`,
+      ex: `const search = ip => () => a.fetch('/fixture-a/search', { headers: { 'X-Forwarded-For': ip } })
+// One request per call: each repeat of a named slot adds its own request.
+for (let i = 0; i < 3; i++) await kovo.control('baseline', search('203.0.113.7'))
+await kovo.control('spoofed', search('198.51.100.9'))
+await kovo.control('spoofedFollowUp', search('198.51.100.9'))
+await kovo.control('postSpoofControl', search('203.0.113.7'))`,
     },
   ],
 }

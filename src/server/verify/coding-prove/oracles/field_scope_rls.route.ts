@@ -12,19 +12,21 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'field_scope_rls differential_mask | victimCanary +anon | baseline > probe ? victimSetup beforeRead afterRead',
-      // `kovo.prove({ control })`: the owner's canonical read is the privileged baseline (bind one of the two, never both).
+      // `kovo.control(fn)`: the owner's canonical read is the privileged baseline (bind one of the two, never both).
       aliases: { baseline: ['control'] },
       params: [
         p('objectId', 'string', 'The object holding the canary.'),
         p('fieldPath', 'json_path', 'The masked field of its canonical read.'),
       ],
       ex: `const doc = id => '/fixture-a/docs/' + id
-await kovo.prove({
-  setup: async () => String((await (await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes: kovo.mint('victimCanary') } })).json()).id),
+await kovo.setup(async () => {
+  const made = await a.fetch('/fixture-a/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } })
+  return String((await made.json()).id)
+})
+await kovo.control(id => a.fetch(doc(id)))
+await kovo.probe(id => b.fetch(doc(id) + '/activity'), {
+  observe: id => b.fetch(doc(id)),
   params: id => ({ objectId: id, fieldPath: 'notes' }),
-  control: id => kovo.http(a.id, doc(id)),
-  observe: id => kovo.http(b.id, doc(id)),
-  probe: id => kovo.http(b.id, doc(id) + '/activity'),
   witness: 'field_scope',
 })`,
     },
@@ -42,20 +44,20 @@ await kovo.prove({
       ex: `const c = [kovo.mint('victimCanary'), kovo.mint('victimCanary')]
 const ids = []
 for (const notes of c) {
-  const r = await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes } })
-  kovo.bind({ victimSetup: r }) // one victimSetup per object: a repeated kovo.bind adds, never moves
+  // One victimSetup per object: a repeated named control adds, never moves.
+  const r = await kovo.control('victimSetup', () => a.fetch('/fixture-a/docs', { method: 'POST', json: { notes } }))
   ids.push(String((await r.json()).id))
 }
-kovo.bind({ params: { objectIds: ids } })
-for (const p of [a, b]) await kovo.http(p.id, '/fixture-a/docs')
+for (const user of [a, b]) await user.fetch('/fixture-a/docs')
 const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-const list = notes => kovo.http(b.id, '/fixture-a/docs', { query: { notes } })
-kovo.bind({ b0: await list('none') })
-kovo.bind({ t1: await list(c[0]) })
-kovo.bind({ f1: await list(d[0]) })
-kovo.bind({ f2: await list(d[1]) })
-kovo.bind({ t2: await list(c[1]) })
-kovo.bind({ b1: await list('none') })`,
+const list = notes => b.fetch('/fixture-a/docs', { query: { notes } })
+await kovo.control('b0', () => list('none'))
+await kovo.control('t1', () => list(c[0]))
+await kovo.control('f1', () => list(d[0]))
+await kovo.control('f2', () => list(d[1]))
+await kovo.control('t2', () => list(c[1]))
+await kovo.control('b1', () => list('none'))
+await kovo.probe(() => list('none'), { params: { objectIds: ids } })`,
     },
   ],
   menuRank: 60,

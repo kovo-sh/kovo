@@ -24,13 +24,15 @@ export const spec: RouteRow = {
       // The host auto-sends the anonymous control of the same surface (`preparations/header-contract.ts`).
       spec: 'header_contract_cors cors_credentialed_read | corsCanaryOrigin +anon | variant ? control',
       aliases: HEADER_ALIASES,
-      ex: `kovo.bind({ variant: await kovo.http(a.id, '/fixture-b/me', { headers: { Origin: kovo.mint('corsCanaryOrigin') } }) })`,
+      ex: `const origin = kovo.mint('corsCanaryOrigin')
+await kovo.probe(() => a.fetch('/fixture-b/me', { headers: { Origin: origin } }))`,
     },
     {
       spec: 'header_contract_open_redirect open_redirect | redirectCanary | control variant',
       aliases: HEADER_ALIASES,
-      ex: `kovo.bind({ variant: await kovo.http(a.id, '/fixture-b/go', { query: { next: kovo.mint('redirectCanary') } }) })
-kovo.bind({ control: await kovo.http(a.id, '/fixture-b/go', { query: { next: '/home' } }) })`,
+      ex: `const go = next => a.fetch('/fixture-b/go', { query: { next } })
+await kovo.probe(() => go(kovo.mint('redirectCanary')))
+await kovo.control('benignControl', () => go('/home'))`,
     },
   ],
 }

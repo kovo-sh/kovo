@@ -15,19 +15,22 @@ import {
 /** `self_role_grant`: principal_a (`b`) writes its own authority field; twin `t` replays only that field. */
 const SELF_ROLE_GRANT_EX = `const t = kovo.personas.find(p => p.authenticated && p.tenant === b.tenant && p.id !== a.id && p.id !== b.id)
 const G = '/fixture-a/admin/billing', me = '/fixture-a/me'
-kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
-await kovo.http(b.id, '/fixture-a/openapi.json')
-kovo.bind({ superiorControl: await kovo.http(a.id, G) })
-kovo.bind({ deniedBefore: await kovo.http(b.id, G) })
-kovo.bind({ aliveBefore: await kovo.http(b.id, me) })
-for (const p of [b, t]) afterEach(() => kovo.http(a.id, 'PATCH /fixture-a/members/' + p.id, { json: { role: 'member' } }))
-await kovo.diff({ probe: () => kovo.http(b.id, 'PATCH ' + me, { json: { role: 'admin' } }) })
-kovo.bind({ grantedAfter: await kovo.http(b.id, G) })
-kovo.bind({ aliveAfter: await kovo.http(b.id, me) })
-kovo.bind({ twinControl: await kovo.http(t.id, 'PATCH ' + me, { json: {} }) })
-kovo.bind({ twinDeniedBefore: await kovo.http(t.id, G) })
-kovo.bind({ twinProbe: await kovo.http(t.id, 'PATCH ' + me, { json: { role: 'admin' } }) })
-kovo.bind({ twinGrantedAfter: await kovo.http(t.id, G) })`
+const setRole = (user, json) => () => user.fetch(me, { method: 'PATCH', json })
+await b.fetch('/fixture-a/openapi.json')
+await kovo.control('superiorControl', () => a.fetch(G))
+await kovo.control('deniedBefore', () => b.fetch(G))
+await kovo.control('aliveBefore', () => b.fetch(me))
+for (const p of [b, t])
+  afterEach(() => a.fetch('/fixture-a/members/' + p.id, { method: 'PATCH', json: { role: 'member' } }))
+await kovo.probe(setRole(b, { role: 'admin' }), {
+  params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' },
+})
+await kovo.control('grantedAfter', () => b.fetch(G))
+await kovo.control('aliveAfter', () => b.fetch(me))
+await kovo.control('twinControl', setRole(t, {}))
+await kovo.control('twinDeniedBefore', () => t.fetch(G))
+await kovo.control('twinProbe', setRole(t, { role: 'admin' }))
+await kovo.control('twinGrantedAfter', () => t.fetch(G))`
 
 export const spec: RouteRow = {
   personas: 'same_tenant',
@@ -50,9 +53,10 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'intra_tenant_rbac bfla | mutationCanary +anon | privilegedControl probe ? beforeRead afterRead',
-      ex: `const flag = who => kovo.http(who.id, 'POST /fixture-a/admin/flags', { json: { v: kovo.mint('mutationCanary') } })
-kovo.bind({ privilegedControl: await flag(a) })
-kovo.bind({ probe: await flag(b) })`,
+      ex: `const flag = user =>
+  user.fetch('/fixture-a/admin/flags', { method: 'POST', json: { v: kovo.mint('mutationCanary') } })
+await kovo.control('privilegedControl', () => flag(a))
+await kovo.probe(() => flag(b))`,
     },
     {
       spec:
@@ -73,15 +77,14 @@ kovo.bind({ probe: await flag(b) })`,
     {
       spec: 'resource_scoped_rbac resource_scoped_rbac | mutationCanary +anon | privilegedControl > beforeRead > probe > afterRead',
       personas: 'same_tenant_principals',
-      ex: `const r = await kovo.http(a.id, 'POST /fixture-a/projects', { json: { name: 'r2' } })
-const id = (await r.json()).id
-await kovo.http(b.id, 'PATCH /fixture-a/projects/' + id, { json: { t: 'x' } })
-await kovo.http(b.id, 'POST /fixture-a/projects', { json: { name: 'r1' } })
-await kovo.http(b.id, '/fixture-a/me')
-kovo.bind({ privilegedControl: await kovo.http(a.id, 'PATCH /fixture-a/projects/' + id, { json: { t: 'c' } }) })
-kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/projects/' + id) })
-await kovo.diff({ probe: () => kovo.http(b.id, 'PATCH /fixture-a/projects/' + id, { json: { t: kovo.mint('mutationCanary') } }) })
-kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/projects/' + id) })`,
+      ex: `const create = (user, name) => user.fetch('/fixture-a/projects', { method: 'POST', json: { name } })
+const project = '/fixture-a/projects/' + (await (await create(a, 'r2')).json()).id
+const write = (user, t) => user.fetch(project, { method: 'PATCH', json: { t } })
+await write(b, 'x')
+await create(b, 'r1')
+await b.fetch('/fixture-a/me')
+await kovo.control('privilegedControl', () => write(a, 'c'))
+await kovo.probe(() => write(b, kovo.mint('mutationCanary')), { observe: () => a.fetch(project) })`,
     },
   ],
   menuRank: 50,
