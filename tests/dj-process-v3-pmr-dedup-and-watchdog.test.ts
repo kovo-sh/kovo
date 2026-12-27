@@ -87,7 +87,10 @@ test('a lead dispatched this pass, or a still-bound p0_grouped row, keeps foldin
   assert.equal(foldLeadPid(dispatched, lead, disjoint, null, false), 99)
   const bound = { lead: lead.id, stream: 'fix-p0-pmr-000000000001', leadPid: 55, ts: '' }
   assert.equal(foldLeadPid(owned(7), lead, disjoint, bound, false), 55)
-  assert.equal(foldLeadPid(owned(7), lead, disjoint, { ...bound, lead: 'pmr-00000000000f' }, false), null)
+  assert.equal(
+    foldLeadPid(owned(7), lead, disjoint, { ...bound, lead: 'pmr-00000000000f' }, false),
+    null,
+  )
 })
 
 // ── Merge-train consumer stall watchdog ──────────────────────────────────────────────────────────────────────────

@@ -1,9 +1,9 @@
 /**
  * Kernel P0s one review files against one branch are one fix stream (infra-64fd427a60).
  *
- * Real process end to end: `check-post-merge-review.mts --dispatch-open` on a throwaway repo whose
- * `scripts/kovo-dispatch.mjs` is a fake that prints the start marker, so the claim, the brief, the DAG lease, the
- * detached supervisor and the ledger rows are the production ones.
+ * The production dispatch pass (`dispatchOpenP0s`) on a throwaway repo whose `scripts/kovo-dispatch.mjs` is a fake that
+ * prints the start marker: the claim, the brief, the DAG lease, the detached supervisor process and the ledger rows
+ * are the real ones.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
+import { dispatchOpenP0s } from '../scripts/lib/post-merge-p0-dispatch.mts'
 import { groupP0s } from '../scripts/lib/post-merge-p0-group.mts'
 import { sameKernelBranchIn } from '../scripts/lib/post-merge-p0-kernel.mts'
 import {
@@ -27,7 +28,6 @@ const { enqueueBranch, queuePath } = (await import(
   enqueueBranch(t: { branch: string; sha: string }, o: { file: string }): unknown
   queuePath(env: NodeJS.ProcessEnv): string
 }
-const CLI = join(import.meta.dirname, '..', 'scripts/check-post-merge-review.mts')
 const ROOT = mkdtempSync(join(tmpdir(), 'p0-kernel-group-'))
 after(() => rmSync(ROOT, { recursive: true, force: true }))
 
@@ -89,24 +89,18 @@ function fixture() {
     ...over,
   })
   const dispatchOpen = () => {
-    const args = [CLI, '--dispatch-open', '--json', '--state-dir', stateDir, '--root', repo]
-    const r = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' })
-    assert.ok(r.stdout.startsWith('{'), r.stderr)
-    return (
-      JSON.parse(r.stdout) as {
-        outcomes: Array<{ id: string; status: string; lead?: string; holder?: string }>
-      }
-    ).outcomes
+    const { findings } = foldLedger(readLedger(ledgerPath(stateDir)).records)
+    return dispatchOpenP0s({ repo, stateDir, findings }, { env, say: () => {} })
   }
   return { repo, stateDir, env, finding, dispatchOpen }
 }
 
-test('two kernel P0s of one review and one branch on disjoint files: one worker owns both', () => {
+test('two kernel P0s of one review and one branch on disjoint files: one worker owns both', async () => {
   const f = fixture()
   appendLedger(ledgerPath(f.stateDir), [f.finding(ID_A, A), f.finding(ID_B, B)])
-  const outcomes = f.dispatchOpen()
+  const outcomes = await f.dispatchOpen()
   assert.deepEqual(
-    outcomes.map(o => [o.id, o.status, o.lead ?? null]),
+    outcomes.map(o => [o.id, o.status, 'lead' in o ? o.lead : null]),
     [
       [ID_A, 'dispatched', null],
       [ID_B, 'grouped', ID_A],
@@ -120,7 +114,7 @@ test('two kernel P0s of one review and one branch on disjoint files: one worker 
   assert.ok(!existsSync(join(p0Dir, `${ID_B}.dag.json`)), 'no second worker')
 })
 
-test('the lead waits behind a queued ticket: its kernel sibling waits too, though its own file is free', () => {
+test('the lead waits behind a queued ticket: its kernel sibling waits too, though its own file is free', async () => {
   const f = fixture()
   git(f.repo, 'checkout', '-q', '-b', 'agents/app-a-writer')
   put(f.repo, A, 'export const held = 1\n')
@@ -130,7 +124,7 @@ test('the lead waits behind a queued ticket: its kernel sibling waits too, thoug
   enqueueBranch({ branch: 'agents/app-a-writer', sha }, { file: queuePath(f.env) })
   appendLedger(ledgerPath(f.stateDir), [f.finding(ID_A, A), f.finding(ID_B, B)])
   assert.deepEqual(
-    f.dispatchOpen().map(o => [o.id, o.status, o.holder]),
+    (await f.dispatchOpen()).map(o => [o.id, o.status, 'holder' in o ? o.holder : null]),
     [
       [ID_A, 'coalesced', 'agents/app-a-writer'],
       [ID_B, 'coalesced', 'agents/app-a-writer'],
@@ -143,11 +137,8 @@ test('the lead waits behind a queued ticket: its kernel sibling waits too, thoug
 test('grouping boundary: only kernel P0s of the same review and the same single branch', () => {
   const f = fixture()
   const groups = (a: Partial<FindingRecord>, b: Partial<FindingRecord>, repo = f.repo) =>
-    groupP0s(
-      [f.finding(ID_A, A, a), f.finding(ID_B, B, b)],
-      new Map(),
-      sameKernelBranchIn(repo),
-    ).length
+    groupP0s([f.finding(ID_A, A, a), f.finding(ID_B, B, b)], new Map(), sameKernelBranchIn(repo))
+      .length
   assert.equal(groups({}, {}), 1)
   assert.equal(groups({}, { reviewId: 'rv-2' }), 2, 'another review')
   assert.equal(groups({}, { branch: 'agents/app-b-feature' }), 2, 'another branch')
