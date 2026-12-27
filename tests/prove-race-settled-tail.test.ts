@@ -203,7 +203,10 @@ function laggingCouponApp(canonicalHost: () => string): ReturnType<typeof coupon
 }
 
 describe('serial_twin_race through a real seam + broker (loopback forks)', () => {
-  const prove = async (t: TestContext, app: (host: () => string) => ReturnType<typeof couponApp>) => {
+  const prove = async (
+    t: TestContext,
+    app: (host: () => string) => ReturnType<typeof couponApp>,
+  ) => {
     let canonical = ''
     const live = await listen(
       t,

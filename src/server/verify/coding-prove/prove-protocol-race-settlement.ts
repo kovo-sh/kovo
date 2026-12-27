@@ -352,8 +352,7 @@ function sameNumbers(a: unknown, b: unknown): boolean {
 export function movedStatePathOf(state: RoundState): readonly string[] {
   const serial = roundTwinsOf(state.proveCalls)?.runs.find(r => r.role === 'serial')
   if (serial === undefined) return []
-  const read = (id: string): unknown =>
-    state.exchanges.find(e => e.exchangeId === id)?.responseJson
+  const read = (id: string): unknown => state.exchanges.find(e => e.exchangeId === id)?.responseJson
   if (serial.afterConfirm !== null && !sameNumbers(read(serial.after), read(serial.afterConfirm)))
     return []
   const after = numberLeavesOf(read(serial.after))
