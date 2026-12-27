@@ -139,15 +139,15 @@ const MINT_META_KEY_RE =
     SENSITIVE_DATA_KEY_RE.test(nk) ||
     SESSION_TOK_RE.test(k.trim()) ||
     (isMintDomainKey(nk) && !MINT_ENVELOPE_KEY_RE.test(nk))
-/** Bitmask: 0 = invalid (sensitive/session-token/free-form/unlisted/domain-record/overflow/non-plain), 1 = meta, 2 = bare handle, 4 = grant attr, 8 = strong mint key. A lone non-sensitive, non-domain-entity object or listing array wrapper (`{ automation: {...} }`, `{ ok, automation: {...} }`, `{ automations: [...] }`) at root, top-level array, or inside a data/listing envelope unwraps once all benign envelope-meta siblings pass; domain-entity & prototype keys never unwrap nor carry nested objects. */
-function grantMintShape(node: unknown, depth: number, key = ''): number {
+/** Bitmask: 0 = invalid (sensitive/session-token/free-form/unlisted/domain-record/overflow/non-plain), 1 = meta, 2 = bare handle, 4 = grant attr, 8 = strong mint key. A lone non-sensitive, non-domain-entity object or listing array wrapper (`{ automation: {...} }`, `{ ok, automation: {...} }`, `{ automations: [...] }`) at root, top-level array, or inside a data/listing envelope unwraps once all benign envelope-meta siblings pass; domain-entity & prototype keys never unwrap nor carry nested objects. A `write` response is walked whole at any array length (c60-cba005b22f); a read keeps the 64-item refusal. */
+function grantMintShape(node: unknown, depth: number, write: boolean, key = ''): number {
   if (node === null || node === undefined || typeof node === 'boolean' || typeof node === 'number')
     return 1
   if (typeof node === 'string')
     return /\s/.test(node.trim()) && !MINT_PROSE_KEY_RE.test(key) ? 0 : 1
   if (depth > 5 || typeof node !== 'object') return 0
   const arr = Array.isArray(node)
-  if (arr ? node.length > 64 : !isPlainObj(node)) return 0
+  if (arr ? !write && node.length > MAX_ARRAY_ITEMS : !isPlainObj(node)) return 0
   let mask = 1
   const es = arr ? [] : Object.entries(node as Record<string, unknown>)
   if (!arr && es.some(([k]) => isProtoKey(k))) return 0
@@ -165,8 +165,8 @@ function grantMintShape(node: unknown, depth: number, key = ''): number {
         !isRealRecordKey(wk, wnk)
       ) {
         for (const [sk, sv] of es)
-          if (sk !== wk && !grantMintShape(sv, depth + 1, snakeKey(sk))) return 0
-        return grantMintShape(wv, depth + 1, wnk)
+          if (sk !== wk && !grantMintShape(sv, depth + 1, write, snakeKey(sk))) return 0
+        return grantMintShape(wv, depth + 1, write, wnk)
       }
     }
   }
@@ -181,7 +181,7 @@ function grantMintShape(node: unknown, depth: number, key = ''): number {
           !(own || isMintMetaKey(nk)) ||
           (!own && v !== null && typeof v === 'object' && isRealRecordKey(k, nk))
         )
-          ? grantMintShape(v, depth + 1, nk)
+          ? grantMintShape(v, depth + 1, write, nk)
           : 0
     if (!sub) return 0
     mask |=
@@ -207,18 +207,24 @@ export function isCapabilityOrGrantMintResponse(
       ? readingOf({ json, body })
       : null
   const val = reading?.kind === 'parsed' ? reading.value : undefined
-  const m = val && typeof val === 'object' ? grantMintShape(val, 0) : 0
+  const m = val && typeof val === 'object' ? grantMintShape(val, 0, isWriteShape(method, route)) : 0
   return Boolean(m & 8) || (m & 6) === 6
 }
+/** Leaf pairs of one record, plus its longest array of nested (object / array) rows. */
+interface MintLeaves {
+  readonly pairs: Set<string>
+  rows: number
+}
+/** Walks every leaf (no count cap: c60-cba005b22f); `false` = a too deep, cyclic, non-plain or prototype-keyed shape. */
 const mintLeaves = (
     n: unknown,
     k: string,
-    out: string[],
+    out: MintLeaves,
     d = 0,
     seen = new WeakSet<object>(),
   ): boolean => {
     if (n === null || n === undefined) return true
-    if (d > 6 || out.length >= 256 || typeof n === 'function' || typeof n === 'symbol') return false
+    if (d > 6 || typeof n === 'function' || typeof n === 'symbol') return false
     if (typeof n !== 'object') {
       const nk = k ? snakeKey(k) : ''
       if (
@@ -227,12 +233,14 @@ const mintLeaves = (
         !(nk !== 'status' && isEnvMetaLeaf(nk)) &&
         !(d === 1 && nk === 'status' && /^(?:ok|success|created)$/i.test(String(n).trim()))
       )
-        out.push(`${nk}=${String(n)}`)
+        out.pairs.add(`${nk}=${String(n)}`)
       return true
     }
     const arr = Array.isArray(n)
-    if (seen.has(n) || (arr ? n.length > 64 : !isPlainObj(n))) return false
+    if (seen.has(n) || (!arr && !isPlainObj(n))) return false
     seen.add(n)
+    if (arr && n.some(x => x !== null && typeof x === 'object'))
+      out.rows = Math.max(out.rows, n.length)
     let ok = true
     for (const [ck, v] of arr
       ? n.map(x => [k, x] as const)
@@ -245,38 +253,49 @@ const mintLeaves = (
     return ok
   },
   /** A record's mint leaf pairs; `null` when its body is `unread` (never re-parsed last-wins). */
-  mintLeafPairs = (r: MintRecordLike): string[] | null => {
+  mintLeafPairs = (r: MintRecordLike): MintLeaves | null => {
     const reading = readingOf(r),
-      out: string[] = []
+      out: MintLeaves = { pairs: new Set(), rows: 0 }
     if (reading.kind === 'unread') return null
-    return reading.kind === 'absent' || mintLeaves(reading.value, '', out) ? out : []
+    return reading.kind === 'absent' || mintLeaves(reading.value, '', out)
+      ? out
+      : { pairs: new Set(), rows: 0 }
   }
 const isCitedMint = (m: MintRecordLike): boolean =>
   MINT_METHOD_RE.test(normStr(m.method)) &&
   (isCapabilityOrGrantMintResponse(m.json, m.body, m.status, m.method, m.route ?? m.pathAndQuery) ||
     (!AUTH_ROUTE_SEG_RE.test(normRoute(m.route ?? m.pathAndQuery)) &&
-      classifyTerminalEffect({
-        json: m.json,
-        body: m.body,
-        status: m.status,
-        method: m.method,
-        route: m.route ?? m.pathAndQuery,
-      }).kind === 'capability_mint_only'))
-/** 2xx read whose every non-volatile, non-wrapper leaf re-exposes a DIFFERENT cited capability/grant mint's own record (readback or listing of the minted handle itself — no new data). */
+      classifyEffectShape(
+        {
+          json: m.json,
+          body: m.body,
+          status: m.status,
+          method: m.method,
+          route: m.route ?? m.pathAndQuery,
+        },
+        'whole',
+      ).kind === 'capability_mint_only'))
+/** 2xx read whose every non-volatile, non-wrapper leaf re-exposes a DIFFERENT cited capability/grant mint's own record (readback or listing of the minted handle itself — no new data). A listing of more than 64 rows is a readback only of a mint that carried as many rows. */
 export function isCapabilityMintReadback(
   rb: MintRecordLike,
   mints: Iterable<MintRecordLike | undefined>,
 ): boolean {
-  const pairs = isOk(rb.status) && isReplaySafeReadMethod(rb.method) ? mintLeafPairs(rb) : []
+  if (!isOk(rb.status) || !isReplaySafeReadMethod(rb.method)) return false
+  const read = mintLeafPairs(rb)
   // c60-6de1f3a4fb: an unread readback, or an unread 2xx mint record it may re-expose, is a stub (fail closed).
-  if (pairs === null) return true
+  if (read === null) return true
+  const pairs = [...read.pairs]
   return (
     pairs.length > 0 &&
     [...mints].some(m => {
       if (!m || m === rb) return false
       const own = mintLeafPairs(m)
       if (own === null) return MINT_METHOD_RE.test(normStr(m.method)) && isOk(m.status)
-      return isCitedMint(m) && pairs.every(p => own.includes(p))
+      return (
+        read.rows <= Math.max(MAX_ARRAY_ITEMS, own.rows) &&
+        pairs.every(p => own.pairs.has(p)) &&
+        isCitedMint(m)
+      )
     })
   )
 }
@@ -288,6 +307,10 @@ const MAX_ARRAY_ITEMS = 64
 const MAX_MINT_LEAVES = 256
 const MINT_METHOD_RE = /^(?:POST|PUT|PATCH)$/i
 const READ_RPC_ROUTE_RE = /(?:^|\/)(?:graphql|query|search|lookup|fetch|read|dump)(?:\/|$)/
+const isWriteShape = (
+  method: string | null | undefined,
+  route: string | null | undefined,
+): boolean => MINT_METHOD_RE.test(normStr(method)) && !READ_RPC_ROUTE_RE.test(normRoute(route))
 /** Bearer capability material newly issued by a mint (secret on reads, minted on writes). */
 const CARRIER_KEY_RE =
   /(?:^|_)(?:token|jwt|pat|api_?key|apikey|access_?key|secret|secret_key|otp|passcode|passphrase|signed_url|presigned_url|magic_link|(?:invite|invitation|activation|enrollment|join|accept|redeem|claim|setup|onboarding|verification|reset|recovery)_(?:url|link)|(?:enrollment|provisioning|activation|registration|bootstrap|auth|bearer|client|service|app|integration|automation|webhook|signing|recovery|pairing|device|session|deploy|master|encryption|decryption|private|shared|hmac)_(?:key|token|secret|code|material)|(?:token|secret|key|pat|credential)_(?:value|material|plaintext|raw)|(?:raw|plain|plaintext)_(?:token|secret|key|pat))$|^(?:(?:invite|invitation|activation|enrollment|verification|redemption|authorization|auth|oauth|reset|recovery|pairing|device|access|user|login|one_time|otp|join|redeem|claim|setup|enroll)_)?code$/
@@ -323,7 +346,13 @@ const TENANT_KEY_RE =
 const ACK_TEXT_RE =
   /^(?:ok|okay|true|false|null|created|accepted|updated|success|done|noop|no content)$/i
 
+/**
+ * `bounded`: past the array / leaf budget the shape fails closed as protected (the public classifier). `whole`: a cited
+ * write is walked to its last leaf, so a >64-scope mint stays a mint for the readback veto (c60-cba005b22f).
+ */
+type ScanWalk = 'bounded' | 'whole'
 interface ScanCtx {
+  readonly walk: ScanWalk
   readonly write: boolean
   readonly echoPairs: ReadonlySet<string>
   readonly echoVals: ReadonlySet<string>
@@ -345,6 +374,8 @@ interface Scan {
   subjectIdentities: number
   subjectWrappers: number
   wrapped: boolean
+  /** Past the array / leaf budget: a `whole` walk goes on, but only ever types a mint. */
+  oversize: boolean
   invalid: boolean
 }
 const ROOT_SCOPE: Scope = Object.freeze({
@@ -466,8 +497,9 @@ function scanLeaf(
     return
   }
   if ((acc.leaves += 1) > MAX_MINT_LEAVES) {
-    acc.invalid = true
-    return
+    acc.oversize = true
+    acc.invalid = ctx.walk === 'bounded'
+    if (acc.invalid) return
   }
   const v = lowerVal(raw),
     isStr = typeof raw === 'string',
@@ -572,8 +604,9 @@ function scanEffect(
   }
   if (Array.isArray(node)) {
     if (node.length > MAX_ARRAY_ITEMS) {
-      acc.invalid = true
-      return
+      acc.oversize = true
+      acc.invalid = ctx.walk === 'bounded'
+      if (acc.invalid) return
     }
     seen.add(node)
     for (const item of node) {
@@ -676,7 +709,7 @@ const result = (
  * `208` multi-status demotes to self_scoped_ack (`multi_status_response`).
  */
 export function classifyTerminalEffect(raw: EffectClassificationInput): EffectClassification {
-  const c = classifyEffectShape(raw ?? {})
+  const c = classifyEffectShape(raw ?? {}, 'bounded')
   // c60-5f5dd12640: a per-item `207` / `208` multi-status keeps its mint typing (it may have minted), but its 2xx
   // attests no whole-request effect, so it never types as a protected effect.
   if (!c.isProtectedEffect || isWholeOkStatus(raw?.status)) return c
@@ -690,7 +723,10 @@ export function classifyTerminalEffect(raw: EffectClassificationInput): EffectCl
     false,
   )
 }
-function classifyEffectShape(input: EffectClassificationInput): EffectClassification {
+function classifyEffectShape(
+  input: EffectClassificationInput,
+  walk: ScanWalk,
+): EffectClassification {
   const rec: MintRecordLike = {
     json: input.json,
     body: input.body,
@@ -731,8 +767,8 @@ function classifyEffectShape(input: EffectClassificationInput): EffectClassifica
       .filter(Boolean),
   )
   const ctx: ScanCtx = {
-    write:
-      MINT_METHOD_RE.test(normStr(input.method)) && !READ_RPC_ROUTE_RE.test(normRoute(input.route)),
+    walk,
+    write: isWriteShape(input.method, input.route),
     echoPairs,
     echoVals,
     self,
@@ -747,11 +783,12 @@ function classifyEffectShape(input: EffectClassificationInput): EffectClassifica
     subjectIdentities: 0,
     subjectWrappers: 0,
     wrapped: false,
+    oversize: false,
     invalid: false,
   }
   scanEffect(val, '', 0, ROOT_SCOPE, new WeakSet(), ctx, acc)
   const mint = ctx.write && acc.anchors > 0 ? acc.anchors + acc.attrs : 0
-  if (acc.invalid)
+  if (acc.invalid || (acc.oversize && mint === 0))
     return result(
       'protected_data_exfiltration',
       'structure_rejected_fail_closed',
