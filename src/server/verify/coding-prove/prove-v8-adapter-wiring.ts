@@ -50,6 +50,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { oracleModeContractsOf, roleArmOf } from './prove-oracle-routing.ts'
 import { personaInfoOf } from './prove-persona-info.ts'
 import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
+import { withSettledProbe } from './prove-receipt-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { arityRoleSlotGap, roleSlotGapReject } from './prove-role-arity.ts'
 import type { ProofRoundEnvelope } from './prove-round-envelope.ts'
@@ -396,9 +397,14 @@ export function settlePersonaBoundedRound(
     return causalMissRejection(path, result, claim.oracle)
   }
   count('confirmed')
-  return confirmedSettlement(result.verdict, path, result.verdict.reason, {
+  const receipt = {
     oracle: claim.oracle,
     causalAdapter: claim.adapter,
     exchangeIds: [...new Set([...citedArmsOf(request), ...Object.values(claim.own)])],
-  })
+  }
+  // The host replays its denied controls after the probe, and no adapter probe slot anchors a round by its tag.
+  return withSettledProbe(
+    confirmedSettlement(result.verdict, path, result.verdict.reason, receipt),
+    claim.probe.exchangeId,
+  )
 }

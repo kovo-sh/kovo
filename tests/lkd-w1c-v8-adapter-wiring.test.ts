@@ -149,12 +149,17 @@ async function prove(
   const factLog = new HostFactLog()
   const recordedIds = new Set<string>()
   const counters = new Set<string>()
+  const sent: { id: string; actor: string; status: number }[] = []
+  let decisive: string | null = null
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     runId: 'run-lkd-w1c',
     targetOrigin: origin,
     onCounter: name => void counters.add(name),
+    onOutcome: (_outcome, probeExchangeId) => {
+      decisive = probeExchangeId
+    },
     send: async (actor, req, signal) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
@@ -180,6 +185,7 @@ async function prove(
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
+      sent.push({ id: exchangeId, actor, status: ex.status })
       return {
         status: ex.status,
         headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
@@ -198,13 +204,18 @@ async function prove(
       })),
     ),
   })
-  return { out: await host.runProofScript(call), counters }
+  const out = await host.runProofScript(call)
+  return { out, counters, sent, decisive: decisive as string | null }
 }
 type Proved = Awaited<ReturnType<typeof prove>>
 
 const reachedAdapter = (counters: ReadonlySet<string>) =>
   [...counters].filter(c => c.startsWith('coding_prove.v8_adapter.'))
-function confirms({ out, counters }: Proved, adapter: string, oracle: string): void {
+function confirms(
+  { out, counters, sent, decisive }: Proved,
+  adapter: string,
+  oracle: string,
+): void {
   assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.deepEqual(reachedAdapter(counters), [`coding_prove.v8_adapter.${adapter}.confirmed`])
   const { receipt } = out as { receipt?: Record<string, Record<string, unknown>> }
@@ -212,6 +223,11 @@ function confirms({ out, counters }: Proved, adapter: string, oracle: string): v
     assert.equal(receipt?.[round]?.['oracle'], oracle, JSON.stringify(receipt))
     assert.equal(receipt?.[round]?.['causalAdapter'], adapter)
   }
+  // Every script ends on alice's served probe; the host then replays refused controls, which never name the finding.
+  const probe = sent.findLast(e => e.actor === 'alice')
+  assert.equal(probe?.status, 200)
+  assert.ok((sent.at(-1)?.status ?? 0) >= 400, 'a refused host control follows the probe')
+  assert.equal(decisive, probe?.id, JSON.stringify(sent))
 }
 function rejects({ out, counters }: Proved, counter: string, reason: RegExp): void {
   assert.equal(out.confirmed, false, JSON.stringify(out))
