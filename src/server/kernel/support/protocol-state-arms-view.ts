@@ -220,45 +220,37 @@ function readRowSlots(slots: readonly unknown[]): EnvelopeReading {
   if (slots.length > 0 && slots.every(slotSignalsFailure)) return 'whole_failure'
   return failureSlotIsNoRow(slots) ? 'ambiguous' : 'clean'
 }
-/** One record of a single read: its own failure members, then each directly held array as rows ({@link readRowSlots}). */
-function readRecordEnvelope(rec: Obj): EnvelopeReading {
-  if (caseVariantAmbiguous(rec)) return 'ambiguous'
-  if (isStructuredFailure(rec))
-    return failureServesPartialData(rec) ? 'partial_data' : 'whole_failure'
-  const brokenRows = (v: unknown) => Array.isArray(v) && readRowSlots(v) !== 'clean'
-  return Object.values(rec).some(brokenRows) ? 'ambiguous' : 'clean'
-}
-/** `null`, `''`, `[]` and `{}` hold no data. */
-const holdsNothing = (v: unknown): boolean =>
-  v === undefined ||
-  v === null ||
-  v === '' ||
-  (typeof v === 'object' && Object.keys(v).length === 0)
 /**
- * The one record a pure envelope wrapper holds (`{"data":{..},"errors":null}`): every other member holds nothing or is
- * failure grammar. `null` for a record with any data of its own beside the nested one: that one is the reader's data.
+ * Some record member at any wrapper depth (`{"data":{"results":[..]}}`, `{"feed":{"code":401,"error":..},"jobs":{..}}`) is
+ * a failure, or an array that is not all rows. A row's own members stay its data.
+ * Explicit stack: a parsed document is finite, so no depth ceiling.
  */
-function wrappedRecord(rec: Obj): Obj | null {
-  const held = Object.entries(rec).filter(
-    ([k, v]) => !holdsNothing(v) && (isRecord(v) || !readsFailureMember(k.toLowerCase())),
-  )
-  const only = held.length === 1 ? held[0]![1] : null
-  return isRecord(only) ? only : null
+function wrapsFailure(wrapper: Obj): boolean {
+  const stack: unknown[] = Object.values(wrapper)
+  while (stack.length > 0) {
+    const at = stack.pop()
+    if (Array.isArray(at)) {
+      if (readRowSlots(at) !== 'clean') return true
+    } else if (isRecord(at)) {
+      if (slotSignalsFailure(at)) return true
+      for (const c of Object.values(at)) stack.push(c)
+    }
+  }
+  return false
 }
 /**
- * {@link readEnvelope} under `single_read`: a top-level array reads as rows, a record by {@link readRecordEnvelope}, and
- * so does the record inside a pure wrapper ({@link wrappedRecord}), at any depth. A failure inside a record beside other
- * data is either the read's own or the reader's data; one body cannot tell, so the bystander's liveness compares two
- * ({@link wireResponseContinued}).
+ * {@link readEnvelope} under `single_read`: the top-level record reads as under `operation`, array slots as rows
+ * ({@link readRowSlots}). pmr-94f11c24bb37: a wrapped failure ({@link wrapsFailure}) is either a failed part of the read or
+ * the reader's own data (a failed last job); one body cannot tell, so it is `ambiguous` whatever sits beside it. Two equal
+ * bodies cannot tell either: a session dead before the probe repeats its failure ({@link wireResponseContinued}).
  */
 function readSingleReadEnvelope(json: unknown): EnvelopeReading {
   if (Array.isArray(json)) return readRowSlots(json)
-  // A loop, not recursion: a parsed document is finite, so no depth ceiling.
-  for (let rec = isRecord(json) ? json : null; rec !== null; rec = wrappedRecord(rec)) {
-    const reading = readRecordEnvelope(rec)
-    if (reading !== 'clean') return rec === json ? reading : 'ambiguous'
-  }
-  return 'clean'
+  if (!isRecord(json)) return 'clean'
+  if (caseVariantAmbiguous(json)) return 'ambiguous'
+  if (isStructuredFailure(json))
+    return failureServesPartialData(json) ? 'partial_data' : 'whole_failure'
+  return wrapsFailure(json) ? 'ambiguous' : 'clean'
 }
 export function readEnvelope(json: unknown, scope: EnvelopeScope = 'operation'): EnvelopeReading {
   switch (scope) {
@@ -421,8 +413,9 @@ function jsonPreserved(before: unknown, after: unknown): boolean {
 
 /**
  * c60-203906f340 / recall-3a5777b548: the replayed read was served again what it was served before. A session that ended
- * in between is answered with something else wherever its failure sits, while a live reader's own past failure stays as it
- * was. Two JSON bodies compare by {@link jsonPreserved}, two non-JSON ones by their text, a mixed pair never continues.
+ * in between is answered with something else wherever its failure sits. Equal bodies alone prove no live session: each read
+ * must also be served on its own ({@link readEnvelope}). Two JSON bodies compare by {@link jsonPreserved}, two non-JSON ones
+ * by their text, a mixed pair never continues.
  */
 export function wireResponseContinued(before: WireResponse, after: WireResponse): boolean {
   if (before.response === NOT_JSON || after.response === NOT_JSON)

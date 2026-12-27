@@ -1,9 +1,9 @@
 // @kernel
 /**
- * Both sides of the bystander liveness reading (c60-203906f340, recall-3a5777b548). Where a failure member sits in one
- * body cannot tell an expired session from a live viewer holding a past failure in a nested record. The wire can: the
- * live session is served again what it was served before the probe, the expired one is not (`wireResponseContinued`).
- * A read with no earlier twin has one body only: a failure that is all a wrapper holds is that read's own failure.
+ * Both sides of the liveness reading (c60-203906f340, recall-3a5777b548, pmr-94f11c24bb37). Where a failure member sits in
+ * one body cannot tell an expired session from a live viewer holding a past failure in a nested record, so no read credits
+ * a failure wrapped in a record. A failure inside a list row reads as that row's data; there the bystander must also be
+ * served again what it was served before the probe (`wireResponseContinued`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -114,6 +114,15 @@ for (const [arm, [code, judge]] of Object.entries(UNARY))
         errors: null,
       },
       'failure two wrappers down': { ok: true, result: { data: EXPIRED } },
+      'every keyed part failed': { feed: EXPIRED, jobs: EXPIRED },
+      'one failed viewer part beside a served part': { viewer: EXPIRED, posts: [{ id: 'p1' }] },
+      'one failed viewer part beside a scalar': { requestId: 'r1', viewer: EXPIRED },
+      'viewer with a failed last job': { ...VIEWER, lastJob: { id: 4, error: 'timeout' } },
+      'viewer with an unfinished sync': { ...VIEWER, sync: { at: 'monday', success: false } },
+      'wrapped viewer with a failed last job': {
+        data: { ...VIEWER, lastJob: { id: 4, error: 'timeout' } },
+        errors: null,
+      },
     }
     for (const [label, body] of Object.entries(expired))
       test(`FP: ${label}`, () => {
@@ -122,12 +131,9 @@ for (const [arm, [code, judge]] of Object.entries(UNARY))
         assert.equal(v.rejectedBy, code, v.reason)
       })
     const live: Readonly<Record<string, unknown>> = {
-      'viewer with a failed last job': { ...VIEWER, lastJob: { id: 4, error: 'timeout' } },
-      'viewer with an unfinished sync': { ...VIEWER, sync: { at: 'monday', success: false } },
-      'wrapped viewer with a failed last job': {
-        data: { ...VIEWER, lastJob: { id: 4, error: 'timeout' } },
-        errors: null,
-      },
+      'plain viewer': VIEWER,
+      'wrapped viewer': { data: VIEWER, errors: null },
+      'every keyed part served': { feed: { unread: 3 }, jobs: { open: 1 } },
       'a list with one failed row': {
         deliveries: [
           { id: 1, error: 'timeout' },
@@ -145,8 +151,13 @@ for (const [arm, [code, judge]] of Object.entries(UNARY))
 describe('TP: the bystander is served the same viewer before and after the probe', () => {
   const bodies: Readonly<Record<string, unknown>> = {
     'plain viewer': VIEWER,
-    'viewer with a failed last job': { ...VIEWER, lastJob: { id: 4, error: 'timeout' } },
-    'viewer with an unfinished sync': { ...VIEWER, sync: { at: 'monday', success: false } },
+    'keyed parts': { feed: { unread: 3 }, jobs: { open: 1 } },
+    'a list with one failed row': {
+      deliveries: [
+        { id: 1, error: 'timeout' },
+        { id: 2, error: null },
+      ],
+    },
   }
   for (const [label, body] of Object.entries(bodies))
     test(label, () => {

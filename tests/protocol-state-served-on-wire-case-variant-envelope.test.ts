@@ -93,12 +93,12 @@ const SINGLE_READ_READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> =
   ['ambiguous', { results: [null, { id: 2, error: 'denied' }] }],
   ['ambiguous', { users: [{ id: 1 }], results: [{ code: 401, error: 'unauthenticated' }] }],
   ['clean', { results: [null, { id: 2 }], tags: ['a'] }],
-  // c60-203906f340: a nested failure beside other data may be the reader's own (`lastJob`, `sync`); one body cannot tell,
-  // so the bystander's two reads are compared instead (`CONTINUITY`).
-  ['clean', { id: 7, lastJob: { id: 4, error: 'timeout' } }],
-  ['clean', { id: 7, sync: { at: 'monday', success: false } }],
-  ['clean', { data: { id: 7, lastJob: { id: 4, error: 'timeout' } } }],
-  ['clean', { count: 0, lastJob: { id: 4, error: 'timeout' } }],
+  // c60-203906f340: a nested failure beside other data may be the reader's own (`lastJob`, `sync`) or a failed part of the
+  // read; one body cannot tell, so it never credits (pmr-94f11c24bb37).
+  ['ambiguous', { id: 7, lastJob: { id: 4, error: 'timeout' } }],
+  ['ambiguous', { id: 7, sync: { at: 'monday', success: false } }],
+  ['ambiguous', { data: { id: 7, lastJob: { id: 4, error: 'timeout' } } }],
+  ['ambiguous', { count: 0, lastJob: { id: 4, error: 'timeout' } }],
   ['clean', { data: { id: 7, name: 'Ada' }, errors: null }],
   [
     'clean',
@@ -109,13 +109,22 @@ const SINGLE_READ_READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> =
       ],
     },
   ],
-  // A pure wrapper holds nothing else, so the record inside it speaks for the read.
+  // R3-05 review: a wrapped failure reads the same at any record depth; a row's own members stay its data.
   ['ambiguous', { data: { results: [{ code: 401, error: 'unauthenticated' }] } }],
   ['ambiguous', { data: { code: 401, error: 'unauthenticated' } }],
   ['ambiguous', { data: { status: 'error', error: 'unauthenticated' }, errors: null }],
   ['ambiguous', { ok: true, meta: {}, links: [], next: '', data: { d: { Success: false } } }],
   ['ambiguous', { ok: { code: 401, error: 'unauthenticated' } }],
-  ['clean', { feed: { code: 401, error: 'unauthenticated' }, jobs: { items: [] } }],
+  ['ambiguous', { feed: { code: 401, error: 'unauthenticated' }, jobs: { items: [] } }],
+  [
+    'ambiguous',
+    {
+      feed: { code: 401, error: 'unauthenticated' },
+      jobs: { code: 401, error: 'unauthenticated' },
+    },
+  ],
+  ['ambiguous', { requestId: 'r1', viewer: { code: 401, error: 'unauthenticated' } }],
+  ['clean', { feed: { unread: 3 }, jobs: { items: [] } }],
   ['clean', { data: { results: [{ id: 1, error: 'smtp timeout' }, { id: 2 }] } }],
   ['clean', { data: { results: [{ id: 1, lastRun: { error: 'smtp timeout' } }], error: null } }],
   ['clean', { results: [{ id: 1, success: false }, { id: 2 }] }],
