@@ -7,10 +7,20 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
   BASE_PINNED_GRADER_FAULT,
   basePinnedGraderCmd,
@@ -18,6 +28,7 @@ import {
 } from '../scripts/lib/base-pinned-grader.mts'
 import { runHostDeliverableGate } from '../scripts/lib/host-deliverable-gate.mts'
 import { checkerClosure, seedGraderTree } from './helpers/pinned-grader-fixture.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-pinned-grader-')))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -58,10 +69,11 @@ function fixture(name: string) {
 }
 
 // The grader prints which grader ran and the candidate subject it read; GRADER_MODE drives the fault cases.
-const GRADER = `import { readFileSync } from 'node:fs'
+const GRADER = `import { readFileSync, writeFileSync } from 'node:fs'
 const subject = readFileSync(new URL('../src/subject.txt', import.meta.url), 'utf8').trim()
 console.log('grader=base subject=' + subject + ' cwd-data=' + readFileSync('data.txt', 'utf8').trim())
 if (process.env.GRADER_MODE === 'signal') process.kill(process.pid, 'SIGKILL')
+if (process.env.GRADER_PID_FILE) writeFileSync(process.env.GRADER_PID_FILE, String(process.pid))
 if (process.env.GRADER_MODE === 'hang') setInterval(() => {}, 1000)
 else process.exit(subject === 'good' ? 0 : 1)
 `
@@ -135,6 +147,47 @@ test('only a full base sha and plain repo-relative paths are accepted', () => {
   assert.throws(() => basePinnedGraderCmd({ ...grader, entry: '../x.mts' }), TypeError)
   assert.throws(() => basePinnedGraderCmd({ ...grader, subject: ['/abs'] }), TypeError)
   assert.throws(() => basePinnedGraderCmd({ ...grader, entry: 'a;rm -rf x' }), TypeError)
+})
+
+const until = async (what: string, done: () => boolean) => {
+  for (let i = 0; i < 400 && !done(); i++) await delay(50)
+  assert.ok(done(), what)
+}
+const alive = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
+test('a caller killed outright (a cancelled gate shard) takes its hung grader and temp tree with it', async t => {
+  const [callerPid, graderPid] = [join(root, 'caller.pid'), join(root, 'hung-grader.pid')]
+  const lib = new URL('../scripts/lib/base-pinned-grader.mts', import.meta.url).href
+  const at = { cwd: g.repo, timeoutMs: 600_000, maxBufferBytes: 1 << 20 }
+  const script = `import { writeFileSync } from 'node:fs'
+import { runBasePinnedGrader } from ${JSON.stringify(lib)}
+writeFileSync(${JSON.stringify(callerPid)}, String(process.pid))
+runBasePinnedGrader(${JSON.stringify(grader)}, { ...${JSON.stringify(at)}, env: process.env })`
+  const env = {
+    ...gitEnv,
+    KOVO_TMPDIR: scratch,
+    GRADER_MODE: 'hang',
+    GRADER_PID_FILE: graderPid,
+    NODE_TEST_CONTEXT: undefined,
+  }
+  // The caller leads its own process group, so the test's teardown also reaps a grader that outlived it.
+  const caller = spawnAsync(t, process.execPath, ['--input-type=module', '-e', script], {
+    cwd: root,
+    env,
+    signal: t.signal,
+  })
+  const pidIn = (file: string): number => Number(existsSync(file) && readFileSync(file, 'utf8'))
+  await until('the grader started', () => pidIn(graderPid) > 0)
+  process.kill(pidIn(callerPid), 'SIGKILL')
+  assert.equal((await caller).signal, 'SIGKILL')
+  await until('the hung grader stopped', () => !alive(pidIn(graderPid)))
+  await until('its temp tree is gone', () => readdirSync(scratch).length === 0)
 })
 
 test('host deliverable gate: a branch that rewrites the checker to exit 0 is still graded by main and fails', () => {

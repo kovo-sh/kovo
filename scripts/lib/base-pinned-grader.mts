@@ -66,8 +66,28 @@ function relPath(p: string, what: string): string {
   return p.replace(/\/+$/, '')
 }
 
+/** Wait for the grader or for the caller's death, whichever is first; the caller's death takes the SIGTERM path. */
+const WAIT_WHILE_CALLER_LIVES: readonly string[] = [
+  'tail --pid="$PPID" -s 0.5 -f /dev/null >/dev/null 2>&1 &',
+  'WATCH=$!',
+  'wait -n -p DONE "$CHILD" "$WATCH"; ST=$?',
+  'if [ "$DONE" = "$WATCH" ]; then WATCH=; kill -TERM $$; fi',
+  'kill "$WATCH" 2>/dev/null; WATCH=',
+]
+
+/**
+ * Who bounds the program: `waiting` = its parent process waits on it with a timeout, so it stops when that parent dies
+ * (a cancelled gate shard is killed outright and never sends the timeout's SIGTERM); `shipped` = another host or a
+ * placement port runs it and owns its lifetime, so its parent may exit first.
+ */
+type GraderCaller = 'waiting' | 'shipped'
+
 /** The bash program (cwd = a git checkout of the candidate) that runs `g.entry` from `g.base` against it. */
 export function basePinnedGraderCmd(g: BasePinnedGrader): string {
+  return graderProgram(g, 'shipped')
+}
+
+function graderProgram(g: BasePinnedGrader, caller: GraderCaller): string {
   if (!SHA_RE.test(g.base))
     throw new TypeError(`base-pinned grader: not a full commit sha ${JSON.stringify(g.base)}`)
   const entry = relPath(g.entry, 'entry')
@@ -84,8 +104,8 @@ export function basePinnedGraderCmd(g: BasePinnedGrader): string {
     `fault() { echo "${BASE_PINNED_GRADER_FAULT} $1" >&2; exit ${INFRA_FAULT_EXIT}; }`,
     `BASE=${g.base}`,
     'G=$(mktemp -d "${KOVO_TMPDIR:-${TMPDIR:-/tmp}}/kovo-pinned-grader.XXXXXX") || fault mktemp',
-    'CHILD=',
-    'trap \'rm -rf "$G"\' EXIT',
+    'CHILD=; WATCH=',
+    'trap \'[ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; rm -rf "$G"\' EXIT',
     // Resolve symlinks in the temp path (e.g. a symlinked $KOVO_TMPDIR): Node realpaths the entry module's
     // import.meta.url, so a grader whose isMain compares it to an unresolved argv[1] would skip main() and exit 0.
     'G=$(cd "$G" && pwd -P) || fault "resolve temp dir"',
@@ -112,7 +132,7 @@ export function basePinnedGraderCmd(g: BasePinnedGrader): string {
     'if [ -e node_modules ]; then ln -s "$PWD/node_modules" "$G/tree/node_modules" || fault "link node_modules"; fi',
     `node "$G/tree/"${shellQuote(entry)} ${q(g.args)} &`,
     'CHILD=$!',
-    'wait "$CHILD"; ST=$?',
+    ...(caller === 'waiting' ? WAIT_WHILE_CALLER_LIVES : ['wait "$CHILD"; ST=$?']),
     // A signal death (128+n) is re-raised so the caller sees the signal, not an exit code.
     'if [ "$ST" -gt 128 ] && [ "$ST" -lt 160 ]; then',
     '  trap - EXIT TERM INT HUP; rm -rf "$G"; kill -n "$((ST - 128))" $$',
@@ -137,9 +157,8 @@ export function runBasePinnedGrader(
     readonly spawn?: SpawnText
   },
 ): SpawnSyncReturns<string> {
-  const [cmd, ...args] = basePinnedGraderArgv(g)
   const spawn = at.spawn ?? (nodeSpawnSync as SpawnText)
-  return spawn(cmd!, args, {
+  return spawn('bash', ['-c', graderProgram(g, 'waiting')], {
     cwd: at.cwd,
     env: at.env,
     encoding: 'utf8',
