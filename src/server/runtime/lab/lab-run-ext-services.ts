@@ -7,6 +7,8 @@
  * - `resolverFor` is the run's map, or the empty map when the run has no external services (never `undefined`).
  * - `planeCapturesFor` is the run's read-only SMTP / HTTP / physical-sensor / IdP-issuance capture planes, else `unbound`.
  * - `extHostFor` is the bound host itself, to open such a clone's scope on.
+ * - A fork carries the run id its lab was booted under. `watchFork`, `extHostFor` and the clone calls take that id, and
+ *   find the binding under it, else under a run that adopted the lab (`LabRunner.adoptLabTarget`).
  * - `bindClone` adds a snapshot-fork clone's own mail / HTTP / sensor captures; `planeCapturesForClone` reads only those,
  *   never the run's or a sibling's. Closing the run closes every clone scope still bound.
  * - The run's sensors (`lab-runner-sensors.ts`) attach to the bound host's journal right after the binding records;
@@ -110,6 +112,18 @@ export class LabRunExtServices {
   >()
   /** Final reports of the runs the last `releaseAll` closed, each read (and dropped) by that run's next `release`. */
   #stopped = new Map<string, LabRunSensorReport>()
+  readonly #adoptersOf: (labRunId: string) => readonly string[]
+
+  /** `adoptersOf`: the runs that adopted a lab booted under another id (none unless given). */
+  constructor(adoptersOf: (labRunId: string) => readonly string[] = () => []) {
+    this.#adoptersOf = adoptersOf
+  }
+
+  /** The binding that serves the forks of the lab booted under `labRunId`. */
+  #ofLab(labRunId: string) {
+    const bound = [labRunId, ...this.#adoptersOf(labRunId)].find(id => this.#runs.has(id))
+    return bound === undefined ? undefined : this.#runs.get(bound)
+  }
 
   /** Validate + record the binding, then attach its sensors to `targets` (a failed attach releases the binding). */
   async bind(
@@ -176,7 +190,7 @@ export class LabRunExtServices {
     container: string,
     signal: AbortSignal,
   ): Promise<LabForkSensorRelease> {
-    const sensors = await this.#runs.get(runId)?.sensors
+    const sensors = await this.#ofLab(runId)?.sensors
     return sensors ? sensors.watchFork(container, signal) : () => Promise.resolve()
   }
 
@@ -185,7 +199,7 @@ export class LabRunExtServices {
   }
 
   extHostFor(runId: string): LabExtCloneHost | undefined {
-    return this.#runs.get(runId)?.host
+    return this.#ofLab(runId)?.host
   }
 
   planeCapturesFor(runId: string): LabExtPlaneCaptures {
@@ -198,7 +212,7 @@ export class LabRunExtServices {
   /** Bind a clone's captures to its run until the returned release (which also closes the scope) or the run's own. */
   bindClone(scope: LabExtCloneScope): () => Promise<void> {
     const { runId, containerId } = scope.clone
-    const clones = this.#runs.get(runId)?.clones
+    const clones = this.#ofLab(runId)?.clones
     if (clones === undefined) throw new Error(`lab run ${runId} has no external services bound`)
     if (clones.has(containerId))
       throw new Error(`lab run ${runId} already has external services bound for ${containerId}`)
@@ -210,7 +224,7 @@ export class LabRunExtServices {
   }
 
   planeCapturesForClone(runId: string, containerId: VmForkContainerId): LabExtCloneCaptures {
-    const bound = this.#runs.get(runId)
+    const bound = this.#ofLab(runId)
     if (bound === undefined) return { kind: 'unbound', reason: 'no_ext_services_bound' }
     const scope = bound.clones.get(containerId)
     if (scope === undefined) return { kind: 'unbound', reason: 'vm_clone_not_bound' }

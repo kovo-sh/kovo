@@ -317,16 +317,21 @@ export abstract class LabRunnerBase {
   /** Scan run id -> the lab run (a CLI boot id) whose target it adopted; dropped when either run's lab stops. */
   private readonly adoptedLabTargets = new Map<string, string>()
 
-  /** Bind the lab booted under `bootRunId` to `runId`'s target logs (`labLogRunIdFor`); never its lifecycle. */
+  /** Bind the lab booted under `bootRunId` to `runId`: its logs, topology, sensors and forks; never its lifecycle. */
   adoptLabTarget(runId: string, bootRunId: string): void {
     this.adoptedLabTargets.set(runId, bootRunId)
   }
 
-  /** The lab run whose target backs `runId`'s logs: its own active lab, else the adopted one, else undefined. */
+  /** The lab run whose target backs `runId`: its own active lab, else the adopted one, else undefined. */
   protected labLogRunIdFor(runId: string): string | undefined {
     if (this.supervisor.getActiveRun(runId)) return runId
     const adopted = this.adoptedLabTargets.get(runId)
     return adopted !== undefined && this.supervisor.getActiveRun(adopted) ? adopted : undefined
+  }
+
+  /** The runs that adopted the lab booted under `bootRunId`: what they bind serves that lab's forks. */
+  protected adoptersOf(bootRunId: string): readonly string[] {
+    return [...this.adoptedLabTargets].flatMap(([run, boot]) => (boot === bootRunId ? [run] : []))
   }
 
   listTargets(): LabTargetHandle[] {

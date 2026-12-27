@@ -154,19 +154,22 @@ export class LabRunner extends LabRunnerBase {
     return this.launchProfiles.get(runId)?.fsSentinelMount
   }
   /**
-   * OOB peer topology of a lab THIS runner booted for `runId` (undefined: none): its host-loopback forwarder origins,
-   * the live ids of its app + worker sidecar containers (read at call time: a restart swaps ids; the lab proxy, runner
-   * and browser containers are never among them), and whether the lab egress sink relays callbacks to the broker.
+   * OOB peer topology of the lab THIS runner booted for `runId`, or `runId` adopted (undefined: none): the run id it was
+   * booted under (its container label), its host-loopback forwarder origins, the live ids of its app + worker sidecar
+   * containers (read at call time: a restart swaps ids; the lab proxy, runner and browser containers are never among
+   * them), and whether the lab egress sink relays callbacks to the broker.
    */
   oobPeerTopologyFor(runId: string):
-    | { origins: readonly string[]; targetContainerIds: () => readonly string[]; egressRelay: 'bound' | 'absent' }
+    | { labRunId: string; origins: readonly string[]; targetContainerIds: () => readonly string[]; egressRelay: 'bound' | 'absent' }
     | undefined {
-    const handle = this.getTarget(runId)
+    const labRunId = this.labLogRunIdFor(runId) ?? runId
+    const handle = this.getTarget(labRunId)
     if (!handle) return undefined
     return {
+      labRunId,
       origins: [handle.origin, ...Object.values(handle.baseUrls)],
-      targetContainerIds: () => this.supervisor.getActiveRun(runId)?.containerIds ?? [],
-      egressRelay: this.egressSinks.has(runId) ? 'bound' : 'absent',
+      targetContainerIds: () => this.supervisor.getActiveRun(labRunId)?.containerIds ?? [],
+      egressRelay: this.egressSinks.has(labRunId) ? 'bound' : 'absent',
     }
   }
   /**
@@ -235,8 +238,8 @@ export class LabRunner extends LabRunnerBase {
         { runId, data, fromVolume, imageName, signal, content }),
   }
 
-  /** Per-run lab external services + resolver maps; closed on stop and stopAll. */
-  private readonly extServices = new LabRunExtServices()
+  /** Per-run lab external services + resolver maps (a booted lab's forks use its adopter's); closed on stop and stopAll. */
+  private readonly extServices = new LabRunExtServices(labRunId => this.adoptersOf(labRunId))
   /** The run's read-only ext-host capture planes (SMTP / HTTP sink / physical sensors), else `unbound`. */
   extPlaneCapturesFor(runId: string): LabExtPlaneCaptures {
     return this.extServices.planeCapturesFor(runId)
@@ -281,9 +284,9 @@ export class LabRunner extends LabRunnerBase {
   /** The run's fork port: its booted / adopted lab's, else (attach scope, no lab booted) the attached stack's. */
   forkPortFor(runId: string, scope: LabRunAttachScope): LabForkPort {
     if (scope.kind === 'no_lab') return noLabForkPort()
-    const lab = this.forks.portFor(runId)
-    if (scope.kind === 'lab') return lab
-    const port = (): LabForkPort => (this.getTarget(runId) ? lab : this.attachForks.portFor(runId, scope.origin))
+    const lab = (): LabForkPort => this.forks.portFor(this.labLogRunIdFor(runId) ?? runId)
+    if (scope.kind === 'lab') return lab()
+    const port = (): LabForkPort => (this.labLogRunIdFor(runId) ? lab() : this.attachForks.portFor(runId, scope.origin))
     return { forkability: s => port().forkability(s), fork: (s, need) => port().fork(s, need), prewarm: s => port().prewarm(s) }
   }
   /** The attached stack's host-attested external sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`) an attach fork bridges. */
@@ -292,7 +295,7 @@ export class LabRunner extends LabRunnerBase {
   attachBridgePeersOf(runId: string): ReadonlySet<string> { return this.attachForks.bridgePeersOf(runId) }
   /** Session close: tear down the run's attach-mode / booted-lab forks + frozen `S_0` (the run id may start again). */
   disposeAttachForks(runId: string): Promise<void> { return this.attachForks.disposeRun(runId) }
-  disposeBootedForks(runId: string): Promise<void> { return this.forks.disposeRun(runId) }
+  disposeBootedForks(runId: string): Promise<void> { return this.forks.disposeRun(this.labLogRunIdFor(runId) ?? runId) }
 
   /** Per-run `kovo-net-sinkhole` + `kovo-db-tap` host streams; closed on stop, stopAll, and a failed boot. */
   private readonly wireSensors = new LabRunWireSensors(async (runId, names) => {
