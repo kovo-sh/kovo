@@ -5,6 +5,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ReviewEnd, SettledReview } from '../../observability/post-loop-review.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import type { HostReviewFault } from './host-review-fault.ts'
 import type { DefenseAttorneyReply } from './reviewer-reply.ts'
 import type { SourceReviewExclusion } from './unified-intake.ts'
 import type { AbstainAssessment } from './verdict.ts'
@@ -20,6 +21,14 @@ export interface LeadAbstention {
   readonly acquittalKey: string | null
 }
 
+/** The host error that ended one lead's review: which lead, the step that threw, and what it threw. */
+export interface LeadFault {
+  readonly leadId: string
+  /** `settlement`: the store or the host refused to record how the case ended. */
+  readonly stage: HostReviewFault['stage'] | 'settlement'
+  readonly detail: string
+}
+
 export type LeadJudgedOutcome =
   | { readonly kind: 'judged' }
   | { readonly kind: 'abstain'; readonly abstention: LeadAbstention }
@@ -31,13 +40,21 @@ export type LeadJudgedOutcome =
     }
   | { readonly kind: 'suspected'; readonly reason: 'snapshot_unresolved' }
   | { readonly kind: 'unsettled'; readonly reason: 'wall_exhausted' }
-  | { readonly kind: 'faulted'; readonly reason: 'lead_fault' }
+  | { readonly kind: 'faulted'; readonly reason: 'lead_fault'; readonly fault: LeadFault }
 
 /** A case that settled `abstain`. */
 export type AbstainedOutcome = Extract<LeadJudgedOutcome, { kind: 'abstain' }>
 
 export const WALL_EXHAUSTED: LeadJudgedOutcome = { kind: 'unsettled', reason: 'wall_exhausted' }
-export const LEAD_FAULT: LeadJudgedOutcome = { kind: 'faulted', reason: 'lead_fault' }
+export const leadFaulted = (fault: LeadFault): LeadJudgedOutcome => ({
+  ...{ kind: 'faulted', reason: 'lead_fault', fault },
+})
+/** A lead whose settlement threw `error`. A store error's own text repeats the whole row, so its cause is named instead. */
+export const settlementFaulted = (leadId: string, error: unknown): LeadJudgedOutcome => {
+  const root = error instanceof Error && error.cause instanceof Error ? error.cause : error
+  const detail = root instanceof Error ? root.message : String(root)
+  return leadFaulted({ leadId, stage: 'settlement', detail })
+}
 
 export const outcomeKey = (o: LeadJudgedOutcome): string => {
   switch (o.kind) {
