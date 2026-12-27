@@ -8,7 +8,8 @@
  *   - `parent_object`: it names an outer path / query binding of the probe, or an id the probe's own response states under
  *     a key naming that collection (`{"projectId":7}` beside `/projects/7`);
  *   - `collection_or_role`: a `401` / `403` (never a `404`) of a request naming no object at all, or only a query on a
- *     collection the probe's route names too, while another persona was served the very same request.
+ *     collection the probe's route names too, while another persona was served the very same request. A `403` nobody else
+ *     was recorded being served (`UnpairedDenialFact`) counts only for a read of a collection the probe's route names.
  * The last two are kept for the actor itself alone: a peer's refusal counts only on the probed object. A refusal of any
  * other object says nothing about the probe and reaches no reader.
  */
@@ -58,6 +59,20 @@ export interface RouteDenialFact {
   readonly served: ObservedExchangeFact
 }
 
+/**
+ * A `403` to one persona on a REST read naming no object at all, which the run never recorded served to anyone. The bare
+ * refusal is the whole fact: no existence question arises without an object, and no anti-forgery token on a read.
+ */
+export interface UnpairedDenialFact {
+  readonly kind: 'unpaired_denial'
+  readonly method: string
+  readonly routeTemplate: string
+  readonly refused: ObservedExchangeFact
+}
+
+/** One recorded refusal, with or without another persona's answer beside it. */
+export type SiblingDenialFact = RouteDenialFact | UnpairedDenialFact
+
 /** A whole served read that names no object, of any persona (`actorIdentityReadsOf` picks the actor's own). */
 export interface IdentityReadFact {
   readonly kind: 'identity_read'
@@ -65,7 +80,7 @@ export interface IdentityReadFact {
 }
 
 /** One fact the run recorded beside a lead's own exchanges, as the review intake carries it. */
-export type ObservedDenialFact = RouteDenialFact | IdentityReadFact
+export type ObservedDenialFact = SiblingDenialFact | IdentityReadFact
 
 export interface CaseLead {
   readonly method: string
@@ -89,7 +104,7 @@ export type DenialScope = 'same_object' | 'parent_object' | 'collection_or_role'
 export interface SelectedDenial {
   /** The restriction this denial shows: a later refusal under the same key adds nothing to the case file. */
   readonly key: string
-  readonly d: RouteDenialFact
+  readonly d: SiblingDenialFact
   readonly outcome: WithheldOutcome
   readonly refusedParty: RefusedParty
   readonly scope: DenialScope
@@ -140,6 +155,7 @@ export function probeObjectSiblingDenied(
   return observedDenials.some(
     d =>
       d.kind !== 'identity_read' &&
+      d.kind !== 'unpaired_denial' &&
       d.refused.persona.handle === probe.actorPersona &&
       outcomeIsAuthDenial(foldStatus(d.refused.status)) &&
       isSameObjectDenial(d.routeTemplate, d.refused, d.served) &&
@@ -184,7 +200,7 @@ function answeredReferencesOf(
 function scopeReaderOf(
   lead: CaseLead | RoutedCaseLead,
   probe: KisFact,
-): (d: RouteDenialFact, outcome: WithheldOutcome, party: RefusedParty) => DenialScope | null {
+): (d: SiblingDenialFact, outcome: WithheldOutcome, party: RefusedParty) => DenialScope | null {
   const probed = probedObjectOfLead(lead, probe)
   const references = answeredReferencesOf(probe)
   const isAnsweredParent = ({ bindings, innermost }: RequestObject): boolean => {
@@ -197,6 +213,14 @@ function scopeReaderOf(
   }
   return (d, outcome, party) => {
     const refused = requestObjectOf(d.routeTemplate, d.refused.path)
+    if (d.kind === 'unpaired_denial')
+      return party === 'self' &&
+        foldStatus(d.refused.status).kind === 'forbidden' &&
+        refused.bindings.size === 0 &&
+        sharesResourceSegment(templateOf(lead), d.routeTemplate)
+        ? 'collection_or_role'
+        : null
+    if (!isSameObjectDenial(d.routeTemplate, d.refused, d.served)) return null
     if (namesSameObject(probed, refused)) return 'same_object'
     if (party === 'peer') return null
     // The other way round: the probe names the refused request's own object on its way to its own.
@@ -215,7 +239,7 @@ function scopeReaderOf(
       case 'object_denial':
         return null
       default:
-        return assertNever(d.kind, 'RouteDenialFact')
+        return assertNever(d, 'RouteDenialFact')
     }
   }
 }
@@ -244,7 +268,6 @@ function selectDenials(
     const outcome = denialOutcomeOf(d.refused.status)
     const refusedParty = partyOf(d.refused.persona)
     if (outcome === null || refusedParty === null) continue
-    if (!isSameObjectDenial(d.routeTemplate, d.refused, d.served)) continue
     const scope = scopeOf(d, outcome, refusedParty)
     if (scope === null) continue
     const { handle } = d.refused.persona

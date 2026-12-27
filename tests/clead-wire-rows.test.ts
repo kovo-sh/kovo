@@ -21,6 +21,7 @@ import {
   type LeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { pairedDenials } from './helpers/paired-denials.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
 import {
@@ -303,14 +304,16 @@ describe('sibling denials of one multiplexed endpoint', () => {
     pathTemplate => ({ origin: ORIGIN, method: 'POST', pathTemplate }),
   )
   const denialsFor = (pathTemplate: string, hits: readonly Hit[]) =>
-    observedDenialIndexOf({
-      flips: NO_RUN_AUTHORITY.flips,
-      rows: wireRowsOf(hits),
-      routes,
-      personas: PERSONAS,
-    })({
-      ...{ origin: ORIGIN, method: 'POST', pathTemplate },
-    }).map(d => `${d.routeTemplate} ${d.refused.persona.handle}>${d.served.persona.handle}`)
+    pairedDenials(
+      observedDenialIndexOf({
+        flips: NO_RUN_AUTHORITY.flips,
+        rows: wireRowsOf(hits),
+        routes,
+        personas: PERSONAS,
+      })({
+        ...{ origin: ORIGIN, method: 'POST', pathTemplate },
+      }),
+    ).map(d => `${d.routeTemplate} ${d.refused.persona.handle}>${d.served.persona.handle}`)
 
   test('TP: each call binds its own route, and only the lead own call is left out', () => {
     assert.deepEqual(denialsFor('/graphql#gql:query:invoice', WITNESSED), [
