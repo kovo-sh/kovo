@@ -72,7 +72,10 @@ function sandbox(name: string) {
   const shim = join(bin, 'git')
   writeFileSync(
     shim,
-    `#!/bin/sh\necho "$(date +%s%3N) $*" >> '${gitLog}'\nexec '${realGit}' "$@"\n`,
+    `#!/bin/sh
+printf '%s\\t%s\\t%s\\n' "$(date +%s%3N)" "$(cat '${state}'/main-fetch/*.json 2>/dev/null)" "$*" >> '${gitLog}'
+exec '${realGit}' "$@"
+`,
   )
   chmodSync(shim, 0o755)
   writeFileSync(gitLog, '')
@@ -98,11 +101,15 @@ process.exit(await failFastDispatchQueue([branch], deps, s => awaitDispatchQueue
     const run = startForTest(t, process.execPath, args, { cwd: dir, env: env as NodeJS.ProcessEnv })
     return { ...run, parked: () => run.output().includes('QUEUE_WAIT') }
   }
+  /** Every git call: when it ran, and the shared fetch stamp it saw on disk (the previous fetch's, for a fetch). */
   const calls = () =>
     readFileSync(gitLog, 'utf8')
       .split('\n')
       .filter(Boolean)
-      .map(l => ({ at: Number(l.split(' ')[0]), fetch: l.includes(' fetch '), line: l }))
+      .map(l => {
+        const [at, stamp = '', line = ''] = l.split('\t')
+        return { at: Number(at), stamp, fetch: line.includes('fetch origin main'), line }
+      })
   return { repo, origin, state, env, gitLog, git, start, calls }
 }
 
@@ -114,24 +121,30 @@ describe('idle --after-branch waiters', () => {
     await until('20 parked waiters', 60_000, () => waiters.every(w => w.parked()))
     // Every waiter judges twice, the second time with the tip it saw off main. The ancestry read ends a judgment, so the
     // quiet window opens after the last one, however late a loaded host lets a waiter poll.
-    const judged = () => s.calls().filter(c => c.line.includes(' merge-base ')).length
+    const judged = () => s.calls().filter(c => c.line.includes('merge-base ')).length
     await until('every waiter has judged twice', 60_000, () => judged() >= 2 * waiters.length)
     writeFileSync(s.gitLog, '')
-    await sleep(3 * pollMs)
-    const calls = s.calls()
+    // The window closes on the fourth safety fetch, not on a clock: a loaded host may stall every waiter, or one fetch,
+    // for longer than any fixed sleep. Four fetches span three windows, longer than every waiter's longest poll.
+    const fetches = () => s.calls().filter(c => c.fetch)
+    await until('the safety fetch keeps running', 60_000, () => fetches().length >= 4)
     assert.deepEqual(
-      calls.filter(c => !c.fetch).map(c => c.line),
+      s
+        .calls()
+        .filter(c => !c.fetch)
+        .map(c => c.line),
       [],
       'nothing moved: git is asked nothing',
     )
-    assert.ok(calls.length >= 2, `the safety fetch still runs: ${calls.length}`)
+    // Measured from the start the previous fetch recorded, so a slowly spawned git child never shortens a window.
     const windowMs = pollMs * JITTER_FLOOR
-    const gaps = calls.slice(1).map((c, i) => c.at - calls[i]!.at)
-    // 100 ms: the shim stamps when the child starts, a moment after the fetch window does.
+    const seen = fetches()
+    const ages = seen.map(c => c.at - (JSON.parse(c.stamp) as { startedAt: number }).startedAt)
     assert.ok(
-      gaps.every(g => g > windowMs - 100),
-      `one fetch per ${windowMs} ms window: gaps ${gaps.join(',')}`,
+      ages.every(age => age >= windowMs),
+      `one fetch per ${windowMs} ms window: stamp ages ${ages.join(',')}`,
     )
+    assert.equal(new Set(seen.map(c => c.stamp)).size, seen.length, 'one fetch per expired stamp')
   })
 
   it('a landing wakes its waiter within 2 s of a one-minute poll, and only that one', async t => {
