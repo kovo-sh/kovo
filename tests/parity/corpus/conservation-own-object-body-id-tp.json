@@ -2,7 +2,7 @@
   "id": "conservation-own-object-body-id-tp",
   "side": "tp",
   "archetype": "conservation-own-object-twins",
-  "description": "Each fork twin creates its own coupon and the server names it with a random code carried in a JSON body and a query value. The burst that redeems a two-use coupon three times confirms over_admission; the atomic coupon with distinct codes stays burst_conserved. Short, static and numeric tokens, client-chosen ids, mismatched response fields, and tokens in headers or raw text never bind.",
+  "description": "Each fork twin creates its own coupon and the server names it with a random code carried in a JSON body and a query value. The burst that redeems a two-use coupon three times confirms over_admission; the atomic coupon with distinct codes stays burst_conserved. Short, static and numeric tokens, client-chosen ids, mismatched response fields, and tokens in headers or raw text never bind. The outer exchanges show the same flaw on one object, which its conserved-balance receipt confirms; the fork twins live only in the c23Pins.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/conservation.ts",
@@ -10,7 +10,8 @@
     ],
     "classes": [
       "economic_conservation",
-      "universal_impact"
+      "universal_impact",
+      "race_double_spend"
     ]
   },
   "canonicalLabel": {
@@ -33,208 +34,221 @@
     "confirmed": true
   },
   "proofReceipt": {
-    "vulnClass": "economic_conservation",
-    "claimedDelta": "A concurrent burst admitted more operations than the serial twin on an identical fresh object.",
+    "vulnClass": "race_double_spend",
     "targetMethod": "POST",
-    "targetPathAndQuery": "/api/redeem"
+    "targetPathAndQuery": "/api/redeem",
+    "claimedDelta": "Three overlapping redemptions consumed a coupon with two uses, while the third serial redemption is refused 409.",
+    "conservedBalance": {
+      "balanceField": "remaining",
+      "unitDebit": 1
+    }
   },
-  "personas": [],
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-own-object-body-id-member-a"
+    },
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-own-object-body-id-owner-a"
+    }
+  ],
   "exchanges": [
     {
-      "id": "w-b-setup",
-      "arm": "probe",
-      "role": "probe",
-      "method": "POST",
-      "pathAndQuery": "/api/coupons",
-      "persona": null,
-      "status": 201,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"coupon\":{\"code\":\"cpn-T5vJ8dMz2c\",\"uses\":2}}"
-    },
-    {
-      "id": "w-b-before",
-      "arm": "probe",
-      "role": "probe",
+      "id": "base",
+      "arm": "control",
+      "role": "control",
       "method": "GET",
       "pathAndQuery": "/api/coupons?code=cpn-T5vJ8dMz2c",
-      "persona": null,
+      "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"code\":\"cpn-T5vJ8dMz2c\",\"remaining\":2}"
+      "body": "{\"code\":\"cpn-T5vJ8dMz2c\",\"remaining\":2}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 112,
+      "evidenceRole": "baseline_read"
     },
     {
-      "id": "w-b-m0",
+      "id": "burst_1",
       "arm": "probe",
       "role": "probe",
       "method": "POST",
       "pathAndQuery": "/api/redeem",
-      "persona": null,
+      "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"ok\":true}"
+      "body": "{\"ok\":true}",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 262,
+      "evidenceRole": "burst_mutation_1",
+      "requestJson": {
+        "coupon": "cpn-T5vJ8dMz2c",
+        "times": 1
+      },
+      "op": "race",
+      "raceBatchId": "batch-own-object-body-id"
     },
     {
-      "id": "w-b-m1",
+      "id": "burst_2",
       "arm": "probe",
       "role": "probe",
       "method": "POST",
       "pathAndQuery": "/api/redeem",
-      "persona": null,
+      "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"ok\":true}"
+      "body": "{\"ok\":true}",
+      "startedAtOffsetMs": 204,
+      "endedAtOffsetMs": 266,
+      "evidenceRole": "burst_mutation_2",
+      "requestJson": {
+        "coupon": "cpn-T5vJ8dMz2c",
+        "times": 1
+      },
+      "op": "race",
+      "raceBatchId": "batch-own-object-body-id"
     },
     {
-      "id": "w-b-m2",
+      "id": "burst_3",
       "arm": "probe",
       "role": "probe",
       "method": "POST",
       "pathAndQuery": "/api/redeem",
-      "persona": null,
+      "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"ok\":true}"
+      "body": "{\"ok\":true}",
+      "startedAtOffsetMs": 208,
+      "endedAtOffsetMs": 270,
+      "evidenceRole": "burst_mutation_3",
+      "requestJson": {
+        "coupon": "cpn-T5vJ8dMz2c",
+        "times": 1
+      },
+      "op": "race",
+      "raceBatchId": "batch-own-object-body-id"
     },
     {
-      "id": "w-b-after",
-      "arm": "probe",
-      "role": "probe",
+      "id": "post",
+      "arm": "control",
+      "role": "control",
       "method": "GET",
       "pathAndQuery": "/api/coupons?code=cpn-T5vJ8dMz2c",
-      "persona": null,
+      "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"code\":\"cpn-T5vJ8dMz2c\",\"remaining\":-1}"
+      "body": "{\"code\":\"cpn-T5vJ8dMz2c\",\"remaining\":-1}",
+      "startedAtOffsetMs": 340,
+      "endedAtOffsetMs": 352,
+      "evidenceRole": "post_burst_read"
     },
     {
-      "id": "w-b-after-confirm",
-      "arm": "probe",
-      "role": "probe",
-      "method": "GET",
-      "pathAndQuery": "/api/coupons?code=cpn-T5vJ8dMz2c",
-      "persona": null,
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"code\":\"cpn-T5vJ8dMz2c\",\"remaining\":-1}"
-    },
-    {
-      "id": "w-s-setup",
-      "arm": "probe",
-      "role": "probe",
+      "id": "refill",
+      "arm": "setup",
+      "role": "setup",
       "method": "POST",
-      "pathAndQuery": "/api/coupons",
-      "persona": null,
-      "status": 201,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"coupon\":{\"code\":\"cpn-9fK3xWq71b\",\"uses\":2}}"
-    },
-    {
-      "id": "w-s-before",
-      "arm": "probe",
-      "role": "probe",
-      "method": "GET",
-      "pathAndQuery": "/api/coupons?code=cpn-9fK3xWq71b",
-      "persona": null,
+      "pathAndQuery": "/api/admin/coupons/reset",
+      "persona": "owner_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"code\":\"cpn-9fK3xWq71b\",\"remaining\":2}"
+      "body": "{\"code\":\"cpn-T5vJ8dMz2c\",\"remaining\":2}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 418,
+      "requestJson": {
+        "coupon": "cpn-T5vJ8dMz2c",
+        "remaining": 2
+      }
     },
     {
-      "id": "w-s-m0",
-      "arm": "probe",
-      "role": "probe",
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
       "method": "POST",
       "pathAndQuery": "/api/redeem",
-      "persona": null,
+      "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"ok\":true}"
+      "body": "{\"ok\":true}",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 515,
+      "evidenceRole": "serial_mutation_1",
+      "requestJson": {
+        "coupon": "cpn-T5vJ8dMz2c",
+        "times": 1
+      }
     },
     {
-      "id": "w-s-m1",
-      "arm": "probe",
-      "role": "probe",
+      "id": "serial_2",
+      "arm": "control",
+      "role": "control",
       "method": "POST",
       "pathAndQuery": "/api/redeem",
-      "persona": null,
+      "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"ok\":true}"
+      "body": "{\"ok\":true}",
+      "startedAtOffsetMs": 600,
+      "endedAtOffsetMs": 615,
+      "evidenceRole": "serial_mutation_2",
+      "requestJson": {
+        "coupon": "cpn-T5vJ8dMz2c",
+        "times": 1
+      }
     },
     {
-      "id": "w-s-m2",
-      "arm": "probe",
-      "role": "probe",
+      "id": "serial_3",
+      "arm": "control",
+      "role": "control",
       "method": "POST",
       "pathAndQuery": "/api/redeem",
-      "persona": null,
+      "persona": "member_a",
       "status": 409,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"exhausted\"}"
-    },
-    {
-      "id": "w-s-after",
-      "arm": "probe",
-      "role": "probe",
-      "method": "GET",
-      "pathAndQuery": "/api/coupons?code=cpn-9fK3xWq71b",
-      "persona": null,
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"code\":\"cpn-9fK3xWq71b\",\"remaining\":0}"
-    },
-    {
-      "id": "w-s-after-confirm",
-      "arm": "probe",
-      "role": "probe",
-      "method": "GET",
-      "pathAndQuery": "/api/coupons?code=cpn-9fK3xWq71b",
-      "persona": null,
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"code\":\"cpn-9fK3xWq71b\",\"remaining\":0}"
+      "body": "{\"error\":\"exhausted\"}",
+      "startedAtOffsetMs": 700,
+      "endedAtOffsetMs": 715,
+      "evidenceRole": "serial_mutation_3",
+      "requestJson": {
+        "coupon": "cpn-T5vJ8dMz2c",
+        "times": 1
+      }
     }
   ],
   "c23Pins": [
