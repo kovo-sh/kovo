@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts",
-      "src/server/kernel/causal/adapters/auth-bypass-content-witness.ts"
+      "src/server/kernel/causal/adapters/auth-bypass-content-witness.ts",
+      "src/server/kernel/receipts/auth-bypass-receipt.ts"
     ],
     "classes": [
       "auth_bypass"
