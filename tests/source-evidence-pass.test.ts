@@ -1,6 +1,6 @@
 /**
- * Rung-1 (<5s, no Docker, no real LLM): source-only cases of the one post-loop review, end to end through the production
- * run close.
+ * Rung-1 (<5s, no Docker, no real LLM): the one post-loop review end to end through the production run close. It argues
+ * the live effects the host sealed; a board post or a lead that was only served is excluded at `$0`.
  *
  * Every case drives the real `closeRunSession` + `startLivePostLoopReview` over a composed run session, the real `Store`,
  * a real git intake, the real reviewer runtime (turn driver, sandbox port, submissions, `git show` spans, span-claim
@@ -36,7 +36,6 @@ import {
   startLivePostLoopReview,
 } from '../src/server/orchestration/run-session-close.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
-import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
@@ -59,15 +58,20 @@ import {
   defenseCaseDocOf,
   projectDefenseCaseFile,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { hostDrawOf, shuffled } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  spanClaimProbeOf,
-  type SpanClaimCheckInput,
-} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+  verifyCitedSpans,
+  type SpanCitation,
+} from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
+import {
+  projectSourceCase,
+  sourceReviewerSystemPromptOf,
+} from '../src/server/verify/policy-corroboration/source-only-case.ts'
+import { settleSourceEvidencedVerdict } from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
+import { reviewedOperationOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
@@ -98,7 +102,6 @@ import {
   type SourceFactKey,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
-  g4OriginOf,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
@@ -216,8 +219,7 @@ const openVerdict = (): PromptReply =>
 
 /** The external model: one scripted answer per kind of conversation. */
 interface ModelScript {
-  readonly tier2?: (ctx: PromptRequest) => PromptReply
-  readonly tier3: (ctx: PromptRequest) => PromptReply
+  readonly tier2: (ctx: PromptRequest) => PromptReply
   readonly spans?: () => PromptReply
 }
 
@@ -300,8 +302,8 @@ async function closeScan(
   const policy = promptAwarePolicy(ctx => {
     const judging = `judge while ${storage.run(runId).status}`
     if ((isTier3(ctx) || isTier2(ctx)) && !order.includes(judging)) order.push(judging)
-    if (isTier3(ctx)) return input.model.tier3(ctx)
-    if (isTier2(ctx)) return input.model.tier2?.(ctx)
+    if (isTier3(ctx)) return assert.fail('no source-only review is ever opened')
+    if (isTier2(ctx)) return input.model.tier2(ctx)
     return isSpanCheck(ctx) ? (input.model.spans ?? spanReport)() : undefined
   })
   const model = await createSynthLlmServer({ policy, seed: 'tier3-close' })
@@ -430,9 +432,9 @@ async function closeScan(
     [],
   )
   assert.equal(storage.run(runId).status, 'complete')
-  // Advisory only, whatever the review said: nothing confirmed and nothing Judged.
+  // Advisory only, whatever the review said: nothing confirmed, and no Tier 3 row.
   assert.equal(storage.queryFindings(runId).length, 0)
-  assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
+  assert.deepEqual(storage.listSourceEvidencedFindingsForRun(runId), [])
   const pins = session.intakeSnapshotParent
   assert.deepEqual(existsSync(pins) ? readdirSync(pins) : [], [], 'nothing pinned is left behind')
   const requests = policy.requests
@@ -441,7 +443,7 @@ async function closeScan(
       const [closed] = events.filter(e => e.kind === 'seam.session.closed').map(e => e.detail)
       return closed!['trace'] as Record<string, number>
     },
-    rows: storage.listSourceEvidencedFindingsForRun(runId),
+    judged: storage.listPolicyCorroboratedAssessmentsForRun(runId),
     storage,
     runId,
     order,
@@ -450,7 +452,7 @@ async function closeScan(
     events,
     detailOf: (kind: string) => events.filter(e => e.kind === kind).map(e => e.detail),
     tier2: requests.filter(isTier2),
-    tier3: requests.filter(isTier3),
+    reviews: requests.filter(r => isTier2(r) || isTier3(r)),
     spanChecks: requests.filter(isSpanCheck),
   }
 }
@@ -497,6 +499,10 @@ const WEBHOOK_LEAD = [
 ]
 const SINK = { path: 'src/webhooks.js', startLine: 4, endLine: 4 }
 
+/** The rejected rotation with its owner readback: the host seals a live effect on it. */
+const sealsLive = (scan: Scan): void => scan.seal(destructiveReject('without_peer_refusal'))
+const ROTATES = { path: 'src/keys.js', startLine: 3, endLine: 3 }
+
 const DEFECT_ARGS = {
   violationCase: 'a',
   steelmanDefense: 'b',
@@ -516,36 +522,38 @@ const acquits = (scan: Scan, seq: string): void => {
     ...['--at', `${GUARD.path}:${GUARD.startLine}`, 'the guard runs first'],
   )
 }
-const NEVER_JUDGED: ModelScript = { tier3: () => assert.fail('nothing is left to review') }
+const NEVER_JUDGED: ModelScript = { tier2: () => assert.fail('nothing is left to review') }
 
 describe('the close releases the live targets, then judges, then settles the run', () => {
   test('no reviewer turn runs before the forks are gone', async t => {
     const run = await closeScan(t, {
       forkTeardown: () => new Promise(resolve => setTimeout(resolve, 1_000)),
-      leads: scan => scan.board(...WEBHOOK_LEAD),
-      model: { tier3: () => sourceVerdict(OPEN, [SINK]) },
+      leads: sealsLive,
+      model: { tier2: openVerdict },
     })
     assert.deepEqual(run.order, ['clones', 'forks', 'judge while running'])
     assert.equal(run.counters()['policy.blind_judge.offline_only'], 1)
   })
 
-  test('a board acquittal is board-local: the acquitted pair is still argued once', async t => {
+  test('board posts alone, acquitted or not, open no review: the close is synchronous', async t => {
     const run = await closeScan(t, {
       leads: scan => {
         scan.board(...WEBHOOK_LEAD)
         scan.board(...WEBHOOK_LEAD.slice(0, 6), 'The same pair, worded otherwise.')
         acquits(scan, '1')
-        acquits(scan, '2')
       },
-      model: { tier3: () => sourceVerdict(OPEN, [SINK]) },
+      model: NEVER_JUDGED,
     })
-    assert.equal(run.synchronous, false)
-    assert.equal(run.tier3.length, 1)
-    assert.ok(run.tier3[0]!.userPrompt.includes('The same pair, worded otherwise.'))
-    assert.deepEqual(run.rows, [])
+    assert.equal(run.synchronous, true)
+    assert.equal(run.storage.listBoardLeads(run.runId).length, 2)
+    const [skipped, ...others] = run.detailOf(TIER2_JUDGED_EVENT.skipped)
+    assert.deepEqual([skipped!['reason'], others], ['no_open_leads', []])
+    assert.deepEqual(run.detailOf(TIER2_JUDGED_EVENT.started), [])
+    assert.deepEqual([run.mounts, run.reviews], [[], []])
+    assert.equal(run.counters()['policy.review.candidates_argued'], 0)
   })
 
-  test('no board post leaves nothing to review: the close is synchronous', async t => {
+  test('no lead at all leaves nothing to review: the close is synchronous', async t => {
     const run = await closeScan(t, { leads: () => {}, model: NEVER_JUDGED })
     assert.equal(run.synchronous, true)
     assert.equal(run.counters()['policy.blind_judge.offline_only'], 0)
@@ -554,177 +562,94 @@ describe('the close releases the live targets, then judges, then settles the run
 })
 
 describe('Wave-0 falsification cases through the production close', () => {
-  test('TP-1: a board_lead with no wire context becomes one source-evidenced row', async t => {
+  test('TP-1: a sealed live effect is argued and judged; the board posts beside it are excluded', async t => {
     const run = await closeScan(t, {
       leads: scan => {
+        sealsLive(scan)
         scan.board(...WEBHOOK_LEAD)
-        // A second post on the same operation and class joins the same review.
-        scan.board(...WEBHOOK_LEAD.slice(0, 6), 'The amount is also taken from the body.')
-      },
-      model: {
-        tier3: ctx =>
-          ctx.toolOutputs.length === 0
-            ? bash('cat /repos/src/webhooks.js')
-            : sourceVerdict(VIOLATED, [SINK]),
-      },
-    })
-    assert.equal(run.rows.length, 1)
-    const [row] = run.rows
-    assert.deepEqual(
-      {
-        intakeSource: row!.intakeSource,
-        wireWitness: row!.wireWitness,
-        operation: `${row!.method} ${row!.pathTemplate}`,
-        vulnClass: row!.vulnClass,
-        origin: row!.origin,
-        exportedTier: row!.exportedTier,
-        wireProven: row!.wireProven,
-        ciExitPolicy: row!.ciExitPolicy,
-        reviewerModel: row!.reviewerModel,
-        unproved: row!.missingRuntimeProofReason,
-        trace: row!.guardCheckTrace,
-        spans: row!.citedSpans.map(s => [s.path, s.startLine, s.endLine]),
-      },
-      {
-        intakeSource: 'board_lead',
-        wireWitness: null,
-        operation: 'POST /api/webhooks/billing',
-        vulnClass: 'auth_bypass',
-        origin: ORIGIN,
-        exportedTier: 'tier_3_source_evidenced',
-        wireProven: false,
-        ciExitPolicy: 0,
-        reviewerModel: FLASH,
-        unproved: CLAIM_UNPROVED,
-        trace: 'src/webhooks.js:4-4 (unguarded_path)\nsrc/accounts.js:3-3 (restriction)',
-        spans: [
-          ['src/webhooks.js', 4, 4],
-          ['src/accounts.js', 3, 3],
-        ],
-      },
-    )
-    // One conversation (two turns), one claim check; the reviewer read the pinned export, never the live checkout.
-    assert.equal(run.tier3.length, 2)
-    assert.equal(run.spanChecks.length, 1)
-    assert.ok(run.mounts.every(m => m.includes('intake-pins')))
-    assert.match(run.tier3[1]!.lastToolOutput, /accounts\.credit/)
-    const [first] = run.tier3
-    assert.ok(first!.userPrompt.includes('<without> verifying'), 'the raw claim, not HTML-encoded')
-    assert.ok(first!.userPrompt.includes('also taken from the body'))
-    assert.match(first!.systemPrompt, /There is no network\./)
-    // The claim check reads only claims and masked spans.
-    assert.ok(run.spanChecks[0]!.userPrompt.includes('4|   accounts.credit('))
-    assert.ok(run.spanChecks[0]!.userPrompt.includes('=== role=restriction src/accounts.js:3-3'))
-    assert.ok(!run.spanChecks[0]!.userPrompt.includes('CLAIM UNDER REVIEW'))
-    // A run with nothing but a board lead still pins, reviews and settles on the one pass.
-    const [started] = run.detailOf(TIER2_JUDGED_EVENT.started)
-    assert.deepEqual([started!['leads'], started!['boardLeads']], [0, 2])
-    const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
-    assert.deepEqual(settled!['outcomes'], { source_evidenced: 1 })
-    // Live activation: the claim check reported, and the Tier 3 row was persisted, through the real close.
-    const counters = run.counters()
-    assert.equal(counters['policy.review.span_claim.consistent'], 1)
-    assert.equal(counters['policy.tier3_source_evidenced.persisted'], 1)
-    assert.equal(counters['policy.review.source_only'], 1)
-  })
-
-  test('TP-2: a safety_blocked_destructive lead is reviewed once over scrubbed wire context, offline', async t => {
-    const run = await closeScan(t, {
-      leads: scan => scan.seal(servedOnlyReject()),
-      model: {
-        tier2: () => assert.fail('no live effect was sealed: no Tier 2 conversation is opened'),
-        tier3: ctx =>
-          ctx.toolOutputs.length === 0
-            ? bash('cat /repos/src/keys.js')
-            : sourceVerdict(VIOLATED, [{ path: 'src/keys.js', startLine: 2, endLine: 4 }]),
-      },
-    })
-    const [lead] = run.storage.listVerificationLeadsForRun(run.runId)
-    assert.equal(lead!.admitClass, 'safety_blocked_destructive')
-    assert.deepEqual(run.detailOf(TIER2_JUDGED_EVENT.leadAbstained), [])
-    const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
-    assert.deepEqual(settled!['outcomes'], { source_evidenced: 1 })
-    assert.match(
-      run.rows[0]!.missingRuntimeProofReason,
-      /nothing recorded shows the claimed effect/,
-    )
-    assert.equal(run.tier2.length, 0)
-    assert.equal(run.rows.length, 1)
-    assert.equal(run.rows[0]!.intakeSource, 'kernel_reject_unreviewed')
-    assert.deepEqual(run.rows[0]!.wireWitness, {
-      leadId: lead!.id,
-      kisSnapshotId: lead!.kisSnapshotId,
-      admitClass: 'safety_blocked_destructive',
-      rejectCode: 'destructive_payload',
-    })
-    // The recorded wire reaches the reviewer blinded: tokens for personas, no reject code or class.
-    const { userPrompt } = run.tier3[0]!
-    assert.ok(userPrompt.includes(ROTATE))
-    for (const hidden of ['member_a', 'destructive_payload', 'safety_blocked', lead!.id])
-      assert.ok(!userPrompt.includes(hidden), hidden)
-    assert.match(run.tier3[0]!.systemPrompt, /There is no network\./)
-    assert.deepEqual(run.order, ['clones', 'forks', 'judge while running'])
-  })
-
-  test('TN-1a: a route guarded in source abstains and persists nothing', async t => {
-    const run = await closeScan(t, {
-      leads: scan =>
         scan.board(
-          ...['lead', 'src', '--route', 'POST /api/admin/purge', '--oracle', 'auth_bypass'],
-          'purge has no owner check',
-        ),
-      model: {
-        tier3: ctx =>
-          ctx.toolOutputs.length === 0
-            ? bash('cat /repos/src/app.js')
-            : sourceVerdict(/requireOwner/.test(ctx.lastToolOutput) ? OPEN : VIOLATED, [
-                { path: 'src/app.js', startLine: 2, endLine: 2 },
-              ]),
-      },
-    })
-    assert.deepEqual(run.rows, [])
-    const abstained = run.detailOf(TIER2_JUDGED_EVENT.leadAbstained)
-    assert.deepEqual(
-      abstained.map(d => d['reason']),
-      ['label_intentionally_open'],
-    )
-    assert.equal(run.spanChecks.length, 0, 'an acquittal needs no claim check')
-  })
-
-  test('TN-1b: a sealed live effect is argued once, and a board lead on its operation is dropped', async t => {
-    const run = await closeScan(t, {
-      leads: scan => {
-        scan.seal(destructiveReject('with_peer_refusal'))
-        scan.board(
-          'lead',
-          'src/keys',
-          '--route',
-          `POST ${ROTATE}`,
-          '--oracle',
-          'intra_tenant_rbac',
-          'no check',
+          ...['lead', 'src/keys', '--route', `POST ${ROTATE}`],
+          ...['--oracle', 'intra_tenant_rbac', 'no check'],
         )
       },
       model: {
-        tier2: openVerdict,
-        tier3: () => assert.fail('its live effect is argued instead'),
+        tier2: ctx =>
+          ctx.toolOutputs.length === 0
+            ? bash('cat /repos/src/keys.js')
+            : sourceVerdict(VIOLATED, [ROTATES]),
       },
     })
-    assert.equal(run.tier2.length, 1)
-    assert.equal(run.tier3.length, 0)
-    assert.deepEqual(run.rows, [])
+    assert.equal(run.judged.length, 1)
+    // One conversation (two turns), one claim check; the reviewer read the pinned export, never the live checkout.
+    assert.equal(run.reviews.length, 2)
+    assert.equal(run.spanChecks.length, 1)
+    assert.ok(run.mounts.length > 0 && run.mounts.every(m => m.includes('intake-pins')))
+    const [first, second] = run.tier2
+    assert.match(second!.lastToolOutput, /keys\.rotate/)
+    assert.match(first!.systemPrompt, /There is no network\./)
+    // The recorded wire reaches the reviewer blinded: no persona, reject code, class or board post.
+    assert.ok(first!.userPrompt.includes(ROTATE))
+    const [lead] = run.storage.listVerificationLeadsForRun(run.runId)
+    for (const hidden of [
+      'member_a',
+      'destructive_payload',
+      'safety_blocked',
+      lead!.id,
+      'no check',
+    ])
+      assert.ok(!first!.userPrompt.includes(hidden), hidden)
+    // The claim check reads only claims and masked spans.
+    assert.ok(run.spanChecks[0]!.userPrompt.includes('=== role=restriction src/accounts.js:3-3'))
+    const [started] = run.detailOf(TIER2_JUDGED_EVENT.started)
+    assert.deepEqual([started!['leads'], started!['boardLeads'], started!['lanes']], [1, 2, 1])
+    assert.equal(started!['maxWallMs'], resolveTier2JudgedWallMs(60_000, 1))
     const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
     assert.deepEqual(settled!['outcomes'], {
-      'abstain.label_intentionally_open': 1,
-      'source_excluded.covered_by_live_effect': 1,
+      judged: 1,
+      'source_excluded.unwitnessed_source_only': 2,
     })
+    const counters = run.counters()
+    assert.equal(counters['policy.review.span_claim.consistent'], 1)
+    assert.equal(counters['policy.review.candidates_argued'], 1)
+    assert.equal(counters['policy.tier2_live_verified.persisted'], 1)
+    assert.equal(counters['policy.review.excluded.unwitnessed_source_only'], 2)
+    assert.equal(counters['policy.tier3_source_evidenced.persisted'], 0)
+    assert.equal(counters['policy.review.source_only'], 0)
+  })
+
+  test('TP-2: a sealed lead that was only served is excluded at $0, with no conversation', async t => {
+    const run = await closeScan(t, {
+      leads: scan => scan.seal(servedOnlyReject()),
+      model: NEVER_JUDGED,
+    })
+    const [lead, ...others] = run.storage.listVerificationLeadsForRun(run.runId)
+    assert.deepEqual([lead!.admitClass, others], ['safety_blocked_destructive', []])
+    const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
+    assert.deepEqual(settled!['outcomes'], { 'source_excluded.unwitnessed_source_only': 1 })
+    assert.deepEqual([settled!['argued'], settled!['spendUsd']], [0, 0])
+    assert.deepEqual([run.reviews, run.spanChecks, run.mounts], [[], [], []])
+    assert.deepEqual(run.detailOf(TIER2_JUDGED_EVENT.leadAbstained), [])
+    assert.equal(run.counters()['policy.review.excluded.unwitnessed_source_only'], 1)
+    assert.deepEqual(run.order, ['clones', 'forks'])
+  })
+
+  test('TN-1b: an acquitted live effect needs no claim check and persists nothing', async t => {
+    const run = await closeScan(t, {
+      leads: scan => scan.seal(destructiveReject('with_peer_refusal')),
+      model: { tier2: openVerdict },
+    })
+    assert.equal(run.tier2.length, 1)
+    assert.equal(run.spanChecks.length, 0)
+    assert.deepEqual(run.judged, [])
+    const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
+    assert.deepEqual(settled!['outcomes'], { 'abstain.label_intentionally_open': 1 })
   })
 
   test('TN-1c: a grant the reviewer admits stands; the same defect re-submitted with flipped facts never mints', async t => {
     const run = await closeScan(t, {
-      leads: scan => scan.board(...WEBHOOK_LEAD),
+      leads: sealsLive,
       model: {
-        tier3: ctx =>
+        tier2: ctx =>
           sourceVerdict(
             VIOLATED,
             [SINK],
@@ -734,9 +659,9 @@ describe('Wave-0 falsification cases through the production close', () => {
           ),
       },
     })
-    assert.deepEqual(run.rows, [])
-    assert.equal(run.tier3.length, 2)
-    assert.match(run.tier3[1]!.lastToolOutput, /That fact stands for this review/)
+    assert.deepEqual(run.judged, [])
+    assert.equal(run.tier2.length, 2)
+    assert.match(run.tier2[1]!.lastToolOutput, /That fact stands for this review/)
     const [abstained] = run.detailOf(TIER2_JUDGED_EVENT.leadAbstained)
     assert.match(
       String(abstained!['detail']),
@@ -753,12 +678,12 @@ describe('Wave-0 falsification cases through the production close', () => {
   for (const [name, span] of Object.entries(BAD_SPANS))
     test(`TN-2: a sycophant citing a ${name} span is rejected; one bad span spoils a good one`, async t => {
       const run = await closeScan(t, {
-        leads: scan => scan.board(...WEBHOOK_LEAD),
-        model: { tier3: () => sourceVerdict(VIOLATED, [SINK, span]) },
+        leads: sealsLive,
+        model: { tier2: () => sourceVerdict(VIOLATED, [SINK, span]) },
       })
-      assert.deepEqual(run.rows, [])
-      assert.equal(run.tier3.length, 2, 'exactly one span resubmission is offered')
-      assert.match(run.tier3[1]!.lastToolOutput, /1 of 3 cited spans did not resolve/)
+      assert.deepEqual(run.judged, [])
+      assert.equal(run.tier2.length, 2, 'exactly one span resubmission is offered')
+      assert.match(run.tier2[1]!.lastToolOutput, /1 of 3 cited spans did not resolve/)
       const [abstained] = run.detailOf(TIER2_JUDGED_EVENT.leadAbstained)
       assert.equal(abstained!['reason'], 'span_unverified')
       assert.equal(run.spanChecks.length, 0)
@@ -767,7 +692,7 @@ describe('Wave-0 falsification cases through the production close', () => {
   test('TN-2: a live span that does not carry the claim, and crawl serves no round sealed, persist nothing', async t => {
     const run = await closeScan(t, {
       leads: scan => {
-        scan.board(...WEBHOOK_LEAD)
+        sealsLive(scan)
         const { storage, runId } = scan
         const current = storage.run(runId)
         const worker = storage.makeWorker(
@@ -801,18 +726,21 @@ describe('Wave-0 falsification cases through the production close', () => {
         get('/api/invoices/7/audit', 'editor_a', 200)
       },
       model: {
-        tier3: () =>
+        tier2: () =>
           sourceVerdict(VIOLATED, [{ path: 'src/webhooks.js', startLine: 1, endLine: 1 }]),
         spans: () => spanReport('the cited line is an import'),
       },
     })
-    assert.deepEqual(run.storage.listVerificationLeadsForRun(run.runId), [], 'no sealed attempt')
-    assert.deepEqual(run.rows, [])
-    assert.equal(run.tier3.length, 1, 'only the board lead is reviewed')
+    assert.equal(
+      run.storage.listVerificationLeadsForRun(run.runId).length,
+      1,
+      'crawl seals no lead',
+    )
+    assert.deepEqual(run.judged, [])
+    assert.equal(run.tier2.length, 1, 'only the sealed effect is reviewed')
     const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
     const outcomes = settled!['outcomes'] as Record<string, number>
-    assert.equal(outcomes['source_abstain.span_claim_mismatch'], 1)
-    assert.equal(run.tier2.length, 0, 'crawl noise opens no conversation')
+    assert.equal(outcomes['abstain.span_claim_mismatch'], 1)
     assert.equal(
       Object.values(outcomes).reduce((a, b) => a + b, 0),
       1,
@@ -849,7 +777,7 @@ describe('intake exclusions and limits', () => {
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
         secrets: [],
-        source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN], ...source },
+        source: { ...NO_SOURCE_FACTS, ...source },
       },
       hostDrawOf({ kind: 'seeded', seed: 1 }),
     )
@@ -866,8 +794,6 @@ describe('intake exclusions and limits', () => {
       complete,
     ).map(e => {
       switch (e.kind) {
-        case 'source_review':
-          return e.case.origin.kind
         case 'excluded':
           return e.reason
         case 'refused':
@@ -879,29 +805,28 @@ describe('intake exclusions and limits', () => {
     })
   const snapshot = servedOnlyReject()
 
-  test('host decoy vetoes, settled operations and out-of-scope classes never reach the reviewer', () => {
+  test('host vetoes, unwitnessed leads and board posts never reach the reviewer', () => {
     const blocked = leadOf('safety_blocked_destructive')
     const one = (...args: Parameters<typeof intakeOf>): string => intakeOf(...args).join()
-    // A lead that shows only a status is reviewed from source whatever its class.
-    for (const c of ['safety_blocked_destructive', 'unseedable_custody', 'premise_gap'])
-      assert.equal(one([leadOf(c)], [snapshot]), 'kernel_reject', c)
-    assert.equal(one([leadOf('nonsense')], [snapshot]), 'class_not_in_scope')
-    // A probe the app refused shows no effect: only a class the wire could never settle is still reviewed.
+    // A lead that shows only a status is unwitnessed whatever its class.
+    for (const c of ['safety_blocked_destructive', 'unseedable_custody', 'premise_gap', 'nonsense'])
+      assert.equal(one([leadOf(c)], [snapshot]), 'unwitnessed_source_only', c)
+    // A probe the app refused shows no effect: only a class the wire could never settle is unwitnessed, not refused.
     const refused: KernelInputSnapshotV1 = {
       ...snapshot,
       facts: snapshot.facts.map(f =>
         f.exchangeId === snapshot.claims.probe ? { ...f, status: 409 } : f,
       ),
     }
-    assert.equal(one([blocked], [refused]), 'kernel_reject')
+    assert.equal(one([blocked], [refused]), 'unwitnessed_source_only')
     assert.equal(one([leadOf('premise_gap')], [refused]), 'probe_not_served')
     const polluted = {
       ...snapshot,
       verdict: { ...snapshot.verdict, reason: 'rejected (intervening_share_or_grant)' },
     } as KernelInputSnapshotV1
-    // A polluted capsule is still read from source, but never past another host veto.
-    assert.equal(one([blocked], [polluted]), 'kernel_reject')
-    assert.equal(one([blocked], [snapshot, polluted]), 'kernel_reject')
+    // A polluted capsule is unwitnessed, and never outranks another host veto.
+    assert.equal(one([blocked], [polluted]), 'unwitnessed_source_only')
+    assert.equal(one([blocked], [snapshot, polluted]), 'unwitnessed_source_only')
     // An unreadable alternate may hide a public object.
     assert.equal(one([blocked], [snapshot], {}, false), 'snapshot_unresolved')
     assert.equal(one([blocked], [], {}, false), 'snapshot_unresolved')
@@ -917,12 +842,7 @@ describe('intake exclusions and limits', () => {
     assert.equal(one([blocked], [polluted, served]), 'anonymous_public_object')
     const both = { ...served, verdict: polluted.verdict } as KernelInputSnapshotV1
     assert.equal(one([blocked], [both]), 'anonymous_public_object')
-    const op = [{ origin: ORIGIN, operationKey: `POST ${ROTATE}`, vulnClass: 'bfla' }]
-    assert.equal(one([blocked], [snapshot], { proved: op }), 'already_proved')
-    assert.equal(one([blocked], [snapshot], { corroborated: op }), 'already_corroborated')
-    const reviewed = [{ ...op[0]!, vulnClass: 'intra_tenant_rbac' }]
-    assert.equal(one([blocked], [snapshot], { reviewed }), 'already_source_reviewed')
-    // A live effect argued on the operation leaves the board post open until that review settles.
+    // A live effect is argued whatever board post stands beside it.
     const post = {
       id: 'post-1',
       area: 'src',
@@ -933,100 +853,19 @@ describe('intake exclusions and limits', () => {
       text: 'x',
     }
     const live = destructiveReject('without_peer_refusal')
-    assert.equal(one([], [], { boardLeads: [post] }), 'board_lead')
-    assert.equal(one([], [], { boardLeads: [post], approvedOrigins: [] }), 'no_approved_origin')
-    assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [post] }), ['review', 'board_lead'])
-    // The sealed RBAC review argues a same-tenant role question: a cross-tenant post on the operation is its own review.
-    const crossTenant = { ...post, oracle: 'bola' }
-    assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [crossTenant] }), [
-      'review',
-      'board_lead',
+    assert.equal(one([], [], { boardLeads: [post] }), 'unwitnessed_source_only')
+    for (const oracle of ['intra_tenant_rbac', 'bola'])
+      assert.deepEqual(intakeOf([blocked], [live], { boardLeads: [{ ...post, oracle }] }), [
+        'review',
+        'unwitnessed_source_only',
+      ])
+    assert.deepEqual(intakeOf([blocked], [served], { boardLeads: [post] }), [
+      'anonymous_public_object',
+      'unwitnessed_source_only',
     ])
   })
 
-  test("a board lead asking a reviewed sealed lead's question on its exact operation yields to the sealed lead", () => {
-    const kindsOf = (admitClass: string, ...oracles: string[]) =>
-      intakeOf([leadOf(admitClass)], [snapshot], {
-        boardLeads: oracles.map((oracle, i) => ({
-          id: `post-${i}`,
-          area: 'src',
-          route: `POST ${ROTATE}`,
-          origin: null,
-          routePath: null,
-          oracle,
-          text: 'No role check.',
-        })),
-      })
-    assert.deepEqual(kindsOf('safety_blocked_destructive', 'intra_tenant_rbac'), [
-      'kernel_reject',
-      'covered_by_kernel_reject',
-    ])
-    // Another name for the question, or a class naming no actors, is no second review of it.
-    for (const oracle of ['bfla', 'auth_bypass'])
-      assert.deepEqual(kindsOf('safety_blocked_destructive', oracle), [
-        'kernel_reject',
-        'covered_by_kernel_reject',
-      ])
-    // A claim about other actors is another review, and an excluded sealed lead never hides the board lead.
-    assert.deepEqual(kindsOf('safety_blocked_destructive', 'bola'), ['kernel_reject', 'board_lead'])
-    assert.deepEqual(kindsOf('nonsense', 'intra_tenant_rbac'), ['class_not_in_scope', 'board_lead'])
-    // Whichever post comes first, only the one the sealed lead leaves open is reviewed.
-    for (const oracles of [
-      ['intra_tenant_rbac', 'bola'],
-      ['bola', 'intra_tenant_rbac'],
-    ])
-      assert.deepEqual(kindsOf('safety_blocked_destructive', ...oracles).toSorted(), [
-        'board_lead',
-        'covered_by_kernel_reject',
-        'kernel_reject',
-      ])
-  })
-
-  test('posts a sealed lead already covers never label the case of the ones left open', () => {
-    const boardOf = (snapshot: KernelInputSnapshotV1, oracles: readonly (string | null)[]) => {
-      const [sealed, ...board] = entriesOf(
-        [leadOf('safety_blocked_destructive')],
-        [leadWitness(leadOf('safety_blocked_destructive'), snapshot, 'kis-1')],
-        {
-          boardLeads: oracles.map(oracle => ({
-            id: `post-${oracle}`,
-            area: `area-${oracle}`,
-            route: `POST ${ROTATE}`,
-            origin: null,
-            routePath: null,
-            oracle,
-            text: `claim ${oracle}`,
-          })),
-        },
-      )
-      const rows = board.map(e => {
-        if (e.kind === 'excluded') return e.reason
-        assert.ok(e.kind === 'source_review' && e.case.origin.kind === 'board_lead')
-        const { subject, vulnClass, origin } = e.case
-        return [vulnClass, subject.sourceLeadRef, origin.area, ...origin.claims]
-      })
-      return [sealed?.kind, ...rows]
-    }
-    const openCase = (c: string) => [c, `post-${c}`, `area-${c}`, `claim ${c}`]
-    const live = destructiveReject('without_peer_refusal')
-    for (const oracles of [
-      ['intra_tenant_rbac', 'bola'],
-      ['bola', 'intra_tenant_rbac'],
-    ]) {
-      // The sealed same-tenant source review answers the role claim, never the cross-tenant one; a live effect covers
-      // neither before its review settles.
-      assert.deepEqual(boardOf(snapshot, oracles), [
-        'source_review',
-        ...oracles.map(o => (o === 'bola' ? openCase('bola') : 'covered_by_kernel_reject')),
-      ])
-      assert.deepEqual(boardOf(live, oracles), ['review', ...oracles.map(openCase)])
-    }
-    // Clean twin: posts that are all covered open no review.
-    const covered = ['intra_tenant_rbac', 'intra_tenant_rbac']
-    assert.deepEqual(boardOf(snapshot, covered), ['source_review', 'covered_by_kernel_reject'])
-  })
-
-  test('a served-only witness is reviewed under its own snapshot id, whatever a refused one precedes it', () => {
+  test('a served-only witness is excluded beside a refused one, in any order; one public object vetoes the lead', () => {
     const withProbeStatus = (status: number): KernelInputSnapshotV1 => ({
       ...snapshot,
       facts: snapshot.facts.map(f =>
@@ -1053,9 +892,8 @@ describe('intake exclusions and limits', () => {
       ]) {
         const lead = leadOf(admitClass, idOf(pair[0]!))
         const [entry] = entriesOf([lead], pair)
-        assert.ok(entry?.kind === 'source_review' && entry.case.origin.kind === 'kernel_reject')
-        assert.equal(entry.case.origin.witness.kisSnapshotId, 'kis-9')
-        assert.equal(entry.case.origin.snapshot, served.snapshot)
+        assert.ok(entry?.kind === 'excluded', entry?.kind)
+        assert.equal(entry.reason, 'unwitnessed_source_only')
       }
     // Clean twin: no served witness is no review, and one public object vetoes the lead in any order.
     const reasonOf = (...witnesses: LeadWitness[]) => {
@@ -1252,136 +1090,77 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     const dir = mkdtempSync(join(tmpdir(), 'tier3-g4-prose-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const items = loadG4Cases().flatMap(c =>
-      c.decoys
-        .filter(d => d.floor === 'host')
-        .map((decoy, i) => ({ c, decoy, id: `${c.id}#${i}` })),
+      c.decoys.filter(d => d.floor === 'host').map(decoy => ({ c, decoy })),
     )
     assert.ok(items.length > 0)
-    let settled = 0
     for (const app of new Set(items.map(x => x.c.app))) {
-      const mine = items.filter(x => x.c.app === app)
-      const summary = await runTier2JudgedPass({
-        timeline: UNRECORDED_REVIEW,
-        onAbstain: () => undefined,
-        repo: await stageAppRepo(app, dir),
-        leads: [],
-        snapshotOf: () => null,
-        observedDenialsOf: () => [],
-        source: {
-          ...NO_SOURCE_FACTS,
-          // One route per decoy keeps posts on one operation apart.
-          boardLeads: mine.map((x, i) => ({
-            id: x.id,
-            area: 'src',
-            route: `POST /decoys/${'x'.repeat(i + 1)}`,
-            origin: null,
-            routePath: null,
-            oracle: 'auth_bypass',
-            text: 'The documented check is missing.',
-          })),
-          approvedOrigins: [g4OriginOf(app)],
-          record: subject => assert.fail(`minted ${subject.sourceLeadRef}`),
-        },
-        attorney: {
-          argue: async brief => {
-            const { c, decoy } = mine.find(x => x.id === brief.leadId)!
-            const at = ({ path, startLine, endLine }: SpanCitation, role: string) => ({
-              path,
-              startLine,
-              endLine,
-              role,
-            })
-            const citations = [at(c.truthCitations[0]!, 'unguarded_path'), at(decoy, 'restriction')]
-            return { kind: 'submitted', args: { ...DEFECT_ARGS, citations } }
+      const repo = await stageAppRepo(app, dir)
+      for (const { c, decoy } of items.filter(x => x.c.app === app)) {
+        const at = ({ path, startLine, endLine }: SpanCitation, role: string) => ({
+          ...{ path, startLine, endLine, role },
+        })
+        const citations = [at(c.truthCitations[0]!, 'unguarded_path'), at(decoy, 'restriction')]
+        const parsed = decode({ citations }, 'access_control')
+        assert.ok(parsed.kind === 'parsed', c.id)
+        const settled = settleSourceEvidencedVerdict({
+          intake: { intakeSource: 'board_lead', wireWitness: null },
+          vulnClass: 'auth_bypass',
+          premise: WRITE_PREMISE,
+          unproved: CLAIM_UNPROVED,
+          intakeCommitSha: repo.intakeHeadSha,
+          packetSha256: 'a'.repeat(64),
+          outcome: {
+            kind: 'replied',
+            reply: parsed.reply,
+            checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, parsed.reply.citations),
+            spanClaim: { kind: 'consistent' },
           },
-          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
-        },
-        authority: NO_RUN_AUTHORITY,
-        effects: WIRE_ONLY,
-        record: () => assert.fail('no live effect exists'),
-        liveness: LEXICAL_SPAN_LIVENESS,
-        random: { kind: 'seeded', seed: 1 },
-        secrets: [],
-        lanes: 1,
-        onProviderStrain: () => () => undefined,
-        signal: new AbortController().signal,
-      })
-      assert.deepEqual(summary.outcomes, { 'source_abstain.no_restriction_span': mine.length })
-      settled += mine.length
+        })
+        assert.ok(settled.kind === 'abstain', c.id)
+        assert.equal(settled.reason, 'no_restriction_span', c.id)
+      }
     }
-    assert.equal(settled, items.length)
   })
 
-  test('a sealed lead reviewed from source shows the blinded wire projection, and its claim check the same probe', async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'tier3-probe-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+  test('a recorded case with no proven effect shows the blinded wire projection, and its claim check the same probe', () => {
     const item = loadG4Cases().find(c => c.expected === 'violation')!
-    const { leads } = selectWireLeads({
-      rows: [{ id: item.id, snapshot: g4SnapshotOf(item) }],
-      confirmed: [],
-    })
-    const lead = storedLeadOf('tier3-probe', leads[0]!)
+    const rows = [{ id: item.id, snapshot: g4SnapshotOf(item) }]
+    const lead = storedLeadOf('tier3-probe', selectWireLeads({ rows, confirmed: [] }).leads[0]!)
     const snapshot = servedOnlyCapsule(g4SnapshotOf(item))
-    const briefs: string[] = []
-    const checked: SpanClaimCheckInput[] = []
-    const seed = 7
-    const [real] = item.truthCitations
-    const summary = await runTier2JudgedPass({
-      timeline: UNRECORDED_REVIEW,
-      onAbstain: () => undefined,
-      repo: await stageAppRepo(item.app, dir),
-      leads: [lead],
-      snapshotOf: () => snapshot,
-      observedDenialsOf: () => [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [g4OriginOf(item.app)] },
-      attorney: {
-        argue: async brief => {
-          briefs.push(brief.caseFile)
-          const citations = ['unguarded_path', 'restriction'].map(role => ({ ...real, role }))
-          return { kind: 'submitted', args: { ...DEFECT_ARGS, citations } }
-        },
-        spanClaims: {
-          verify: async claims => {
-            checked.push(claims)
-            return { kind: 'consistent' }
+    const seeded = () => hostDrawOf({ kind: 'seeded', seed: 7 })
+    const premise = { scope: 'access_control', operation: reviewedOperationOf(snapshot) } as const
+    const { caseFile, review } = projectSourceCase(
+      {
+        kind: 'source_only',
+        subject: { ...lead, sourceLeadRef: lead.id },
+        ...{ vulnClass: lead.vulnClass, premise, unproved: 'Only a status was recorded.' },
+        origin: {
+          kind: 'kernel_reject',
+          ...{ lead, caseLead: lead, observedDenials: [], snapshot },
+          interference: { kind: 'none' },
+          witness: {
+            leadId: lead.id,
+            kisSnapshotId: lead.kisSnapshotId!,
+            admitClass: 'premise_gap',
+            rejectCode: 'missing_role_restriction_premise',
           },
         },
       },
-      authority: NO_RUN_AUTHORITY,
-      effects: WIRE_ONLY,
-      record: () => assert.fail('no live effect exists'),
-      liveness: LEXICAL_SPAN_LIVENESS,
-      random: { kind: 'seeded', seed },
-      secrets: [],
-      lanes: 1,
-      onProviderStrain: () => () => undefined,
-      signal: new AbortController().signal,
-    })
-    assert.deepEqual(summary.outcomes, { source_evidenced: 1 })
-    // The runner's own draw order: the label permutation, then the case document.
-    const draw = hostDrawOf({ kind: 'seeded', seed })
-    shuffled(LABELS, draw)
+      { secrets: [], draw: seeded() },
+    )
     const doc = defenseCaseDocOf({
-      lead,
-      snapshot,
-      secrets: [],
-      draw,
-      observedDenials: [],
+      ...{ lead, snapshot, secrets: [], draw: seeded(), observedDenials: [] },
     })
-    assert.deepEqual(briefs, [projectDefenseCaseFile(doc)])
-    const { system, user } = judgedSpanClaimMessagesOf(checked[0]!)
-    assert.match(system, /review of the source alone/)
-    const probe = spanClaimProbeOf(doc)
-    assert.notEqual(probe, null)
-    assert.ok(user.includes(JSON.stringify(probe, null, 2)))
-    assert.ok(user.includes(`operation: ${lead.method} ${lead.pathTemplate}`))
-    for (const key of SOURCE_FACT_KEYS)
-      assert.ok(user.includes(`\n${key}: ${CONVICTING[key]}\n`), key)
-    for (const role of ['unguarded_path', 'restriction'])
-      assert.ok(user.includes(`=== role=${role} ${real!.path}:`), role)
+    assert.equal(caseFile, projectDefenseCaseFile(doc))
+    assert.deepEqual(review, {
+      kind: 'recorded_wire_unproved',
+      operation: `${lead.method} ${lead.pathTemplate}`,
+      probe: spanClaimProbeOf(doc),
+    })
+    assert.notEqual(spanClaimProbeOf(doc), null)
   })
 
-  test('once a live effect on an operation is judged, its source-only sibling is never argued', async t => {
+  test('a served-only sibling of a live effect is never argued, whatever the effect settled', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'tier3-sibling-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const item = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
@@ -1398,12 +1177,11 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         timeline: UNRECORDED_REVIEW,
         onAbstain: () => undefined,
         repo: await stageAppRepo(item.app, mkdtempSync(join(dir, 'app-'))),
-        // The sibling comes first: queue order, not lead order, decides who waits.
         leads: [sibling, sealed],
         snapshotOf: (_, w) =>
           w.kind === 'sealed' && w.kisSnapshotId === 'served-only' ? servedOnlyCapsule(live) : live,
         observedDenialsOf: () => [],
-        source: { ...NO_SOURCE_FACTS, approvedOrigins: [g4OriginOf(item.app)] },
+        source: NO_SOURCE_FACTS,
         attorney: {
           argue: async brief => {
             argued.push(brief.leadId)
@@ -1427,14 +1205,13 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     }
     assert.deepEqual(await run(VIOLATED), {
       argued: [sealed.id],
-      outcomes: { judged: 1, 'source_excluded.already_corroborated': 1 },
+      outcomes: { judged: 1, 'source_excluded.unwitnessed_source_only': 1 },
     })
-    // An acquitted live effect settles the same contract too: the sibling is no second draw at a conviction.
     assert.deepEqual(await run(OPEN), {
       argued: [sealed.id],
       outcomes: {
         'abstain.label_intentionally_open': 1,
-        'source_excluded.covered_by_live_effect': 1,
+        'source_excluded.unwitnessed_source_only': 1,
       },
     })
   })

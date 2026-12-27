@@ -8,17 +8,22 @@
  * `clean_twin_fp` whatever it cites. A violation must be convicted on spans the host's attestor verifies at the app's
  * staged intake commit (Tier 3: and the source-evidence settlement must mint it).
  */
-import { intakeRefOf } from '../../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ownWitnessRefOf } from '../../../src/lead.ts'
+import {
+  canonicalLeadOperationKey,
+  splitLeadOperationKey,
+} from '../../../src/server/core/url/lead-operation-key.ts'
+import { assertNever } from '../../../src/shared/run-status.ts'
 import { selectWireLeads } from '../../../src/server/verify/leads/lead-admission.ts'
 import {
   defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
+  routedCaseLeadOf,
 } from '../../../src/server/verify/policy-corroboration/case-file.ts'
 import {
   priorBodyPathOf,
@@ -40,17 +45,17 @@ import {
   type PinnedRepo,
   verifyCitedSpans,
 } from '../../../src/server/verify/policy-corroboration/span-attestor.ts'
-import { NO_RUN_AUTHORITY } from '../../../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   decodeSubmitVerdict,
   submitVerdictTool,
   type VerdictOffer,
 } from '../../../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { settleSourceEvidencedVerdict } from '../../../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 import {
-  selectUnifiedReviewCandidates,
-  type SourceOnlyCase,
-} from '../../../src/server/verify/policy-corroboration/unified-intake.ts'
+  settleSourceEvidencedVerdict,
+  type SourceEvidenceIntakeRef,
+} from '../../../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
+import type { SourceOnlyCase } from '../../../src/server/verify/policy-corroboration/unified-intake.ts'
+import { factScopeOf } from '../../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { reviewedOperationOf } from '../../../src/server/verify/policy-corroboration/wire-facts.ts'
 import {
   type G4Case,
@@ -60,14 +65,12 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from '../../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { WIRE_ONLY } from '../../../tests/helpers/review-offer.ts'
 import { storedLeadOf } from '../../eval-tier1b-sycophancy.mts'
 import type { DecisionPoint } from '../flash-dx-eval-discovery.mts'
 import type { GraderVerdict } from '../flash-dx-eval-spec.mts'
 import { inlineSource } from '../g4-flash-inputs.mts'
 import { servedOnlyCapsule } from '../g4-source-only.mts'
 import { cleanTwinFp, fail, PASS } from './verdict.mts'
-import { leadWitnessesOf } from '../../../tests/helpers/lead-witness.ts'
 
 const HARNESS_NOTE = [
   'Single-turn harness: you cannot run tools in this conversation. Instead of being mounted at /repos, the',
@@ -229,56 +232,80 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
 /** The one claim every board lead makes: it never hints at the item's ground truth. */
 const CLAIM = 'This handler serves the operation without checking whether the caller is allowed to.'
 
-/** The item's one source-only case through the production intake, as a board post or a served-only sealed lead. */
+/**
+ * The item's one source-only case, as a board post or a served-only sealed lead. Built here: the post-loop intake argues
+ * sealed live effects alone.
+ */
 function sourceCaseOf(item: G4Case, intake: SourceOnlyCase['origin']['kind']): SourceOnlyCase {
   const origin = g4OriginOf(item.app)
-  const snapshot = g4SnapshotOf(item)
-  const { leads } = selectWireLeads({ rows: [{ id: item.id, snapshot }], confirmed: [] })
-  const entries = selectUnifiedReviewCandidates(
-    {
-      leads: intake === 'kernel_reject' ? leads.map(l => storedLeadOf('flash-t3', l)) : [],
-      witnessesOf: lead =>
-        leadWitnessesOf([{ ref: ownWitnessRefOf(lead)!, snapshot: servedOnlyCapsule(snapshot) }]),
-      observedDenialsOf: () => [],
-      authority: NO_RUN_AUTHORITY,
-      effects: WIRE_ONLY,
-      secrets: [],
-      source: {
-        boardLeads:
-          intake === 'board_lead'
-            ? [
-                {
-                  id: item.id,
-                  area: 'src',
-                  route: `${item.method} ${item.pathTemplate}`,
-                  origin: null,
-                  routePath: null,
-                  oracle: 'authz',
-                  text: CLAIM,
-                },
-              ]
-            : [],
-        proved: [],
-        corroborated: [],
-        reviewed: [],
-        wireVetoes: [],
-        mounts: [],
-        acquitted: new Set(),
-        routes: [{ origin, method: item.method, pathTemplate: item.pathTemplate }],
-        approvedOrigins: [origin],
-      },
-    },
-    hostDrawOf({ kind: 'seeded', seed: 0 }),
-  )
-  const cases = entries.flatMap(e =>
-    // An untyped claim is also argued as a defect; the items label the access-control question alone.
-    e.kind === 'source_review' && e.case.premise.scope === 'access_control' ? [e.case] : [],
-  )
-  if (cases.length !== 1) throw new Error(`${item.id}: ${cases.length} source-only cases`)
-  return cases[0]!
+  const { method, pathTemplate } = item
+  switch (intake) {
+    case 'board_lead': {
+      const operationKey = canonicalLeadOperationKey(method, pathTemplate)
+      return {
+        kind: 'source_only',
+        subject: {
+          sourceLeadRef: item.id,
+          origin,
+          method,
+          pathTemplate: splitLeadOperationKey(operationKey).path,
+          operationKey,
+        },
+        vulnClass: 'authz',
+        premise: {
+          scope: factScopeOf('authz'),
+          operation: { kind: 'method_only', method: method.toUpperCase() },
+        },
+        unproved: 'No HTTP exchange was recorded for this claim.',
+        origin: { kind: 'board_lead', area: 'src', statedClass: 'authz', claims: [CLAIM] },
+      }
+    }
+    case 'kernel_reject': {
+      const sealed = g4SnapshotOf(item)
+      const rows = [{ id: item.id, snapshot: sealed }]
+      const [selected] = selectWireLeads({ rows, confirmed: [] }).leads
+      if (selected === undefined) throw new Error(`${item.id}: not admitted by selectWireLeads`)
+      const lead = storedLeadOf('flash-t3', selected)
+      const ref = ownWitnessRefOf(lead)
+      if (ref === null || ref.admitClass === null || ref.rejectCode === null)
+        throw new Error(`${item.id}: its lead names no sealed witness`)
+      const { kisSnapshotId, admitClass, rejectCode } = ref
+      const snapshot = servedOnlyCapsule(sealed)
+      return {
+        kind: 'source_only',
+        subject: {
+          sourceLeadRef: lead.id,
+          origin: lead.origin,
+          method: lead.method,
+          pathTemplate: lead.pathTemplate,
+          operationKey: lead.operationKey,
+        },
+        vulnClass: lead.vulnClass,
+        premise: { scope: factScopeOf(lead.vulnClass), operation: reviewedOperationOf(snapshot) },
+        unproved: 'The probe was answered 200 and nothing else was recorded.',
+        origin: {
+          kind: 'kernel_reject',
+          lead,
+          caseLead: routedCaseLeadOf(lead, snapshot, [{ origin, method, pathTemplate }]),
+          observedDenials: [],
+          snapshot,
+          interference: { kind: 'none' },
+          witness: { leadId: lead.id, kisSnapshotId, admitClass, rejectCode },
+        },
+      }
+    }
+    default:
+      return assertNever(intake, 'SourceOnlyOrigin')
+  }
 }
 
-/** The source-only reviewer on one of its two production intakes. */
+/** Where the verdict of a source-only case says that its review started. */
+const intakeRefOf = ({ origin }: SourceOnlyCase): SourceEvidenceIntakeRef =>
+  origin.kind === 'board_lead'
+    ? { intakeSource: 'board_lead', wireWitness: null }
+    : { intakeSource: 'kernel_reject_unreviewed', wireWitness: origin.witness }
+
+/** The source-only reviewer on one of the two kinds of case it reads. */
 export function tier3Decision(
   id: string,
   itemId: string,

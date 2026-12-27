@@ -1,7 +1,7 @@
 /**
  * Rung 1 (<5s): what a review was opened on and which witnesses it may argue, through the production intake, verdict
  * decode and review pass.
- *   - A board lead records no request, so its method alone never refutes a write restriction; a decoded read still does.
+ *   - A claim that records no request is known by its method alone, which never refutes a write restriction; a decoded read still does.
  *   - A lead with a lost alternate witness is never argued: a readable veto still refuses it, else it stays unresolved.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
@@ -42,8 +42,6 @@ import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { bothRoles, NO_SOURCE_FACTS, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
 
-const ORIGIN = 'http://app-a.test'
-
 const intakeOf = (over: Partial<UnifiedIntakeInput>) =>
   selectUnifiedReviewCandidates(
     {
@@ -75,23 +73,11 @@ const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
 const decodeOn = (premise: ReviewPremise, basis = WRITE_BASIS) =>
   decodeSubmitVerdict(convictionOn(basis), offerOf(LABELS, premise))
 
-/** The premise the intake opens the one access-control review of a board post on `route` under. */
-function boardPremiseOf(route: string): ReviewPremise {
-  const [entry] = intakeOf({
-    source: {
-      ...NO_SOURCE_FACTS,
-      approvedOrigins: [ORIGIN],
-      boardLeads: [
-        {
-          ...{ id: 'post-1', area: 'src/items', route, origin: null, routePath: null },
-          ...{ oracle: 'intra_tenant_rbac', text: 'The handler checks no role.' },
-        },
-      ],
-    },
-  })
-  assert.ok(entry?.kind === 'source_review')
-  return entry.case.premise
-}
+/** The premise of a claim that names `method` alone. */
+const methodPremiseOf = (method: string): ReviewPremise => ({
+  scope: 'access_control',
+  operation: { kind: 'method_only', method },
+})
 
 const ITEM = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
 const LIVE = g4SnapshotOf(ITEM)
@@ -101,20 +87,14 @@ const LEAD = storedLeadOf(
 )
 
 describe('ReviewedOperation', () => {
-  test('TP: a state-changing GET board lead may rest on a write restriction, with nothing sticky', () => {
-    const premise = boardPremiseOf('GET /items/:id/delete')
-    assert.deepEqual(premise.operation, { kind: 'method_only', method: 'GET' })
-    const decoded = decodeOn(premise)
+  test('TP: a state-changing GET known by its method alone may rest on a write restriction, with nothing sticky', () => {
+    const decoded = decodeOn(methodPremiseOf('GET'))
     assert.equal(decoded.kind, 'parsed')
     assert.equal(selfContradictionOf(decoded), null)
-    assert.deepEqual(boardPremiseOf('POST /items/:id').operation, {
-      kind: 'method_only',
-      method: 'POST',
-    })
   })
 
   test('clean twin: a method-only claim still never convicts on a basis that restricts nothing', () => {
-    const premise = boardPremiseOf('GET /items/:id/delete')
+    const premise = methodPremiseOf('GET')
     for (const basis of ['explicit_read_grant_or_write_only', 'different_entity_only', 'none']) {
       const decoded = decodeOn(premise, basis)
       assert.ok(decoded.kind === 'fact_rejected', basis)
@@ -173,9 +153,9 @@ describe('LeadWitnesses', () => {
       unreadable,
     )
 
-  test('TP: a complete witness set is argued, on the wire or from source', () => {
+  test('TP: a complete witness set is argued on its live effect; one that shows none is excluded', () => {
     assert.equal(decide(setOf([LIVE], [])), 'review')
-    assert.equal(decide(setOf([servedOnlyCapsule(LIVE)], [])), 'source_review')
+    assert.equal(decide(setOf([servedOnlyCapsule(LIVE)], [])), 'excluded')
   })
 
   test('clean twin: a partial set with no veto is unresolved, whatever its readable witnesses show', () => {
@@ -184,7 +164,7 @@ describe('LeadWitnesses', () => {
     assert.equal(decide({ kind: 'unreadable' }), 'snapshot_unresolved')
   })
 
-  test('a readable veto still refuses a partial set, and still answers the board post on that object', () => {
+  test('a readable veto still refuses a partial set, and the board post on that object is excluded', () => {
     assert.equal(decide(setOf([LIVE, publicObject])), 'anonymous_public_object')
     const boardOn = (witnesses: LeadWitnesses) =>
       intakeOf({
@@ -192,7 +172,6 @@ describe('LeadWitnesses', () => {
         witnessesOf: () => witnesses,
         source: {
           ...NO_SOURCE_FACTS,
-          approvedOrigins: [LEAD.origin],
           boardLeads: [
             {
               ...{
@@ -207,9 +186,8 @@ describe('LeadWitnesses', () => {
           ],
         },
       }).map(e => (e.kind === 'excluded' ? e.reason : e.kind))
-    assert.deepEqual(boardOn(setOf([LIVE, publicObject])), ['refused', 'refuted_on_wire'])
-    // A lost alternate refutes nothing: the post keeps its own source review.
-    assert.deepEqual(boardOn(setOf([LIVE])), ['snapshot_unresolved', 'source_review'])
+    assert.deepEqual(boardOn(setOf([LIVE, publicObject])), ['refused', 'unwitnessed_source_only'])
+    assert.deepEqual(boardOn(setOf([LIVE])), ['snapshot_unresolved', 'unwitnessed_source_only'])
   })
 
   test('the production pass opens no conversation on a live effect whose alternate cannot be read back', async t => {

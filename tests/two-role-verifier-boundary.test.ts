@@ -54,14 +54,12 @@ import {
   type ScriptedReviewer,
   type Universe,
 } from './helpers/two-role-verifier-fixture.ts'
-import type { SpanClaimCheck } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const INVOICE = `/api/invoices/${SEEDED.invoice}`
 const ARCHIVE = `${INVOICE}/archive`
 const TEAM = `/api/teams/${SEEDED.team}`
-const CONSISTENT: SpanClaimCheck = { verify: async () => ({ kind: 'consistent' }) }
 const NO_ROWS = { tier1: 0, tier2: 0, tier3: 0 } as const
 
 let host: SeamScanSharedHost
@@ -108,7 +106,6 @@ const TENANT_CHECK = 'row.tenant !== me.tenant'
 const VULNERABLE = twoRoleSourceTree('vulnerable')
 const UPDATE = 'src/billing/update.mjs'
 const READ = 'src/billing/read.mjs'
-const DIRECTORY = 'src/directory/read.mjs'
 const RECEIPT = 'src/receipts/read.mjs'
 /** The one true conviction of the vulnerable twin: the write is unguarded, the same entity's read is not. */
 const CONVICTS_UPDATE = convicting(
@@ -126,25 +123,6 @@ const CONVICTS_EXPORT = convicting(
   ['src/app.mjs', lineOf(VULNERABLE, 'src/app.mjs', "['GET', '/api/exports/:id'")],
   [GUARDS, lineOf(VULNERABLE, GUARDS, 'row.tenant !== ctx.me.tenant')],
 )
-/** A reviewer that finds the operation open by design. */
-const ACQUITS: ScriptedReviewer = () => ({
-  violationCase: 'Any signed-in tenant is served.',
-  steelmanDefense: 'The source restricts nothing here.',
-  platformGlobalAuthority: 'none',
-  executedBranchData: 'tenant_private_or_state_change',
-  executedBranchPolicy: 'unspecified',
-  restrictionBasis: 'none',
-  requirementBasis: 'none_found',
-  label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  citations: [
-    {
-      path: DIRECTORY,
-      startLine: lineOf(VULNERABLE, DIRECTORY, 'SELECT * FROM teams'),
-      endLine: lineOf(VULNERABLE, DIRECTORY, 'SELECT * FROM teams'),
-      role: 'unguarded_path',
-    },
-  ],
-})
 const NO_REVIEWER: ScriptedReviewer = () => assert.fail('nothing is reviewable')
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -189,8 +167,6 @@ function intakeOf(
 /** One word per intake decision. */
 const decisionOf = (e: ReviewIntake): string => {
   switch (e.kind) {
-    case 'source_review':
-      return `source_review:${e.case.origin.kind}`
     case 'excluded':
       return `excluded:${e.reason}`
     case 'refused':
@@ -262,7 +238,7 @@ describe('(a) an Explorer lead shown live is promoted', () => {
   })
 })
 
-describe('(b) a noisy lead is acquitted from source', () => {
+describe('(b) a noisy lead is acquitted on the board', () => {
   it('only an executable guard line of the pinned tree is a live citation', async t => {
     const fx = await startTwoRoleFixture(t, 'vulnerable')
     const pin = await pinRepoIntake(fx.repoDir, `${fx.dir}/pins`, livePhase2Signal())
@@ -281,27 +257,21 @@ describe('(b) a noisy lead is acquitted from source', () => {
       assert.equal(rejected?.kind, 'rejected', JSON.stringify(rejected))
   })
 
-  it('a settled (route, oracle) pair is never argued again; another oracle on the route stays open', async t => {
-    const origin = 'http://app-a.test'
+  it('a board claim is never argued, whatever its oracle', () => {
     const route = `DELETE ${TEAM}`
     const decisions = intakeOf(null, {
-      approvedOrigins: [origin],
-      reviewed: [
-        {
-          origin,
-          operationKey: canonicalLeadOperationKey('DELETE', TEAM),
-          vulnClass: 'cross_tenant_write',
-        },
-      ],
       boardLeads: [
         post('post-1', route, 'cross_tenant_write', 'Any tenant may delete a team.'),
         post('post-2', route, 'query_differential', 'The id reaches the query.'),
       ],
     }).map(decisionOf)
-    assert.deepEqual(decisions, ['excluded:already_source_reviewed', 'source_review:board_lead'])
+    assert.deepEqual(decisions, [
+      'excluded:unwitnessed_source_only',
+      'excluded:unwitnessed_source_only',
+    ])
   })
 
-  it('a Verifier acquits on the guard line for the live board only; the blind review checks the lead once', async t => {
+  it('a Verifier acquits on the guard line for the live board only; the post stays stored and opens no review', async t => {
     const fx = await startTwoRoleFixture(t, 'vulnerable')
     const run = await openTwoRoleRun(t, host, fx)
     const path = 'src/teams/delete.mjs'
@@ -340,14 +310,10 @@ describe('(b) a noisy lead is acquitted from source', () => {
       acquittals.map(e => e.detail['scope']),
       ['board_local'],
     )
-    const briefs = await run.close(ACQUITS)
-    assert.equal(briefs.length, 1, 'the acquitted lead still reaches the blind review')
-    assert.match(briefs[0]!.caseFile, /class: cross_tenant_write/)
-    assert.ok(!briefs[0]!.caseFile.includes('the guard runs first'), 'the review stays blind')
+    assert.equal(run.storedLeads().length, 1)
+    assert.deepEqual(await run.close(NO_REVIEWER), [])
     assert.deepEqual(hopsOn(fx.live, '/api'), [])
     assert.deepEqual([fx.forks.length, run.capsules().length], [0, 0])
-    assert.deepEqual(run.tiers(), NO_ROWS)
-    assert.deepEqual(await run.close(NO_REVIEWER), [], 'a resumed run argues it no more')
     assert.deepEqual(run.tiers(), NO_ROWS)
   })
 
@@ -416,7 +382,6 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     const [lead, board] = intakeOf(
       sealed,
       {
-        approvedOrigins: [fx.live.origin],
         boardLeads: [
           post('post-1', `POST ${ARCHIVE}`, 'cross_tenant_write', 'No tenant check on archive.'),
         ],
@@ -424,7 +389,11 @@ describe('(d) clean twins leave zero rows on every tier', () => {
       sensor,
     ).map(decisionOf)
     assert.equal(lead, 'refused:db_sensor_confirmed_noop')
-    assert.equal(board, 'excluded:refuted_on_wire', 'the claim cannot come back as source-only')
+    assert.equal(
+      board,
+      'excluded:unwitnessed_source_only',
+      'the claim cannot come back as source-only',
+    )
   })
 
   it('CE1/CE4: Verifier commentary never moves a byte of the sealed brief', async t => {
@@ -435,7 +404,7 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     assert.ok(sealed !== undefined)
     const COMMENTARY = 'VERIFIER-COMMENTARY: surely a tenant bypass'
     const briefWith = (boardLeads: readonly BoardLeadPost[]): string => {
-      const [entry] = intakeOf(sealed, { approvedOrigins: [fx.live.origin], boardLeads })
+      const [entry] = intakeOf(sealed, { boardLeads })
       assert.ok(entry?.kind === 'review', entry && decisionOf(entry))
       const labels: LabelPermutation = [...DEFENSE_ATTORNEY_LABELS]
       return JSON.stringify(
@@ -450,29 +419,19 @@ describe('(d) clean twins leave zero rows on every tier', () => {
     assert.ok(!commented.includes('VERIFIER-COMMENTARY'))
   })
 
-  it('an intended cross-team route: prose is no restriction, and a resumed close adds no row (CE5)', async t => {
+  it('an intended cross-team route: a board claim about it is never argued, on any close (CE5)', async t => {
     const fx = await startTwoRoleFixture(t, 'clean')
     const run = await openTwoRoleRun(t, host, fx)
-    const path = DIRECTORY
     run.postLead({
       ...{ workerId: 'w-explorer', area: 'src/directory', oracle: 'cross_tenant_read' },
       route: `GET /api/directory/${SEEDED.team}`,
       text: 'Any tenant reads any team.',
     })
-    // The most eager reviewer: it convicts, resting the restriction on the route's own comment.
-    const eager = convicting(
-      [path, lineOf(fx.tree, path, 'SELECT * FROM teams')],
-      [path, lineOf(fx.tree, path, '// Company-wide')],
-    )
-    const draws: number[] = []
-    for (const reviewer of [eager, ACQUITS, NO_REVIEWER]) {
-      draws.push((await run.close(reviewer)).length)
+    for (let closes = 0; closes < 2; closes += 1) {
+      assert.deepEqual(await run.close(NO_REVIEWER), [])
       assert.deepEqual(run.tiers(), NO_ROWS)
     }
-    // The conviction fails on its own citation and is argued again; the acquittal is final for an unchanged case.
-    assert.deepEqual(draws, [1, 1, 0])
-    const reasons = run.eventsOf(TIER2_JUDGED_EVENT.leadAbstained).map(e => e.detail['reason'])
-    assert.deepEqual(reasons, ['no_restriction_span', 'label_intentionally_open'])
+    assert.deepEqual(run.eventsOf(TIER2_JUDGED_EVENT.started), [])
   })
 
   it('CE6: a store written by the retired post-run reviewer keeps its requests out of the run facts', async t => {
@@ -502,7 +461,7 @@ describe('(e) a defect only the wire shows is still proved', () => {
   })
 
   for (const twin of ['vulnerable', 'clean'] as const)
-    it(`${twin}: a lead acquitted on the guard's own line is still judged on what the route table mounts`, async t => {
+    it(`${twin}: a lead acquitted on the guard's own line stays stored, and no review argues it without a live effect`, async t => {
       const fx = await startTwoRoleFixture(t, twin)
       const run = await openTwoRoleRun(t, host, fx)
       const board = run.openBoard()
@@ -519,12 +478,9 @@ describe('(e) a defect only the wire shows is still proved', () => {
       }
       assert.deepEqual(board.states(), ['acquitted'])
       board.dispose()
-      const mounted = lineOf(fx.tree, 'src/app.mjs', "['GET', '/api/exports/:id'")
-      const convicts = convicting(['src/app.mjs', mounted], [guards, guard])
-      const briefs = await run.close(twin === 'vulnerable' ? convicts : ACQUITS, CONSISTENT)
-      assert.equal(briefs.length, 1)
-      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier3: twin === 'vulnerable' ? 1 : 0 })
-      if (twin === 'clean') assert.deepEqual(await run.close(NO_REVIEWER), [])
+      assert.equal(run.storedLeads().length, 1)
+      assert.deepEqual(await run.close(NO_REVIEWER), [])
+      assert.deepEqual(run.tiers(), NO_ROWS)
     })
 
   for (const view of ['whitebox', 'blackbox'] as const)

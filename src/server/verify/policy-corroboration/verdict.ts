@@ -65,7 +65,7 @@ export type AbstainReason =
   | 'attorney_failed'
   | 'malformed_reply'
   | ConvictionGapReason
-  /** The probe left no live effect: only a source review (Tier 3) may argue it. */
+  /** The probe left no live effect: the intake never argues it. */
   | 'effect_served_only'
   | ThinWireRefusalReason
 

@@ -1,6 +1,6 @@
 /**
- * Rung-1 (<5s, `$0`): the closed `ReviewQuestion` union. An absent or unknown class is its own `unspecified` arm, which
- * is reviewed once per fact set (a class the host stored still reads as access control), `mass_assignment` / `csrf` stay their own `defect` contracts, and the
+ * Rung-1 (<5s, `$0`): the closed `ReviewQuestion` union. An absent or unknown class is its own `unspecified` arm, whose
+ * fact set is undetermined (a class the host stored still reads as access control), `mass_assignment` / `csrf` stay their own `defect` contracts, and the
  * anonymous public veto (`publicServeRefutes`) is a separate axis read off the sealed capsule.
  */
 import assert from 'node:assert/strict'
@@ -10,11 +10,8 @@ import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-boar
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import {
   answersQuestion,
-  asksSameQuestion,
   factScopeOf,
   refutesQuestion,
-  reviewClassesOf,
-  reviewLabelOf,
   reviewTermsOf,
   reviewedQuestionOf,
   settledQuestionOf,
@@ -61,7 +58,7 @@ describe('the three arms', () => {
     }
   })
 
-  test('unspecified: an absent or unknown class says so, and is reviewed on both fact sets', () => {
+  test('unspecified: an absent or unknown class says so, and leaves its fact set undetermined', () => {
     for (const c of [null, '', 'unspecified', 'nonsense', 'explore_unproved']) {
       assert.deepEqual(reviewedQuestionOf(c), { kind: 'unspecified' }, String(c))
       assert.deepEqual(
@@ -69,20 +66,11 @@ describe('the three arms', () => {
         { scope: { kind: 'undetermined' }, contract: 'unspecified', actor: 'unscoped' },
         String(c),
       )
-      const classes = reviewClassesOf(c)
-      assert.equal(classes[0], reviewLabelOf(c))
-      assert.deepEqual(
-        classes.map(factScopeOf),
-        ['access_control', 'not_access_control'],
-        String(c),
-      )
-      // The two never answer, dedupe or settle each other.
-      assert.equal(settlesReviewOf(classes[0], classes[1]!), false)
-      assert.equal(asksSameQuestion(classes[0], classes[1]!), false)
     }
-    for (const c of ['bola', 'csrf']) assert.deepEqual(reviewClassesOf(c), [c])
-    assert.equal(reviewLabelOf(null), 'unspecified')
-    assert.equal(reviewLabelOf('nonsense'), 'nonsense')
+    // The two readings such a claim may be stored under never settle each other.
+    const readings = ['unspecified', 'unspecified_input_handling'] as const
+    assert.deepEqual(readings.map(factScopeOf), ['access_control', 'not_access_control'])
+    assert.equal(settlesReviewOf(...readings), false)
   })
 
   test('an arm outside the union throws instead of reading a default scope', () => {
@@ -108,21 +96,27 @@ describe('the three arms', () => {
   })
 })
 
-test('kovo-board lead echoes the scope the review resolves', () => {
+test('kovo-board lead echoes the scope its class resolves to', () => {
   const { board } = factBoundBoard()
   const host: BoardLeadHost = {
     repoRoot: () => null,
     readWire: cursor => ({ rows: [], cursor }),
     recordAcquittal: () => assert.fail('nothing is acquitted'),
   }
-  for (const oracle of [null, 'nonsense', 'bola', 'csrf', 'mass_assignment']) {
+  const both = 'access_control and not_access_control'
+  for (const [oracle, scopes] of [
+    [null, both],
+    ['nonsense', both],
+    ['bola', 'access_control'],
+    ['csrf', 'not_access_control'],
+    ['mass_assignment', 'not_access_control'],
+  ] as const) {
     const flag = oracle === null ? [] : ['--oracle', oracle]
     const argv = ['lead', 'src', '--route', 'PATCH /items/:id', ...flag, `claim ${oracle}`]
     const out = runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink(), host)
     assert.equal(out.exitCode, 0, out.text)
     const echoed = /; reviewed_as=(.*)$/.exec(out.text)?.[1]
     const suffix = oracle === null ? ' (no --oracle)' : ''
-    const scopes = reviewClassesOf(oracle).map(factScopeOf).join(' and ')
     assert.equal(echoed, `${scopes}${suffix}`, String(oracle))
   }
 })
@@ -188,11 +182,10 @@ const FIELDS: TwinPair = {
 }
 const { convictAlways } = nonAuthzTwinHarness([FIELDS])
 
-test('production pass, reviewer always convicting: the defect TP twin is evidenced, the clean twin is not', async () => {
-  const [unsafe, safe] = [
-    await convictAlways(FIELDS, 'unsafe', 'json'),
-    await convictAlways(FIELDS, 'safe', 'json'),
-  ]
-  assert.deepEqual([unsafe.judged, unsafe.sourceEvidenced], [[], ['mass_assignment']])
-  assert.deepEqual([safe.judged, safe.sourceEvidenced], [[], []])
+test('production pass, reviewer always convicting: a defect no live effect was sealed for is never argued', async () => {
+  for (const twin of ['unsafe', 'safe'] as const) {
+    const run = await convictAlways(FIELDS, twin, 'json')
+    assert.deepEqual([run.judged, run.briefs], [[], []], twin)
+    assert.deepEqual(run.summary.outcomes, { 'source_excluded.unwitnessed_source_only': 1 }, twin)
+  }
 })

@@ -1,12 +1,12 @@
 /**
- * Rung-1 (<5s, `$0`): which rejected attempts reach a Tier 2 / Tier 3 review, and which refute a board post by
- * themselves. Every widened admission is paired with the clean twin that must stay out:
+ * Rung-1 (<5s, `$0`): which rejected attempts open a lead, and which refute their claim by themselves.
+ * Every widened admission is paired with the clean twin that must stay out:
  *   - CE-1: a lone safe-target refutation vetoes; an incomplete attempt (its sender, its verb, its controls) never does;
  *   - CE-2: broken or unjudged evidence never vetoes alone; a judged refutation does, blocked (`403`) or served;
  *   - CE-3: an operation a finding already proved is never vetoed by a sibling oracle's refutation;
  *   - CE-4: a causal sink claim is read by its registered leaf reason, an access-control one by its stage code;
  *   - CE-5: a sink claim's integrity failure refutes no other claim; an access-control one still does;
- *   - CE-6: an anonymous probe carries a sink claim (source review only), never an access-control one.
+ *   - CE-6: an anonymous probe carries a sink claim (a lead no review is asked about), never an access-control one.
  * The loopback case drives the real seam runtime (prove host, broker, kernel, KIS taps, run store).
  */
 import assert from 'node:assert/strict'
@@ -16,7 +16,6 @@ import { type LeadRejectClass } from '../src/lead.ts'
 import { selectWireLeads, type LedgerOperation } from '../src/server/verify/leads/lead-admission.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
-import { reviewerFactsOf } from '../src/server/verify/policy-corroboration/blindness.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
@@ -31,10 +30,9 @@ import {
   createSeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
 import { startJsonFixture } from './helpers/universal-prove-loopback.ts'
-import { boardOf, ORIGIN, post } from './helpers/wire-veto-intake.ts'
+import { ORIGIN } from './helpers/wire-veto-intake.ts'
 
 const ITEM = '/api/items/7'
-const REFUTED = ['refuted_on_wire']
 
 interface AttemptShape {
   readonly oracle: string
@@ -91,7 +89,7 @@ function reviewsOf(
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
       secrets: [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN] },
+      source: NO_SOURCE_FACTS,
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
@@ -103,18 +101,9 @@ test('CE-1: a lone safe-target refutation vetoes its question; an incomplete att
   assert.equal(leads.length, 0)
   assert.deepEqual(Object.fromEntries(drops), { reject_class_not_admissible: 1 })
   assert.deepEqual(
-    wireVetoes.map(v => v.vulnClass),
-    ['tenancy_canary'],
+    wireVetoes.map(v => [v.vulnClass, v.target.path]),
+    [['tenancy_canary', ITEM]],
   )
-  const onItem = { ...post(`GET ${ITEM}`, ITEM), oracle: 'tenancy_canary' }
-  assert.deepEqual(boardOf({ wireVetoes, boardLeads: [onItem] }), REFUTED)
-  // TP twin: another object, or another question, stays argued.
-  const others = [
-    { ...post('GET /api/items/8', '/api/items/8'), oracle: 'tenancy_canary' },
-    { ...post(`GET ${ITEM}`, ITEM), oracle: 'xss_stored' },
-  ]
-  for (const other of others)
-    assert.deepEqual(boardOf({ wireVetoes, boardLeads: [other] }), [[other.text]])
 
   for (const code of [
     'probe_anonymous',
@@ -129,7 +118,7 @@ test('CE-1: a lone safe-target refutation vetoes its question; an incomplete att
   }
 })
 
-test('CE-1: a field-scope round without its mask controls keeps the leak in source review; a safe answer does not', () => {
+test('CE-1: a field-scope round without its mask controls vetoes nothing; a safe answer does', () => {
   // The projector seals this oracle's kernel-judged round as `kernel_direct`.
   const vetoesOfCode = (code: string) =>
     select([
@@ -138,10 +127,6 @@ test('CE-1: a field-scope round without its mask controls keeps the leak in sour
         custody: 'kernel_direct',
       } as KernelInputSnapshotV1,
     ]).wireVetoes
-  const posts = ['cross_tenant_read', 'intra_tenant_rbac'].map(oracle => ({
-    ...post(`GET ${ITEM}`, ITEM),
-    oracle,
-  }))
   // TP twins: a missing, stale or unbound mask control, or a mask that itself served the field, shows nothing safe.
   for (const code of [
     'mask_not_replayed',
@@ -152,18 +137,11 @@ test('CE-1: a field-scope round without its mask controls keeps the leak in sour
     'intervening_grant',
   ]) {
     assert.equal(classifyKernelRejectCode(code), 'refuted', code)
-    const wireVetoes = vetoesOfCode(code)
-    assert.deepEqual(wireVetoes, [], code)
-    for (const lead of posts)
-      assert.deepEqual(boardOf({ wireVetoes, boardLeads: [lead] }), [[lead.text]], code)
+    assert.deepEqual(vetoesOfCode(code), [], code)
   }
   // Clean twins: the bracketed probe was served without the owner's field, or the field is public.
-  for (const code of ['witness_no_canary', 'anon_public_veto']) {
-    const wireVetoes = vetoesOfCode(code)
-    assert.equal(wireVetoes.length, 1, code)
-    for (const lead of posts)
-      assert.deepEqual(boardOf({ wireVetoes, boardLeads: [lead] }), REFUTED, code)
-  }
+  for (const code of ['witness_no_canary', 'anon_public_veto'])
+    assert.equal(vetoesOfCode(code).length, 1, code)
 })
 
 test('CE-2: integrity, inconclusive, and host-rejected evidence never vetoes alone; a judged 403 does', () => {
@@ -224,7 +202,7 @@ test('CE-5: a sink claim that fails integrity refutes no other claim; an access-
   assert.equal(select([access, premiseGap]).leads.length, 0)
 })
 
-test('CE-6: an anonymous probe carries a sink claim to a source review, never an access-control claim', () => {
+test('CE-6: an anonymous probe opens a lead for a sink claim, never for an access-control one', () => {
   const code = 'timing_dose_status_plateau'
   // SYNTHETIC: `timing_dose` has no capsule codec, so its kernel-judged round is sealed as `kernel_direct`.
   const anon = {
@@ -233,8 +211,9 @@ test('CE-6: an anonymous probe carries a sink claim to a source review, never an
   } as KernelInputSnapshotV1
   const [review, ...rest] = reviewsOf([{ id: 'kis-0', snapshot: anon }])
   assert.equal(rest.length, 0)
-  assert.ok(review?.kind === 'source_review', review?.kind)
-  assert.equal(review.case.premise.scope, 'not_access_control')
+  // It sealed no live effect, so the review is not asked about it.
+  assert.ok(review?.kind === 'excluded', review?.kind)
+  assert.equal(review.reason, 'unwitnessed_source_only')
 
   const dropsOf = (shape: AttemptShape) => {
     const { leads, drops } = select([attempt(shape)])
@@ -341,7 +320,7 @@ async function anonymousTimingRound(t: TestContext, statusOfDosed: (nth: number)
   return { rows, ...selectWireLeads({ rows, confirmed: [] }) }
 }
 
-test('loopback: a pre-auth timing round a gateway cut off is source-reviewed; its flat twin is vetoed', async t => {
+test('loopback: a pre-auth timing round a gateway cut off opens a lead no review is asked about; its flat twin is vetoed', async t => {
   // The script sends the first dosed request; the gateway blocks the host's first dosed trial. The round's probe is its
   // last hop, whose dose the host draws at random, so every later trial is served.
   const blocked = await anonymousTimingRound(t, nth => (nth === 2 ? 403 : 200))
@@ -351,8 +330,8 @@ test('loopback: a pre-auth timing round a gateway cut off is source-reviewed; it
   )
   assert.deepEqual(blocked.wireVetoes, [])
   assert.deepEqual(
-    reviewsOf(blocked.rows).map(r => r.kind),
-    ['source_review'],
+    reviewsOf(blocked.rows).map(r => (r.kind === 'excluded' ? r.reason : r.kind)),
+    ['unwitnessed_source_only'],
   )
   const flat = await anonymousTimingRound(t, () => 200)
   assert.equal(flat.rows.length, 1)

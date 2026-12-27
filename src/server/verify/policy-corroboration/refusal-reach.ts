@@ -3,7 +3,7 @@ import type { LeadAdmitClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ThinWireRefusalReason } from './thin-wire-effect.ts'
 
-/** Kernel reject classes the live wire could never settle: they are reviewed from source whatever the wire shows. */
+/** Kernel reject classes the live wire could never settle: without a live effect their leads are unwitnessed, never refused. */
 export function wireCannotSettle(admitClass: LeadAdmitClass): boolean {
   switch (admitClass) {
     case 'safety_blocked_destructive':
@@ -26,27 +26,7 @@ export function vetoesEveryReview(reason: ThinWireRefusalReason): boolean {
     case 'anonymous_public_object':
     case 'db_sensor_confirmed_noop':
       return true
-    // The effect proves nothing, but the source can still be read (Tier 3 only).
-    case 'intervening_state_pollution':
-    case 'probe_not_served':
-    case 'own_object_disclosed':
-    case 'wire_read_lacks_counterparty_data':
-      return false
-    default:
-      return assertNever(reason, 'ThinWireRefusalReason')
-  }
-}
-
-/**
- * Whether a refusal is a wire fact against the claim itself, so it also answers a board post asking the same question. Any
- * other refusal is a gap of this one attempt and leaves the post open.
- */
-export function refutesOnWire(reason: ThinWireRefusalReason): boolean {
-  switch (reason) {
-    case 'anonymous_public_object':
-    case 'db_sensor_confirmed_noop':
-      return true
-    case 'probe_unrecorded':
+    // The attempt proves nothing, for or against the claim.
     case 'intervening_state_pollution':
     case 'probe_not_served':
     case 'own_object_disclosed':

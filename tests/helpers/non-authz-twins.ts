@@ -185,17 +185,13 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
     const briefs: AttorneyBrief[] = []
     const systems: string[] = []
     const judged: string[] = []
-    const sourceEvidenced: string[] = []
     const summary = await runTier2JudgedPass({
       timeline: UNRECORDED_REVIEW,
       repo,
       leads: [leadOf(pair)],
       snapshotOf: () => capsule(pair.oracle, answer, pair.method),
       observedDenialsOf: () => [],
-      source: {
-        ...NO_SOURCE_FACTS,
-        record: (_subject, verdict) => void sourceEvidenced.push(verdict.vulnClass),
-      },
+      source: NO_SOURCE_FACTS,
       effects: WIRE_ONLY,
       authority: NO_RUN_AUTHORITY,
       record: lead => void judged.push(lead.id),
@@ -235,7 +231,7 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
       onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
-    return { summary, briefs, systems, judged, sourceEvidenced }
+    return { summary, briefs, systems, judged }
   }
 
   return { convictAlways }

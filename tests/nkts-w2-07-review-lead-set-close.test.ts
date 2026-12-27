@@ -4,8 +4,8 @@
  * Every case drives the real `closeRunSession` -> `startPostLoopReview` over a composed run session, the real `Store`,
  * sealed capsules and a git intake. Faults are injected in the store's own SQLite schema or rows; only the pass behind
  * the plan (the external model edge) is scripted.
- *   - fault arms: an unreadable capsule, a refused write and a settlement throw each skip under their own reason, and a
- *     board lead is still reviewed beside them, with the fault named on its plan;
+ *   - fault arms: an unreadable capsule, a refused write and a settlement throw each skip under their own reason, with
+ *     or without a board lead beside them;
  *   - clean twins: a run that admits no lead, or only a dismissed one, still skips as `no_open_leads`; an admitted lead is
  *     reviewed.
  */
@@ -127,35 +127,40 @@ test('a settlement throw skips as lead_settle_faulted', async t => {
   assert.deepEqual([got.plans, got.failedSteps], [[], ['settle_review_leads']])
 })
 
-test('a board lead is still reviewed beside every fault, and the plan names the fault', async t => {
+test('a board lead beside a fault opens no review: the skip still names the fault', async t => {
   const faults = {
-    selection_unreadable: breakCapsule,
-    persist_failed: (s: Scan) => {
+    lead_selection_unreadable: breakCapsule,
+    lead_persist_failed: (s: Scan) => {
       s.seal(stripped())
       refuseLeads(s, 'INSERT')
     },
-    settle_faulted: (s: Scan) => breakSettlement(t, s),
+    lead_settle_faulted: (s: Scan) => breakSettlement(t, s),
   }
-  for (const [leadSet, fault] of Object.entries(faults)) {
+  for (const [reason, fault] of Object.entries(faults)) {
     const s = await closeScan(t)
     postBoardLead(s)
     fault(s)
     const got = await closed(s)
-    assert.deepEqual(got.plans, [{ leadSet, leads: 0, boardLeads: 1 }])
-    assert.deepEqual(got.skipped, [])
+    assert.deepEqual(got.plans, [])
+    assert.deepEqual(
+      got.skipped.map(d => d['reason']),
+      [reason],
+    )
   }
 })
 
-test('the started event of a board-only review names the settlement fault', async t => {
-  const s = await closeScan(t)
-  postBoardLead(s)
-  breakCapsule(s)
-  assert.equal((await s.close(s.open(), 'complete')).argued.length, 1)
-  const [started] = s.storage
-    .eventsAfter(s.runId, 0)
-    .filter(e => e.kind === 'policy.tier2_judged.started')
-    .map(e => [e.detail['leadSet'], e.detail['leads'], e.detail['boardLeads']])
-  assert.deepEqual(started, ['selection_unreadable', 0, 1])
+test('a board lead alone skips as no_open_leads; beside an admitted lead it rides along on the plan', async t => {
+  const alone = await closeScan(t)
+  postBoardLead(alone)
+  const got = await closed(alone)
+  assert.deepEqual([got.skipped, got.plans], [[{ reason: 'no_open_leads' }], []])
+
+  const beside = await closeScan(t)
+  postBoardLead(beside)
+  beside.seal(stripped())
+  assert.deepEqual((await closed(beside)).plans, [
+    { leadSet: 'reconciled', leads: 1, boardLeads: 1 },
+  ])
 })
 
 test('clean twin: a run that admits no lead still skips as no_open_leads', async t => {

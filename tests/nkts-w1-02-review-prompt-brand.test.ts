@@ -125,7 +125,7 @@ function bareStatus(snapshot: KernelInputSnapshotV1): KernelInputSnapshotV1 {
   return { ...snapshot, facts }
 }
 
-test('the review pass briefs each case with the prompt of its own evidence', async () => {
+test('the review pass briefs the sealed effect alone, with the prompt of its own evidence', async () => {
   const served = capsule('missing_authentication', 'json', 'GET')
   const snapshots = new Map([
     ['sealed', served],
@@ -153,7 +153,6 @@ test('the review pass briefs each case with the prompt of its own evidence', asy
         },
       ],
       routes: [{ origin: ORIGIN, method: 'GET', pathTemplate: '/claimed' }],
-      approvedOrigins: [ORIGIN],
     },
     effects: WIRE_ONLY,
     authority: NO_RUN_AUTHORITY,
@@ -173,13 +172,6 @@ test('the review pass briefs each case with the prompt of its own evidence', asy
     onProviderStrain: () => () => undefined,
     signal: new AbortController().signal,
   })
-  assert.equal(briefs.size, 3, JSON.stringify([...briefs.keys()]))
-  const claim = [...briefs.values()].find(b => b.caseFile.includes('No HTTP exchange was recorded'))
-  assert.ok(claim !== undefined)
-  assertReads(claim.system, 'source_claim')
-  const sealed = briefs.get('sealed')!
-  assert.equal(sealed.system, defenseAttorneySystemPromptOf('access_control'))
-  const rejected = [...briefs.values()].find(b => b !== claim && b !== sealed)!
-  assertReads(rejected.system, 'recorded_wire_unproved')
-  assert.ok(rejected.system.includes('THIS REVIEW STARTS WITHOUT A PROVEN EFFECT'))
+  assert.deepEqual([...briefs.keys()], ['sealed'])
+  assert.equal(briefs.get('sealed')!.system, defenseAttorneySystemPromptOf('access_control'))
 })

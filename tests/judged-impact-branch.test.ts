@@ -99,10 +99,10 @@ test('both FP shapes are G4 open-by-design twins: never convicted by the Judged 
       'judged',
       'non-vacuous: the violation convicts',
     )
-    // A bare status flag discloses no leaf: it is argued from source alone, never as a Tier 2 case. The tag-id lookup
+    // A bare status flag discloses no leaf: no live effect was sealed, so it is never argued. The tag-id lookup
     // does disclose one, and the reviewer acquits.
     assert.equal(truth.verdicts.get('sync-status-boolean'), 'source_only')
-    assert.equal(truth.briefs.has('sync-status-boolean'), true)
+    assert.equal(truth.briefs.has('sync-status-boolean'), false)
     assert.equal(truth.verdicts.get('lookup-tag-ids-open-branch'), 'acquitted')
     const floor = await pass(sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host')))
     for (const id of Object.keys(CLEAN_TWINS))

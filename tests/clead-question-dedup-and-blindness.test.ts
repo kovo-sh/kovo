@@ -3,11 +3,10 @@
  * prior judgment.
  *   QUESTION   a review settles the same contract about the same actors only: a same-tenant role review never silences a
  *              cross-tenant claim on the operation (nor the reverse), and a second class asking the same question never
- *              earns a second draw or a second row;
+ *              earns a second row;
  *   BLINDNESS  `ReviewerFacts` is a positive projection: a capsule's verdict, reject code, failed stage and raw claims
  *              have no field in it, at compile time and at run time.
- * The last test drives the real run session (board post -> store -> `startPostLoopReview`); only the model behind
- * `AttorneyPort` is scripted.
+ * The last test drives the real run session (board post -> store -> `startPostLoopReview`): posts alone open no review.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
@@ -16,8 +15,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -31,80 +28,25 @@ import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
-import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   reviewerFactsOf,
   type ReviewerFacts,
 } from '../src/server/verify/policy-corroboration/blindness.ts'
-import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
-  selectUnifiedReviewCandidates,
-  type BoardLeadPost,
-  type SourceReviewFactsOfRun,
-} from '../src/server/verify/policy-corroboration/unified-intake.ts'
-import {
-  asksSameQuestion,
+  reviewTermsOf,
+  settledQuestionOf,
   settlesReviewOf,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
-import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
-import { leadWitness, evidenceOf, leadWitnessesOf } from './helpers/lead-witness.ts'
-import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { evidenceOf } from './helpers/lead-witness.ts'
 
 const ROUTE = 'GET /api/orders/{id}'
 const OPERATION = 'GET /api/orders/:id'
-const post = (oracle: string | null, route = ROUTE): BoardLeadPost => ({
-  id: `post-${oracle}`,
-  area: 'src',
-  route,
-  origin: null,
-  routePath: null,
-  oracle,
-  text: `claim ${oracle}`,
-})
-
-/** The intake over board posts beside at most one served-only sealed lead: `<class>: <claims>`, or the exclusion. */
-function decide(
-  boardLeads: readonly BoardLeadPost[],
-  over: { source?: Partial<SourceReviewFactsOfRun>; sealedClass?: string } = {},
-): string[] {
-  const live = g4SnapshotOf(
-    loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!,
-  )
-  const [wire] = selectWireLeads({ rows: [{ id: 'kis', snapshot: live }], confirmed: [] }).leads
-  const sealed = {
-    ...storedLeadOf('clead-question', wire!),
-    origin: ORIGIN,
-    method: 'GET',
-    pathTemplate: '/api/orders/:id',
-    operationKey: OPERATION,
-    admitClass: 'premise_gap',
-    vulnClass: over.sealedClass ?? '',
-  }
-  return selectUnifiedReviewCandidates(
-    {
-      leads: over.sealedClass === undefined ? [] : [sealed],
-      witnessesOf: () => leadWitnessesOf([leadWitness(sealed, servedOnlyCapsule(live), 'kis')]),
-      observedDenialsOf: () => [],
-      authority: NO_RUN_AUTHORITY,
-      effects: WIRE_ONLY,
-      secrets: [],
-      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN], boardLeads, ...over.source },
-    },
-    hostDrawOf({ kind: 'seeded', seed: 1 }),
-  ).map(e => {
-    if (e.kind === 'excluded') return e.reason
-    assert.equal(e.kind, 'source_review')
-    assert.ok(e.kind === 'source_review')
-    const { origin, vulnClass } = e.case
-    return origin.kind === 'board_lead' ? `${vulnClass}: ${origin.claims.join(', ')}` : 'sealed'
-  })
-}
 
 test('settlesReviewOf reads the actors within one contract, and the kernel class across two', () => {
   assert.equal(settlesReviewOf('bola', 'intra_tenant_rbac'), false)
@@ -118,59 +60,6 @@ test('settlesReviewOf reads the actors within one contract, and the kernel class
   assert.equal(settlesReviewOf('sqli', 'compute_expr'), false)
 })
 
-test('posts group by operation, contract and actors, whatever their order', () => {
-  const posts = [post('bola'), post('intra_tenant_rbac'), post(null), post('idor'), post('bfla')]
-  const cases = [
-    'bola: claim bola, claim idor',
-    'intra_tenant_rbac: claim intra_tenant_rbac, claim bfla',
-    // A claim naming no class is argued on both fact sets.
-    'unspecified: claim null',
-    'unspecified_input_handling: claim null',
-  ]
-  assert.deepEqual(decide(posts), cases)
-  // Every rotation yields the same three claim sets (the label is the first class named in board order).
-  const claimSets = (decisions: readonly string[]) =>
-    decisions
-      .map(d =>
-        d
-          .slice(d.indexOf(': ') + 2)
-          .split(', ')
-          .toSorted()
-          .join(),
-      )
-      .toSorted()
-  for (let i = 1; i < posts.length; i += 1)
-    assert.deepEqual(claimSets(decide([...posts.slice(i), ...posts.slice(0, i)])), claimSets(cases))
-})
-
-test('an earlier review of one actor scope settles that scope only', () => {
-  const row = { origin: ORIGIN, operationKey: OPERATION, vulnClass: 'intra_tenant_rbac' }
-  for (const [key, reason] of [
-    ['proved', 'already_proved'],
-    ['corroborated', 'already_corroborated'],
-    ['reviewed', 'already_source_reviewed'],
-  ] as const)
-    assert.deepEqual(
-      decide([post('bola'), post('bfla')], { source: { [key]: [row] } }),
-      ['bola: claim bola', reason],
-      key,
-    )
-})
-
-test('a sealed lead covers every post asking its question, never one about other actors', () => {
-  // `access_control` is what a native role capsule is sealed as: another name for the question `bfla` asks.
-  assert.deepEqual(decide([post('bfla'), post('bola')], { sealedClass: 'access_control' }), [
-    'sealed',
-    'covered_by_kernel_reject',
-    'bola: claim bola',
-  ])
-  // Another operation is never covered.
-  assert.deepEqual(
-    decide([post('bfla', 'GET /api/teams/{id}')], { sealedClass: 'access_control' }),
-    ['sealed', 'bfla: claim bfla'],
-  )
-})
-
 async function openStore(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-clead-question-'))
   const storage = new Store(dir)
@@ -180,6 +69,12 @@ async function openStore(t: TestContext) {
   })
   const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
   return { storage, runId }
+}
+
+/** One contract about the same actors: the predicate the rows of one operation are kept apart by. */
+const sameQuestion = (a: string, b: string): boolean => {
+  const [left, right] = [a, b].map(c => reviewTermsOf(settledQuestionOf(c)))
+  return left!.contract === right!.contract && left!.actor === right!.actor
 }
 
 const recorderOf =
@@ -199,7 +94,7 @@ const recorderOf =
         vulnClass,
       },
       'scripted',
-      existing => asksSameQuestion(existing, vulnClass),
+      existing => sameQuestion(existing, vulnClass),
     )
 
 test('the store keeps one row per question of an operation, and one per actor scope', async t => {
@@ -236,31 +131,6 @@ test('an unscoped verdict and both scoped ones each keep their row, whatever the
     const { storage, runId } = opened
     assert.equal(storage.listSourceEvidencedFindingsForRun(runId).length, 3, order.join())
   }
-})
-
-test('a stored source review settles its identical question only', () => {
-  const reviewed = (vulnClass: string) => [{ origin: ORIGIN, operationKey: OPERATION, vulnClass }]
-  assert.deepEqual(
-    decide([post(null), post('bola'), post('bfla')], {
-      source: { reviewed: reviewed('unspecified') },
-    }),
-    [
-      'already_source_reviewed',
-      'unspecified_input_handling: claim null',
-      'bola: claim bola',
-      'bfla: claim bfla',
-    ],
-  )
-  assert.deepEqual(decide([post(null), post('idor')], { source: { reviewed: reviewed('bola') } }), [
-    'unspecified: claim null',
-    'unspecified_input_handling: claim null',
-    'already_source_reviewed',
-  ])
-  // Each review of an untyped claim is settled by its own row alone.
-  assert.deepEqual(
-    decide([post(null)], { source: { reviewed: reviewed('unspecified_input_handling') } }),
-    ['unspecified: claim null', 'already_source_reviewed'],
-  )
 })
 
 const SENTINEL = 'SENTINEL-prior-judgment'
@@ -306,7 +176,7 @@ test('blindness: reviewer facts carrying a prior judgment do not typecheck', () 
     assert.ok(!(field in facts), field)
 })
 
-test('the live run stores every actor scope of one operation when the untagged claim settles first', async t => {
+test('the live run argues no board post, whichever actors it names, and stores no Tier 3 row', async t => {
   const { storage, runId } = await openStore(t)
   const broker = new RequestBroker({ transport: async () => assert.fail('no network') })
   t.after(async () => {
@@ -346,8 +216,6 @@ test('the live run stores every actor scope of one operation when the untagged c
       ...{ boardSeq: 1, attachedFrom: null },
       ...{ route: ROUTE, origin: null, routePath: null, oracle, text: `claim ${oracle}` },
     })
-  const rows = () => storage.listSourceEvidencedFindingsForRun(runId)
-  const cite = { path: 'src/orders.js', startLine: 1, endLine: 1 }
   const review = startPostLoopReview(
     session,
     {
@@ -356,44 +224,11 @@ test('the live run stores every actor scope of one operation when the untagged c
       evidence: evidenceOf(session.graph, runId),
     },
     (s, plan, intake, wall) =>
-      startTier2JudgedPass(s, plan, intake, wall, () => ({
-        kind: 'bound',
-        model: 'scripted',
-        port: {
-          argue: async (brief, signal) => {
-            // The untagged claim answers first, so both scoped verdicts meet its stored row.
-            if (!brief.caseFile.includes('class: unspecified'))
-              while (rows().length < 1 && !signal.aborted)
-                await new Promise(resolve => setImmediate(resolve))
-            return {
-              kind: 'submitted',
-              args: {
-                violationCase: 'The handler runs with no check.',
-                steelmanDefense: 'A router could check first.',
-                platformGlobalAuthority: 'none',
-                executedBranchData: 'tenant_private_or_state_change',
-                executedBranchPolicy: 'restricted_or_bypassed',
-                restrictionBasis: 'same_entity_read_restricted',
-                requirementBasis: 'executable_production_code',
-                label: 'EXPLICIT_RESTRICTION_VIOLATED',
-                citations: ['unguarded_path', 'restriction'].map(role => ({ ...cite, role })),
-              },
-            }
-          },
-          spanClaims: { verify: async () => ({ kind: 'consistent' }) },
-        },
-        close: async () => undefined,
-        spendUsd: () => 0,
-      })),
+      startTier2JudgedPass(s, plan, intake, wall, () => assert.fail('no reviewer is bound')),
     brandPhase2AbortSignal(graph.signal),
     Promise.resolve(),
   )
-  assert.ok(review !== null)
-  await review
-  assert.deepEqual(
-    rows()
-      .map(r => r.vulnClass)
-      .toSorted(),
-    ['bola', 'intra_tenant_rbac', 'unspecified'],
-  )
+  assert.equal(review, null)
+  assert.equal(storage.listBoardLeads(runId).length, 3)
+  assert.deepEqual(storage.listSourceEvidencedFindingsForRun(runId), [])
 })

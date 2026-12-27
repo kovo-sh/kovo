@@ -132,7 +132,7 @@ export interface Phase2Scorecard {
   /** Stored leads and `kovo-board lead` posts handed to the intake. */
   readonly leads: number
   readonly boardLeads: number
-  /** Cases with a sealed live effect (Tier 2 candidates) and source-only cases (Tier 3 candidates). */
+  /** Cases with a sealed live effect (Tier 2 candidates), and source-only cases (the pass argues none). */
   readonly sealedEffects: number
   readonly sourceOnly: number
   /** Cases the intake settled without a review, by reason. */
@@ -360,8 +360,7 @@ function refusedByReasonOf(outcomes: Readonly<Record<string, number>>): Record<s
     const reason = outcome.slice(dot + 1)
     const byIntake =
       kind === 'suspected' ||
-      // The clone holds no earlier verdict, so `already_corroborated` is a source-only case a sibling settled mid-pass.
-      (kind === 'source_excluded' && reason !== 'already_corroborated') ||
+      kind === 'source_excluded' ||
       (kind === 'abstain' && Object.hasOwn(THIN_WIRE_REFUSALS, reason))
     if (byIntake) refused[reason] = (refused[reason] ?? 0) + count
   }

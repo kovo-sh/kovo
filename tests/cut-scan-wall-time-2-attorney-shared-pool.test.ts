@@ -29,9 +29,9 @@ import {
 } from '../src/server/orchestration/run-session-judged.ts'
 import type { WipeFailure } from '../src/server/orchestration/judged-attorney-sandbox.ts'
 import type { WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { ACQUITS, closeScan } from './helpers/close-scan.ts'
+import { ACQUITS, closeScan, onPath, stripped } from './helpers/close-scan.ts'
 import { hostBashSession, type HostBashSession } from './helpers/host-bash-session.ts'
-import { board, close, modelServer, type Scan, scripted, SHELL } from './helpers/post-loop-close.ts'
+import { close, modelServer, scripted, SHELL } from './helpers/post-loop-close.ts'
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
@@ -258,9 +258,9 @@ test('(d) every case is argued at once past the run worker width, and a spent bu
   const s = await closeScan(t)
   const { workerConcurrency } = s.storage.run(s.runId)
   const cases = workerConcurrency * 2 + 1
-  // Distinct operations: two cases of one operation are argued one after the other.
+  // Distinct operations: one sealed lead each.
   for (let i = 1; i <= cases; i += 1)
-    board(s, i, `/api/orgs/org-a/${'item'.padEnd(4 + i, 's')}`, 'No role check.')
+    s.seal(onPath(stripped(), `/api/orgs/org-a/${'item'.padEnd(4 + i, 's')}`))
   let open = 0
   const all = Promise.withResolvers<void>()
   await close(
@@ -308,7 +308,7 @@ async function closeLive(
       return container.session
     },
   })
-  board(s, 1, '/api/orgs/org-a/items', 'No role check.')
+  s.seal(stripped())
   await close(
     s,
     input => {

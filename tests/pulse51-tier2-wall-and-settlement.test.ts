@@ -73,16 +73,17 @@ const judging =
   (own, plan, intake, wall) =>
     startTier2JudgedPass(own, plan, intake, wall, scripted(argue))
 
-/** Two sealed effects and two source-only board posts, each on its own operation; returns the posts' lead ids. */
-function fourLeads(s: Scan): readonly string[] {
+/** Four sealed effects and two board posts, each on its own operation; returns the posts' lead ids. */
+function sixLeads(s: Scan): readonly string[] {
   s.seal(stripped())
-  s.seal(onPath(stripped(), REVOKE))
+  for (const path of [REVOKE, '/api/orgs/org-a/keys/archive', '/api/orgs/org-a/keys/rename'])
+    s.seal(onPath(stripped(), path))
   board(s, 1, '/api/orgs/org-a/members', 'No role check.')
   board(s, 2, '/api/orgs/org-a/invites', 'No role check.')
   assert.ok(s.storage.run(s.runId).workerConcurrency >= 4)
-  const sources = s.storage.listBoardLeads(s.runId).map(post => post.id)
-  assert.equal(sources.length, 2)
-  return sources
+  const posts = s.storage.listBoardLeads(s.runId).map(post => post.id)
+  assert.equal(posts.length, 2)
+  return posts
 }
 
 test('1. the review wall opens only once the targets are released, whole', async t => {
@@ -130,9 +131,9 @@ test('2. an abort during the teardown starts no pass and releases the pinned int
   assert.equal(run.eventsOf('seam.session.closed').length, 1)
 })
 
-test('3. four lanes, two sealed and two source-only cases: the sources open beside a slow sealed review', async t => {
+test('3. four sealed effects and two board posts: one lane per effect, open together, and none for a post', async t => {
   const s = await closeScan(t)
-  const sources = fourLeads(s)
+  const posts = sixLeads(s)
   const argued: string[] = []
   const slow = Promise.withResolvers<void>()
   const run = closing(
@@ -148,9 +149,10 @@ test('3. four lanes, two sealed and two source-only cases: the sources open besi
   run.release()
   while (run.eventsOf(TIER2_JUDGED_EVENT.leadAbstained).length === 0) await turns(1)
   await turns()
-  assert.equal(argued.length, 4, 'both source cases opened while the slow sealed review is open')
-  assert.ok(!argued.slice(0, 2).some(id => sources.includes(id)), 'both sealed cases opened first')
-  assert.deepEqual(argued.slice(2).sort(), [...sources].sort())
+  assert.equal(argued.length, 4, 'every sealed effect opened while the slow review is open')
+  assert.ok(!argued.some(id => posts.includes(id)), 'no post is argued')
+  const [started] = run.eventsOf(TIER2_JUDGED_EVENT.started)
+  assert.deepEqual([started?.['leads'], started?.['boardLeads'], started?.['lanes']], [4, 2, 4])
   assert.deepEqual(run.eventsOf(TIER2_JUDGED_EVENT.settled), [], 'the slow review holds the pass')
   slow.resolve()
   await run.closed
@@ -158,11 +160,13 @@ test('3. four lanes, two sealed and two source-only cases: the sources open besi
   const [settled] = run.eventsOf(TIER2_JUDGED_EVENT.settled)
   assert.equal(settled?.['argued'], 4)
   assert.equal(settled?.['wallExhausted'], 0)
+  const outcomes = settled?.['outcomes'] as Record<string, number>
+  assert.equal(outcomes['source_excluded.unwitnessed_source_only'], 2)
 })
 
 test('4. a wall that ends mid-pass, all four reviews open, keeps the settled verdict and records its end once', async t => {
   const s = await closeScan(t)
-  const sources = fourLeads(s)
+  const posts = sixLeads(s)
   const argued: string[] = []
   const run = closing(
     s,
@@ -179,10 +183,7 @@ test('4. a wall that ends mid-pass, all four reviews open, keeps the settled ver
   await run.clock.advance(Number(started?.['maxWallMs']))
   await run.closed
   assert.equal(argued.length, 4)
-  assert.ok(
-    !sources.includes(argued[0]!) && !sources.includes(argued[1]!),
-    'both sealed cases opened first',
-  )
+  assert.ok(!argued.some(id => posts.includes(id)), 'no post is argued')
   assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, 1)
   assert.deepEqual(run.eventsOf(TIER2_JUDGED_EVENT.settled), [])
   const ends = run.eventsOf(TIER2_JUDGED_EVENT.failed)
@@ -192,8 +193,12 @@ test('4. a wall that ends mid-pass, all four reviews open, keeps the settled ver
     { errorName, leads, judged, wallExhausted, faulted, outcomes },
     {
       errorName: 'Tier2JudgedWallBudgetExhausted',
-      ...{ leads: 4, judged: 1, wallExhausted: 3, faulted: 0 },
-      outcomes: { judged: 1, 'unsettled.wall_exhausted': 3 },
+      ...{ leads: 6, judged: 1, wallExhausted: 3, faulted: 0 },
+      outcomes: {
+        judged: 1,
+        'source_excluded.unwitnessed_source_only': 2,
+        'unsettled.wall_exhausted': 3,
+      },
     },
   )
   assert.equal(run.eventsOf('seam.session.closed').length, 1)

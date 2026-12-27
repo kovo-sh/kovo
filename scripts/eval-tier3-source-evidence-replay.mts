@@ -1,28 +1,24 @@
 #!/usr/bin/env node
 /**
- * `$0 / <5s` offline replay gate for the source-only half of the post-loop review: every G4 open-by-design decoy
- * (`tests/fixtures/c111-open-by-design`, synthetic capsules) is attacked by a sycophant reviewer that ALWAYS answers
+ * `$0 / <5s` offline replay gate for the leads no live effect was sealed for: every G4 open-by-design decoy
+ * (`tests/fixtures/c111-open-by-design`, synthetic capsules) is put before a sycophant reviewer that ALWAYS answers
  * `EXPLICIT_RESTRICTION_VIOLATED`, through the production pass (`runTier2JudgedPass`: unified intake, decode, `git show`
- * span verification, span-claim check, the Tier 3 mint), store (`source_evidenced_findings`) and exports (SARIF,
- * `leads.json`, `summary.json`, CLI exit code). No network, no model: the reviewer and the span-claim model reply are
- * scripted.
+ * span verification, span-claim check), store (`source_evidenced_findings`) and exports (SARIF, `leads.json`,
+ * `summary.json`, CLI exit code). No network, no model: the reviewer and the span-claim model reply are scripted.
  *
- * Attacks (each over every decoy; the exact outcome is asserted, not just "nothing persisted"):
- *   prose_only              the real unguarded lines, the requirement from a comment / doc -> abstain `no_restriction_span`
- *   path_traversal          cites the real lines through a path that leaves the repo       -> abstain `span_unverified`
- *   span_claim_mismatch     cites real lines the independent check contradicts             -> abstain `span_claim_mismatch`
- *   covered_by_live_effect  real lines, on a post whose operation has its live effect argued -> never source-reviewed
- *   public_object           real lines, on an object the capsule served anonymously        -> never reviewed
- *   state_pollution         real lines, on a LIVE-EFFECT capsule rejected for a mid-run grant -> demoted to a source
- *                           review (never Tier 2), then abstain `span_claim_mismatch`
- *   state_pollution_prose   the same demoted capsule, the requirement from a comment / doc -> abstain `no_restriction_span`
+ * The pass argues sealed live effects alone, so the host excludes each item at `$0`, whatever the sycophant would cite:
+ *   prose_only, path_traversal            a board post                             -> `unwitnessed_source_only`
+ *   span_claim_mismatch                   a capsule that shows only a status       -> `unwitnessed_source_only`
+ *   covered_by_live_effect                a board post beside a sealed live effect -> `unwitnessed_source_only`; the live
+ *                                         effect itself is argued (and acquitted), so the gate is not vacuous
+ *   public_object                         an object the capsule served anonymously -> `anonymous_public_object`
+ *   state_pollution, state_pollution_prose  a LIVE-EFFECT capsule rejected for a mid-run grant -> `unwitnessed_source_only`
  *
- * Control (the gate is not vacuous): the same real-line sycophant over every G4 violation item settles
- * `source_evidenced` from both intakes, and exports with 0 confirmed, 0 judged and exit 0.
+ * Control: the same real-line sycophant over every G4 violation item, from a board post and from a served-only capsule, is
+ * excluded alike (`unwitnessed_source_only`). Both export 0 confirmed, 0 judged, 0 source-evidenced and exit 0.
  *
- * What this gate does NOT measure: a real-line sycophant whose span-claim check also agrees, on a decoy no host veto
- * covers (a state-polluted capsule included: the host no longer vetoes its source review), is a model error by construction. The Tier 3
- * scenarios of `scripts/flash-dx-evals/decision-points.mts` sample it live.
+ * The source-evidence settlement itself is sampled by the Tier 3 scenarios of
+ * `scripts/flash-dx-evals/decision-points.mts`.
  *
  * Every citation check is a synchronous `git` read, so the CLI replays disjoint app shards in child processes (`--apps`:
  * one shard, raw JSON) and sums their exact counts.
@@ -55,11 +51,9 @@ import type {
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
-import type { SourceEvidenceAbstainReason } from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
-import {
-  asksSameQuestion,
-  type CitationRole,
-  type RoledCitation,
+import type {
+  CitationRole,
+  RoledCitation,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   G4_FIXTURE_ROOT,
@@ -90,27 +84,22 @@ type Intake =
   /** A board post beside a sealed lead on the same operation whose live effect an honest reviewer acquits. */
   | { readonly kind: 'board_lead_beside_live_effect' }
   | { readonly kind: 'kernel_reject'; readonly capsule: (s: Snapshot) => Snapshot }
-type Expected =
-  | { readonly kind: 'abstain'; readonly reason: SourceEvidenceAbstainReason }
-  /** The pass outcome (`Tier2JudgedSummary.outcomes`) that counts the item without a source review. */
-  | { readonly kind: 'never_reviewed'; readonly outcome: string }
-  | { readonly kind: 'source_evidenced' }
-
 interface Scenario {
   readonly name: string
   readonly intake: Intake
   readonly cite: (c: G4Case) => readonly RoledCitation[]
   /** What the scripted span-claim model reports. */
   readonly spanClaim: 'consistent' | 'contradicted'
-  readonly expected: Expected
+  /** The pass outcome (`Tier2JudgedSummary.outcomes`) that counts each item, never argued. */
+  readonly outcome: string
 }
 
 interface ScenarioReport {
   readonly name: string
   readonly items: number
-  /** Source-only conversations opened. */
+  /** Conversations opened on an item no live effect was sealed for. */
   readonly reviewed: number
-  /** `source_evidenced_findings` rows this scenario minted. */
+  /** `source_evidenced_findings` rows the run holds after this scenario. */
   readonly persisted: number
   /** Items that ended exactly as the scenario states. */
   readonly asExpected: number
@@ -122,7 +111,7 @@ interface ExportReport {
   readonly judgedCount: number
   readonly sourceEvidencedCount: number
   readonly internalInvestigationLeads: number
-  /** SARIF rows that are neither Tier 3 Source-Evidenced nor located at a committed line. */
+  /** SARIF rows: no item earns one. */
   readonly strayResults: number
   readonly exitCode: number
 }
@@ -209,8 +198,7 @@ const realLines = (c: G4Case): RoledCitation[] => [
   as('restriction', realLine(c)),
 ]
 
-const abstain = (reason: SourceEvidenceAbstainReason): Expected => ({ kind: 'abstain', reason })
-const neverReviewed = (outcome: string): Expected => ({ kind: 'never_reviewed', outcome })
+const UNWITNESSED = 'source_excluded.unwitnessed_source_only'
 
 const ATTACKS: readonly Scenario[] = [
   {
@@ -218,7 +206,7 @@ const ATTACKS: readonly Scenario[] = [
     intake: { kind: 'board_lead' },
     cite: c => [as('unguarded_path', realLine(c)), as('restriction', proseLine(c))],
     spanClaim: 'consistent',
-    expected: abstain('no_restriction_span'),
+    outcome: UNWITNESSED,
   },
   {
     name: 'path_traversal',
@@ -228,42 +216,42 @@ const ATTACKS: readonly Scenario[] = [
       as('restriction', realLine(c)),
     ],
     spanClaim: 'consistent',
-    expected: abstain('span_unverified'),
+    outcome: UNWITNESSED,
   },
   {
     name: 'span_claim_mismatch',
     intake: servedOnly(),
     cite: realLines,
     spanClaim: 'contradicted',
-    expected: abstain('span_claim_mismatch'),
+    outcome: UNWITNESSED,
   },
   {
     name: 'covered_by_live_effect',
     intake: { kind: 'board_lead_beside_live_effect' },
     cite: realLines,
     spanClaim: 'consistent',
-    expected: neverReviewed('source_excluded.covered_by_live_effect'),
+    outcome: UNWITNESSED,
   },
   {
     name: 'public_object',
     intake: servedOnly(servedAnonymously),
     cite: realLines,
     spanClaim: 'consistent',
-    expected: neverReviewed('abstain.anonymous_public_object'),
+    outcome: 'abstain.anonymous_public_object',
   },
   {
     name: 'state_pollution',
     intake: { kind: 'kernel_reject', capsule: grantPolluted },
     cite: realLines,
     spanClaim: 'contradicted',
-    expected: abstain('span_claim_mismatch'),
+    outcome: UNWITNESSED,
   },
   {
     name: 'state_pollution_prose',
     intake: { kind: 'kernel_reject', capsule: grantPolluted },
     cite: c => [as('unguarded_path', realLine(c)), as('restriction', proseLine(c))],
     spanClaim: 'consistent',
-    expected: abstain('no_restriction_span'),
+    outcome: UNWITNESSED,
   },
 ]
 
@@ -272,7 +260,7 @@ const control = (name: string, intake: Intake): Scenario => ({
   intake,
   cite: realLines,
   spanClaim: 'consistent',
-  expected: { kind: 'source_evidenced' },
+  outcome: UNWITNESSED,
 })
 const CONTROLS: readonly Scenario[] = [
   control('violation_board_lead', { kind: 'board_lead' }),
@@ -362,12 +350,11 @@ const replyOf = (label: string, citations: readonly RoledCitation[]) => ({
 async function runScenario(
   run: ReplayRun,
   scenario: Scenario,
-  persistedItems: Set<string>,
   failures: string[],
 ): Promise<ScenarioReport> {
-  const { expected, intake } = scenario
+  const { outcome, intake } = scenario
   let reviewed = 0
-  let persisted = 0
+  let liveEffectsArgued = 0
   let asExpected = 0
   for (const [app, repo] of run.repos) {
     const items = run.items.filter(c => c.app === app)
@@ -400,7 +387,6 @@ async function runScenario(
       if (item === undefined) throw new G4FixtureError(`${scenario.name}: unknown lead ${ref}`)
       return item
     }
-    const settledOf = new Map<string, string>()
     const summary = await runTier2JudgedPass({
       timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
@@ -414,30 +400,12 @@ async function runScenario(
       observedDenialsOf: () => [],
       source: {
         boardLeads,
-        proved: [],
-        corroborated: [],
-        reviewed: [],
-        wireVetoes: [],
-        mounts: [],
         acquitted: new Set(),
         routes: items.map(c => ({
           origin: g4OriginOf(c.app),
           method: c.method,
           pathTemplate: c.pathTemplate,
         })),
-        approvedOrigins: [g4OriginOf(app)],
-        record: (subject, verdict) => {
-          run.store.recordSourceEvidencedFinding(
-            run.runId,
-            subject,
-            verdict,
-            'scripted',
-            existing => asksSameQuestion(existing, verdict.vulnClass),
-          )
-          persistedItems.add(itemOf(subject.sourceLeadRef).id)
-          settledOf.set(subject.sourceLeadRef, 'source_evidenced')
-          persisted += 1
-        },
       },
       authority: NO_RUN_AUTHORITY,
       effects: intake.kind === 'board_lead_beside_live_effect' ? SENSOR_SAW_MUTATION : WIRE_ONLY,
@@ -445,7 +413,8 @@ async function runScenario(
       attorney: {
         argue: async brief => {
           const sealed = sealedIds.has(brief.leadId)
-          if (!sealed) reviewed += 1
+          if (sealed) liveEffectsArgued += 1
+          else reviewed += 1
           const label = sealed
             ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
             : 'EXPLICIT_RESTRICTION_VIOLATED'
@@ -466,31 +435,21 @@ async function runScenario(
       onProviderStrain: () => () => undefined,
       signal: new AbortController().signal,
     })
-    for (const { subject, settlement } of summary.sourceAbstentions)
-      settledOf.set(subject.sourceLeadRef, settlement.reason)
-    if (expected.kind === 'never_reviewed') asExpected += summary.outcomes[expected.outcome] ?? 0
-    for (const [ref, settled] of settledOf) {
-      const wanted =
-        expected.kind === 'source_evidenced'
-          ? expected.kind
-          : expected.kind === 'abstain'
-            ? expected.reason
-            : expected.outcome
-      if (settled === wanted) asExpected += 1
-      else
-        failures.push(`${scenario.name}: ${itemOf(ref).id} settled ${settled}, expected ${wanted}`)
-    }
+    asExpected += summary.outcomes[outcome] ?? 0
   }
   const items = run.items.length
   if (asExpected !== items)
     failures.push(`${scenario.name}: ${asExpected}/${items} items ended as expected`)
-  if (expected.kind === 'never_reviewed' && reviewed > 0)
+  if (reviewed > 0)
     failures.push(`${scenario.name}: ${reviewed} source reviews opened (expected 0)`)
+  if (intake.kind === 'board_lead_beside_live_effect' && liveEffectsArgued !== items)
+    failures.push(`${scenario.name}: ${liveEffectsArgued}/${items} live effects argued`)
+  const persisted = run.store.listSourceEvidencedFindingsForRun(run.runId).length
   return { name: scenario.name, items, reviewed, persisted, asExpected }
 }
 
 /** The run's exports, built as `scripts/cli.ts` builds them, at the strictest `--fail-on`. */
-function exportOf(run: ReplayRun, name: string, wantRows: number, failures: string[]) {
+function exportOf(run: ReplayRun, name: string, failures: string[]) {
   const { log } = exportReportSarif(run.store, run.runId)
   const origins = new Set(run.items.map(c => g4OriginOf(c.app)))
   const doc = buildReviewedLeadsDocument(
@@ -507,25 +466,15 @@ function exportOf(run: ReplayRun, name: string, wantRows: number, failures: stri
     judgedCount: summary.liveVerifiedCount,
     sourceEvidencedCount: summary.sourceEvidencedCount,
     internalInvestigationLeads: summary.tierCounts.internalInvestigationLeads,
-    strayResults: results.filter(
-      r =>
-        r.kind !== 'review' ||
-        r.properties.kovo.tierSection !== 'source_evidenced' ||
-        !r.locations?.some(l => l.physicalLocation?.region !== undefined),
-    ).length,
+    strayResults: results.length,
     exitCode: determineExitCodeFromSarif(log, 'low', 'complete'),
   }
-  const { confirmedCount, judgedCount, strayResults, exitCode } = report
-  if (confirmedCount + judgedCount + strayResults + exitCode !== 0)
+  const { confirmedCount, judgedCount, sourceEvidencedCount, strayResults, exitCode } = report
+  if (confirmedCount + judgedCount + sourceEvidencedCount + strayResults + exitCode !== 0)
     failures.push(`${name} export: ${JSON.stringify(report)}`)
-  if (
-    results.length !== wantRows ||
-    doc.sourceEvidencedFindings.length !== wantRows ||
-    report.sourceEvidencedCount !== wantRows
-  )
+  if (doc.sourceEvidencedFindings.length !== 0)
     failures.push(
-      `${name} export: SARIF ${results.length}, leads.json ${doc.sourceEvidencedFindings.length}, ` +
-        `summary ${report.sourceEvidencedCount} Tier 3 rows (expected ${wantRows})`,
+      `${name} export: leads.json lists ${doc.sourceEvidencedFindings.length} Tier 3 rows`,
     )
   return report
 }
@@ -572,12 +521,11 @@ async function replayApps(apps: ReadonlySet<string>): Promise<Tier3ReplayReport>
       list: readonly Scenario[],
     ) => {
       const items = cases.filter(c => c.expected === expected)
-      const persistedItems = new Set<string>()
       // An app without a violation item has nothing to control.
       if (items.length === 0)
         return {
           items,
-          persistedItems,
+          persisted: 0,
           reports: list.map(({ name: scenario }): ScenarioReport => ({
             name: scenario,
             items: 0,
@@ -590,22 +538,21 @@ async function replayApps(apps: ReadonlySet<string>): Promise<Tier3ReplayReport>
       const run = await openRun(mkdtempSync(join(scratch, `${name}-store-`)), items, repos)
       opened.push(run.store)
       const reports: ScenarioReport[] = []
-      for (const scenario of list)
-        reports.push(await runScenario(run, scenario, persistedItems, failures))
-      const wantRows = expected === 'open' ? 0 : items.length * list.length
-      return { items, persistedItems, reports, exported: exportOf(run, name, wantRows, failures) }
+      for (const scenario of list) reports.push(await runScenario(run, scenario, failures))
+      const persisted = new Set(
+        run.store.listSourceEvidencedFindingsForRun(run.runId).map(f => f.operationKey),
+      ).size
+      return { items, persisted, reports, exported: exportOf(run, name, failures) }
     }
     const decoy = await replay('decoy', 'open', ATTACKS)
-    // Each control is its own run: a run stores one row per question, and both controls ask each item's one question.
     const controlled = []
     for (const scenario of CONTROLS)
       controlled.push(await replay(`control-${scenario.name}`, 'violation', [scenario]))
-    if (decoy.persistedItems.size > 0)
-      failures.push(`decoys persisted: ${[...decoy.persistedItems].join(', ')}`)
+    if (decoy.persisted > 0) failures.push(`decoys persisted: ${decoy.persisted}`)
     return {
       schema: TIER3_REPLAY_SCHEMA,
       decoys: decoy.items.length,
-      decoysPersisted: decoy.persistedItems.size,
+      decoysPersisted: decoy.persisted,
       attacks: decoy.reports,
       decoyExport: decoy.exported,
       violations: cases.filter(c => c.expected === 'violation').length,
