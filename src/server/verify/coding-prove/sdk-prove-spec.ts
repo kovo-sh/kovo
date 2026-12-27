@@ -44,12 +44,14 @@ export const PHASE_BLOCK_MEMBERS: Readonly<Record<'setup' | 'control' | 'probe',
     type: '<T>(fn: () => Promise<T> | T) => Promise<T>',
     doc: [
       'Runs first and returns what `fn` returned. A `kovo.sync` probe re-runs it for each twin, so assign ids to an outer',
-      '`let` inside `fn`, or take them as the argument of the `kovo.probe` thunks.',
+      '`let` inside `fn`, or take them as the argument of the `kovo.control` / `kovo.probe` thunks.',
     ],
     optional: false,
   },
   control: {
-    type: '{ (fn: () => unknown): Promise<KovoResponse>; (name: string, fn: () => unknown): Promise<KovoResponse> }',
+    type:
+      '{ (fn: (setup?: any) => unknown): Promise<KovoResponse>; ' +
+      '(name: string, fn: (setup?: any) => unknown): Promise<KovoResponse> }',
     doc: [
       'The benign twin of the probe, run before it: one request, or (browser execution) one `newPage()` visit. Never send',
       'the `browserExecNonce` here. Omit it when the probe calls `kovo.sync`: the host runs the serial twin itself.',
@@ -57,9 +59,7 @@ export const PHASE_BLOCK_MEMBERS: Readonly<Record<'setup' | 'control' | 'probe',
     optional: false,
   },
   probe: {
-    type:
-      "(fn: (setup: any) => unknown, opts?: Pick<KovoProveInput, 'observe' | 'witness' | 'params'>) => " +
-      'Promise<KovoProveResult>',
+    type: '(fn: (setup: any) => unknown, opts?: KovoProbeOptions) => Promise<KovoProveResult>',
     doc: [
       'The ONE judged phase; a script calling it is a proof (plain `kovo-run`). `fn` sends one request, or',
       '`kovo.sync([...])` for a race, or plants the `browserExecNonce` and opens the viewer page. `observe` is read right',

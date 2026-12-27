@@ -23,7 +23,9 @@ import {
   plainRejectHintOf,
   REJECT_EXAMPLES,
 } from '../src/server/verify/coding-prove/prove-reject-plain-text.ts'
+import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
 import type { StoredTwinParityDrift } from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
+import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { boundForkUniverse, independentForks, pooledFork } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
@@ -285,6 +287,60 @@ describe('a misused block fails closed', () => {
       await kovo.probe(() => render('a', m.expr))`
     const out = await prove('compute_expr', script)
     assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+})
+
+describe('kovo.control receives what kovo.setup returned', () => {
+  // The probe sends the same `name`, so a control that got any other value would not pair with it.
+  const scriptOf = (control: string) => `${PREVIEW}
+    await kovo.setup(async () =>
+      (await alice.fetch('/fixture-a/wallets', { method: 'POST', json: {} })).json())
+    ${control}
+    await kovo.probe(made => render(made.id, m.expr))`
+  const UNNAMED = 'await kovo.control(made => render(made.id, m.benign))'
+  const NAMED = `await kovo.control('plain', made => render(made.id, m.benign))
+    await kovo.control('again', made => render(made.id, m.benign))`
+  for (const [name, control] of [
+    ['unnamed', UNNAMED],
+    ['named', NAMED],
+  ] as const)
+    for (const [twin, verdict] of [
+      ['vulnerable', [true, 'confirmed']],
+      ['clean', [false, 'causal_effect_unwitnessed']],
+    ] as const)
+      it(`${name} (${twin} twin): ${verdict[1]}`, async t => {
+        const { prove } = await labOf(t, twin)
+        const out = await prove('compute_expr', scriptOf(control))
+        assert.deepEqual(rejectionOf(out), verdict, JSON.stringify(out))
+      })
+})
+
+describe('an unknown kovo.probe option is refused before the round', () => {
+  const refusalOf = (opts: string): string => {
+    const found = preflightProofTypeScript(
+      `await kovo.probe(() => kovo.users.anon.fetch('/x'), ${opts})`,
+      'body',
+      UNBOUND_PERSONAS,
+    )
+    return JSON.stringify(found)
+  }
+  const HINT = /the hypothesis is a CLI flag, not a script key: kovo-run --prove --hypothesis/
+  const KEYS = /keys: observe, witness, params/
+
+  it('hypothesis names the --hypothesis flag', () => {
+    const text = refusalOf("{ hypothesis: 'reads another tenant' }")
+    assert.match(text, HINT)
+    assert.match(text, KEYS)
+  })
+  it('a typo lists the valid keys, without the flag hint', () => {
+    const text = refusalOf("{ observ: () => kovo.users.anon.fetch('/x') }")
+    assert.match(text, /observ/)
+    assert.match(text, KEYS)
+    assert.doesNotMatch(text, HINT)
+  })
+  it('every declared option is accepted', () => {
+    const observe = "observe: () => kovo.users.anon.fetch('/x')"
+    assert.doesNotMatch(refusalOf(`{ ${observe}, witness: 'secondary_fk', params: {} }`), /keys:/)
   })
 })
 
