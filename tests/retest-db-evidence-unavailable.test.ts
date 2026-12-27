@@ -27,6 +27,7 @@ import {
   validatePersistedProveArtifact,
   type PersistedProveArtifact,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
+import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
@@ -270,6 +271,44 @@ describe('a DB-confirmed finding retested with no lab DB', () => {
     const open = await retest(t, validatePersistedProveArtifact(unmarked), PERSONAS)
     assert.deepEqual(open.verdict, ['inconclusive', 'retest_db_evidence_unavailable'])
   })
+
+  test('a universal row stored before the planes were recorded fails closed too', async t => {
+    const proof = { ...HIDDEN_WRITE, oracle: UNIVERSAL_PROVE_ORACLE, mode: undefined }
+    const { out, dump, artifact } = await proveOn(t, { patched: false }, proof, {
+      personas: PERSONAS,
+    })
+    assert.equal((out.receipt?.round1 as { plane?: string }).plane, 'db_row_diff', dump)
+    assert.equal(artifact.oracle, UNIVERSAL_PROVE_ORACLE)
+    const { confirmingLabPlanes, ...unmarked } = artifact
+    assert.deepEqual(confirmingLabPlanes, ['db_snapshots'])
+    const open = await retest(t, validatePersistedProveArtifact(unmarked), PERSONAS)
+    assert.deepEqual(
+      open.verdict,
+      ['inconclusive', 'retest_db_evidence_unavailable'],
+      JSON.stringify(open.result),
+    )
+  })
+})
+
+test('a row without planes reads as every plane its called oracle may have settled on', () => {
+  const planesOf = (oracle: string, queryEvidence: string) => {
+    const { confirmingLabPlanes: _recorded, ...unmarked } = buildPersistedProveArtifact({
+      ...{ proof: { ...HIDDEN_WRITE, oracle, mode: undefined }, personas: [], createdAt: 0 },
+      targetOrigin: 'http://127.0.0.1:1',
+    })
+    return validatePersistedProveArtifact({ ...unmarked, queryEvidence }).confirmingLabPlanes
+  }
+  const mayBeSnapshots = [
+    ...['tenancy_canary', 'tenancy_handle_squat', 'missing_authentication', 'intra_tenant_rbac'],
+    ...[UNIVERSAL_PROVE_ORACLE, 'no_such_oracle'],
+  ]
+  for (const oracle of mayBeSnapshots)
+    assert.deepEqual(planesOf(oracle, 'unrecorded'), ['db_snapshots'], oracle)
+  // A query differential, called by name or settled from a universal call, stays `fixed`-able on its response windows.
+  for (const oracle of ['query_differential', UNIVERSAL_PROVE_ORACLE])
+    assert.deepEqual(planesOf(oracle, 'wire_windows'), [], oracle)
+  assert.deepEqual(planesOf('query_differential', 'statement_journal'), ['statement_journal'])
+  assert.deepEqual(planesOf('file_boundary', 'unrecorded'), [])
 })
 
 test('a wire-confirmed finding needs no lab DB: fixed once patched', async t => {
