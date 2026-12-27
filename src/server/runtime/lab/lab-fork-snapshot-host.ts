@@ -8,7 +8,7 @@
  * round that relies on one takes an independent boot (`prove-sensor-clone-reach.ts`). Each clone gets its own host streams
  * of what the run has ({@link relayedOf}), but no container of the guest is routed to them: a service the app itself dials
  * over the lab network (`kovo-ext`, a bound `kovo-egress`, a sidecar of the sensors descriptor) would be gone in a clone
- * ({@link peerReachOf}, {@link GuestPeerRoute}). A relay with no listener of this host behind it is no such service
+ * ({@link peerReachOf}, {@link GuestPeerRoute}). A relay with no service of this run behind it is no such service
  * ({@link isIdleSocketRelay}).
  */
 import { channel } from 'node:diagnostics_channel'
@@ -23,6 +23,7 @@ import {
   vmArch,
 } from '../../../../packages/cli/src/runtime/vm-artifacts.mjs'
 import { readCanaryRelayConfig } from '../../core/config/index.ts'
+import { hasActiveCanaryRelayBinding } from '../../core/ports/canary-relay-binding.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { networkEndpoint } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
@@ -64,17 +65,30 @@ interface SocketRelay {
   readonly sockets: readonly string[]
   /** Whether the run itself has a service behind it, listening yet or not. */
   readonly servedBy: (candidate: SnapshotCandidate, relays: RunRelayLookup) => boolean
+  /** What a listener on one of the sockets means when {@link servedBy} knows of no service: nothing, or an unknown one. */
+  readonly unservedListener: 'idle' | 'lost'
 }
+
+/**
+ * Whether canary callbacks reach a broker over a relay socket: the environment names one (bound yet or not), or a broker
+ * of this process holds one it was given directly. Any broker counts, since a binding does not say which run it serves.
+ */
+const canaryRelayServed = ({ env }: SnapshotCandidate): boolean =>
+  readCanaryRelayConfig(env).relaySocketPath !== null || hasActiveCanaryRelayBinding()
+
 const SOCKET_RELAYS: readonly SocketRelay[] = [
   {
-    // A farm's canary relay: the canary broker of a run binds its socket.
+    // A farm's canary relay: the canary broker of a run binds its socket. The farm's own demultiplexer may listen there
+    // with no canary behind it, and drops what it gets.
     ...{ destination: '/run/oob', sockets: ['canary.sock'] },
-    servedBy: ({ env }) => readCanaryRelayConfig(env).relaySocketPath !== null,
+    servedBy: canaryRelayServed,
+    unservedListener: 'idle',
   },
   {
     // The mail catcher's front beside an attached stack (and the sign-in provider's and webhook sink's: one container).
     ...{ destination: LAB_EXT_DIR, sockets: LAB_EXT_PIPES.map(({ socket }) => socket) },
     servedBy: ({ runId }, { extServices }) => extServices.extHostFor(runId) !== undefined,
+    unservedListener: 'lost',
   },
 ]
 
@@ -167,9 +181,10 @@ const peerDoc = z.looseObject({
 type PeerDoc = z.infer<typeof peerDoc>
 
 /**
- * Whether the peer is a relay nothing listens behind: its one bind at a {@link SOCKET_RELAYS} destination says what it is
- * (a name or a label never does), the run has no service behind it, and nothing accepts on any of its sockets. A run
- * binds its canary listeners and its external services before it forks. Rejects when the host cannot tell.
+ * Whether the peer is a relay with no service behind it: its one bind at a {@link SOCKET_RELAYS} destination says what it
+ * is (a name or a label never does), the run has no service behind it, and what accepts on its sockets, if anything, is
+ * known to be none ({@link SocketRelay.unservedListener}). A run binds its canary listeners and its external services
+ * before it forks. Rejects when the host cannot tell, as for a file that is no socket.
  */
 async function isIdleSocketRelay(
   { Mounts }: PeerDoc,
@@ -188,9 +203,10 @@ async function isIdleSocketRelay(
   if (relay.servedBy(candidate, relays)) return false
   // An engine on another host names a directory that is not here: its sockets would look absent.
   if (!(await fs.stat(mount.Source)).isDirectory()) return false
-  for (const socket of relay.sockets)
-    if ((await probeAndCleanupStaleUnixSocket(join(mount.Source, socket))).kind === 'live')
-      return false
+  for (const socket of relay.sockets) {
+    const { kind } = await probeAndCleanupStaleUnixSocket(join(mount.Source, socket))
+    if (kind === 'live' && relay.unservedListener === 'lost') return false
+  }
   return true
 }
 
@@ -254,9 +270,7 @@ async function peerReachOf(
       })
     case 'run_egress_sink':
       // Without a canary relay no sink is bound behind it: its listener drops every connection.
-      return {
-        kind: readCanaryRelayConfig(candidate.env).relaySocketPath === null ? 'idle' : 'lost',
-      }
+      return { kind: canaryRelayServed(candidate) ? 'lost' : 'idle' }
     default:
       attestedBy satisfies never
       return { kind: 'lost' }

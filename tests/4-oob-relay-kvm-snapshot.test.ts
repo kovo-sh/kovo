@@ -2,8 +2,9 @@
  * A canary relay container beside `app-a` (`$0`, no Docker, no KVM): the operator's sensors descriptor attests it, and it
  * forwards every connection to one AF_UNIX socket on the host.
  *
- *   - idle (nothing listens on that socket): the run is cloned, on the route production has;
- *   - active: relayed where a guest is routed to the clone's relays, else the run stays on cold Docker;
+ *   - idle (nothing listens on that socket, or only the farm's demultiplexer does): the run is cloned, on the route
+ *     production has;
+ *   - active (a canary broker of this process holds a relay socket, or the environment names one): relayed where a guest is routed to the clone's relays, else the run stays on cold Docker;
  *   - whatever the host cannot attest as an idle relay stays on cold Docker with `bridged_peer`.
  */
 import assert from 'node:assert/strict'
@@ -13,11 +14,19 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
 import { FARM_OOB_RELAY_SOCKET } from '../scripts/lib/upper-bound-oob-relay.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
+import {
+  hasActiveCanaryRelayBinding,
+  registerCanaryRelayBinding,
+  unregisterCanaryRelayBinding,
+} from '../src/server/core/ports/canary-relay-binding.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { eligibleOn } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
+// Registers the OOB relay module a broker is built with, as the composition root does.
+import '../src/server/store.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { NO_RUN_RELAYS, published } from './helpers/vm-host-artifacts.ts'
@@ -70,7 +79,15 @@ async function relayLab(t: TestContext) {
   const socketPath = join(dir, FARM_OOB_RELAY_SOCKET)
   const ask = (
     peerRoute: GuestPeerRoute,
-    { doc = relay, env = {} }: { doc?: object; env?: NodeJS.ProcessEnv } = {},
+    {
+      doc = relay,
+      env = {},
+      attestedBy = 'sensors_descriptor',
+    }: {
+      doc?: object
+      env?: NodeJS.ProcessEnv
+      attestedBy?: 'sensors_descriptor' | 'run_egress_sink'
+    } = {},
   ) => {
     const { io } = candidate
     const run = async (): Promise<string> => JSON.stringify(doc)
@@ -81,14 +98,26 @@ async function relayLab(t: TestContext) {
         ...{ ...candidate, env },
         io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
         admit: async () => ({
-          ...{ kind: 'admitted' as const, peers: [{ ...peer, attestedBy: 'sensors_descriptor' }] },
+          ...{ kind: 'admitted' as const, peers: [{ ...peer, attestedBy }] },
         }),
       },
       { ...NO_RUN_RELAYS, peerRoute },
     )
   }
+  /** A listener no broker of this process holds: the farm's demultiplexer. */
   const listen = () => listenDisposableStream(scope, socket => socket.destroy(), { socketPath })
-  return { ask, bind, dir, listen, relay, socketPath }
+  /** The same listener, held by a broker. */
+  const listenBound = async () => {
+    registerCanaryRelayBinding(socketPath)
+    let bound = true
+    const release = () => {
+      if (bound) unregisterCanaryRelayBinding(socketPath)
+      bound = false
+    }
+    t.after(release)
+    return { listener: await listen(), release }
+  }
+  return { ask, bind, dir, listen, listenBound, relay, socketPath }
 }
 
 describe('a canary relay beside the target', () => {
@@ -102,8 +131,8 @@ describe('a canary relay beside the target', () => {
   })
 
   it('is relayed while a broker listens behind it, where a guest is routed to it', async t => {
-    const { ask, listen, socketPath } = await relayLab(t)
-    await listen()
+    const { ask, listenBound, socketPath } = await relayLab(t)
+    await listenBound()
     const out = await ask(ROUTED)
     assert.ok(out.kind === 'eligible' && out.plan.relayed.kind === 'run_services')
     assert.deepEqual(out.plan.relayed.peers, [{ name: NAME, ip: '10.89.0.9', port: 8080 }])
@@ -111,11 +140,71 @@ describe('a canary relay beside the target', () => {
   })
 
   it('keeps the run cold while a broker listens behind it and no guest reaches it', async t => {
-    const { ask, listen } = await relayLab(t)
-    const listener = await listen()
+    const { ask, listenBound } = await relayLab(t)
+    const { listener, release } = await listenBound()
     assert.deepEqual(await ask(UNROUTED), COLD)
     await listener.close()
-    assert.equal((await ask(UNROUTED)).kind, 'eligible', 'the listener alone kept it cold')
+    release()
+    assert.equal((await ask(UNROUTED)).kind, 'eligible', 'the broker alone kept it cold')
+  })
+
+  it("does not hold cloning back while only the farm's demultiplexer listens behind it", async t => {
+    const { ask, listen, relay, socketPath } = await relayLab(t)
+    await listen()
+    for (const route of [UNROUTED, ROUTED]) {
+      const out = await ask(route)
+      assert.ok(out.kind === 'eligible', JSON.stringify(out))
+      assert.deepEqual(out.plan.relayed, { kind: 'none' }, 'no stream stands in for it')
+    }
+    assert.ok(existsSync(socketPath), 'its live socket is left alone')
+    const env = { KOVO_CANARY_RELAY_SOCKET: socketPath }
+    assert.deepEqual(await ask(UNROUTED, { env }), COLD, 'the run configures it')
+    const doc = { ...relay, Mounts: [] }
+    assert.deepEqual(await ask(UNROUTED, { doc }), COLD, 'a peer that is no relay')
+  })
+
+  it('keeps the run cold for as long as a real broker holds the socket, whatever the environment says', async t => {
+    const { ask, socketPath } = await relayLab(t)
+    const broker = new CanaryBroker()
+    t.after(async () => {
+      await broker.stopListener()
+      broker.closeOob()
+    })
+    const listener = { host: '127.0.0.1', port: 0, relaySocketPath: socketPath }
+    await broker.startListener(listener)
+    await broker.startListener(listener)
+    const sink = { attestedBy: 'run_egress_sink' } as const
+    assert.deepEqual(await ask(UNROUTED), COLD)
+    assert.deepEqual(await ask(UNROUTED, sink), COLD, 'the egress sink too')
+
+    const second = new CanaryBroker()
+    t.after(async () => {
+      await second.stopListener()
+      second.closeOob()
+    })
+    await assert.rejects(second.startListener(listener), { code: 'EADDRINUSE' })
+    assert.deepEqual(await ask(UNROUTED), COLD, 'a failed bind releases no binding but its own')
+
+    await broker.stopListener()
+    assert.deepEqual(await ask(UNROUTED), COLD, 'the relay socket outlives the TCP listener')
+    broker.closeOob()
+    broker.closeOob()
+    assert.equal(hasActiveCanaryRelayBinding(), false, 'no binding leaks')
+    assert.equal((await ask(UNROUTED)).kind, 'eligible')
+    assert.equal((await ask(UNROUTED, sink)).kind, 'eligible')
+  })
+
+  it('sees a broker of the other module copy in the process', async t => {
+    const { ask, socketPath } = await relayLab(t)
+    const url = new URL('../src/server/core/ports/canary-relay-binding.ts?copy', import.meta.url)
+    const copy: {
+      registerCanaryRelayBinding: typeof registerCanaryRelayBinding
+      unregisterCanaryRelayBinding: typeof unregisterCanaryRelayBinding
+    } = await import(url.href)
+    assert.notEqual(copy.registerCanaryRelayBinding, registerCanaryRelayBinding)
+    copy.registerCanaryRelayBinding(socketPath)
+    t.after(() => copy.unregisterCanaryRelayBinding(socketPath))
+    assert.deepEqual(await ask(UNROUTED), COLD)
   })
 
   it('keeps the run cold when the run configures a relay socket, bound yet or not', async t => {
@@ -125,8 +214,8 @@ describe('a canary relay beside the target', () => {
   })
 
   it('keeps the run cold when the active relay has no endpoint to relay to', async t => {
-    const { ask, listen, relay } = await relayLab(t)
-    await listen()
+    const { ask, listenBound, relay } = await relayLab(t)
+    await listenBound()
     const doc = { ...relay, NetworkSettings: { Ports: {}, Networks: {} } }
     assert.deepEqual(await ask(ROUTED, { doc }), COLD)
   })

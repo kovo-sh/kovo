@@ -29,6 +29,7 @@ import type {
   OobSubscriptionInput,
   OobUnsubscribeRunResult,
 } from './canary-broker-relay.ts'
+import { registerCanaryRelayBinding, unregisterCanaryRelayBinding } from '../../core/ports/canary-relay-binding.ts'
 import { oobRelayModulePort, type CanaryRow } from '../../core/ports/storage-boundary-ports.ts'
 import { canaryImdsBaseUrl, canaryImdsListenerConfig, canaryListenerHosts } from '../../core/config/canary-host.ts'
 import { attempt, stageFault, stageOk } from '../../core/result/stage-result.ts'
@@ -430,14 +431,17 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       if (!attestation) socket.destroy()
       else Object.defineProperty(socket, 'remoteAddress', { value: attestation.sourceClass, configurable: true })
     })
-    server.listen(socketPath)
-    await once(server, 'listening')
+    registerCanaryRelayBinding(socketPath)
     try {
+      server.listen(socketPath)
+      await once(server, 'listening')
       chmodSync(socketPath, 0o666)
       attestation = this.oobRelayInstance.attestRelayListener(server)
       if (!attestation) throw new Error('Canary relay listener is not bound to an AF_UNIX socket path.')
     } catch (err) {
+      // Also settles for a server whose bind failed: `close` then only reports that it never ran.
       await new Promise<void>(resolve => server.close(() => resolve()))
+      unregisterCanaryRelayBinding(socketPath)
       throw err
     }
     this.listenerErrors.attach(server, 'http')
@@ -462,6 +466,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     if (relay) {
       relay.server.closeAllConnections()
       relay.server.close()
+      unregisterCanaryRelayBinding(relay.attestation.socketPath)
     }
     this.oobRelayInstance.close()
   }
