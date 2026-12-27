@@ -1,0 +1,142 @@
+{
+  "id": "r305-agents-lkd-w1a-step1-auth-bypass-adapter-r2-949152226fd0-tp",
+  "side": "tp",
+  "archetype": "auth-bypass-unregistered-value-noisy",
+  "description": "Confirming noisy twin of the own-credential veto: a 422 setup retry with a bare percent sign, a 303 PRG write with an RFC 3339 timestamp and a 24-hex object id, a 204 read, charset content types and an _id key surround the pair. The registered export key is not the value the probe presents, so no exchange explains it and the bypass still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Report served without authentication",
+    "impact": "An unauthenticated caller reads the report.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Report endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/preferences",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"discount must stay under 50%\"}",
+      "requestJson": {
+        "discount": "50%"
+      }
+    },
+    {
+      "id": "prefs",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/preferences",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 303,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/preferences/507f1f77bcf86cd799439011"
+      },
+      "body": "",
+      "requestJson": {
+        "document": "theme=dark;export_key=exp-90aa17c35d02",
+        "updatedAt": "2026-01-01T00:00:00Z"
+      }
+    },
+    {
+      "id": "ping",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/ping",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report?export_key=exp-4f81c2d9e7b3",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"507f191e810c19729de860ea\",\"file\":\"report.pdf\",\"content\":\"quarterly numbers, up 12% on 2026-01-01T00:00:00Z\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/report?export_key=exp-4f81c2d9e7b3",
+    "claimedDelta": "Report served without authentication."
+  },
+  "source": "independent_review",
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "auth_bypass",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}
