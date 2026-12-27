@@ -159,8 +159,11 @@ function referentOf(leafPath: string): string | null {
   const last = keys.at(-1) ?? ''
   if (last.toLowerCase() === 'id' || last.toLowerCase() === '_id')
     return foldedName(keys.at(-2) ?? '') || null
-  const marked = ['Id', 'ID', '_id', '-id'].some(suffix => last.endsWith(suffix))
-  return marked ? foldedName(last.slice(0, -2)) || null : null
+  if (!last.toLowerCase().endsWith('id')) return null
+  // The key must mark `id` as its own word (`projectId`, `project_id`), so `paid` and `valid` state no reference.
+  const before = last.at(-3)
+  const isOwnWord = last.at(-2) === 'I' || before === '_' || before === '-'
+  return isOwnWord ? foldedName(last.slice(0, -2)) || null : null
 }
 
 /** The values the probe's own whole JSON answer states as ids, by what each refers to. */
