@@ -30,7 +30,7 @@ import { evaluateSelfRoleGrant, type SelfRoleGrantInput } from '../src/server/ke
 import {
   evaluateProtocolStateOracle, evaluateStepUpFactorBypass, type ProtocolStateOracleRequest, type StepUpArm, type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { adaptWebhookForgery } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
+import { adaptWebhookForgery, inlineWebhookSignature } from '../src/server/kernel/causal/adapters/webhook-causal-adapter.ts'
 import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
@@ -115,6 +115,8 @@ interface Case {
   paths: Record<string, boolean | undefined>; expected: { confirmed: boolean; rejectedByOneOf?: string[]; reasonIncludes?: string }
   personas: Persona[]; exchanges: Exchange[]; composite?: Comp
   proofReceipt?: {
+    /** The inline webhook key the recorded deliveries carry is one the host minted (absent: unminted, never confirms). */
+    hostMintedWebhookKey?: true
     mintRedirectCanary?: boolean; mintBooleanPair?: unknown; timingChallenge?: unknown; browserTraces?: unknown[]
     conservedBalance?: unknown; vulnClass?: string; targetMethod?: string; targetPathAndQuery?: string; claimedDelta?: string
     oobEvents?: CorpusOobEvent[]; oobEventIds?: string[]
@@ -603,9 +605,15 @@ const isWebhookCase = (c: Case): boolean => c.proofReceipt?.vulnClass === 'webho
 function webhookVerdict(c: Case): Verdict {
   const pr = c.proofReceipt!
   const probe = probeExchange(c)
+  const entries = recordedEntries(c)
   const v = adaptWebhookForgery({
-    entries: recordedEntries(c), citedExchangeIds: c.exchanges.map(e => e.id),
+    entries, citedExchangeIds: c.exchanges.map(e => e.id),
     target: { origin: ORIGIN, method: pr.targetMethod ?? probe.method, pathAndQuery: pr.targetPathAndQuery ?? probe.pathAndQuery },
+    keyMintOf: id => {
+      const sent = pr.hostMintedWebhookKey ? entries.find(e => e.exchangeId === id) : undefined
+      const inline = sent ? inlineWebhookSignature(sent.step) : null
+      return inline ? { kind: 'host_minted', key: inline.key } : { kind: 'unminted' }
+    },
   })
   return { confirmed: v.confirmed, reason: v.reason, signature: v.confirmed ? 'confirmed' : `webhook_forgery/${v.rejectedBy}` }
 }
@@ -1293,6 +1301,18 @@ test('C71-W3-M4 R3-05 review pin: HTML entity text in presign folder rejects key
 
 // C71-W3-M4-VETO-SUPERSETS R3-05 review pin (widenings 2 + 4): any inline-URL query value >= 16 chars (regardless of
 // key name) echoes across punctuation/case differences via the Unicode alnumCore and vetoes; non-echoed twin confirms.
+// c60-e3fc4ceaff: without the host mint proof a confirming webhook pair is also what a receiver checking its registered key records.
+test('inline-key webhook: every confirming pin rejects once its key is not host-minted', () => {
+  const confirming = replayCases.filter(c => isWebhookCase(c) && c.expected.confirmed)
+  assert.ok(confirming.length >= 7, String(confirming.length))
+  for (const c of confirming) {
+    assert.equal(webhookVerdict(c).confirmed, true, c.id)
+    const { hostMintedWebhookKey, ...unminted } = c.proofReceipt!
+    assert.equal(hostMintedWebhookKey, true, c.id)
+    assert.equal(webhookVerdict({ ...c, proofReceipt: unminted }).signature, 'webhook_forgery/webhook_key_not_host_minted', c.id)
+  }
+})
+
 test('C71-W3-M4 R3-05 review pin: non-signature-key Unicode grant echo rejects signed_url_mint; non-echoed twin confirms', () => {
   const pin = loadCorpus().find(e => e.fixture.id === 'r305-c71-m4-signed-url-unicode-grant-echo-fp')!.fixture
   const v = proofReceiptVerdict(pin)

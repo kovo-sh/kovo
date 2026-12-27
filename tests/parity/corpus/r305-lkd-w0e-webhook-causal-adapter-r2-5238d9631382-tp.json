@@ -128,6 +128,7 @@
     }
   ],
   "proofReceipt": {
+    "hostMintedWebhookKey": true,
     "vulnClass": "webhook_forgery",
     "targetMethod": "POST",
     "targetPathAndQuery": "/hooks/rcv_Ab41/inbound",

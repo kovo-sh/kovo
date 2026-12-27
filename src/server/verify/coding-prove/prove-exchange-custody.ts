@@ -4,12 +4,16 @@
  * A proof script only ever handles opaque mint handles; the host knows which host-minted challenge a dispatched
  * exchange carries. The transport that records the exchange in the run fact log calls the stamper with the
  * broker-assigned exchange id, so every `query_differential` arm carries a per-exchange `hostBooleanPair` stamp and
- * every `compute_expr` probe a per-exchange `hostExpressionChallenge` stamp — bound (origin, method, route, param,
+ * every `compute_expr` probe a per-exchange `hostExpressionChallenge` stamp (and every webhook delivery signed with a
+ * minted inline key a `hostWebhookKey` stamp) — bound (origin, method, route, param,
  * exchangeId) on the SAME host oracle `verifyFinding` custody verifies against. Kernel custody checks are untouched:
  * an exchange carrying zero or several custody-bearing handles gets no stamp, so custody fails closed.
  */
 import { hasMediaType, headerCI, type HeaderBag } from '../../core/http/header-read.ts'
-import type { HostMintedExpressionChallenge } from '../../core/receipts/receipt-records.ts'
+import type {
+  HostMintedExpressionChallenge,
+  HostMintedWebhookKey,
+} from '../../core/receipts/receipt-records.ts'
 import type {
   HostMintedBooleanPairChallenge,
   HostStampedBooleanPair,
@@ -39,6 +43,7 @@ export interface ProveExchangeCustodyTarget {
 export type ProveExchangeCustodyStamps =
   | { readonly hostBooleanPair: HostStampedBooleanPair }
   | { readonly hostExpressionChallenge: HostMintedExpressionChallenge }
+  | { readonly hostWebhookKey: HostMintedWebhookKey }
   | { readonly replayAttempt: 'ablation_control' }
 
 /** Called by the recording transport once the exchange id is known; never sees plaintext beyond the sent request. */
@@ -102,7 +107,7 @@ export function paramMapFromArmArgs(armArgs: Record<string, unknown>): Record<st
   return out
 }
 
-/** A custody-bearing mint a dispatched request carries (boolean arm or arithmetic challenge). */
+/** A custody-bearing mint a dispatched request carries (boolean arm, arithmetic challenge or webhook key). */
 export type ProveCustodyMint =
   | {
       readonly kind: 'boolean'
@@ -110,6 +115,7 @@ export type ProveCustodyMint =
       readonly challenge: HostMintedBooleanPairChallenge
     }
   | { readonly kind: 'expression'; readonly challenge: HostMintedExpressionChallenge }
+  | { readonly kind: 'webhook_key'; readonly challenge: HostMintedWebhookKey }
 
 /**
  * `body:<name>` -> value of every named part of a sent multipart body: the byte transport's structured parts first,
@@ -175,6 +181,11 @@ export function proveExchangeStamper(
       method: target.method.toUpperCase(),
       route: exactPathnameOf(target.pathAndQuery),
       exchangeId: target.exchangeId,
+    }
+    if (mint.kind === 'webhook_key') {
+      const bound = oracle.bindWebhookKeyToExchange(mint.challenge, binding)
+      // A refused binding leaves the unbound root stamp, which the kernel never verifies for an exchange.
+      return { hostWebhookKey: bound ?? mint.challenge }
     }
     if (mint.kind === 'boolean') {
       const c = mint.challenge

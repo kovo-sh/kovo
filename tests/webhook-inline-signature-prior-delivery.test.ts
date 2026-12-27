@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { withHostMintedWebhookKeys } from './helpers/webhook-key-mint.ts'
 import {
   mutatorCategoryOf,
   PARAMETERIZED_MUTATOR_VARIANTS,
@@ -61,7 +62,8 @@ function transcript(exchanges: readonly CorpusExchange[], cited: readonly string
   return { receipt, entries }
 }
 type Transcript = ReturnType<typeof transcript>
-const verdict = ({ receipt, entries }: Transcript) => verifyReceipt(receipt, { entries })
+const verdict = ({ receipt, entries }: Transcript) =>
+  verifyReceipt(receipt, withHostMintedWebhookKeys(entries))
 const PAIR = ['c60whk_ctl', 'c60whk_prb']
 
 describe('webhook control: no earlier delivery of the signed body (P0 643a73dc8c)', () => {
