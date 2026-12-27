@@ -232,6 +232,16 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
     confirms('header', control(), served('{"status":"ok","data":{"balance":1250}}'))
     confirms('header', control(), served('id,email\n7,owner@tenant-a.example', 'text/csv'))
   })
+  test('TP twin: a record beside clock, state, handle or link members confirms', () => {
+    for (const body of [
+      '{"status":"ok","time":"2026-01-01T00:00:00Z","email":"owner@tenant-a.example"}',
+      '{"job_id":"job-81f2c9","download_url":"/exports/81f2c9","email":"owner@tenant-a.example"}',
+      '{"user_id":"u-81f2","username":"bob","role":"admin"}',
+      '{"id":7,"login":"octo-cat"}',
+      '{"healthy":true,"tenants":[{"id":"t-1","plan":"gold","balance":1250}]}',
+    ])
+      confirms('header', control(), served(body))
+  })
   const cases: ReadonlyArray<
     readonly [name: string, code: AuthBypassCausalReject, body: string, type?: string]
   > = [
@@ -255,6 +265,46 @@ describe('@kernel guard 4: the served body holds whole, private data', () => {
       '{"status":"ok","message":"Welcome back"}',
     ],
     ['health JSON', 'auth_bypass_no_private_data', '{"status":"ok","database":"up"}'],
+    [
+      'health clock',
+      'auth_bypass_no_private_data',
+      '{"status":"ok","time":"2026-01-01T00:00:00Z"}',
+    ],
+    [
+      'health date',
+      'auth_bypass_no_private_data',
+      '{"status":"healthy","date":"Thu, 01 Jan 2026 00:00:00 GMT"}',
+    ],
+    ['epoch clock', 'auth_bypass_no_private_data', '{"status":"ok","time":1767225600}'],
+    ['uptime', 'auth_bypass_no_private_data', '{"status":"ok","uptime":81234.5,"latency":"35ms"}'],
+    [
+      'instant under another name',
+      'auth_bypass_no_private_data',
+      '{"status":"ok","since":"2026-01-01T00:00:00Z"}',
+    ],
+    ['two liveness flags', 'auth_bypass_no_private_data', '{"health":"ok","alive":true}'],
+    [
+      'dependency states',
+      'auth_bypass_no_private_data',
+      '{"status":"ok","database":"up","cache":"up"}',
+    ],
+    [
+      'job id and link',
+      'auth_bypass_handle_stub',
+      '{"job_id":"job-81f2c9","download_url":"https://app-a.example.test/x/81f2c9"}',
+    ],
+    ['created job', 'auth_bypass_handle_stub', '{"job_id":"job-81f2c9","status":"created"}'],
+    ['created job state', 'auth_bypass_handle_stub', '{"exportId":"exp-81f2c9","state":"created"}'],
+    [
+      'nested job link',
+      'auth_bypass_handle_stub',
+      '{"job":{"id":"job-81f2c9","url":"/exports/81f2c9"}}',
+    ],
+    [
+      'job progress',
+      'auth_bypass_handle_stub',
+      '{"job_id":"j-81f2","status":"queued","progress":0}',
+    ],
     ['queued job', 'auth_bypass_handle_stub', '{"job_id":"job-81f2c9","status":"queued"}'],
     ['bare handle', 'auth_bypass_handle_stub', '{"id":"exp-81f2c9","status":"created"}'],
     [
