@@ -14,8 +14,8 @@
  * answered with a decision (a `5xx`, `408` or `429` decides nothing: `LeadWireAnswer`), and never a round whose proof the kernel judged and left
  * open (`observeProof`): that verdict refuted nothing.
  *
- * An acquittal is `board_local`: it settles the lead for the live board's scheduling only. The lead's durable post stays,
- * and the post-run blind review still checks it unless the wire refuted it.
+ * An acquittal is `board_local`: it settles the lead for the live board's scheduling only. The lead's durable post stays
+ * a coordination note: only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review.
  *
  * An unrouted lead (`kovo-board lead --at` with no `--route`) names code only: a source basis closes it, a wire basis
  * needs its route attached first. The board is append-only, so `attach` posts the routed lead as its own event (delivered
@@ -128,7 +128,7 @@ export interface LeadAcquittal {
   readonly route: CanonicalOperationKey | null
   readonly oracle: string | null
   readonly basis: LeadAcquittalBasis
-  /** Live board scheduling only: the post-run review reads every stored lead, acquitted or not. */
+  /** Live board scheduling only: it settles no proof, and no post-run review reads a board post. */
   readonly scope: 'board_local'
 }
 

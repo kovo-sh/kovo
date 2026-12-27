@@ -63,6 +63,7 @@ import {
   type GetOnlyPathRow,
   type MethodSiblings,
   type UnsentAllowedRow,
+  type UnsentMutatingRow,
 } from './method-sibling-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 import { attestedOperationOf, type ProveDisposition } from './prove-rejection-disposition.ts'
@@ -125,7 +126,8 @@ export interface SurfaceCoverage {
   readonly unproved_source_routes: readonly UnprovedOperationRow[]
   readonly unproved_cross_persona_2xx: readonly CrossPersonaRow[]
   readonly unproved_delete_beside_collection_403: readonly RefusedCollectionRow[]
-  /** `MethodSiblings`: paths only `GET` tried, and server-declared methods nobody tried. */
+  /** `MethodSiblings`: writes nobody sent, paths only `GET` tried, and server-declared methods nobody tried. */
+  readonly unsent_mutating_ops: readonly UnsentMutatingRow[]
   readonly get_only_paths: readonly GetOnlyPathRow[]
   readonly unsent_allowed_methods: readonly UnsentAllowedRow[]
   /** `RunSurfaceSnapshot.declaredSpecOps` plus the unplaced GraphQL operations, spelled as the footer spells it. */
@@ -541,7 +543,7 @@ export class RunSurfaceAdapter {
     const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
     const unproved = unprovedOperationsOf(operations)
     const unplaced = this.graphql.unplaced()
-    const { getOnlyPaths, unsentAllowed } = this.siblings.read(operations)
+    const { unsentMutating, getOnlyPaths, unsentAllowed } = this.siblings.read(operations)
     return {
       operations: operations.map(o => ({
         op: o.identity.operation.key,
@@ -556,6 +558,7 @@ export class RunSurfaceAdapter {
       unproved_source_routes: unproved.sourceRoutes,
       unproved_cross_persona_2xx: unproved.crossPersona2xx,
       unproved_delete_beside_collection_403: unproved.deleteBesideCollection403,
+      unsent_mutating_ops: unsentMutating,
       get_only_paths: getOnlyPaths,
       unsent_allowed_methods: unsentAllowed,
       declared_spec_ops: declaredSpecOps + unplaced.length,

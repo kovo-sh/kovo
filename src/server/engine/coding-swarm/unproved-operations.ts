@@ -25,12 +25,13 @@ export interface CrossPersonaRow extends UnprovedOperationRow {
   readonly personas: readonly string[]
 }
 
-/** An unproved item `DELETE` and the personas its parent collection answered `403`. */
+/**
+ * An unproved item `DELETE` and the personas its parent collection answered `403`. Only a kernel verdict on `op` removes
+ * the row; it names no owner, for the host assigns it to nobody (a claim lives on a board lead).
+ */
 export interface RefusedCollectionRow extends UnprovedOperationRow {
   readonly collection: string
   readonly refusedPersonas: readonly string[]
-  /** An assigned formal prove, open for as long as the row is listed: only a kernel verdict on `op` removes it. */
-  readonly formalProve: 'open_assigned'
 }
 
 /** The three lists, each in first-seen operation order. */
@@ -119,7 +120,6 @@ export function unprovedOperationsOf(
         ...row,
         collection,
         refusedPersonas: [...refused],
-        formalProve: 'open_assigned',
       })
   }
   return { sourceRoutes, crossPersona2xx, deleteBesideCollection403 }

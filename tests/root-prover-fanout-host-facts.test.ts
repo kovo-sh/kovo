@@ -141,7 +141,6 @@ describe('the unproved facts', () => {
         origin: TARGET,
         collection: '/teams/:id/keys',
         refusedPersonas: ['bob'],
-        formalProve: 'open_assigned',
       },
     ])
     prove('DELETE', '/teams/4/keys/9')
