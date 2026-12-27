@@ -1,7 +1,7 @@
 /**
  * How long the run timeline takes on a SYNTHETIC run of 1,000 turns: the page's first response, the longest chat, and
  * scrolling that chat to its first turn. The figures are printed, never asserted: only what was loaded is checked. The
- * same in a real browser is in `ui/run-timeline.test.ts`.
+ * same in a real browser is in `ui/run-timeline-long-run.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
