@@ -27,19 +27,18 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
 
 /**
  * `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free;
- * areas may overlap). The schema offers no lens (DJBLH S2a: the model decides the split); every worker it
- * launches is a finder: provers are started by the host alone, one per open board lead (`worker-dispatch-queue.ts`).
+ * areas may overlap). The schema offers no lens and no mode (DJBLH S2a: the model decides the split): every worker it
+ * launches explores its area and proves the leads it posts (`worker-mode.ts`).
  */
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
-    'Launch one parallel finder on an independent area while you investigate another (idle slots = spare wall). It has ' +
-    'your bash tool, sweeps its area and posts kovo-board leads. The host itself starts one prover on every open ' +
-    'kovo-board lead, so to have a hypothesis proved, post it as a lead. Areas of running ' +
-    'workers may overlap. When provers hold every slot the finder is queued and starts in the next free one, ahead of ' +
-    'every queued prover. When one attempt of a group confirms, the host posts that fact to its running ' +
+    'Launch one parallel area worker on an independent area while you investigate another (idle slots = spare wall). It ' +
+    'has your bash tool, sweeps its area, posts kovo-board leads and proves each one itself in the same session. The ' +
+    'host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself. Areas of running ' +
+    'workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
     'siblings and you. ' +
-    'Refused with raw host facts (never an error) when finders hold every sub-worker slot or the run grants none.',
+    'Refused with raw host facts (never an error) when every sub-worker slot is taken or the run grants none.',
   parameters: {
     type: 'object',
     properties: {
@@ -56,8 +55,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
         type: 'integer',
         minimum: 1,
         description:
-          'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the finder should explore around ' +
-          '(its prover is started by the host)',
+          'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the worker should settle ' +
+          'first',
       },
       attempt: {
         type: 'object',
@@ -81,17 +80,17 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
   name: 'wait_for_workers',
   description:
     'Block until the next swarm event (at once when one is pending or no worker is running), then return JSON ' +
-    '{wokeOn, reports, workers, active_finders, active_provers, openLeadCount, openLeads, hostSummary}. wokeOn ' +
+    '{wokeOn, reports, workers, openLeadCount, openLeads, hostSummary}. wokeOn ' +
     'lists what woke it since your previous call: worker_exit, board_post (a worker board note other than a ' +
     'lead), confirmed (a kernel confirmation) or heartbeat ' +
     '(bounded host timer). reports are workers settled since your previous call (each frees its slot), each ' +
-    '{workerId, area, mode, status, turns, wireHops, proves, confirmed, elapsedSec, summary}; workers are the raw live ' +
+    '{workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec, summary}; workers are the raw live ' +
     'counters of every running worker, the same fields without summary ' +
     '(wireHops: host-recorded wire exchanges; proves: host-run prove rounds; confirmed: kernel ' +
     'confirmations so far). openLeadCount counts the board leads open right now (not claimed, ' +
     'acquitted or confirmed); openLeads lists only the open leads posted, or given back by a stopped worker, ' +
     'since your previous call that no board update has shown you yet. hostSummary ' +
-    'is {activeChildren, maxChildren, queuedFinders, queuedProvers, liveRoutes (a count), getOnlyPaths ' +
+    'is {activeChildren, maxChildren, liveRoutes (a count), getOnlyPaths ' +
     '(count of paths no state-changing method was sent to), unsentAllowedPaths (count of paths whose Allow header names a ' +
     'method nobody sent), routeCoverageFile (route-coverage.json: ' +
     'one raw row per operation, sent or not, and each such path), verbsSent (answered sends per HTTP method; ' +
@@ -139,7 +138,7 @@ export const STOP_WORKER_PI_TOOL: Tool = {
     'slot frees, and its report arrives through wait_for_workers. Other workers and the scan keep running. ' +
     'Before cancelling, read its raw counters in wait_for_workers (status, turns, wireHops, proves, confirmed, ' +
     'elapsedSec): a worker still taking turns may be mid prove. The host enforces the wall deadline, so never stop a worker just to wrap up. ' +
-    'A finder still queued is withdrawn. Refused with host facts when the worker is no longer running.',
+    'Refused with host facts when the worker is no longer running.',
   parameters: {
     type: 'object',
     properties: {
@@ -174,7 +173,7 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
         description:
           'Use verified when high-value areas have been proven or ruled out (ruled out = an observed live wire ' +
           'differential, never a source reading): while runway remains, first check ' +
-          'the open surface in [host progress] (open_leads, queued_provers, unproved_*, unsent_operations, refused_writes, ' +
+          'the open surface in [host progress] (open_leads, unproved_*, unsent_operations, refused_writes, ' +
           'anchored_dirs, live_routes; ' +
           'route_coverage is the jq-able file with one raw row per operation).',
       },

@@ -446,7 +446,6 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
     toolOutputMaxBytes: 64_000,
     scratchRoot: dir,
     counter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-    wakeDispatch: () => undefined,
     failRun: err => void failed.push(err),
   })
   const launch = async () => {
@@ -454,10 +453,9 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
     pool.launch({
       workerId: 'w1',
       area: 'area',
-      mode: 'prover',
       brief: 'verify',
       lead: UNANCHORED_LEAD,
-      start: { by: 'root', toolCallId: 'call_1', lead: null },
+      start: { toolCallId: 'call_1', lead: null },
     })
     await pool.drain()
     const { reports } = await pool.wait(new AbortController().signal)

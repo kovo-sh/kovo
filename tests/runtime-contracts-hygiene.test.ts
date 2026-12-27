@@ -1,6 +1,6 @@
 /**
  * Runtime contracts, hygiene and telemetry: every rule of `runtime-contracts-hygiene`, the `[cell-tick]` trip / lead /
- * Prover tokens on the live heartbeat, the engine counter pair behind `leads_open`, and the `kovo-why` trip table.
+ * worker tokens on the live heartbeat, the engine counter pair behind `leads_open`, and the `kovo-why` trip table.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -117,7 +117,7 @@ describe('runtime-contracts-hygiene', () => {
   })
 })
 
-describe('[cell-tick] ctrip / leads_open / provers', () => {
+describe('[cell-tick] ctrip / leads_open / workers', () => {
   const HARD = defineContract('engine.tick_test.hard', 'hard_abort')
   const DIAG = defineContract('engine.tick_test.diag', 'diagnostic')
 
@@ -149,17 +149,17 @@ describe('[cell-tick] ctrip / leads_open / provers', () => {
       return firstTick(t, {
         'coding_swarm.board.lead_opened': 9,
         'coding_swarm.board.lead_left_open': 4,
-        'coding_swarm.worker.prover_started': 3,
-        'coding_swarm.worker.prover_settled': 1,
+        'coding_swarm.worker.started': 3,
+        'coding_swarm.worker.settled': 1,
         'kernel.rejected.no_effect': 2,
       })
     })
-    assert.match(line, / topRej=no_effect:2 ctrip=1:2 leads_open=5 provers=2 spend=\$0\.0000$/)
+    assert.match(line, / topRej=no_effect:2 ctrip=1:2 leads_open=5 workers=2 spend=\$0\.0000$/)
     assert.equal(classifyCellTick(line), null)
   })
 
   it('a cell outside any scope reads unbound, never a clean 0:0', async t => {
-    assert.match(await firstTick(t, {}), / ctrip=unbound leads_open=0 provers=0 /)
+    assert.match(await firstTick(t, {}), / ctrip=unbound leads_open=0 workers=0 /)
   })
 
   it('the board counter pair tracks the open leads through every transition', () => {

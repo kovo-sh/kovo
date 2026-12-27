@@ -40,7 +40,6 @@ function harness() {
     host: {
       ...emptySurfaceHost(),
       activeChildren: () => 0,
-      activeModes: () => ({ finder: 0, prover: 0 }),
       uncollectedReports: () => 0,
       provesRun: () => ({ authz: 0, nonAuthz: 0 }),
       confirmed: () => ({ authz: 0, nonAuthz: 0 }),
@@ -59,8 +58,6 @@ function harness() {
     board: new SwarmBoard(() => {}),
     budgetUsd: 1,
     maxChildren: 0,
-    finderLoad: 0,
-    queuedFinders: 0,
     secondsLeft: null,
     routeCoverageFile: null,
   }

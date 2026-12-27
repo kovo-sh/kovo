@@ -6,12 +6,12 @@
  * missing sandbox binary, zero-prove repo-read loop, dominant reject cliff) instead of after the cell exits:
  *
  *   [cell-tick] <engine>@<target> t=<s>s turns=<n> prove=<n> conf=<n> fp=<n> rej=<n> exit127=<n> topRej=<code>:<n>
- *     ctrip=<hard>:<diag> leads_open=<n> provers=<n> spend=$<usd>      (one line)
+ *     ctrip=<hard>:<diag> leads_open=<n> workers=<n> spend=$<usd>      (one line)
  *
  * Counts come only from host counters (`rt.counters()`: `llm.calls`, `kernel.prove_calls`, `kernel.confirmed`,
  * `kernel.rejected.<reasonCode>`), `rt.telemetry.spendUsd()` and a sandbox wrapper counting `execBash` exit 127.
  * `ctrip` counts the trips of the run's contract scope (`hard`: soundness + hard_abort) and reads `unbound` when the
- * cell runs in no scope, never a clean `0:0`. `leads_open` / `provers` are the board leads open and the provers running
+ * cell runs in no scope, never a clean `0:0`. `leads_open` / `workers` are the board leads open and the sub-workers running
  * now, each the difference of two engine counters.
  * `fp` is the confirmed count on a clean-twin cell (0 elsewhere). No bodies, commands, or probe strings leave here.
  * The timer is unref'd and stopped by the cell teardown (run-scoped disposal).
@@ -59,7 +59,7 @@ export interface CellTickSnapshot {
   readonly topRejection: { readonly code: string; readonly count: number } | null
   readonly contractTrips: ContractTripCounts
   readonly leadsOpen: number
-  readonly provers: number
+  readonly workers: number
   readonly spendUsd: number
 }
 
@@ -74,7 +74,7 @@ export function formatCellTick(s: CellTickSnapshot): string {
   return (
     `${CELL_TICK_TAG} ${s.engineId}@${s.target} t=${Math.floor(s.elapsedSec)}s turns=${s.turns} ` +
     `prove=${s.proveCalls} conf=${s.confirmed} fp=${s.fp} rej=${s.rejected} exit127=${s.exit127} ` +
-    `topRej=${top} ctrip=${ctrip} leads_open=${s.leadsOpen} provers=${s.provers} ` +
+    `topRej=${top} ctrip=${ctrip} leads_open=${s.leadsOpen} workers=${s.workers} ` +
     `spend=$${s.spendUsd.toFixed(4)}`
   )
 }
@@ -150,7 +150,7 @@ export function cellTickSnapshot(input: {
     topRejection,
     contractTrips: contractTripCounts(input.contractTrips),
     leadsOpen: c('coding_swarm.board.lead_opened') - c('coding_swarm.board.lead_left_open'),
-    provers: c('coding_swarm.worker.prover_started') - c('coding_swarm.worker.prover_settled'),
+    workers: c('coding_swarm.worker.started') - c('coding_swarm.worker.settled'),
     spendUsd: input.spendUsd,
   }
 }

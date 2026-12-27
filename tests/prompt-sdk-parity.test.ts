@@ -120,7 +120,7 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
     )
     assert.doesNotMatch(brief, /no flag/)
     for (const text of [brief, SPAWN_WORKER_PI_TOOL.description]) {
-      assert.match(text, /host (itself )?starts one prover on (every|each) open/)
+      assert.match(text, /host starts no worker on a lead/i)
       assert.doesNotMatch(text, /--prove|then return|and returns/)
     }
   })

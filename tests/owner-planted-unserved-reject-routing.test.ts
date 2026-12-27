@@ -1,12 +1,13 @@
 /**
  * Owner-planted read whose planted content the probe does not serve (rung 1, hermetic, `$0`): the kernel code is
- * registered as `inconclusive`, so it neither refutes the claim nor admits a live lead, and the `[prover]` brief asks for
+ * registered as `inconclusive`, so it neither refutes the claim nor admits a live lead, and the area worker brief asks for
  * planted content the kernel can tell from an ordinary word.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { WORKER_WORKFLOW_LINE } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { SHARED_REJECT_CODES } from '../src/server/verify/leads/reject-codes/shared.ts'
 import {
@@ -39,10 +40,10 @@ test('it never refutes and never admits a lead, even beside every admitting witn
   }
 })
 
-test('the prover brief, and only it, asks for a host canary in the owner create body', () => {
-  const brief = renderWorkerModeLine('prover')
+test('the area worker brief, and not the shared head, asks for a host canary in the owner create body', () => {
+  const brief = AREA_WORKER_LINE
   const kind = /put a host canary \(`kovo\.mint\('(\w+)'\)`\)/.exec(brief)?.[1]
   assert.ok(kind !== undefined && Object.hasOwn(SDK_SURFACE_SPEC.mints, kind), String(kind))
   assert.match(brief, /in principal_b's create body/)
-  assert.doesNotMatch(renderWorkerModeLine('finder'), /kovo\.mint|canary/)
+  assert.doesNotMatch(WORKER_WORKFLOW_LINE, /kovo\.mint|canary/)
 })

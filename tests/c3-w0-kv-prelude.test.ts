@@ -89,7 +89,6 @@ function poolHarness(scratchRoot: string) {
     toolOutputMaxBytes: 64_000,
     scratchRoot,
     counter: name => count(`coding_swarm.${name}`),
-    wakeDispatch: () => undefined,
     failRun: err => {
       throw err
     },
@@ -101,10 +100,9 @@ function poolHarness(scratchRoot: string) {
       pool.launch({
         workerId: id,
         area,
-        mode: 'prover',
         brief: `verify ${id}`,
         lead: UNANCHORED_LEAD,
-        start: { by: 'root', toolCallId: 'call_1', lead: null },
+        start: { toolCallId: 'call_1', lead: null },
       })
     }
     await pool.drain()

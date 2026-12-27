@@ -8,10 +8,6 @@
 export type RootFooterKey =
   | 'left'
   | 'active_children'
-  | 'active_finders'
-  | 'active_provers'
-  | 'queued_finders'
-  | 'queued_provers'
   | 'open_leads'
   | 'unproved_source_routes'
   | 'unproved_cross_persona_2xx'
@@ -48,10 +44,6 @@ export type RootFooterKey =
 const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   left: '$<usd> (<pct>%) / <sec>s budget and seconds left',
   active_children: 'running sub-workers',
-  active_finders: 'running finders',
-  active_provers: 'running provers',
-  queued_finders: 'finders you spawned that take the next free slots',
-  queued_provers: 'open leads whose prover the host has not started yet',
   open_leads: 'unclaimed, unsettled leads (untagged: names no oracle)',
   unproved_source_routes: 'kovo-board route operations with no kernel prove yet',
   unproved_cross_persona_2xx:
@@ -62,7 +54,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there',
-  idle_worker_slots: 'finders you can still spawn (provers never take these)',
+  idle_worker_slots: 'area workers you can still spawn',
   max_children: 'live sub-worker ceiling',
   uncollected_reports: 'reports wait_for_workers has not delivered',
   proves_run: 'kernel proves as N (authz=A non_authz=B)',

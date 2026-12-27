@@ -53,7 +53,6 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
@@ -100,13 +99,15 @@ describe('spawn_worker launches one worker kind', () => {
     const spawn = async (extra: Readonly<Record<string, unknown>>) =>
       text(await root.dispatch(call('spawn_worker', { ...extra, area: 'src/a', brief: 'b' })))
     assert.match(await spawn({}), /^spawned w1 area='src\/a'; /)
-    assert.match(await spawn({ mode: 'audit' }), /every spawned worker is a finder/)
+    assert.match(
+      await spawn({ mode: 'audit' }),
+      /there is no mode: every spawned worker explores its area/,
+    )
     assert.equal(launched.length, 1)
     assert.deepEqual(Object.keys(launched[0]!).sort(), [
       'area',
       'brief',
       'lead',
-      'mode',
       'start',
       'workerId',
     ])

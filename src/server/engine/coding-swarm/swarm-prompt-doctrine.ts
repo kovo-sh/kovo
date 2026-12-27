@@ -66,12 +66,12 @@ export const ROUND_TARGET_FACT =
   'destructive write is refused there, so send it inside kovo.prove on a record your script created.'
 
 /**
- * Research workflow of both sub-worker modes (their own steps ride the `[finder]` / `[prover]` brief line, never this
- * shared head): how a shown differential is proved, and that only the wire rules a suspect check out.
+ * Research workflow of every area worker (its steps ride the `[area worker]` brief line, never this shared head): it
+ * proves its own leads, how a shown differential is proved, and that only the wire rules a suspect check out.
  */
 export const WORKER_WORKFLOW_LINE =
-  'Research workflow: your brief opens with your role, [finder] or [prover], and its steps. Prove a differential a ' +
-  'round already shows by marking its probe with `kovo.prove({ ... })` and running it with plain `kovo-run` (no flag: ' +
+  'Research workflow: your brief opens with your steps. You prove the leads you find yourself, in this session, while ' +
+  'their source is still in your context. Prove a differential a round already shows by marking its probe with `kovo.prove({ ... })` and running it with plain `kovo-run` (no flag: ' +
   'the mark settles it); user.loginAs adds a principal. ' +
   'Source reading orders the work; a suspect check is ruled out only on the wire: send a cheap control-vs-variant ' +
   'differential before ruling it out.'
@@ -186,18 +186,20 @@ export const ROOT_RUNWAY_FRAMING =
   'remain. Do not stop after your first finding. The host enforces the hard wall deadline: while time and budget ' +
   'remain, never stop active workers to wrap up or end the scan early.'
 
-/** Both static heads: who starts provers, and that telling two leads apart is the model's judgment, never the host's. */
-const LEAD_PROVER_LINE =
-  'Board leads: the host starts one prover on every open kovo-board lead by itself and compares no two of them. Read ' +
+/** Both static heads: who proves a lead, and that telling two leads apart is the model's judgment, never the host's. */
+const LEAD_OWNER_LINE =
+  'Board leads: the session that posts a kovo-board lead proves it itself; the host starts no worker on a lead and ' +
+  'compares no two of them. Read ' +
   '`kovo-board leads --open` before you post, and post only a distinct flaw: another parameter or sink on the same ' +
   'route is its own lead, a reworded copy is not.'
 
-/** Root static head: its part in the board (dedup, leftovers), with or without sub-workers. */
+/** Root static head: its fan-out and its part in the board (leftovers), with or without sub-workers. */
 const ROOT_OPEN_LEADS_LINE =
-  'You spawn finders and keep the board clean, never provers. Take a duplicate or superseded lead off the prover queue ' +
-  'with kovo-board claim <lead#>; if its prover already runs (kovo-board leads names it), stop_worker it. When ' +
-  'open_leads > queued_provers, the rest are leads whose prover stopped without settling them: ' +
-  'claim such a one yourself, then prove or acquit it. With max_children=0 no prover ever starts, so take every open lead that way.'
+  'You cover the surface by fan-out: while idle_worker_slots > 0, hand each area nobody has read to its own worker ' +
+  'instead of probing it alone with bash. route-coverage.json names those areas: its unvisited_graph_dirs and its ' +
+  'operations still unsent. Hand out areas, not single leads: a worker proves what it finds. open_leads are leads no ' +
+  'session holds: once their poster stopped, take one with kovo-board claim <lead#>, then prove or acquit it, or pass ' +
+  'it to spawn_worker. With max_children=0 no worker ever starts, so take every open lead yourself.'
 
 /**
  * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
@@ -217,7 +219,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     SWARM_IMPACT_GOAL,
     SCORING_OBJECTIVE,
     ROOT_RUNWAY_FRAMING,
-    LEAD_PROVER_LINE,
+    LEAD_OWNER_LINE,
     ROOT_OPEN_LEADS_LINE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
@@ -233,7 +235,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
     CODING_SWARM_PROOF_API_PREAMBLE,
-    LEAD_PROVER_LINE,
+    LEAD_OWNER_LINE,
     BOARD_VISIBILITY_LINE,
     'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
       'confirmed, ruled out (only by an observed live differential) and left open.',
@@ -247,9 +249,9 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root:
     'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
-    '(one disjoint area each); the host starts a prover on each kovo-board lead they post.',
+    '(one disjoint area each, from unvisited_graph_dirs and route-coverage.json); each worker proves its own leads.',
   child_verify:
-    'Act on your brief now: a finder reads and posts leads; a prover triages its lead in source, then proves it live.',
+    'Act on your brief now: read your area depth first, post each lead, then prove it live yourself.',
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */

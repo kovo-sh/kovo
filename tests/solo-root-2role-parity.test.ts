@@ -206,7 +206,7 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   const facts = progress.flatMap(line => /anchored_dirs=\S+/.exec(line)?.[0] ?? [])
   assert.deepEqual([...new Set(facts)], ['anchored_dirs=1/unknown'], report)
   assert.match(progress[0] ?? '', / max_children=0 .* unsent_operations=[1-9]/, report)
-  assert.match(progress[0] ?? '', / active_provers=0 /, report)
+  assert.match(progress[0] ?? '', / active_children=0 /, report)
   // The shipped scan's Root opens with the code graph inline; its lead anchored one of the three indexed files.
   assert.match(opening, /# code graph · 3 files/, report)
   assert.match(progress[0] ?? '', / unvisited_graph_dirs=2\/3 unvisited_graph_files=2\/3 /, report)

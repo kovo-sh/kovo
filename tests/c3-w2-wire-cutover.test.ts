@@ -111,7 +111,7 @@ const SCORING_OBJECTIVE =
 
 type Call = readonly [name: string, args: Readonly<Record<string, unknown>>]
 
-/** The Root's turns: the host starts a prover (`w1`) on the lead it posts, then it spawns a finder (`w2`). */
+/** The Root's turns: it spawns one worker (`w1`) on the lead it posted and a plain one (`w2`). */
 const ROOT_SCRIPT: readonly Call[] = [
   ['bash', { command: `kovo-board fact alice signs in with ${BOOT_SECRET}` }],
   ['bash', { command: `kovo-board fact alice now holds ${ROTATED_SECRET}` }],
@@ -121,6 +121,7 @@ const ROOT_SCRIPT: readonly Call[] = [
       command: `kovo-board lead --at ${VIEW}:44 --route 'GET /preview' --oracle template_eval renders input`,
     },
   ],
+  ['spawn_worker', { area: 'app', brief: 'settle the lead', lead: 3 }],
   ['spawn_worker', { area: 'app', brief: 'map the other handlers' }],
   ['wait_for_workers', {}],
   ['wait_for_workers', {}],
@@ -239,28 +240,27 @@ describe('the production engine over the W2 wiring', () => {
     assert.equal(r.counters.get('workspace.container_opened'), undefined)
     assert.equal(r.pool.stats().dedicated, 0)
 
-    // E5: only the lead's prover opens on its source lines.
-    assert.equal(swarm('root.spawn.prover'), 1)
+    // E5: only the worker spawned on the lead opens on its source lines.
+    assert.equal(swarm('root.spawn.lead_followup'), 1)
     const rows = viewLines(32, 56).map((line, i) => `${32 + i}\t${line}`)
     const packet = [
       `[source ${VIEW}:44] /repos/${VIEW} lines 32-56, read by the host:`,
       ...rows,
-      '[board] You hold the claim on lead #',
+      'settle the lead',
     ].join('\n')
-    assert.ok(r.openings.get('w1')?.includes(packet), 'the prover opens on its source lines')
+    assert.ok(r.openings.get('w1')?.includes(packet), 'the worker opens on its source lines')
     assert.ok(!r.openings.get('w2')?.includes('[source '), 'a plain spawn carries no packet')
-    assert.ok(r.transcript.some(text => /spawned w2 area='app'; mode=finder/.test(text)))
+    assert.ok(r.transcript.some(text => /spawned w2 area='app'; active_children=/.test(text)))
 
     assert.equal(r.systemPrompts.size, 2, 'one Root prompt, one prompt every child shares')
     for (const prompt of r.systemPrompts) assert.ok(prompt.includes(SCORING_OBJECTIVE))
   })
 
-  it('a finder on the shared pool still spawns once the Root and a prover hold every container slot', async t => {
+  it('a worker on the shared pool still spawns past the opening width of the container slots', async t => {
     const r = runEngine(t, 6) // 6 - 4 of standby reserve = 2 container slots
     await r.run
     assert.equal(r.counters.get('coding_swarm.root.max_children'), 1)
-    assert.equal(r.counters.get('coding_swarm.root.spawn.prover'), 1)
-    assert.equal(r.counters.get('coding_swarm.root.spawn.finder'), 1)
+    assert.equal(r.counters.get('coding_swarm.root.spawn'), 2)
     assert.equal(r.counters.get('coding_swarm.root.spawn.refused_full'), undefined)
   })
 })

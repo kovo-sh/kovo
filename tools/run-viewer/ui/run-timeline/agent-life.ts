@@ -11,7 +11,7 @@ type Stopped = DetailOf<'agent_stopped'>
 export const startText = ({ startedBy }: Pick<Started, 'startedBy'>): string =>
   startedBy === 'root'
     ? 'The Root, with a spawn_worker call'
-    : 'Kovo, which starts one prover on each open lead'
+    : 'Kovo, which started one prover on each open lead'
 
 export const leadsText = (leads: Stopped['unsettled']): string =>
   leads.map(({ seq, route }) => [`lead #${seq}`, route].filter(Boolean).join(' ')).join(', ') ||

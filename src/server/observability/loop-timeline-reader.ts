@@ -148,7 +148,7 @@ export interface SavedTurn {
 
 /** One thing that happened to a lead, and the step it happened in. */
 interface LeadEvent {
-  readonly kind: LeadMove['kind'] | 'prover_started' | 'left_unsettled'
+  readonly kind: LeadMove['kind'] | 'worker_started' | 'left_unsettled'
   /** When the lead moved, not when the step started. */
   readonly at: number
   readonly stepId: string
@@ -742,7 +742,7 @@ function leadEventsOf(
 ): readonly (Pick<LeadEvent, 'kind'> & Pick<LeadMove, 'seq'>)[] {
   const { step } = stored.record
   if (step.kind === 'agent_started')
-    return step.lead ? [{ kind: 'prover_started', seq: step.lead.seq }] : []
+    return step.lead ? [{ kind: 'worker_started', seq: step.lead.seq }] : []
   if (step.kind === 'agent_stopped')
     return step.unsettled.map(({ seq }) => ({ kind: 'left_unsettled', seq }))
   const detail = factsOf(stored)
@@ -770,7 +770,7 @@ const refOf = ({ id, name }: AgentRef): AgentRef => ({ id, name })
 const rootFirst = (a: AgentRef, b: AgentRef): number =>
   Number(b.id === ROOT_AGENT_ID) - Number(a.id === ROOT_AGENT_ID)
 
-/** A sub-worker's job: `finder: <area>`, or `prover: lead #12 <route>`. */
+/** A sub-worker's job: `worker: <area>` (in older records also `prover: lead #12 <route>`). */
 function jobOf({ role, area, route, lead }: AgentStart): string {
   return role === 'prover' && lead
     ? `${role}: lead #${lead.seq} ${route ?? area}`

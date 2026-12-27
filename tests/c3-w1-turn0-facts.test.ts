@@ -175,9 +175,6 @@ const ZERO: RootFooterFacts = {
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,
-  activeModes: { finder: 0, prover: 0 },
-  queuedFinders: 0,
-  queuedProvers: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   maxChildren: 3,
   idleSlots: 3,
@@ -293,7 +290,7 @@ describe('Root and worker doctrine', () => {
     assert.equal(
       SESSION_OPENING_TAIL.root,
       'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
-        '(one disjoint area each); the host starts a prover on each kovo-board lead they post.',
+        '(one disjoint area each, from unvisited_graph_dirs and route-coverage.json); each worker proves its own leads.',
     )
   })
 })

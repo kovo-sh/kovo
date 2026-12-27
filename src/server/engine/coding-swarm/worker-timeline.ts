@@ -70,12 +70,12 @@ export function startWorkerTimeline(
   signal: AbortSignal,
 ): WorkerTimeline {
   const { rt, board, scratchRoot } = run
-  const { workerId, area, mode, brief, start } = spec
+  const { workerId, area, brief, start } = spec
   const { lead } = start
   const life = rt.loopTimeline.startAgent({
-    ...{ agentId: workerId, sessionId, signal, role: mode, area, brief },
+    ...{ agentId: workerId, sessionId, signal, role: 'worker', area, brief },
     route: spec.lead.route,
-    start: start.by === 'root' ? { by: 'root', toolCallId: start.toolCallId } : { by: 'kovo' },
+    start: { by: 'root', toolCallId: start.toolCallId },
     lead: lead && {
       seq: lead.seq,
       postedBy: isRootConversationId(lead.postedBy) ? 'root' : lead.postedBy,

@@ -11,7 +11,6 @@ import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { parseSourceOperationKey } from '../src/server/core/url/lead-operation-key.ts'
-import { heldLeadLine } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import {
   ROUTE_LEDGER_FILE,
@@ -135,7 +134,7 @@ async function harness(t: TestContext) {
 }
 
 describe('an unrouted anchored lead', () => {
-  it('posts open, reaches Root and the provers, and the intake excludes it', async t => {
+  it('posts open, reaches Root and the workers, and the intake excludes it', async t => {
     const h = await harness(t)
     assert.equal(
       h.ok('w1', ...LEAD),
@@ -156,12 +155,12 @@ describe('an unrouted anchored lead', () => {
     assert.equal(h.board.head, 0)
   })
 
-  it('a spawned prover holding one is told how to move it on', async t => {
+  it('the worker that posted one and claims it is told how to move it on', async t => {
     const h = await harness(t)
     h.ok('w1', ...LEAD)
     assert.match(
-      heldLeadLine(h.board.leads.rows()[0]!.lead),
-      /^\[board\] You hold the claim on lead #1\. #1 names no route yet: .*attach 1 .*your one lead/,
+      h.ok('w1', 'claim', '1'),
+      /^claimed #1 [^]*\n#1 names no route yet: .*kovo-board attach 1 --route 'METHOD \/path'\.$/,
     )
   })
 })

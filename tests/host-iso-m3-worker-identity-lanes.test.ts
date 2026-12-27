@@ -174,7 +174,6 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,
       counter: name => void counters.push(name),
-      wakeDispatch: () => undefined,
       failRun: err => {
         throw err
       },
@@ -184,10 +183,9 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       pool.launch({
         workerId: id,
         area: `area-${id}`,
-        mode: 'prover',
         brief: `verify ${id}`,
         lead: UNANCHORED_LEAD,
-        start: { by: 'root', toolCallId: 'call_1', lead: null },
+        start: { toolCallId: 'call_1', lead: null },
       })
     }
     await pool.drain()

@@ -304,14 +304,13 @@ describe('(f) a child re-reads the board before it exits', () => {
       toolOutputMaxBytes: 64_000,
       scratchRoot: tempDir(),
       counter: () => {},
-      wakeDispatch: () => undefined,
       failRun: err => assert.fail(String(err)),
     })
     const [workerId, area] = ['w1', 'src/api']
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
     pool.launch({
-      ...{ workerId, area, mode: 'prover', brief: 'prove it', lead: UNANCHORED_LEAD },
-      start: { by: 'root', toolCallId: 'call_1', lead: null },
+      ...{ workerId, area, brief: 'prove it', lead: UNANCHORED_LEAD },
+      start: { toolCallId: 'call_1', lead: null },
     })
     await pool.drain()
     const { reports } = await pool.wait(run.signal)

@@ -6,7 +6,7 @@ import { parseSpawnFocus } from '../src/server/engine/coding-swarm/root-spawn-fo
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 
 const board = () => new SwarmBoard(() => assert.fail('no truncation expected'))
-const GENERAL = { mode: 'finder', attempt: null, lead: null, packet: null }
+const GENERAL = { attempt: null, lead: null, packet: null }
 
 describe('parseSpawnFocus null optional args', () => {
   it('accepts JSON null mode/lead/attempt as omitted', () => {
@@ -32,6 +32,6 @@ describe('parseSpawnFocus null optional args', () => {
 
   it('parses a valid attempt next to a null lead', () => {
     const f = parseSpawnFocus({ lead: null, attempt: { group: ' g ', k: 2 } }, board(), () => null)
-    assert.deepEqual(f, { mode: 'finder', attempt: { group: 'g', k: 2 }, lead: null, packet: null })
+    assert.deepEqual(f, { attempt: { group: 'g', k: 2 }, lead: null, packet: null })
   })
 })

@@ -99,7 +99,6 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 1,
-    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
@@ -163,7 +162,7 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
       assert.equal(cfg.deadlineMs, T0 + 60_000)
       assert.match(
         root.hostFacts(),
-        /^left=\$5\.00 \(100%\) \/ 60s active_children=1 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=\d+ /,
+        /^left=\$5\.00 \(100%\) \/ 60s active_children=1 idle_worker_slots=\d+ /,
       )
 
       const grant = horizon.creditStall(stall(T0, 240_000))
