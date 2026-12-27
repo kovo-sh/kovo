@@ -31,12 +31,8 @@ import {
   settleTier2Assessment,
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import {
-  settleSourceEvidencedVerdict,
-  type SettledSourceEvidence,
-  type SourceEvidenceIntakeRef,
-} from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const SECRET = 'q7Z-tier-s3-persona-token-9xK'
@@ -126,50 +122,11 @@ function judgedVerdict(operation: string): JudgedAssessment {
   return verdict as JudgedAssessment
 }
 
-function sourceEvidence(intake: SourceEvidenceIntakeRef): SettledSourceEvidence {
-  const citation = { path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 }
-  const commitSha = 'c'.repeat(40)
-  const settled = settleSourceEvidencedVerdict({
+const sourceEvidence = (intake: Parameters<typeof mintSourceEvidence>[0]) =>
+  mintSourceEvidence(
     intake,
-    vulnClass: 'authz',
-    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'write' } },
-    unproved: 'No HTTP exchange was recorded for this claim.',
-    intakeCommitSha: commitSha,
-    packetSha256: 'b'.repeat(64),
-    outcome: {
-      kind: 'replied',
-      reply: {
-        violationCase: `The handler trusts req.body.accountId; bearer ${SECRET} is never checked.`,
-        steelmanDefense: 'A gateway could verify the signature upstream.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        // One span shows both: a check on this path that is misapplied.
-        citations: [{ ...citation, role: 'restriction' }],
-      },
-      checks: [
-        {
-          kind: 'verified',
-          span: {
-            ...citation,
-            path: repoPath(citation.path),
-            spanId: 'span-t3',
-            commitSha,
-            fileSha256: 'f'.repeat(64),
-            spanSha256: 'e'.repeat(64),
-            text: 'accounts.update(req.body.accountId)',
-          },
-        },
-      ],
-      spanClaim: { kind: 'consistent' },
-    },
-  })
-  if (settled.kind !== 'source_evidenced') assert.fail(`abstained: ${settled.reason}`)
-  return settled.verdict
-}
+    `The handler trusts req.body.accountId; bearer ${SECRET} is never checked.`,
+  )
 
 function confirmedSpec(): DeclarativeReplaySpec {
   return {

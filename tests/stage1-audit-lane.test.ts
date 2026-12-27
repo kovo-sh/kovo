@@ -1,32 +1,28 @@
 /**
- * Stage-1 `$0` structural index + brief-only white-box audit lane (C56 W0 M11a).
- *   1. the live seam's `seedSharedPlane` writes a deterministic `structural-index.jsonl` (declared route / spec /
- *      rows projected from the ONE surface walk) beside the topology docs; a black-box seam writes nothing;
- *   2. the index builder is order-independent (byte-identical rows for a shuffled input);
- *   3. the Root brief points at the index docs only when source is mounted and carries no
+ * Stage-1 `$0` declared routes + brief-only white-box audit lane (C56 W0 M11a).
+ *   1. the live seam's `seedSharedPlane` writes the declared operations of the ONE surface walk to
+ *      `openapi-routes.jsonl` beside the topology docs; a black-box seam writes nothing;
+ *   2. the Root brief points at the source docs only when source is mounted and carries no
  *      audit-lane mandate; the host never appends lane text to a sub-worker brief.
  * Hermetic (temp repo), < 5s.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
-  buildStage1StructuralIndex,
-  STRUCTURAL_INDEX_DOC,
-  type StructuralIndexRow,
-} from '../src/server/discovery/stage1-structural-index.ts'
-import { routeTemplateOf } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
-import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
-import {
   renderRootBrief,
   renderRootWorkerBrief,
   type RootBriefFacts,
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
+import {
+  createSeamSurface,
+  OPENAPI_ROUTES_DOC,
+  planeOpenapiRoutesOf,
+} from '../src/server/engine/coding-swarm/seam-surface.ts'
 
 const ORIGIN = 'http://127.0.0.1:7319'
 const dirs: string[] = []
@@ -64,14 +60,8 @@ function writeRepo(): string {
   return root
 }
 
-const readIndex = (dir: string): StructuralIndexRow[] =>
-  readFileSync(join(dir, STRUCTURAL_INDEX_DOC), 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .map(l => JSON.parse(l) as StructuralIndexRow)
-
-describe('stage-1 structural index', () => {
-  it('the live seam seeds route / spec rows from the one walk; black-box seeds nothing', async () => {
+describe('stage-1 declared routes', () => {
+  it('the live seam seeds route rows from the one walk; black-box seeds nothing', async () => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
       timeline: UNRECORDED_TURN0,
@@ -86,26 +76,19 @@ describe('stage-1 structural index', () => {
     })
     const shared = tmp('kovo-stage1-shared-')
     await surface.seedSharedPlane(shared, new AbortController().signal)
-    const rows = readIndex(shared)
-    const routes = rows.filter(r => r.kind === 'route')
-    assert.deepEqual(
-      routes.map(r => `${r.method} ${r.pathTemplate}`),
-      ['DELETE /items/:itemId', 'GET /items/:itemId'],
-    )
+    const routes = planeOpenapiRoutesOf(shared)
+    assert.deepEqual(routes.map(r => `${r.method} ${r.pathTemplate}`).sort(), [
+      'DELETE /items/:itemId',
+      'GET /items/:itemId',
+    ])
     for (const r of routes) {
-      assert.match(r.declaredAt, /^api\/openapi\.yaml:\d+$/)
-      assert.equal(r.handlerAt, null)
-      assert.deepEqual(r.params, [{ name: 'itemId', location: 'path' }])
+      assert.equal(r.sourceFile, 'api/openapi.yaml')
+      assert.ok(Number.isInteger(r.line) && r.line > 0, String(r.line))
+      assert.deepEqual(r.paramSlots, [{ name: 'itemId', location: 'path' }])
     }
-    assert.deepEqual(
-      rows.filter(r => r.kind === 'spec'),
-      [{ kind: 'spec', path: 'api/openapi.yaml', operations: 2 }],
-    )
-    assert.equal(rows.length, routes.length + 1, 'only route and spec rows')
-    assert.deepEqual(
-      [counters['surface.structural_index.routes'], counters['surface.structural_index.specs']],
-      [2, 1],
-    )
+    assert.equal(counters['surface.openapi_routes.records'], 2)
+    assert.equal(counters['surface.mounted'], 1)
+    assert.equal(existsSync(join(shared, 'structural-index.jsonl')), false, 'retired doc')
 
     const blackShared = tmp('kovo-stage1-bb-')
     createSeamSurface({
@@ -119,39 +102,7 @@ describe('stage-1 structural index', () => {
       rolePairs: () => [],
       bump: () => {},
     }).seedSharedPlane(blackShared, new AbortController().signal)
-    assert.equal(existsSync(join(blackShared, STRUCTURAL_INDEX_DOC)), false)
-  })
-
-  it('is deterministic: a shuffled input yields byte-identical rows', () => {
-    const rec = (method: string, path: string, line: number): RouteGuardIRRecord => ({
-      opKey: `http:${method} ${path}`,
-      protocol: 'http',
-      framework: 'openapi',
-      method,
-      pathTemplate: routeTemplateOf(path),
-      multiplex: { kind: 'none' },
-      rawPath: path,
-      mounts: [{ kind: 'relative', basePrefix: '' }],
-      sourceFile: 'spec.json',
-      line,
-      mountChain: [],
-      security: { kind: 'undeclared' },
-      paramSlots: [],
-      handler: line === 9 ? { file: 'src/h.ts', line: 3 } : undefined,
-      provenance: 'proven',
-      confidence: 1,
-    })
-    const records = [rec('POST', '/b', 9), rec('GET', '/a', 2), rec('GET', '/b', 5)]
-    const a = buildStage1StructuralIndex({ declaredRoutes: records, runtimeRoutes: [] })
-    const b = buildStage1StructuralIndex({
-      declaredRoutes: [...records].reverse(),
-      runtimeRoutes: [],
-    })
-    assert.equal(JSON.stringify(a), JSON.stringify(b))
-    assert.deepEqual(
-      a.rows.map(r => (r.kind === 'route' ? `${r.opKey}@${r.handlerAt}` : `${r.kind}:${r.path}`)),
-      ['http:GET /a@null', 'http:GET /b@null', 'http:POST /b@src/h.ts:3', 'spec:spec.json'],
-    )
+    assert.equal(existsSync(join(blackShared, OPENAPI_ROUTES_DOC)), false)
   })
 })
 
@@ -165,9 +116,10 @@ describe('white-box audit lane', () => {
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
 
-  it('the Root brief points at the index docs only when source is mounted, never mandating audit workers', () => {
+  it('the Root brief points at the source docs only when source is mounted, never mandating audit workers', () => {
     const white = renderRootBrief(facts(true))
-    assert.ok(white.includes(`/kovo-shared/${STRUCTURAL_INDEX_DOC}`))
+    assert.ok(white.includes('/kovo-shared/code-graph.md'))
+    assert.equal(white.includes('structural-index'), false, 'the retired index never renders')
     assert.equal(
       white.includes('repo-map.json'),
       false,
@@ -190,7 +142,7 @@ describe('white-box audit lane', () => {
       'facts only, no audit quota or gate',
     )
     const black = renderRootBrief(facts(false))
-    assert.equal(black.includes(STRUCTURAL_INDEX_DOC), false)
+    assert.equal(black.includes('code-graph.md'), false)
     assert.equal(black.includes('repo-map.json'), false)
   })
 

@@ -1,23 +1,21 @@
 /**
- * Tier 3 Source-Evidenced import isolation (bidirectional). Tier 3 code (its isolated verdict mint
- * `policy-corroboration/tier3-verdict-mint.ts`, its store `storage/repos/source-evidenced-findings.ts` and table
- * `storage/schema-source-evidence.ts`) carries no import edge (value or type-only) into Tier 1 confirmation
+ * Tier 3 Source-Evidenced import isolation (bidirectional). Tier 3 code (the store older runs' rows are read through,
+ * `storage/repos/source-evidenced-findings.ts`, and its table `storage/schema-source-evidence.ts`) carries no
+ * import edge (value or type-only) into Tier 1 confirmation
  * (`verify/finding-sink.ts`, `verify/inline/exec-verify-finding-store.ts`, `storage/repos/findings*.ts`) or the Tier 2
- * Judged verdict / thin wire / storage seam (`JUDGED_SEAM_FILES`), and none of those imports Tier 3. Both mints share only
- * neutral helpers (`NEUTRAL_HELPERS`), which import no tier file themselves, so they can never bridge a Tier 3 verdict
- * into a Tier 1 / Tier 2 sink. The one review pass that hands each case to its own mint (`REVIEW_COORDINATOR_FILES`) may
- * import both, never Tier 1, and nothing in a tier imports it back. The symbol half (a tier brand named in another tier's
+ * Judged verdict / thin wire / storage seam (`JUDGED_SEAM_FILES`), and none of those imports Tier 3. The review's
+ * neutral helpers (`NEUTRAL_HELPERS`) import no tier file themselves, so they can never bridge a Tier 3 row into a
+ * Tier 1 / Tier 2 sink. The one review pass (`REVIEW_COORDINATOR_FILES`) never imports Tier 1, and nothing in a tier
+ * imports it back. The symbol half (a tier brand named in another tier's
  * seam or in the coordinator) is `scripts/lib/adt-tier-firewall.mts`.
  */
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 import { JUDGED_SEAM_FILES, REVIEW_COORDINATOR_FILES } from '../lib/adt-tier-firewall.mts'
 
 const SERVER = 'src/server'
-const TIER3_VERDICT = `${SERVER}/verify/policy-corroboration/tier3-verdict-mint.ts`
 const TIER3_FILES = [
   `${SERVER}/storage/repos/source-evidenced-findings.ts`,
   `${SERVER}/storage/schema-source-evidence.ts`,
-  TIER3_VERDICT,
 ] as const
 const FINDINGS_REPO_DIR = `${SERVER}/storage/repos`
 const FINDINGS_REPO_RE = /^findings[\w-]*\.ts$/
@@ -106,11 +104,6 @@ export const invariant: RepoInvariant = {
   },
   fixtures: {
     clean: {
-      [TIER3_VERDICT]: [
-        "import type { CitedSpan } from './span-attestor.ts'",
-        'export type S = CitedSpan',
-        '',
-      ].join('\n'),
       [TIER3_FILES[0]]: "import { t } from '../schema.ts'\nexport const r = t\n",
       [TIER3_FILES[1]]: 'export const t = 1\n',
       [`${SERVER}/storage/schema.ts`]: "export { t } from './schema-source-evidence.ts'\n",
@@ -121,22 +114,18 @@ export const invariant: RepoInvariant = {
       ...STUBS,
       [NEUTRAL_HELPERS[0]]: 'export const pin = 1\n',
       [NEUTRAL_HELPERS[1]]: "export { pin } from './intake-pin.ts'\n",
-      // The review hands each case to its own mint: importing both tiers is its job.
+      // The review hands each case to the Tier 2 mint, and may read the Tier 3 store.
       [`${SERVER}/verify/policy-corroboration/attorney-runner.ts`]:
-        "import { stub as judged } from './verdict.ts'\nimport type { S } from './tier3-verdict-mint.ts'\n" +
-        'export const run = (s: S) => [judged, s]\n',
+        "import { stub as judged } from './verdict.ts'\nimport { r } from '../../storage/repos/source-evidenced-findings.ts'\n" +
+        'export const run = [judged, r]\n',
     },
     violating: {
-      [TIER3_VERDICT]: [
-        "import type { JudgedAssessment } from './verdict.ts'",
-        'export type S = JudgedAssessment',
-        '',
-      ].join('\n'),
       [TIER3_FILES[0]]: "import { f } from './findings.ts'\nexport const r = f\n",
-      [TIER3_FILES[1]]: 'export const t = 1\n',
+      [TIER3_FILES[1]]:
+        "import type { JudgedAssessment } from '../verify/policy-corroboration/verdict.ts'\nexport type S = JudgedAssessment\n",
       [`${FINDINGS_REPO_DIR}/findings.ts`]: 'export const f = 1\n',
       [TIER1_FILES[0]]:
-        "import type { S } from './policy-corroboration/tier3-verdict-mint.ts'\nexport type Sink = S\n",
+        "import type { S } from '../storage/schema-source-evidence.ts'\nexport type Sink = S\n",
       [TIER1_FILES[1]]: 'export const s = 1\n',
       ...STUBS,
       [`${SERVER}/verify/policy-corroboration/verdict.ts`]:

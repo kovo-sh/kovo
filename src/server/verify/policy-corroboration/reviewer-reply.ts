@@ -1,8 +1,7 @@
 /**
  * What ONE blind review conversation answers, whichever case it was shown: the three labels, the decoded `submit_verdict`
- * reply, the reply's own gap (label, steelman, citations), and the ONE conviction gate both tiers mint behind
- * (`settleAdjudicatedConviction`). Neutral by construction: it imports no tier file, so the Tier 2 gate (`verdict.ts`)
- * and the Tier 3 mint (`tier3-verdict-mint.ts`) read one reply without importing each other
+ * reply, the reply's own gap (label, steelman, citations), and the ONE conviction gate the Tier 2 mint (`verdict.ts`)
+ * settles behind (`settleAdjudicatedConviction`). Neutral by construction: it imports no tier file
  * (guard: `scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -56,7 +55,7 @@ export type ParsedDefenseAttorneyReply =
 
 /**
  * One finished conversation: the reviewer's outcome plus the intake-commit verification of every citation. `failed`: the
- * model ended it without a verdict. A host error is a `HostReviewFault`, which neither mint accepts.
+ * model ended it without a verdict. A host error is a `HostReviewFault`, which the mint never accepts.
  */
 export type AttorneyOutcome =
   | { readonly kind: 'failed'; readonly detail: string }
@@ -71,7 +70,7 @@ export type AttorneyOutcome =
       readonly checks: readonly SpanVerification[]
     }
 
-/** What either tier mint settles: a reply carries the independent check of its cited spans, never optionally. */
+/** What the Tier 2 mint settles: a reply carries the independent check of its cited spans, never optionally. */
 export type AdjudicatedOutcome =
   | Exclude<AttorneyOutcome, { kind: 'replied' }>
   | (Extract<AttorneyOutcome, { kind: 'replied' }> & {
@@ -79,7 +78,7 @@ export type AdjudicatedOutcome =
       readonly spanClaim: SpanClaimFinding
     })
 
-/** Why a reply convicts nothing on its own (either tier abstains with this code). */
+/** Why a reply convicts nothing on its own (the mint abstains with this code). */
 export type ReplyGapReason =
   | 'label_intentionally_open'
   | 'label_insufficient_evidence'
@@ -125,7 +124,7 @@ function ownGapOf(
   return { verified }
 }
 
-/** Why the shared gate withholds a conviction, whichever tier asked. */
+/** Why the gate withholds a conviction. */
 export type ConvictionGapReason =
   | ReplyGapReason
   | 'blank_argument'
@@ -193,7 +192,7 @@ export function convictionBeforeSpanClaimOf(input: ConvictionInput): ConvictionS
     : { kind: 'convicted', spans: [first, ...rest] }
 }
 
-/** The ONE conviction gate (pure) both tier mints settle behind: `convicted` only on every condition above it. */
+/** The ONE conviction gate (pure) the Tier 2 mint settles behind: `convicted` only on every condition above it. */
 export function settleAdjudicatedConviction(
   input: ConvictionInput & { readonly spanClaim: SpanClaimFinding },
 ): ConvictionSettlement {

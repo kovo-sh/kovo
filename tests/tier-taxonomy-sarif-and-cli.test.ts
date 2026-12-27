@@ -3,7 +3,7 @@
  * tier separation over a real `Store`. One run persists every kind of row:
  *   - Tier 1 Proved: a host-receipt confirmation through the real FindingSink;
  *   - Tier 2 Live Verified: a real `settleTier2Assessment` verdict persisted over a sealed kernel-reject lead;
- *   - Tier 3 Source-Evidenced: a real `settleSourceEvidencedVerdict` verdict over a kernel-reject lead;
+ *   - Tier 3 Source-Evidenced: a stored-shape `SourceEvidencedVerdict` over a kernel-reject lead;
  *   - internal: a sealed `KernelRejectLead`, an `UnprovedExploreLead` and a finding-backed `needs_review` draft.
  * `exportReportSarif`, `determineExitCodeFromSarif`, `buildCliTierSummary` and `formatReviewedLeadsJson` agree on every
  * count and never show an internal row; `confirmedCount` is Tier 1 only; a `complete` run whose only rows are Tier 2 / 3

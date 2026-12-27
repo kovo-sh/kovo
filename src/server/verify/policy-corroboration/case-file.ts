@@ -262,7 +262,7 @@ lines (paths relative to /repos) your label relies on.`),
 ]
 
 /** The one review standard of a fact scope; each section says which evidence it applies to. */
-export function reviewStandardOf(scope: FactScope): readonly PromptSection[] {
+function reviewStandardOf(scope: FactScope): readonly PromptSection[] {
   switch (scope) {
     case 'access_control':
       return ACCESS_CONTROL_REVIEW

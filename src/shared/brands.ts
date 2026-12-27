@@ -216,8 +216,8 @@ export type SourceEvidenceIntake<W extends object> =
  * Tier 3 Source-Evidenced: a blind Defense-Attorney argued a defect over source spans the host re-read at the pinned
  * intake commit. Explicitly NOT wire proof (`wireProven: false`), never runtime-confirmed, never counted as confirmed,
  * CI exit locked to `0`, and it carries no `confirmed` verdict at all, so it is unassignable to `KernelConfirmedVerdict`
- * (Tier 1) and `PolicyCorroboratedVerdict` (Tier 2). Minted only by
- * `src/server/verify/policy-corroboration/tier3-verdict-mint.ts#settleSourceEvidencedVerdict`.
+ * (Tier 1) and `PolicyCorroboratedVerdict` (Tier 2). Its review is retired and nothing mints
+ * it now; it types the rows older runs stored (`src/server/storage/repos/source-evidenced-findings.ts`).
  */
 export type SourceEvidencedVerdict<T extends object, W extends object> = Readonly<T> &
   SourceEvidenceIntake<W> & {

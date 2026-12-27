@@ -1,7 +1,7 @@
 /**
  * dj-tier-taxonomy-v1 S1 (Rung 1, `<2s`, `$0`, zero internal mocks): the single exported tier ADT (`src/lead.ts`)
  * and its `leads.json` / Markdown projection. Real `selectWireLeads` leads, a real
- * `settleTier2Assessment` verdict, real `settleSourceEvidencedVerdict` verdicts and a real `Store` feed
+ * `settleTier2Assessment` verdict, stored-shape `SourceEvidencedVerdict`s and a real `Store` feed
  * `formatReviewedLeadsJson` + `buildReviewedLeadsAppendix`:
  *   - only reviewed rows export: Tier 2 Live Verified and Tier 3 Source-Evidenced (CI exit 0, never confirmed);
  *   - every unreviewed stored lead (sealed kernel reject, an older build's unproved explore row) is absent and only counted as internal;

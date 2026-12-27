@@ -7,8 +7,8 @@
  *   `WireHitUnboundCandidate`) never enter the Tier 1 confirmation persistence seam, whose only input is a
  *   `KernelConfirmedVerdict`.
  * - Tier 3 `SourceEvidencedVerdict` never enters the Tier 2 Judged verdict / thin wire / storage seam either, so a
- *   source-only review can never be persisted or exported as a Judged corroboration. The one review pass that runs both
- *   kinds of case (`REVIEW_COORDINATOR_FILES`) names neither tier brand: it can only pass a minted verdict on.
+ *   stored source-only row can never be persisted or exported as a Judged corroboration. The one review pass
+ *   (`REVIEW_COORDINATOR_FILES`) names neither tier brand: it can only pass a minted verdict on.
  * Brand casts between tiers are already refused by `scripts/check-brand-casts.ts`; the import-graph half of the Tier 3
  * isolation is `scripts/static-invariants/tier3-source-evidence-isolation.mts`.
  */
@@ -35,7 +35,7 @@ const CONFIRM_SEAM_FILES: ReadonlySet<string> = new Set([
   `${SERVER}/engine/coding-swarm/shared-plane-receipts.ts`,
   `${SERVER}/verify/inline/exec-verify-finding-store.ts`,
 ])
-/** The one post-loop review: it hands each case to its own tier's mint and record sink, and names neither brand. */
+/** The one post-loop review: it hands each case to the Tier 2 mint and record sink, and names no tier brand. */
 export const REVIEW_COORDINATOR_FILES: ReadonlySet<string> = new Set([
   `${SERVER}/verify/policy-corroboration/attorney-runner.ts`,
   `${SERVER}/orchestration/run-session-judged.ts`,
@@ -54,7 +54,7 @@ export const TIER_FIREWALL_GUIDANCE = {
   'lower-tier-verdict-crossing':
     'The confirmation seam persists KernelConfirmedVerdict (Tier 1) only; Tier 2/3 brands stay CI-exit-0 telemetry.',
   'coordinator-names-tier-brand':
-    'The post-loop review only passes minted verdicts to their own sink; settle in verdict.ts or tier3-verdict-mint.ts.',
+    'The post-loop review only passes minted verdicts to their sink; settle in verdict.ts.',
   'tier3-into-judged-crossing':
     'The Tier 2 Judged seam handles PolicyCorroboratedVerdict only; Tier 3 SourceEvidencedVerdict persists to source_evidenced_findings.',
 } as const

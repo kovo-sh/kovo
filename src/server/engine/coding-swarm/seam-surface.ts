@@ -47,20 +47,13 @@ import {
   stageExternalReport,
   type ExternalReportIntake,
 } from '../../discovery/external-report-intake.ts'
-import {
-  buildStage1StructuralIndex,
-  bumpStage1StructuralIndex,
-  distinctDeclaredRoutes,
-  STRUCTURAL_INDEX_DOC,
-  writeStage1StructuralIndex,
-} from '../../discovery/stage1-structural-index.ts'
 import { buildSurfaceTopology, type SurfaceTopology } from '../../discovery/surface-topology.ts'
 import { declaredTemplateOf } from '../../discovery/declared-spec-operation.ts'
 import {
   placeDeclaredRoute,
   type PlacedDeclaredRoute,
 } from '../../discovery/graph/world-graph-openapi.ts'
-import { multiplexSuffixOf } from '../../discovery/route-ir/declared-spec-routes.ts'
+import { multiplexSuffixOf, unionSlots } from '../../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../../discovery/route-ir/types.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
@@ -123,8 +116,25 @@ export function openapiRouteRow(
 export type SurfaceOrigins = readonly [target: string, ...others: string[]]
 
 /**
+ * One row per operation and location. Placing `/items` and `/v2/items` on servers `/v1` and `/v2` spells `/v2/items`
+ * twice, on one line when the document is minified: the first declaration stands, with the other's parameters added.
+ */
+function distinctDeclaredRoutes(routes: readonly OpenapiRouteRow[]): OpenapiRouteRow[] {
+  const byLocation = new Map<string, OpenapiRouteRow>()
+  for (const route of routes) {
+    const key = `${route.opKey}@${route.sourceFile}:${route.line}`
+    const held = byLocation.get(key)
+    byLocation.set(
+      key,
+      held ? { ...held, paramSlots: unionSlots(held.paramSlots, route.paramSlots) } : route,
+    )
+  }
+  return [...byLocation.values()]
+}
+
+/**
  * The repo specs' rows, one per in-scope server that deploys the operation (`placeDeclaredRoute`). `openapi-routes.jsonl`
- * and the structural index both list exactly these.
+ * lists exactly these.
  */
 export function repoSpecRows(
   records: readonly RouteGuardIRRecord[],
@@ -263,21 +273,10 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   const topology = repoRoot === null ? null : scanDeclaredSpecs(repoRoot, timeline)
   if (repoRoot === null) recordNoCodeGraph(timeline)
   const repoRows = topology && repoSpecRows(topology.openapiRoutes.records, deps.origins)
-  // Stage-1 structural index: a pure projection of the same walk plus the project-spec / served-spec rows it does not
-  // declare (no second walk, no framework extractor), so a spec-less repo still indexes the routes the host holds.
-  const index =
-    repoRows &&
-    buildStage1StructuralIndex({
-      declaredRoutes: repoRows,
-      runtimeRoutes: unheldRows(repoRows, deps.runtimeSpecRows),
-    })
   const graphql =
     topology === null || repoRoot === null ? null : declaredGraphqlRowsOf(repoRoot, topology)
   if (graphql !== null) bumpDeclaredGraphql(deps.bump, graphql)
-  if (topology && index) {
-    bumpSurfaceTopology(deps.bump, topology)
-    bumpStage1StructuralIndex(deps.bump, index)
-  }
+  if (topology !== null) bumpSurfaceTopology(deps.bump, topology)
   const read = (): RuntimeSurfaceSnapshot => ({
     templates: deps.listTemplates().map(t => ({ ...t, sources: [] })),
     roleDenials: deps.rolePairs().map(p => ({
@@ -346,18 +345,8 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
           }
         },
       })
-      if (topology === null || index === null) return
-      timeline.surface.trace({
-        ...PLAIN_STEP,
-        atom: { kind: 'structural_index_written' },
-        run: () => writeStage1StructuralIndex(index, sharedDir),
-        succeeded: () => ({
-          kind: 'structural_index_written',
-          files: timeline.files(sharedDir, [STRUCTURAL_INDEX_DOC]),
-        }),
-      })
-      deps.bump('surface.mounted')
       if (repoRoot === null) return
+      deps.bump('surface.mounted')
       // `stageCodeGraph` never rejects (a failed build is counted, fail-open); the set tracks it for the teardown join.
       const build = stageCodeGraph(repoRoot, sharedDir, deps.bump, closing.signal, timeline)
       builds.add(build)

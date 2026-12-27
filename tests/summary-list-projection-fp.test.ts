@@ -1,5 +1,5 @@
 /**
- * Summary / list projection beside a guarded detail handler, pinned in both review modes (`wire`, `source_only`).
+ * Summary / list projection beside a guarded detail handler, pinned in the Tier 2 review prompt.
  *   - clean twin: a list that returns only non-sensitive metadata, omitting the content its detail sibling guards, falls
  *     under the prompt's impact rule (`INTENTIONALLY_OPEN_OR_UNSPECIFIED`, whatever the siblings restrict);
  *   - TP twin: the same list returning the guarded content is a violation. Being a list exempts nothing: only what the
@@ -12,7 +12,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import {
   ADJUDICATION_FACT_SPECS,
   nonConvictingKeyOf,
@@ -22,19 +21,11 @@ import { loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 
-const PROMPTS = [
-  ['Tier 2 wire', flat(defenseAttorneySystemPromptOf('access_control'))],
-  [
-    'Tier 3 recorded wire',
-    flat(sourceReviewerSystemPromptOf('access_control', 'recorded_wire_unproved')),
-  ],
-  ['Tier 3 source claim', flat(sourceReviewerSystemPromptOf('access_control', 'source_claim'))],
-] as const
+const PROMPT = flat(defenseAttorneySystemPromptOf('access_control'))
 
 const assertStates = (phrases: readonly string[]): void => {
-  for (const [name, prompt] of PROMPTS)
-    for (const phrase of phrases)
-      assert.ok(prompt.includes(phrase), `${name} must state: ${phrase}`)
+  for (const phrase of phrases)
+    assert.ok(PROMPT.includes(phrase), `the prompt must state: ${phrase}`)
 }
 
 /** The host's answer to a conviction on a read whose detail sibling is guarded, varying only what the list returns. */

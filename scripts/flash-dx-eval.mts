@@ -20,7 +20,7 @@
  *     "maxOutputTokens"?: number,    // completion tokens per call, reasoning included (--max-output-tokens wins)
  *     "maxReasoningTokens"?: number, // sent as `reasoning: { max_tokens }`; the rest is reserved for the answer
  *     "inputs"?: { "modules": string[], "dirs": string[] } } // files the spec loads dynamically, for --if-changed
- *   A scenario with a `role` ("root" | "prover" | "tier2" | "tier3") and a `polarity` ("tp_must_catch" |
+ *   A scenario with a `role` ("root" | "prover" | "tier2") and a `polarity` ("tp_must_catch" |
  *   "clean_twin_must_reject") is a decision point: only the arms of its role answer it (never arms x scenarios).
  *   Check = { "kind": "ts-typecheck", "oracle"?: string, "mode"?: string }   // host preflight + strict tsc vs kovo.d.ts
  *         | { "kind": "ast-assert", "calls"?: string[], "forbidCalls"?: string[], "forbidIdentifiers"?: string[] }

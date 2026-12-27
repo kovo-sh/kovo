@@ -17,7 +17,6 @@ import {
   projectDefenseCaseFile,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import {
   decodeSpanClaimReport,
   spanClaimProbeOf,
@@ -182,12 +181,8 @@ describe('3. one data-scope rule for every wire review', () => {
     'rank or tier the wire does not establish for the actor of a recorded exchange, answer INSUFFICIENT_EVIDENCE.',
   ]
 
-  test('the guide states it, and both wire reviewers read the guide', () => {
+  test('the guide states it, and the wire reviewer reads the guide', () => {
     for (const rule of RULES) assert.ok(flat(WIRE_READING_GUIDE).includes(rule), rule)
-    for (const prompt of [
-      defenseAttorneySystemPromptOf('access_control'),
-      sourceReviewerSystemPromptOf('access_control', 'recorded_wire_unproved'),
-    ])
-      assert.ok(prompt.includes(WIRE_READING_GUIDE))
+    assert.ok(defenseAttorneySystemPromptOf('access_control').includes(WIRE_READING_GUIDE))
   })
 })
