@@ -165,6 +165,12 @@ export type ReviewIntake =
     }
   | { readonly kind: 'snapshot_unresolved'; readonly lead: StoredVerificationLead }
 
+/** What a review's acquittal key covers (`acquittal-cache.ts`). */
+export type SealedReviewRef = Pick<
+  Extract<ReviewIntake, { readonly kind: 'review' }>,
+  'lead' | 'question' | 'shownDenials'
+>
+
 /** One `kovo-board lead` post, redacted at persistence. */
 export interface BoardLeadPost {
   readonly id: string
@@ -395,6 +401,19 @@ function chooseWitness(input: WitnessChoiceInput, lead: StoredVerificationLead):
   }
 }
 
+const reviewRefOf = (
+  lead: StoredVerificationLead,
+  { witness, observedDenials }: Extract<WitnessChoice, { readonly kind: 'argued' }>,
+): SealedReviewRef => ({
+  lead,
+  question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
+  shownDenials: shownDenialKeysOf({
+    lead: witness.caseLead,
+    snapshot: witness.snapshot,
+    observedDenials,
+  }),
+})
+
 function decideLead(
   input: UnifiedIntakeInput,
   lead: StoredVerificationLead,
@@ -404,10 +423,9 @@ function decideLead(
   if (choice.kind === 'decided') return choice.intake
   const { witness, settled, observedDenials } = choice
   const { snapshot, caseLead } = witness
-  const oracle = kisOracleIdentityOf(snapshot)
   return {
     kind: 'review',
-    lead,
+    ...reviewRefOf(lead, choice),
     case: {
       kind: 'sealed_effect',
       doc: defenseCaseDocOf({
@@ -420,12 +438,10 @@ function decideLead(
       effect: settled.effect,
       bearing: settled.bearing,
       premise: {
-        scope: factScopeOf(oracle),
+        scope: factScopeOf(kisOracleIdentityOf(snapshot)),
         operation: reviewedOperationOf(snapshot),
       },
     },
-    question: settledQuestionOf(oracle),
-    shownDenials: shownDenialKeysOf({ lead: caseLead, snapshot, observedDenials }),
   }
 }
 
@@ -439,12 +455,15 @@ export interface DuplicateReview {
 /**
  * One review per argued probe exchange: a proof seals the same exchange under several oracles, and two blind reviews of
  * it can only repeat or contradict each other. Only leads the intake would argue are folded, on the witness it would argue
- * (one it settles at `$0` neither folds nor replaces another), and only within one operation: a batched exchange carries
+ * (one it settles at `$0`, or an earlier close acquitted, neither folds nor replaces another), and only within one operation: a batched exchange carries
  * several. A lead the operator asked to re-verify stands for its exchange first, then the better witness
  * (`isArguedBefore`), then the earlier lead. The kept leads stay in order.
  */
 export function oneReviewPerProbeExchange(
-  input: WitnessChoiceInput,
+  input: WitnessChoiceInput & {
+    /** An acquitted lead is not argued again, so it can stand for no other. */
+    readonly isAcquitted: (review: SealedReviewRef) => boolean
+  },
   leads: readonly StoredVerificationLead[],
 ): {
   readonly leads: readonly StoredVerificationLead[]
@@ -462,7 +481,7 @@ export function oneReviewPerProbeExchange(
   const keyOf = new Map<StoredVerificationLead, readonly [key: string, probe: string]>()
   for (const lead of leads) {
     const choice = chooseWitness(input, lead)
-    if (choice.kind === 'decided') continue
+    if (choice.kind === 'decided' || input.isAcquitted(reviewRefOf(lead, choice))) continue
     const { probeExchangeId } = choice.settled.effect
     const key = JSON.stringify([lead.origin, lead.operationKey, probeExchangeId])
     keyOf.set(lead, [key, probeExchangeId])

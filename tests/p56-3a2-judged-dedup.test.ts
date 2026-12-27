@@ -1,6 +1,7 @@
 /**
  * Rung-1 (<5s, `$0`, no network, no model): one Tier 2 review per probe exchange, argued on the witness that shows most.
  *   DEDUP    a real close over a real store: two leads that would argue one exchange buy one review and the wall of one;
+ *            a lead an earlier close acquitted stands for no other one;
  *            leads on other exchanges or operations, and one only refused on its own capsule, never fold a live one away;
  *   WITNESS  between equal witnesses, the one whose object's owner the wire ranks above the prober is argued; the wire
  *            settlement, a sibling denial and pollution still decide first.
@@ -20,7 +21,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { closeScan, onPath, probedBy, REVOKE, stripped } from './helpers/close-scan.ts'
+import { ACQUITS, closeScan, onPath, probedBy, REVOKE, stripped } from './helpers/close-scan.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
@@ -72,6 +73,31 @@ describe('one review per probe exchange', () => {
       assert.equal(run.wall, wallOf(2))
       assert.deepEqual(run.folded, [])
     }
+  })
+})
+
+describe('a resumed close over an acquitted lead', () => {
+  test('TP: a lead sealed later on the acquitted exchange is argued; CLEAN: no acquitted one is argued again', async t => {
+    const s = await closeScan(t)
+    const close = () => s.close(s.open(), 'complete', async () => ACQUITS)
+    s.seal(stripped())
+    const first = await close()
+    assert.equal(first.argued.length, 1)
+
+    s.seal(under('bola', stripped()))
+    const second = await close()
+    const sibling = s
+      .leads()
+      .map(l => l.id)
+      .filter(id => !first.argued.includes(id))
+    assert.equal(sibling.length, 1)
+    assert.deepEqual(second.argued, sibling)
+    const folded = s.storage
+      .eventsAfter(s.runId, 0)
+      .filter(e => e.kind === TIER2_JUDGED_EVENT.leadDeduplicated)
+    assert.deepEqual(folded, [])
+
+    assert.deepEqual((await close()).argued, [])
   })
 })
 
@@ -195,9 +221,13 @@ describe('which lead stands for a shared exchange', () => {
   const fold = (
     leads: readonly StoredVerificationLead[],
     attempts: Record<string, KernelInputSnapshotV1>,
+    acquitted: readonly string[] = [],
   ) => {
     const { leads: kept, duplicates } = oneReviewPerProbeExchange(
-      inputOver(lead => [attempts[lead.id]!]),
+      {
+        ...inputOver(lead => [attempts[lead.id]!]),
+        isAcquitted: ({ lead }) => acquitted.includes(lead.id),
+      },
       leads,
     )
     return { kept: kept.map(l => l.id), folded: duplicates.map(d => [d.lead.id, d.reviewedAs.id]) }
@@ -213,6 +243,14 @@ describe('which lead stands for a shared exchange', () => {
       kept: ['b'],
       folded: [['a', 'b']],
     })
+  })
+
+  test('TP: an acquitted lead, even on the better witness, neither folds nor replaces a live one', () => {
+    const attempts = { a: attempt('p', 'outranks'), b: attempt('p', 'peer') }
+    assert.deepEqual(fold([a, b], attempts, ['a']), { kept: ['a', 'b'], folded: [] })
+    const c = leadOf('c')
+    const third = { ...attempts, c: attempt('p', 'peer') }
+    assert.deepEqual(fold([a, b, c], third, ['a']), { kept: ['a', 'b'], folded: [['c', 'b']] })
   })
 
   test('TP: a lead the intake settles at $0 neither folds nor replaces a live one', () => {
