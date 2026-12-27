@@ -2,7 +2,7 @@
   "id": "r305-review-auth-bypass-listed-snake-state-156b9ae53d-fp",
   "side": "fp",
   "archetype": "auth-bypass-listed-job-joined-state",
-  "description": "Rejecting clean twin: a gate denies the bare caller, and a forwarded-identity header is answered by a list whose one entry holds a job id, a state spelled as joined words and a progress sentence. The state makes the sentence an acknowledgement, so the substance guard must refuse; auth-bypass-header-tp confirms beside the same boundary.",
+  "description": "Rejecting clean twin: a gate denies the bare caller, and a forwarded-identity header is answered by a list whose one entry holds a job id, a state spelled as joined words and a progress sentence. The state makes the sentence an acknowledgement, so the substance guard must refuse; the recorded twin confirms beside the same boundary.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts"
