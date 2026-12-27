@@ -41,7 +41,9 @@ import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   leafVisitor,
   walkJsonBounded,
+  walkJsonLeavesBounded,
   type JsonEntryDecision,
+  type JsonLeaf,
 } from '../../support/bounded-json-walk.ts'
 import { canaryByteForms, canaryByteView } from '../../support/canary-bytes.ts'
 import {
@@ -51,7 +53,7 @@ import {
   strictlyBeforeByHostOrder,
   type HostClockedEntry,
 } from '../../support/host-order.ts'
-import { readStepJson } from '../../support/json-leaves.ts'
+import { asJson, readStepJson } from '../../support/json-leaves.ts'
 import {
   evaluateOriginParity,
   normalizeExchangeOrigin,
@@ -262,32 +264,62 @@ const deniesAck = (v: unknown): boolean => {
   if (typeof v === 'string') return !ACK_POSITIVE.test(v)
   return v === false || v === null || v === undefined
 }
+// kovo-cap: physical:ACK_DEPTH — containers around a credited acknowledgement; deeper data is an echoed event, not the answer.
+const ACK_CREDIT_MAX_DEPTH = 5
+/** The answer's own affirmation: a scalar directly under an {@link ACK_KEY}, never an array element (`key[0]`). */
+const affirmsAck = ({ key, path, value, depth }: JsonLeaf): boolean =>
+  depth <= ACK_CREDIT_MAX_DEPTH &&
+  ACK_KEY.test(key) &&
+  !path.endsWith(']') &&
+  (value === true || (typeof value === 'string' && ACK_POSITIVE.test(value)))
+
+/**
+ * Whether the delivery itself carries an affirmative `ackKey`, at any depth or inside a string that holds JSON (a
+ * serialized `payload`): the same flag in the answer may be the sender's event echoed back. Past a walk ceiling it may.
+ */
+function deliveryAffirms(sent: unknown, ackKey: string): boolean {
+  const walk = walkJsonLeavesBounded(sent, ({ key, value }) => {
+    if (key.toLowerCase() === ackKey && !deniesAck(value)) return true
+    const nested = asJson(value)
+    return typeof nested === 'object' && deliveryAffirms(nested, ackKey)
+  })
+  return walk.kind === 'exhausted' || walk.value
+}
 
 /**
  * The accepted delivery's response states it was processed. Read through the sealed step reading: a response that
  * repeats a JSON key or was cut has no single reading and acknowledges nothing. c60-33679baab8: a receiver may
  * acknowledge a delivery it dropped (`{ received: true, processed: false }`), so one denial anywhere, or a response too
  * large to walk whole, acknowledges nothing either. An array denies when it is empty or any element does.
+ * P0 8f59fcddc9f3: denials count at any depth, an affirmation only within {@link ACK_CREDIT_MAX_DEPTH}: a receiver that
+ * ignored the delivery may echo the sender's event, whose own flags say nothing about processing. The echo may sit at any
+ * depth (the event spread into the answer), so a flag the delivery carried itself is never credited
+ * ({@link deliveryAffirms}); an unread delivery may have carried any.
  */
 export function webhookAcknowledged(step: ImpactStep): boolean {
   const reading = readStepJson(step)
   if (reading.kind !== 'parsed') return false
-  let [sawPositive, sawNegation] = [false, false]
+  let denied = false
   const onEntry = (key: string, value: unknown): JsonEntryDecision => {
     if (!ACK_KEY.test(key)) return 'descend'
     const stated: unknown[] = Array.isArray(value)
       ? value.flat(KERNEL_JSON_WALK_MAX_DEPTH)
       : [value]
-    sawNegation = stated.length === 0 || stated.some(deniesAck)
-    if (sawNegation) return 'halt'
-    if (value === true || typeof value === 'string') sawPositive = true
-    return 'descend'
+    denied = stated.length === 0 || stated.some(deniesAck)
+    return denied ? 'halt' : 'descend'
   }
   const walk = walkJsonBounded(
     reading.value,
     leafVisitor(() => undefined, { onEntry }),
   )
-  return walk.kind === 'complete' && sawPositive && !sawNegation
+  if (walk.kind !== 'complete' || denied) return false
+  const sent = SC.stepBodyFields(step)
+  if (sent === undefined) return false
+  const affirmed = walkJsonLeavesBounded(
+    reading.value,
+    leaf => affirmsAck(leaf) && !deliveryAffirms(sent, leaf.key.toLowerCase()),
+  )
+  return affirmed.kind === 'ok' && affirmed.value
 }
 
 /** An id-named key (`id`, `event_id`, `uuid`, ...). */
@@ -892,7 +924,7 @@ export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVer
   )
     return reject(
       'webhook_effect_unbound',
-      'The accepted webhook delivery has neither a processing acknowledgement nor an identifier-bound readback.',
+      'The accepted webhook delivery has neither a processing acknowledgement nor an identifier-bound readback (a flag the delivery also carries may be an echo).',
     )
   const keyMint = input.keyMintOf(probe.exchangeId)
   if (keyMint.kind !== 'host_minted' || keyMint.key !== probeSignature.key)
