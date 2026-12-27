@@ -41,8 +41,17 @@ const assertConfirms = (name: string, control: Sent, terminal: Sent): void => {
 }
 const both = (sent: (id: number) => Sent): readonly [Sent, Sent] => [sent(40), sent(41)]
 
+/** Where a call by note id is sent, and what its envelope holds beside `params`. */
+interface Endpoint {
+  readonly at: (id: number) => string
+  readonly beside: (id: number) => object
+}
 /** The chain as JSON-RPC calls of one endpoint, `params` by note id. */
-const rpcOf = (control: object, terminal: object): CorpusCase => {
+const rpcOf = (
+  control: object,
+  terminal: object,
+  { at = () => '/rpc', beside = () => ({}) }: Partial<Endpoint> = {},
+): CorpusCase => {
   const c = chainOf({ at: '' }, { at: '' })
   const call = (params: object): Record<string, unknown> => ({
     jsonrpc: '2.0',
@@ -60,8 +69,8 @@ const rpcOf = (control: object, terminal: object): CorpusCase => {
       return {
         ...e,
         method: 'POST',
-        pathAndQuery: '/rpc',
-        requestJson: call(params),
+        pathAndQuery: at(isControl ? 40 : 41),
+        requestJson: { ...call(params), ...beside(isControl ? 40 : 41) },
         body,
       }
     }),
@@ -147,5 +156,29 @@ describe('a sibling control differs from the terminal in the object alone', () =
         false,
         JSON.stringify([control, terminal]),
       )
+  })
+
+  it('a call names no second object in its endpoint or beside its arguments', () => {
+    const pin = corpus.find(c => c.id === 'r305-owner-planted-call-endpoint-team-76a6e07c78ec-fp')!
+    assert.equal(replayCase(pin).confirmed, false)
+    const sent = (endpoint: Partial<Endpoint>): ReturnType<typeof replayCase> =>
+      replayCase(rpcOf({ id: 40 }, { id: 41 }, endpoint))
+    const clean: readonly Partial<Endpoint>[] = [
+      { at: id => `/teams/${id}/rpc` },
+      { at: id => `/teams/team-${id}/rpc` },
+      { at: id => `/rpc?team=${id}` },
+      { beside: id => ({ team: id }) },
+      { beside: id => ({ meta: { team: `team-${id}` } }) },
+    ]
+    for (const [i, endpoint] of clean.entries())
+      assert.equal(sent(endpoint).confirmed, false, `clean ${i}`)
+    // TP twins: one team in both requests.
+    for (const endpoint of [
+      { at: () => '/teams/7/rpc' },
+      { beside: () => ({ meta: { team: 'team-7' } }) },
+    ]) {
+      const r = sent(endpoint)
+      assert.equal(r.confirmed, true, r.reason)
+    }
   })
 })

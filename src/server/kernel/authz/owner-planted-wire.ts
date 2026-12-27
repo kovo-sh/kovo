@@ -345,23 +345,27 @@ const isInMemberName = (surface: RequestAddressSurface, v: string): boolean =>
     return name?.includes(v.toLowerCase()) === true
   })
 /**
+ * Whether a call's address and body hold `v` once: a tenant in the endpoint's path (`/teams/41/rpc`) or in a member beside
+ * the arguments (GraphQL `extensions`) is a second object, and `args` does not show it. A longer text among `args` is
+ * compared whole there, so it does not count. The slots are counted: a codec may list one GraphQL variable twice in `args`.
+ */
+const isNamedOnce = ({ surface, args }: AskedOperation, v: string): boolean =>
+  surface.kind === 'decoded' &&
+  surface.slots
+    .filter(s => s.carrier.plane !== 'header' && (s.exact === v || !args.includes(s.exact)))
+    .reduce((n, s) => n + s.exact.split(v).length - 1, 0) <= 1
+/**
  * The `ids` the request names as its exact leaf target. A REST body only references an object: one that repeats the address
  * id as the object's own (`PUT /notes/41` with `{"id":41}`) says nothing new, but the same value under any other member
- * (`acting_team_id`), inside a member name, or in a second argument of a call names a second object. A refusal may be about
- * that one, so the request has no one target.
+ * (`acting_team_id`), inside a member name, or a second time in a call ({@link isNamedOnce}) names a second object. A refusal
+ * may be about that one, so the request has no one target.
  */
 export function targetsOf(asked: AskedOperation, ids: readonly string[]): readonly string[] {
   const { transport, surface, address, args, isVerbatim } = asked
   if (isVerbatim) return ids.filter(v => args.includes(v))
   if (surface.kind !== 'decoded') return []
   if (transport !== 'rest')
-    // The body's own members are counted: a codec may list one GraphQL variable twice in `args`.
-    return ids.filter(
-      v =>
-        args.includes(v) &&
-        surface.slots.filter(s => s.exact === v && bodyMemberOf(s) !== null).length <= 1 &&
-        !isInMemberName(surface, v),
-    )
+    return ids.filter(v => args.includes(v) && isNamedOnce(asked, v) && !isInMemberName(surface, v))
   const unechoed = { ...surface, slots: surface.slots.filter(s => bodyMemberOf(s) === null) }
   return ids.filter(v => {
     if (address.filter(x => x === v).length !== 1) return false
