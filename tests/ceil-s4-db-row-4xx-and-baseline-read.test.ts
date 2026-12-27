@@ -336,12 +336,11 @@ async function proveRecords(t: Pick<TestContext, 'after'>, twin: RecordsTwin, sc
 
 const patch = (json: string): string =>
   `kovo.user('alice').fetch('/api/records/${ROWS.victim}', { method: 'PATCH', json: ${json} })`
-/** alice's own read, her write `first`, then her `PATCH` of the victim row, bound as the probe only after it was sent. */
+/** alice's own read, her write `first`, then her `PATCH` of the victim row, marked as the probe. */
 const thenBound = (first: string): string => `
   await kovo.user('alice').fetch('/api/records/${ROWS.alice}');
   await ${first};
-  const r = await ${patch('{ status: 200 }')};
-  kovo.bind({ probe: r });`
+  await kovo.probe(() => ${patch('{ status: 200 }')});`
 const RETRY = thenBound(patch('{ state: 200 }'))
 const PUT_FIRST = thenBound(
   `kovo.user('alice').fetch('/api/records/${ROWS.victim}', { method: 'PUT', json: {} })`,
@@ -456,8 +455,8 @@ async function proveJobs(
       const own = await kovo.user(who).fetch('/api/jobs', { method: 'POST', json: { title: who } });
       await ${pause('who', '(await own.json()).id')};
     }
-    const job = await kovo.setup(() => kovo.user('bob').fetch('/api/jobs', { method: 'POST', json: { title: 'b' } }));
-    kovo.bind({ victimSetup: job });
+    const job = await kovo.control('victimSetup', () =>
+      kovo.user('bob').fetch('/api/jobs', { method: 'POST', json: { title: 'b' } }));
     const { id } = await job.json();
     await kovo.probe(() => ${pause("'alice'", 'id')});`
   const seedRows = { alice: [], bob: [], carol: [] }

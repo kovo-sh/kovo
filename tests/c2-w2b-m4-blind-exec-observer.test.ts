@@ -196,12 +196,10 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
   t.after(() => rt.dispose())
   const script = `
     const c = kovo.mint('blindExecChallenge', { template: ${JSON.stringify(TEMPLATE)} })
-    const post = async (json, role) => {
-      const res = await kovo.user('member').fetch('/convert', { method: 'POST', json })
-      kovo.bind({ [role]: res })
-    }
-    await post({ file: c.control }, 'control')
-    for (const e of [c.exprA, c.exprB]) await post({ file: e }, 'probe')
+    const convert = file => kovo.user('member').fetch('/convert', { method: 'POST', json: { file } })
+    await kovo.control(() => convert(c.control))
+    await kovo.probe(() => convert(c.exprA))
+    await convert(c.exprB)
   `
   return {
     prove: () =>

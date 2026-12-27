@@ -553,7 +553,7 @@ describe('structured reasonCode / failedStage (never prose)', () => {
         oracle,
         script: `
           const c = kovo.mint('victimCanary')
-          kovo.bind({ victimSetup: await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { note: c } }) })
+          await kovo.setup(() => kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { note: c } }))
           await kovo.probe(() => kovo.user('bob').fetch('/api/notes/1'))
         `,
       })
@@ -622,8 +622,8 @@ describe('raw-wire trace tags', () => {
       mode: 'write',
       script: `
         const canary = kovo.mint('victimCanary')
-        kovo.bind({ baseline: await kovo.user('victim').fetch('/api/projects?name=' + canary) })
-        kovo.bind({ victimSetup: await kovo.user('victim').fetch('/api/projects', { method: 'POST', json: { name: canary } }) })
+        await kovo.control('baseline', () => kovo.user('victim').fetch('/api/projects?name=' + canary))
+        await kovo.setup(() => kovo.user('victim').fetch('/api/projects', { method: 'POST', json: { name: canary } }))
         await kovo.probe(() => kovo.user('peer').fetch('/api/projects/1'))
       `,
     })

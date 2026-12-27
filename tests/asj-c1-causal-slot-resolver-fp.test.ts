@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, `$0`, no network) guards for ASJ-C1 tag-free multi-step auth ergonomics:
- *   1. the three P0 rejecting FP pins: a tag-free `kovo.diff` arm whose receipt a naive "the arm's write" or "the
+ *   1. the three P0 rejecting FP pins: a tag-free phase whose receipt a naive "the arm's write" or "the
  *      arm's last write" attribution would misplace fails closed BEFORE any settlement slot is bound —
  *      `temporal_tagless_enforced_revocation` (logout write, then the revoked jar's replay read),
  *      `tagless_trailing_restore_write` (probe write, then a restore write in the same arm) and
@@ -25,12 +25,19 @@ import {
   type CausalSlotExchange,
 } from '../src/server/verify/coding-prove/prove-causal-slot-resolver.ts'
 import type { SandboxPersonaView } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { kovoDiffApi } from '../src/server/verify/coding-prove/prove-diff.ts'
+import {
+  NO_BROWSER_RECEIPT,
+  runDiffArms,
+  type DiffArmCallbacks,
+  type KovoDiffDeps,
+} from '../src/server/verify/coding-prove/prove-diff.ts'
+import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 
-/** A host-side `kovo.diff` round recording every request (with its jar) on the enclosing exchange scopes. */
+/** A host-side differential round recording every request (with its jar) on the enclosing exchange scopes. */
 function diffRound() {
   const bound: ProveSlotMap[] = []
   let seq = 0
@@ -47,7 +54,7 @@ function diffRound() {
     recordScopedExchange(ex)
     return ex
   }
-  const diff = kovoDiffApi({
+  const deps: KovoDiffDeps = {
     gate: op => op(),
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
@@ -59,7 +66,14 @@ function diffRound() {
     afterProbe: async () => {},
     record: () => {},
     crossSite: { kind: 'none' },
-  })
+  }
+  const diff = (arms: Pick<DiffArmCallbacks, 'control' | 'probe'>) =>
+    runDiffArms(deps, newRoundPhaseLedger(), {
+      setup: null,
+      readbacks: NO_READBACKS,
+      browserReceipt: () => NO_BROWSER_RECEIPT,
+      ...arms,
+    })
   return { diff, send, bound }
 }
 
@@ -247,10 +261,8 @@ describe('kovo.d.ts: KovoJar.fetch, kovo.user(id), nullable form / form fields /
         const sent = await jar.fetch('/x', { method: 'POST', form: null, body: null })
         const token: string | null = kovo.args['token'] === undefined ? null : 'tok'
         await jar.fetch('/x', { method: 'POST', form: { 'user[_token]': token, skipped: undefined } })
-        const { control, probe } = await kovo.diff({
-          control: () => owner.fetch('/items/1', { method: 'PATCH', json: {} }),
-          probe: () => jar.fetch('/items/1', { method: 'PATCH', json: {} }),
-        })
+        const control = await kovo.control(() => owner.fetch('/items/1', { method: 'PATCH', json: {} }))
+        const { probe } = await kovo.probe(() => jar.fetch('/items/1', { method: 'PATCH', json: {} }))
         // @ts-expect-error: kovo.user takes a persona id string
         kovo.user(owner)
         void [sent.status, control.status, probe.status]

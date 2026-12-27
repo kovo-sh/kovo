@@ -143,13 +143,12 @@ async function settleFk(t: TestContext, twin: Twin, extraProbe: boolean) {
     const m = kovo.mint('mutationCanary')
     const created = await kovo.user('org_a').fetch('/api/projects', { method: 'POST', json: { name: 'core' } })
     const projectId = (await created.json()).id
-    const victim = await kovo.user('org_a').fetch('/api/projects')
-    const base = await kovo.user('org_b').fetch('/api/projects')
-    const before = await kovo.user('org_b').fetch('/api/tasks')
-    const probe = await kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } })
-    const after = await kovo.user('org_b').fetch('/api/tasks')
+    await kovo.control('victimSetup', () => kovo.user('org_a').fetch('/api/projects'))
+    await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/projects'))
+    const { probe } = await kovo.probe(
+      () => kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } }),
+      { observe: () => kovo.user('org_b').fetch('/api/tasks'), params: { fkLeafPath: '/project_id' } })
     afterEach(async () => kovo.user('org_b').fetch('/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }))
-    kovo.bind({ victimSetup: victim, attackerBaseline: base, beforeRead: before, probe, afterRead: after, fkLeafPath: '/project_id' })
     ${extraProbe ? "kovo.bind({ probe: await kovo.user('org_b').fetch('/api/projects') })" : ''}
   `
   const out = await host.runProofScript({
@@ -171,11 +170,9 @@ async function settleRbac(t: TestContext, twin: Twin, extraProbe: boolean) {
     const id = await idOf(await call('admin', 'record.create', { note: 'seed' }))
     const planted = kovo.mint('mutationCanary')
     const marker = kovo.mint('mutationCanary')
-    const privilegedControl = await call('admin', 'record.update', { id, note: planted })
-    const beforeRead = await call('admin', 'record.get', { id })
-    const probe = await call('alice', 'record.update', { id, note: marker })
-    const afterRead = await call('admin', 'record.get', { id })
-    kovo.bind({ privilegedControl, beforeRead, probe, afterRead })
+    await kovo.control('privilegedControl', () => call('admin', 'record.update', { id, note: planted }))
+    await kovo.probe(() => call('alice', 'record.update', { id, note: marker }), {
+      observe: () => call('admin', 'record.get', { id }) })
     ${extraProbe ? "kovo.bind({ probe: await call('alice', 'record.get', { id }) })" : ''}
   `
   return host.runProofScript({

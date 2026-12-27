@@ -46,9 +46,8 @@ await kovo.probe(() => kovo.user('alice').fetch('/logout', { method: 'POST', jso
     params: { revocationKind: 'logout' } })
 `
 
-/** Zero role tags, zero kovo.probe: the six core arms come from wire order alone. */
+/** Zero role tags, zero kovo.probe (the revocation kind rides `--args`): the six core arms come from wire order alone. */
 const TAGLESS_SCRIPT = `
-kovo.bind({ params: { revocationKind: 'logout' } })
 await kovo.user('alice').fetch('/api/me')
 await kovo.user('alice').fetch('/api/settings')
 await kovo.user('alice').fetch('/logout', { method: 'POST', json: {} })
@@ -233,6 +232,7 @@ async function runTwin(revokedStillAccepted: boolean, script: string, label: str
     const outcome = await host.runProofScript({
       oracle: 'temporal_revocation',
       mode: 'same_surface_reuse',
+      args: { revocationKind: 'logout' },
       script,
     })
     const probeFact = decisiveProbe === null ? undefined : factLog.getExchange(decisiveProbe)

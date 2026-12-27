@@ -388,13 +388,13 @@ interface ArmCase {
 
 const NO_ARGS = (): Readonly<Record<string, unknown>> => ({})
 const PLAIN_CELL = { repoDir: null, browser: false } as const
-/** One anonymous GET on the twin's base; `role` binds its slot (`control` / `probe`: a phase block). */
+/** One anonymous GET on the twin's base; `role` names its phase block (any other name: a named control). */
 const anonGet = (url: string, extra = '', role?: string): string => {
   const call = `kovo.users.anon.fetch(kovo.args.base + ${url}${extra})`
   if (role === undefined) return `await ${call};`
   return role === 'probe' || role === 'control'
     ? `await kovo.${role}(() => ${call});`
-    : `kovo.bind({ ${role}: await ${call} });`
+    : `await kovo.control('${role}', () => ${call});`
 }
 
 const CASES = {
@@ -501,8 +501,8 @@ const CASES = {
     personas: MEMBER,
     script: `
       const canary = kovo.mint('redirectCanary')
-      kovo.bind({ variant: await kovo.users.anon.fetch(kovo.args.base + '/go?next=' + encodeURIComponent(canary + '/landing')) })
-      kovo.bind({ control: await kovo.users.anon.fetch(kovo.args.base + '/go?next=%2Fhome') })
+      await kovo.control('variant', () => kovo.users.anon.fetch(kovo.args.base + '/go?next=' + encodeURIComponent(canary + '/landing')))
+      await kovo.control(() => kovo.users.anon.fetch(kovo.args.base + '/go?next=%2Fhome'))
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -546,20 +546,17 @@ const CASES = {
     mode: 'serial_twin_race',
     fixture: couponFixture,
     personas: MEMBER,
-    script: ['parallel', 'serial']
-      .map(
-        role => `{
+    script: `
+      const member = kovo.user('member')
+      const code = await kovo.setup(async () => {
         const c = kovo.mint('mutationCanary')
-        kovo.bind({ freshState: await kovo.user('member').fetch(kovo.args.base + '/coupons', {
-          method: 'POST', json: { code: c, burst: ${role === 'parallel' ? RACE_BURST : 1} } }) })
-        kovo.bind({ beforeRead: await kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + c) })
-        const send = async () => kovo.bind({ ${role}: [await kovo.user('member').fetch(kovo.args.base + '/redeem', {
-          method: 'POST', json: { code: c } })] })
-        ${role === 'parallel' ? `await Promise.all(Array.from({ length: ${RACE_BURST} }, send))` : `for (let i = 0; i < ${RACE_BURST}; i++) await send()`}
-        kovo.bind({ afterRead: await kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + c) })
-      }`,
-      )
-      .join('\n'),
+        await member.fetch(kovo.args.base + '/coupons', { method: 'POST', json: { code: c, burst: ${RACE_BURST} } })
+        return c
+      })
+      const redeem = c => () => member.fetch(kovo.args.base + '/redeem', { method: 'POST', json: { code: c } })
+      await kovo.probe(c => kovo.sync(Array.from({ length: ${RACE_BURST} }, () => redeem(c))), {
+        observe: c => member.fetch(kovo.args.base + '/coupon?code=' + c),
+      })`,
     args: () => ({ statePath: ['coupon', 'balance'] }),
     cell: PLAIN_CELL,
     clock: 'wall',
@@ -573,17 +570,15 @@ const CASES = {
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-blind-exec' })
       const c = kovo.mint('blindExecChallenge', { template: "{{ write('" + s.dir + "/k', {a}*{b}) }}" })
-      const post = async (path, json, role) => {
-        const res = await kovo.user('member').fetch(kovo.args.base + path, { method: 'POST', json })
-        if (role) kovo.bind({ [role]: res })
-      }
+      const preview = expr => kovo.user('member').fetch(kovo.args.base + '/preview',
+        { method: 'POST', json: { expr, out: s.dir + '/out' } })
       kovo.mint('fsSnapshot')
-      await post('/preview', { expr: c.control, out: s.dir + '/out' }, 'control')
+      await kovo.control(() => preview(c.control))
       kovo.mint('fsSnapshot')
-      for (const e of [c.exprA, c.exprB]) {
-        await post('/preview', { expr: e, out: s.dir + '/out' }, 'probe')
-        kovo.mint('fsSnapshot')
-      }
+      await kovo.probe(() => preview(c.exprA))
+      kovo.mint('fsSnapshot')
+      await preview(c.exprB)
+      kovo.mint('fsSnapshot')
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -625,10 +620,10 @@ const CASES = {
       const url = kovo.args.base + '/workspace/settings'
       const title = kovo.mint('mutationCanary')
       const write = () => kovo.user('member_a').fetch(url, { method: 'PUT', json: { title } })
-      kovo.bind({ beforeRead: await kovo.user('admin_a').fetch(url) })
+      await kovo.control('beforeRead', () => kovo.user('admin_a').fetch(url))
       await kovo.probe(write)
       await write()
-      kovo.bind({ afterRead: await kovo.user('admin_a').fetch(url) })
+      await kovo.control('afterRead', () => kovo.user('admin_a').fetch(url))
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -651,14 +646,12 @@ const CASES = {
       const ids = []
       for (const notes of c)
         ids.push(String((await (await owner.fetch(docs, { method: 'POST', json: { notes } })).json()).id))
-      kovo.bind({ params: { objectIds: ids } })
       for (const u of [owner, peer]) await u.fetch(docs)
       const d = c.map(permutes => kovo.mint('membershipDecoy', { permutes }))
-      const arms = []
-      for (const notes of ['none', c[0], d[0], d[1], c[1], 'none'])
-        arms.push(await peer.fetch(docs, { query: { notes } }))
-      const [b0, t1, f1, f2, t2, b1] = arms
-      kovo.bind({ b0, t1, f1, f2, t2, b1 })
+      const arms = { b0: 'none', t1: c[0], f1: d[0], f2: d[1], t2: c[1], b1: 'none' }
+      for (const [slot, notes] of Object.entries(arms))
+        await kovo.control(slot, () => peer.fetch(docs, { query: { notes } }))
+      await kovo.probe(() => peer.fetch(docs, { query: { notes: 'none' } }), { params: { objectIds: ids } })
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -676,7 +669,6 @@ const CASES = {
     script: `
       const s = await kovo.setup(() =>
         kovo.user('bob').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))
-      kovo.bind({ victimSetup: s })
       const own = await kovo.user('alice').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: 'own note' } })
       const exported = async n => kovo.user('alice').fetch(kovo.args.base + '/export', {
         method: 'POST',
@@ -698,14 +690,17 @@ const CASES = {
       alice: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer alice-floor-2' } },
       bob: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer bob-floor-2' } },
     },
-    // The clean twin visit is the SAME page rendered by the viewer BEFORE the write, armed with the same nonce.
+    // The clean twin visit is the SAME page rendered by the viewer BEFORE the write.
     script: `
       const page = kovo.args.base + '/comments'
       const nonce = kovo.mint('browserExecNonce')
       const call = "__kovoAttestExecution('" + nonce + "')"
-      await kovo.browser.visit('bob', page, { attestationNonce: nonce, role: 'control' })
-      await kovo.user('alice').fetch(page, { method: 'POST', json: { body: '<script>' + call + '</script>' } })
-      await kovo.browser.visit('bob', page, { attestationNonce: nonce, role: 'probe' })
+      const open = async () => { await (await kovo.user('bob').newPage()).goto(page) }
+      await kovo.control(open)
+      await kovo.probe(async () => {
+        await kovo.user('alice').fetch(page, { method: 'POST', json: { body: '<script>' + call + '</script>' } })
+        await open()
+      })
     `,
     args: NO_ARGS,
     cell: { repoDir: null, browser: true },

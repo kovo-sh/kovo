@@ -217,14 +217,14 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
   return { host, httpSent }
 }
 
-test('live sandbox: kovo.ws(persona, req) dials as that persona and kovo.bind slots its conversation', async () => {
+test('live sandbox: kovo.ws(persona, req) dials as that persona and kovo.probe marks its conversation', async () => {
   const wsCalls: { persona: string | null; req: BrokerWebsocketRequest }[] = []
   const { host } = liveHost(wsCalls)
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     script: `
-      const r = await kovo.ws('alice', { url: '/ws', subscribeMessage: { op: 'sub' } })
-      kovo.bind({ probe: r })
+      let r
+      await kovo.probe(async () => (r = await kovo.ws('alice', { url: '/ws', subscribeMessage: { op: 'sub' } })))
       console.log('ws', [r.connected, r.upgradeStatus, r.frames.length].join(','))
     `,
   })

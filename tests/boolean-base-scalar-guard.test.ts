@@ -166,7 +166,7 @@ describe('CodingProveHost kovo.mint("booleanPair") clean twin', () => {
       mode: 'sqli_boolean',
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: 'status<>closed', style: 'numeric' });
-        kovo.bind({ baseline: await kovo.users.anon.fetch('/filter?q=' + encodeURIComponent(bp.base)) });
+        await kovo.control('baseline', () => kovo.users.anon.fetch('/filter?q=' + encodeURIComponent(bp.base)));
         await kovo.users.anon.fetch('/filter?q=' + encodeURIComponent(bp.trueArm));
         await kovo.users.anon.fetch('/filter?q=' + encodeURIComponent(bp.falseArm));
       `,
@@ -183,7 +183,7 @@ describe('CodingProveHost kovo.mint("booleanPair") clean twin', () => {
       mode: 'sqli_boolean',
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-        kovo.bind({ baseline: await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+        await kovo.control('baseline', () => kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)));
         await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
         await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
       `,

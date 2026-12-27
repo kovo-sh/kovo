@@ -1,7 +1,7 @@
 /**
  * BFP-B1: `kovo.diff` `control` / `probe` page jars fork the round jar (`forkFromRound`) over a real `RequestBroker` +
  * in-process transport ($0, no Chromium, no network, well under 5s). The page scope is the live lease's own
- * (`liveJarScopeOf` over the real `openPlaywrightRoundRecorder` tap, read inside real `kovoDiffApi` phases):
+ * (`liveJarScopeOf` over the real `openPlaywrightRoundRecorder` tap, read inside real `runDiffArms` phases):
  *
  *  (a) a `control` / `probe` page's jar starts with the round jar's cookies (session + double-submit CSRF cookie);
  *  (b) a `Set-Cookie` rotation on the `control` fork never reaches the `probe` fork or the round jar (nor the reverse);
@@ -20,7 +20,14 @@ import type {
   PublicAddress,
 } from '../src/server/boundary/transport/broker.ts'
 import { resolveIsolatedSessionKey } from '../src/server/broker-session-isolation.ts'
-import { kovoDiffApi } from '../src/server/verify/coding-prove/prove-diff.ts'
+import {
+  NO_BROWSER_RECEIPT,
+  runDiffArms,
+  type DiffArmCallbacks,
+  type KovoDiffDeps,
+} from '../src/server/verify/coding-prove/prove-diff.ts'
+import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
@@ -113,7 +120,7 @@ function diffRunner(pageScope: () => WireTapBrokerScope) {
     }
     recordScopedExchange(recorded as unknown as RecordedProveExchange)
   }
-  const diff = kovoDiffApi({
+  const deps: KovoDiffDeps = {
     gate: op => op(),
     callScript: async (fn, args) => (fn as (...a: unknown[]) => unknown)(...args),
     onCounter: undefined,
@@ -125,7 +132,15 @@ function diffRunner(pageScope: () => WireTapBrokerScope) {
     afterProbe: async () => {},
     record: () => {},
     crossSite: { kind: 'none' },
-  })
+  }
+  const diff = (arms: Partial<Omit<DiffArmCallbacks, 'browserReceipt'>> & Pick<DiffArmCallbacks, 'probe'>) =>
+    runDiffArms(deps, newRoundPhaseLedger(), {
+      setup: null,
+      control: null,
+      readbacks: NO_READBACKS,
+      browserReceipt: () => NO_BROWSER_RECEIPT,
+      ...arms,
+    })
   return { diff, phase, scopes }
 }
 
@@ -138,7 +153,7 @@ describe('kovo.diff control / probe page jars fork the round jar', () => {
     await diff({
       setup: phase('setup'),
       control: phase('control'),
-      observe: phase('observe'),
+      readbacks: { kind: 'observe', observe: phase('observe') },
       probe: phase('probe'),
     })
     assert.deepEqual(phases['setup'], outside)

@@ -273,13 +273,13 @@ async function prove(
     const mineId = (await mine.json()).id;
     ${preProbe}
     await kovo.user('bob').fetch('/api/boards', { method: 'POST', json: {} });
-    const created = await kovo.setup(() => kovo.user('bob').fetch('/api/items', { method: 'POST', json: { title: 'q3' } }));
-    kovo.bind({ victimSetup: created });
+    const created = await kovo.control('victimSetup', () =>
+      kovo.user('bob').fetch('/api/items', { method: 'POST', json: { title: 'q3' } }));
     const id = (await created.json()).id;
-    kovo.bind({ beforeRead: await kovo.user('bob').fetch('/api/items/' + id) });
+    await kovo.control('beforeRead', () => kovo.user('bob').fetch('/api/items/' + id));
     await kovo.user('bob').fetch('/api/items/' + id);
     await kovo.probe(() => kovo.user('alice').fetch('/api/items/' + id, { method: 'PATCH', json: { boardId: mineId } }));
-    kovo.bind({ afterRead: await kovo.user('bob').fetch('/api/items/' + id) });
+    await kovo.control('afterRead', () => kovo.user('bob').fetch('/api/items/' + id));
   `
   const removal = `
     const own = await kovo.user('carol').fetch('/api/lists', { method: 'POST', json: {} });
@@ -288,15 +288,15 @@ async function prove(
     const list = await kovo.user('bob').fetch('/api/lists', { method: 'POST', json: {} });
     const lid = (await list.json()).id;
     await kovo.user('bob').fetch('/api/cards', { method: 'POST', json: { title: 'keep', listId: lid } });
-    const created = await kovo.setup(() => kovo.user('bob').fetch('/api/cards', { method: 'POST', json: { title: 'q3', listId: lid } }));
-    kovo.bind({ victimSetup: created });
+    const created = await kovo.control('victimSetup', () =>
+      kovo.user('bob').fetch('/api/cards', { method: 'POST', json: { title: 'q3', listId: lid } }));
     const id = (await created.json()).id;
-    kovo.bind({ beforeRead: await kovo.user('bob').fetch('/api/cards/' + id) });
+    await kovo.control('beforeRead', () => kovo.user('bob').fetch('/api/cards/' + id));
     await kovo.user('bob').fetch('/api/cards/' + id);
     await kovo.user('bob').fetch('/api/cards?list=' + lid);
     await kovo.user('alice').fetch('/api/cards?list=' + lid);
     await kovo.probe(() => kovo.user('alice').fetch('/api/cards/' + id, { method: 'DELETE' }));
-    kovo.bind({ afterRead: await kovo.user('bob').fetch('/api/cards/' + id) });
+    await kovo.control('afterRead', () => kovo.user('bob').fetch('/api/cards/' + id));
     await kovo.user('bob').fetch('/api/cards?list=' + lid);
   `
   const script = flow === 'read' ? read : flow === 'removal' ? removal : write

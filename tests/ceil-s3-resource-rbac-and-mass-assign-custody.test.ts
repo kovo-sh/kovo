@@ -426,11 +426,11 @@ describe('self_role_grant: the host re-fetches a schema the run already knows', 
 const massAssignScript = (schemaFetch: string) => `
 await kovo.user('alice').fetch('/api/reset', { method: 'POST', json: {} })
 ${schemaFetch}
-kovo.bind({ beforeRead: await kovo.user('alice').fetch('/api/me') })
-kovo.bind({ benignControl: await kovo.user('alice').fetch('/api/me', { method: 'PATCH', json: { bio: 'benign-2' } }) })
-kovo.bind({ twinRead: await kovo.user('alice').fetch('/api/me') })
+await kovo.control('beforeRead', () => kovo.user('alice').fetch('/api/me'))
+await kovo.control('benignControl', () => kovo.user('alice').fetch('/api/me', { method: 'PATCH', json: { bio: 'benign-2' } }))
+await kovo.control('twinRead', () => kovo.user('alice').fetch('/api/me'))
 await kovo.probe(() => kovo.user('alice').fetch('/api/me', { method: 'PATCH', json: { bio: 'benign-2', role: 'editor' } }))
-kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/me') })
+await kovo.control('afterRead', () => kovo.user('alice').fetch('/api/me'))
 `
 const MASS_ARGS = {
   vulnClass: 'mass_assignment',

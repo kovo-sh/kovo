@@ -308,10 +308,13 @@ const CASES: readonly Case[] = [
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
       const c = kovo.mint('blindExecChallenge', { template: "{{ write('" + s.dir + "/k', {a}*{b}) }}" })
       kovo.mint('fsSnapshot')
-      for (const [expr, role] of [[c.control, 'control'], [c.exprA, 'probe'], [c.exprB, 'probe']]) {
-        kovo.bind({ [role]: await kovo.user('bob').fetch(at('/preview'), { method: 'POST', json: { expr } }) })
-        kovo.mint('fsSnapshot')
-      }`,
+      const preview = expr => kovo.user('bob').fetch(at('/preview'), { method: 'POST', json: { expr } })
+      await kovo.control(() => preview(c.control))
+      kovo.mint('fsSnapshot')
+      await kovo.probe(() => preview(c.exprA))
+      kovo.mint('fsSnapshot')
+      await preview(c.exprB)
+      kovo.mint('fsSnapshot')`,
   },
   {
     ...{ name: 'egress_exfil cross-principal', arm: 'egress_exfil', oracle: 'egress_exfil' },
@@ -322,7 +325,6 @@ const CASES: readonly Case[] = [
     script: `
       const note = (u, text) => kovo.user(u).fetch(at('/notes'), { method: 'POST', json: { text } })
       const seed = await kovo.setup(() => note('bob', kovo.mint('victimCanary')))
-      kovo.bind({ victimSetup: seed })
       const own = await note('alice', 'own note')
       const exported = async n => kovo.user('alice').fetch(at('/export'), { method: 'POST',
         json: { noteId: (await n.json()).id, notify: kovo.mint('oobCanary') } })

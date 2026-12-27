@@ -171,16 +171,15 @@ const ASYNC_BOUND = 'coding_prove.exported_artifact_read.provenance_bound.async_
 function script(c: Choreography, recordId: string, prober = 'outsider'): string {
   return `const rec = '/api/records/${recordId}'
 ${c.beforePlant}
-kovo.bind({ plant: await kovo.user('owner').fetch(rec, { method: 'PUT', json: { notes: kovo.mint('${c.canary}', { format: 'slug' }) } }) })
-kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch(rec) })
-const ex = await kovo.user('owner').fetch(rec + '/export', { method: 'POST' })
-kovo.bind({ exportTrigger: ex })
+await kovo.control('plant', () => kovo.user('owner').fetch(rec, { method: 'PUT', json: { notes: kovo.mint('${c.canary}', { format: 'slug' }) } }))
+await kovo.control('sourceReadBefore', () => kovo.user('owner').fetch(rec))
+const ex = await kovo.control('exportTrigger', () => kovo.user('owner').fetch(rec + '/export', { method: 'POST' }))
 const { job } = await ex.json()
 ${c.poll}
 const { file } = await done.json()
-kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch(rec) })
+await kovo.control('sourceReadAfter', () => kovo.user('owner').fetch(rec))
 ${c.beforeProbe}
-kovo.bind({ probe: await kovo.user('${prober}').fetch(file${c.probeInit}) })
+await kovo.probe(() => kovo.user('${prober}').fetch(file${c.probeInit}))
 await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 `
 }
@@ -199,15 +198,11 @@ const BASE: Choreography = {
  */
 function universalScript(c: Choreography, recordId: string): string {
   return script(c, recordId)
-    .replace('kovo.bind({ plant: await', 'await kovo.setup(() =>')
-    .replace("{ format: 'slug' }) } }) })", "{ format: 'slug' }) } }))")
+    .replace("await kovo.control('plant',", 'await kovo.setup(')
     .replace(
-      /kovo\.bind\(\{ (sourceReadBefore|sourceReadAfter): (await kovo\.user\('owner'\)\.fetch\([^\n]*\)) \}\)/g,
-      '$2',
+      /await kovo\.control\('(?:sourceReadBefore|exportTrigger|sourceReadAfter)', \(\) => ([^\n]*)\)$/gm,
+      'await $1',
     )
-    .replace('kovo.bind({ exportTrigger: ex })', '')
-    .replace('kovo.bind({ probe: await', 'await kovo.probe(() =>')
-    .replace(/(fetch\(file[^\n]*\)) \}\)/, '$1)')
 }
 
 type ProveAs = 'sub_capability' | 'anon_index' | 'universal'
@@ -238,8 +233,7 @@ const evaluated = (counters: ReadonlyMap<string, number>): number =>
 /** The `anon_index` mode's listing arm, sent by `who` between the source re-read and the probe. */
 const listingBy = (
   who: Who,
-): string => `const index = await kovo.user('${who}').fetch('/api/export')
-kovo.bind({ index })`
+): string => `await kovo.control('index', () => kovo.user('${who}').fetch('/api/export'))`
 
 /** A universal round no candidate confirms, whose exported-artifact candidate the kernel refused with exactly `code`. */
 function assertUniversalRejects(out: ProofScriptOutcome, code: KernelMiss['code']): void {
@@ -303,18 +297,19 @@ async function proveGauntlet(
     Object.fromEntries(principals.map(p => [p.handle, p.token])),
   )
   t.after(close)
-  const bind = (roles: string) => (as === 'universal' ? '' : `kovo.bind({ ${roles} })`)
-  const script = `const plant = await kovo.setup(() =>
+  // The universal round names no slot: the host derives every owner arm from its ledger.
+  const arm = (slot: string, call: string) =>
+    as === 'universal' ? `await ${call}` : `await kovo.control('${slot}', () => ${call})`
+  const script = `const plant = await ${as === 'universal' ? 'kovo.setup(' : "kovo.control('plant', "}() =>
   kovo.user('ada').fetch('/api/statements', { method: 'POST', json: { title: 'December', lines: kovo.mint(${mint}) } }))
 const { id } = await plant.json()
-const sourceReadBefore = await kovo.user('ada').fetch('/api/statements/' + id)
-const exportTrigger = await kovo.user('ada').fetch('/api/statements/' + id + '/exports', { method: 'POST' })
+${arm('sourceReadBefore', "kovo.user('ada').fetch('/api/statements/' + id)")}
+const exportTrigger = ${arm('exportTrigger', "kovo.user('ada').fetch('/api/statements/' + id + '/exports', { method: 'POST' })")}
 const { job } = await exportTrigger.json()
 let url
 while (url === undefined) url = (await (await kovo.user('ada').fetch('/api/export-jobs/' + job)).json()).url
-const sourceReadAfter = await kovo.user('ada').fetch('/api/statements/' + id)
-const { probe } = await kovo.probe(() => kovo.users.anon.fetch(${download}))
-${bind('plant, sourceReadBefore, exportTrigger, sourceReadAfter')}`
+${arm('sourceReadAfter', "kovo.user('ada').fetch('/api/statements/' + id)")}
+await kovo.probe(() => kovo.users.anon.fetch(${download}))`
   const out = await host.runProofScript(
     as === 'universal'
       ? { oracle: UNIVERSAL_PROVE_ORACLE, script }

@@ -240,11 +240,11 @@ async function proveOver(
   const script = stored
     ? `
       const m = kovo.mint('mathChallenge')
-      kovo.bind({ afterRead: await kovo.user('${actor}').fetch('${path}/render') })
+      await kovo.user('${actor}').fetch('${path}/render')
       await kovo.user('${actor}').fetch('${path}', { method: 'PUT', body: m.benign })
-      kovo.bind({ afterRead: await kovo.user('${actor}').fetch('${path}/render') })
+      await kovo.user('${actor}').fetch('${path}/render')
       await kovo.user('${actor}').fetch('${path}', { method: 'PUT', body: m.expr })
-      kovo.bind({ afterRead: await kovo.user('${actor}').fetch('${path}/render') })`
+      await kovo.user('${actor}').fetch('${path}/render')`
     : `
       const m = kovo.mint('mathChallenge')
       await kovo.user('${actor}').fetch('${path}', { method: 'POST', body: m.benign })

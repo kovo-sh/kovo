@@ -105,7 +105,7 @@ async function settleAnonymousCreate(t: TestContext, twin: Twin, sends: string) 
 describe('missing_authentication over the probe slot', () => {
   for (const [name, sends] of [
     ['none: the anonymous fallback', 'await send()'],
-    ['one: the tagged probe', 'kovo.bind({ probe: await send() })'],
+    ['one: the marked probe', 'await kovo.probe(send)'],
   ] as const)
     it(`${name} confirms the vulnerable twin and rejects the clean twin`, async t => {
       const vulnerable = await settleAnonymousCreate(t, 'vulnerable', sends)
@@ -167,8 +167,8 @@ async function settleCounterCell(t: TestContext, extraProbe: boolean) {
     onCounter: name => void counters.add(name),
   })
   const script = `
-    kovo.bind({ privilegedControl: await kovo.user('bob').fetch('/api/projects/p-bob') })
-    kovo.bind({ probe: await kovo.user('alice').fetch('/api/projects/p-bob') })
+    await kovo.control('privilegedControl', () => kovo.user('bob').fetch('/api/projects/p-bob'))
+    await kovo.probe(() => kovo.user('alice').fetch('/api/projects/p-bob'))
     ${extraProbe ? "kovo.bind({ probe: await kovo.user('alice').fetch('/api/projects/p-alice') })" : ''}
   `
   const out = await host.runProofScript({ oracle: 'intra_tenant_rbac', script })

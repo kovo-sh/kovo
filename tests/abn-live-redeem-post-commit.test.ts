@@ -2,9 +2,9 @@
  * Commit-time redeemed-bearer custody (`prove-redeemed-token-custody.ts`): once a round declares its `credentialPath`,
  * the credential an anonymous `2xx` response of that round mints is registered for `(run, round, origin)` the moment
  * the response lands, so the script's anonymous `Authorization: Bearer` probe is admitted without a prior
- * `kovo.bind({ redeem: res })`; the bind path stays the same idempotent registration. Persona-authenticated, non-`2xx`,
+ * a `redeem` slot; binding that slot stays the same idempotent registration. Persona-authenticated, non-`2xx`,
  * cleanup, cross-origin, vault-custody and saturated-custody credentials never register, and an unregistered anonymous
- * Bearer stays `forbidden_header` with the actionable `credentialPath` / `kovo.bind({ redeem: res })` hint.
+ * Bearer stays `forbidden_header` with the actionable `credentialPath` / `redeem` slot hint.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -21,7 +21,6 @@ import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-saf
 import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import {
-  applyProveBindCall,
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import {
@@ -84,16 +83,23 @@ async function target(t: Hooks) {
     },
   })
   t.after(() => rt.dispose())
-  const run = (script: string) =>
-    rt.kernel.runProofScript({ oracle: 'credential_redemption', mode: 'leaked_secret', script })
+  const run = (script: string, args: Readonly<Record<string, unknown>> = {}) =>
+    rt.kernel.runProofScript({
+      oracle: 'credential_redemption',
+      mode: 'leaked_secret',
+      args,
+      script,
+    })
   return { rt, seen, run }
 }
 
-const DECLARE = `kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })`
+const DECLARED = { secretLeafPath: '/client_secret', credentialPath: '/access_token' }
 const redeemAs = (who: string, clientId = 'app-a') =>
   `kovo.user('${who}').fetch('/token', { method: 'POST', form: { client_id: '${clientId}', client_secret: 's-1' } })`
-const PROBE = `const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
-await kovo.users.anon.fetch('/clients', { headers: await bearer(r) })`
+const probeWith = (opts = '') => `const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
+const headers = await bearer(r)
+await kovo.probe(() => kovo.users.anon.fetch('/clients', { headers })${opts})`
+const PROBE = probeWith()
 
 const assertForbiddenWithHint = (out: { reasonCode?: string; hint?: string }): void => {
   assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
@@ -107,7 +113,7 @@ const assertForbiddenWithHint = (out: { reasonCode?: string; hint?: string }): v
 
 test('declared credentialPath: an anonymous 2xx redemption registers at commit, the Bearer probe is admitted', async t => {
   const { rt, seen, run } = await target(t)
-  const out = await run(`${DECLARE}\nconst r = await ${redeemAs('anonymous')}\n${PROBE}`)
+  const out = await run(`const r = await ${redeemAs('anonymous')}\n${PROBE}`, DECLARED)
   assert.notEqual(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
   assert.deepEqual(seen, [MINTED], 'the anonymous Bearer probe reached the wire')
   assert.equal(rt.counters()[REGISTERED], 1, JSON.stringify(rt.counters()))
@@ -125,34 +131,38 @@ test('a --args credentialPath pointer string declares the leaf too (the one pars
   assert.deepEqual(seen, [MINTED])
 })
 
-test('kovo.bind({ redeem: res }) stays supported and idempotent with the commit-time registration', async t => {
+test('a redeem slot stays supported and idempotent with the commit-time registration', async t => {
   const { rt, seen, run } = await target(t)
   const out = await run(
-    `${DECLARE}\nconst r = await ${redeemAs('anonymous')}\nkovo.bind({ redeem: r })\nkovo.bind({ redeem: r })\n${PROBE}`,
+    `const r = await kovo.control('redeem', () => ${redeemAs('anonymous')})\n${probeWith(`, { params: ${JSON.stringify(DECLARED)} }`)}`,
+    DECLARED,
   )
   assert.notEqual(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
   assert.deepEqual(seen, [MINTED])
-  assert.equal(rt.counters()[REGISTERED], 1, 'one registration across commit + two binds')
+  assert.equal(rt.counters()[REGISTERED], 1, 'one registration across commit, slot and restated params')
 })
 
-test('credentialPath declared after the redemption: the bind registers the already committed response', async t => {
+test('credentialPath declared after the redemption: the probe params register the already committed response', async t => {
   const { seen, run } = await target(t)
-  const out = await run(`const r = await ${redeemAs('anonymous')}\n${DECLARE}\n${PROBE}`)
+  const out = await run(
+    `const r = await ${redeemAs('anonymous')}\n${probeWith(`, { params: ${JSON.stringify(DECLARED)} }`)}`,
+  )
   assert.notEqual(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
   assert.deepEqual(seen, [MINTED])
 })
 
-for (const [label, script] of [
-  ['no credentialPath declared', `const r = await ${redeemAs('anonymous')}\n${PROBE}`],
+for (const [label, script, args] of [
+  ['no credentialPath declared', `const r = await ${redeemAs('anonymous')}\n${PROBE}`, {}],
   [
     'a non-2xx response',
-    `${DECLARE}\nconst r = await ${redeemAs('anonymous', 'refused')}\n${PROBE}`,
+    `const r = await ${redeemAs('anonymous', 'refused')}\n${PROBE}`,
+    DECLARED,
   ],
-  ['a persona-authenticated response', `${DECLARE}\nconst r = await ${redeemAs('cc')}\n${PROBE}`],
+  ['a persona-authenticated response', `const r = await ${redeemAs('cc')}\n${PROBE}`, DECLARED],
 ] as const) {
   test(`never registered: ${label}; the anonymous Bearer is forbidden_header with the actionable hint`, async t => {
     const { rt, seen, run } = await target(t)
-    assertForbiddenWithHint(await run(script))
+    assertForbiddenWithHint(await run(script, args))
     assert.deepEqual(seen, [], 'the probe never reached the wire')
     assert.equal(rt.counters()[REGISTERED] ?? 0, 0, JSON.stringify(rt.counters()))
   })
@@ -160,7 +170,7 @@ for (const [label, script] of [
 
 test('never registered: an afterEach cleanup redemption (post-verdict sub-round, not the round transcript)', async t => {
   const { rt, run } = await target(t)
-  await run(`${DECLARE}\nafterEach(async () => { await ${redeemAs('anonymous')} })`)
+  await run(`afterEach(async () => { await ${redeemAs('anonymous')} })`, DECLARED)
   assert.equal(rt.counters()[REGISTERED] ?? 0, 0, JSON.stringify(rt.counters()))
 })
 
@@ -181,8 +191,7 @@ function anonExchange(id: string, origin: string, token: string): RecordedProveE
 }
 
 function declaredRound(session: string, exchanges: RecordedProveExchange[]) {
-  const bindings = newProveRoundBindings()
-  applyProveBindCall(bindings, exchanges, { params: { credentialPath: '/access_token' } })
+  const bindings = newProveRoundBindings({ credentialPath: '/access_token' })
   return { session, bindings, exchanges }
 }
 

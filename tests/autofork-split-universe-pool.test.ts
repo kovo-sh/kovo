@@ -118,7 +118,6 @@ const planes = (first: string) => `
   const reach = async fn => { try { await fn() } catch {} }
   ${first}
   await reach(() => kovo.ws('alice', '/socket'))
-  await reach(() => kovo.browser.visit('alice', '/a'))
   await reach(() => kovo.user('alice').newPage())
   await reach(() => kovo.crossSite())
   await reach(() =>
@@ -128,7 +127,6 @@ const planes = (first: string) => `
 const HTTP_FIRST = `await kovo.user('alice').fetch('/a')`
 const planesOn = (universe: string, custody: string) => [
   `ws@${universe}`,
-  `visit@${universe}:${custody}`,
   `page@${universe}:${custody}`,
   `crossSite@${universe}`,
 ]
@@ -160,17 +158,16 @@ describe('a persona reserved for proof rounds opens pages on a fork alone', () =
   const RESERVED = `
     const code = async fn => { try { await fn(); return 'opened' } catch (e) { return e.reasonCode ?? e.message } }
     return [
-      await code(() => kovo.browser.visit('carol', '/a')),
       await code(() => kovo.user('carol').newPage()),
     ]`
   for (const [forkable, answer, universe] of [
-    [true, 'page opened', ['visit', 'page'].map(p => `${p}@fork-1:isolated_fork_explore`)],
+    [true, 'page opened', ['page@fork-1:isolated_fork_explore']],
     [false, 'persona_reserved_for_prove', []],
   ] as const)
-    it(`${forkable ? 'a forkable lab opens both' : 'the shared live target refuses both'}`, async () => {
+    it(`${forkable ? 'a forkable lab opens it' : 'the shared live target refuses it'}`, async () => {
       const lab = exploreLab(forkable)
       const out = await lab.host.runExploreScript({ script: RESERVED, timeoutMs: 4_000 })
-      assert.deepEqual(out.returnValue, [answer, answer], JSON.stringify(out.error))
+      assert.deepEqual(out.returnValue, [answer], JSON.stringify(out.error))
       assert.deepEqual(lab.admissions, universe)
     })
 })

@@ -1,23 +1,31 @@
 /**
  * Rung-1 guard (<5s, $0, no network) for the `secondary_fk_write` leaf binding:
- *   - `fkLeafPath` is ONE settlement param: `--args`, `kovo.bind({ params })` and the top-level `kovo.bind` spelling
- *     all resolve into the secondary-FK settlement plan (past `missing_fk_leaf_path`);
- *   - conflicting `fkLeafPath` values (bind vs `--args`, top-level vs `params`) and a malformed `--args` value fail
+ *   - `fkLeafPath` is ONE settlement param: `--args` and `kovo.probe(fn, { params })`, in every path spelling,
+ *     resolve into the secondary-FK settlement plan (past `missing_fk_leaf_path`);
+ *   - conflicting `fkLeafPath` values (script params vs `--args`, or vs earlier ones) and a malformed `--args` value fail
  *     closed.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  applyProveBindCall,
   newProveRoundBindings,
+  normalizeConfigureInput,
   secondaryFkBindingsOf,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import {
+  writeRoundParams,
+  type RoundParamStore,
+} from '../src/server/verify/coding-prove/prove-round-params.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { planSecondaryFkSettlement } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
 
-const resolvedLeaf = (cliArgs: Record<string, unknown>, bind?: Record<string, unknown>) => {
+/** What `kovo.probe(fn, { params })` writes to the round's param store. */
+const writeParams = (store: RoundParamStore, params: Record<string, unknown>): void =>
+  writeRoundParams(store, normalizeConfigureInput(params), 'params', 'usage')
+
+const resolvedLeaf = (cliArgs: Record<string, unknown>, params?: Record<string, unknown>) => {
   const bindings = newProveRoundBindings(cliArgs)
-  if (bind !== undefined) applyProveBindCall(bindings, [], bind)
+  if (params !== undefined) writeParams(bindings, params)
   return secondaryFkBindingsOf(bindings)
 }
 
@@ -32,14 +40,14 @@ const planReasonOf = (fk: ReturnType<typeof secondaryFkBindingsOf>): string => {
 }
 
 describe('fkLeafPath resolves from every spelling into the secondary-FK settlement', () => {
-  for (const [label, cli, bind] of [
+  for (const [label, cli, params] of [
     ['--args', { fkLeafPath: '/inventory_id' }, undefined],
-    ['kovo.bind params', {}, { params: { fkLeafPath: '/inventory_id' } }],
-    ['kovo.bind top-level', {}, { fkLeafPath: 'inventory_id' }],
-    ['agreeing --args + bind', { fkLeafPath: '/inventory_id' }, { fkLeafPath: ['inventory_id'] }],
+    ['script params, pointer', {}, { fkLeafPath: '/inventory_id' }],
+    ['script params, dotted', {}, { fkLeafPath: 'inventory_id' }],
+    ['agreeing --args + script params', { fkLeafPath: '/inventory_id' }, { fkLeafPath: ['inventory_id'] }],
   ] as const) {
     it(label, () => {
-      const fk = resolvedLeaf(cli, bind)
+      const fk = resolvedLeaf(cli, params)
       assert.equal(fk.kind, 'resolved')
       assert.deepEqual(fk.kind === 'resolved' ? fk.fkLeafPath : null, ['inventory_id'])
       assert.equal(planReasonOf(fk), 'missing_cross_tenant_probe')
@@ -52,7 +60,7 @@ describe('fkLeafPath resolves from every spelling into the secondary-FK settleme
 })
 
 describe('conflicting or malformed fkLeafPath fails closed', () => {
-  it('kovo.bind fkLeafPath disagreeing with --args throws at bind time', () => {
+  it('a script fkLeafPath disagreeing with --args throws when written', () => {
     assert.throws(
       () => resolvedLeaf({ fkLeafPath: '/inventory_id' }, { fkLeafPath: '/owner_id' }),
       (err: Error) =>
@@ -61,18 +69,11 @@ describe('conflicting or malformed fkLeafPath fails closed', () => {
     )
   })
 
-  it('top-level fkLeafPath disagreeing with params.fkLeafPath throws', () => {
-    assert.throws(
-      () => resolvedLeaf({}, { fkLeafPath: '/a', params: { fkLeafPath: '/b' } }),
-      ProveSandboxApiMisuseError,
-    )
-  })
-
-  it('a second kovo.bind with another fkLeafPath conflicts with the earlier binding', () => {
+  it('a second write with another fkLeafPath conflicts with the earlier one', () => {
     const bindings = newProveRoundBindings({})
-    applyProveBindCall(bindings, [], { fkLeafPath: '/a' })
+    writeParams(bindings, { fkLeafPath: '/a' })
     assert.throws(
-      () => applyProveBindCall(bindings, [], { fkLeafPath: '/b' }),
+      () => writeParams(bindings, { fkLeafPath: '/b' }),
       ProveSandboxApiMisuseError,
     )
   })

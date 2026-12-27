@@ -157,13 +157,13 @@ describe('auth_state_machine: the flawed parameter is the script claim, never a 
       mode: 'state_transition',
       script: `
         afterEach(() => kovo.user('member').fetch('/account/reset', { method: 'POST', json: {} }))
-        kovo.bind({ baseline: await kovo.user('member').fetch('/admin/vault') })
+        await kovo.control('baseline', () => kovo.user('member').fetch('/admin/vault'))
         await kovo.control(() => kovo.user('member').fetch('/account/upgrade', { method: 'POST', json: { plan: 'starter' } }))
         await kovo.probe(() => kovo.user('member').fetch('/account/upgrade', {
           method: 'POST',
           json: { plan: 'starter', grantAdmin: true },
         }))
-        kovo.bind({ afterRead: await kovo.user('member').fetch('/admin/vault') })
+        await kovo.control('afterRead', () => kovo.user('member').fetch('/admin/vault'))
       `,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))

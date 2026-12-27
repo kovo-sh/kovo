@@ -505,7 +505,7 @@ describe('mint substitution and strict-field formats', () => {
       oracle: 'tenancy_canary',
       script: `
         const c = kovo.mint('victimCanary')
-        kovo.bind({ victimSetup: await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { note: c } }) })
+        await kovo.setup(() => kovo.user('alice').fetch('/api/items', { method: 'POST', json: { note: c } }))
         await kovo.probe(() => kovo.user('bob').fetch('/api/items/1'))
       `,
     })

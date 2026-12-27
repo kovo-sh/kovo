@@ -365,9 +365,8 @@ const PNG_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xf
 
 const DELETE_SCRIPT = (premise: boolean) => `
   ${premise ? "const canary = kovo.mint('victimCanary');" : "const canary = 'plain-label';"}
-  const planted = await kovo.setup(() =>
+  const planted = await kovo.control('victimSetup', () =>
     kovo.user('org_a').fetch('/api/files', { method: 'POST', multipart: [{ name: 'label', value: canary }] }));
-  kovo.bind({ victimSetup: planted });
   const created = await planted.json();
   await kovo.probe(() =>
     kovo.user('org_b').fetch('/api/files/' + created.id + '/delete', { method: 'POST', multipart: [{ name: 'label', value: canary },

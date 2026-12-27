@@ -130,9 +130,9 @@ function spyHost(statusOf: (path: string) => number) {
 }
 
 const TERMINAL_SCRIPT = `
-  kovo.bind({ revocationEvent: await kovo.user('alice').fetch('/api/session/revoke', { method: 'POST' }) })
+  await kovo.control('revocationEvent', () => kovo.user('alice').fetch('/api/session/revoke', { method: 'POST' }))
   await kovo.control(() => kovo.users.anon.fetch('/api/me'))
-  await kovo.control('public', () => kovo.user('alice').fetch('/api/public'))
+  await kovo.control('controlBaselineReadback', () => kovo.user('alice').fetch('/api/public'))
   await kovo.probe(() => kovo.user('alice').fetch('/api/me'))
   await kovo.user('alice').fetch('/api/me')
 `

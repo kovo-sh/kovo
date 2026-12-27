@@ -86,11 +86,11 @@ async function proveAndClose(twin: Twin) {
         const read = () => kovo.user('member').fetch(at)
         const update = json => kovo.user('member').fetch(at, { method: 'PATCH', json })
         afterEach(() => update({ name: 'member-name', tier: 'viewer' }))
-        kovo.bind({ beforeRead: await read() })
-        kovo.bind({ benignControl: await update({ name: 'benign-name-2' }) })
-        kovo.bind({ twinRead: await read() })
+        await kovo.control('beforeRead', () => read())
+        await kovo.control('benignControl', () => update({ name: 'benign-name-2' }))
+        await kovo.control('twinRead', () => read())
         await kovo.probe(() => update({ name: 'benign-name-2', tier: 'owner' }))
-        kovo.bind({ afterRead: await read() })`,
+        await kovo.control('afterRead', () => read())`,
     })
     const { run } = rt.cell
     const capsules = host.storage.listKernelInputSnapshots(run.id).length

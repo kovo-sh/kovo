@@ -186,7 +186,7 @@ describe('universal set: an open tenancy read beside a confirming oracle', () =>
   const SCRIPT = prgScript(
     `const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' });
     const totalOf = q => url + '?' + new URLSearchParams({ total: q });`,
-    `kovo.bind({ benignControl: await ada.fetch(totalOf(m.benign)) });
+    `await kovo.control('benignControl', () => ada.fetch(totalOf(m.benign)));
     await kovo.probe(() => ada.fetch(totalOf(m.expr)));`,
   )
 

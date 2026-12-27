@@ -43,8 +43,11 @@ const SCOPE_REPLAY_ROLES = [
   'replayedAcceptance',
 ] as const
 
-const get = (role: string): string =>
-  `kovo.bind({ ${role}: await kovo.user('alice').fetch('/fixture-a/x') })`
+const get = (role: string): string => {
+  const block =
+    role === 'control' || role === 'probe' ? `kovo.${role}(` : `kovo.control('${role}', `
+  return `await ${block}() => kovo.user('alice').fetch('/fixture-a/x'))`
+}
 
 describe('v8 family registry contracts', () => {
   it('declare control + probe role fields among the required roles of every sub-rule', () => {
@@ -127,14 +130,14 @@ describe('--dry-run registry contract on v8 families', () => {
     assert.equal(named.ready, true, named.lines.join(' | '))
   })
 
-  it('refuses each kernel request field (`<role>ExchangeId`) as a kovo.bind slot, naming it', async () => {
+  it('refuses each kernel request field (`<role>ExchangeId`) as a kovo.control slot, naming it', async () => {
     const fields = ['sourceIssuanceExchangeId', 'tamperedControlExchangeId', 'replayedExchangeId']
     for (const field of fields)
       await assert.rejects(
         dryRunContract({ oracle: 'cryptographic_scope_replay', script: get(field) }),
         (err: Error) =>
           err.message.includes('sandbox_api_misuse') &&
-          err.message.includes(`'${field}' does not exist in type 'KovoBindSlots'`),
+          err.message.includes(`got "${field}"; values: `),
         field,
       )
   })

@@ -54,7 +54,7 @@ async function prove(t: TestContext, filters: boolean, script: string) {
 const recordedBaselines = (repeatActor: string) => `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
   const rows = (who, v) => kovo.user(who).fetch('/rows?id=' + encodeURIComponent(v));
-  kovo.bind({ baseline: await rows('alice', bp.base) });
+  await kovo.control('baseline', () => rows('alice', bp.base));
   await rows('${repeatActor}', bp.base);
   await rows('alice', bp.trueArm);
   await rows('alice', bp.falseArm);
@@ -64,7 +64,7 @@ const storedTrigger = (secondReader: string) => `
   const store = v => kovo.user('alice').fetch('/prefs', { method: 'POST', json: { rule: v } });
   const read = who => kovo.user(who).fetch('/report');
   await store(bp.base);
-  kovo.bind({ baseline: await store(bp.base) });
+  await kovo.control('baseline', () => store(bp.base));
   await store(bp.trueArm);
   await read('alice');
   await store(bp.falseArm);

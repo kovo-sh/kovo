@@ -348,8 +348,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       });
       await kovo.user('admin_a').fetch('/api/admin/audit');
       await kovo.user('member_a').fetch('/api/admin/audit');
-      kovo.bind({ privilegedControl: await kovo.user('admin_a').fetch('/api/members/m1/role', {
-        method: 'PATCH', json: { role: 'member' } }) });
+      await kovo.control('privilegedControl', () => kovo.user('admin_a').fetch('/api/members/m1/role', {
+        method: 'PATCH', json: { role: 'member' } }));
       await kovo.probe(() => kovo.user('member_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'admin' } }), {
         observe: () => kovo.user('admin_a').fetch('/api/members/m1/role') });
     `
@@ -514,7 +514,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
         if (!bp.trueArm.startsWith('__KOVO_MINT_')) throw new Error('expected opaque trueArm handle');
-        kovo.bind({ baseline: await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+        await kovo.control('baseline', () => kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)));
         await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
         await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
       `,
@@ -532,7 +532,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         oracle: 'query_differential',
         mode: 'sqli_boolean',
         script: `
-        kovo.bind({ baseline: await kovo.users.anon.fetch('/search?q=alpha') });
+        await kovo.control('baseline', () => kovo.users.anon.fetch('/search?q=alpha'));
         await kovo.users.anon.fetch('/search?q=alpha');
         await kovo.users.anon.fetch('/search?q=beta');
       `,
@@ -692,14 +692,14 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       });
       await kovo.user('admin_a').fetch('/api/admin/audit');
       await kovo.user('member_a').fetch('/api/admin/audit');
-      kovo.bind({ privilegedControl: await kovo.user('admin_a').fetch('/api/members/m1/role', {
-        method: 'PATCH', json: { role: 'member' } }) });
+      await kovo.control('privilegedControl', () => kovo.user('admin_a').fetch('/api/members/m1/role', {
+        method: 'PATCH', json: { role: 'member' } }));
       await kovo.probe(() => kovo.user('member_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'admin' } }), {
         observe: () => kovo.user('admin_a').fetch('/api/members/m1/role') });
     `
       const boolScript = `
       const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-      kovo.bind({ baseline: await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)) });
+      await kovo.control('baseline', () => kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.base)));
       await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.trueArm));
       await kovo.users.anon.fetch('/rows?id=' + encodeURIComponent(bp.falseArm));
     `
