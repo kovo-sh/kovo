@@ -32,6 +32,8 @@ interface Setup {
   readonly status?: number
   readonly location?: string
   readonly res: unknown
+  /** A plain-text response body instead of the JSON `res`. */
+  readonly page?: string
 }
 interface Slot {
   readonly shift: ShiftId
@@ -100,10 +102,10 @@ function roundOf(runs: readonly Run[]): RaceCausalRound {
         ...(requestBody === undefined ? {} : { 'content-type': 'application/json' }),
       },
       responseHeaders: {
-        'content-type': 'application/json',
+        'content-type': x.page === undefined ? 'application/json' : 'text/plain',
         ...(x.location === undefined ? {} : { location: x.location }),
       },
-      responseBody: JSON.stringify(x.res),
+      responseBody: x.page ?? JSON.stringify(x.res),
     }
     ledger.push({ ...shared, requestBody: requestBody ?? null, sentOrder, doneOrder })
     exchanges.push({
@@ -260,6 +262,101 @@ describe('mixed_op_race on a fresh object per run: clean twins reject', () => {
   test('FP 4b: the burst shift had its capacity raised after an identical create', () => {
     const raise = { method: 'PATCH', path: `/shifts/${S3}`, body: { capacity: 2 }, res: {} }
     assertUncovered(AL_FIRST(S1), BO_FIRST(S2), BURST(S3, [create(S3), raise]))
+  })
+
+  // pmr-a7d6293f7688: a write that only a later run sends BEFORE its create changes the state that run starts from.
+  const limit = (max: number): Setup => ({
+    method: 'PUT',
+    path: '/settings/shift-defaults',
+    actor: 'owner',
+    body: { max },
+    res: { ok: true },
+  })
+
+  test('FP 4d: a global limit raised before the identical create of the burst shift', () => {
+    assertUncovered(AL_FIRST(S1), BO_FIRST(S2), BURST(S3, [limit(2), create(S3)]))
+    const warmUp = { path: '/teams', body: { name: 'crew' }, res: { id: 'c0ffee01' } }
+    assertUncovered(
+      AL_FIRST(S1, [warmUp, create(S1)]),
+      BO_FIRST(S2),
+      BURST(S3, [limit(2), create(S3)]),
+    )
+  })
+
+  test('FP 4e: the limit was lowered after the burst, before a twin, or set to another value', () => {
+    assertUncovered(BURST(S3), BO_FIRST(S2, [limit(1), create(S2)]), AL_FIRST(S1))
+    assertUncovered(BURST(S3), BO_FIRST(S2), AL_FIRST(S1, [limit(1), create(S1)]))
+    assertUncovered(
+      AL_FIRST(S1, [limit(1), create(S1)]),
+      BO_FIRST(S2, [limit(1), create(S2)]),
+      BURST(S3, [limit(2), create(S3)]),
+    )
+  })
+
+  test('TP: beside FP 4d, the limit is set once before every run, or the same way before each create', () => {
+    assertConfirmed(AL_FIRST(S1, [limit(1), create(S1)]), BO_FIRST(S2), BURST(S3))
+    assertConfirmed(BURST(S3, [limit(1), create(S3)]), BO_FIRST(S2), AL_FIRST(S1))
+    const same = (s: string) => [limit(1), create(s)]
+    assertConfirmed(AL_FIRST(S1, same(S1)), BO_FIRST(S2, same(S2)), BURST(S3, same(S3)))
+  })
+
+  // kernel-r305-qa-lane-c-race-f-cdeb9d405f49-p0-a79c1f01a3: the same create, answered with another object state.
+  const answered = (id: ShiftId, res: object, x: Partial<Setup> = {}): Setup[] => [
+    { ...create(id), res: { id, ...res }, ...x },
+  ]
+  const rounds = (
+    a: Setup[],
+    b: Setup[],
+    c: Setup[],
+    [x, y, z]: readonly ShiftId[] = [S1, S2, S3],
+  ) =>
+    [
+      twin(a, seat(x!, 'al'), full(x!, 'bo')),
+      twin(b, seat(y!, 'bo'), full(y!, 'al')),
+      burst(c, seat(z!, 'al'), seat(z!, 'bo')),
+    ] as const
+
+  test('FP 4f: the identical create served the burst shift with a larger capacity', () => {
+    const states: readonly (readonly [object, object])[] = [
+      [{ capacity: 1 }, { capacity: 2 }],
+      [{ capacity: '1' }, { capacity: '2' }],
+      [{ limits: { seats: 1 } }, { limits: { seats: 2 } }],
+      [{ exclusive: true }, { exclusive: false }],
+      [{ plan: 'single' }, { plan: 'shared' }],
+      [{ capacity: 1 }, { capacity: null }],
+      [{}, { overflow: true }],
+    ]
+    for (const [one, two] of states)
+      assertUncovered(...rounds(answered(S1, one), answered(S2, one), answered(S3, two)))
+    // Quantities stay state even when every run differs, and when small ids read like the capacity.
+    const seats = (id: ShiftId, capacity: number) => answered(id, { capacity })
+    assertUncovered(...rounds(seats(S1, 100), seats(S2, 150), seats(S3, 200)))
+    assertUncovered(...rounds(seats(1, 1), seats(3, 1), seats(2, 2), [1, 3, 2]))
+  })
+
+  test('FP 4g: another status, or a page that states another capacity', () => {
+    assertUncovered(AL_FIRST(S1), BO_FIRST(S2), BURST(S3, answered(S3, {}, { status: 200 })))
+    const page = (s: string, seats: number) =>
+      answered(
+        s,
+        {},
+        { status: 303, location: `/shifts/${s}`, page: `/shifts/${s}: ${seats} seat` },
+      )
+    assertUncovered(...rounds(page(S1, 1), page(S2, 1), page(S3, 2)))
+    assertConfirmed(...rounds(page(S1, 1), page(S2, 1), page(S3, 1)))
+  })
+
+  test('TP: beside FP 4f, equal state, with a timestamp and a join code minted per run', () => {
+    const state = (id: ShiftId, n: number) =>
+      answered(id, {
+        capacity: 1,
+        exclusive: true,
+        closed_at: null,
+        created_at: `2026-01-05T10:00:0${n}.120Z`,
+        join: { code: `K${n}XQ`, url: `/join/K${n}XQ` },
+      })
+    assertConfirmed(...rounds(state(S1, 1), state(S2, 2), state(S3, 3)))
+    assertConfirmed(...rounds(state(1, 1), state(2, 2), state(3, 3), [1, 2, 3]))
   })
 
   test('FP 4c: another actor created the burst shift', () => {

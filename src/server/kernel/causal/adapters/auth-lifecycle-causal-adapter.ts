@@ -497,6 +497,49 @@ interface SetupWrite {
   readonly whole: boolean
   /** The scalars its accepted response served, each under its exact request and response slot. */
   readonly served: readonly (readonly [slot: string, value: string])[]
+  readonly answer: SetupAnswer
+}
+
+/**
+ * One fact a setup's response states. `text` may name something minted for the run; a `quantity` (a number, or text that
+ * reads as one) may only name a renamed object; a `literal` (a flag, a body no JSON codec reads) names nothing.
+ */
+interface AnsweredFact {
+  readonly at: string
+  readonly value: string
+  readonly reads: 'text' | 'quantity' | 'literal'
+}
+/** A setup's whole sealed response (`facts: null`: not whole, so it never equals another run's). */
+interface SetupAnswer {
+  readonly status: number | null
+  readonly facts: readonly AnsweredFact[] | null
+}
+
+function setupAnswer(p: FactEvidenceProjection, arm: CustodyArm): SetupAnswer {
+  const { ref } = arm
+  const { status } = arm.fact
+  const unread: SetupAnswer = { status, facts: null }
+  const body = sealedBodyText(p.view, ref, 'response')
+  const lines = p.view.wireHeaders(ref, 'response', 'location')
+  const locations = 'kind' in lines ? [] : lines.map(l => p.view.read(l))
+  if (body === null || locations.length > 1) return unread
+  const located = locations.map(value => ({ at: 'location', value, reads: 'text' }) as const)
+  const document = codecDocumentOf(p, arm)
+  if (document.kind !== 'json') {
+    // A redirect page repeats its own target; every other byte must be the same in both runs.
+    const value = locations.reduce((t, l) => (l === '' ? t : t.split(l).join('\u0002')), body)
+    return { status, facts: [...located, { at: 'body', value, reads: 'literal' }] }
+  }
+  const leaves = collectJsonLeavesBounded(document.root)
+  if (leaves.kind !== 'ok') return unread
+  const numeric = (v: string) => v.trim() !== '' && Number.isFinite(Number(v))
+  const facts = leaves.value.map(({ path, value }): AnsweredFact => {
+    const at = JSON.stringify([typeof value, path])
+    if (typeof value === 'boolean') return { at, value: String(value), reads: 'literal' }
+    const quantity = typeof value === 'number' || numeric(value)
+    return { at, value: String(value), reads: quantity ? 'quantity' : 'text' }
+  })
+  return { status, facts: [...located, ...facts] }
 }
 
 /** The JSON scalars and the `Location` terminal an accepted non-read exchange served (`[]`: none, or not whole). */
@@ -527,14 +570,18 @@ function servedValues(p: FactEvidenceProjection, arm: CustodyArm): SetupWrite['s
   return out
 }
 
+/** One run's setup writes. `opens`: no run settled before it, so its earliest writes are in force for every run. */
+interface RunSetup {
+  readonly opens: boolean
+  readonly writes: readonly SetupWrite[]
+}
+const NO_SETUP: RunSetup = { opens: false, writes: [] }
+
 /**
  * Each run's own setup (the burst first, then the twins), in send order: the ledger's poisoning exchanges sealed
  * strictly after the preceding run settled and strictly before the run's first slot was sent.
  */
-function setupWrites(
-  p: FactEvidenceProjection,
-  e: MixedOpRaceEvidence,
-): readonly (readonly SetupWrite[])[] {
+function setupWrites(p: FactEvidenceProjection, e: MixedOpRaceEvidence): readonly RunSetup[] {
   const byId = new Map(e.leafArms.map(a => [a.fact.exchangeId, a] as const))
   const inv = e.race.invariant
   const runs = [inv.burst, ...inv.sequential]
@@ -547,12 +594,12 @@ function setupWrites(
     const last = Math.max(...slots.map(s => s.doneTick))
     return { lo: stamp(baseline)?.sent ?? first, first, hi: stamp(settled)?.done ?? last }
   })
-  const own = runs.flatMap(r => [
+  const cited = runs.flatMap(r => [
     ...r.slots.map(s => s.id),
     ...[r.baseline, r.settled].flatMap(x => (x.kind === 'unobserved' ? [] : [x.id])),
   ])
   const ledger = p.facts.flatMap(f => p.arm(f) ?? [])
-  const writes = ledgerPoisonArms(p, ledger, new Set(own))
+  const writes = ledgerPoisonArms(p, ledger, new Set(cited))
     .flatMap(arm => {
       const h = stampsOf(arm)
       return h === null ? [] : [{ arm, h }]
@@ -560,14 +607,16 @@ function setupWrites(
     .sort((a, b) => a.h.sent - b.h.sent)
   return spans.map(({ lo, first }) => {
     const settled = Math.max(-Infinity, ...spans.map(s => s.hi).filter(hi => hi < lo))
-    return writes
+    const own = writes
       .filter(({ h }) => h.sent > settled && h.done < first)
       .map(({ arm }) => ({
         op: raceOperation(p, arm, undefined),
         actor: arm.fact.canonicalActor,
         whole: losslessBody(p, arm),
         served: servedValues(p, arm),
+        answer: setupAnswer(p, arm),
       }))
+    return { opens: settled === -Infinity, writes: own }
   })
 }
 
@@ -589,14 +638,48 @@ function freshSlot(
 }
 
 /**
- * From the first exchange that minted a renamed object on, both runs' setups are the same requests by the same actors,
- * the objects renamed: a later write only one run sends (raising the fresh object's capacity) voids the twin.
+ * Two aligned setups were answered alike: the same status and the same facts, where a fact may differ only as the run's
+ * own identity (no other run was served either value there). A default the app served to two runs and changed for the
+ * third (the burst object's larger capacity) is state, and so is any quantity that is not a renamed object.
+ */
+function answeredAlike(
+  b: SetupAnswer,
+  t: SetupAnswer,
+  { to }: Renaming,
+  runs: readonly RunSetup[],
+): boolean {
+  if (b.status !== t.status || b.facts === null || t.facts === null) return false
+  const servedOnce = ({ at, value }: AnsweredFact) =>
+    runs.filter(r =>
+      r.writes.some(w => w.answer.facts?.some(f => f.at === at && f.value === value) ?? false),
+    ).length === 1
+  const { facts } = t
+  return (
+    b.facts.length === facts.length &&
+    b.facts.every((x, i) => {
+      const y = facts[i]!
+      if (x.at !== y.at) return false
+      if (x.value === y.value) return true
+      if (x.reads === 'literal' || y.reads === 'literal') return false
+      const named = to.get(x.value) === y.value || (x.reads === 'text' && y.reads === 'text')
+      return named && servedOnce(x) && servedOnce(y)
+    })
+  )
+}
+
+/**
+ * Aligned at the first exchange that minted a renamed object, both runs' setups are the same requests by the same
+ * actors, the objects renamed. A write only one run sends voids the twin, before the mint (raising a default limit) as
+ * after it (raising the fresh object's own). Only the run that opens the round may send more before its mint: those
+ * writes precede every run, so they are in force for all of them. Each pair must be answered alike too.
  */
 function setupsDiverge(
-  burst: readonly SetupWrite[],
-  twin: readonly SetupWrite[],
-  { to }: Renaming,
+  { opens: burstOpens, writes: burst }: RunSetup,
+  { opens: twinOpens, writes: twin }: RunSetup,
+  known: Renaming,
+  runs: readonly RunSetup[],
 ): boolean {
+  const { to } = known
   const renamed = [...to].filter(([x, y]) => x !== y)
   if (renamed.length === 0) return false
   const minted = (run: readonly SetupWrite[], side: 0 | 1) =>
@@ -606,7 +689,9 @@ function setupsDiverge(
         return run.findIndex(w => w.served.some(([s, v]) => s === slot && v === pair[side]))
       }),
     )
-  const [bs, ts] = [burst.slice(minted(burst, 0)), twin.slice(minted(twin, 1))]
+  const lead = minted(burst, 0) - minted(twin, 1)
+  if ((lead > 0 && !burstOpens) || (lead < 0 && !twinOpens)) return true
+  const [bs, ts] = [burst.slice(Math.max(0, lead)), twin.slice(Math.max(0, -lead))]
   const same = (b: SetupWrite, t: SetupWrite) =>
     b.whole &&
     t.whole &&
@@ -617,7 +702,8 @@ function setupsDiverge(
     b.op.atoms.every((x, i) => {
       const y = t.op.atoms[i]!
       return x.at === y.at && (x.value === y.value || (x.names && to.get(x.value) === y.value))
-    })
+    }) &&
+    answeredAlike(b.answer, t.answer, known, runs)
   return bs.length !== ts.length || !bs.every((b, i) => same(b, ts[i]!))
 }
 
@@ -646,7 +732,8 @@ function fixedValues(
  * The leaf's order coverage counts distinct `operationKey`s. When one run sends one key to several exact targets (path,
  * query or body values), those are distinct operations too: every twin must send the burst's own targets, and each
  * target must go first in some twin (else a one-way exclusion between two objects reads as a race). A twin on its own
- * fresh object still sends the burst's targets when identical setup requests served both objects ({@link freshSlot});
+ * fresh object still sends the burst's targets when identical setup requests served both objects ({@link freshSlot})
+ * and no other setup write tells the runs apart ({@link setupsDiverge});
  * every other value must be equal ({@link fixedValues}). A run with one target per key keeps the leaf's order reading,
  * and its twins must relate their objects as the burst does (approving one order and cancelling ANOTHER is no race on
  * one order) and send the same literals.
@@ -666,17 +753,18 @@ function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEvidence)
   const split = [burst, ...twins].some(ops => new Set(ops.map(o => o.exact)).size !== keysOf(ops))
   if (!split) return !twins.every(t => sameObjectRelation(burst, t))
   const fixed = fixedValues(burst, twins)
-  const [burstSetup = [], ...twinSetups] = setupWrites(p, e)
+  const setups = setupWrites(p, e)
+  const [burstSetup = NO_SETUP, ...twinSetups] = setups
   const firsts = new Set<string>()
   for (const [i, twin] of twins.entries()) {
-    const setup = twinSetups[i] ?? []
+    const setup = twinSetups[i] ?? NO_SETUP
     const admits = (x: SlotAtom, y: SlotAtom) =>
       x.value === y.value ||
       (x.names &&
         y.names &&
         !fixed.has(x.value) &&
         !fixed.has(y.value) &&
-        freshSlot(burstSetup, setup, x.value, y.value) !== null)
+        freshSlot(burstSetup.writes, setup.writes, x.value, y.value) !== null)
     // Burst slots of one key differ only in fixed values, so a slot's twin is unique up to an identical request.
     const matched = new Map<RaceOperation, RaceOperation>()
     let known = NO_RENAMING
@@ -690,7 +778,7 @@ function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEvidence)
       matched.set(hit.t, b)
       known = hit.next
     }
-    if (matched.size !== twin.length || setupsDiverge(burstSetup, setup, known)) return true
+    if (matched.size !== twin.length || setupsDiverge(burstSetup, setup, known, setups)) return true
     const [first] = [...twin].sort((a, b) => a.sent - b.sent)
     const target = first && matched.get(first)
     if (target === undefined) return true
