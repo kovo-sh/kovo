@@ -60,19 +60,17 @@ import {
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import {
+  addedCarriers,
+  addedHeaderValues,
   isReplay,
   isWrite,
+  requestValues,
   servedContentWitness,
   stateDeltaWitness,
   type ArmEntry,
   type ContentRound,
-} from './auth-bypass-content-witness.ts'
-import {
-  addedCarriers,
-  addedHeaderValues,
-  requestValues,
   type RunEntry,
-} from './auth-bypass-request-carriers.ts'
+} from './auth-bypass-content-witness.ts'
 import { mergeRunLedger, sealLedger } from './authz-causal-bridge.ts'
 
 /** What the round is judged against, beside its own sealed ledger. */
@@ -470,13 +468,6 @@ function ownCredentialMiss(
       (e.origin === undefined || e.origin === probe.origin) &&
       !afterProbe(e),
   )
-  // The kept part of a cut answer never shows that the part past the cut issued nothing.
-  const cut = issuable ? earlier.find(mayHideIssuedValue) : undefined
-  if (cut !== undefined)
-    return no(
-      'auth_bypass_ledger_unsealed',
-      `the served body of "${cut.exchangeId}" has no whole reading and may have issued the value the probe adds`,
-    )
   for (const e of earlier) {
     if (e.exchangeId === control.exchangeId) continue
     if (isDeniedFor(probe, e)) continue
@@ -493,7 +484,14 @@ function ownCredentialMiss(
           'own credential)',
       )
   }
-  return null
+  // The kept part of a cut answer never shows that the part past the cut issued nothing.
+  const cut = issuable ? earlier.find(mayHideIssuedValue) : undefined
+  return cut === undefined
+    ? null
+    : no(
+        'auth_bypass_ledger_unsealed',
+        `the served body of "${cut.exchangeId}" has no whole reading and may have issued the value the probe adds`,
+      )
 }
 
 // ---- Guard 4: the control and the probe met one access policy. ----
