@@ -7,7 +7,7 @@
  */
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { ReceiptVerification } from '../../core/receipts/receipt-records.ts'
-import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
+import { recordedBodyField, stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { normalizeRoutePath } from '../../proof-kernel/control-route-template.ts'
 import {
   settleAuthBypassLedger,
@@ -81,8 +81,13 @@ function factOf(
 }
 
 /** An uncited entry only rejects, so a body kept in no other form is searched as the host carrier spells it. */
-const uncitedFactOf = (at: PlacedEntry, targetOrigin: string): RawFactExchangeInput =>
-  factOf(at, targetOrigin, sentBodyOf(at.e) ?? at.e.carrierText ?? null)
+const uncitedTextOf = (e: ReceiptEntry): string | null => sentBodyOf(e) ?? e.carrierText ?? null
+
+/** An uncited record without that text rides pre-parsed, which the seal reads as a body it cannot show, never as none. */
+const uncitedFactOf = (at: PlacedEntry, targetOrigin: string): RawFactExchangeInput => ({
+  ...factOf(at, targetOrigin, uncitedTextOf(at.e)),
+  requestJson: recordedBodyField(at.e),
+})
 
 /** A shared control stage already names the refusal; every other reason of the kernel is a bare clause. */
 const refusal = (reason: string): string =>
@@ -126,6 +131,14 @@ export function verifyAuthBypassReceipt(
         probes: idsOf(cited.filter(e => e.step.arm === 'probe' && isTarget(e))),
         priorRun: uncited.map(at => uncitedFactOf(at, target.origin)),
         keptAnswers: new Map(uncited.map(({ e }) => [e.exchangeId, keptAnswerOf(e)])),
+        keptRequests: new Map(
+          uncited.flatMap(({ e }) => {
+            const text = uncitedTextOf(e)
+            return text === null ? [] : [[e.exchangeId, text]]
+          }),
+        ),
+        // A receipt entry records no state universe, so every write of the transcript counts.
+        universes: new Map(),
         canaries: [],
       })
     : UNSEALED_RUN

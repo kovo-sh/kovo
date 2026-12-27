@@ -2,7 +2,7 @@
  * The `auth_bypass` settlement (`layer: verify`, synchronous, zero sends): the sealed round -> the causal kernel
  * (`settleAuthBypassLedger`), the only judge of the class. The round's exchanges are its ledger; every other exchange of
  * the run's fact log rides beside them on the run-wide host order ({@link runLedgerOf}) and can only refuse the proof (a
- * key an earlier round was issued or sent, a grant a sibling round landed between the arms).
+ * key an earlier round was issued or sent, a grant a sibling round landed between the arms on the arms' own universe).
  */
 import type { RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
 import { settleAuthBypassLedger } from '../../../kernel/index.ts'
@@ -11,7 +11,7 @@ import type { ArmedAuthContract } from '../prove-auth-contract-arms.ts'
 import { HANDSHAKE_HOP_ROLE } from '../prove-handshake-ledger.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
-import { proveCausalRunLedger } from '../prove-prior-run-grants.ts'
+import { proveCausalRunLedger, universeStampOf } from '../prove-prior-run-grants.ts'
 import { priorRunPersonasOf } from '../prove-prior-run-personas.ts'
 import { withSettledProbe } from '../prove-receipt-probe.ts'
 import type { ProofRoundEnvelope, SealedRoundFact } from '../prove-round-envelope.ts'
@@ -131,7 +131,7 @@ export function settleAuthBypassRound(
     default:
       return assertNever(evidence, 'ProveEvidenceBinding')
   }
-  const { recordedIds } = evidence
+  const { recordedIds, factLog } = evidence
   // A host sign-in hop rides under its own ledger id, never the recorder's: it is no evidence step of the script. The
   // kernel still reads it in `factExchanges`, where a non-arm exchange can only refuse the proof.
   const evidenceSteps = envelope.exchanges.filter(e => e.roleTag !== HANDSHAKE_HOP_ROLE)
@@ -193,6 +193,15 @@ export function settleAuthBypassRound(
         probes,
         priorRun: run.priorRun,
         keptAnswers: new Map(run.priorRun.map(e => [e.exchangeId, e.responseBody ?? null])),
+        keptRequests: new Map(
+          run.priorRun.flatMap(e => (e.requestBody == null ? [] : [[e.exchangeId, e.requestBody]])),
+        ),
+        // A sign-in hop has no fact, so it has no entry: it may have touched any universe.
+        universes: new Map(
+          factLog
+            .orderedExchanges()
+            .map(f => [f.exchangeId, universeStampOf(factLog, f).stateUniverse]),
+        ),
         canaries: envelope.mintedCanaries,
       }),
     veto: () => null,

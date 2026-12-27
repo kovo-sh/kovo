@@ -69,6 +69,8 @@ const judgeWith = (
     targetOrigin: ORIGIN,
     priorRun: [],
     keptAnswers: new Map(),
+    keptRequests: new Map(),
+    universes: new Map(),
     canaries,
     ledger: withOwner(hops).map(seat),
     controls: ['ctl'],

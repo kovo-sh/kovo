@@ -67,11 +67,13 @@ const probe = (over: Partial<RawFactExchangeInput> = {}): Hop => ({
   ...over,
 })
 
-type Scope = Pick<AuthBypassRound, 'targetOrigin' | 'priorRun' | 'keptAnswers' | 'canaries'>
+type Scope = Omit<AuthBypassRound, 'ledger' | 'controls' | 'probes'>
 const NONE_KEPT: Scope['keptAnswers'] = new Map()
 const WHOLE_RUN = {
   ...{ targetOrigin: ORIGIN, priorRun: [], canaries: [] },
   keptAnswers: NONE_KEPT,
+  keptRequests: new Map(),
+  universes: new Map(),
 } as const satisfies Scope
 
 const judge = (...hops: readonly Hop[]): AuthBypassCausalVerdict => judgeIn(WHOLE_RUN, ...hops)
