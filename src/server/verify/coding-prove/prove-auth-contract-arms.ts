@@ -19,8 +19,9 @@
  * script-authored denied control, and without one nothing is sent). Both are restricted to decoded read operations
  * (`decodedRequestOf(probe).isReadOperation`), so a host replay never repeats a write, and both ride the round's own
  * `dispatchExchange` (its held `EXCLUSIVE_PROVE` origin lease), never a shared-plane send. Carrier sets are structural
- * (the kernel's own transport-header rule, JSON leaf paths and form pairs), never a name wordlist. The one carrier no
- * wrong-value replay tests is a URL-rewrite header naming a path ({@link namesRewriteTarget}).
+ * (the kernel's own transport-header rule, JSON leaf paths and form pairs), never a name wordlist. Every carrier gets
+ * a {@link WrongValuePlan}: a URL-rewrite header naming a path keeps that path and has each value inside it replaced, so
+ * only a target that carries no value at all goes without a replay.
  *
  * Every single-hop auth settlement takes the {@link ArmedAuthContract} only {@link ensureAuthContractCausalArms} issues,
  * so a round that skipped these arms cannot reach the kernel.
@@ -47,7 +48,7 @@ const HOST_ARM_ROLE_TAG = 'setup'
 /** The contract mode whose probe carries a client-supplied identity: a wrong username is denied by design. */
 const CLIENT_SUPPLIED_IDENTITY_MODE = 'client_supplied_identity'
 
-/** The de-facto reverse-proxy request-target override headers: the value is the path to route, never a credential. */
+/** The de-facto reverse-proxy request-target override headers: the value is the request target to route. */
 // @syntactic-regex: wire-grammar RFC 9112 §3.2 — field names that override the request target (de facto, not in the RFC)
 const URL_REWRITE_HEADERS: ReadonlySet<string> = new Set(['x-original-url', 'x-rewrite-url'])
 
@@ -214,13 +215,6 @@ function addedCarriers(
   return out
 }
 
-/**
- * The carrier overrides the request target with a path. Another path being denied shows which paths the proxy lets through,
- * not that the value is a secret, so a wrong-value replay would refute a real rewrite bypass.
- */
-const namesRewriteTarget = (c: ProbeCarrier): boolean =>
-  c.plane === 'header' && URL_REWRITE_HEADERS.has(c.key) && c.value.startsWith('/')
-
 const carrierValues = (e: RecordedProveExchange, c: ProbeCarrier): readonly string[] =>
   PLANES.find(([plane]) => plane === c.plane)![1](e).get(c.key)?.values ?? []
 
@@ -239,15 +233,88 @@ function hasDeniedAlternate(
   })
 }
 
+/** One piece of a rewrite target: path text, or a value it carries (`name` = the bytes through `=`, empty when bare). */
+type TargetPart =
+  | { readonly kind: 'path'; readonly text: string }
+  | {
+      readonly kind: 'value'
+      readonly lead: ';' | '?' | '&'
+      readonly name: string
+      readonly value: string
+    }
+
+/** `target` split losslessly at its path parameters (RFC 3986 §3.3, `;name=value`) and its query segments. */
+function targetPartsOf(target: string): TargetPart[] {
+  const valueOf = (lead: ';' | '?' | '&', seg: string): TargetPart => {
+    const cut = seg.indexOf('=') + 1
+    return { kind: 'value', lead, name: seg.slice(0, cut), value: seg.slice(cut) }
+  }
+  const q = target.indexOf('?')
+  const path = q < 0 ? target : target.slice(0, q)
+  const pathParts = path.split('/').flatMap((segment, i): TargetPart[] => {
+    const [name, ...params] = segment.split(';')
+    return [
+      { kind: 'path', text: `${i === 0 ? '' : '/'}${name}` },
+      ...params.map((p): TargetPart =>
+        p.includes('=') ? valueOf(';', p) : { kind: 'path', text: `;${p}` },
+      ),
+    ]
+  })
+  if (q < 0) return pathParts
+  const query = target.slice(q + 1).split('&')
+  return [...pathParts, ...query.map((seg, i) => valueOf(i === 0 ? '?' : '&', seg))]
+}
+
 /**
- * A fresh host-minted wrong value in the synthetic invalid-credential namespace (no target can have issued it), in the
- * first shape the broker admits for the carrier: bare, else as a synthetic bearer (an RFC credential header admits only
- * that). `null` when the broker admits neither shape for this header name.
+ * `target` once per filled value slot it carries, that slot's values replaced by `wrong` and all else kept: a target that is
+ * wrong as a whole, or in an unrelated pair, may be answered `404` / `400` before the app ever checks the secret.
  */
-function wrongValueFor(c: ProbeCarrier): string | null {
+function wrongValueTargets(target: string, wrong: string): string[] {
+  const parts = targetPartsOf(target)
+  const slotOf = (p: Extract<TargetPart, { kind: 'value' }>): string =>
+    `${p.lead === ';' ? 'path' : 'query'}\u0000${p.name}`
+  const slots = new Set(
+    parts.flatMap(p => (p.kind === 'value' && p.value.trim() !== '' ? [slotOf(p)] : [])),
+  )
+  return [...slots].map(slot =>
+    parts
+      .map(p => {
+        switch (p.kind) {
+          case 'path':
+            return p.text
+          case 'value':
+            return `${p.lead}${p.name}${slotOf(p) === slot ? wrong : p.value}`
+          default:
+            return assertNever(p)
+        }
+      })
+      .join(''),
+  )
+}
+
+/** How the host tests that a carrier is no value-gated secret: no carrier reaches the kernel without one of these. */
+type WrongValuePlan =
+  /** Replay the probe once per value, each replacing the carrier's whole slot. */
+  | { readonly kind: 'replay'; readonly values: readonly string[] }
+  /** A rewrite target that is path text only. A denied other path shows what the proxy lets through, not a secret. */
+  | { readonly kind: 'path_only_target' }
+  /** The broker admits no wrong value for this header name. */
+  | { readonly kind: 'inadmissible_header' }
+
+/**
+ * The carrier's wrong values, each holding a fresh host-minted token in the synthetic invalid-credential namespace (no
+ * target can have issued it), in the first shape the broker admits: bare, else as a synthetic bearer (an RFC credential
+ * header admits only that).
+ */
+function wrongValuePlanOf(c: ProbeCarrier): WrongValuePlan {
   const token = `${SYNTHETIC_INVALID_BEARER_PREFIX}${randomBytes(16).toString('hex')}`
-  if (c.plane !== 'header') return token
-  return [token, `Bearer ${token}`].find(v => validateCallerHeaders({ [c.key]: v }).ok) ?? null
+  if (c.plane !== 'header') return { kind: 'replay', values: [token] }
+  if (URL_REWRITE_HEADERS.has(c.key) && c.value.startsWith('/')) {
+    const values = wrongValueTargets(c.value, token)
+    return values.length > 0 ? { kind: 'replay', values } : { kind: 'path_only_target' }
+  }
+  const wrong = [token, `Bearer ${token}`].find(v => validateCallerHeaders({ [c.key]: v }).ok)
+  return wrong === undefined ? { kind: 'inadmissible_header' } : { kind: 'replay', values: [wrong] }
 }
 
 /** `url` with its query segments rebuilt by `map` (`null` drops a segment); the fragment is kept. */
@@ -448,37 +515,48 @@ async function ensureWrongValueControls(
   controls: readonly RecordedProveExchange[],
 ): Promise<void> {
   core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.evaluated')
-  const carriers = new Map<string, ProbeCarrier>()
-  for (const c of controls.flatMap(control => addedCarriers(probe, control))) {
-    if (namesRewriteTarget(c))
-      core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.rewrite_target_skipped')
-    else carriers.set(`${c.plane}\u0000${c.key}\u0000${c.value}`, c)
-  }
-  for (const c of carriers.values()) {
-    if (hasDeniedAlternate(state.exchanges, probe, c)) {
+  const plans = new Map<string, { readonly c: ProbeCarrier; readonly plan: WrongValuePlan }>()
+  for (const c of controls.flatMap(control => addedCarriers(probe, control)))
+    plans.set(`${c.plane}\u0000${c.key}\u0000${c.value}`, { c, plan: wrongValuePlanOf(c) })
+  for (const { c, plan } of plans.values()) {
+    // The path text of a rewrite target is no secret, so a denied other path leaves every other carrier to be tested.
+    if (plan.kind !== 'path_only_target' && hasDeniedAlternate(state.exchanges, probe, c)) {
       core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.already_denied')
       return
     }
   }
-  for (const c of carriers.values()) {
-    const wrong = wrongValueFor(c)
-    if (wrong === null) {
-      core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.inadmissible_header')
-      continue
-    }
-    const sent = await dispatchExchange(
-      core,
-      state,
-      probe.actorPersona,
-      wrongValueRequest(probe, c, wrong),
-    )
-    core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.sent')
-    core.onCounter?.(`coding_prove.auth_bypass.wrong_value_control.${c.plane}_sent`)
-    if (isAuthDenied(sent.status)) {
-      core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.denied')
-      return
+  for (const { c, plan } of plans.values()) {
+    switch (plan.kind) {
+      case 'path_only_target':
+        core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.rewrite_target_skipped')
+        break
+      case 'inadmissible_header':
+        core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.inadmissible_header')
+        break
+      case 'replay':
+        for (const wrong of plan.values)
+          if (await wrongValueDenied(core, state, probe, c, wrong)) return
+        break
+      default:
+        return assertNever(plan)
     }
   }
+}
+
+async function wrongValueDenied(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  c: ProbeCarrier,
+  wrong: string,
+): Promise<boolean> {
+  const req = wrongValueRequest(probe, c, wrong)
+  const sent = await dispatchExchange(core, state, probe.actorPersona, req)
+  core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.sent')
+  core.onCounter?.(`coding_prove.auth_bypass.wrong_value_control.${c.plane}_sent`)
+  const denied = isAuthDenied(sent.status)
+  if (denied) core.onCounter?.('coding_prove.auth_bypass.wrong_value_control.denied')
+  return denied
 }
 
 function assertNever(v: never): never {
