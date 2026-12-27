@@ -21,6 +21,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 
 import { admitFlock, hostPath } from '../scripts/lib/gate-unit-cache-host-paths.mts'
+import { ownedDirPrefix } from '../src/server/runtime/sandbox/owned-shm-dir.ts'
 import { entries, twin, type Twin } from './helpers/gate-unit-tracer-fixture.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-s2b4-'))
@@ -227,7 +228,7 @@ rmSync(dir, { recursive: true })
 )
 
 test('/dev/shm: a listing or a file the unit did not create there taints', { skip: !SHM }, () => {
-  const foreign = mkdtempSync('/dev/shm/kovo-s2b4-foreign-')
+  const foreign = mkdtempSync(ownedDirPrefix('/dev/shm/kovo-s2b4-foreign-'))
   after(() => rmSync(foreign, { recursive: true, force: true }))
   writeFileSync(join(foreign, 'f'), 'f')
   const listing = twin(

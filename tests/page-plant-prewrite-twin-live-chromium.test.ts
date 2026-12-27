@@ -9,7 +9,7 @@
  * The run fact log is the `sealedProveRun` test fill of the broker WireTap.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import {
@@ -35,7 +35,7 @@ import {
   createTestCodingSwarmSeam,
   seamFieldsFor,
 } from './helpers/seam-test-factory.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
@@ -100,7 +100,7 @@ const SCRIPT = `
   })`
 
 const broker = new SealedRunBroker({ rejectUnauthorized: false })
-const storeDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-page-plant-'))
+const storeDir = storeScratchDir('kovo-page-plant-')
 const storage = openPrimedStore(storeDir)
 let scoped: ScopedBrowser | null = null
 let gap: string | null = null

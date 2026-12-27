@@ -25,13 +25,14 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createWarmRunnerPool } from '../scripts/lib/fast-test-worker-pool.mts'
 import { openGateUnitSession, type UnitEntry } from '../scripts/lib/gate-unit-cache.mts'
+import { ownedDirPrefix } from '../src/server/runtime/sandbox/owned-shm-dir.ts'
 import { twin } from './helpers/gate-unit-tracer-fixture.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const scratch = mkdtempSync(join(tmpdir(), 'kovo-s2b3-'))
 mkdirSync(join(REPO, '.kovo'), { recursive: true })
 const fixtures = mkdtempSync(join(REPO, '.kovo', 's2b3-warm-'))
-const shm = existsSync('/dev/shm') ? mkdtempSync('/dev/shm/kovo-s2b3-') : null
+const shm = existsSync('/dev/shm') ? mkdtempSync(ownedDirPrefix('/dev/shm/kovo-s2b3-')) : null
 after(() => {
   for (const d of [scratch, fixtures, shm])
     if (d !== null) rmSync(d, { recursive: true, force: true })

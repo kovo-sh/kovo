@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PlannedSynthReply, SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
 import { composeRun } from '../../src/server/app/compose/compose-run.ts'
@@ -21,7 +21,7 @@ import { createLlmTurnSource } from '../../src/server/orchestration/run-session-
 import { withEnv } from '../helpers/with-env.ts'
 import type { TriagedFinding } from '../../src/server/core/dedup/finding-codec.ts'
 import { Store } from '../../src/server/store.ts'
-import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
+import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import {
@@ -472,7 +472,7 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
   const { seed, restart, tapes = createSimTapes(seed), root = 'patient' } = options
   if (options.app !== undefined && options.fork !== undefined)
     throw new Error('a fault app is a remote target: nothing forks it')
-  const dir = options.keepDir ?? mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-scan-'))
+  const dir = options.keepDir ?? storeScratchDir('kovo-sim-scan-')
   // A restart recovers on the run's own clock, below.
   const storage =
     restart === undefined ? openPrimedStore(dir) : new Store(dir, { autoRecover: false })

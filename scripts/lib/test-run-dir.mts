@@ -10,6 +10,7 @@
  *     foreign-host record keeps the dir. The sweep never throws and nothing waits for it.
  *   - The owner record goes last, once every sandbox is gone: an interrupted or deferred removal (a leaked child still
  *     writing) stays attributable, so the next sweep finishes it. Concurrent sweeps of one dir are safe.
+ *   - The same sweep, once per process, removes the dead `/dev/shm/kovo*` dirs of tests and scans (`dead-shm-dirs.mts`).
  *   - The process removes its own run dirs on exit. A runner that dies by a re-raised signal has no `exit` event and
  *     calls `installRunDirSignalTeardown`. SIGKILL is left to the next runner's sweep.
  */
@@ -17,6 +18,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { currentOwner, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import { sweepDeadShmDirs } from './dead-shm-dirs.mts'
 import { removeTestSandboxDir, removeTestSandboxDirAsync } from './fast-test-sandbox-cleanup.mts'
 
 /** Name prefix of a run dir (`mkdtemp` appends six characters). */
@@ -97,6 +99,7 @@ function openRunDir(root: string): RunDir {
   if (!exitHookInstalled) {
     exitHookInstalled = true
     process.on('exit', removeOwnRunDirs)
+    void sweepDeadShmDirs()
   }
   const record = JSON.stringify({ pid: process.pid, owner: currentOwner() })
   writeFileSync(join(run.dir, OWNER_FILE), record, { mode: 0o600 })

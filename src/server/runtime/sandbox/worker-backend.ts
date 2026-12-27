@@ -9,6 +9,7 @@ import { runtimeConfigEnv } from '../../core/config/index.ts'
 import * as sandboxDocker from './worker-backend-docker.ts'
 import { clamp, formatWorkerFailure } from './worker-backend-docker.ts'
 import { assertDaemonMountMode } from './daemon-profile.ts'
+import { IPC_DIR_PREFIX, ownedDirPrefix } from './owned-shm-dir.ts'
 import { allocateMountDir, MOUNTS, normalizeRwDirPermissions, toMountArg, WORKER_IMAGE_TAG, WORKER_UID } from './mount-manifest.ts'
 import {
   cachedDaemonCpuCount, cachedWorkerPortabilityPlan, capWorkerCpus, resolveWorkerDockerHost, workerDockerCliEnv, workerIdentityArgs,
@@ -195,7 +196,8 @@ export function resolveWorkerSharedGid(env: NodeJS.ProcessEnv = process.env): nu
 
 /** Per-container host tmpfs (or DooD scratch) dir mounted at `/kovo-ipc` (one-shot and `--session`). */
 function makeOneShotIpcDir(sessionId?: string, env: NodeJS.ProcessEnv = process.env): string {
-  const ipcDir = allocateMountDir(env, { sessionId: sessionId ?? `ipc-${randomUUID()}`, subdir: 'ipc', prefix: 'kovo-ipc-' })
+  const prefix = ownedDirPrefix(IPC_DIR_PREFIX)
+  const ipcDir = allocateMountDir(env, { sessionId: sessionId ?? `ipc-${randomUUID()}`, subdir: 'ipc', prefix })
   try {
     normalizeRwDirPermissions(ipcDir, resolveWorkerSharedGid(env))
   } catch (error) {

@@ -11,6 +11,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { spawnEngineArgv } from '../lab/container-engine-runner.ts'
 import { readMountedIpcRef } from './worker-ipc.ts'
+import { removeDeadIpcDirs } from './owned-shm-dir.ts'
 import { disposePtcHostDir } from './worker-backend-docker.ts'
 import { removeContainerConfirmed, type WorkerRemoval } from './worker-backend-portability.ts'
 import { typedErrorLinkOf } from './worker-sandbox-startup-error.ts'
@@ -288,11 +289,16 @@ export class WorkerContainerCore {
     for (const lease of [...this.runRepoSnapshots.values()]) this.retireRunRepoSnapshot(lease)
   }
 
-  /** One background sweep per backend covers standalone CLI runs (no 30s scheduler) without delaying the open. */
+  /**
+   * One background sweep per backend covers standalone CLI runs (no 30s scheduler) without delaying the open: the
+   * containers of dead owners, then the `/kovo-ipc` host dirs a SIGKILLed owner left.
+   */
   sweepOnFirstOpen(): void {
-    this.firstOpenSweep ??= this.reclaimInactive().catch((error: unknown) => {
-      console.warn('[worker-docker] first-open sweep failed:', error)
-    })
+    this.firstOpenSweep ??= this.reclaimInactive()
+      .then(removeDeadIpcDirs)
+      .catch((error: unknown) => {
+        console.warn('[worker-docker] first-open sweep failed:', error)
+      })
   }
 
   /**

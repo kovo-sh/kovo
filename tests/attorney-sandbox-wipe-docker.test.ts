@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { before, describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -26,7 +26,7 @@ import {
 } from '../src/server/orchestration/judged-attorney-sandbox.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { prepareRunSharedDir } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const IMAGE = process.env.KOVO_WORKER_IMAGE?.trim() || 'kovo-worker:v4'
@@ -68,7 +68,7 @@ interface Lab {
 
 function lab(t: TestContext): Lab {
   const runId = `attorney-wipe-${randomUUID()}`
-  const repo = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-attorney-wipe-'))
+  const repo = storeScratchDir('kovo-attorney-wipe-')
   writeFileSync(join(repo, 'long.txt'), 'a long line of text\n'.repeat(5_000))
   const shared = prepareRunSharedDir(process.env)
   const counts = new Map<string, number>()

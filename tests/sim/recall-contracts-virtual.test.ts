@@ -6,12 +6,11 @@
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { rmSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
-import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
+import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import type { LedgerFaultSpec } from '../scenarios/fault-injection-hook.ts'
 import { runCell, SWARM } from './recall-contracts.ts'
 import { runCells } from './recall-contracts-cli.ts'
@@ -128,7 +127,7 @@ describe('sim:foreign_async names stray real timers only', () => {
   })
 
   test('the lab `docker` takes a late statement before it fails, so no reaper polls it', async t => {
-    const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-docker-'))
+    const dir = storeScratchDir('kovo-sim-docker-')
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const env = { ...process.env, ...labEnv(dir) }
     const host = { defer: (kill: () => Promise<void>) => t.after(kill) }

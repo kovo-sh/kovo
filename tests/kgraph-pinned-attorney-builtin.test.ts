@@ -8,7 +8,7 @@
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { prepareCalls, serverResponseSink, writeSseReply } from '../scripts/lib/synth-llm/wire.ts'
@@ -27,7 +27,7 @@ import {
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { hostBashSession } from './helpers/host-bash-session.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -53,7 +53,7 @@ interface Fixture {
 }
 
 async function fixture(t: TestContext): Promise<Fixture> {
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-kgraph-pin-'))
+  const dir = storeScratchDir('kovo-kgraph-pin-')
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const liveRepo = join(dir, 'live-repo')
   const write = (root: string, path: string, text: string): void => {

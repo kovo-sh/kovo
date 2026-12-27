@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createStallCreditedRunTimeHorizon } from '../src/server/engine/coding-swarm/seam-contracts.ts'
@@ -35,7 +35,7 @@ import { ACQUITS, closeScan, onPath, REVOKE, stripped } from './helpers/close-sc
 import { hostBashSession } from './helpers/host-bash-session.ts'
 import { close, modelServer, served } from './helpers/post-loop-close.ts'
 import { kx, ROTATE } from './helpers/review-lead-premise-fixture.ts'
-import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
@@ -198,7 +198,7 @@ test('live close: reviewers read every body whole from the read-only plane, whic
 
 /** The live turn driver over two healthy profiles, asked to send `prompt`. */
 async function sendTurn(t: TestContext, prompt: string) {
-  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-request-size-'))
+  const dir = storeScratchDir('kovo-request-size-')
   const storage = openPrimedStore(dir)
   const { runId } = await setupApprovedRun(storage)
   t.after(() => {
