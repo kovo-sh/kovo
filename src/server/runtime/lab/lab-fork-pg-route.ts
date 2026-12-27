@@ -228,7 +228,20 @@ async function surveyForkIsolation(
 /** What one survey reads, but the engine it asks and the mount cache it fills. */
 type SurveyScope = Omit<IsolatedForkInput, 'signal' | 'mountCache'>
 
-/** One caller's share of a survey: `surveyWaitMs` until it started, `surveyRunMs` from there to its end (or the caller's). */
+/** Why a caller asked for a survey: a launch's first admission, a re-admission, or the target's `S_0` reading. */
+type SurveyAsk = 'launch' | 'readmission' | 'attestation'
+
+/** One caller's share of one survey, published as it stops waiting for it (`performance.now()` readings, telemetry only). */
+export interface ForkSurveySettled {
+  readonly runId: string
+  readonly ask: SurveyAsk
+  /** Who asked: every survey of one launch carries that launch's signal, a hand-over's re-admission one of its own. */
+  readonly asker: AbortSignal
+  readonly askedAt: number
+  readonly startedAt: number
+  /** The survey's end, or the caller's when it left first. */
+  readonly endedAt: number
+}
 const surveySettled = channel('lab.fork.survey_settled')
 
 /** One survey and the callers still waiting for it; it is aborted once none is. */
@@ -295,8 +308,9 @@ function leaveLane(lane: SurveyLane, survey: SharedSurvey): void {
 async function nextForkSurvey(
   { exec }: Pick<ForkIo, 'exec'>,
   input: IsolatedForkInput,
+  ask: SurveyAsk,
 ): Promise<ForkIsolationSurvey> {
-  const { signal } = input
+  const { runId, signal } = input
   signal.throwIfAborted()
   const askedAt = performance.now()
   const lane = surveyLaneOf(exec, input)
@@ -322,21 +336,26 @@ async function nextForkSurvey(
   } finally {
     signal.removeEventListener('abort', leave)
     const { startedAt, endedAt } = survey
-    if (startedAt !== null)
-      surveySettled.publish({
-        runId: input.runId,
-        surveyWaitMs: startedAt - askedAt,
-        surveyRunMs: (endedAt ?? performance.now()) - startedAt,
-      })
+    if (startedAt !== null) {
+      const share = { askedAt, startedAt, endedAt: endedAt ?? performance.now() }
+      const record: ForkSurveySettled = { runId, ask, asker: signal, ...share }
+      surveySettled.publish(record)
+    }
   }
 }
 
 /** Whether an isolated fork of `primary` may launch now ({@link surveyForkIsolation}). */
-export async function admitIsolatedFork(
+export const admitIsolatedFork = (
   io: ForkIo,
   input: IsolatedForkInput,
+): Promise<IsolatedForkAdmission> => admission(io, input, 'launch')
+
+async function admission(
+  io: ForkIo,
+  input: IsolatedForkInput,
+  ask: SurveyAsk,
 ): Promise<IsolatedForkAdmission> {
-  const survey = await nextForkSurvey(io, input)
+  const survey = await nextForkSurvey(io, input, ask)
   if (survey.kind === 'admitted') return survey
   console.warn(`[lab] fork of ${input.primary.name} refused: ${survey.detail}`)
   const finding =
@@ -351,7 +370,7 @@ export async function findForkIsolation(
   io: Pick<ForkIo, 'exec'>,
   input: IsolatedForkInput,
 ): Promise<S0Finding> {
-  const survey = await nextForkSurvey(io, input)
+  const survey = await nextForkSurvey(io, input, 'attestation')
   switch (survey.kind) {
     case 'admitted':
       return { kind: 'forkable' }
@@ -384,7 +403,7 @@ export async function readmitIsolatedFork(
   input: IsolatedForkInput,
   peers: readonly PgForkBridgePeer[],
 ): Promise<ForkReadmission> {
-  const again = await admitIsolatedFork(io, input)
+  const again = await admission(io, input, 'readmission')
   if (again.kind === 'unavailable') return forkRefusal(checkoutFaultOf(again.reason), again.detail)
   return isDeepStrictEqual(again.peers, peers)
     ? { kind: 'admitted' }
