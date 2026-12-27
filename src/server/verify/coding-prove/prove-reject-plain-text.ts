@@ -16,6 +16,7 @@ import type {
   RoundRejectFacts,
   SlotVarianceGapFacts,
   StoredTwinParityDrift,
+  TenancyTopologyGapFacts,
   TwinRequestFingerprint,
 } from './prove-reject-facts-types.ts'
 
@@ -141,6 +142,19 @@ function twinDriftHint({ dimension, probe, twin }: StoredTwinParityDrift): Plain
   }
 }
 
+/** `null` for an observed cross-tenant denial: the fact itself names the tenancy oracle to run. */
+function tenancyTopologyHint(f: TenancyTopologyGapFacts): PlainRejectHint | null {
+  if (f.pivot.gap !== 'same_tenant_not_cross_tenant') return null
+  const peers = f.peers.length > 0 ? ` (${f.peers.join(', ')})` : ''
+  return {
+    diagnosis:
+      `${f.probePersona} and same-tenant peer${peers} share tenant ${f.probeTenant ?? 'unknown'}, so cross-tenant ` +
+      'isolation does not apply. Pivot immediately to intra_tenant_rbac on existing seeded records without mutating ' +
+      'team or role membership.',
+    exampleId: null,
+  }
+}
+
 /** The plain-English reading of one typed host fact (`null`: its settlement hint already says it). */
 export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | null {
   switch (fact.kind) {
@@ -154,6 +168,8 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
       return conservationHint(fact)
     case 'stored_twin_parity_drift':
       return twinDriftHint(fact)
+    case 'tenancy_topology_gap':
+      return tenancyTopologyHint(fact)
     case 'role_premise_gap':
     case 'grant_veto':
     case 'object_binding_gap':
@@ -162,7 +178,6 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
     case 'baseline_readback_unbound':
     case 'readback_shape_diff':
     case 'control_or_budget_gap':
-    case 'tenancy_topology_gap':
     case 'field_scope_claim_gap':
     case 'causal_transition_gap':
     case 'causal_read_unarmed':

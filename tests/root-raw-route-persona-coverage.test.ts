@@ -188,6 +188,7 @@ const OPEN: RouteCoverageFacts = {
     surfaceRow('POST /api/gamma', { sources: ['declared_spec'] }),
   ],
   anchoredDirs: ['src/admin/'],
+  unvisitedDirs: [],
 }
 
 describe('Root dynamic observation: raw route summary, remaining wall time, free finish_scan', () => {

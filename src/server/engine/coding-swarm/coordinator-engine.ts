@@ -260,6 +260,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     })
     const { routeLedger, refusedWrites } = ctx
     const { sourceRoutes } = ctx.ledger
+    const liveSourceDirs = readLiveSourceDirs(srt.repo?.rootDir ?? null, counter)
     const rounds = new RunRoundLedger({
       srt,
       liveness: ctx.liveness,
@@ -269,6 +270,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       provesRun: ctx.provesRun,
       counter,
       anchoredDirs: () => sourceRoutes.anchoredDirs(),
+      liveSourceDirs: () => liveSourceDirs,
       wireIndexFile: () => wireIndexFile,
       spillRouteCoverage: () => orchestrator.spillRouteCoverage(),
     })
@@ -297,7 +299,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       failRun,
     })
     pool = p
-    const liveSourceDirs = readLiveSourceDirs(srt.repo?.rootDir ?? null, counter)
     const orchestrator = new RootOrchestrator({
       cfg,
       board: ctx.board,

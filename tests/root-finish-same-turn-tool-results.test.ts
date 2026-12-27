@@ -63,7 +63,7 @@ function harness(spendUsd = 0.1) {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     surfaceTally: () => ledger.tally(),
-    routeCoverage: () => ({ ...ledger.coverage(), anchoredDirs: [] }),
+    routeCoverage: () => ({ ...ledger.coverage(), anchoredDirs: [], unvisitedDirs: [] }),
     spendUsd: () => spendUsd,
     elapsedSec: () => 30,
     counter: name => void counters.push(name),

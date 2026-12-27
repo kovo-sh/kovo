@@ -1,7 +1,7 @@
 /**
- * The Root's fan-out opening and the `unvisited_dirs=<N>` scalar beside `anchored_dirs=<A>/<T>` (hermetic, `$0`):
- *   (a) the scalar is `max(0, total - anchored)`, `unknown` without a file in the checkout and `0` on a black-box run;
- *   (b) it is one number, never a directory list, and the coverage file pointer still rides every footer delta;
+ * The Root's fan-out opening and the `unvisited_dirs=<N> (<dir>, ...)` fact beside `anchored_dirs=<A>/<T>` (hermetic, `$0`):
+ *   (a) the count is the live directories no anchor names, `unknown` without a file in the checkout and `0` on a black-box run;
+ *   (b) it names every such directory, sorted and unclipped, and the coverage file pointer still rides every footer delta;
  *   (c) the opening tail is one line that fans out per module / route family and refills slots; the head is run-invariant.
  */
 import assert from 'node:assert/strict'
@@ -35,6 +35,8 @@ import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
 
 const POINTER = 'route_coverage=/kovo-shared/route-coverage.json'
 
+const dirs = (n: number): string[] => Array.from({ length: n }, (_, i) => `src/m${i + 10}/`)
+
 const facts = (anchoredDirs: AnchoredDirShare): RootFooterFacts => ({
   budgetUsd: 10,
   spendUsd: 0,
@@ -62,17 +64,23 @@ const facts = (anchoredDirs: AnchoredDirShare): RootFooterFacts => ({
 describe('unvisited_dirs=<N>', () => {
   test('renders right beside anchored_dirs with the exact remainder', () => {
     const cases: readonly (readonly [AnchoredDirShare, string])[] = [
-      [{ anchored: 3, total: 40 }, 'anchored_dirs=3/40 unvisited_dirs=37'],
-      [{ anchored: 40, total: 40 }, 'anchored_dirs=40/40 unvisited_dirs=0'],
-      [{ anchored: 5, total: 2 }, 'anchored_dirs=5/2 unvisited_dirs=0'],
-      [{ anchored: 0, total: 0 }, 'anchored_dirs=0/0 unvisited_dirs=0'],
-      [{ anchored: 1, total: null }, 'anchored_dirs=1/unknown unvisited_dirs=unknown'],
+      [
+        { anchored: 3, total: 40, unvisited: dirs(37) },
+        `anchored_dirs=3/40 unvisited_dirs=37 (${dirs(37).join(', ')})`,
+      ],
+      [{ anchored: 40, total: 40, unvisited: [] }, 'anchored_dirs=40/40 unvisited_dirs=0'],
+      [{ anchored: 5, total: 2, unvisited: [] }, 'anchored_dirs=5/2 unvisited_dirs=0'],
+      [{ anchored: 0, total: 0, unvisited: [] }, 'anchored_dirs=0/0 unvisited_dirs=0'],
+      [
+        { anchored: 1, total: null, unvisited: null },
+        'anchored_dirs=1/unknown unvisited_dirs=unknown',
+      ],
     ]
     for (const [share, text] of cases)
       assert.ok(renderRootFooter(facts(share)).includes(` ${text} route_ledger=`), text)
   })
 
-  test('counts a real checkout; a black-box run reads 0', t => {
+  test('names the unvisited directories of a real checkout; a black-box run reads 0', t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-unvisited-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     for (const path of ['main.js', 'src/a/x.js', 'src/b/y.js']) {
@@ -80,25 +88,30 @@ describe('unvisited_dirs=<N>', () => {
       writeFileSync(join(root, path), 'run()\n')
     }
     const live = readLiveSourceDirs(root, name => assert.fail(name))
-    assert.equal(renderUnvisitedDirs(anchoredDirShareOf(['src/a/'], live)), 'unvisited_dirs=2')
+    const text = 'unvisited_dirs=2 (./, src/b/)'
+    assert.equal(renderUnvisitedDirs(anchoredDirShareOf(['src/a/'], live)), text)
     const footer = renderRootFooter(facts(anchoredDirShareOf(['src/a/'], live)))
-    for (const dir of ['src/a', 'src/b']) assert.equal(footer.includes(dir), false, dir)
+    assert.ok(footer.includes(` anchored_dirs=1/3 ${text} route_ledger=`), footer)
+    assert.equal(footer.includes('src/a'), false, 'an anchored directory is not listed')
     const blackBox = readLiveSourceDirs(null, name => assert.fail(name))
     assert.equal(renderUnvisitedDirs(anchoredDirShareOf([], blackBox)), 'unvisited_dirs=0')
   })
 
-  test('is one scalar segment; a delta restates it on change only and always keeps the coverage pointer', () => {
-    const segments = rootFooterSegments(facts({ anchored: 1, total: 9 }))
+  test('is one segment; a delta restates it on change only and always keeps the coverage pointer', () => {
+    const segments = rootFooterSegments(facts({ anchored: 1, total: 9, unvisited: dirs(8) }))
     assert.deepEqual(
       segments.filter(s => s.key === 'unvisited_dirs').map(s => s.text),
-      ['unvisited_dirs=8'],
+      [`unvisited_dirs=8 (${dirs(8).join(', ')})`],
     )
     const left = 'left=$10.00 (100%) / 300s'
     const { state } = renderRootFooterDelta(segments, FRESH_ROOT_FOOTER)
     assert.equal(renderRootFooterDelta(segments, state).text, `${left} ${POINTER}`)
     assert.equal(
-      renderRootFooterDelta(rootFooterSegments(facts({ anchored: 2, total: 9 })), state).text,
-      `${left} anchored_dirs=2/9 unvisited_dirs=7 ${POINTER}`,
+      renderRootFooterDelta(
+        rootFooterSegments(facts({ anchored: 2, total: 9, unvisited: dirs(7) })),
+        state,
+      ).text,
+      `${left} anchored_dirs=2/9 unvisited_dirs=7 (${dirs(7).join(', ')}) ${POINTER}`,
     )
   })
 
