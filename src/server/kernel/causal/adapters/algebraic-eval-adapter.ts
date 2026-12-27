@@ -10,14 +10,15 @@
  *  - citation custody: every cited exchange id resolves to exactly one ledger arm (`arm_uncited`, `ledger_duplicate`);
  *  - clock custody: every ledger span sits on one epoch, is canonical decimal with `start < end`, and no reading
  *    repeats (one strictly monotonic host clock never returns a reading twice: `span_not_monotonic`);
- *  - the shared raw-echo veto (`rawExpressionEchoExplainsOutput`): a challenge response whose echo of the expression
- *    explains the answer is never an evaluation witness (`raw_expression_echoed`), on its body and on the raw and
- *    percent-decoded `Location` a redirect outcome credits.
+ *  - the operand-echo veto ({@link showsBothOperands}): a challenge response that shows both host-minted operands beside
+ *    the answer is a calculator's layout, never an evaluation witness (`raw_expression_echoed`). It reads the numbers,
+ *    not the sent spelling, anywhere in the body or a recorded `Location`: an app may trim, space or unwrap the formula.
  * {@link evalResponseOutcomeOf} is the one fold from a recorded response to the effect's closed outcome allowlist.
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
+import { decodeHtmlCharRefs } from '../../../core/http/html-char-refs.ts'
 import { authDenialOf, methodRewritingRedirectStatus } from '../../../protocol/wire-outcome.ts'
-import { rawExpressionEchoExplainsOutput } from '../../support/compute-expr-wire.ts'
+import { echoViews } from '../../support/compute-expr-wire.ts'
 import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../../support/typed-outcome.ts'
 import { decodeComponentOrNull, wireHeaderValues } from '../../wire-leaves.ts'
 import {
@@ -180,6 +181,32 @@ function answerOf(ch: AlgebraicChallenge): string | null {
   }
 }
 
+/** The decimal digits of `text` in order: one reading of a number under any digit grouping or per-digit markup. */
+function digitsOf(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length; i++) if (isDigit(text.charCodeAt(i))) out += text[i]
+  return out
+}
+
+/**
+ * The response shows both operands, in any order, spelling or encoding (raw, HTML references, percent, JSON). Hex
+ * operands are read outside the answer's own occurrences, since a concatenation answer holds both.
+ */
+function showsBothOperands(
+  seen: EvalArm,
+  op: AlgebraicOp,
+  operands: Extract<HostOperands, { readonly kind: 'host_minted' }>,
+  answer: string,
+): boolean {
+  const locations = seen.response.kind === 'whole' ? seen.response.locations : []
+  const decimal = op === 'mul' || op === 'add'
+  const readings = [...evalEchoPlanes(seen), ...locations]
+    .flatMap(p => [...new Set([p, decodeHtmlCharRefs(p, 'text')])])
+    .flatMap(echoViews)
+    .map(v => (decimal ? digitsOf(v) : v.toLowerCase().split(answer).join(' ')))
+  return [operands.left, operands.right].every(n => readings.some(r => r.includes(n)))
+}
+
 const deliveryIds = (d: CitedEvalDelivery): ArmId[] =>
   d.kind === 'stored' ? [d.store, d.render] : [d.arm]
 const twinIds = (t: CitedTwin): ArmId[] => (t.kind === 'observed' ? deliveryIds(t.delivery) : [])
@@ -254,8 +281,7 @@ export function settleAlgebraicEvalRound(round: AlgebraicEvalRound): AlgebraicEv
     const answer = answerOf(c)
     if (o.kind !== 'host_minted' || answer === null) return spec('operands_not_host_minted')
     const seen = c.delivery.kind === 'stored' ? c.delivery.render : c.delivery.arm
-    const expr = c.prefix + o.left + c.separator + o.right + c.suffix
-    if (evalEchoPlanes(seen).some(p => rawExpressionEchoExplainsOutput(p, expr, answer)))
+    if (showsBothOperands(seen, c.op, o, answer))
       return fail('causal_effect_unwitnessed', 'raw_expression_echoed', 'redraw_host_entropy')
   }
   return verdict

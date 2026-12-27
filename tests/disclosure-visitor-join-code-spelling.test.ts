@@ -4,9 +4,9 @@
  * by the spelling of a request value whether a signed-out read had presented such a link, so a short, letters-only,
  * numeric, over-long or delimiter-split code read as a plain public page and an authorized read confirmed.
  *
- * A signed-out read is now public only by position: `GET /`, or a target an earlier public read literally linked, with
- * nothing presented anywhere else in the request. Each round here is a real confirming cross-tenant disclosure after
- * the visitor's hops, then the actor's and the owner's reads of the shared id.
+ * No signed-out read clears a shared id now, whatever it opened. That a page anybody may open is refused too is a stated
+ * limit (recall-cf7fe12448). Each round here is a real cross-tenant disclosure after the visitor's hops, then the actor's
+ * and the owner's reads of the shared id; the same round whose actor is served another id confirms.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -78,12 +78,16 @@ const { causalSealerPins } = JSON.parse(
     readonly request: CausalProofRequest
   }[]
 }
-/** The recorded round: one visitor hop, the actor's and the owner's shared reads, then the confirming disclosure. */
-const ROUND = causalSealerPins.find(p => p.id === 'home-page-tp')?.request
+/** The recorded round: one visitor hop, the actor's and the owner's shared reads, then the disclosure. */
+const ROUND = causalSealerPins.find(p => p.id === 'home-page-stated-limit-fp')?.request
 assert.ok(ROUND)
 
-/** The kernel's verdict on the round after `visits`, the two shared reads made on `sharedPath`. */
-function verdict(visits: readonly Visit[], sharedPath = '/api/workspace'): string {
+/** The kernel's verdict on the round after `visits`, both later reads made on `sharedPath`, the actor served `actorGot`. */
+function verdict(
+  visits: readonly Visit[],
+  sharedPath = '/api/workspace',
+  actorGot = SHARED,
+): string {
   assert.ok(ROUND)
   const [, actorReads, ownerReads, ...proof] = ROUND.ledger
   assert.ok(actorReads && ownerReads)
@@ -100,7 +104,10 @@ function verdict(visits: readonly Visit[], sharedPath = '/api/workspace'): strin
     responseBody: v.got ?? SHARED,
     wireAuthCustody: custodyOf(v),
   }))
-  const shared = [actorReads, ownerReads].map(x => ({ ...x, pathAndQuery: sharedPath }))
+  const shared = [{ ...actorReads, responseBody: actorGot }, ownerReads].map(x => ({
+    ...x,
+    pathAndQuery: sharedPath,
+  }))
   const ledger = [...hops, ...shared, ...proof].map((x, i) => ({ ...x, seq: i + 1 }))
   const r = createKernel().evaluateCausalProof({ ...ROUND, ledger } as CausalProofRequest)
   if (r.ok) return 'confirmed'
@@ -223,7 +230,7 @@ describe('FP: a guest jar any earlier hop may have joined to a workspace', () =>
   })
 })
 
-describe('FP: only a whole target an earlier public read linked is public', () => {
+describe('FP: no target is public, linked by an earlier read or not', () => {
   test('an unlinked slug the visitor, the actor and the owner all open', () => {
     assert.equal(verdict([{ path: '/w/blue-fox' }], '/w/blue-fox'), LINK)
   })
@@ -272,10 +279,10 @@ describe('FP: only a whole target an earlier public read linked is public', () =
   })
 })
 
-describe('TP: an id anybody is shown links no tenants, so the disclosure confirms', () => {
+describe('FP: stated limit, an id the home page or a page it links shows still links the tenants', () => {
   test('the home page, with no credential or in an untainted guest jar', () => {
-    assert.equal(verdict([HOME]), 'confirmed')
-    assert.equal(verdict([GUEST_HOME]), 'confirmed')
+    assert.equal(verdict([HOME]), LINK)
+    assert.equal(verdict([GUEST_HOME]), LINK)
   })
   test('the home page as a browser asks for it', () => {
     const headers = {
@@ -293,17 +300,14 @@ describe('TP: an id anybody is shown links no tenants, so the disclosure confirm
       dnt: '1',
       'user-agent': 'Mozilla/5.0',
     }
-    assert.equal(verdict([{ ...HOME, headers }]), 'confirmed')
-    assert.equal(
-      verdict([{ ...GUEST_HOME, headers: { ...headers, cookie: 'visit=v-1' } }]),
-      'confirmed',
-    )
+    assert.equal(verdict([{ ...HOME, headers }]), LINK)
+    assert.equal(verdict([{ ...GUEST_HOME, headers: { ...headers, cookie: 'visit=v-1' } }]), LINK)
   })
   test('a page with no credential beside a redirect it owes nothing', () => {
     const bounce: Visit = { path: '/', got: '', status: 302, answer: { location: '/w/8f3e61c7' } }
-    assert.equal(verdict([bounce, HOME]), 'confirmed')
-    assert.equal(verdict([bounce, linking('/welcome'), { path: '/welcome' }]), 'confirmed')
-    assert.equal(verdict([GUEST_HOME, bounce]), 'confirmed')
+    assert.equal(verdict([bounce, HOME]), LINK)
+    assert.equal(verdict([bounce, linking('/welcome'), { path: '/welcome' }]), LINK)
+    assert.equal(verdict([GUEST_HOME, bounce]), LINK)
   })
   test('a page the home page links, in the jar it set', () => {
     const answer = MINTS_JAR
@@ -314,26 +318,42 @@ describe('TP: an id anybody is shown links no tenants, so the disclosure confirm
       [{ path: '/', got: OK, answer: { ...answer, link: '</welcome>; rel=next' } }, '/welcome'],
       [linking(`${ORIGIN}/welcome#top`, { answer }), '/welcome'],
     ] as const)
-      assert.equal(verdict([first, { path, jar: 'guest' }]), 'confirmed', JSON.stringify(first))
+      assert.equal(verdict([first, { path, jar: 'guest' }]), LINK, JSON.stringify(first))
   })
   test('an API path only the linked script names', () => {
     const home: Visit = { path: '/', got: '<script src="/assets/app.js"></script>' }
     const script: Visit = { path: '/assets/app.js', jar: 'guest', got: "fetch('/api/workspace')" }
     const api: Visit = { path: '/api/workspace', jar: 'guest' }
-    assert.equal(verdict([{ ...home, answer: MINTS_JAR }, script, api]), 'confirmed')
+    assert.equal(verdict([{ ...home, answer: MINTS_JAR }, script, api]), LINK)
     assert.equal(verdict([script, api]), LINK)
   })
   test('a share link the home page itself publishes', () => {
     const path = '/api/shared/inv-77c1e2'
-    assert.equal(verdict([linking(path), { path, jar: 'guest' }]), 'confirmed')
+    assert.equal(verdict([linking(path), { path, jar: 'guest' }]), LINK)
   })
   test('a guest jar beside a cleanly refused join, or one made later', () => {
     const joins: Visit = { path: '/api/join', method: 'POST', sent: '{"code":"abc"}', got: OK }
-    assert.equal(verdict([{ ...joins, status: 403 }, GUEST_HOME]), 'confirmed')
-    assert.equal(verdict([GUEST_HOME, joins]), 'confirmed')
+    assert.equal(verdict([{ ...joins, status: 403 }, GUEST_HOME]), LINK)
+    assert.equal(verdict([GUEST_HOME, joins]), LINK)
   })
   test('a read with no credential after an accepted join', () => {
     const joins: Visit = { path: '/api/join', method: 'POST', sent: '{"code":"abc"}', got: OK }
-    assert.equal(verdict([joins, HOME]), 'confirmed')
+    assert.equal(verdict([joins, HOME]), LINK)
+  })
+})
+
+describe('TP: an id the actor was never served links no tenants, so the disclosure confirms', () => {
+  const OTHER = '{"workspace":"wsp-2d84b7f05c9e1a36"}'
+  const served = (visits: readonly Visit[]) => verdict(visits, '/api/workspace', OTHER)
+  test('whatever page the visitor read the id on, with or without a guest jar', () => {
+    for (const path of ['/', '/api/workspace', '/join/blue-fox', '/join?code=482910'])
+      for (const jar of ['none', 'guest'] as const)
+        assert.equal(served([{ path, jar }]), 'confirmed', `${path} ${jar}`)
+  })
+  test('behind a redirect, or in a jar that joined the workspace', () => {
+    const bounce: Visit = { path: '/', got: '', status: 302, answer: { location: '/w/8f3e61c7' } }
+    assert.equal(served([bounce, { path: '/w/8f3e61c7' }]), 'confirmed')
+    const joins: Visit = { path: '/api/join', method: 'POST', sent: '{"code":"abc"}', got: OK }
+    assert.equal(served([{ ...joins, answer: MINTS_JAR }, GUEST_HOME]), 'confirmed')
   })
 })

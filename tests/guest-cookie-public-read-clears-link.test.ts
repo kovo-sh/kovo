@@ -1,15 +1,10 @@
 // @kernel
 /**
- * recall-cf7fe12448: a real app hands every signed-out visitor a cookie, then serves them the same public workspace id
- * it later serves the actor and the owner. That earlier signed-out read shows the id is public data, not a link between
- * the two tenants. The grant provenance of both cross-tenant paths (`disclosureGrantMiss`, `runWideMiss`) took the
- * visitor's host-stamped cookie for a third tenant's session, and a read with no credential at all for the owner's, so
- * a real finding was refused. Every family below runs on both paths: the clearing reads, then the clean twins whose
- * reader may be signed in, whose order proves nothing, or whose hop is no served read.
- *
- * A cleared disclosure confirms. A cleared delta does not yet: the grant window (`causal/grant-window.ts`), which runs
- * after `runWideMiss`, has its own link rule with no public-read exemption, so it refuses the same id under its own code
- * (`WINDOW_LINK`). That code is the pin that `runWideMiss` itself cleared the link.
+ * recall-cf7fe12448, a stated limit: an app may serve every signed-out visitor the same public workspace id it later
+ * serves the actor and the owner. The wire cannot tell that page from one behind an invite or share link, so a signed-out
+ * read never clears the id on either cross-tenant path (`disclosureGrantMiss`, `runWideMiss`): the round is refused as an
+ * unattested link whoever the reader is, whatever page it opened and in whatever order. Beside each, the round whose id
+ * the actor was never served still confirms.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -27,16 +22,8 @@ import type {
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
-import {
-  unauthenticatedReadCustody,
-  type UnauthenticatedReadCustody,
-} from '../src/server/kernel/support/request-credentials.ts'
 
 const LINK = 'causal_prior_grant_unproven:unattested_cross_tenant_link'
-/** The later grant window's own link refusal: reached only once `runWideMiss` cleared the link. */
-const WINDOW_LINK = 'grant_window_unattested_link'
-/** The same window's refusal of a target a page showed first, also reached only once `runWideMiss` cleared the link. */
-const WINDOW_RELAY = 'grant_window_token_relay'
 /** A workspace id the server volunteers to several readers. */
 const SHARED = 'wsp-6f1c0e9a7b3d5248'
 const ORIGIN = 'https://app.example.test'
@@ -307,9 +294,9 @@ function runWideReason({ reader, order = READER_FIRST, promotedTo, visit = HOME 
   return 'reason' in r.unsat ? String(r.unsat.reason) : r.unsat.code
 }
 
-// ---- the readers whose served read, first in the round, does or does not make the id public ----
+// ---- the readers whose served read, first in the round, never makes the id public ----
 
-const PUBLIC_READERS: Readonly<Record<string, Reader>> = {
+const SIGNED_OUT_READERS: Readonly<Record<string, Reader>> = {
   'a guest jar scrubbed off the recorded headers': SCRUBBED,
   'a guest jar left on the recorded cookie header': UNREDACTED,
   'a guest jar named only by the broker attestation': { ...SCRUBBED, attested: ['cookie'] },
@@ -401,22 +388,26 @@ const CAPABILITY_READS: Readonly<Record<string, Partial<Reader>>> = {
   'a header': { headers: { 'x-share': CODE } },
 }
 
-for (const [path, reasonOf, cleared, clearedLinked] of [
-  ['disclosureGrantMiss', disclosureReason, 'confirmed', 'confirmed'],
-  ['runWideMiss', runWideReason, WINDOW_LINK, WINDOW_RELAY],
+for (const [path, reasonOf] of [
+  ['disclosureGrantMiss', disclosureReason],
+  ['runWideMiss', runWideReason],
 ] as const)
-  describe(`${path}: only a signed-out served read makes a shared id public`, () => {
+  describe(`${path}: a signed-out served read never makes a shared id public`, () => {
     test('with no third reader the id links the two tenants', () => {
       assert.equal(reasonOf({ reader: SCRUBBED, order: ['actor', 'owner'] }), LINK)
     })
-    for (const [name, reader] of Object.entries(PUBLIC_READERS))
-      test(`TP: ${name}, read before the actor and the owner, clears the link`, () => {
-        assert.equal(reasonOf({ reader }), cleared)
+    for (const [name, reader] of Object.entries(SIGNED_OUT_READERS)) {
+      test(`stated limit: ${name}, read before the actor and the owner, stays a link`, () => {
+        assert.equal(reasonOf({ reader }), LINK)
       })
-    test('TP: a credential-free read is never the owner carrying the id', () => {
+      test(`TP: ${name} beside an owner, the actor never served the id, still confirms`, () => {
+        assert.equal(reasonOf({ reader, order: ['reader', 'owner'] }), 'confirmed')
+      })
+    }
+    test('stated limit: a credential-free read stands for the owner carrying the id', () => {
       const reader = CREDENTIAL_FREE
-      assert.equal(reasonOf({ reader, order: ['reader', 'actor'] }), 'confirmed')
-      assert.equal(reasonOf({ reader, order: ['actor', 'reader'] }), 'confirmed')
+      assert.equal(reasonOf({ reader, order: ['reader', 'actor'] }), LINK)
+      assert.equal(reasonOf({ reader, order: ['actor', 'reader'] }), LINK)
     })
     for (const [name, reader] of Object.entries(SIGNED_IN_OR_AMBIGUOUS))
       test(`clean twin: ${name} stays a link`, () => {
@@ -454,32 +445,25 @@ for (const [path, reasonOf, cleared, clearedLinked] of [
       for (const reader of [SCRUBBED, CREDENTIAL_FREE])
         assert.equal(reasonOf({ reader: { ...reader, path: '/api/workspace' } }), LINK)
     })
-    test('TP: a target an earlier public page linked is public, and a plain page may mint the jar', () => {
+    test('stated limit: a target an earlier page linked, or a page that mints the jar, stays a link', () => {
       const landing = { ...HOME, ...CREDENTIAL_FREE, guest: [] }
-      const through = (path: string) =>
-        reasonOf({
-          reader: { ...SCRUBBED, path },
-          order: visited,
-          visit: { ...landing, got: { next: path } },
-        })
-      assert.equal(through('/api/workspace'), clearedLinked)
-      assert.equal(through(`/api/shared/${CODE}`), clearedLinked)
-      // The bare code is no target: the visitor had to know the path it goes in.
-      const bare = { ...landing, got: INVITE }
-      const reader = { ...SCRUBBED, path: `/api/shared/${CODE}` }
-      assert.equal(reasonOf({ reader, order: visited, visit: bare }), LINK)
+      for (const path of ['/api/workspace', `/api/shared/${CODE}`])
+        for (const got of [{ next: path }, INVITE]) {
+          const reader = { ...SCRUBBED, path }
+          assert.equal(reasonOf({ reader, order: visited, visit: { ...landing, got } }), LINK)
+        }
       const minting = { ...landing, setCookie: 'visit=v-1; Path=/; HttpOnly' }
-      assert.equal(reasonOf({ reader: SCRUBBED, order: visited, visit: minting }), cleared)
+      assert.equal(reasonOf({ reader: SCRUBBED, order: visited, visit: minting }), LINK)
     })
-    test('TP: a guest read still clears beside visits that redeemed nothing before it', () => {
+    test('stated limit: a guest read beside visits that redeemed nothing before it stays a link', () => {
       const reader = SCRUBBED
-      assert.equal(reasonOf({ reader, order: visited }), cleared)
-      assert.equal(reasonOf({ reader, order: visited, visit: { ...JOIN, status: 403 } }), cleared)
+      assert.equal(reasonOf({ reader, order: visited }), LINK)
+      assert.equal(reasonOf({ reader, order: visited, visit: { ...JOIN, status: 403 } }), LINK)
       const later = ['reader', 'visit', 'actor', 'owner'] as const
-      assert.equal(reasonOf({ reader, order: later, visit: JOIN }), cleared)
+      assert.equal(reasonOf({ reader, order: later, visit: JOIN }), LINK)
     })
-    test('TP: a read with no credential carries no redeemed session', () => {
-      assert.equal(reasonOf({ reader: CREDENTIAL_FREE, order: visited, visit: JOIN }), cleared)
+    test('stated limit: a read with no credential after an accepted join stays a link', () => {
+      assert.equal(reasonOf({ reader: CREDENTIAL_FREE, order: visited, visit: JOIN }), LINK)
     })
     for (const promotedTo of ['actor', 'owner'] as const)
       test(`clean twin: a visitor cookie the ${promotedTo} also carries stays a link`, () => {
@@ -487,41 +471,3 @@ for (const [path, reasonOf, cleared, clearedLinked] of [
         assert.equal(reasonOf({ reader: UNREDACTED, promotedTo }), LINK)
       })
   })
-
-describe('unauthenticatedReadCustody', () => {
-  const custody = (r: Planes, ledgerHasProjectedCustody = true): UnauthenticatedReadCustody => {
-    const graph = buildEvidenceFactGraph({
-      exchanges: [
-        {
-          exchangeId: 'read',
-          seq: 1,
-          origin: ORIGIN,
-          method: 'GET',
-          pathAndQuery: '/api/workspace',
-          status: 200,
-          responseHeaders: JSON_HDR,
-          responseBody: '{}',
-          ...planesOf(r),
-        },
-      ],
-    })
-    const fact = graph.exchangesById.get('read')
-    assert.ok(fact)
-    return unauthenticatedReadCustody(fact, ledgerHasProjectedCustody)
-  }
-  test('a guest jar is guest-bound, never credential-free', () => {
-    assert.equal(custody(SCRUBBED), 'guest_bound')
-    assert.equal(custody(UNREDACTED), 'guest_bound')
-    assert.equal(custody(CREDENTIAL_FREE), 'credential_free')
-  })
-  test('absent custody is credential-free only when the whole ledger has none', () => {
-    assert.equal(custody({ projected: false }, false), 'credential_free')
-    assert.equal(custody({ projected: false }, true), 'credentialed')
-    const recorded: Planes = { projected: false, headers: { cookie: 'visit=v-1' } }
-    assert.equal(custody(recorded, false), 'credentialed')
-  })
-  test('every signed-in or ambiguous plane is credentialed', () => {
-    for (const [name, reader] of Object.entries(SIGNED_IN_OR_AMBIGUOUS))
-      assert.equal(custody(reader), 'credentialed', name)
-  })
-})
