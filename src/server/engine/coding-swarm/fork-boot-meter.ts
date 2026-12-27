@@ -10,6 +10,7 @@ import { subscribe } from 'node:diagnostics_channel'
 import type { CheckedOutForkEntropy, ForkNeed } from '../../core/ports/fork-entropy.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
+import { registerRunDisposer } from '../../run-disposers.ts'
 import type { ForkSurveySettled } from '../../runtime/lab/lab-fork-pg-route.ts'
 import type {
   ForkCheckoutPurpose,
@@ -29,7 +30,12 @@ export type ForkCheckoutSettled = {
   readonly surveyWaitMs?: number
   readonly surveyRunMs?: number
 } & (
-  | ({ readonly outcome: 'delivered' } & Pick<ProveForkUniverse, 'forkId' | 'servedFrom'>)
+  | ({
+      readonly outcome: 'delivered'
+      readonly forkGrade: CheckedOutForkEntropy['kind']
+      /** How long the VM clone took to restore (absent: no VM clone was served under this `forkId`). */
+      readonly restoreMs?: number
+    } & Pick<ProveForkUniverse, 'forkId' | 'servedFrom'>)
   | { readonly outcome: 'refused'; readonly reason: ProveForkRefusal }
   /** It threw; `aborted` when its round or run ended first. */
   | { readonly outcome: 'failed' | 'aborted' }
@@ -45,6 +51,29 @@ const checkoutSurveys = new AsyncLocalStorage<CheckoutSurveys>()
 subscribe('lab.fork.survey_settled', message => {
   checkoutSurveys.getStore()?.settled?.push(message as ForkSurveySettled) // the channel's one publisher
 })
+
+type VmCloneRestore = { readonly runId: string; readonly restoreMs: number }
+
+/** Restores of served VM clones no checkout took yet, by `forkId`; a clone nobody takes goes with its run. */
+const cloneRestores = new Map<string, VmCloneRestore>()
+
+// A clone may be restored as a standby, long before and outside the context of the checkout it serves.
+subscribe('lab.fork.vm_clone_served', message => {
+  const { forkId, runId, restoreMs } = message as VmCloneRestore & { readonly forkId: string } // its one publisher
+  cloneRestores.set(forkId, { runId, restoreMs })
+})
+registerRunDisposer('fork-boot-meter:clone-restores', runId => {
+  for (const [forkId, restore] of cloneRestores)
+    if (restore.runId === runId) cloneRestores.delete(forkId)
+})
+
+/** The restore time of `forkId`'s clone, handed out once. */
+function takeRestoreMs(forkId: string): Pick<VmCloneRestore, 'restoreMs'> | null {
+  const restore = cloneRestores.get(forkId)
+  if (restore === undefined) return null
+  cloneRestores.delete(forkId)
+  return { restoreMs: restore.restoreMs }
+}
 
 /**
  * The split of the checkout's own surveys. Its context also holds those of every launch it set off, and only a
@@ -124,7 +153,8 @@ export class ForkBootMeter {
           if (out.kind === 'forked') {
             const { forkId, servedFrom, entropy } = out.fork
             this.#latestMs.set(entropy.kind, wait.waitMs)
-            this.#onSettled({ ...wait, outcome: 'delivered', forkId, servedFrom })
+            const grade = { forkGrade: entropy.kind, ...takeRestoreMs(forkId) }
+            this.#onSettled({ ...wait, outcome: 'delivered', forkId, servedFrom, ...grade })
           } else this.#onSettled({ ...wait, outcome: 'refused', reason: out.reason })
           return out
         },
