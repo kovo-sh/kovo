@@ -28,7 +28,10 @@ import {
 import { differentialCookiePairs } from '../../../proof-kernel/control-legitimacy.ts'
 import type { MintedCanaryInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
-import { walkJsonLeavesBounded } from '../../support/bounded-json-walk.ts'
+import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  walkJsonLeavesBounded,
+} from '../../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../../support/decoded-request-plane.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
@@ -307,14 +310,33 @@ const jsonUnescaped = (run: string): string => {
   return typeof read === 'string' ? read : run
 }
 
-/** Whether an answer shows `value` in any spelling: raw, or out of JSON escapes, HTML references or CSV quotes. */
-const shows = (text: string, value: string): boolean =>
-  [
-    text,
-    text.replace(JSON_ESCAPES, jsonUnescaped),
-    decodeHtmlWireCharRefs(text),
-    text.replaceAll('""', '"'),
-  ].some(t => holds(t, value))
+/** The escape layers an answer may wrap a value in, each undone in one pass. A pass that changes a text shortens it. */
+const UNWRAP_LAYER: readonly ((text: string) => string)[] = [
+  text => text.replace(JSON_ESCAPES, jsonUnescaped),
+  decodeHtmlWireCharRefs,
+  text => text.replaceAll('""', '"'),
+]
+
+/**
+ * Whether an answer shows `value` in any spelling: raw, or under JSON escapes, HTML references and CSV quotes nested in
+ * any order (rendered HTML inside a JSON string). Each reading is searched, not only the last: the value may itself hold
+ * an escape. Every caller rejects on `true`, so an answer nested past the registered depth ceiling counts as showing it;
+ * the deepest reading is opened first, so a body of nothing but nested escapes meets that ceiling at once.
+ */
+function shows(text: string, value: string): boolean {
+  const seen = new Set([text])
+  const open = [{ text, depth: 0 }]
+  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+    if (next.depth > KERNEL_JSON_WALK_MAX_DEPTH || holds(next.text, value)) return true
+    for (const unwrap of UNWRAP_LAYER) {
+      const inner = unwrap(next.text)
+      if (seen.has(inner)) continue
+      seen.add(inner)
+      open.push({ text: inner, depth: next.depth + 1 })
+    }
+  }
+  return false
+}
 
 // ---- Order, outcome and identity of a hop. ----
 
