@@ -37,7 +37,12 @@ import {
 import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import * as SC from '../../invariants/impact-step-custody.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
-import { leafVisitor, walkJsonBounded } from '../../support/bounded-json-walk.ts'
+import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  leafVisitor,
+  walkJsonBounded,
+  type JsonEntryDecision,
+} from '../../support/bounded-json-walk.ts'
 import { canaryByteForms, canaryByteView } from '../../support/canary-bytes.ts'
 import {
   clockSpanOf,
@@ -249,26 +254,40 @@ function mayHaveDelivered(
   )
 }
 
+const ACK_KEY = /^(?:ok|received|processed|accepted|success)$/i
+const ACK_POSITIVE = /^(?:true|processed|accepted|received)$/i
+/** A value under an {@link ACK_KEY} that does not affirm it. A positive count and an object (walked) state neither. */
+const deniesAck = (v: unknown): boolean => {
+  if (typeof v === 'number') return !(v > 0)
+  if (typeof v === 'string') return !ACK_POSITIVE.test(v)
+  return v === false || v === null || v === undefined
+}
+
 /**
  * The accepted delivery's response states it was processed. Read through the sealed step reading: a response that
- * repeats a JSON key or was cut has no single reading and acknowledges nothing.
+ * repeats a JSON key or was cut has no single reading and acknowledges nothing. c60-33679baab8: a receiver may
+ * acknowledge a delivery it dropped (`{ received: true, processed: false }`), so one denial anywhere, or a response too
+ * large to walk whole, acknowledges nothing either. An array denies when it is empty or any element does.
  */
 export function webhookAcknowledged(step: ImpactStep): boolean {
-  const visit = (value: unknown, depth: number): boolean => {
-    if (depth > 4 || !value || typeof value !== 'object') return false
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      if (
-        /^(?:ok|received|processed|accepted|success)$/i.test(key) &&
-        (child === true ||
-          (typeof child === 'string' && /^(?:true|processed|accepted|received)$/i.test(child)))
-      )
-        return true
-      if (visit(child, depth + 1)) return true
-    }
-    return false
-  }
   const reading = readStepJson(step)
-  return reading.kind === 'parsed' && visit(reading.value, 0)
+  if (reading.kind !== 'parsed') return false
+  let [sawPositive, sawNegation] = [false, false]
+  const onEntry = (key: string, value: unknown): JsonEntryDecision => {
+    if (!ACK_KEY.test(key)) return 'descend'
+    const stated: unknown[] = Array.isArray(value)
+      ? value.flat(KERNEL_JSON_WALK_MAX_DEPTH)
+      : [value]
+    sawNegation = stated.length === 0 || stated.some(deniesAck)
+    if (sawNegation) return 'halt'
+    if (value === true || typeof value === 'string') sawPositive = true
+    return 'descend'
+  }
+  const walk = walkJsonBounded(
+    reading.value,
+    leafVisitor(() => undefined, { onEntry }),
+  )
+  return walk.kind === 'complete' && sawPositive && !sawNegation
 }
 
 /** An id-named key (`id`, `event_id`, `uuid`, ...). */
