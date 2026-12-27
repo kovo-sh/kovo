@@ -1,7 +1,8 @@
 /**
  * `terminal` custody builder (`layer: verify`, synchronous, zero sends), also the settlement of an unrouted oracle no
  * per-oracle module claims (`prepared-arm-settlement.ts` `settleTerminalArm`): the same-surface revocation mode settles
- * through causal kernel `evaluateCausalProof` (`prove-temporal-revocation-settlement.ts`), a cross-site browser route
+ * through causal kernel `evaluateCausalProof` (`prove-temporal-revocation-settlement.ts`), a planted
+ * v8 round through its persona-bounded causal adapter (`prove-v8-adapter-wiring.ts`), a cross-site browser route
  * through its per-oracle handler over the round's `kovo.crossSite` recordings (`prove-cross-site-settlement.ts`),
  * `economic_conservation` race twins through the live conservation producer (`prove-conservation-producer.ts`), every
  * other round through the terminal / OOB fallback (`prove-terminal-settlement.ts`) and `judgeKernelWithKis`. Every
@@ -21,11 +22,16 @@ import type { ProofRoundEnvelope } from '../../prove-round-envelope.ts'
 import { roundProbeOf, type RoundExecutionResult } from '../../prove-round-state.ts'
 import { settleTemporalSameSurface } from '../../prove-temporal-revocation-settlement.ts'
 import { settleTerminalFallback } from '../../prove-terminal-settlement.ts'
+import {
+  settlePersonaBoundedRound,
+  type PreparedPersonaBounded,
+} from '../../prove-v8-adapter-wiring.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
 /** Which settlement the host prepared the round for, with the OOB custody a fallback round is judged under. */
 export type TerminalEvidence =
   | { readonly kind: 'temporal_same_surface' }
+  | { readonly kind: 'v8_persona_bounded'; readonly round: PreparedPersonaBounded }
   | { readonly kind: 'cross_site'; readonly drained: CrossSiteRoundDrain }
   | { readonly kind: 'live_conservation' }
   | { readonly kind: 'oob_attestation'; readonly attestation: ProveOobRoundAttestation }
@@ -40,6 +46,8 @@ export const settle: ProjectorSettle<TerminalEvidence> = ({
   switch (prepared.kind) {
     case 'temporal_same_surface':
       return settleTemporalSameSurface(core, state, input)
+    case 'v8_persona_bounded':
+      return settlePersonaBoundedRound(core, envelope, prepared.round)
     case 'cross_site':
       return settleCrossSiteRound(core, state, input, prepared.drained)
     case 'live_conservation':
