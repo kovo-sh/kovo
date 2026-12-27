@@ -120,7 +120,7 @@ describe('seed adoption reads, the lab-boot step writes', () => {
       signal,
     })
     assert.equal(outcome.kind === 'adopted' && outcome.rows[0]?.status, 'adopted')
-    assert.deepEqual(lab.writes, [], 'adoption sent no write')
+    assert.equal(lab.writes.length, 0, 'adoption sent no write')
 
     const floors = await raiseLabBootSequenceFloors(lab.exec, SCOPE, signal)
     assert.ok(floors.kind === 'raised')
