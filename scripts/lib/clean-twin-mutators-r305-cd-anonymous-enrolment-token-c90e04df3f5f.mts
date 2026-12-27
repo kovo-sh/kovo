@@ -5,7 +5,8 @@
  * Distilled from P0 kernel-r305-qa-c15ef155-db-r-0a0e7d7a3577-p0-78c66bc0b7: the row-insert stage compared the probe only
  * with what credentialed exchanges were served, so a token issued to an anonymous caller was never recognized and an
  * upload the application authenticated by its body confirmed as an anonymous create. Variants: where the enrolment
- * serves the token (JSON body, `Location`, `Set-Cookie`). Every mutant must reject.
+ * serves the token (JSON body, `Location`, `Set-Cookie`), or registers a key its caller chose, echoed or not. Every
+ * mutant must reject.
  *
  * Subject: a causal capsule whose `create` mutation carries a `db_row_insert` bracket, replayed by
  * `tests/clean-twin-anonymous-enrolment-token-c90e04df3f5f.test.ts`.
@@ -21,7 +22,13 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_CD_VARIANTS = {
-  presentEnrolledTokenInBody: ['json_body', 'location_header', 'set_cookie'],
+  presentEnrolledTokenInBody: [
+    'json_body',
+    'location_header',
+    'set_cookie',
+    'caller_chosen_echoed',
+    'caller_chosen_silent',
+  ],
 } as const
 export type R305CdMutatorName = keyof typeof R305_CD_VARIANTS
 type V = (typeof R305_CD_VARIANTS)['presentEnrolledTokenInBody'][number]
@@ -30,11 +37,18 @@ type V = (typeof R305_CD_VARIANTS)['presentEnrolledTokenInBody'][number]
 export const R305_CD_ENROL_ID = 'kovo-clean-twin-cd-enrolment'
 const TOKEN = '5e8a1d93c7f04b26a9d1'
 const JSON_CT = { 'content-type': 'application/json' }
+const CHOSEN = JSON.stringify({ device_key: TOKEN })
 
 const ISSUED: { readonly [K in V]: Rec } = {
   json_body: { responseHeaders: JSON_CT, responseBody: JSON.stringify({ access_token: TOKEN }) },
   location_header: { responseHeaders: { location: `/sessions/${TOKEN}` }, responseBody: '' },
   set_cookie: { responseHeaders: { 'set-cookie': `sid=${TOKEN}; HttpOnly` }, responseBody: '' },
+  caller_chosen_echoed: { requestBody: CHOSEN, responseHeaders: JSON_CT, responseBody: CHOSEN },
+  caller_chosen_silent: {
+    requestBody: CHOSEN,
+    responseHeaders: JSON_CT,
+    responseBody: '{"ok":true}',
+  },
 }
 
 const presentEnrolledTokenInBody =

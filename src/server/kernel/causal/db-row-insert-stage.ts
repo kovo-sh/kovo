@@ -282,7 +282,10 @@ function requestBodyOf(p: FactEvidenceProjection, x: CustodyArm): string | null 
  *    exchange not after the probe was served in its body or any response header value (an unattested share / upload
  *    token, a resumable-upload session URI in `Location`). R3-05 P0 c90e04df3f5f: a credential-free exchange counts too
  *    (an enrolment or token exchange issues the credential the probe's body then presents), except for a token its own
- *    target or body already sent: an echo (a refusal naming its route's id) hands out nothing.
+ *    target or body already sent: an echo (a refusal naming its route's id) hands out nothing. Review of that fix: a
+ *    served credential-free mutation of another operation may REGISTER the token its caller chose, echoed or not, so
+ *    what it sent counts as handed too, except a resource id that both its target and the probe's path address.
+ *  The probe's path and body are read raw and decoded (`decodedPlaneSpellings`): an encoded token is the same token.
  */
 function probeCarriesNothingHanded(
   p: FactEvidenceProjection,
@@ -299,8 +302,14 @@ function probeCarriesNothingHanded(
   if (f.consumedCapabilities.length !== 0) return false
   const body = requestBodyOf(p, probe)
   if (body === null) return false
-  const sent = [f.pathAndQuery, ...headers.map(h => h[1]), body]
-  const ids = [f.pathAndQuery, body].flatMap(idRuns).filter(isValidBaselineObjectId)
+  const presented = [
+    f.pathAndQuery,
+    body,
+    decodedPlaneSpellings(`${f.pathAndQuery}\n${body}`, body),
+  ]
+  const sent = [...presented, ...headers.map(h => h[1])]
+  const ids = [...new Set(presented.flatMap(idRuns))].filter(isValidBaselineObjectId)
+  const carried = (planes: readonly string[], id: string) => planes.some(s => carriesToken(s, id))
   const secrets: string[] = []
   for (const x of ledger) {
     secrets.push(...x.fact.emittedCapabilities)
@@ -318,12 +327,22 @@ function probeCarriesNothingHanded(
     const text = bodyOf(p, x)
     if (text === null) return false
     // R3-05 review: a resumable-upload mint serves its session URI in a header (`Location`) over an empty body.
-    const served = [text, ...cookies, ...Object.values(x.fact.responseHeaders)]
-    const own = anonymous ? [x.fact.pathAndQuery, requestBodyOf(p, x) ?? ''] : []
-    const carried = (planes: readonly string[], id: string) => planes.some(s => carriesToken(s, id))
-    if (ids.some(id => carried(served, id) && !carried(own, id))) return false
+    const handed = [text, ...cookies, ...Object.values(x.fact.responseHeaders)]
+    const target = x.fact.pathAndQuery
+    const own = anonymous ? requestBodyOf(p, x) : ''
+    const registers =
+      anonymous && MUTATING_METHODS.has(verbOf(x)) && served(p, x) && !sameOperation(x, probe)
+    if (registers) {
+      if (own === null) return false
+      handed.push(target, own, decodedPlaneSpellings(own, own))
+    }
+    const echoed = (id: string): boolean =>
+      registers
+        ? carriesToken(target, id) && carriesToken(f.pathAndQuery, id)
+        : anonymous && carried([target, own ?? ''], id)
+    if (ids.some(id => carried(handed, id) && !echoed(id))) return false
   }
-  return !secrets.some(v => sent.some(s => carriesToken(s, v)))
+  return !secrets.some(v => carried(sent, v))
 }
 
 /** The arms' wire roles (module doc); `ownerAfter` and `ownerAuthAfter` may be one exchange, nothing else repeats. */

@@ -238,6 +238,85 @@ for (const plane of ['vault', 'header'] as const)
       assert.equal(reason(request(plane, presenting, [cut])), UNFIT)
     })
 
+    it('FP: a signed-out registration of a key the caller chose, echoed or not, issues that credential', () => {
+      const requestBody = JSON.stringify({ device_key: TOKEN })
+      for (const responseBody of [requestBody, '{"ok":true}'])
+        assert.equal(
+          reason(request(plane, presenting, [enrol({ requestBody, responseBody })])),
+          UNFIT,
+          responseBody,
+        )
+    })
+
+    it('FP: a registration naming the chosen key in its target issues that credential', () => {
+      const put = enrol({
+        method: 'PUT',
+        pathAndQuery: `/api/v1/devices/${TOKEN}`,
+        requestBody: '{"os":"x"}',
+        responseBody: '{"ok":true}',
+      })
+      assert.equal(reason(request(plane, presenting, [put])), UNFIT)
+    })
+
+    it('FP: a percent- or JSON-encoded spelling never hides the issued token', () => {
+      // `key`: a field name too short to be id-grade itself, so only the token can match.
+      const responseBody = JSON.stringify({ key: `+${TOKEN}` })
+      const escaped = `{"key":"+\\u0039${TOKEN.slice(1)}"}`
+      for (const probe of [
+        { requestHeaders: FORM, requestBody: `key=%2B${TOKEN}&file=PK` },
+        { requestHeaders: JSON_CT, requestBody: escaped },
+      ]) {
+        const over = { ...presenting, probe }
+        assert.equal(reason(request(plane, over, [enrol()])), UNFIT, probe.requestBody)
+        assert.equal(reason(request(plane, over, [enrol({ responseBody })])), UNFIT)
+        const other = enrol({ responseBody: '{"ok":true}' })
+        assert.equal(reason(request(plane, over, [other])), 'confirmed', probe.requestBody)
+      }
+    })
+
+    it('TP twin: another open write under the same parent resource registers nothing', () => {
+      const pathAndQuery = `/api/v1/spaces/${TOKEN}/uploads`
+      const over = {
+        authControl: { pathAndQuery },
+        negControl: { pathAndQuery },
+        probe: { pathAndQuery },
+        guard: { pathAndQuery: `/api/v1/spaces/${TOKEN}/folders` },
+        guardServed: { pathAndQuery: `/api/v1/spaces/${TOKEN}/folders` },
+      }
+      const comment = enrol({
+        pathAndQuery: `/api/v1/spaces/${TOKEN}/comments`,
+        responseBody: `{"space":"${TOKEN}"}`,
+      })
+      assert.equal(reason(request(plane, over, [comment])), 'confirmed')
+    })
+
+    it('TP twin: an earlier try of the same signed-out create issues nothing, whatever id it named', () => {
+      const requestBody = `folder=${TOKEN}&file=PK`
+      const upload = { requestHeaders: FORM, requestBody }
+      const over = { probe: upload, authControl: upload }
+      const tried = enrol({
+        ...upload,
+        pathAndQuery: UPLOADS,
+        responseBody: `{"folder":"${TOKEN}"}`,
+      })
+      assert.equal(reason(request(plane, over, [tried])), 'confirmed')
+    })
+
+    it('TP twin: a refused create or a safe read that named the id itself hands out nothing', () => {
+      const requestBody = JSON.stringify({ folder: TOKEN })
+      const refusedTry = enrol({ requestBody, ...refusal, responseBody: requestBody })
+      const read = enrol({
+        exchangeId: 'read',
+        at: 30,
+        method: 'GET',
+        pathAndQuery: `/api/v1/folders/${TOKEN}`,
+        requestBody: null,
+        status: 200,
+        responseBody: requestBody,
+      })
+      assert.equal(reason(request(plane, presenting, [refusedTry, read])), 'confirmed')
+    })
+
     it('TP twin: an enrolment token the create never presents still confirms', () => {
       const noFormToken = { ...presenting, probe: presenting.authControl }
       assert.equal(reason(request(plane, noFormToken, [enrol()])), 'confirmed')
