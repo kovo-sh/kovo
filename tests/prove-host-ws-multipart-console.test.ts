@@ -280,7 +280,9 @@ test('console.* is buffered, keeps target tokens readable, and is bounded by the
     assert.match(flood.consoleLines.at(-1)!, /console line\(s\) dropped/)
     assert.ok(counters.includes('coding_prove.console_line_dropped'))
 
-    const big = await host.runExploreScript({ script: `await kovo.user('anonymous').fetch('/api/big')` })
+    const big = await host.runExploreScript({
+      script: `await kovo.user('anonymous').fetch('/api/big')`,
+    })
     assert.ok(
       Buffer.byteLength(big.exchanges[0]!.preview) <= PROVE_SCRIPT_IO_BUDGETS.previewBytes + 32,
     )

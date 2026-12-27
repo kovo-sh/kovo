@@ -207,7 +207,8 @@ describe('secondary_fk_write on a small-int FK: a served attach is an open polic
 })
 
 /** The script tags the PROBER's denied read of the afterRead route as beforeRead; the owner's served read stays untagged. */
-const VICTIM_BEFORE = "const before = await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');"
+const VICTIM_BEFORE =
+  "const before = await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');"
 const proberBeforeScript = (victimServed = true) => {
   const s = script()
   assert.ok(s.includes(VICTIM_BEFORE))

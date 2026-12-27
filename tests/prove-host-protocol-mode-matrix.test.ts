@@ -324,11 +324,7 @@ const CELLS: readonly Cell[] = [
   {
     name: 'REST JSON read (query id)',
     mode: 'read',
-    script: readScript(
-      restSetup,
-      'created.item.id',
-      `'/api/item?id=' + encodeURIComponent(id)`,
-    ),
+    script: readScript(restSetup, 'created.item.id', `'/api/item?id=' + encodeURIComponent(id)`),
   },
   {
     name: 'REST JSON write (PATCH path id)',

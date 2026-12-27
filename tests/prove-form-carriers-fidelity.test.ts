@@ -131,7 +131,9 @@ describe('user.fetch form carriers', { skip: LINKEDOM_MISSING }, () => {
     ['form', 'new TextEncoder()'],
   ] as const) {
     it(`a non-plain object at ${key} (${value.split('(')[0]}) fails closed, never an empty carrier`, async () => {
-      const { out, sent } = await run(`await kovo.user('alice').fetch('/x', { method: 'POST', ${key}: ${value} })`)
+      const { out, sent } = await run(
+        `await kovo.user('alice').fetch('/x', { method: 'POST', ${key}: ${value} })`,
+      )
       assert.equal(out.reasonCode, 'sandbox_api_misuse')
       assert.match(
         out.hint ?? '',

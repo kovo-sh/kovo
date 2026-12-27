@@ -9,8 +9,7 @@ import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-
 
 type Preflight = typeof import('../src/server/verify/coding-prove/prove-ts-preflight.ts')
 
-const CLEAN =
-  "const alice = kovo.user('alice');\nawait kovo.probe(() => alice.fetch('/a'));"
+const CLEAN = "const alice = kovo.user('alice');\nawait kovo.probe(() => alice.fetch('/a'));"
 const SCRIPTS = {
   clean: CLEAN,
   /** The clean script changed by one member name: an SDK misuse. */

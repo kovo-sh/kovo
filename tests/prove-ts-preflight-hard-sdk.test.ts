@@ -94,7 +94,9 @@ describe('1. malformed SDK calls are refused in 0 broker hops', () => {
     const bad = await host.runExploreScript({ script: `kovo.htttp('alice', '/x')` })
     assert.equal(bad.error?.reasonCode, 'sandbox_api_misuse', JSON.stringify(bad))
     assert.deepEqual(sent, [])
-    const good = await host.runExploreScript({ script: `(await kovo.user('alice').fetch('/x')).status` })
+    const good = await host.runExploreScript({
+      script: `(await kovo.user('alice').fetch('/x')).status`,
+    })
     assert.equal(good.returnValue, 200, JSON.stringify(good.error))
     assert.deepEqual(sent, ['alice GET /x'])
   })

@@ -45,7 +45,9 @@ describe('user.fetch response view fails fast on missing members', () => {
   })
 
   it('an invalid kovo.bind call shape is sandbox_api_misuse with the bind signature', async () => {
-    const out = await run(`const r = await kovo.user('alice').fetch('/api/x')\nkovo.bind('probe', r)`)
+    const out = await run(
+      `const r = await kovo.user('alice').fetch('/api/x')\nkovo.bind('probe', r)`,
+    )
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
     assert.match(out.hint ?? '', /kovo\.bind: expected one plain object\. Usage: kovo\.bind\(/)
   })
