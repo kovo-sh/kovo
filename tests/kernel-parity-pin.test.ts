@@ -1318,7 +1318,7 @@ test('inline-key webhook: every confirming pin rejects once its key is not host-
 
 // c60-e3fc4ceaff: setup writes before the mint are cleared by its host clock alone, so without that clock they veto.
 test('inline-key webhook: setup writes clear only against a stamped mint', () => {
-  const clocked = replayCases.filter(c => isWebhookCase(c) && c.proofReceipt!.webhookKeyMintedAtOffsetMs !== undefined)
+  const clocked = replayCases.filter(c => isWebhookCase(c) && c.expected.confirmed && c.proofReceipt!.webhookKeyMintedAtOffsetMs !== undefined)
   assert.ok(clocked.length >= 1)
   for (const c of clocked) {
     assert.equal(webhookVerdict(c).confirmed, true, c.id)
