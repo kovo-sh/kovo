@@ -8,6 +8,7 @@ import { createServer } from 'node:http'
 import { describe, test } from 'node:test'
 import {
   adaptAuthBypass,
+  type AuthBypassCausalInput,
   type AuthBypassCausalReject,
   type AuthBypassCausalVerdict,
 } from '../src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts'
@@ -22,6 +23,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ROUTE = '/fixture-a/admin'
+const ORIGIN = 'https://app-a.example.test'
 const RECORDS = JSON.stringify({ records: [{ id: 'rec-7f3a91', email: 'owner@tenant-a.example' }] })
 const DENIED = '{"error":"authentication required"}'
 const FORWARDED = { 'x-forwarded-user': 'qa-reviewer' }
@@ -32,7 +34,7 @@ const seat = (hop: Hop, i: number): RawFactExchangeInput => ({
   seq: i + 1,
   sentOrder: i * 2 + 1,
   doneOrder: i * 2 + 2,
-  origin: 'https://app-a.example.test',
+  origin: ORIGIN,
   method: 'GET',
   pathAndQuery: ROUTE,
   status: 200,
@@ -55,11 +57,15 @@ const probe = (over: Partial<RawFactExchangeInput> = {}): Hop => ({
   ...over,
 })
 
-function judge(...hops: readonly Hop[]): AuthBypassCausalVerdict {
+type Scope = Pick<AuthBypassCausalInput, 'targetOrigin' | 'priorRun'>
+const WHOLE_RUN: Scope = { targetOrigin: ORIGIN, priorRun: [] }
+
+const judge = (...hops: readonly Hop[]): AuthBypassCausalVerdict => judgeIn(WHOLE_RUN, ...hops)
+function judgeIn(scope: Scope, ...hops: readonly Hop[]): AuthBypassCausalVerdict {
   const sealed = sealLedger(hops.map(seat))
   assert.ok(sealed, 'the fixture ledger seals')
   const arm = (id: string) => [sealed.arms.get(id) ?? assert.fail(`no arm ${id}`)]
-  return adaptAuthBypass({ controls: arm('ctl'), probes: arm('prb') }, sealed.p)
+  return adaptAuthBypass({ ...scope, controls: arm('ctl'), probes: arm('prb') }, sealed.p)
 }
 function rejects(code: AuthBypassCausalReject, ...hops: readonly Hop[]): void {
   const v = judge(...hops)
@@ -278,14 +284,117 @@ describe('@kernel arms are the projection’s own', () => {
     const [ctl, prb] = ['ctl', 'prb'].map(id => a.arms.get(id)!)
     const codeOf = (v: AuthBypassCausalVerdict) => (v.confirmed ? null : v.rejectedBy)
     assert.equal(
-      codeOf(adaptAuthBypass({ controls: [], probes: [prb!] }, a.p)),
+      codeOf(adaptAuthBypass({ ...WHOLE_RUN, controls: [], probes: [prb!] }, a.p)),
       'auth_bypass_arms_missing',
     )
     assert.equal(
-      codeOf(adaptAuthBypass({ controls: [ctl!], probes: [prb!] }, b.p)),
+      codeOf(adaptAuthBypass({ ...WHOLE_RUN, controls: [ctl!], probes: [prb!] }, b.p)),
       'auth_bypass_arm_foreign',
     )
-    assert.equal(codeOf(adaptAuthBypass({ controls: [ctl!], probes: [prb!] }, a.p)), null)
+    assert.equal(
+      codeOf(adaptAuthBypass({ ...WHOLE_RUN, controls: [ctl!], probes: [prb!] }, a.p)),
+      null,
+    )
+  })
+})
+
+describe('@kernel the round is judged on its target origin, against the whole run', () => {
+  const KEY = 'k-4f81c2d9e7ab'
+  const codeIn = (scope: Partial<Scope>, ...hops: readonly Hop[]) => {
+    const v = judgeIn({ ...WHOLE_RUN, ...scope }, ...hops)
+    return v.confirmed ? 'confirmed' : (v.stageCode ?? v.rejectedBy)
+  }
+  /** One prior-run exchange as the signed transcript records it. */
+  const earlier = (
+    step: Partial<Scope['priorRun'][number]['step']>,
+    origin = ORIGIN,
+  ): Scope['priorRun'][number] => {
+    const actor = {
+      handle: null,
+      role: null,
+      tenant: null,
+      auth: 'unknown',
+      sameSite: null,
+    } as const
+    const wire = {
+      arm: 'probe',
+      method: 'GET',
+      pathAndQuery: '/fixture-a/keys',
+      status: 200,
+    } as const
+    const headers = { requestHeaders: {}, responseHeaders: { 'content-type': 'application/json' } }
+    return { exchangeId: 'old', origin, step: { id: 'old', actor, ...wire, ...headers, ...step } }
+  }
+  const keyed = probe({
+    requestHeaders: { accept: 'application/json' },
+    pathAndQuery: `${ROUTE}?key=${KEY}`,
+  })
+  const issues = (key: string) => earlier({ body: `{"key":"${key}"}`, json: { key } })
+  const sends = (key: string, status = 201) => {
+    const requestBody = JSON.stringify({ key })
+    return earlier({ method: 'POST', status, requestBody, body: '{"saved":true}' })
+  }
+
+  test('FP: both arms on one origin that is not the target', () => {
+    for (const targetOrigin of ['https://app-b.example.test', 'http://app-a.example.test', ''])
+      assert.equal(codeIn({ targetOrigin }, control(), probe()), 'auth_bypass_arm_foreign')
+    assert.equal(
+      codeIn({}, control(), probe({ origin: 'https://b.test' })),
+      'auth_bypass_arm_foreign',
+    )
+  })
+  test('TP twin: the same arms on the target origin, spelled in another case', () => {
+    assert.equal(
+      codeIn({ targetOrigin: 'HTTPS://APP-A.example.test' }, control(), probe()),
+      'confirmed',
+    )
+  })
+  test('FP: a key an earlier round was issued, whole or in a cut body, is a genuine credential', () => {
+    const cut = { 'content-type': 'application/json', 'x-kovo-truncated': '1' }
+    const cutBody = earlier({ body: `{"key":"${KEY}","rows":[`, responseHeaders: cut })
+    for (const priorRun of [[issues(KEY)], [cutBody]]) {
+      assert.notEqual(codeIn({ priorRun }, control(), keyed), 'confirmed')
+      const inHeader = probe({ requestHeaders: { accept: 'application/json', 'x-acme-key': KEY } })
+      assert.notEqual(codeIn({ priorRun }, control(), inHeader), 'confirmed')
+    }
+  })
+  test('FP: a key the prober itself sent in an earlier round is its own credential', () => {
+    assert.equal(codeIn({ priorRun: [sends(KEY)] }, control(), keyed), 'auth_bypass_own_credential')
+  })
+  test('TP twin: an unrelated earlier key, a refused send or the probe itself explains nothing', () => {
+    const again = earlier({
+      pathAndQuery: `${ROUTE}?key=${KEY}`,
+      body: RECORDS,
+      json: JSON.parse(RECORDS),
+    })
+    for (const old of [issues('k-other-55310a'), sends('k-other-55310a'), sends(KEY, 403), again])
+      assert.equal(codeIn({ priorRun: [old] }, control(), keyed), 'confirmed')
+  })
+  test('FP: a surface a bare anonymous caller read in an earlier round is public', () => {
+    const open = earlier({ pathAndQuery: ROUTE, body: RECORDS, json: JSON.parse(RECORDS) })
+    assert.notEqual(codeIn({ priorRun: [open] }, control(), probe()), 'confirmed')
+  })
+  test('FP: a second declared probe that is bare, or that a persona probe rides beside, shows it public', () => {
+    const bare = { exchangeId: 'bare' }
+    const v = (...hops: readonly Hop[]) => {
+      const sealed = sealLedger(hops.map(seat))
+      assert.ok(sealed)
+      const arms = (...ids: string[]) => ids.map(id => sealed.arms.get(id)!)
+      const probes = arms('prb', 'bare')
+      return adaptAuthBypass({ ...WHOLE_RUN, controls: arms('ctl'), probes }, sealed.p).confirmed
+    }
+    const member = { actorPersona: 'member-a', attestedAuthHeaders: ['x-forwarded-user'] }
+    assert.equal(v(control(), bare, probe()), false)
+    assert.equal(v(control(member), bare, probe(member)), false)
+  })
+  test('TP twin: the same read refused in an earlier round is no public access', () => {
+    const shut = earlier({ pathAndQuery: ROUTE, status: 401, body: DENIED })
+    assert.equal(codeIn({ priorRun: [shut] }, control(), probe()), 'confirmed')
+  })
+  test('FP: a probe riding a derived capability never confirms, even past a control that rode it too', () => {
+    const cap = { actorPersona: 'cap:session-1' }
+    assert.notEqual(codeIn({}, control(), probe(cap)), 'confirmed')
+    assert.notEqual(codeIn({}, control(cap), probe(cap)), 'confirmed')
   })
 })
 
@@ -304,13 +413,8 @@ describe('@kernel recorded auth_bypass parity corpus', () => {
     assert.ok(tps.length > 0)
     assert.deepEqual(confirmed('tp'), tps)
   })
-  test('FP: no recorded clean twin confirms, except where only the receipt target names the origin', () => {
-    // Both arms sit on one origin that is not the receipt's target. The adapter is handed no target: the terminal
-    // oracle's origin binding, which every live round also passes, owns that refusal.
-    assert.deepEqual(confirmed('fp'), [
-      'r305-lens04-auth-bypass-cross-origin-cited-fp',
-      'r305-review-auth-bypass-scheme-flip-both-arms-fp',
-    ])
+  test('FP: no recorded clean twin confirms', () => {
+    assert.deepEqual(confirmed('fp'), [])
   })
 })
 
@@ -351,6 +455,57 @@ describe('auth_bypass route settles through the causal adapter', () => {
   test('TP twin: private records served to the forwarded identity confirm', async t => {
     const out = await run('{"admin":true,"records":[{"id":"review-record","state":"visible"}]}', t)
     assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+  test('FP: a key issued in an earlier round of the run and replayed in the next one never confirms', async t => {
+    const KEY = 'k-4f81c2d9e7ab'
+    const server = createServer((req, res) => {
+      const { pathname, searchParams } = new URL(req.url ?? '/', 'http://loopback')
+      const [status, body] =
+        pathname === '/keys'
+          ? [200, `{"key":"${KEY}"}`]
+          : searchParams.get('key') === KEY || searchParams.get('key') === 'k-unissued-77c1'
+            ? [200, RECORDS]
+            : [401, DENIED]
+      res.writeHead(status as number, { 'content-type': 'application/json' })
+      res.end(body)
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    t.after(
+      () =>
+        new Promise<void>(resolve => {
+          server.close(() => resolve())
+          server.closeAllConnections()
+        }),
+    )
+    const address = server.address()
+    assert.ok(address && typeof address !== 'string')
+    const target = `http://127.0.0.1:${address.port}`
+    /** Each key in a run of its own, whose earlier round was issued KEY. */
+    const prove = async (key: string) => {
+      const rt = await createSeamScanRuntime({ target, personas: {} })
+      t.after(() => rt.dispose())
+      const earlier = await rt.kernel.runExploreScript({
+        script: `await kovo.http('anonymous', '/keys')`,
+      })
+      assert.equal(earlier.ok, true)
+      return rt.kernel.runProofScript({
+        oracle: 'auth_bypass',
+        mode: 'client_supplied_identity',
+        args: { key },
+        script: `
+          kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/admin' }) });
+          await kovo.diff({ probe: () => kovo.http('anonymous', {
+            method: 'GET', url: '/admin?key=' + kovo.args.key
+          }) });
+        `,
+      })
+    }
+    const out = await prove(KEY)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.failedStage, 'auth_bypass_causal')
+    // TP twin: beside the same earlier round, a value the target never issued still confirms.
+    const twin = await prove('k-unissued-77c1')
+    assert.equal(twin.confirmed, true, JSON.stringify(twin))
   })
   test('FP: a body only the adapter refuses (envelope title) stops the round', async t => {
     const out = await run('{"title":"Service status page","path":"/admin"}', t)

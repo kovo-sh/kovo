@@ -101,7 +101,7 @@ for (const c of CASES) {
       assert.equal(out.receiptId, undefined, 'rejected round has no confirmed receipt')
       assert.equal(
         out.failedStage,
-        'terminal_oracle',
+        'auth_bypass_causal',
         'rejected by the kernel oracle, not an evidence-binding gap',
       )
     }

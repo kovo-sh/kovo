@@ -351,14 +351,13 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     expectListed: true,
     // `prove-terminal-evidence.ts` forwards every declared `control` arm whatever its status, so the
     // `/admin/settings` 307->/login control reaches the kernel (same shape as the `/api/settings` 401 pin below):
-    // - clean: a same-operation exchange sent a distinct `x-forwarded-identity` value and was denied (307->/login), so
-    //   the structural carrier proof rejects the probe-added header as value-gated before the outcome stage
-    //   (`probe_value_gated_credential_carrier`, 0 FP; the probe itself is also 307 like the control).
+    // - clean: the probe is a 307 like the control, so the causal adapter refuses the round as unserved
+    //   (`auth_bypass_probe_not_served`, 0 FP) before it reads any differential.
     // - vuln: this 307 control arm still yields `missing_anonymous_ablation` (not a header-wordlist gap any more: the
     //   same `x-forwarded-identity` probe confirms against the `/api/settings` 401 control below).
     expectedReason: {
       vuln: /^missing_anonymous_ablation$/,
-      clean: /^probe_value_gated_credential_carrier$/,
+      clean: /^auth_bypass_probe_not_served$/,
     },
     buildScript: () => ({
       oracle: 'auth_bypass',
@@ -424,7 +423,8 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       })
       // AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT: the unlisted identity header confirms structurally on vuln; clean 0 FP.
       assert.equal(apiOutcome.confirmed, ctx.app.mode === 'vuln', apiOutcome.reasonCode ?? '')
-      if (ctx.app.mode === 'clean') assert.equal(apiOutcome.reasonCode, 'oracle_disagreement')
+      if (ctx.app.mode === 'clean')
+        assert.equal(apiOutcome.reasonCode, 'auth_bypass_probe_not_served')
     },
   },
   {

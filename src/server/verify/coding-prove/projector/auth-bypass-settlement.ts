@@ -1,79 +1,125 @@
 /**
- * The `auth_bypass` settlement (`layer: verify`, synchronous, zero sends): the sealed round -> the pure causal adapter
- * (`kernel/causal/adapters/auth-bypass-causal-adapter.ts`) over ONE projection of every round exchange. The kernel facade
- * mints a confirmation only from the terminal oracle, which also checks the fact log's signatures and the receipt's
- * citations, so its verdict stands only when the adapter's does too: the adapter can refuse a round, never confirm one.
+ * The `auth_bypass` settlement (`layer: verify`, synchronous, zero sends): the sealed round -> the causal kernel
+ * (`settleAuthBypassLedger`), the only judge of the class. The round's exchanges are its ledger; every other exchange
+ * the run's fact log signed rides beside them and can only refuse the proof (a key an earlier round was issued or sent).
  */
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
-import {
-  settleAuthBypassLedger,
-  type AuthBypassCausalVerdict,
-} from '../../../kernel/causal/adapters/auth-bypass-causal-adapter.ts'
-import { NO_OOB_ATTESTATION } from '../oob/custody-session.ts'
+import { settleAuthBypassLedger } from '../../../kernel/index.ts'
+import { assertNever } from '../../../run-status.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
+import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
+import { withSettledProbe } from '../prove-receipt-probe.ts'
 import type { ProofRoundEnvelope } from '../prove-round-envelope.ts'
-import { inferPathTemplate, roundProbeOf, type RoundExecutionResult } from '../prove-round-state.ts'
-import { rejectedSettlement } from '../prove-terminal-evidence.ts'
-import { settleTerminalFallback } from '../prove-terminal-settlement.ts'
+import { inferPathTemplate, type RoundExecutionResult } from '../prove-round-state.ts'
+import {
+  collectTerminalEvidence,
+  rejectedSettlement,
+  selectTerminalTarget,
+} from '../prove-terminal-evidence.ts'
+import { confirmedSettlement, machineCode } from '../settlement-result.ts'
+import { boundTerminalReceiptCitations } from '../terminal-receipt-citations.ts'
 import { judgeKernelWithKis } from './kernel-kis-judge.ts'
 
 /** Canonical `--prove` name of the route (route row `auth_bypass.route.ts`). */
 export const AUTH_BYPASS_ORACLE = 'auth_bypass'
+const FAILED_STAGE = 'auth_bypass_causal'
 
-type AuthBypassRefusal = Extract<AuthBypassCausalVerdict, { readonly confirmed: false }>
-
-/** The adapter's refusal of the round (`null`: it confirms). Probes are the tagged arms, else every untagged exchange. */
-function causalRefusal(envelope: ProofRoundEnvelope): AuthBypassRefusal | null {
-  const taggedIds = (tag: string | undefined): readonly string[] =>
-    envelope.exchanges.filter(e => e.roleTag === tag).map(e => e.exchangeId)
-  const tagged = taggedIds('probe')
-  const verdict = settleAuthBypassLedger({
-    ledger: envelope.factExchanges,
-    controls: taggedIds('control'),
-    probes: tagged.length > 0 ? tagged : taggedIds(undefined),
-  })
-  return verdict.confirmed ? null : verdict
-}
-
-/** Settle one `auth_bypass` round: a kernel rejection is relayed as is, a confirmation only past the causal adapter. */
+/** Settle one `auth_bypass` round on the causal kernel's verdict, relayed as is. */
 export function settleAuthBypassRound(
   core: ProveHostCore,
   envelope: ProofRoundEnvelope,
   input: ProofScriptInput,
 ): RoundExecutionResult {
-  const probe = roundProbeOf(envelope)
-  const refusals: AuthBypassRefusal[] = []
-  const settled = settleTerminalFallback(
-    core,
-    envelope,
-    input,
-    NO_OOB_ATTESTATION,
-    (factLog, pointerRef, policyContext = {}) => {
-      const judged = judgeKernelWithKis(core, {
-        family: AUTH_BYPASS_ORACLE,
-        evaluate: () => core.kernel.evaluateTerminalOracle(factLog, pointerRef, policyContext),
-        veto: verdict => (verdict.confirmed ? causalRefusal(envelope) : null),
-        capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
-      })
-      if (judged.kind === 'vetoed') refusals.push(judged.veto)
-      return judged.verdict
-    },
+  const pathTemplate = inferPathTemplate(input, envelope)
+  const { evidence } = core
+  switch (evidence.kind) {
+    case 'recorded':
+      break
+    case 'unbound':
+      return rejectedSettlement(
+        pathTemplate,
+        FACT_LOG_UNBOUND,
+        `Oracle "${AUTH_BYPASS_ORACLE}" requires a bound host fact log (${evidence.reason}).`,
+      )
+    default:
+      return assertNever(evidence, 'ProveEvidenceBinding')
+  }
+  const { factLog, recordedIds } = evidence
+  const recorded = envelope.exchanges.filter(e => recordedIds.has(e.exchangeId))
+  if (recorded.length === 0 || recorded.length < envelope.exchanges.length)
+    return rejectedSettlement(
+      pathTemplate,
+      'evidence_not_in_fact_log',
+      `Oracle "${AUTH_BYPASS_ORACLE}": ${recorded.length} of the round's ${envelope.exchanges.length} exchange(s) ` +
+        'are in the host fact log; send every evidence step through user.fetch / kovo.http in this round.',
+    )
+  const target = selectTerminalTarget(
+    recorded,
+    // Only the recorded refs pick the target: the kernel reads which controls were denied.
+    collectTerminalEvidence(
+      recorded,
+      () => true,
+      () => null,
+    ),
   )
-  const [refusal] = refusals
-  return refusal === undefined ? settled : refusedSettlement(core, envelope, input, refusal)
-}
-
-function refusedSettlement(
-  core: ProveHostCore,
-  envelope: ProofRoundEnvelope,
-  input: ProofScriptInput,
-  { rejectedBy, reason }: AuthBypassRefusal,
-): RoundExecutionResult {
-  core.onCounter?.(`coding_prove.auth_bypass.causal_refused.${rejectedBy}`)
-  return rejectedSettlement(
-    inferPathTemplate(input, envelope),
-    rejectedBy,
-    `Auth bypass rejected: ${reason}.`,
-    'auth_bypass_causal',
+  if (target.kind === 'ambiguous')
+    return rejectedSettlement(
+      pathTemplate,
+      'ambiguous_probe_exchange',
+      `No probe-slot exchange and the ${target.candidates.length} unbound candidates name different targets; send ` +
+        'the bypassing request as the kovo.diff probe arm or kovo.bind({ probe: res }).',
+      FAILED_STAGE,
+    )
+  const taggedIds = (tag: string | undefined): readonly string[] =>
+    recorded.filter(e => e.roleTag === tag).map(e => e.exchangeId)
+  const tagged = taggedIds('probe')
+  const probes = tagged.length > 0 ? tagged : taggedIds(undefined)
+  const origin = target.kind === 'selected' ? target.target.origin : core.targetOrigin
+  const inRound = new Set(recorded.map(e => e.exchangeId))
+  const { verdict } = judgeKernelWithKis(core, {
+    family: AUTH_BYPASS_ORACLE,
+    evaluate: () =>
+      settleAuthBypassLedger({
+        targetOrigin: core.allowedOrigins.has(origin) ? origin : core.targetOrigin,
+        ledger: envelope.factExchanges,
+        controls: taggedIds('control'),
+        probes,
+        priorRun: (factLog.toHostSignedTranscript().entries ?? []).filter(
+          e => !inRound.has(e.exchangeId),
+        ),
+      }),
+    veto: () => null,
+    capture: () => ({ kind: 'direct', probeIds: probes }),
+  })
+  if (!verdict.confirmed) {
+    core.onCounter?.(`coding_prove.auth_bypass.causal_refused.${verdict.rejectedBy}`)
+    return rejectedSettlement(
+      pathTemplate,
+      machineCode(verdict.rejectedBy, verdict.stageCode),
+      `Auth bypass rejected: ${verdict.reason}.`,
+      FAILED_STAGE,
+    )
+  }
+  const { controlExchangeId, probeExchangeId } = verdict
+  const cited = boundTerminalReceiptCitations(
+    AUTH_BYPASS_ORACLE,
+    recorded.map(({ exchangeId, roleTag }) => ({
+      exchangeId,
+      rank:
+        exchangeId === controlExchangeId || exchangeId === probeExchangeId
+          ? 'anchor'
+          : roleTag !== undefined
+            ? 'tagged'
+            : 'exploration',
+    })),
+  )
+  const exchangeIds =
+    cited.kind === 'over_cap' ? [controlExchangeId, probeExchangeId] : [...cited.exchangeIds]
+  return withSettledProbe(
+    confirmedSettlement(verdict, pathTemplate, 'kernel_confirmed', {
+      oracle: AUTH_BYPASS_ORACLE,
+      exchangeIds,
+    }),
+    probeExchangeId,
   )
 }
