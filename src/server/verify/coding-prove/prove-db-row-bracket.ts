@@ -55,7 +55,12 @@ import {
   type CounterSink,
   type PreProbeHop,
 } from './choreography/control-arm-builders.ts'
-import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
+import { ownerReadAnchorOf } from './support/prove-armer-helpers.ts'
+import {
+  carriesMutationCanary,
+  derivePersonaTenancy,
+} from './support/prove-exchange-custody-leaves.ts'
+import { isWireOk, isWireRefusedWrite } from './support/wire-reading.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
   actorUnresolved,
@@ -370,10 +375,22 @@ function supersededScopeOf(
 }
 
 /**
+ * Whether the HTTP canary plane, not the DB row diff, settles this probe: it carries the round's own mutation canary and
+ * the owner holds a served baseline read to compare a readback with. A peer replay sent first would land that very
+ * canary, so the probe would change nothing. A served owner canary alone never defers the peer: without a mutation
+ * canary (a flag write, a delete) the DB row diff is the plane that confirms, and the kernel requires its outsider.
+ */
+function httpCanaryPlaneSettles(state: RoundState, hop: PreProbeHop): boolean {
+  if (!carriesMutationCanary(state.canaries, hop.usedHandles)) return false
+  const anchor = ownerReadAnchorOf(state.exchanges, hop.persona)
+  return anchor.kind === 'held' && isWireOk(anchor.baseline)
+}
+
+/**
  * Bracket a probe hop's pre-probe window: `s0PreControl`, the round's own pre-probe arms (`arms`), the probe's
  * anonymous replay and its third-tenant peer replay (G1: the authenticated non-entitled outsider the kernel requires;
- * each adopted when an arm already sent that demand), then `s1PreProbe`. P27-KU1: an untagged authenticated write the
- * script may bind as its probe later opens the same bracket (`bracketOpenerOf`), and a later claimed probe hop, or a
+ * each adopted when an arm already sent that demand; no peer when `httpCanaryPlaneSettles`), then `s1PreProbe`.
+ * P27-KU1: an untagged authenticated write the script may bind as its probe later opens the same bracket (`bracketOpenerOf`), and a later claimed probe hop, or a
  * later untagged write after a clean `4xx`, supersedes it (`supersededScopeOf`) under a new control generation
  * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, a fork-dialed hop (`snapshotPortOn`), or a hop addressing no single foreign
  * planted, located or pre-seeded (`preSeededTargetOf`) row, or one whose table gives no third-tenant peer a row
@@ -500,8 +517,9 @@ export async function bracketDbRowPreWindow(
   )
   const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
+  const deferred = httpCanaryPlaneSettles(state, hop)
   const peerArm =
-    peer === null
+    peer === null || deferred
       ? null
       : await peerControlArm(
           state,
@@ -517,8 +535,9 @@ export async function bracketDbRowPreWindow(
           dispatch,
           onCounter,
         )
-  if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
-  else state.dbRowSnapshots.peerReplay = { arm: peerArm, dispatch }
+  if (deferred) core.onCounter?.('coding_prove.db_row_bracket.peer_deferred')
+  else if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
+  if (peerArm !== null) state.dbRowSnapshots.peerReplay = { arm: peerArm, dispatch }
   const controlArms = peerArm === null ? [arm] : [arm, peerArm]
   await runArmSandwich(state, { intent, arms: controlArms, onCounter }, dispatch)
   await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
@@ -645,8 +664,13 @@ export async function armDbRowDiffRequest(
     return { kind: 'unarmed', reason: 'db_bracket_probe_unbracketed' }
   const signal = effectiveRoundSignal(state.signal)
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
-  sealRoundMutationWitness(core, state, probe.exchangeId, () =>
-    originQuiesceOf(core, state, scope.cursor),
+  const controls = exchangesBetween(state, s0.endOrder, s1.startOrder)
+  const landed = controls.some(e => !isReplaySafeReadMethod(e.method) && !isWireRefusedWrite(e))
+  sealRoundMutationWitness(
+    core,
+    state,
+    { exchangeId: probe.exchangeId, controlWrites: landed ? 'may_have_landed' : 'all_refused' },
+    () => originQuiesceOf(core, state, scope.cursor),
   )
   // CE-7: an autonomous replay never seals a row disappearance (a background job may have deleted it in the window).
   const window = checkAutoReplayDbDiffWindow({
@@ -664,7 +688,6 @@ export async function armDbRowDiffRequest(
   const windowed =
     scope.slot === 'body_value' || bracketTargetRowOf(state, 's3Persist', scope.target) !== null
   if (own !== null && windowed) await sendPeerTransitionWindow(core, state, own, signal)
-  const controls = exchangesBetween(state, s0.endOrder, s1.startOrder)
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
   // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
