@@ -14,6 +14,7 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
+import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
@@ -24,9 +25,11 @@ import {
 } from '../support/host-order.ts'
 import { classifyErrorEnvelope } from '../../protocol/operation-ir.ts'
 import {
+  foldStatus,
   foldTranscriptEntryOutcome,
   outcomeIsAuthDenial,
   outcomeIsOk,
+  outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { bindEvidence, entryOperationRequirement } from '../support/evidence-binding.ts'
@@ -43,6 +46,7 @@ import {
   assertLegitimateControl,
   authBypassControlPrincipal,
   authBypassDenies,
+  differentialCookiePairs,
   isAnonymousPathLeavingRedirect,
   transcriptEntryToControlExchange,
 } from '../../proof-kernel/control-legitimacy.ts'
@@ -82,6 +86,8 @@ const probeTextUnread = (step: ImpactStep, text: string): boolean => {
 const PROBE_TEXT_UNREAD_REJECTION =
   'Auth bypass rejected: probe body has no single host reading (cut envelope or a JSON text the host left unread).'
 
+const isBoilerplateKey = (key: string): boolean => AUTH_BYPASS_BOILERPLATE_KEY_RE.test(key)
+
 /**
  * NA-01: paths (`a.b[].c`) of the substantive data fields of a probe body, at any depth and array position within the
  * registered walk budget. A field seen is a conclusive positive witness; `exhausted` only when none was seen before the
@@ -110,7 +116,7 @@ function collectSubstantiveAuthDataFields(
     root,
     leafVisitor(
       (v, key) => {
-        if (!key || AUTH_BYPASS_BOILERPLATE_KEY_RE.test(key)) return
+        if (!key || isBoilerplateKey(key)) return
         if (typeof v === 'string' && v.trim().length === 0) return
         out.add(at)
         if (!sent.has(String(v))) data.push({ key, value: v })
@@ -141,6 +147,15 @@ function collectSubstantiveAuthDataFields(
     ? { kind: 'exhausted', reason: walk.ceiling }
     : { kind: 'ok', value: [...out] }
 }
+
+/**
+ * The document without the sentences under its boilerplate keys, which {@link collectSubstantiveAuthDataFields} never
+ * counts as data: to the job / handle scan any sentence is substance, so a `detail` hid the stub it only acknowledges.
+ */
+const withoutBoilerplateProse = (root: unknown): string =>
+  JSON.stringify(root, (key, v: unknown) =>
+    typeof v === 'string' && v.trim().includes(' ') && isBoilerplateKey(key) ? undefined : v,
+  )
 
 type LoginWallEntry = Parameters<typeof transcriptEntryToControlExchange>[0] &
   Parameters<typeof foldTranscriptEntryOutcome>[0]
@@ -241,6 +256,68 @@ function proberSentProbeAddition(
     if (added.some(v => leaves.has(v) || raw.includes(v))) return e.exchangeId
   }
   return null
+}
+
+const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
+const isIpv4 = (run: string): boolean => {
+  const octets = run.split('.')
+  return (
+    octets.length === 4 &&
+    octets.every(o => o !== '' && o.length <= 3 && [...o].every(isDigit) && Number(o) <= 255)
+  )
+}
+/**
+ * `value` may be a key or code an answer issued: an id-grade run, or 4 or more characters with a digit, however grouped
+ * (`482 139`, `482/139`); never a flag, a plain name, an IP address or a rooted path of short segments. The causal adapter's own reading (`mayBeIssued`), restated:
+ * an import from there closes a file cycle. `clean-twin-auth-bypass-listed-ack-f124a84bf2a6.test.ts` holds both to it.
+ */
+const mayBeIssued = (value: string): boolean =>
+  (value.trim().startsWith('/') ? value.split('/') : [value]).some(segment => {
+    const runs = segment.split(NON_ID_CHARS).filter(run => !isIpv4(run))
+    const code = runs.join('')
+    return (code.length >= 4 && [...code].some(isDigit)) || runs.some(isValidBaselineObjectId)
+  })
+
+/** Each non-transport header value, or cookie pair value, the probe sends and the control does not. */
+function addedHeaderValues(control: ImpactStep, probe: ImpactStep): readonly string[] {
+  const valueOf = (step: ImpactStep, name: string): string =>
+    Object.entries(step.requestHeaders ?? {})
+      .filter(([k]) => k.trim().toLowerCase() === name)
+      .map(([, v]) => v.trim())
+      .join('\n')
+  return Object.entries(probe.requestHeaders ?? {}).flatMap(([raw, value]) => {
+    const name = raw.trim().toLowerCase()
+    if (!isNonTransportRequestHeader(name)) return []
+    const base = valueOf(control, name)
+    if (name === 'cookie') return differentialCookiePairs(base, value).map(([, v]) => v)
+    return value.trim() === base ? [] : [value]
+  })
+}
+
+/**
+ * P0 d116a1ff44: a served answer cut on the wire, not provably after the probe, beside a value the probe adds on any
+ * plane that such an answer may have issued. The unread part may hold it, so its use is no proven bypass.
+ */
+function cutAnswerMayHaveIssued(
+  control: ReceiptTranscriptEntry,
+  probe: ReceiptTranscriptEntry,
+  allEntries: readonly ReceiptTranscriptEntry[],
+): string | null {
+  const ctl = requestLeafValues(control)
+  const added = [...requestLeafValues(probe)].filter(v => !ctl.has(v)).flatMap(leafReadings)
+  if (![...added, ...addedHeaderValues(control.step, probe.step)].some(mayBeIssued)) return null
+  const cut = allEntries.find(e => {
+    if (e.exchangeId === probe.exchangeId || !carriesBrokerCutMark(e.step.responseHeaders))
+      return false
+    if (e.origin !== undefined && probe.origin !== undefined && e.origin !== probe.origin)
+      return false
+    const o = foldStatus(e.step.status)
+    return (
+      (outcomeIsOk(o) || outcomeIsRedirect(o)) &&
+      !strictlyBeforeByHostOrder(clockArmOf(probe), clockArmOf(e), legacyClockStrictlyBefore)
+    )
+  })
+  return cut?.exchangeId ?? null
 }
 
 /**
@@ -350,6 +427,11 @@ export function verifyAuthBypassReceipt(
         lastRejection = `Auth bypass rejected: the probe's query/body re-sends a value exchange "${ownCredential}" already sent on another operation (the prober's own credential is ordinary authentication, not a bypass).`
         continue
       }
+      const cutIssuer = cutAnswerMayHaveIssued(control, probe, allEntries)
+      if (cutIssuer !== null) {
+        lastRejection = `Auth bypass rejected: the served body of exchange "${cutIssuer}" was cut on the wire and may have issued the value the probe adds.`
+        continue
+      }
       const probeBodyRaw =
         typeof probe.step.body === 'string'
           ? probe.step.body
@@ -373,17 +455,18 @@ export function verifyAuthBypassReceipt(
           'Auth bypass rejected: probe response body is identical to the denied control response.'
         continue
       }
-      if (
+      const stubRejection =
+        'Auth bypass rejected: probe returned only an intermediate job/handle/ack stub without substantive protected data.'
+      const isStub = (json: unknown, body: string | undefined): boolean =>
         isJobOrHandleStub(
-          probe.step.json,
-          probe.step.body,
+          json,
+          body,
           probe.step.status,
           probe.step.method,
           probe.step.route ?? probe.step.pathAndQuery,
         )
-      ) {
-        lastRejection =
-          'Auth bypass rejected: probe returned only an intermediate job/handle/ack stub without substantive protected data.'
+      if (isStub(probe.step.json, probe.step.body)) {
+        lastRejection = stubRejection
         continue
       }
       // c60-10e74620fa / c60-c194efc9eb: an unread JSON body (repeated key, malformed, XSSI-guarded, a JSONP callback
@@ -408,6 +491,11 @@ export function verifyAuthBypassReceipt(
         if (fields.value.length === 0) {
           lastRejection =
             'Auth bypass rejected: probe JSON contains only generic status/boilerplate/error keys and no structured private or account data.'
+          continue
+        }
+        // After the walk: a body it could not read whole is named for its ceiling, never for the stub its rest may hide.
+        if (isStub(undefined, withoutBoilerplateProse(reading.value))) {
+          lastRejection = stubRejection
           continue
         }
         matchedPair = { control, probe, differential, dataFields: fields.value }
