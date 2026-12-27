@@ -28,6 +28,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const OFF_GRANT = 'http://offgrant.invalid/landing'
@@ -119,6 +120,7 @@ describe('popup input activates the lease root document (real Chromium, loopback
       dialogNonces: [],
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
+      ...PLAIN_LIVE_PAGE,
     })
   }
 

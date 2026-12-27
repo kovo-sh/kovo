@@ -20,11 +20,8 @@ import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 import { unionOf, type SdkMintSpec } from './sdk-surface-types.ts'
 import { KOVO_CROSS_SITE_DECLARATIONS } from './sdk-cross-site-spec.ts'
 import { KOVO_TARGET_LOGS_DECLARATIONS } from './sdk-logs-spec.ts'
-import {
-  KOVO_PAGE_DECLARATIONS,
-  PROVE_SDK_DOCS_DIRNAME,
-  renderProveSdkDocs,
-} from './prove-sdk-docs.ts'
+import { PROVE_SDK_DOCS_DIRNAME, renderProveSdkDocs } from './prove-sdk-docs.ts'
+import { KOVO_PAGE_DECLARATIONS } from './prove-playwright-page-wrap.ts'
 import { KOVO_AUTH_JAR_DECLARATIONS } from './sdk-auth-jar-spec.ts'
 import { personaIdDeclaration, UNBOUND_PERSONAS } from './sdk-persona-ids.ts'
 import { KOVO_CORE_MEMBERS } from './sdk-prove-spec.ts'

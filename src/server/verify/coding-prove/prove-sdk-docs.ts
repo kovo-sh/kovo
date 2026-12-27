@@ -410,7 +410,7 @@ const browserPlaywright = (): string =>
     "`user.newPage()` opens a real live page bound to that user's host-custodied session (cookies never reach the",
     'script). It speaks Playwright: `goto`, `locator` / `getByRole` / `getByText` / `getByLabel` / `getByTestId`,',
     '`fill`, `click`, `textContent`, `waitForResponse`, `waitForRequest`, `waitForURL`, `frameLocator`,',
-    "`keyboard.press`, `on('dialog')` and `route(glob, handler)`. A response reads `status()`, `headers()`, `text()`,",
+    "`keyboard.press`, `on('dialog' | 'console' | 'pageerror')` and `route(glob, handler)`. A response reads `status()`, `headers()`, `text()`,",
     '`json()` and `request()` (`url()`, `method()`, `postData()`, `postDataBuffer()`). Every page closes on round exit;',
     '`user.pages()` lists the open ones.',
     '',
@@ -492,8 +492,10 @@ const browserPlaywright = (): string =>
     '`route.fulfill()` always rejects with `route_fulfill_forbidden`. `Promise.all` is plain concurrency, never a',
     '`kovo.sync` barrier. One-shot rendering: `kovo.browser.visit(persona, url)` / `kovo.browser.session(persona,',
     'url, steps)`. `browser_exec`: a page opened after `kovo.mint("browserExecNonce")` is auto-armed (the host',
-    "binding counts the payload executing on the viewer's clean `goto`; a `route`, or the nonce in its URL or typed",
-    'values, voids the witness); an attested visit also works. A run without a browser rejects with `browser_unavailable`.',
+    "binding counts the payload executing on the viewer's clean `goto`; a `route` or a typed nonce voids the witness).",
+    'Reflected / DOM (`--oracle xss_reflected` / `xss_dom`): two pages of one user on the same route, first with a plain',
+    'value, then one `goto` with the nonce in the URL and no other action. An attested visit also works. A run without a',
+    'browser rejects with `browser_unavailable`.',
     '',
     '## Cross-site pages (`kovo.crossSite`)',
     '',
@@ -644,91 +646,3 @@ export function renderProveSdkDocs(): readonly ProveSdkDoc[] {
     { file: '11-verdict-and-settlement.md', markdown: verdictAndSettlement() },
   ]
 }
-
-/**
- * `kovo.d.ts` declarations of the live Playwright page surface (`prove-playwright-page.ts`): `KovoPage`, `KovoLocator`
- * and the `newPage` / `pages` / `waitForEvent` members merged into `KovoUser` (TypeScript interface merging).
- */
-export const KOVO_PAGE_DECLARATIONS = `
-type KovoPageTimeout = { timeout?: number }
-type KovoPageNavigation = KovoPageTimeout & { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | 'commit' }
-/** In-memory upload file (no host path form). */
-type KovoUploadFile = { name: string; mimeType: string; content: string; encoding: 'utf8' | 'base64' }
-/** A live page response (minted plaintext masked back to handles). */
-interface KovoPageResponse {
-  status(): number; ok(): boolean; url(): string; headers(): Record<string, string>
-  text(): Promise<string>; json(): Promise<unknown>; request(): KovoPageRequest
-}
-/** A request the page issued; \`user.fetch(request)\` replays it as that user (host-sanitized). */
-interface KovoPageRequest {
-  url(): string; method(): string; headers(): Record<string, string>; postData(): string | null; resourceType(): string
-  postDataBuffer(): Uint8Array | null
-}
-interface KovoLocatorFactory {
-  locator(selector: string): KovoLocator
-  getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean; checked?: boolean; disabled?: boolean;
-    expanded?: boolean; includeHidden?: boolean; level?: number; pressed?: boolean; selected?: boolean }): KovoLocator
-  getByText(text: string | RegExp, options?: { exact?: boolean }): KovoLocator
-  getByLabel(text: string | RegExp, options?: { exact?: boolean }): KovoLocator
-  getByPlaceholder(text: string | RegExp, options?: { exact?: boolean }): KovoLocator
-  getByTestId(testId: string | RegExp): KovoLocator
-  frameLocator(selector: string): KovoLocatorFactory
-}
-interface KovoLocator extends KovoLocatorFactory {
-  first(): KovoLocator; last(): KovoLocator; nth(index: number): KovoLocator
-  click(options?: KovoPageTimeout & { noWaitAfter?: boolean }): Promise<void>; hover(options?: KovoPageTimeout): Promise<void>
-  check(options?: KovoPageTimeout): Promise<void>; press(key: string, options?: KovoPageTimeout): Promise<void>
-  /** Mint handles in \`value\` resolve to plaintext on the host only. */
-  fill(value: string, options?: KovoPageTimeout): Promise<void>
-  selectOption(values: string | readonly string[], options?: KovoPageTimeout): Promise<string[]>
-  setInputFiles(files: KovoUploadFile | readonly KovoUploadFile[], options?: KovoPageTimeout): Promise<void>
-  textContent(options?: KovoPageTimeout): Promise<string | null>
-  innerText(options?: KovoPageTimeout): Promise<string>
-  inputValue(options?: KovoPageTimeout): Promise<string>
-  getAttribute(name: string, options?: KovoPageTimeout): Promise<string | null>
-  count(): Promise<number>; isVisible(): Promise<boolean>
-  waitFor(options?: KovoPageTimeout & { state?: 'attached' | 'detached' | 'visible' | 'hidden' }): Promise<void>
-}
-interface KovoPageDialog {
-  type(): string; message(): string; defaultValue(): string
-  accept(promptText?: string): Promise<void>; dismiss(): Promise<void>
-}
-interface KovoPageRoute {
-  request(): KovoPageRequest
-  /** Hands the request to the host wire tap (scope + custody re-applied). */
-  continue(overrides?: { url?: string; method?: string; headers?: Record<string, string>; postData?: string }):
-    Promise<void>
-  abort(errorCode?: string): Promise<void>
-  /** Always rejects with \`route_fulfill_forbidden\` (no forged responses). */
-  fulfill(response?: unknown): Promise<never>
-}
-/** A live Playwright page as one \`kovo.users\` persona (host-custodied jar); closed on round exit. */
-interface KovoPage extends KovoLocatorFactory {
-  goto(url: string, options?: KovoPageNavigation): Promise<KovoPageResponse | null>
-  reload(options?: KovoPageNavigation): Promise<KovoPageResponse | null>
-  close(): Promise<void>; isClosed(): boolean; url(): string; content(): Promise<string>
-  waitForURL(url: string | RegExp | ((url: URL) => boolean), options?: KovoPageNavigation): Promise<void>
-  waitForLoadState(state?: 'load' | 'domcontentloaded' | 'networkidle', options?: KovoPageTimeout): Promise<void>
-  waitForResponse(
-    matcher: string | RegExp | ((response: KovoPageResponse) => boolean | Promise<boolean>),
-    options?: KovoPageTimeout,
-  ): Promise<KovoPageResponse>
-  waitForRequest(
-    matcher: string | RegExp | ((request: KovoPageRequest) => boolean | Promise<boolean>),
-    options?: KovoPageTimeout,
-  ): Promise<KovoPageRequest>
-  waitForEvent(event: 'popup' | 'close', options?: KovoPageTimeout): Promise<KovoPage>
-  readonly keyboard: { press(key: string): Promise<void> }
-  on(event: 'dialog', listener: (dialog: KovoPageDialog) => unknown): void
-  /** \`pattern\` is a glob string; the handler continues or aborts the request. */
-  route(pattern: string, handler: (route: KovoPageRoute) => unknown): Promise<void>
-}
-interface KovoUser {
-  /** A live Playwright page on this user's host-custodied session (closed on round exit). */
-  newPage(): Promise<KovoPage>
-  /** This user's open pages (\`newPage\` pages and the popups they opened). */
-  pages(): KovoPage[]
-  /** This user's next opened page. */
-  waitForEvent(event: 'page', options?: KovoPageTimeout): Promise<KovoPage>
-}
-`

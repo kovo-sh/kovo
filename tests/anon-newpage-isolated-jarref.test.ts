@@ -45,6 +45,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 const ORIGIN = 'https://app.anon-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -243,6 +244,7 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
         scrub: text => text,
         entry: { kind: 'navigate' },
         jar: { jar: 'round', tap: roundTap() },
+        ...PLAIN_LIVE_PAGE,
       }
       const grant = {
         canRead: (o: string) => o === ORIGIN,

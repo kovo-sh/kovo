@@ -32,10 +32,10 @@ import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from './prove-playwright-page-wait-url.
 import {
   crossSiteActionCustody,
   pageOf,
-  timeoutOf,
   type KovoPage,
   type PageRegistry,
 } from './prove-playwright-page-wrap.ts'
+import { timeoutOf } from './prove-playwright-page-call.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   holdsSecretPlaceholder,

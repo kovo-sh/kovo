@@ -15,6 +15,7 @@ import type { LivePageRequest } from '../src/server/boundary/browser/scoped-brow
 import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 const APP = 'https://app.example'
 
@@ -90,6 +91,7 @@ const REQ: LivePageRequest = {
   scrub: text => text,
   entry: { kind: 'navigate' },
   jar: { jar: 'lease' },
+  ...PLAIN_LIVE_PAGE,
 }
 
 const GRANT = {

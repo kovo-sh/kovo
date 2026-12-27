@@ -15,21 +15,23 @@
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import type {
   HostScopedLivePage,
+  LivePageEmulation,
   ScopedLivePage,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
+import type { LivePageCapture } from '../../boundary/browser/scoped-browser-grant.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProveBrowserCustody } from './prove-browser.ts'
 import type { RoundBrowser, RoundBrowserPort } from './prove-round-browser.ts'
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
-import { PAGE_USAGE, pageIoOf, type PageIo, type PageIoDeps } from './prove-playwright-page-io.ts'
 import {
-  misuse,
-  optionsOf,
-  pageOf,
-  timeoutOf,
-  type KovoPage,
-  type PageRegistry,
-} from './prove-playwright-page-wrap.ts'
+  PAGE_USAGE,
+  pageIoOf,
+  stringArg,
+  type PageIo,
+  type PageIoDeps,
+} from './prove-playwright-page-io.ts'
+import { misuse, optionsOf, timeoutOf } from './prove-playwright-page-call.ts'
+import { pageOf, type KovoPage, type PageRegistry } from './prove-playwright-page-wrap.ts'
 import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandbox-api.ts'
 import { resolvePageRequestReplay } from './prove-page-request-replay.ts'
 import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from './prove-playwright-page-wait-url.ts'
@@ -59,6 +61,8 @@ interface RoundUserPagesDeps extends PageIoDeps {
   readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText' | 'openWriteSeal'>
   /** Host-minted nonces the passive dialog observer watches when a page opens (`browserExecNonce` plaintexts). */
   readonly dialogNonces: () => readonly string[]
+  /** An explore round's HAR, wire-index and script-chunk files for each page; a proof round keeps none. */
+  readonly capture: LivePageCapture
   /** Round cancellation: its abort tears every open page (and its Chromium lease) down. */
   readonly signal: AbortSignal
 }
@@ -100,6 +104,33 @@ const sealedPageIo = (io: PageIo, seal: LivePageWriteSeal): PageIo => ({
     }),
 })
 
+const NEW_PAGE_USAGE =
+  "await user.newPage({ viewport: { width: 390, height: 844 }, locale: 'de-DE' }) (both optional)"
+const isPixels = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0
+
+/** `user.newPage(options?)`: Playwright's own `viewport` / `locale` context options, nothing else. */
+function emulationOf(raw: unknown): LivePageEmulation {
+  const o = optionsOf(raw, ['viewport', 'locale'], 'user.newPage')
+  const size =
+    o.viewport === undefined ? null : optionsOf(o.viewport, ['width', 'height'], 'viewport')
+  const { width, height } = size ?? {}
+  if (size !== null && !(isPixels(width) && isPixels(height)))
+    misuse('user.newPage: viewport needs a whole positive width and height', NEW_PAGE_USAGE)
+  const locale = o.locale === undefined ? null : stringArg(o.locale, 'user.newPage locale')
+  if (locale !== null && !isLocale(locale))
+    misuse(`user.newPage: "${locale}" is not a BCP 47 locale`, NEW_PAGE_USAGE)
+  return { viewport: isPixels(width) && isPixels(height) ? { width, height } : null, locale }
+}
+
+function isLocale(tag: string): boolean {
+  try {
+    return Intl.getCanonicalLocales(tag).length === 1
+  } catch (err) {
+    if (err instanceof RangeError) return false
+    throw err
+  }
+}
+
 function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): RoundUserPages {
   const io = pageIoOf(deps)
   const open = new Set<TrackedPage>()
@@ -126,7 +157,7 @@ function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): Round
   return Object.freeze({
     newPage: (persona: string, options: unknown) =>
       deps.gate(async () => {
-        optionsOf(options, [], 'user.newPage')
+        const emulation = emulationOf(options)
         const seal = deps.custody.openWriteSeal()
         const live: HostScopedLivePage = await port.openLivePage(persona, {
           signal: deps.signal,
@@ -134,6 +165,8 @@ function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): Round
           dialogNonces: deps.dialogNonces(),
           entry: { kind: 'navigate' },
           jar: 'round',
+          emulation,
+          capture: deps.capture,
         })
         const refused = seal.refused()
         if (refused !== null) {

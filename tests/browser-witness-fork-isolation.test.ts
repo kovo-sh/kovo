@@ -36,6 +36,7 @@ import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -292,6 +293,7 @@ describe('a live persona page inside a lab fork (real Chromium)', () => {
           ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: [], onExchange: null },
           ...{ scrub: (text: string) => text, entry: { kind: 'navigate' } as const },
           jar: { jar: 'round', tap },
+          ...PLAIN_LIVE_PAGE,
         },
         grant,
         AbortSignal.timeout(20_000),
@@ -389,6 +391,7 @@ describe('the one CDP session of a page (real Chromium)', () => {
         ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: [nonce], onExchange: null },
         ...{ scrub: (text: string) => text, entry: { kind: 'navigate' } as const },
         jar: { jar: 'lease' },
+        ...PLAIN_LIVE_PAGE,
       },
       grant,
       AbortSignal.timeout(20_000),

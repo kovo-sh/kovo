@@ -46,6 +46,7 @@ import {
   runScriptRoute,
   type LivePageGuards,
 } from './scoped-browser-live-locator.ts'
+import { livePageStandard } from './scoped-browser-live-page-standard.ts'
 import type {
   LivePageRequest,
   LivePageSession,
@@ -91,6 +92,7 @@ import {
   jarMirrorSecrets,
   mirrorJarDelta,
   pageSeedOf,
+  emulatedContextOptions,
   scopedContextOptions,
   seededContextOptions,
 } from './browser-session-hydration.ts'
@@ -438,7 +440,10 @@ export async function openIsolatedLivePage(
       acquire: () =>
         host.newContext(
           seededContextOptions(
-            scopedContextOptions(leaseProxy.proxyConfig, 'Kovo/3 scoped live page'),
+            emulatedContextOptions(
+              scopedContextOptions(leaseProxy.proxyConfig, 'Kovo/3 scoped live page'),
+              req.emulation,
+            ),
             seed,
           ),
         ),
@@ -459,6 +464,16 @@ export async function openIsolatedLivePage(
     })
     signal.throwIfAborted()
     let navigation: LiveNavigation | null = null
+    // An isolated visit's own capture sinks, under one body budget for the whole lease.
+    const { capture } = req
+    const captured =
+      capture.kind === 'none'
+        ? {}
+        : {
+            onCapturedFrame: capture.onCapturedFrame,
+            onJsChunk: capture.onJsChunk,
+            frameBudget: { chars: 0 },
+          }
     const site = (nav: LiveNavigation): WireTapSite =>
       gatedSiteOf(subresourceGate, {
         broker: host.broker,
@@ -476,6 +491,7 @@ export async function openIsolatedLivePage(
         timeoutMs: resolveVisitTimeoutMs({}),
         signal: lifetime.signal,
         xhrBodyBudget: { chars: 0 },
+        ...captured,
         readOnlyPrivileged: tier <= 1 ? { primaryHref: nav.href } : null,
         onDenied,
         onRecord: (record, event, raw) => {
@@ -633,6 +649,12 @@ export async function openIsolatedLivePage(
       const respond = (r: Awaited<ReturnType<Page['goto']>>) => (r === null ? null : attributed(r))
       const scoped: ScopedLivePage = {
         ...livePageLocators(page, g, (loc, options) => loc.click(options)),
+        ...livePageStandard(page, {
+          guards: g,
+          respond,
+          onNavigate: () => (root ? witness.noteScriptNavigation() : undefined),
+          onDialog: listener => observer.addListener(d => listener(witness.dialogOf(d))),
+        }),
         goto: async (url, options) => {
           const target = g.screenUrl(url)
           navigation = { origin: target.origin, href: target.href }
@@ -685,11 +707,6 @@ export async function openIsolatedLivePage(
           g.intervene('script_route_installed')
           witness.noteRoute()
           await page.route(url, route => runScriptRoute(route, handler, g))
-        },
-        on: (event, listener) => {
-          if (event !== 'dialog')
-            throw new TypeError(`live page on() supports 'dialog' only, got ${String(event)}`)
-          observer.addListener(dialog => listener(witness.dialogOf(dialog)))
         },
         isClosed: () => page.isClosed(),
         close: () => (root ? close() : page.close()),

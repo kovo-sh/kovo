@@ -76,6 +76,7 @@ import {
   type LocatorClickDispatch,
 } from './scoped-browser-live-locator.ts'
 import type { ScopedLivePage } from './scoped-browser-live-page-types.ts'
+import { livePageStandard } from './scoped-browser-live-page-standard.ts'
 import { validateSafeSelector } from './scoped-browser-request-policy.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
 import {
@@ -348,6 +349,12 @@ export function wrapCrossSiteLivePage(deps: {
     r === null ? null : liveResponse(r, guards)
   const scoped: ScopedLivePage = {
     ...livePageLocators(page, guards, click),
+    ...livePageStandard(page, {
+      guards,
+      respond,
+      onNavigate: () => undefined,
+      onDialog: listener => observer.addListener(listener),
+    }),
     goto: async (url, options) => {
       const target = screenUrl(url)
       return respond(await latch.run(() => page.goto(target.href, options)))
@@ -404,11 +411,6 @@ export function wrapCrossSiteLivePage(deps: {
       throw new Error(
         'cross_site_page_route_forbidden: Mode 2 sessions never intercept requests (route)',
       )
-    },
-    on: (event, listener) => {
-      if (event !== 'dialog')
-        throw new TypeError(`cross-site page on() supports 'dialog' only, got ${String(event)}`)
-      observer.addListener(listener)
     },
     isClosed: () => page.isClosed(),
     close: () => (root ? closeRoot() : page.close()),

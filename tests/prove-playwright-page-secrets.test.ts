@@ -29,6 +29,7 @@ import type {
 } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { UNUSED_LOCATOR_MEMBERS, UNUSED_PAGE_MEMBERS } from './helpers/live-page-test-fakes.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const IDP = 'http://127.0.0.1:10'
@@ -62,6 +63,7 @@ function response(url: string, body: string, sent: SentRequest = DOCUMENT_GET): 
     headers: () => ({}),
     text: async () => body,
     json: async () => JSON.parse(body) as unknown,
+    body: async () => Buffer.from(body),
     request: () => ({
       url: () => url,
       method: () => sent.method,
@@ -83,6 +85,7 @@ function fakePage(fake: Fake): ScopedLivePage {
   const submitted = Promise.withResolvers<void>()
   const locator = (sel: string): ScopedLiveLocator => ({
     ...factory(sel),
+    ...UNUSED_LOCATOR_MEMBERS,
     first: () => locator(sel),
     last: () => locator(sel),
     nth: () => locator(sel),
@@ -130,6 +133,7 @@ function fakePage(fake: Fake): ScopedLivePage {
   })
   return {
     ...factory(''),
+    ...UNUSED_PAGE_MEMBERS,
     goto: async target => {
       fake.log.push(`goto ${target}`)
       url = target

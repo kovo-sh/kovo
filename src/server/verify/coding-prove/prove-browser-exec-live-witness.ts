@@ -13,12 +13,22 @@
  * is chosen; else a tainted executing lease rejects before the kernel (`browser_exec_live_witness_self_tainted`:
  * a `page.route`, a nonce-carrying URL path / query / fragment, or a nonce-carrying typed value could have delivered
  * the nonce); else a same-principal executing lease reaches the untouched kernel, which rejects it
- * (`frame_is_writer_self_render`). The clean twin is the host's pre-write render of the same
+ * (`frame_is_writer_self_render`). The clean twin of a stored execution is the host's pre-write render of the same
  * document by the same viewer (`capturePrewriteTwins`), never a script-supplied URL.
  *
  * Arm stamp: a page whose first `goto` ran inside a `control` / `probe` arm carries that arm's slot. A `control` page is
  * never the probe: fired or silent, it is offered as the round's clean twin (`controlPages`; a fired one always wins).
  * A silent `probe` page is offered too (`silent`), for a round whose render sweep found nothing else to judge.
+ *
+ * Reflected / DOM execution: a lease whose ONLY taint is the nonce in the URL it was sent to is the live form of
+ * `kovo.browser.visit(<nonce URL>, { role: 'probe' })`, held to that visit's whole bar. It needs a round judged
+ * `xss_reflected` / `xss_dom` with no planting write, one script navigation and no driven action. Its twin is another
+ * untainted lease of the same persona on the same page, a `control` arm page included (a fired one first, a `control` page
+ * that fired wherever it was, so a page that always executes is never hidden), and the settlement runs the host's own inert-mint control before the kernel:
+ *
+ *   const n = kovo.mint('browserExecNonce')
+ *   const control = await owner.newPage(); await control.goto('/search?q=plain')
+ *   const probe = await owner.newPage(); await probe.goto('/search?q=' + encodeURIComponent(payload(n)))
  */
 import type { LiveNavCustody } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import type { DocumentNavigationFact } from '../../boundary/browser/browser-session-hydration.ts'
@@ -30,7 +40,8 @@ import type {
 } from '../../boundary/browser/scoped-browser-live-attest.ts'
 import { assertNever } from '../../run-status.ts'
 import { armedVisitFactsOf } from './prove-browser.ts'
-import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
+import { plantingWriteOf, XSS_STORED } from './prove-browser-exec-judged-class.ts'
+import { browserExecVulnClassOf } from './prove-causal-browser-exec-producer.ts'
 import { type DiffJarForkRole, diffArmJarForkRole } from './prove-diff.ts'
 import {
   browserPrincipalOf,
@@ -40,6 +51,8 @@ import {
 } from './prove-browser-principal.ts'
 import {
   prewriteTwinForProbe,
+  samePage,
+  wirePageOf,
   type RoundPrewriteTwins,
 } from './prove-browser-exec-twin-controls.ts'
 import type {
@@ -94,14 +107,24 @@ export type LiveWitnessSelection =
       readonly kind: 'witnessed'
       readonly controlPages: readonly BrowserAttestationRecord[]
     })
+  | (LiveJudged & {
+      /** The nonce rode only the probe's own URL: its inert-mint control must run before the kernel judges it. */
+      readonly kind: 'reflected'
+    })
 
-/** A live page as the round's probe, and the host's own pre-write render of its document. */
+/** A live page as the round's probe, and its clean twin: the host's own pre-write render of its document (a `reflected`
+ *  probe's is its control page). */
 export interface LiveJudged {
   readonly probe: BrowserAttestationRecord
   readonly twin: BrowserAttestationRecord | null
 }
 
 export interface LiveWitnessHost {
+  /** The host-derived class of a probe with no planting write (`judgedVulnClassOf`). */
+  readonly unplantedClassOf: (
+    probe: BrowserAttestationRecord,
+    mint: BrowserExecNonceMintRecord,
+  ) => string
   /** The round's pre-write clean twins, under the nonce they were armed with (`null` = none captured). */
   readonly prewrite: RoundPrewriteTwins | null
   /** A persona's host credential identity: writer / viewer distinctness is decided on it, never on labels alone. */
@@ -113,7 +136,9 @@ const TAINT_HINT =
   "The executing live page's own script surface could have delivered the armed nonce, so test code (not the target) " +
   'may have executed it. Plant the payload with the writer (a request or form submit on the WRITER persona), then ' +
   "open the VIEWER's page with user.newPage() + page.goto(<clean url>): no page.route, no nonce in the URL path, " +
-  'query or fragment, and no nonce in any value the viewer page types.'
+  'query or fragment, and no nonce in any value the viewer page types. For a reflected or DOM payload (--oracle ' +
+  'xss_reflected / xss_dom, nothing planted) deliver the nonce ONLY in the URL of one page.goto on its own page, with no ' +
+  'other action, and open a second page of the same user on the same route with a plain value as its control.'
 
 const taintLabel = (t: LiveScriptTaint): string => {
   switch (t.kind) {
@@ -155,12 +180,10 @@ function liveRecordOf(
   page: LiveWitnessPage,
   index: number,
   snap: LiveExecWitnessSnapshot,
+  { window, document }: JudgedView,
   slot: DiffJarForkRole,
   emitCounter: (name: string) => void,
 ): BrowserAttestationRecord | null {
-  const view = judgedViewOf(snap)
-  if (view === null) return null
-  const { window, document } = view
   const urls: readonly string[] =
     window.committedUrls.length > 0 ? window.committedUrls : [window.finalUrl ?? '']
   const [first, ...rest] = urls
@@ -201,12 +224,60 @@ function liveRecordOf(
   })
 }
 
-interface LiveCandidate {
+/** One armed page of the round as its host-attested record, the nonce it was armed with and its script taints. */
+interface LiveLease {
   readonly probe: BrowserAttestationRecord
   readonly mint: BrowserExecNonceMintRecord
   readonly taints: readonly LiveScriptTaint[]
+}
+
+interface LiveCandidate extends LiveLease {
   /** The planting write's principal (actor + its wire credential); `null` = no attributable write (the kernel judges). */
   readonly writer: BrowserPrincipal | null
+  /** The round holds no planting write of the nonce (an ambiguous one is not none). */
+  readonly unplanted: boolean
+}
+
+/** The lease is a reflected / DOM probe: the nonce rode the URL of its one navigation and reached the round no other way. */
+function deliveredByUrl(c: LiveCandidate, host: LiveWitnessHost): boolean {
+  const settled = browserExecVulnClassOf(host.unplantedClassOf(c.probe, c.mint))
+  return (
+    c.unplanted &&
+    c.taints.length > 0 &&
+    c.taints.every(t => t.kind === 'url') &&
+    c.probe.entry === 'visit' &&
+    c.probe.navigatedUrls[0].includes(c.mint.nonce) &&
+    settled !== null &&
+    settled !== XSS_STORED
+  )
+}
+
+/**
+ * The clean control of a URL-delivered probe: a `control` arm page that executed, else an untainted lease of the probe's
+ * persona on the probe's page; one that executed always wins. A page that never loaded a document controls nothing.
+ */
+function liveControlOf(
+  probe: LiveLease,
+  leases: readonly LiveLease[],
+  controlArm: readonly LiveLease[],
+): BrowserAttestationRecord | null {
+  const page = wirePageOf(probe.probe)
+  const fired = (c: BrowserAttestationRecord) => c.callbackCount > 0
+  const controls = [...controlArm, ...leases]
+    .filter(c => c !== probe && c.taints.length === 0 && c.mint === probe.mint)
+    .map(c => c.probe)
+    .filter(c => {
+      const shown = c.persona === probe.probe.persona && (fired(c) || c.documentLoad != null)
+      const own = shown ? wirePageOf(c) : null
+      return page !== null && own !== null && samePage(own, page)
+    })
+  return (
+    controlArm.find(c => c.mint === probe.mint && fired(c.probe))?.probe ??
+    controls.find(fired) ??
+    controls.find(c => c.rejectedAttempts > 0) ??
+    controls[0] ??
+    null
+  )
 }
 
 /** Seal every armed live lease of the round and select its judged probe (see the module doc for the order). */
@@ -216,8 +287,9 @@ export async function liveWitnessNavigationsOf(
 ): Promise<LiveWitnessSelection> {
   const pages = PAGES_OF_ROUND.get(state) ?? []
   const executing: LiveCandidate[] = []
-  const controlPages: BrowserAttestationRecord[] = []
-  let silent: LiveJudged | null = null
+  const controls: LiveLease[] = []
+  const silent: LiveCandidate[] = []
+  let silentProbe: LiveCandidate | null = null
   for (const [index, page] of pages.entries()) {
     const witness = page.custody.execWitness()
     if (witness.kind === 'unarmed') {
@@ -227,39 +299,48 @@ export async function liveWitnessNavigationsOf(
     const snap = await witness.seal()
     const mint = state.browserExecNonces.find(m => m.nonce === snap.nonce)
     if (mint === undefined) continue
-    if (page.slot === 'control') {
-      const control = liveRecordOf(state, page, index, snap, 'control', host.emitCounter)
-      if (control === null) continue
-      host.emitCounter('coding_prove.browser_live_witness.control_page')
-      controlPages.push(control)
-      continue
-    }
-    if (snap.attestation.callbackCount === 0) {
-      if (page.slot !== 'probe' || silent !== null) continue
-      const probe = liveRecordOf(state, page, index, snap, 'probe', host.emitCounter)
-      if (probe !== null)
-        silent = { probe, twin: prewriteTwinForProbe(state, probe, mint, host.prewrite) }
-      continue
-    }
-    if (snap.execution === null) {
+    const executed = snap.attestation.callbackCount > 0
+    const control = page.slot === 'control'
+    if (!control && executed && snap.execution === null) {
       host.emitCounter('coding_prove.browser_live_witness.unattributed_window')
       continue
     }
-    const probe = liveRecordOf(state, page, index, snap, 'probe', host.emitCounter)
+    const view = judgedViewOf(snap)
+    if (view === null) continue
+    const slot = control ? 'control' : 'probe'
+    const probe = liveRecordOf(state, page, index, snap, view, slot, host.emitCounter)
     if (probe === null) continue
+    if (control) {
+      host.emitCounter('coding_prove.browser_live_witness.control_page')
+      controls.push({ probe, mint, taints: snap.taints })
+      continue
+    }
     const planting = plantingWriteOf(state, probe, mint)
     const write = planting.kind === 'resolved' ? planting.write : undefined
     const writer =
       write === undefined
         ? null
         : browserPrincipalOf(write.actorPersona, host.credentialOf, write.credentialFingerprint)
-    executing.push({ probe, mint, taints: snap.taints, writer })
+    const unplanted = planting.kind === 'resolved' && write === undefined
+    const lease = { probe, mint, taints: snap.taints, writer, unplanted }
+    if (executed) executing.push(lease)
+    else {
+      silent.push(lease)
+      if (page.slot === 'probe') silentProbe ??= lease
+    }
   }
   const clean = (c: LiveCandidate) => c.taints.length === 0
   const distinct = (c: LiveCandidate) =>
     c.writer !== null &&
     distinctPrincipals(c.writer, browserPrincipalOf(c.probe.persona, host.credentialOf, null))
   const chosen = executing.find(c => clean(c) && distinct(c))
+  const leases = [...executing, ...silent.filter(c => c.probe.documentLoad != null)]
+  const reflected = leases.find(c => deliveredByUrl(c, host))
+  if (chosen === undefined && reflected !== undefined) {
+    host.emitCounter('coding_prove.browser_live_witness.reflected_probe_supplied')
+    const twin = liveControlOf(reflected, leases, controls)
+    return { kind: 'reflected', probe: reflected.probe, twin }
+  }
   const tainted = executing.find(c => !clean(c))
   if (chosen === undefined && tainted !== undefined) {
     host.emitCounter('coding_prove.browser_live_witness.self_tainted')
@@ -268,12 +349,13 @@ export async function liveWitnessNavigationsOf(
   }
   // No distinct clean lease: a same-principal (or writer-less) executing lease still goes to the kernel to reject.
   const judged = chosen ?? executing[0]
-  if (judged === undefined) return { kind: 'none', silent, controlPages }
+  const controlPages = controls.map(c => c.probe)
+  const pairOf = ({ probe, mint }: LiveLease): LiveJudged => ({
+    probe,
+    twin: prewriteTwinForProbe(state, probe, mint, host.prewrite),
+  })
+  if (judged === undefined)
+    return { kind: 'none', silent: silentProbe && pairOf(silentProbe), controlPages }
   host.emitCounter('coding_prove.browser_live_witness.probe_supplied')
-  return {
-    kind: 'witnessed',
-    probe: judged.probe,
-    twin: prewriteTwinForProbe(state, judged.probe, judged.mint, host.prewrite),
-    controlPages,
-  }
+  return { kind: 'witnessed', ...pairOf(judged), controlPages }
 }
