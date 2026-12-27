@@ -192,7 +192,8 @@ export type EnvelopeReading = 'clean' | 'whole_failure' | 'partial_data' | 'ambi
  * recall-3a5777b548: what the slots of an array in the body are. `operation`: each may be the outcome of one item of the
  * request (a write, a batch, any arm not proven a single read), so one failure slot is a failed item. `single_read`: the
  * arm is one observed non-batch read, so a slot is a row of the resource it read and an `error` / `success: false` beside
- * the row's own members is that row's data; only a slot that is nothing but its failure still speaks for the read.
+ * the row's own members is that row's data. A slot that is nothing but its failure, slots that all fail, and a failure slot
+ * lacking a healthy row's member still speak for the read.
  */
 export type EnvelopeScope = 'operation' | 'single_read'
 /** A slot holding failure-grammar members only: no row of a collection, so it is the read's own failure. */
@@ -212,20 +213,25 @@ function failureSlotIsNoRow(slots: readonly unknown[]): boolean {
   const data = [...members].filter(k => !readsFailureMember(k.toLowerCase()))
   return failed.some(it => !isRecord(it) || data.some(k => !Object.hasOwn(it, k)))
 }
-/** {@link readEnvelope} under `single_read`: the top-level record reads as under `operation`, array slots as rows. */
+/** One array of a single read: `clean` = every slot is a row; the one slot reading, top-level and object-wrapped alike. */
+function readRowSlots(slots: readonly unknown[]): EnvelopeReading {
+  if (slots.some(it => isBareFailureSlot(it) || (isRecord(it) && caseVariantAmbiguous(it))))
+    return 'ambiguous'
+  if (slots.length > 0 && slots.every(slotSignalsFailure)) return 'whole_failure'
+  return failureSlotIsNoRow(slots) ? 'ambiguous' : 'clean'
+}
+/**
+ * {@link readEnvelope} under `single_read`: the top-level record reads as under `operation`, array slots as rows
+ * ({@link readRowSlots}). pmr-93b4ff1408fe: a wrapped array that is not all rows contradicts its failure-free wrapper.
+ */
 function readSingleReadEnvelope(json: unknown): EnvelopeReading {
-  if (Array.isArray(json)) {
-    if (json.some(it => isBareFailureSlot(it) || (isRecord(it) && caseVariantAmbiguous(it))))
-      return 'ambiguous'
-    if (json.length > 0 && json.every(slotSignalsFailure)) return 'whole_failure'
-    return failureSlotIsNoRow(json) ? 'ambiguous' : 'clean'
-  }
+  if (Array.isArray(json)) return readRowSlots(json)
   if (!isRecord(json)) return 'clean'
   if (caseVariantAmbiguous(json)) return 'ambiguous'
   if (isStructuredFailure(json))
     return failureServesPartialData(json) ? 'partial_data' : 'whole_failure'
-  const bareSlot = Object.values(json).some(v => Array.isArray(v) && v.some(isBareFailureSlot))
-  return bareSlot ? 'ambiguous' : 'clean'
+  const rowsOnly = Object.values(json).every(v => !Array.isArray(v) || readRowSlots(v) === 'clean')
+  return rowsOnly ? 'clean' : 'ambiguous'
 }
 export function readEnvelope(json: unknown, scope: EnvelopeScope = 'operation'): EnvelopeReading {
   switch (scope) {
