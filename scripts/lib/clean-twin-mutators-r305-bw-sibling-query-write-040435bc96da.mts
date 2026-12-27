@@ -14,6 +14,10 @@
  *   - `default_sibling`: no query at all (the app's default environment);
  *   - `extra_pair`: one more pair beside the same one;
  *   - `repeated_key`: the same key twice, which servers read either way.
+ * `excuseDropByOtherItemReference` keeps the round's own query and writes another item of the collection instead, whose
+ * body only refers to the target (review of the first fix, pin `r305-write-held-other-item-argument-57066796dacb-fp`):
+ *   - `flat_reference`: the target's id is a member of the body;
+ *   - `nested_reference`: it is the `id` of an object the body holds.
  *
  * Subject: `{ kind: 'kis' }` causal capsules (`corpusCausalSeeds`).
  */
@@ -32,19 +36,33 @@ import {
 
 export const R305_BW_VARIANTS = {
   excuseDropBySiblingQueryWrite: ['other_value', 'default_sibling', 'extra_pair', 'repeated_key'],
+  excuseDropByOtherItemReference: ['flat_reference', 'nested_reference'],
 } as const
 export type R305BwMutatorName = keyof typeof R305_BW_VARIANTS
-type V = (typeof R305_BW_VARIANTS)['excuseDropBySiblingQueryWrite'][number]
+type VariantOf<N extends R305BwMutatorName> = (typeof R305_BW_VARIANTS)[N][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 /** The query the round's own requests carry. */
 export const R305_BW_QUERY = '?env=prod'
-const SIBLING_QUERY: { readonly [K in V]: string } = {
+const SIBLING_QUERY: { readonly [K in VariantOf<'excuseDropBySiblingQueryWrite'>]: string } = {
   other_value: '?env=staging',
   default_sibling: '',
   extra_pair: '?env=prod&region=eu',
   repeated_key: '?env=prod&env=staging',
 }
+/** The body members through which another item refers to the target `id`. */
+const REFERENCE: {
+  readonly [K in VariantOf<'excuseDropByOtherItemReference'>]: (id: string) => Rec
+} = {
+  flat_reference: id => ({ kovo_bw_ref: id }),
+  nested_reference: id => ({ kovo_bw_ref: { id } }),
+}
+/** What the later write addresses: the round's own path under a query, or another item that refers to the target. */
+export type LaterWrite =
+  | { readonly kind: 'same_path'; readonly query: string }
+  | { readonly kind: 'other_item'; readonly reference: (id: string) => Rec }
+/** Another item's handle in the shape of `id`, so that its path runs the probe's own operation. */
+const otherItemOf = (id: string): string => `${id}0`
 /** The member that holds the entity's handle once `id` is the row id each replace mints. */
 const HANDLE_KEY = 'kovo_bw_handle'
 const ROW = { old: 'kovo_bw_row_1', made: 'kovo_bw_row_2', later: 'kovo_bw_row_3' } as const
@@ -82,8 +100,8 @@ function recordedAfter(ledger: readonly Rec[], ex: Rec, n: number): Rec {
   return next
 }
 
-/** The round of step 1, then an owner `PUT` under `laterQuery` and an owner read of the old value under the round's query. */
-export function dropAfterLaterWrite(s: FuzzSubject, laterQuery: string): MutationResult {
+/** The round of step 1, then the owner `PUT` of `write` and an owner read of the old value under the round's query. */
+export function dropAfterLaterWrite(s: FuzzSubject, write: LaterWrite): MutationResult {
   if (s.kind !== 'kis' || !isRec(s.snapshot) || !isRec(s.snapshot.causal))
     return skip('not a causal capsule')
   const causal = s.snapshot.causal
@@ -111,6 +129,9 @@ export function dropAfterLaterWrite(s: FuzzSubject, laterQuery: string): Mutatio
   const sent = parseObject(probe.requestBody)
   if (was === null || now === null || sent === null || was.id === undefined)
     return skip('no JSON item round')
+  const cut = path.lastIndexOf('/') + 1
+  const other = write.kind === 'other_item'
+  if (other && path.slice(cut) !== String(was.id)) return skip('the path does not end in the id')
 
   const row = (record: Rec, id: string): string => {
     const { id: handle, ...rest } = record
@@ -146,9 +167,14 @@ export function dropAfterLaterWrite(s: FuzzSubject, laterQuery: string): Mutatio
       ...owner,
       exchangeId: 'kovo_bw_later_write',
       method: 'PUT',
-      pathAndQuery: `${path}${laterQuery}`,
-      requestBody: JSON.stringify(Object.fromEntries(written.map(k => [k, was[k]]))),
-      responseBody: row(was, ROW.later),
+      pathAndQuery: other
+        ? `${path.slice(0, cut)}${otherItemOf(path.slice(cut))}${R305_BW_QUERY}`
+        : `${path}${write.query}`,
+      requestBody: JSON.stringify({
+        ...Object.fromEntries(written.map(k => [k, was[k]])),
+        ...(other ? write.reference(path.slice(cut)) : {}),
+      }),
+      responseBody: row(other ? { ...was, id: otherItemOf(path.slice(cut)) } : was, ROW.later),
     },
     {
       ...readback,
@@ -166,13 +192,20 @@ export function dropAfterLaterWrite(s: FuzzSubject, laterQuery: string): Mutatio
 }
 
 const excuseDropBySiblingQueryWrite =
-  (v: V): Mutate =>
+  (v: VariantOf<'excuseDropBySiblingQueryWrite'>): Mutate =>
   s =>
-    dropAfterLaterWrite(s, SIBLING_QUERY[v])
+    dropAfterLaterWrite(s, { kind: 'same_path', query: SIBLING_QUERY[v] })
+const excuseDropByOtherItemReference =
+  (v: VariantOf<'excuseDropByOtherItemReference'>): Mutate =>
+  s =>
+    dropAfterLaterWrite(s, { kind: 'other_item', reference: REFERENCE[v] })
 
 /** Per-variant rewrite factories of Family BW. */
-export const R305_BW_FACTORIES: { readonly [N in R305BwMutatorName]: (v: V) => Mutate } = {
+export const R305_BW_FACTORIES: {
+  readonly [N in R305BwMutatorName]: (v: VariantOf<N>) => Mutate
+} = {
   excuseDropBySiblingQueryWrite,
+  excuseDropByOtherItemReference,
 }
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
@@ -181,7 +214,10 @@ export const MUTATOR_FAMILY_MODULE = {
   order: 100,
   variants: R305_BW_VARIANTS,
   factories: R305_BW_FACTORIES,
-  families: { excuseDropBySiblingQueryWrite: 'r305_bw_sibling_query_write' },
+  families: {
+    excuseDropBySiblingQueryWrite: 'r305_bw_sibling_query_write',
+    excuseDropByOtherItemReference: 'r305_bw_other_item_reference',
+  },
 } as const satisfies ParameterizedMutatorFamily<R305BwMutatorName>
 declare module './clean-twin-mutator-registry.mts' {
   interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}

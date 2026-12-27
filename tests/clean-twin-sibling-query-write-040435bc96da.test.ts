@@ -1,7 +1,8 @@
 /**
  * @kernel R3-05 rule 8 closed loop for P0 kernel-r305-qa-write-held-re-038cdb468115-p0-63f4c9774c: an owner write to a
  * sibling that only the query selects ended the write-held window, so a dropped write confirmed. Clean-twin Family BW
- * rebuilds that wire from the confirming causal seeds; the same later write under the round's own query still confirms.
+ * rebuilds that wire from the confirming causal seeds, and the reviewer's second one, where the owner writes another
+ * item that only refers to the target; the same later write under the round's own query still confirms.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -17,13 +18,16 @@ import {
 import type { CausalSealerPin } from '../scripts/lib/clean-twin-noise-lane.mts'
 import { createKernel } from '../src/server/kernel/index.ts'
 
-const FAMILY = CLEAN_TWIN_MUTATORS.filter(
-  m => mutatorCategoryOf(m.name) === 'r305_bw_sibling_query_write',
-)
+const familyOf = (category: string) =>
+  CLEAN_TWIN_MUTATORS.filter(m => mutatorCategoryOf(m.name) === category)
+const SIBLING_QUERY = familyOf('r305_bw_sibling_query_write')
+const OTHER_ITEM = familyOf('r305_bw_other_item_reference')
+const FAMILY = [...SIBLING_QUERY, ...OTHER_ITEM]
+const SAME_TARGET = { kind: 'same_path', query: R305_BW_QUERY } as const
 /** The first seed of each causal family the mutator applies to. */
 const SEEDS = new Map(
   loadAllCorpusSeeds()
-    .causal.filter(({ subject }) => dropAfterLaterWrite(subject, R305_BW_QUERY).applied)
+    .causal.filter(({ subject }) => dropAfterLaterWrite(subject, SAME_TARGET).applied)
     .map(seed => {
       const { snapshot } = seed.subject as { snapshot: { causal: { family: string } } }
       return [snapshot.causal.family, seed.subject] as const
@@ -32,13 +36,14 @@ const SEEDS = new Map(
 )
 
 test('@kernel Family BW applies to a cross-tenant and an intra-tenant round', () => {
-  assert.equal(FAMILY.length, R305_BW_VARIANTS.excuseDropBySiblingQueryWrite.length)
+  assert.equal(SIBLING_QUERY.length, R305_BW_VARIANTS.excuseDropBySiblingQueryWrite.length)
+  assert.equal(OTHER_ITEM.length, R305_BW_VARIANTS.excuseDropByOtherItemReference.length)
   for (const family of ['tenancy_canary', 'intra_tenant_rbac'])
     assert.ok(SEEDS.has(family), `${family}: ${[...SEEDS.keys()].join()}`)
 })
 
 for (const [family, subject] of SEEDS) {
-  test(`@kernel clean twin (${family}): a sibling write explains no dropped value`, () => {
+  test(`@kernel clean twin (${family}): a write that names another object explains no dropped value`, () => {
     for (const m of FAMILY) {
       const r = m.mutate(subject)
       assert.ok(r.applied, String(m.variant))
@@ -48,7 +53,7 @@ for (const [family, subject] of SEEDS) {
     }
   })
   test(`@kernel TP twin (${family}): the same write under the round's own query confirms`, () => {
-    const r = dropAfterLaterWrite(subject, R305_BW_QUERY)
+    const r = dropAfterLaterWrite(subject, SAME_TARGET)
     assert.ok(r.applied)
     assert.deepEqual(evaluateFuzzSubject(r.mutated), { confirmed: true, rejectedBy: null })
   })
