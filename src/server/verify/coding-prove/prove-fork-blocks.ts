@@ -38,6 +38,7 @@
  * probe's payload), a control name that is no slot, and `kovo.control` beside a `kovo.sync` probe, on either side of it
  * (its serial twin is the control).
  */
+import { CROSS_USER_STORED_BROWSER, QUEUED_JOB_READS } from './prove-causal-slot-resolver.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { browserExecArmReceiptOf } from './prove-causal-browser-exec-producer.ts'
 import {
@@ -257,7 +258,7 @@ function probeReadbacksOf(
   if (observe !== undefined && (before !== undefined || after !== undefined))
     throw misuse(
       'probe',
-      'observe and before / after both mark the owner readbacks: pass one of them',
+      `observe and before / after both mark the owner readbacks: pass one of them. ${QUEUED_JOB_READS}`,
     )
   if (after !== undefined && typeof after !== 'function')
     throw misuse('probe', 'after was recorded before the probe thunk runs: pass after as a thunk')
@@ -482,7 +483,8 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
       if (state.exchanges.slice(from).some(e => e.usedHandles.some(h => nonces.has(h))))
         throw misuse(
           block,
-          'sent the browserExecNonce, so the clean twin would run the payload it controls for: plant it inside kovo.probe',
+          'sent the browserExecNonce, so the clean twin would run the payload it controls for: plant it inside ' +
+            `kovo.probe. ${CROSS_USER_STORED_BROWSER}`,
         )
     }
     let value: T

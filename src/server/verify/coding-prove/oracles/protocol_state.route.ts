@@ -181,12 +181,17 @@ await kovo.probe(() => write({ tier: 'owner' }), { after: read })`,
           'effect',
           'string',
           'The state effect the step-up guards. in_session (the 5 roles): factor_removal | resource_deletion | ' +
-            'secret_rotation | identity_rebind | credential_rotation. session_elevation (login stage) binds 7 ' +
+            'secret_rotation | identity_rebind (credential_rotation is not settleable). session_elevation (login stage) binds 7 ' +
             'arms: enrollmentWitness, wrongFactor, wrongFactorReadback, unauthControl, beforeRead, probe, afterRead; ' +
             'sets params.identityPath (enrolled principal id leaf); runs beforeRead > probe > afterRead back to back on ' +
             "ONE kovo.jar() (no manual cookies or credential headers, no redirect: 'follow').",
         ),
-        p('statePath', 'json_path', 'Locates the observed state value in the readbacks.'),
+        p(
+          'statePath',
+          'json_path',
+          'Locates the observed state value in the readbacks. beforeRead and afterRead send 1 read request each: ' +
+            'fetch form / CSRF tokens in kovo.setup.',
+        ),
       ],
       // Unnamed blocks: `kovo.control` is the wrong-factor control.
       aliases: { unauthControl: ['anonControl'], wrongFactor: ['control'] },

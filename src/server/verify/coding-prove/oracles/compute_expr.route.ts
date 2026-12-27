@@ -17,7 +17,8 @@ export const spec: RouteRow = {
   summary: 'A host-minted arithmetic expression runs server-side; its twin does not.',
   note:
     "No infix '*' in target syntax: kovo.mint('mathChallenge', { template }) takes the whole expression: " +
-    'one {a}, one {b} slot.',
+    'one {a}, one {b} slot. Queued job: kovo.control / kovo.probe return only the create POST response (capture the ' +
+    'job id); every polling read runs inside { observe }, never in control / probe and never beside { after }.',
   modes: (
     [
       ['compute_expr_template', 'ssti', '{{', '}}'],

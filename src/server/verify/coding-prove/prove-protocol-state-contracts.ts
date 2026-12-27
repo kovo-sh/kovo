@@ -86,21 +86,29 @@ export function protocolStateSubOracleNamed(name: string): string | null {
  */
 export const CROSS_OP_GUARD_ROLE = 'guardedFactorless'
 
-/**
- * Every legal `step_up_bypass` `effect` param, in the settlement's switch order (`prove-protocol-step-up-settlement.ts`
- * checks it `satisfies` the kernel effect union, so a kernel effect rename is a compile error here).
- */
-export const STEP_UP_EFFECT_VALUES = [
+/** The `effect` values that settle on the 5 in-session arms. */
+const STEP_UP_IN_SESSION_EFFECTS = [
   'factor_removal',
   'resource_deletion',
   'secret_rotation',
   'identity_rebind',
+] as const
+
+/**
+ * Every `step_up_bypass` `effect` param the settlement recognises (`credential_rotation` only to refuse it by name), in the settlement's switch order (`prove-protocol-step-up-settlement.ts`
+ * checks it `satisfies` the kernel effect union, so a kernel effect rename is a compile error here).
+ */
+export const STEP_UP_EFFECT_VALUES = [
+  ...STEP_UP_IN_SESSION_EFFECTS,
   'session_elevation',
   'credential_rotation',
 ] as const
 
-/** The legal `effect` values as the usage hint names them. */
-const STEP_UP_EFFECT_USAGE = `params.effect is one of: ${STEP_UP_EFFECT_VALUES.join(' | ')}`
+/** The settleable `effect` values as the usage hint names them, and what each readback may send. */
+const STEP_UP_EFFECT_USAGE =
+  `params.effect in_session: ${STEP_UP_IN_SESSION_EFFECTS.join(' | ')}; login stage: session_elevation ` +
+  '(credential_rotation is not settleable). beforeRead and afterRead send 1 read request each: fetch form / CSRF ' +
+  'tokens in kovo.setup'
 
 export const CROSS_OP_FACTOR_GUARD_GAP =
   'the guardedFactorless slot (a refused factorless call on another operation) does not attest the factor gate on its ' +

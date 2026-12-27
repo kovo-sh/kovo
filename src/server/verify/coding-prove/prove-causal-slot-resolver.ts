@@ -65,6 +65,19 @@ const FOLLOW_UP_TRIGGER =
   "kovo.control('afterRead', () => trigger()) after the control and " +
   'kovo.probe(() => configure(), { after: () => trigger() })'
 
+/** A write that only queues a job: where its create request and its polling reads go. */
+export const QUEUED_JOB_READS =
+  'Queued job: send any baseline read first (kovo.setup), return only the create POST response from kovo.control / ' +
+  'kovo.probe (capture the job id there), and run every polling read inside { observe: () => poll(jobId) }; never ' +
+  'poll inside control / probe, and never combine { observe } with { after }'
+
+/** One user plants the sink nonce, another user's page renders it: the one block order that settles. */
+export const CROSS_USER_STORED_BROWSER =
+  'Cross-user stored browser execution: both users GET the clean page in kovo.setup, the writer sends the write that ' +
+  'carries browserExecNonce in kovo.probe, and the viewer renders it in that probe\'s { observe }: ' +
+  'kovo.probe(() => writer.fetch(url, init), { observe: async () => { const page = await viewer.newPage(); ' +
+  "await page.goto(url) } }) (optionally beside { witness: 'browser_exec' }). Never send browserExecNonce in kovo.setup"
+
 /** The fix of every phase that wrote more than its one judged request. */
 export const ONE_WRITE_PER_PHASE =
   'send one state-changing request per kovo.control / kovo.probe: move preparation into setup ' +
@@ -72,7 +85,7 @@ export const ONE_WRITE_PER_PHASE =
   `Configure, then trigger: ${FOLLOW_UP_TRIGGER}. ` +
   "file_boundary upload, then extract: run each upload as a bare user.fetch in its own kovo.mint('fsSnapshot') " +
   'window, right before kovo.control(() => extract(okId)) and kovo.probe(() => extract(badId)); never put both ' +
-  'uploads in kovo.setup'
+  `uploads in kovo.setup. ${QUEUED_JOB_READS}`
 
 /** The script-facing explanation of a refusal for the arm `label` (names the fix, never a role tag). */
 export function causalSlotRefusalMessage(label: string, r: CausalSlotRefusal): string {
@@ -82,7 +95,8 @@ export function causalSlotRefusalMessage(label: string, r: CausalSlotRefusal): s
     case 'mixed_jar_lineage':
       return (
         `${label} sent requests as ${r.jars.join(' and ')}; an arm is one user's jar: move the other user's ` +
-        'preparation into setup, its re-read into observe and its restore into an afterEach(fn) registered in setup'
+        'preparation into setup, its re-read into observe and its restore into an afterEach(fn) registered in setup. ' +
+        CROSS_USER_STORED_BROWSER
       )
     case 'ambiguous_writes':
       return `${label} sent ${r.sent} requests (${r.writes} state-changing); ${ONE_WRITE_PER_PHASE}`
@@ -90,7 +104,7 @@ export function causalSlotRefusalMessage(label: string, r: CausalSlotRefusal): s
       return (
         `${label} sent ${r.trailing} request(s) after its state-changing request; the write must be the arm's last ` +
         'request: move the re-read into { observe: () => user.fetch(url) } (a replay after a revocation is its own ' +
-        `arm), and a follow-up trigger into ${FOLLOW_UP_TRIGGER}`
+        `arm), and a follow-up trigger into ${FOLLOW_UP_TRIGGER}. ${QUEUED_JOB_READS}`
       )
     case 'ambiguous_reads':
       return (

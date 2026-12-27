@@ -80,6 +80,7 @@ import {
 } from './prove-exchange-scope.ts'
 import {
   causalSlotRefusalMessage,
+  CROSS_USER_STORED_BROWSER,
   ONE_WRITE_PER_PHASE,
   resolveCausalSlot,
   type CausalSlotRefusal,
@@ -355,7 +356,7 @@ function attributedExchange(
     if (hit === undefined)
       throw misuse(
         `${label} returned a response this phase has no ledger row for: return a response of a request the ` +
-          'phase sent (a passive static resource is never an operation)',
+          `phase sent (a passive static resource is never an operation)${PAGE_IN_PHASE}`,
       )
     const head = headOf(hit)
     const writes = units.filter(e => !isReplaySafeReadMethod(e.method))
@@ -377,11 +378,16 @@ function attributedExchange(
   )
 }
 
+/** A page opened outside the phase keeps its requests outside it too. */
+const PAGE_IN_PHASE =
+  " (a page's requests belong to the phase that opened it: call user.newPage() inside the phase or its callback). " +
+  CROSS_USER_STORED_BROWSER
+
 /** The browser half of a refusal's fix: where a page's requests belong, and how a noisy page names its request. */
 function pageHintOf(refusal: CausalSlotRefusal): string {
   switch (refusal.kind) {
     case 'no_exchange':
-      return " (a page's requests belong to the phase that opened it: call user.newPage() inside the phase)"
+      return PAGE_IN_PHASE
     case 'ambiguous_reads':
       return (
         ', or return the response the phase is about (`return await page.waitForResponse(...)` or ' +

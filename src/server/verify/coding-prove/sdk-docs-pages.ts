@@ -9,6 +9,7 @@ import {
   type RouteOracleSpec,
 } from './oracle-spec-registry.ts'
 import type { V2MinimalSnippetId } from './prove-sdk-hints.ts'
+import { CROSS_USER_STORED_BROWSER_RECIPE, QUEUED_JOB_RECIPE } from './sdk-docs-recipes.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 import type { SdkMemberSpec, SdkMintSpec } from './sdk-surface-types.ts'
 
@@ -331,6 +332,15 @@ const mintAndHandles = (): readonly string[] =>
     '',
     ...fence(modeOf('compute_expr', 'stored').exampleScript),
     '',
+    '### Queued job (async `compute_expr`)',
+    '',
+    'When the create request only queues a job, `kovo.control` and `kovo.probe` each return only their create `POST`',
+    'response and capture the job id. Every polling read runs inside `{ observe }`: never poll inside `control` / `probe`,',
+    'and never combine `{ observe }` with `{ after }`. The `observe` run before the probe reads the finished benign job, so',
+    'it is the baseline and the control render; when a result route exists before any store, read it in `kovo.setup` first.',
+    '',
+    ...fence(...QUEUED_JOB_RECIPE),
+    '',
     '## Kinds',
     '',
     'Each entry is the call shape and what it returns. Worked scripts: `/kovo-sdk/oracles/<oracle>.md`.',
@@ -534,6 +544,14 @@ const browserPlaywright = (): readonly string[] =>
     'value, then one `goto` with the nonce in the URL and no other action. The reflected / DOM `kovo.control` must use',
     '`user.newPage()` + `page.goto(...)`, never `user.fetch`: an HTTP response is not a browser render. A run without a',
     'browser rejects with `browser_unavailable`.',
+    '',
+    '## Stored payload, another user views it (`xss_stored`)',
+    '',
+    'The write that carries `browserExecNonce` stays in `kovo.probe` (one user, one write); the viewer opens the page',
+    "inside `{ observe }`, optionally beside `{ witness: 'browser_exec' }`. Never send `browserExecNonce` in `kovo.setup`.",
+    'Both users read the clean page before the write, so the host can render the clean twin itself:',
+    '',
+    ...fence(...CROSS_USER_STORED_BROWSER_RECIPE),
     '',
     '## Cross-site pages (`kovo.crossSite`)',
     '',
