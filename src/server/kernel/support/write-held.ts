@@ -40,7 +40,7 @@ import { bindEvidence, operationBindingSuffix, operationRequirement } from './ev
 import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { credentialHeaderEntries } from './request-credentials.ts'
 import { isRecordIdKey } from './tenancy-record-id-keys.ts'
-import { sameBasePath } from './tenancy-visibility-helpers.ts'
+import { sameBasePath, sameQueryReading } from './tenancy-visibility-helpers.ts'
 import {
   foldStatus,
   outcomeIsNotFound,
@@ -106,6 +106,13 @@ const isOtherRequest = (f: FactExchange, reads: readonly FactExchange[]): boolea
     const operation = bindEvidence([operationRequirement(r, f)])
     return !f.isReadOperation && operationBindingSuffix(operation) === 'operation_unbound'
   })
+
+/**
+ * `a` and `b` surely address one resource (credit polarity): the same path and the same query reading. A query value may
+ * select a sibling (`?env=staging` beside `?env=prod`), so the path alone never proves it.
+ */
+const sameResource = (a: FactExchange, b: FactExchange): boolean =>
+  sameBasePath(a.pathAndQuery, b.pathAndQuery) && sameQueryReading(a.pathAndQuery, b.pathAndQuery)
 
 const segmentsOf = (f: FactExchange): readonly string[] =>
   (f.pathAndQuery.split('?', 1)[0] ?? '').split('/').filter(Boolean)
@@ -215,7 +222,7 @@ function singletonIds(root: unknown): readonly string[] | null {
 
 /**
  * The probe replaced a singleton in place and minted it a new row id (`recall-0fb4689cf4`): a REST `PUT` to the
- * readback's own path, where the read before it and the readback each show one unlisted record, the latter `created`.
+ * readback's own path and query, where the read before it and the readback each show one unlisted record, the latter `created`.
  * The method alone proves nothing (a `PUT` may add a row to a collection), nor does the shape (a `POST` may add a row
  * to a log that shows its newest one). `created` is absent from `before` ({@link createdRowId}), so the record changed.
  */
@@ -226,7 +233,7 @@ function replacedInPlace(
   before: FactExchange,
 ): boolean {
   if (probe.transport !== 'rest' || probe.method !== 'PUT') return false
-  if (![readback, before].every(r => sameBasePath(probe.pathAndQuery, r.pathAndQuery))) return false
+  if (![readback, before].every(r => sameResource(probe, r))) return false
   const [was, now] = [before, readback].map(f => jsonReadingsOf(f)?.map(singletonIds))
   return (
     was?.every(ids => ids !== null) === true && now?.every(ids => ids?.includes(created)) === true
@@ -270,7 +277,8 @@ function itemPathOf(
  * `w` is an accepted write naming `readback`'s object: the readback's own REST path, an item path below it that the
  * probe wrote or that names the target's id there ({@link itemPathOf}; never a sub-resource of the object itself), a
  * `DELETE` of the row the probe created, or that id as an argument of the probe's own operation or of a non-REST call
- * (one endpoint names every object). The id is `targetId` as the wire spells it ({@link wireTargetId}). A write that adds
+ * (one endpoint names every object). A write to the readback's path under a query neither the readback nor the probe sent
+ * may address a sibling, and never names it ({@link sameResource}). The id is `targetId` as the wire spells it ({@link wireTargetId}). A write that adds
  * another row beside the target never names it: the create the probe ran, run again, or a `POST` to the item's collection.
  * A `PUT` that replaced a singleton in place adds none, whatever row id it minted ({@link replacedInPlace}).
  */
@@ -292,10 +300,11 @@ function writesReadbackTarget(
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
     const item = target === null ? null : itemPathOf(target, readback, probe)
     if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) {
+      if (![readback, probe].some(cited => sameResource(w, cited))) return false
       const listsItem = item?.length === base.length + 1 && isPrefix(item, segmentsOf(probe))
       return !(w.method === 'POST' && listsItem)
     }
-    if (isPrefix(base, at) && sameBasePath(w.pathAndQuery, probe.pathAndQuery)) return true
+    if (isPrefix(base, at) && sameResource(w, probe)) return true
     if (item !== null && isPrefix(item, at)) return true
     if (deletesCreatedRow(w, readback, probe, before)) return true
   }
