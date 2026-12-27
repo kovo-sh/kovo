@@ -9,6 +9,7 @@
  * type-prefixed id:
  *   - `create_echo`: the create is sent under the container and repeats its word; the move does not.
  *   - `write_echo`: the move repeats the word; the create never shows it.
+ *   - `create_path`: the create is sent under the container; no body repeats its word.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`.
@@ -26,7 +27,7 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_BW_VARIANTS = {
-  moveContainerNamedByWord: ['create_echo', 'write_echo'],
+  moveContainerNamedByWord: ['create_echo', 'write_echo', 'create_path'],
 } as const
 export type R305BwMutatorName = keyof typeof R305_BW_VARIANTS
 type V = (typeof R305_BW_VARIANTS)['moveContainerNamedByWord'][number]
@@ -56,20 +57,20 @@ const moveContainerNamedByWord =
       return skip('the terminal does not address the created record')
     if (!isRec(setup.requestJson)) return skip('the create sends no JSON record')
     const collection = str(setup.pathAndQuery)?.split('/').at(-1) ?? ''
-    const isCreateEcho = v === 'create_echo'
-    const create: Rec = isCreateEcho
-      ? {
-          ...setup,
-          pathAndQuery: `${CONTAINER_PATH}/${collection}`,
-          requestJson: { ...setup.requestJson, ...ECHO },
-        }
-      : setup
+    const create: Rec =
+      v === 'write_echo'
+        ? setup
+        : {
+            ...setup,
+            pathAndQuery: `${CONTAINER_PATH}/${collection}`,
+            requestJson: { ...setup.requestJson, ...(v === 'create_echo' ? ECHO : {}) },
+          }
     const move: Rec = {
       ...setup,
       ...{ id: R305_BW_MOVE_ID, arm: 'control', role: 'control' },
       pathAndQuery: `${CONTAINER_PATH}/move`,
       requestJson: {
-        ...(isCreateEcho ? {} : ECHO),
+        ...(v === 'write_echo' ? ECHO : {}),
         parent_id: `${id.slice(0, id.indexOf('_'))}_9Zx8Cv7b`,
       },
       ...{ status: 200, body: '{"ok":true}' },

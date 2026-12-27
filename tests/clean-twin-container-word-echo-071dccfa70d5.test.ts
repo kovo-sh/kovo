@@ -47,6 +47,60 @@ test('clean twin: every spelling of the typed echo keeps the move suspect', () =
   }
 })
 
+/** `c` with the create sent as given, and the record read under `mount`. */
+const withCreate = (
+  c: CorpusCase,
+  path: string,
+  mount = '/api',
+  answered: object = {},
+): CorpusCase =>
+  ({
+    ...c,
+    exchanges: c.exchanges.map(e =>
+      e.arm === 'setup'
+        ? {
+            ...e,
+            pathAndQuery: path,
+            body: JSON.stringify({ ...JSON.parse(String(e.body)), ...answered }),
+          }
+        : e.id === R305_BW_MOVE_ID
+          ? e
+          : { ...e, pathAndQuery: e.pathAndQuery.replace('/api', mount) },
+    ),
+  }) as CorpusCase
+const PATH_PIN = byId('r305-owner-planted-create-path-container-084bf513f220-fp')
+const moved = { parent_id: 'inv_9Zx8Cv7b' }
+
+test('FP pin: a move of the container only the create path shows explains the read', () => {
+  assert.equal(replayCase(PATH_PIN).confirmed, false)
+  for (const path of [
+    '/api/workspaces/Hafen/move',
+    '/api/workspaces/hafen:move',
+    '/api/@hafen/move',
+  ])
+    assert.equal(replayCase(withMove(PATH_PIN, path, moved)).confirmed, false, path)
+  const nested = withCreate(PATH_PIN, '/api/workspaces/hafen/invoices', '/api/workspaces/hafen')
+  assert.equal(replayCase(nested).confirmed, false, 'the record is read under its container')
+  const linked = withCreate(PATH_PIN, '/api/invoices', '/api', { url: '/api/workspaces/hafen' })
+  assert.equal(replayCase(linked).confirmed, false, 'the create answers a link to the container')
+})
+
+test('TP twin: a shared mount, a create verb and a self link name no container', () => {
+  const link = { url: 'https://app.example/api/invoices/inv_7Kq2Lm5x' }
+  const nested = withCreate(PATH_PIN, '/api/workspaces/hafen/invoices', '/api/workspaces/hafen')
+  const chains: readonly (readonly [CorpusCase, string])[] = [
+    [withCreate(PATH_PIN, '/api/v1/invoices', '/api/v1'), '/api/v1/shares'],
+    [withCreate(PATH_PIN, '/api/invoices/create'), '/api/shares/create'],
+    [withCreate(PATH_PIN, '/api/invoices', '/api', link), '/api/shares'],
+    [PATH_PIN, '/api/shares'],
+    [nested, '/api/shares'],
+  ]
+  for (const [c, path] of chains) {
+    const r = replayCase(withMove(c, path, moved))
+    assert.equal(r.confirmed, true, `${path}: ${r.reason}`)
+  }
+})
+
 test('TP twin: a write that names only sibling objects still explains nothing', () => {
   const other = 'inv_3Rt6Yh2n'
   for (const pin of PINS) {
@@ -66,7 +120,7 @@ test('clean twin Family BW: every variant applies to the read TP and rejects', (
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     v => mutatorCategoryOf(v.name) === 'r305_bw_container_word_echo',
   )
-  assert.deepEqual(points.map(p => p.variant).sort(), ['create_echo', 'write_echo'])
+  assert.deepEqual(points.map(p => p.variant).sort(), ['create_echo', 'create_path', 'write_echo'])
   for (const p of points) {
     const r = p.mutate({ kind: 'oracle_input', oracle: 'composite_receipt', input: SEED })
     assert.ok(r.applied && r.mutated.kind === 'oracle_input', p.variant)

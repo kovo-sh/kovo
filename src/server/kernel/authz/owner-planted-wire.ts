@@ -160,7 +160,7 @@ export function answersAsObjectId(
   return whole && readings.length > 0 && readings.every(Boolean)
 }
 /** The path segments of a URL or an absolute path (`null`: any other text). */
-const linkSegments = (text: string): readonly string[] | null => {
+export const linkSegments = (text: string): readonly string[] | null => {
   if (!text.startsWith('/') && !URL.canParse(text)) return null
   const base = 'https://link.invalid'
   return URL.canParse(text, base) ? new URL(text, base).pathname.split('/').slice(1) : null

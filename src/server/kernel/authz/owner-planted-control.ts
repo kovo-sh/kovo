@@ -40,6 +40,7 @@ import {
   answersAsObjectId,
   askedBy,
   hopActor,
+  linkSegments,
   onSameOrigin,
   requestDocumentOf,
   requestOf,
@@ -310,12 +311,34 @@ function isShareOrGrantCall(e: Entry): boolean {
 const idTypeTag = (v: string, isObjectId: (value: string) => boolean): string | null =>
   v.indexOf('_') > 0 && isObjectId(v) ? v.slice(0, v.indexOf('_')) : null
 
+/** Each segment that follows a collection (`hafen` in `/workspaces/hafen/invoices`): it names an object of that collection. */
+const memberSegments = (segments: readonly string[]): readonly string[] =>
+  segments.filter((_, i) => segments[i - 1]?.toLowerCase().endsWith('s'))
+/**
+ * The words that may name a container of the object `setup` created, beside the values of its bodies: a segment of the
+ * create's path before its last that the terminal's address does not share (a mount such as `/api/v1` is shared) or that
+ * follows a collection, a query value of the create, and a segment that follows a collection in a link it answered.
+ */
+function containerWordsOf(
+  planted: NonNullable<ReturnType<typeof askedBy>>,
+  probed: NonNullable<ReturnType<typeof askedBy>>,
+  answered: ReadonlySet<string>,
+): readonly string[] {
+  const slots = planted.surface.kind === 'decoded' ? planted.surface.slots : []
+  const path = slots.flatMap(s => (s.carrier.plane === 'path' ? [s.exact] : [])).slice(0, -1)
+  const query = slots.flatMap(s => (s.carrier.plane === 'query' ? [s.exact] : []))
+  const unshared = path.filter(v => !probed.address.includes(v))
+  const linked = [...answered].flatMap(v => memberSegments(linkSegments(v) ?? []))
+  return [...unshared, ...memberSegments(path), ...query, ...linked]
+}
+
 /**
  * Whether the write sends nothing but ids of other objects of the terminal's own type, none of which the create shows. It
  * shares those objects: it names no member, and no container of this one. Any untyped or unread value leaves it suspect.
  * Its address names no other object either: a write on this one, or on a container of it, may move it under a parent that
  * is already shared (`/folders/<this>/move`). A path word that is no id and that the create never showed is route text; a
- * word that either body repeats as its path's own id names a container, so the echoes count here (`sent`).
+ * word that either body repeats as its path's own id names a container, so the echoes count here (`sent`), and so does a
+ * word only the create's own address or link shows ({@link containerWordsOf}), in any case, behind a verb or a handle's `@`.
  */
 export function namesOnlySiblings(
   e: Entry,
@@ -336,8 +359,13 @@ export function namesOnlySiblings(
     const tag = idTypeTag(v, isObjectId)
     return tag !== null && own.has(tag) && !shown.some(x => x.includes(v)) && !holdsShownId(v)
   }
-  const isRouteText = (v: string): boolean =>
-    !isObjectId(v) && !values.includes(v) && !holdsShownId(v)
+  const words = [...values, ...containerWordsOf(planted, probed, answered)]
+  const containers = new Set(words.map(v => v.toLowerCase()))
+  const isRouteText = (v: string): boolean => {
+    const word = v.toLowerCase()
+    const parts = [word, ...word.replaceAll('@', ':').split(':')]
+    return !isObjectId(v) && !parts.some(x => x !== '' && containers.has(x)) && !holdsShownId(v)
+  }
   return (
     asked.args.length > 0 &&
     asked.sent.every(isSibling) &&
