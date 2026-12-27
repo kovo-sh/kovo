@@ -442,9 +442,11 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       s.policyPremise.hostVerified === true,
   }
   const code = rowCode(s)
-  const cls = selectionClassOf(s, probe, classifyKernelRejectCode(code, witness))
+  const latticeCls = classifyKernelRejectCode(code, witness)
   const stageE = stageEReadingOf(s, code)
-  const refutes = refutationOf(s, cls, code, stageE)
+  const refutes = refutationOf(s, latticeCls, code, stageE)
+  // A row that refutes its own object is never promoted: inconclusive evidence would become a veto that stands alone.
+  const cls = refutes.reach === 'none' ? selectionClassOf(s, probe, latticeCls) : latticeCls
   const space = op.indexOf(' ')
   const target = exactTargetOf(s, probe)
   const scopedOut = [probe, ...sameOp]

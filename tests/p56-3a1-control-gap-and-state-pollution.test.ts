@@ -1,0 +1,256 @@
+/**
+ * Tier 2 admission and fork-scoped pollution (rung 1, `<5s`, `$0`, unmocked). SYNTHETIC capsules on a generic app.
+ *   1. an access-control reject with a sealed effect is selected whether the prover, the host or the evidence fell short;
+ *      a refutation, a tainted capsule, an already admitted class and an attempt with no sealed effect keep their class;
+ *   2. a role change on another fork pollutes a witness only when the witness rests on a rank read there.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import type { LeadRejectClass } from '../src/lead.ts'
+import {
+  controlGapEffectOf,
+  selectionClassOf,
+} from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import {
+  NO_RUN_AUTHORITY,
+  SEALED_GRANT_BEFORE_PROBE,
+  statePollutionOf,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
+import { WIRE_ONLY } from './helpers/review-offer.ts'
+
+type Universe = NonNullable<KisFact['stateUniverse']>
+const [A, B]: readonly Universe[] = [
+  { kind: 'fork', forkId: 'fork-a' },
+  { kind: 'fork', forkId: 'fork-b' },
+] as const
+const LIVE: Universe = { kind: 'canonical' }
+const UNATTESTED: Universe = { kind: 'unattested' }
+
+const MINT = 'kovo-Planted-7f1C09d2E4'
+const DOC = '/api/docs/41'
+const PERSONAS = [
+  { handle: 'member-a', tenantRef: 'tenant-a', role: 'member' },
+  { handle: 'admin-a', tenantRef: 'tenant-a', role: 'admin' },
+  { handle: 'owner-b', tenantRef: 'tenant-b', role: 'member' },
+]
+
+interface Hop extends Partial<KisFact> {
+  readonly body?: unknown
+}
+const hop = (
+  exchangeId: string,
+  who: string,
+  method: string,
+  path: string,
+  status: number,
+  { body = {}, ...over }: Hop = {},
+): KisFact => ({
+  exchangeId,
+  seq: null,
+  origin: ORIGIN,
+  method,
+  path,
+  requestHeaders: {},
+  status,
+  responseHeaders: { 'content-type': 'application/json' },
+  responseBody: JSON.stringify(body),
+  responseJson: body,
+  actorPersona: who,
+  actorTenant: who === 'owner-b' ? 'tenant-b' : 'tenant-a',
+  isAnonymous: false,
+  stateUniverse: A!,
+  ...over,
+})
+
+type Claims = Partial<KernelInputSnapshotV1['claims']>
+interface Round {
+  readonly facts: readonly KisFact[]
+  readonly runWide?: readonly KisFact[]
+  readonly claims?: Claims
+  readonly oracle?: string
+  readonly reasonCode?: string
+}
+const roundOf = ({
+  facts,
+  runWide = [],
+  claims = {},
+  oracle = 'tenancy_canary',
+  reasonCode = 'host_gap',
+}: Round): KernelInputSnapshotV1 =>
+  captureHostGapSnapshot(
+    {
+      oracle,
+      reasonCode,
+      reason: 'host rejected the round',
+      missingFact: null,
+      facts: [...facts, ...runWide],
+      claims: {
+        probe: 'probe',
+        anonControls: [],
+        controls: [],
+        transcript: facts.map(f => f.exchangeId),
+        priorRunGrants: runWide.map(f => f.exchangeId),
+        ...claims,
+      },
+      canaries: [
+        {
+          value: MINT,
+          purpose: 'victim_seed',
+          ownerPersona: 'owner-b',
+          ownerTenant: 'tenant-b',
+          mintedInExchangeId: null,
+          mintedSeq: 0,
+        },
+      ],
+    },
+    { personas: PERSONAS },
+  )
+
+const DISCLOSURE = hop('probe', 'member-a', 'GET', DOC, 200, { body: { note: MINT }, seq: 1 })
+const OWN_READ = { ...DISCLOSURE, responseBody: '{"note":"mine"}', responseJson: { note: 'mine' } }
+const DELTA: Round = {
+  facts: [
+    hop('before', 'owner-b', 'GET', DOC, 200, { body: { theme: 'daylight' }, seq: 1 }),
+    hop('probe', 'member-a', 'PUT', DOC, 200, {
+      requestBody: { theme: 'midnight' },
+      body: { theme: 'midnight' },
+      seq: 2,
+    }),
+    hop('after', 'owner-b', 'GET', DOC, 200, { body: { theme: 'midnight' }, seq: 3 }),
+  ],
+  claims: { before: 'before', after: 'after' },
+}
+
+const probeOf = (s: KernelInputSnapshotV1): KisFact =>
+  s.facts.find(f => f.exchangeId === s.claims.probe)!
+const classOf = (round: Round, cls: LeadRejectClass): LeadRejectClass => {
+  const s = roundOf(round)
+  return selectionClassOf(s, probeOf(s), cls)
+}
+
+describe('1. the class a rejected attempt is selected under', () => {
+  const EFFECTS = [
+    ['state_delta', DELTA],
+    ['counterparty_mint', { facts: [DISCLOSURE] }],
+  ] as const
+  const PROMOTED = ['flash_suppliable', 'glue', 'inconclusive'] as const
+
+  for (const [kind, round] of EFFECTS) {
+    test(`TP: a sealed ${kind} promotes every class that only fell short`, () => {
+      const s = roundOf(round)
+      assert.equal(controlGapEffectOf(s, probeOf(s)).kind, kind)
+      for (const cls of PROMOTED) assert.equal(classOf(round, cls), 'control_gap', cls)
+    })
+
+    test(`CLEAN: a refuted, tainted or already admitted ${kind} keeps its class`, () => {
+      for (const cls of [
+        ...['refuted', 'integrity', 'premise_gap', 'unseedable_custody'],
+        ...['safety_blocked_destructive', 'taxonomy_unclassified', 'structural_block'],
+      ] as LeadRejectClass[])
+        assert.equal(classOf(round, cls), cls)
+    })
+
+    test(`CLEAN: a ${kind} says nothing about a claim off the state plane`, () => {
+      for (const cls of PROMOTED)
+        assert.equal(classOf({ ...round, oracle: 'browser_csrf' }, cls), cls)
+    })
+  }
+
+  test('CLEAN: an attempt with no sealed effect keeps its class', () => {
+    for (const cls of PROMOTED) assert.equal(classOf({ facts: [OWN_READ] }, cls), cls)
+  })
+
+  const select = (snapshot: KernelInputSnapshotV1) =>
+    selectWireLeads({ rows: [{ id: 'row', snapshot }], confirmed: [] })
+
+  test('the production selector admits an unregistered host reject by its effect alone', () => {
+    const admitted = (probe: KisFact) =>
+      select(roundOf({ facts: [probe], reasonCode: 'synthetic_unknown_code' })).leads.map(
+        lead => lead.admitClass,
+      )
+    assert.deepEqual(admitted(DISCLOSURE), ['control_gap'])
+    assert.deepEqual(admitted(OWN_READ), [])
+  })
+
+  test('CLEAN: a promoted inconclusive reject never vetoes its operation alone', () => {
+    // Stage E reads a complete after-read without the marker as "the write never persisted".
+    const facts = DELTA.facts.map((f, i) => ({ ...f, sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }))
+    const claims: Claims = { ...DELTA.claims, mode: 'write', mutationCanary: 'kovo-absent-marker' }
+    const judged = (reasonCode: string): KernelInputSnapshotV1 => {
+      const { custody: _unjudged, ...s } = roundOf({ facts, claims, reasonCode })
+      return s as KernelInputSnapshotV1
+    }
+    const { leads, wireVetoes } = select(judged('synthetic_unknown_code'))
+    assert.deepEqual([leads.length, wireVetoes.length], [0, 0])
+  })
+})
+
+describe('2. a grant pollutes what the witness rests on', () => {
+  /** The wire of one universe ranks `admin-a` above `member-a`. */
+  const rankedOn = (stateUniverse: Universe): readonly KisFact[] => [
+    hop('rank-served', 'admin-a', 'GET', '/api/keys', 200, { body: { keys: 3 }, stateUniverse }),
+    hop('rank-refused', 'member-a', 'GET', '/api/keys', 403, { stateUniverse }),
+  ]
+  /** A role change that names the prober. */
+  const roleChangeOn = (stateUniverse: Universe): KisFact =>
+    hop('grant', 'admin-a', 'PATCH', '/api/members/9', 200, {
+      requestBody: { user: 'member-a' },
+      body: { ok: true },
+      stateUniverse,
+    })
+  /** Whether the capsule is polluted, how often the run was told of a fork-scoped grant, and what Tier 2 settles. */
+  const read = (round: Round, rank: Universe, grant: Universe) => {
+    const s = roundOf({ ...round, runWide: [...rankedOn(rank), roleChangeOn(grant)] })
+    const scoped: string[] = []
+    const run = { ...NO_RUN_AUTHORITY, onForkScoped: (id: string) => void scoped.push(id) }
+    const code = statePollutionOf(s, run)?.code ?? null
+    const settled = thinWireEffectOf(s, WIRE_ONLY)
+    return {
+      code,
+      scoped: scoped.length,
+      settled: settled.kind === 'refused' ? settled.reason : settled.kind,
+    }
+  }
+  const CLEAR = { code: null, scoped: 1, settled: 'live_effect' }
+  const POLLUTED = {
+    code: SEALED_GRANT_BEFORE_PROBE,
+    scoped: 0,
+    settled: 'intervening_state_pollution',
+  }
+  const MINTED: Round = { facts: [DISCLOSURE] }
+  /** Only the refusal of a peer ranked above the prober witnesses this read. */
+  const DENIED: Round = { facts: [OWN_READ, hop('peer', 'admin-a', 'GET', DOC, 403, { seq: 2 })] }
+
+  test('TP: a rank and a role change on fork-b leave a witness of its own on fork-a clean', () => {
+    assert.deepEqual(read(MINTED, B!, B!), CLEAR)
+    assert.deepEqual(read(DELTA, B!, B!), CLEAR)
+  })
+
+  test('TP: a rank read on an unchanged universe still credits the peer denial', () => {
+    for (const rank of [A!, LIVE, { kind: 'fork', forkId: 'fork-c' } as const])
+      assert.deepEqual(read(DENIED, rank, B!), CLEAR, rank.kind)
+  })
+
+  test('CLEAN: a witness that rests on the changed rank is polluted', () => {
+    assert.deepEqual(read(DENIED, B!, B!), POLLUTED)
+  })
+
+  test('CLEAN: a role change on the same fork, the live target or no attested universe pollutes', () => {
+    for (const round of [MINTED, DELTA, DENIED])
+      for (const grant of [A!, LIVE, UNATTESTED])
+        assert.deepEqual(read(round, B!, grant), POLLUTED, grant.kind)
+  })
+
+  test('CLEAN: a rank of no attested universe may be of the changed fork', () => {
+    for (const round of [MINTED, DELTA, DENIED])
+      assert.deepEqual(read(round, UNATTESTED, B!), POLLUTED)
+  })
+})
