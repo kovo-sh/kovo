@@ -11,7 +11,7 @@ import type { SdkMemberSpec } from './sdk-surface-types.ts'
  */
 export const KOVO_CORE_MEMBERS = [
   ...(['origin', 'origins', 'personas', 'users', 'user', 'jar', 'mint'] as const),
-  ...(['prove', 'sync', 'fork', 'settle'] as const),
+  ...(['setup', 'control', 'probe', 'sync', 'prove', 'fork', 'settle'] as const),
 ] as const
 
 /** Members that reach a plane `user.fetch` / `user.newPage()` cannot (listed by name beside the core). */

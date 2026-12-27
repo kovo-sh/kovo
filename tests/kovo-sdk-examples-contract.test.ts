@@ -129,6 +129,7 @@ describe('/kovo-sdk/examples proof scripts', () => {
   })
 
   it('every example runs a real proof round to a settlement on a stub target (never a script error)', async () => {
+    let created = 6
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       runId: 'kovo-sdk-examples-contract',
@@ -138,10 +139,11 @@ describe('/kovo-sdk/examples proof scripts', () => {
         { id: 'bob', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
         { id: 'carol', tenant: 't-b', role: 'member', authenticated: true, routingHeaders: {} },
       ]),
-      send: async () => ({
+      // Every create names a new record: the two twins of a race must not share one.
+      send: async (_persona, req) => ({
         status: 200,
         headers: { 'content-type': 'application/json' },
-        body: '{"id":"7","count":1}',
+        body: JSON.stringify({ id: String(req.method === 'POST' ? ++created : created), count: 1 }),
       }),
     })
     for (const e of examples) {

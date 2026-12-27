@@ -2246,9 +2246,11 @@ test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.
     assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), call)
 })
 
-test('Check 35: the swarm preamble carries the universal kovo.prove signature and zero AuthZ-only recipes', () => {
+test('Check 35: the swarm preamble carries the phase-block signature and zero AuthZ-only recipes', () => {
   const core = CODING_SWARM_PROOF_API_PREAMBLE
-  assert.ok(core.includes('await kovo.prove({ setup?, probe, observe?, control?, witness?, twins? })'))
+  assert.ok(
+    core.includes('await kovo.setup(fn)   await kovo.control(fn)   await kovo.probe(fn, { observe?, witness?, params? })'),
+  )
   assert.doesNotMatch(core, /Cross-tenant (?:read|write)|RBAC|\/api\/admin|kovo\.mint\('(?:victim|mutation)Canary'\)/)
   // The families the prompt no longer (or never) spells out stay reachable from the generated SDK declarations.
   const dts = renderKovoSdkDts()

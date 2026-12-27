@@ -3,13 +3,14 @@
  * read-only under `/kovo-sdk/examples/` beside `kovo.d.ts` (`KOVO_SDK_DOCS`). Documentation only: nothing here admits,
  * routes or settles anything, and no prompt carries it (workers open `/kovo-sdk/examples/index.md` on demand).
  *
- * Each example is ONE proof-script body for ONE `kovo-run --oracle <o> --mode <mode>` call: plain JavaScript (the
- * round realm compiles it as-is) that also type-checks against `renderKovoSdkDts()`, using only real `kovo.*` members,
- * host mints and the mode's registry slot names (`kovo.bind` / `kovo.diff` keys; requests go through `user.fetch`,
- * never a request `role` tag). Routes, fields and values (`/fixture-*`) are placeholders the worker replaces with the
- * target's own. The header's `kovo-run` line and `index.md` render from the same catalog row.
+ * Each example is ONE proof-script body for ONE `kovo-run --oracle <o> --mode <mode>` call (the round realm erases its
+ * type annotations in place) that type-checks against `renderKovoSdkDts()`, using only real `kovo.*` members,
+ * host mints and either the phase blocks (`prove-sdk-hints.ts`) or the mode's registry slot names (`kovo.bind` /
+ * `kovo.diff` keys); requests go through `user.fetch`, never a request `role` tag. Routes, fields and values
+ * (`/fixture-*`) are placeholders the worker replaces with the target's own. The header's `kovo-run` line and `index.md` render from the same catalog row.
  */
 import { KOVO_RUN_ORACLE_FLAG } from './kovo-run-grammar.ts'
+import { renderV2MinimalSnippet } from './prove-sdk-hints.ts'
 
 /** OWASP Top 10 (2021) categories an example covers. */
 type OwaspCategory = 'A01' | 'A03' | 'A04' | 'A07' | 'A10'
@@ -38,14 +39,6 @@ interface SdkExample {
   readonly body: string
 }
 
-const CROSS_TENANT_PAIR = `// principal_a (prober) and principal_b (owner) are authenticated personas in DIFFERENT tenants.
-const tenanted = kovo.personas.filter(p => p.authenticated && p.tenant !== null)
-const principal_a = tenanted[0]
-const principal_b = tenanted.find(p => p.tenant !== principal_a?.tenant)
-if (!principal_a || !principal_b) throw new Error('needs two authenticated personas in distinct tenants')
-const user_a = kovo.user(principal_a.id), user_b = kovo.user(principal_b.id)
-`
-
 const ONE_PRINCIPAL = `// Lowest privilege first: try 'anonymous', then the lower-ranked persona, then principal_a.
 const principal_a = kovo.personas.find(p => p.authenticated)
 if (!principal_a) throw new Error('needs one authenticated persona')
@@ -59,19 +52,7 @@ const EXAMPLES: readonly SdkExample[] = [
     title: 'cross-tenant object read (IDOR / BOLA) of an owner-seeded object',
     oracle: 'cross_tenant_read',
     mode: 'read',
-    body: `${CROSS_TENANT_PAIR}// principal_b creates the object carrying the host victim canary and reads it back; principal_a's
-// probe follows, then the host sends the anonymous control and settles the verdict.
-const route = '/fixture-a/items'
-const created = await user_b.fetch(route, {
-  method: 'POST',
-  json: { name: kovo.mint('victimCanary') },
-})
-kovo.bind({ victimSetup: created })
-const item = route + '/' + ((await created.json()) as { id: string }).id
-kovo.bind({ beforeRead: await user_b.fetch(item) })
-const probe = (await kovo.diff({ probe: () => user_a.fetch(item) })).probe
-console.log('probe', probe.status)
-`,
+    body: renderV2MinimalSnippet('authz/setup-control-probe'),
   },
   {
     file: 'a01-intra-tenant-rbac-bfla.ts',
@@ -179,34 +160,10 @@ kovo.bind({ variant: await user_a.fetch(route, { query: { name: '../../..' + sen
   {
     file: 'a03-browser-exec-stored-xss.ts',
     owasp: 'A03',
-    title: 'stored markup executing in an attested browser visit of another persona',
+    title: 'stored markup executing in the page another user opens with newPage()',
     oracle: 'xss_stored',
     mode: 'attested_visit',
-    body: `// principal_a writes; principal_b, a DIFFERENT persona, renders it (a self-render never confirms).
-const [principal_a, principal_b] = kovo.personas.filter(p => p.authenticated)
-if (!principal_a || !principal_b) throw new Error('needs two authenticated personas')
-const nonce = kovo.mint('browserExecNonce')
-const call = "__kovoAttestExecution('" + nonce + "')"
-// The clean twin: the SAME page rendered by principal_b BEFORE the write, armed with the same handle. A browser
-// navigation names its settlement slot in the visit options (the one slot-bearing option; requests never carry one).
-const control_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
-  attestationNonce: nonce,
-  role: 'control',
-})
-await kovo.user(principal_a.id).fetch('/fixture-a/comments', {
-  method: 'POST',
-  json: { body: '<script>' + call + '</script>' },
-})
-const probe_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
-  attestationNonce: nonce,
-  role: 'probe',
-})
-console.log('attested', [probe_arm.c8Attested, control_arm.c8Attested])
-// Playwright form of the probe (no visit options): a page opened AFTER the mint is auto-armed, popups included:
-//   const page = await kovo.user(principal_b.id).newPage()
-//   await page.goto('/fixture-a/comments')
-// No page.route, and no nonce in its URLs or in fill / setInputFiles / route.continue values (each voids it).
-`,
+    body: renderV2MinimalSnippet('xss_stored/newPage'),
   },
   {
     file: 'a03-query-differential.ts',
@@ -230,38 +187,26 @@ kovo.bind({ falseArm: await user_a.fetch(route, { query: { id: pair.falseArm } }
     mode: 'ssti',
     body: `${ONE_PRINCIPAL}// Delimiters: the target template syntax (the host fills both factors and checks the product).
 const challenge = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-const route = '/fixture-b/render'
-kovo.bind({ benignControl: await user_a.fetch(route, { query: { q: challenge.benign } }) })
-await kovo.diff({ probe: () => user_a.fetch(route, { query: { q: challenge.expr } }) })
+const render = (q: string) => user_a.fetch('/fixture-b/render', { query: { q } })
+await kovo.control(() => render(challenge.benign))
+await kovo.probe(() => render(challenge.expr))
 `,
+  },
+  {
+    file: 'a03-compute-expr-stored.ts',
+    owasp: 'A03',
+    title: 'stored expression evaluated by the page that renders it later',
+    oracle: 'compute_expr',
+    mode: 'stored',
+    body: renderV2MinimalSnippet('compute_expr/stored'),
   },
   {
     file: 'a04-race-conservation.ts',
     owasp: 'A04',
     title: 'concurrent redeem race over a conserved balance (parallel vs serial twin)',
-    oracle: 'protocol_state',
-    mode: 'serial_twin_race',
-    body: `${ONE_PRINCIPAL}kovo.bind({ params: { statePath: 'coupon.balance' } })
-const N = 3 // one race size for BOTH twins (>= 2)
-// Serial twin FIRST: its own fresh state (own mutationCanary), then N redeems awaited one by one.
-const c1 = kovo.mint('mutationCanary')
-kovo.bind({ freshState: await user_a.fetch('/fixture-a/coupons', { method: 'POST', json: { code: c1 } }) })
-kovo.bind({ beforeRead: await user_a.fetch('/fixture-a/coupons/' + c1) })
-const serial: KovoResponse[] = []
-for (let i = 0; i < N; i++) {
-  serial.push(await user_a.fetch('/fixture-a/redeem', { method: 'POST', json: { code: c1 } }))
-}
-kovo.bind({ serial })
-kovo.bind({ afterRead: await user_a.fetch('/fixture-a/coupons/' + c1) })
-// Parallel twin: a SECOND fresh state, then the same N redeems released together by one kovo.sync barrier. Binding
-// freshState / beforeRead / afterRead again ADDS this twin's exchange (a repeated kovo.bind never moves the first).
-const c2 = kovo.mint('mutationCanary')
-kovo.bind({ freshState: await user_a.fetch('/fixture-a/coupons', { method: 'POST', json: { code: c2 } }) })
-kovo.bind({ beforeRead: await user_a.fetch('/fixture-a/coupons/' + c2) })
-const redeem = () => user_a.fetch('/fixture-a/redeem', { method: 'POST', json: { code: c2 } })
-kovo.bind({ parallel: await kovo.sync(Array.from({ length: N }, () => redeem)) })
-kovo.bind({ afterRead: await user_a.fetch('/fixture-a/coupons/' + c2) })
-`,
+    oracle: 'economic_conservation',
+    mode: 'race_twins',
+    body: renderV2MinimalSnippet('economic_conservation/sync'),
   },
   {
     file: 'a07-auth-bypass-client-identity.ts',
@@ -333,7 +278,7 @@ function renderExamplesIndex(): string {
     '',
     'Each file is ONE proof-script body for the submit call on its second line. Replace the `/fixture-*`',
     "routes, fields and values with the target's own (read its source), keep the slot names and `kovo.mint` calls, then",
-    "submit the body on a heredoc (`<<'EOF'`). No oracle family in mind? Mark the ONE probe with `kovo.prove(...)` and",
+    "submit the body on a heredoc (`<<'EOF'`). No oracle family in mind? Mark the ONE probe with `kovo.probe(...)` and",
     "run the script with plain `kovo-run`. Exact types: /kovo-sdk/kovo.d.ts; each oracle's mode contracts:",
     '/kovo-sdk/oracles/<oracle>.md.',
     '',

@@ -298,6 +298,12 @@ const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
 
 const member = (type: string, ...doc: string[]): SdkMemberSpec => ({ type, doc, optional: false })
 
+/** A v1 member the phase blocks and `user.*` replace: still served and typed for the oracle modes that name it. */
+const superseded = (use: string, m: SdkMemberSpec): SdkMemberSpec => ({
+  ...m,
+  doc: [...m.doc, `@deprecated ${use}`],
+})
+
 /** `kovo.ws` doc: the runtime's own call signature (`KOVO_WS_USAGE`) plus a worked graphql-ws recipe. */
 const KOVO_WS_RECIPE: readonly string[] = [
   `Signature: ${KOVO_WS_USAGE}.`,
@@ -332,7 +338,10 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'In explore (`kovo.round === 0`) an `exploreSendable: false` id throws `persona_reserved_for_prove`: wrap the send in',
     '`kovo.prove(...)` (kovo-run then runs the script as a proof round).',
   ),
-  http: member('KovoHttp', 'Brokered HTTP (the only way to reach the target).'),
+  http: superseded(
+    'Use `user.fetch(url, init)`.',
+    member('KovoHttp', 'Brokered HTTP as a persona named by argument.'),
+  ),
   jar: member(
     '() => KovoAuthJar',
     'Open an isolated, host-custodied anonymous cookie jar for login or step-up session transitions (refuses manual',
@@ -396,26 +405,35 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "`from: 'smtp' | 'webhook'` reads the ONE mail / `/sink/<canary>` request the hop caused to an address it sent",
     "from `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
   ),
-  browser: member(
-    'KovoBrowser',
-    'Rendered browser over the broker; rejects with `browser_unavailable` when the run has none.',
+  browser: superseded(
+    'Use `user.newPage()`, a Playwright page.',
+    member(
+      'KovoBrowser',
+      'Rendered browser over the broker; rejects with `browser_unavailable` when the run has none.',
+    ),
   ),
   fork: FORK_MEMBER,
   crossSite: CROSS_SITE_MEMBER,
   targetLogs: TARGET_LOGS_MEMBER,
-  diff: member(
-    '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
-      '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
-    'Arms: `setup()` > `control(s)?` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
-    'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws);',
-    '`fn({ mutatedUsers })` lists every user that wrote in the round (a host-synthesized self-grant twin included).',
-    "Each arm binds one jar's last-sent write, else one request (`control`/`beforeRead`/`probe`/`afterRead`); two",
-    'jars, two writes or a request after the write fail closed (re-read in `observe`); `probe` sends ONE request',
-    '(no preparation: it goes in `setup`), after host controls.',
-    "Owner `observe` reads bracket a write probe. Setup with `kovo.mint('victimCanary')` binds `victimSetup`.",
-    'Explore reads one diff: a cross-principal 2xx prints its copy-paste proof command; 401/403/404 bails.',
+  diff: superseded(
+    'Use `kovo.setup` / `kovo.control` / `kovo.probe` with `observe`.',
+    member(
+      '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
+        '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
+      'Arms: `setup()` > `control(s)?` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
+      'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws);',
+      '`fn({ mutatedUsers })` lists every user that wrote in the round (a host-synthesized self-grant twin included).',
+      "Each arm binds one jar's last-sent write, else one request (`control`/`beforeRead`/`probe`/`afterRead`); two",
+      'jars, two writes or a request after the write fail closed (re-read in `observe`); `probe` sends ONE request',
+      '(no preparation: it goes in `setup`), after host controls.',
+      "Owner `observe` reads bracket a write probe. Setup with `kovo.mint('victimCanary')` binds `victimSetup`.",
+      'Explore reads one diff: a cross-principal 2xx prints its copy-paste proof command; 401/403/404 bails.',
+    ),
   ),
-  prove: PROVE_MEMBER,
+  prove: superseded(
+    "Use `kovo.setup` / `kovo.control` / `kovo.probe`; `twins: 'race_mutual' | 'prerequisite'` still needs this call.",
+    PROVE_MEMBER,
+  ),
   ...PHASE_BLOCK_MEMBERS,
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>) => Promise<KovoSettleResult<Awaited<R>>>',

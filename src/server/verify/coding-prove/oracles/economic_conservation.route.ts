@@ -42,21 +42,20 @@ export const spec: RouteRow = {
   summary:
     'A conserved balance breaks: a concurrent burst beats its serial twin, or a readback window does not add up.',
   note:
-    "Race: ONE kovo.prove({ twins: 'race' }) whose probe is ONE kovo.sync barrier; before / after read the same balance. " +
+    'Race: kovo.setup creates the balance, kovo.probe fires ONE kovo.sync barrier with observe reading that balance; ' +
+    'omit kovo.control. ' +
     'Window: bind the readbacks around the mutations.',
   modes: [
     {
       // The host runs both twins and records every arm itself, so the script tags no role.
       spec: 'economic_conservation_race_twins race_twins | +witness |',
-      ex: `const wallet = '/fixture-a/wallet'
-const spend = () => kovo.http(a.id, 'POST /fixture-a/wallet/spend', { json: { amount: 10 } })
-await kovo.prove({
-  twins: 'race',
-  setup: () => kovo.http(a.id, 'POST /fixture-a/wallet', { json: { amount: 10 } }),
-  before: () => kovo.http(a.id, wallet),
-  probe: () => kovo.sync([spend, spend]),
-  after: () => kovo.http(a.id, wallet),
-})`,
+      ex: `const wallets = '/fixture-a/wallets/'
+await kovo.setup(async () => (await a.fetch('/fixture-a/wallets', { method: 'POST', json: {} })).json())
+// No kovo.control: the host replays the arms one by one on a fresh setup as the control.
+await kovo.probe(
+  w => kovo.sync([1, 2, 3].map(() => () => a.fetch(wallets + w.id + '/withdraw', { method: 'POST', json: { amount: 10 } }))),
+  { observe: w => a.fetch(wallets + w.id) },
+)`,
     },
     ...ECON_CONSERVATION_ROWS,
   ],

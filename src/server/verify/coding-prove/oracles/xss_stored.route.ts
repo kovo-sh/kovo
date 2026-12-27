@@ -27,10 +27,12 @@ export const spec: RouteRow = {
       spec: 'browser_exec_attested_visit attested_visit | +witness | probe control',
       ex: `const n = kovo.mint('browserExecNonce')
 const call = "__kovoAttestExecution('" + n + "')"
-const twin = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'control' })
-await kovo.http(a.id, 'POST /fixture-a/comments', { json: { body: '<script>' + call + '</script>' } })
-const probe = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'probe' })
-console.log('attested', String(probe.c8Attested && twin.c8Attested))`,
+const open = async () => { await (await b.newPage()).goto('/fixture-a/comments', { timeout: 15000 }) }
+await kovo.control(open) // b's page before the write
+await kovo.probe(async () => {
+  await a.fetch('/fixture-a/comments', { method: 'POST', json: { body: '<script>' + call + '</script>' } })
+  await open()
+})`,
     },
     {
       spec: 'browser_exec_cross_site_message cross_site_message | +witness | ',

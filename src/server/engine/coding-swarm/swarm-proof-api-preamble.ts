@@ -4,8 +4,8 @@
  *
  * The engine-neutral, run-constant Script API core (byte-identical across runs, sessions and engines: KV-cache prefix
  * stable): only the rules the generated SDK cannot express, the core member and manifest-rendered mint lists, and ONE
- * proof path, the universal `kovo.prove` marker (no oracle menu, no slot names: a marked probe settles through the one
- * oracle its sealed facts admit), with its exact input signature, one class-neutral syntax shape (never a per-class
+ * proof path, the phase blocks `kovo.setup` / `kovo.control` / `kovo.probe` (no oracle menu, no slot names: a marked
+ * probe settles through the one oracle its sealed facts admit), with their exact signature, one class-neutral syntax shape (never a per-class
  * recipe: those bias the hunt toward their class), the user lookup idiom and every typed witness kind inline, so the
  * target model never has to open the SDK docs to write a type-checking script. Signatures beyond it, the oracle catalog
  * and per-oracle choreography are read on demand from the generated SDK docs. Defensive QA framing:
@@ -46,10 +46,10 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
   kovo.personas = kovo.users.all); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
   await alice.fetch(url, { method, json }) returns a Response; standard console.log(...) prints.
 - Explore user.fetch sends as any persona on a lab fork; without a fork, [prove-only] personas send only inside
-  kovo.prove(...).
+  a proof script (one that calls kovo.probe).
 - const page = await alice.newPage() is a Playwright page on alice's session (goto, getByRole, fill, click,
-  waitForResponse), closed at round end. Pages load the same copy of the target user.fetch does, so they see its
-  writes.
+  waitForResponse; waits take Playwright's { timeout } in ms), closed at round end.
+  Pages load the same copy of the target user.fetch does, so they see its writes.
 - ${SCRIPT_MEMBERS_LINE}
   ${CHANNEL_MEMBERS_LINE}
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
@@ -59,18 +59,21 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - Recipes: multi-hop: kovo.chain(), kovo.hop(res), kovo.bindFromHop(res, '/pointer').
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
-Proofs: mark the ONE probe once with ONE call, no oracle or slot names:
-  await kovo.prove({ setup?, probe, observe?, control?, witness?, twins? })
-  setup: a thunk the host runs first: creates the record under test and returns what every later thunk receives.
-  probe: the ONE request under test. observe: the owner's read, run right before and after the probe.
-  control: the permitted or benign counterpart the probe is compared with, sent before it.
+Proofs: mark the ONE probe once, in awaited blocks that run in this order, no oracle or slot names:
+  await kovo.setup(fn)   await kovo.control(fn)   await kovo.probe(fn, { observe?, witness?, params? })
+  setup: creates the record under test and returns it; every kovo.probe thunk receives what it returned.
+  control: the permitted or benign counterpart the probe is compared with: one request, or one newPage() visit.
+  probe: the ONE request under test, or the write that plants a payload plus the newPage() visit that renders it.
+  observe: the owner's read, run right before and after the probe.
   The host sends the anonymous, third-tenant and owner-read controls itself. Shape:
-  await kovo.prove({
-    setup: async () => (await (await alice.fetch('/api/items', { method: 'POST', json: {} })).json()) as { id: string },
-    probe: made => alice.fetch('/api/items/' + made.id) })
-  Races: setup as a thunk, probe: id => kovo.sync([() => owner.fetch(...), () => owner.fetch(...)]); the host adds the
-  serial twin and reads the raced record around each (or your observe). On fresh lab copies, with observe:
-  twins: 'race' | 'race_mutual'. Skipped steps: twins: 'prerequisite' with control, prerequisite.
+  await kovo.setup(async () =>
+    (await (await alice.fetch('/api/items', { method: 'POST', json: {} })).json()) as { id: string })
+  await kovo.probe(made => alice.fetch('/api/items/' + made.id))
+  Races: omit kovo.control when the probe calls kovo.sync, the host replays the arms one by one as the control:
+  await kovo.probe(made => kovo.sync([() => owner.fetch(...), () => owner.fetch(...)]), { observe: made => owner.fetch(...) })
+  setup runs again for that replay, so read made from the thunk's argument, never from an outer const.
+  kovo.prove({ setup, control, probe, observe }) is the older one-call form of the same proof; only it takes
+  twins: 'race_mutual', or for skipped steps twins: 'prerequisite' with control, prerequisite.
   Queued job (202): await kovo.settle(() => owner.fetch(jobUrl), { windowMs: 5000, until: async r => (await r.json()).done })
   The host settles through the one oracle its sealed facts admit; fails closed when several confirm
   (ambiguous_multi_oracle).
@@ -86,6 +89,6 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names:
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks
   Families it never infers (cross-site, other kernel v8 families) still name their oracle (catalog --help).
-A script calling kovo.prove(...) runs TWICE with fresh mints, on its own forked copy or the live target: write ONE
+A script calling kovo.probe(...) runs TWICE with fresh mints, on its own forked copy or the live target: write ONE
 round that creates the records it probes. Any other script explores once. A rejection's failedStage / reasonCode / hint name
 the gap: fix exactly it and resubmit.`

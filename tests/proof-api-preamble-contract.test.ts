@@ -45,7 +45,7 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
 
   test('the core shows one class-neutral shape and no per-class recipe', () => {
     assert.equal(
-      CORE.match(/^ *(?:await )?kovo\.prove\(\{$/gm)?.length,
+      CORE.match(/^ *await kovo\.\w+\((?:async )?\(\) =>$/gm)?.length,
       1,
       'one multi-line example',
     )
@@ -91,13 +91,17 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.match(CORE, /NEVER top-level import \/ export or require\(\)/)
     assert.match(CORE, /Live HTTP goes through user\.fetch\. /)
     assert.doesNotMatch(CORE, /kovo\.http/)
-    assert.match(CORE, /without a fork, \[prove-only\] personas send only inside\s+kovo\.prove/)
-    // ONE proof path: the universal kovo.prove marker; no competing kovo.diff / kovo.bind lead instruction.
-    assert.match(CORE, /^Proofs: mark the ONE probe once with ONE call/m)
     assert.match(
       CORE,
-      /await kovo\.prove\(\{ setup\?, probe, observe\?, control\?, witness\?, twins\? \}\)/,
+      /without a fork, \[prove-only\] personas send only inside\s+a proof script \(one that calls kovo\.probe\)/,
     )
+    // ONE proof path: the phase blocks around the kovo.probe marker; no competing kovo.diff / kovo.bind lead instruction.
+    assert.match(CORE, /^Proofs: mark the ONE probe once in awaited blocks/m)
+    assert.match(
+      CORE,
+      /await kovo\.setup\(fn\) +await kovo\.control\(fn\) +await kovo\.probe\(fn, \{ observe\?, witness\?, params\? \}\)/,
+    )
+    assert.match(CORE, /omit kovo\.control when the probe calls kovo\.sync/)
     assert.doesNotMatch(CORE, /kovo\.(?:diff|bind)\b/)
     // The user lookup idiom (never a kovo.personas.<id> map) and the anonymous user.
     assert.match(CORE, /const alice = kovo\.user\('<id>'\)/)
@@ -156,7 +160,8 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
 })
 
 /** The core's one syntax shape, verbatim (its `alice` is the user the core's lookup idiom binds). */
-const SHAPE = /^  await kovo\.prove\(\{\n[\s\S]*? \}\)$/m.exec(CORE)?.[0] ?? ''
+const SHAPE =
+  /^  await kovo\.setup\(async \(\) =>\n.*\n  await kovo\.probe\(.*\)$/m.exec(CORE)?.[0] ?? ''
 
 /** Author-written proofs over the core's `kovo.prove` signature: the core itself carries no per-class recipe. */
 const RECIPES = {

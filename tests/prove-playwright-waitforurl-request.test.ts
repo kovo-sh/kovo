@@ -60,8 +60,11 @@ function strictDiagnostics(scripts: readonly string[]): string[] {
 
 describe('07-browser-playwright.md: standard Playwright response.request() / json() / waitForURL(predicate) / waitForRequest', () => {
   it('shows request(), json(), a waitForURL predicate and a kovo.diff page phase in its examples', () => {
-    assert.equal(FENCES.length, 4, DOC)
-    const [page, diff, replay, crossSite] = FENCES as [string, string, string, string]
+    assert.equal(FENCES.length, 5, DOC)
+    const [page, diff, replay, crossSite, minimal] = FENCES as [
+      ...[string, string, string, string],
+      string,
+    ]
     for (const member of [
       '.request().method()',
       'await res.json()',
@@ -78,6 +81,8 @@ describe('07-browser-playwright.md: standard Playwright response.request() / jso
       assert.ok(replay.includes(member), `the replay example shows ${member}`)
     for (const member of ['await kovo.crossSite({', 'xs.newPage(user)', 'page.goto(xs.origin)'])
       assert.ok(crossSite.includes(member), `the cross-site example shows ${member}`)
+    for (const member of ['await viewer.newPage()', 'await kovo.control(', 'await kovo.probe('])
+      assert.ok(minimal.includes(member), `the minimal proof script shows ${member}`)
   })
 
   it('every example type-checks under --strict against the generated kovo.d.ts', () => {

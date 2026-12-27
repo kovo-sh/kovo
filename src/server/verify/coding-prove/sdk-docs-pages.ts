@@ -1,0 +1,688 @@
+/**
+ * The topic pages of `/kovo-shared/docs/*.md` (`layer: verify`), as data: `prove-sdk-docs.ts` renders them to Markdown.
+ * Each page is one topic; every signature is the generated `kovo.d.ts` (the single typed source), the mint kinds are
+ * rendered from the host mint catalog and the oracle rules from `ORACLE_SPEC_REGISTRY`, never a hand-kept list.
+ */
+import {
+  ROUTE_ORACLE_SPECS,
+  type OracleModeSpec,
+  type RouteOracleSpec,
+} from './oracle-spec-registry.ts'
+import { PROVE_TWIN_KINDS } from './prove-sealed-round-facts.ts'
+import type { V2MinimalSnippetId } from './prove-sdk-hints.ts'
+import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
+import type { SdkMemberSpec, SdkMintSpec } from './sdk-surface-types.ts'
+
+/** The closed set of topic doc files (`/kovo-shared/docs/<file>`). */
+export type ProveSdkDocFile =
+  | '01-quickstart.md'
+  | '02-users-and-fetch.md'
+  | '03-mint-and-handles.md'
+  | '04-dom-and-forms.md'
+  | '05-sync-and-concurrency.md'
+  | '06-cleanup-aftereach.md'
+  | '07-browser-playwright.md'
+  | '08-websockets.md'
+  | '09-har-and-artifacts.md'
+  | '10-preflight-and-errors.md'
+  | '11-verdict-and-settlement.md'
+
+/** One topic page: its file name, its `# title`, its body lines and the minimal scripts printed at its end. */
+export interface ProveSdkDocPage {
+  readonly file: ProveSdkDocFile
+  readonly title: string
+  readonly lines: () => readonly string[]
+  readonly snippets: readonly V2MinimalSnippetId[]
+}
+
+const fence = (...code: readonly string[]): readonly string[] => ['```ts', ...code, '```']
+
+/** The spec of one `kovo.<name>` member; a page naming a member the spec dropped throws instead of rendering a gap. */
+const memberOf = (name: string): SdkMemberSpec => {
+  const spec = SDK_SURFACE_SPEC.members[name]
+  if (spec === undefined) throw new Error(`SDK_SURFACE_SPEC has no member kovo.${name}`)
+  return spec
+}
+
+/** One registry route; a page naming a route or mode the registry dropped throws instead of rendering a gap. */
+const routeOf = (oracle: string): RouteOracleSpec => {
+  const spec = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === oracle)
+  if (spec === undefined) throw new Error(`ORACLE_SPEC_REGISTRY has no route ${oracle}`)
+  return spec
+}
+
+const modeOf = (oracle: string, mode: string): OracleModeSpec => {
+  const spec = routeOf(oracle).modes.find(m => m.mode === mode)
+  if (spec === undefined) throw new Error(`ORACLE_SPEC_REGISTRY has no mode ${oracle}/${mode}`)
+  return spec
+}
+
+const paramLines = ({ requiredParams }: OracleModeSpec): readonly string[] =>
+  requiredParams.map(p => `- \`${p.name}\` (${p.type}): ${p.summary}`)
+
+const mintOptsOf = ({ opts, optsRequired }: SdkMintSpec): string =>
+  opts === 'Record<string, never>' ? '' : `, opts${optsRequired ? '' : '?'}: ${opts}`
+
+/** One mint kind's entry: its call shape, its return type and the spec's own doc text. */
+const mintEntry = ([kind, spec]: readonly [string, SdkMintSpec]): readonly string[] => [
+  `### \`${kind}\``,
+  '',
+  `- Call: \`kovo.mint('${kind}'${mintOptsOf(spec)})\``,
+  `- Returns: \`${spec.returns}\``,
+  '',
+  spec.doc,
+  '',
+]
+
+const quickstart = (): readonly string[] => [
+  'A script is an async body run in a sandbox; the host sends every request, records the wire and settles the',
+  'verdict. Types: `/kovo-shared/kovo.d.ts`. ONE command runs every script: a script without `kovo.probe` explores',
+  '(one round, no verdict); the same command proves (two fresh isolated rounds) once the script calls `kovo.probe`:',
+  '',
+  ...fence(
+    "kovo-run <<'EOF'",
+    'const { owner, outsider } = kovo.users',
+    "const res = await owner.fetch('/api/items')",
+    'console.log(res.status, await res.json())',
+    'EOF',
+    'kovo-run -e "console.log((await kovo.users.owner.fetch(\'/api/me\')).status)"',
+    "kovo-run <<'EOF'",
+    'const { owner, outsider } = kovo.users',
+    "await kovo.control(() => owner.fetch('/api/items/7'))",
+    "await kovo.probe(() => outsider.fetch('/api/items/7'))",
+    'EOF',
+    "kovo-run --oracle <o> [--mode <mode>] <<'EOF' ... EOF",
+  ),
+  '',
+  '`-e <code>` runs inline code through the same preflight and round as a heredoc; `--oracle <o>` names one oracle',
+  'family (`--prove [<oracle>]` is the accepted legacy alias); `--oracle <o> --from r<N>` replays an explore round.',
+  '`principal_a` / `principal_b` are any two `kovo.users` slots; the `variant_input` is what you change.',
+  '',
+  'A proof is up to three awaited blocks, in this order:',
+  '',
+  '- `kovo.setup(fn)` creates the record under test and returns what `fn` returned.',
+  '- `kovo.control(fn)` sends the benign twin of the probe. Omit it when the probe calls `kovo.sync`.',
+  '- `kovo.probe(fn, { observe?, witness?, params? })` sends the ONE judged request. `observe` is read right before and',
+  '  right after it.',
+  '',
+  '`kovo.prove({ setup, control, probe })` is the older one-call form of the same proof.',
+]
+
+const usersAndFetch = (): readonly string[] => [
+  '`kovo.users` maps run personas onto slots by tenant and declared rank: `owner`, `outsider`, `peer`, `admin`,',
+  '`anon`, plus `all`. `anon` is always present; any other slot the topology cannot fill is `undefined`',
+  '(`kovo.users.admin ?? owner`). Narrow once, then pass users into helpers as typed parameters or loop over them:',
+  'a hoisted `function` that reads an outer slot loses the narrowing.',
+  '`kovo.users` is a fixed slot map, NOT an array and NOT keyed by persona id: `kovo.users.find(...)` and',
+  "`kovo.users.<personaId>` throw. By id: `kovo.user('<personaId>')` (`'anonymous'` is the `anon` slot); iterate or",
+  'search: `kovo.users.all.find(...)` / `kovo.users.all.map(...)`. `kovo.personas` is that same list, so',
+  "each entry sends too. `kovo.user` also takes a slot name (`kovo.user('owner')`); an unfilled slot throws.",
+  '',
+  ...fence(
+    'const { owner, outsider, anon } = kovo.users',
+    "if (!owner || !outsider) throw new Error('needs two tenants')",
+    "const create = async (user: KovoUser) => (await (await user.fetch('/api/notes', { method: 'POST', json: {} })).json()).id",
+    "const url = '/api/notes/' + (await create(owner))",
+    'const { probe } = await kovo.diff({ control: () => owner.fetch(url), probe: () => outsider.fetch(url) })',
+    'for (const next of [outsider, anon]) console.log(next.id, (await next.fetch(url)).status)',
+  ),
+  '',
+  '`user.fetch(url, init)` is the brokered `kovo.http` as that persona: the host owns cookies, CSRF and tokens. `init`',
+  "is a `RequestInit`: `headers` as a record, `[name, value]` pairs or `new Headers(...)`, `body`, `redirect: 'manual'`",
+  "(the default: a 3xx is the response; `'error'` rejects a 3xx). The global `fetch` / `WebSocket` are disabled.",
+  'Responses are a Web `Response` (type a helper `(res: Response)`): `status`, `statusText`, `ok`, `url`, `type`,',
+  '`redirected`, `headers.get(name)`, `clone()`, the repeatable async `text()` / `json()` / `bytes()` / `arrayBuffer()` /',
+  '`blob()` / `formData()` readers and the one-shot `body` stream (`bodyUsed`), plus `trailers` (read like `headers`;',
+  "send `headers: { te: 'trailers' }` to ask for them), `exchangeId` and `bodyTruncated`.",
+  '',
+  "Server-sent events: `new owner.EventSource(url)` is the standard `EventSource` over that user's jar. The host captures",
+  'one bounded stream and replays its events in order; the stream then ends (`readyState` 2, one `error` event, no',
+  'reconnect), so settle on `onerror`. `addEventListener` takes a function or a `{ handleEvent }` object.',
+  '',
+  ...fence(
+    "const es = new owner.EventSource('/api/events')",
+    'const events = await new Promise<string[]>(resolve => {',
+    '  const got: string[] = []',
+    '  es.onmessage = e => got.push(e.data)',
+    '  es.onerror = () => (es.close(), resolve(got))',
+    '})',
+  ),
+  '',
+  'Fresh host sign-ins: `anon.loginAs(owner)` replays a vault login as a new user (`<id>#g<n>`); `loginAs({ label,',
+  'steps })` sends script-built SSO steps, with `user.secret(slot)` standing in for a vault value the script never sees.',
+  '',
+  ...fence(
+    'const fresh = await anon.loginAs(owner)',
+    "const password = owner.secret('password')",
+    'const body = JSON.stringify({ user: owner.id, password })',
+    "const sso = await anon.loginAs({ label: 'sso', steps: [",
+    "  { request: { method: 'POST', url: '/login', body }, capture: { kind: 'set_cookie' } },",
+    '] })',
+    "console.log(fresh.id, sso.tenant, (await sso.fetch('/api/me')).status)",
+  ),
+  '',
+  '## Login transitions on one jar (`kovo.jar`)',
+  '',
+  ...memberOf('jar').doc,
+  '',
+  `Type: \`${memberOf('jar').type}\``,
+  '',
+  'Custody rules of `jar.fetch(url, init?)`; the first three throw `sandbox_api_misuse`:',
+  '',
+  '- No manual cookies: `init.cookies` is refused.',
+  "- No `redirect: 'follow'`: send each hop yourself from `res.headers.get('location')`.",
+  '- No manual credential headers (`Authorization`, `Cookie`, ...).',
+  '- `beforeRead` -> `probe` -> `afterRead` run on the same jar, in that order, with no other request on it between them.',
+  '- The `probe` response must set a new cookie and `afterRead` must carry it.',
+  '- A `user.secret(slot)` value may ride the `probe` body, never `beforeRead` or `afterRead`.',
+  '',
+  '`kovo-run --oracle step_up_bypass` takes its stage from `kovo.bind({ params })`:',
+  '',
+  ...paramLines(modeOf('protocol_state', 'step_up_bypass')),
+  '',
+  'A `session_elevation` round binds all 7 arms. `statePath` reads `true` for the enrolled user, `wrongFactor` is the',
+  '`probe` request plus one wrong factor field, and `identityPath` names a leaf that `enrollmentWitness` and `afterRead`',
+  'serve with the same value and `beforeRead` does not:',
+  '',
+  ...fence(
+    "kovo.bind({ params: { effect: 'session_elevation', statePath: '/mfa/enrolled', identityPath: '/id' } })",
+    "const [me, login] = ['/api/account', '/api/session']",
+    "const user = owner.secret('email')",
+    "const password = owner.secret('password')",
+    'kovo.bind({ enrollmentWitness: await owner.fetch(me) })',
+    'const wrongJar = kovo.jar()',
+    "const wrong = { user, password, otp: '000000' }",
+    "kovo.bind({ wrongFactor: await wrongJar.fetch(login, { method: 'POST', json: wrong }) })",
+    'kovo.bind({ wrongFactorReadback: await wrongJar.fetch(me) })',
+    "kovo.bind({ unauthControl: await kovo.jar().fetch(login, { method: 'POST', json: {} }) })",
+    'const jar = kovo.jar()',
+    'kovo.bind({ beforeRead: await jar.fetch(me) })',
+    "await kovo.diff({ probe: () => jar.fetch(login, { method: 'POST', json: { user, password } }) })",
+    'kovo.bind({ afterRead: await jar.fetch(me) })',
+  ),
+]
+
+const mintAndHandles = (): readonly string[] => [
+  'Unique values come from the host: `kovo.mint(kind, opts?)` returns an opaque handle the host substitutes on the',
+  'wire and masks in every echo, so a benign canary can be traced across principals without the script seeing it.',
+  '',
+  ...fence(
+    "const canary = kovo.mint('victimCanary')",
+    "kovo.bind({ victimSetup: await owner.fetch('/api/notes', { method: 'POST', json: { body: canary } }) })",
+  ),
+  '',
+  "Strict fields (slug / email / uuid / httpsUrl) take a formatted mint: `victimCanary` is the owner's seed,",
+  "`mutationCanary` the probe's write value:",
+  '',
+  ...fence(
+    "const slug = kovo.mint('victimCanary', { format: 'slug' })",
+    "kovo.bind({ victimSetup: await owner.fetch('/api/teams', { method: 'POST', json: { slug } }) })",
+  ),
+  '',
+  "The set is closed: for a value in any domain field mint `kovo.mint('victimCanary')` or",
+  "`kovo.mint('mutationCanary')` and put it in the field you need. Unknown kinds or option keys fail closed as",
+  '`sandbox_api_misuse`. Never hard-code ids: read them from a response.',
+  '',
+  '## Boolean arms (`booleanPair`, `booleanOperands`)',
+  '',
+  '`booleanPair` mints whole values: send `base`, `trueArm` and `falseArm` in that order, each as the WHOLE value of the',
+  'same slot in an otherwise identical request, never inside a filter clause. An arm never sent is named in the',
+  '`missing_host_boolean_pair` rejection.',
+  '',
+  ...fence(
+    "const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'numeric' })",
+    "const search = (id: string) => owner.fetch('/api/search', { query: { id } })",
+    'kovo.bind({ baseline: await search(pair.base) })',
+    'kovo.bind({ trueArm: await search(pair.trueArm) })',
+    'kovo.bind({ falseArm: await search(pair.falseArm) })',
+  ),
+  '',
+  '`booleanOperands` mints operands for a comparison you write yourself in the target syntax. The baseline is the same',
+  'request without them; each arm carries two handles (`a` with `bEqual`, `a` with `bUnequal`):',
+  '',
+  ...fence(
+    "const ops = kovo.mint('booleanOperands')",
+    "const filter = (q: string) => owner.fetch('/api/reports', { query: { q } })",
+    "kovo.bind({ baseline: await filter('42') })",
+    'kovo.bind({ trueArm: await filter(`42 AND ${ops.a}=${ops.bEqual}`) })',
+    'kovo.bind({ falseArm: await filter(`42 AND ${ops.a}=${ops.bUnequal}`) })',
+  ),
+  '',
+  '## Stored `compute_expr` order',
+  '',
+  'When one request stores the expression and a later read renders it (`--oracle compute_expr --mode stored`), record',
+  "these five steps in order, with `m = kovo.mint('mathChallenge', ...)`:",
+  '',
+  '1. Baseline: read the render route before any store. This read is handle-free: it carries no minted value.',
+  '2. Benign store: send `m.benign`.',
+  '3. Control render: read the same render route, before the challenge store.',
+  '4. Challenge store: send `m.expr` in the same slot.',
+  '5. Challenge render: read the render route again.',
+  '',
+  'In the blocks: `kovo.setup(render)` is step 1, `kovo.control` step 2, `kovo.probe` step 4, and its `observe: render`',
+  'reads steps 3 and 5.',
+  '',
+  'Without step 1 the round is rejected `missing_stored_baseline`; without a render, `missing_stored_readback`.',
+  '',
+  ...fence(modeOf('compute_expr', 'stored').exampleScript),
+  '',
+  '## Kinds',
+  '',
+  'Each entry is the call shape and what it returns. Worked scripts: `/kovo-sdk/oracles/<oracle>.md`.',
+  '',
+  ...Object.entries(SDK_SURFACE_SPEC.mints).flatMap(mintEntry),
+]
+
+const domAndForms = (): readonly string[] => [
+  '`DOMParser` parses HTML inertly (no script runs, no subresource loads); `new FormData(form, submitter?)` follows',
+  'the HTML entry-list algorithm, so a server-rendered form round-trips with its hidden fields.',
+  '',
+  ...fence(
+    "const html = await (await owner.fetch('/settings')).text()",
+    "const doc = new DOMParser().parseFromString(html, 'text/html')",
+    "const form = doc.querySelector('form') // HTMLFormElement | null: narrow before new FormData(form)",
+    "if (!form) throw new Error('no <form> on /settings')",
+    'const fd = new FormData(form)',
+    "fd.set('display_name', 'variant_input')",
+    "await owner.fetch('/settings', { method: 'POST', form: fd })",
+  ),
+  '',
+  'Pick the carrier the form declares (`enctype`): `{ form: fd }` (same as `new URLSearchParams(fd)`) is url-encoded',
+  'and throws on a `File` entry; `{ body: fd }` is multipart/form-data (file uploads); a `Blob` body is sent as bytes.',
+  'An unfilled `<input type=file>` is skipped by both. Set one carrier per request.',
+  '',
+  'Client routes without a browser: `kovo.fetchPageBundles(persona, path, { match })` GETs the page and its',
+  'same-origin `<script src>` bundles as that persona and returns the `match` hits with context.',
+  '',
+  ...fence(
+    "const page = await kovo.fetchPageBundles(owner.id, '/', { match: '/api/' })",
+    'console.log(page.bundleUrls, page.matches.map(m => m.snippet))',
+  ),
+]
+
+const syncAndConcurrency = (): readonly string[] => [
+  '`kovo.sync([thunk, ...])` captures one request per thunk unsent, then releases every arm together on one host',
+  'order tick under the round lease (`Array.from({ length: n }, () => thunk)` releases `n` clones at once).',
+  '',
+  ...fence(
+    'const [a, b] = await kovo.sync([',
+    "  () => owner.fetch('/api/redeem', { method: 'POST', json: { code } }),",
+    "  () => owner.fetch('/api/redeem', { method: 'POST', json: { code } }),",
+    '])',
+  ),
+  '',
+  'Partial barriers, too many arms, 5xx / 429 arms and a serial replay after release all fail closed with a',
+  'typed reason. Use `kovo.settle(read)` instead of sleeps to wait for an eventually consistent read.',
+  '',
+  'To prove a race, fire it from the probe: a `kovo.setup` block creates the raced record, the `kovo.probe` block calls',
+  '`kovo.sync`, and no `kovo.control` is written. The host runs `setup` and the probe twice (the arms awaited one by one, then released together) and reads',
+  'the raced record around each run with a GET of the arm url; pass `observe` when another url shows the state. That',
+  'read must hold exactly one number the race moves (else name it: `kovo.bind({ params: { statePath } })`).',
+  '',
+  ...fence(
+    "await kovo.setup(async () => (await (await owner.fetch('/api/coupons', { method: 'POST', json: {} })).json()).id)",
+    'await kovo.probe(id =>',
+    "  kovo.sync([1, 2].map(() => () => owner.fetch('/api/coupons/' + id, { method: 'POST', json: {} }))),",
+    ')',
+  ),
+  '',
+  "`kovo.prove({ twins: 'race', setup, before, probe, after })` races on fresh copies of the booted target: the",
+  'host runs every thunk once per twin, the `kovo.sync` burst twin first, then a serial twin where the same',
+  '`kovo.sync` awaits its arms one by one; it stamps every role (each twin starts from its own `setup` state).',
+  "`twins: 'race_mutual'` adds the reversed serial order; `twins: 'prerequisite'` runs refusal (`control`),",
+  'omission (`probe`) and control (`prerequisite`, then `control`) twins. Every thunk receives what `setup` returned.',
+  '',
+  ...fence(
+    'await kovo.prove({',
+    "  twins: 'race',",
+    "  setup: () => owner.fetch('/api/coupons', { method: 'POST', json: {} }).then(r => r.json()),",
+    "  before: c => owner.fetch('/api/coupons/' + c.code),",
+    "  probe: c => kovo.sync([1, 2, 3].map(() => () => owner.fetch('/api/redeem', { method: 'POST', json: { code: c.code } }))),",
+    "  after: c => owner.fetch('/api/coupons/' + c.code),",
+    '})',
+  ),
+  '',
+  "Call `kovo.prove({ twins: 'race' })` before the round sends any HTTP request: create the raced record in `setup`, never",
+  'above the call. The twins get their own fresh copies only from a round with zero prior requests; after an earlier',
+  '`fetch` the call is refused as `fork_scope_unsupported`. A `kovo.sync` probe without `twins` may follow earlier',
+  'requests: the host then runs the whole script again once per twin, each run on its own fresh copy. On a target that',
+  'cannot be copied it runs in place, serial twin first, both twins on one target, so each `setup` run must create its',
+  'own record (`fork_unavailable` otherwise).',
+  '',
+  `Phase rules of \`twins\` (${PROVE_TWIN_KINDS.map(k => `\`'${k}'\``).join(', ')}), checked before any request is sent;`,
+  'a breach throws `sandbox_api_misuse`:',
+  '',
+  '- Every phase is a thunk, never a recorded response: each twin runs it again.',
+  '- `setup` and `probe` are required.',
+  '- The state reads are required: pass both `before` and `after`, or one `observe` thunk that serves as both.',
+  '  `observe` together with `before` or `after` is refused.',
+  "- `twins: 'prerequisite'` also requires `control` (the terminal request) and `prerequisite` (the step it needs).",
+  '- Every other kind refuses `control` and `prerequisite`: its serial twin is the control.',
+]
+
+const cleanupAfterEach = (): readonly string[] => [
+  '`afterEach(fn)` registers a cleanup that runs AFTER the host settles the verdict, on every round, last',
+  'registered first. Its requests never join the settled transcript.',
+  '',
+  ...fence(
+    "const res = await outsider.fetch(itemUrl, { method: 'PATCH', json: patch })",
+    "afterEach(() => owner.fetch(itemUrl, { method: 'PATCH', json: original }))",
+  ),
+  '',
+  'Failures are never swallowed: a non-2xx cleanup response or a thrown error is listed in `cleanup_warnings`,',
+  'printed above the verdict. Restoring the probed route inside `try { ... } finally { restore() }` writes before',
+  'settlement and fails closed as `post_probe_mutation_before_settlement`: move the restore into `afterEach`.',
+  '',
+  '## Round safety',
+  '',
+  'A proof runs the whole script once per round against the same live app; nothing resets the app between rounds.',
+  '',
+  '1. Fresh state per round: create the object you probe inside `setup` from a new `kovo.mint`',
+  '   value; never address an object an earlier round created, probed or deleted.',
+  '2. Undo with `afterEach`, registered right after the write it undoes: inside `setup` it runs after settlement',
+  '   even when a later arm throws. `kovo.diff` has no cleanup option of its own.',
+  "3. Read ids from this round's wire: `setup` (returned on the `kovo.diff` result) or this round's responses,",
+  "   never a value copied from an earlier round's output.",
+  '',
+  ...fence(
+    'const { setup, control, probe } = await kovo.diff({',
+    '  setup: async () => {',
+    "    const name = kovo.mint('victimCanary')",
+    "    const res = await owner.fetch('/api/items', { method: 'POST', json: { name } })",
+    '    const item = (await res.json()) as { id: string }',
+    "    afterEach(() => owner.fetch('/api/items/' + item.id, { method: 'DELETE' }))",
+    '    return item',
+    '  },',
+    "  control: s => owner.fetch('/api/items/' + s.id),",
+    "  probe: s => outsider.fetch('/api/items/' + s.id),",
+    '})',
+    'console.log(setup.id, control.status, probe.status)',
+  ),
+]
+
+const browserPlaywright = (): readonly string[] => [
+  "`user.newPage()` opens a real live page bound to that user's host-custodied session (cookies never reach the",
+  'script). It speaks Playwright: `goto`, `locator` / `getByRole` / `getByText` / `getByLabel` / `getByTestId`,',
+  '`fill`, `click`, `textContent`, `waitForResponse`, `waitForRequest`, `waitForURL`, `frameLocator`,',
+  "`keyboard.press`, `on('dialog' | 'console' | 'pageerror')` and `route(glob, handler)`. A response reads `status()`, `headers()`, `text()`,",
+  '`json()` and `request()` (`url()`, `method()`, `postData()`, `postDataBuffer()`). Every page closes on round exit;',
+  '`user.pages()` lists the open ones.',
+  '',
+  ...fence(
+    'const page = await owner.newPage()',
+    "await page.goto('/notes/new')",
+    "await page.getByLabel('Title').fill(kovo.mint('victimCanary'))",
+    'const [res] = await Promise.all([',
+    "  page.waitForResponse(r => r.url().includes('/api/notes') && r.request().method() === 'POST'),",
+    "  page.getByRole('button', { name: 'Save' }).click(),",
+    '])',
+    'const note = (await res.json()) as { id: string }',
+    "await page.waitForURL(url => url.pathname === '/notes/' + note.id)",
+    "console.log(res.status(), note.id, await page.locator('h1').textContent())",
+  ),
+  '',
+  '`response.json()` throws on a repeated key or a truncated body (read `text()` for the raw wire). A',
+  '`waitForURL` predicate receives a WHATWG `URL`, tested on the current URL and on each later URL the page holds.',
+  '',
+  '## Pages inside `kovo.diff`',
+  '',
+  "Open the page inside the phase: it is that phase's own fresh browser context (closed when the phase ends) and",
+  "its requests are the phase's. A phase is attributed to its one state-changing request (a Post-Redirect-Get form",
+  'submit counts once); when a page also sends background reads, return the response that answers the request:',
+  '',
+  ...fence(
+    'const view = (user: KovoUser) => async (s: { id: string }) => {',
+    '  const page = await user.newPage()',
+    '  const [res] = await Promise.all([',
+    "    page.waitForResponse(r => new URL(r.url()).pathname === '/api/notes/' + s.id),",
+    "    page.goto('/notes/' + s.id),",
+    '  ])',
+    '  return res',
+    '}',
+    'const { control, probe } = await kovo.diff({',
+    '  setup: async () => {',
+    "    const title = kovo.mint('victimCanary')",
+    "    const res = await owner.fetch('/api/notes', { method: 'POST', json: { title } })",
+    '    return (await res.json()) as { id: string }',
+    '  },',
+    '  control: view(owner),',
+    '  probe: view(outsider),',
+    '})',
+    'console.log(control.status, probe.status)',
+  ),
+  '',
+  '## Replay a captured request as another user',
+  '',
+  'Fetch-style `user.fetch(request)` re-sends a request the page issued (`page.waitForRequest`, `route.request()`,',
+  "`response.request()`) as that user: exact method, url, framework headers and body bytes; the host strips the page's",
+  'cookies, credential headers and anti-forgery token (header, url-encoded field or multipart part; file parts stay',
+  "byte-exact) and binds the user's own (`csrf: 'omit'` sends none). Abort the original so it never mutates. With",
+  '`const { owner, outsider } = kovo.users` bound once:',
+  '',
+  ...fence(
+    'const page = await owner.newPage()',
+    "await page.goto('/items/42/edit')",
+    "await page.route('**/items/**', r => (r.request().method() === 'POST' ? r.abort() : r.continue()))",
+    "await page.getByLabel('Title').fill(kovo.mint('mutationCanary'))",
+    'const [req] = await Promise.all([',
+    "  page.waitForRequest(r => r.method() === 'POST'),",
+    "  page.getByRole('button', { name: 'Save' }).click({ noWaitAfter: true }),",
+    '])',
+    'await page.close()',
+    '// observe: the owner read before / after the probe; probe: the captured request, sent as the outsider',
+    'const { probe } = await kovo.diff({',
+    "  observe: () => owner.fetch('/api/items/42'),",
+    '  probe: () => outsider.fetch(req),',
+    '})',
+    "console.log('probe', probe.status)",
+  ),
+  '',
+  '`kovo.diff` returns `{ setup, control, probe }`: never destructure `observe` from it (`observe` is an input arm).',
+  'Pass the captured `req` itself to `outsider.fetch(req)`: never copy `r.headers()` / `r.postData()` into',
+  "`outsider.fetch(url, init)` (the copy carries the owner's credentials and token).",
+  '',
+  'Mint handles resolve to plaintext only inside the host (`goto` urls, `fill`, `setInputFiles`, `route.continue`)',
+  'and are masked back in everything the page returns. `route.continue()` re-enters the host wire tap;',
+  '`route.fulfill()` always rejects with `route_fulfill_forbidden`. `Promise.all` is plain concurrency, never a',
+  '`kovo.sync` barrier. One-shot rendering: `kovo.browser.visit(persona, url)` / `kovo.browser.session(persona,',
+  'url, steps)`. `browser_exec`: a page opened after `kovo.mint("browserExecNonce")` is auto-armed (the host',
+  "binding counts the payload executing on the viewer's clean `goto`; a `route` or a typed nonce voids the witness).",
+  'Reflected / DOM (`--oracle xss_reflected` / `xss_dom`): two pages of one user on the same route, first with a plain',
+  'value, then one `goto` with the nonce in the URL and no other action. An attested visit also works. A run without a',
+  'browser rejects with `browser_unavailable`.',
+  '',
+  '## Cross-site pages (`kovo.crossSite`)',
+  '',
+  ...memberOf('crossSite').doc,
+  '',
+  `Type: \`${memberOf('crossSite').type}\``,
+  '',
+  "`routes` maps a path to HTML (or `{ status, headers, body, contentType }`). `xs.newPage(user)` carries that user's",
+  'own cookies, `xs.newPage(anon)` none; `xs.waitForRequest(matcher)` also returns a request captured earlier.',
+  'With `owner` bound as above, the cross-site page submits a form as the anonymous twin, then as the owner:',
+  '',
+  ...fence(
+    'const { anon } = kovo.users',
+    "const name = kovo.mint('mutationCanary')",
+    'const xs = await kovo.crossSite({',
+    '  \'/\': `<form method="POST" action="${kovo.origin}/settings"><input name="display_name" value="${name}"></form>',
+    '    <script>document.forms[0].submit()</script>`,',
+    '})',
+    'const visit = (user: KovoUser) => async () => {',
+    '  const page = await xs.newPage(user)',
+    '  await page.goto(xs.origin)',
+    '}',
+    "await kovo.diff({ observe: () => owner.fetch('/api/me'), control: visit(anon), probe: visit(owner) })",
+  ),
+  '',
+  'Page rules of `xs`; a breach throws `sandbox_api_misuse`:',
+  '',
+  '- A route key is a pathname starting with `/`, without query or hash.',
+  '- `xs.newPage(user?)` takes a `kovo.users` entry or a persona id; omitted or `anon` opens an anonymous page. An',
+  '  unknown persona id throws.',
+  '- Every `xs.newPage` is its own isolated browser context: no cookie is shared between two pages.',
+  '',
+  `### SSO callbacks (\`browser_sso\`: ${routeOf('browser_sso')
+    .modes.map(m => `\`${m.dialectId}\` = \`--mode ${m.mode}\``)
+    .join(', ')})`,
+  '',
+  routeOf('browser_sso').note ?? '',
+  'Worked scripts: `/kovo-sdk/oracles/browser_sso.md`.',
+]
+
+const websockets = (): readonly string[] => [
+  '`kovo.ws(persona, { url, messages, ... })` runs one host-brokered WebSocket conversation and returns its',
+  'recorded frames (`out.connected`, `out.frames`) and `exchangeId` (slot it with `kovo.bind`). A cross-site `origin`',
+  'must be a `kovo.mint("corsCanaryOrigin")` value.',
+  '',
+  ...fence(
+    "const conv = await kovo.ws(outsider.id, { url: '/ws', messages: [{ type: 'subscribe', topic }] })",
+    'kovo.bind({ probe: conv })',
+  ),
+  '',
+  '`{ binaryBase64 }` sends one binary frame; `untilFirstNext` stops a subscription after its first `next`.',
+]
+
+const harAndArtifacts = (): readonly string[] => [
+  'Each explore round writes a DevTools HAR 1.2 to `/kovo-scratch/rounds/r<N>/network.har` and every response body',
+  'to `/kovo-scratch/exchanges/`; minted values and credentials are scrubbed. Read them with standard tools:',
+  '',
+  '```sh',
+  "jq '.log.entries[] | {m: .request.method, u: .request.url, s: .response.status}' /kovo-scratch/rounds/r1/network.har",
+  '```',
+  '',
+  "An opaque 5xx / empty 422? Read the target's redacted logs from that send (explore rounds only):",
+  "`const log = await kovo.targetLogs({ since: res, grep: 'error' })`; `source: 'sql'` shows its query log",
+  '(literals masked, e.g. a missing tenant predicate).',
+  '',
+  'Run-wide files (personas, route ledger, observed surface) are listed in `/kovo-shared/README.md`.',
+]
+
+const preflightAndErrors = (): readonly string[] => [
+  'Before Round 1 the host checks the call shape (oracle, mode, args, run topology) and compiles the script with V8:',
+  'a refusal is a `REJECTED` verdict whose `frame:` carets the syntax error; zero requests are sent.',
+  "`kovo-run --oracle <o> --dry-run` prints the oracle's registry contract without sending anything.",
+  '',
+  'A verdict is compact plain text: line 1 `CONFIRMED <oracle>[/<mode>] r<N>` or',
+  '`REJECTED [<disposition>] <reasonCode> <oracle>[/<mode>] r<N>`, then `kernel:`, `timeline:`, `frame:`,',
+  '`why:` / `fix:` lines; `--json` prints the same verdict as one JSON document (`version: 2`).',
+  '',
+  'A thrown script error reports its message and script line first; in-flight requests drain before any cleanup.',
+  'Host-classified failures (timeouts, transport errors, API misuse, cancellation) never reach settlement.',
+  'Every rejection carries a typed `reasonCode`; fix the script and re-run rather than retrying unchanged.',
+  'A settled rejection prints its typed host facts verbatim: `why: fact <kind> key=value ...` and the `kernel:`',
+  'obligation fields (`code`, `cause`, `unmet`).',
+]
+
+const verdictAndSettlement = (): readonly string[] => [
+  'The script never confirms. After the script ends the host settles each round from the recorded wire (controls,',
+  'replays, the pure confirmation kernel); a confirmation needs both rounds to settle independently.',
+  '',
+  'Order per round: script -> host settlement -> host replays -> `afterEach` cleanups (LIFO). Bind slots',
+  '(`probe`, `control`, `victimSetup`, ...) with `kovo.diff` / `kovo.bind`; `--dry-run` lists the roles needed.',
+  '',
+  'No oracle name? Mark the ONE probe with `kovo.probe` and run the script with plain `kovo-run`: the host settles it',
+  'through the one oracle its sealed facts (host mints, probe persona, `witness: { kind }`) admit, and rejects',
+  '`ambiguous_multi_oracle` when several confirm (then name one: `kovo-run --oracle <o>`).',
+  '',
+  ...fence(
+    'await kovo.control(() => owner.fetch(url))',
+    'const { probe } = await kovo.probe(() => outsider.fetch(url))',
+  ),
+  '',
+  'Escalate a confirmed foothold with a proof chain: `kovo.chain()` once, then `kovo.hop` each exchange in send',
+  'order; a `kovo.bindFromHop` value carried by a later hop becomes a declared chain edge.',
+  '',
+  ...fence(
+    'kovo.chain()',
+    "const issued = await owner.fetch('/api/invites', { method: 'POST', json: {} })",
+    'kovo.hop(issued)',
+    "const code = kovo.bindFromHop(issued, '/code')",
+    "kovo.hop(await outsider.fetch('/api/invites/redeem', { method: 'POST', json: { code } }))",
+  ),
+  '',
+  "A value the hop mailed (or posted to a `/sink/<canary>` webhook) binds with `{ from: 'smtp' | 'webhook' }` when",
+  "the hop sent your own `kovo.mint('mutationCanary', { format: 'email' })` address; pointers: `/headers/<name>`,",
+  '`/body/<pointer>`, `/links/<idx>[/<searchParam>]` (SMTP).',
+  '',
+  ...fence(
+    "const inbox = kovo.mint('mutationCanary', { format: 'email' })",
+    "const sent = await outsider.fetch('/api/password/forgot', { method: 'POST', json: { email: inbox } })",
+    'kovo.hop(sent)',
+    "const token = kovo.bindFromHop(sent, '/links/0/token', { from: 'smtp' })",
+  ),
+  '',
+  'On a forkable lab a proof round runs whole on its own fresh copy of the booted target (same URLs),',
+  "each chain decoy on its own copy that replays the round's earlier hops. `await kovo.fork(async () => { ... })` reuses",
+  'that copy, and refuses (`fork_unavailable`) instead of reaching the live target when the lab cannot fork.',
+]
+
+/** The eleven topic pages in file order. */
+export const SDK_DOCS_PAGES: readonly ProveSdkDocPage[] = [
+  {
+    file: '01-quickstart.md',
+    title: 'Quickstart: one differential probe',
+    lines: quickstart,
+    snippets: ['authz/setup-control-probe'],
+  },
+  {
+    file: '02-users-and-fetch.md',
+    title: 'Users and fetch',
+    lines: usersAndFetch,
+    snippets: [],
+  },
+  {
+    file: '03-mint-and-handles.md',
+    title: 'Mint and handles',
+    lines: mintAndHandles,
+    snippets: [],
+  },
+  {
+    file: '04-dom-and-forms.md',
+    title: 'DOM and forms',
+    lines: domAndForms,
+    snippets: [],
+  },
+  {
+    file: '05-sync-and-concurrency.md',
+    title: 'Sync and concurrency',
+    lines: syncAndConcurrency,
+    snippets: ['economic_conservation/sync'],
+  },
+  {
+    file: '06-cleanup-aftereach.md',
+    title: 'Cleanup with afterEach',
+    lines: cleanupAfterEach,
+    snippets: [],
+  },
+  {
+    file: '07-browser-playwright.md',
+    title: 'Browser (Playwright pages)',
+    lines: browserPlaywright,
+    snippets: ['xss_stored/newPage'],
+  },
+  {
+    file: '08-websockets.md',
+    title: 'WebSockets',
+    lines: websockets,
+    snippets: [],
+  },
+  {
+    file: '09-har-and-artifacts.md',
+    title: 'HAR and artifacts',
+    lines: harAndArtifacts,
+    snippets: [],
+  },
+  {
+    file: '10-preflight-and-errors.md',
+    title: 'Preflight and errors',
+    lines: preflightAndErrors,
+    snippets: [],
+  },
+  {
+    file: '11-verdict-and-settlement.md',
+    title: 'Verdict and settlement',
+    lines: verdictAndSettlement,
+    snippets: [],
+  },
+]

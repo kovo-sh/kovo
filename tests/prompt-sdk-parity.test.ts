@@ -161,12 +161,13 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
     }
   })
 
-  it('the documented routing is the real one: a kovo.prove script proves, any other explores', () => {
+  it('the documented routing is the real one: a kovo.probe or kovo.prove script proves, any other explores', () => {
+    assert.equal(classifyUnifiedKovoRun({}, 'await kovo.probe(() => r)'), 'prove_inline')
     assert.equal(classifyUnifiedKovoRun({}, 'await kovo.prove({ probe: r })'), 'prove_inline')
     assert.equal(classifyUnifiedKovoRun({}, "await alice.fetch('/')"), 'explore')
     assert.match(
       CORE,
-      /A script calling kovo\.prove\(\.\.\.\) runs TWICE with fresh mints, on its own forked copy or the live target/,
+      /A script calling kovo\.probe\(\.\.\.\) runs TWICE with fresh mints, on its own forked copy or the live target/,
     )
     assert.match(CORE, /Any other script explores once\./)
   })

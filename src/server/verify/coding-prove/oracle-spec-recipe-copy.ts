@@ -4,12 +4,11 @@
 export const STORED_COMPUTE_EXPR_MODE = {
   spec: 'compute_expr_stored stored | mathChallenge | afterRead',
   ex: `const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-const store = bio => kovo.http(a.id, '/fixture-b/profile', { method: 'POST', json: { bio } })
-const render = () => kovo.http(a.id, '/fixture-b/profile')
-await render()
-await store(m.benign)
-await render()
-await kovo.prove({ probe: () => store(m.expr), after: render })`,
+const store = (bio: string) => a.fetch('/fixture-b/profile', { method: 'POST', json: { bio } })
+const render = () => a.fetch('/fixture-b/profile')
+await kovo.setup(render)
+await kovo.control(() => store(m.benign))
+await kovo.probe(() => store(m.expr), { observe: render })`,
   syntax: { kind: 'delimiters', openDelim: '{{', closeDelim: '}}' },
 } as const
 

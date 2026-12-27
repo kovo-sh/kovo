@@ -101,16 +101,19 @@ describe('browser_exec recipe names the executing attestation call', () => {
     r => r.canonicalName === resolveOracleRoute('xss_stored')?.canonical,
   )
 
-  it('the registry example plants the executing call with the minted handle and arms both visits with it', () => {
+  it('the registry example plants the executing call with the minted handle and opens one page of the viewer per block', () => {
     assert.ok(route, 'xss route registered')
     const ex = route.modes[0]!.exampleScript
     assert.match(ex, /const n = kovo\.mint\('browserExecNonce'\)/)
     assert.ok(ex.includes(`"${KOVO_EXECUTION_ATTESTATION_BINDING}('" + n + "')"`), ex)
-    assert.equal(
-      ex.match(/attestationNonce: n/g)?.length,
-      2,
-      'probe + clean twin armed with the same handle',
-    )
+    assert.ok(ex.includes('await (await b.newPage()).goto('), ex)
+    const [control, probe] = [
+      ex.indexOf('await kovo.control(open)'),
+      ex.indexOf('await kovo.probe('),
+    ]
+    assert.ok(control >= 0 && control < probe, 'the clean twin renders before the write')
+    assert.ok(ex.indexOf('+ call +') > probe, 'only the probe block sends the payload')
+    assert.equal(ex.match(/\bopen\b(?! =)/g)?.length, 2, 'control and probe open the same page')
   })
 
   it('the route note covers execution, multi-view rendering, parse context and length ceilings', () => {

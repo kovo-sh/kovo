@@ -69,11 +69,10 @@ describe('03-mint-and-handles.md: stored compute_expr and boolean arms', () => {
     assert.ok(mode)
     assert.ok(stored.includes(mode.exampleScript))
     assertInOrder(mode.exampleScript, [
-      'await render()',
-      'await store(m.benign)',
-      'await render()',
-      'store(m.expr)',
-      'after: render',
+      'await kovo.setup(render)',
+      'await kovo.control(() => store(m.benign))',
+      'await kovo.probe(() => store(m.expr)',
+      'observe: render',
     ])
   })
 

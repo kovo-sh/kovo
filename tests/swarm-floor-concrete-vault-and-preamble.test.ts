@@ -2,7 +2,7 @@
  * Vault concrete GETs and the Script API preamble (rung 1, `$0`, < 5s):
  *   (a) the seam bridge's `rt.vault.listConcreteGets()` reads vault-attested concrete GETs straight off Plane-1
  *       `CapturedWireFrame.pathAndQuery` (replayable, in-scope origins only, de-duplicated);
- *   (b) the Script API preamble steers every proof to `kovo.prove`; the bash surface keeps the explore-hit replay.
+ *   (b) the Script API preamble steers every proof to the `kovo.probe` blocks; the bash surface keeps the explore-hit replay.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -123,11 +123,11 @@ describe('(a) seam bridge rt.vault.listConcreteGets', () => {
 })
 
 describe('(b) matrix-first Script API preamble + bash tool surface', () => {
-  it('steers every proof to the ONE kovo.prove marker beside user.fetch (no kovo.diff lead)', () => {
+  it('steers every proof to the ONE kovo.probe marker beside user.fetch (no kovo.diff lead)', () => {
     assert.match(CODING_SWARM_PROOF_API_PREAMBLE, /Live HTTP goes through user\.fetch\./)
     assert.match(
       CODING_SWARM_PROOF_API_PREAMBLE,
-      /await kovo\.prove\(\{\s+setup: async \(\) => [^\n]+\n\s+probe: made =>/,
+      /await kovo\.setup\(async \(\) =>\n[^\n]+\n\s+await kovo\.probe\(made =>/,
     )
     assert.doesNotMatch(CODING_SWARM_PROOF_API_PREAMBLE, /kovo\.diff\(/)
     assert.doesNotMatch(CODING_SWARM_PROOF_API_PREAMBLE, /kovo\.matrix/)

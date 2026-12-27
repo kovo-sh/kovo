@@ -17,7 +17,6 @@ import type {
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   KOVO_PAGE_POLICY,
-  renderKovoPagePolicyDts,
   type KovoFactoryMethod,
   type KovoKeyboardMethod,
   type KovoLocatorMethod,
@@ -51,9 +50,6 @@ import {
   routeOf,
   type Members,
 } from './prove-playwright-page-views.ts'
-
-/** The page surface's `kovo.d.ts` text, rendered from the same table the wrapper is built from. */
-export const KOVO_PAGE_DECLARATIONS: string = renderKovoPagePolicyDts()
 
 /** A Playwright-style response the live page received (host-masked: no minted plaintext leaves). */
 export interface KovoPageResponse {

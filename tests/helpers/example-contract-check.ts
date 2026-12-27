@@ -79,6 +79,21 @@ function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFac
     }
     return
   }
+  // The phase blocks: `kovo.control([name,] fn)` and `kovo.probe(fn, { observe? })` bind like the `kovo.prove` arms; the
+  // control block is also the `benignControl` of a mode that names its clean twin so.
+  if (member === 'control' || member === 'probe') {
+    const arms: string[] = [member]
+    if (member === 'control') facts.roleTags.add('benignControl')
+    if (second !== undefined && ts.isObjectLiteralExpression(second))
+      for (const prop of second.properties) {
+        const key = ts.isSpreadAssignment(prop) ? null : propNameOf(prop.name!)
+        if (key === null) facts.rolesDynamic = true
+        else arms.push(key)
+      }
+    for (const arm of arms)
+      for (const slot of PROVE_ARM_SLOTS.get(arm) ?? []) facts.roleTags.add(slot)
+    return
+  }
   if (member === 'bind') {
     if (first === undefined || !ts.isObjectLiteralExpression(first)) facts.rolesDynamic = true
     else
