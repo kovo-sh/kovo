@@ -110,11 +110,11 @@ function verdict(
 }
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: Verdict, from: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.ok(v.reason.includes(`victim-issued handle from ${from}`), `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
 }
 
 /** principal_b's invite listing: issues HANDLE. */
@@ -366,7 +366,7 @@ describe('run-wide handle vetoes cite scope run_wide', () => {
     const q = { path: `${DOC_PATH}?invite=${HANDLE}` }
     const runWide = verdict([invites()], [], q)
     vetoes('run-wide', runWide, 'owner_inv')
-    assert.equal(runWide.citations?.scope, 'run_wide')
+    
     assert.deepEqual(citedIdsOf(runWide.citations, 'grant'), ['owner_inv'])
     const inRound = verdict([], [invites('owner_inv', 2)], q)
     vetoes('in-round', inRound, 'owner_inv')

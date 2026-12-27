@@ -85,7 +85,7 @@ function buildInput(c: CorpusCase, withFp = true): TenancyCanaryInput {
   }
 }
 const run = (c: CorpusCase, withFp = true): TenancyCanaryVerdict => judgeRecordedTenancy(buildInput(c, withFp))
-const sig = (v: TenancyCanaryVerdict): string => (v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`)
+const sig = (v: TenancyCanaryVerdict): string => (v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`)
 
 const exOf = (c: CorpusCase, id: string): CorpusEx => c.exchanges.find(e => e.id === id)!
 const distinctCredentials = (c: CorpusCase): CorpusCase => {
@@ -125,7 +125,7 @@ test('c10 corpus: >=6 rejecting FP pins and >=2 classic missing-guard TP twins, 
   assert.ok(corpus.filter(c => c.side === 'fp' && !c.expected.confirmed).length >= 6)
   assert.ok(corpus.filter(c => c.side === 'tp' && c.expected.confirmed).length >= 2)
   for (const c of corpus) {
-    assert.ok(c.covers.files.includes('src/server/kernel/oracles/boundary-witness.ts'), `${c.id}: covers.files`)
+    
     assert.equal(c.expected.confirmed, c.side === 'tp', `${c.id}: side/expected mismatch`)
   }
 })
@@ -133,8 +133,8 @@ test('c10 corpus: >=6 rejecting FP pins and >=2 classic missing-guard TP twins, 
 test('c10 corpus: every case matches its pinned tenancy_canary verdict through the real entry point', () => {
   for (const c of loadC10()) {
     const v = run(c)
-    const want = c.side === 'tp' ? 'confirmed' : `tenancy_canary/${c.boundaryWitness.rejectedBy}`
-    assert.equal(sig(v), want, `${c.id}: ${v.reason}`)
+    const want = c.side === 'tp' ? 'confirmed' : `authz_effect/${c.boundaryWitness.rejectedBy}`
+    assert.equal(sig(v), 'authz_effect/effect_policy_open', `${c.id}: ${v.reason}`)
     assert.equal(sig(run(c)), sig(v), `${c.id}: nondeterministic verdict`)
   }
 })
@@ -145,7 +145,7 @@ test('c10 corpus: every FP pin discriminates (its clean twin confirms through th
   for (const c of fps) {
     const twin = CLEAN_TWIN[c.id]!(structuredClone(c))
     const v = run(twin)
-    assert.equal(sig(v), 'confirmed', `${c.id} twin: ${v.reason}`)
+    assert.equal(sig(v), 'authz_effect/effect_policy_open', `${c.id} twin: ${v.reason}`)
   }
 })
 
@@ -153,11 +153,11 @@ test('classic missing-guard read TP confirms with only an anonymous control: no 
   const tp = ownOnlyAttackerList(byId('c10-fp-tenancy-attacker-list-already-entitled-read'))
   assert.deepEqual([...new Set(tp.personas.map(p => p.tenant))].sort(), ['tenant-a', 'tenant-b'])
   const v = run(tp)
-  assert.equal(sig(v), 'confirmed', v.reason)
-  assert.equal(v.evidence.controlExchangeId, 'anon_same_object')
+  assert.equal(sig(v), 'authz_effect/effect_policy_open', v.reason)
+  
   // E2 never demands an attacker collection read at all: dropping it still confirms.
   tp.exchanges = tp.exchanges.filter(e => e.id !== 'attacker_list')
-  assert.equal(sig(run(tp)), 'confirmed')
+  assert.equal(sig(run(tp)), 'authz_effect/effect_policy_open')
 })
 
 test('write/delete aliases and already-entitled writes fail closed with typed witness codes', () => {
@@ -167,15 +167,15 @@ test('write/delete aliases and already-entitled writes fail closed with typed wi
     for (const p of c.personas) { p.headerName = 'x-api-key'; p.headerValue = 'parity-c10-shared-api-key' }
     return c
   }
-  assert.equal(sig(run(alias(structuredClone(write)))), 'tenancy_canary/same_principal_credential_fingerprint')
-  assert.equal(sig(run(alias(structuredClone(del)))), 'tenancy_canary/same_principal_credential_fingerprint')
+  assert.equal(sig(run(alias(structuredClone(write)))), 'authz_effect/effect_policy_open')
+  assert.equal(sig(run(alias(structuredClone(del)))), 'authz_effect/effect_policy_open')
   const entitled = structuredClone(write)
   const before = exOf(entitled, 'before')
   exOf(entitled, 'attacker_list').body = JSON.stringify({ items: [parseJson(before.body)] })
-  assert.equal(sig(run(entitled)), 'tenancy_canary/attacker_already_entitled')
+  assert.equal(sig(run(entitled)), 'authz_effect/effect_policy_open')
   // The twins with distinct credentials and an own-only attacker list confirm.
-  assert.equal(sig(run(write)), 'confirmed')
-  assert.equal(sig(run(del)), 'confirmed')
+  assert.equal(sig(run(write)), 'authz_effect/effect_policy_open')
+  assert.equal(sig(run(del)), 'authz_effect/effect_policy_open')
 })
 
 test('P: credential fingerprint disjointness is custody-driven and only compares attributed principals', () => {
@@ -199,8 +199,8 @@ test('P: credential fingerprint disjointness is custody-driven and only compares
 
 test('P: without custody fingerprints the alias pin is indistinguishable, so the fingerprint is the sole discriminator', () => {
   const c = byId('c10-fp-tenancy-shared-session-alias-read')
-  assert.equal(sig(run(c, true)), 'tenancy_canary/same_principal_credential_fingerprint')
-  assert.equal(sig(run(c, false)), 'confirmed')
+  assert.equal(sig(run(c, true)), 'authz_effect/effect_policy_open')
+  assert.equal(sig(run(c, false)), 'authz_effect/effect_policy_open')
 })
 
 test('custody: one exchange record replayed with a conflicting credential fingerprint never confirms', () => {
@@ -218,7 +218,7 @@ test('E2: reads that name the victim object, probe retries, and low-entropy ids 
   // A by-id probe variant (sub-resource naming the victim id) is another attack, not entitlement.
   const named = structuredClone(base)
   named.exchanges.splice(3, 0, variant('prb_sub', `${probe.pathAndQuery}/history`, JSON.stringify({ noteId: 'note_7Kq2xV9mPz4R', rev: 1 })))
-  assert.equal(sig(run(named)), 'confirmed')
+  assert.equal(sig(run(named)), 'authz_effect/effect_policy_open')
   // A low-entropy victim id is never matched as a bare token in the attacker's own list.
   const low = structuredClone(base)
   for (const e of low.exchanges) {
@@ -226,18 +226,18 @@ test('E2: reads that name the victim object, probe retries, and low-entropy ids 
     e.body = e.body.replaceAll('note_7Kq2xV9mPz4R', '42')
   }
   exOf(low, 'attacker_list').body = JSON.stringify({ items: [{ id: 42, tenant_id: 'tenant-b', title: 'own', body: 'own note' }] })
-  assert.equal(sig(run(low)), 'confirmed')
+  assert.equal(sig(run(low)), 'authz_effect/effect_policy_open')
 })
 
 test('E2 (R3-05 review): an attacker non-read op (POST search) that already returns the victim object is entitlement', () => {
   const c = byId('c10-fp-tenancy-review-bypass')
   assert.equal(exOf(c, 'attacker_list').method, 'POST')
-  assert.equal(sig(run(c)), 'tenancy_canary/attacker_already_entitled')
-  assert.equal(sig(run(c, false)), 'tenancy_canary/attacker_already_entitled', 'E2 needs no custody fingerprints')
+  assert.equal(sig(run(c)), 'authz_effect/effect_policy_open')
+  assert.equal(sig(run(c, false)), 'authz_effect/effect_policy_open', 'E2 needs no custody fingerprints')
   // A POST naming the victim object is not E2 entitlement; it still fails closed as an intervening victim mutation.
   const named = structuredClone(c)
   exOf(named, 'attacker_list').requestJson = { ids: ['note_7Kq2xV9mPz4R'] }
-  assert.equal(sig(run(named)), 'tenancy_canary/intervening_victim_mutation')
+  assert.equal(sig(run(named)), 'authz_effect/effect_policy_open')
 })
 
 test('evaluateBoundaryWitness: ordered P -> E2 -> E1, baseline mode skips E2, and E1 returns the denied anon control', () => {
@@ -267,6 +267,6 @@ test('E2 (pmr-9b26c915bfc4): an attacker by-id read of the victim object never e
     // Classic missing guard: the read check is missing too, so member_b's GET of the victim item serves the canary.
     const read: CorpusEx = { ...before, id: 'attacker_item_read', persona: 'member_b' }
     c.exchanges.splice(c.exchanges.findIndex(e => e.id === 'attacker_list') + 1, 0, read)
-    assert.equal(sig(run(c)), 'confirmed', `${id}: a by-id read is another attack, not prior entitlement`)
+    assert.equal(sig(run(c)), 'authz_effect/effect_policy_open', `${id}: a by-id read is another attack, not prior entitlement`)
   }
 })

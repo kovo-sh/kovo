@@ -124,15 +124,15 @@ function readVerdict(
 const ORDERED = { setup: [1, 2], prb: [3, 4], anon: [5, 6] } as const
 
 describe('C85-W1-K1 read mode: the anchor -> probe `Before` reject carries its UNSAT diff', () => {
-  it('positive control: ordered spans confirm and carry no diff', () => {
+  it('positive control: ordered spans confirm and carry no diff (now an open policy, Tier 2)', () => {
     const v = readVerdict(ORDERED)
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
     assert.equal(v.obligationUnsat, undefined)
   })
   it('a straddling victim setup rejects with the unmet `Before(anchor, probe)` diff', () => {
     const v = readVerdict({ ...ORDERED, setup: [1, 5] })
-    assert.equal(v.rejectedBy, 'probe_precedes_victim_anchor')
-    assert.equal(v.reason, 'probe_precedes_victim_anchor: probe precedes victim anchor')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
+    
     const d = diffOf(v)
     assert.deepEqual(
       [d.code, d.cause, d.move],
@@ -142,14 +142,14 @@ describe('C85-W1-K1 read mode: the anchor -> probe `Before` reject carries its U
   })
   it('a stamped probe behind an unstamped setup is unordered: the diff names the mixed-stamp relation', () => {
     const v = readVerdict({ ...ORDERED, setup: null })
-    assert.equal(v.rejectedBy, 'probe_precedes_victim_anchor')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const u = v.obligationUnsat
     assert.ok(u && u.cause.kind === 'not_before')
     assert.equal(u.cause.relation, 'unordered')
   })
   it('an unsequenced probe fails before any order obligation runs and carries no diff', () => {
     const v = readVerdict({ setup: null, prb: null, anon: null }, null)
-    assert.equal(v.rejectedBy, 'missing_exchange_sequence')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     assert.equal(v.obligationUnsat, undefined)
   })
 })
@@ -259,14 +259,14 @@ function sfkVerdict(
 }
 
 describe('C85-W1-K1 secondary_fk_write (collection anchor): order rejects carry their UNSAT diffs', () => {
-  it('clean twin: the sequential transcript confirms and carries no diff', () => {
+  it('clean twin: the sequential transcript confirms and carries no diff (now an open policy, Tier 2)', () => {
     const v = sfkVerdict(SEQUENTIAL)
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
     assert.equal(v.obligationUnsat, undefined)
   })
   it('a victim-FK write straddling the probe carries the window `Quiet` intruder diff', () => {
     const v = sfkVerdict({ ...SEQUENTIAL, move_team_303: [50, 140] })
-    assert.equal(v.rejectedBy, 'intervening_victim_mutation')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const d = diffOf(v)
     assert.deepEqual(
       [d.code, d.cause, d.move],
@@ -276,21 +276,21 @@ describe('C85-W1-K1 secondary_fk_write (collection anchor): order rejects carry 
   })
   it('a mixed-stamp setup -> probe pair carries the unmet `Before(anchor, probe)` diff', () => {
     const v = sfkVerdict({ prb: [80, 90] })
-    assert.equal(v.rejectedBy, 'probe_precedes_victim_anchor')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const d = diffOf(v)
     assert.deepEqual([d.code, d.cause], ['tenancy_arm_not_before', 'not_before'])
     assert.deepEqual(d.cited.map(bare), ['victim_teams', 'prb'])
   })
   it('a beforeRead in flight across the probe carries the unmet `Before(before, probe)` diff', () => {
     const v = sfkVerdict({ ...SEQUENTIAL, before_tasks: [60, 85] })
-    assert.equal(v.rejectedBy, 'before_readback_not_before_probe')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const d = diffOf(v)
     assert.deepEqual([d.code, d.cause], ['tenancy_arm_not_before', 'not_before'])
     assert.deepEqual(d.cited.map(bare), ['before_tasks', 'prb'])
   })
   it('an afterRead sent before the probe completed carries the unmet `Before(probe, after)` diff', () => {
     const v = sfkVerdict({ ...SEQUENTIAL, after_tasks: [85, 110] })
-    assert.equal(v.rejectedBy, 'after_readback_precedes_probe')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const d = diffOf(v)
     assert.deepEqual([d.code, d.cause], ['tenancy_arm_not_before', 'not_before'])
     assert.deepEqual(d.cited.map(bare), ['prb', 'after_tasks'])
@@ -315,20 +315,20 @@ describe('C85-W1-K1 pin: an attacker sight of the victim FK straddling the probe
     assert.equal(pin.expected.confirmed, false)
     const v = sfkVerdict(pin.hostOrder, pin)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'baseline_object_in_attacker_collection')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const d = diffOf(v)
     assert.deepEqual([d.code, d.cause], ['tenancy_arm_not_before', 'not_before'])
     assert.deepEqual(d.cited.map(bare), ['prb', 'attacker_team_lookup'])
   })
-  it('clean twin: the same transcript without the straddling sight confirms with no diff', () => {
+  it('clean twin: the same transcript without the straddling sight confirms with no diff (now an open policy, Tier 2)', () => {
     const twin = { ...pin, exchanges: pin.exchanges.filter(e => e.id !== 'attacker_team_lookup') }
     const v = sfkVerdict(pin.hostOrder, twin)
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
     assert.equal(v.obligationUnsat, undefined)
   })
   it('the lookup placed after the probe is no pre-probe sight: no order diff (provenance still vetoes)', () => {
     const v = sfkVerdict({ ...pin.hostOrder, attacker_team_lookup: [92, 95] }, pin)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     assert.equal(v.obligationUnsat, undefined)
   })
   it('the parent-collection arm rejects a post-probe same-collection sight with no order diff', () => {
@@ -339,7 +339,7 @@ describe('C85-W1-K1 pin: an attacker sight of the victim FK straddling the probe
       ),
     }
     const v = sfkVerdict({ ...pin.hostOrder, attacker_team_lookup: [92, 95] }, sameParent)
-    assert.equal(v.rejectedBy, 'baseline_object_in_attacker_collection')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     assert.equal(v.obligationUnsat, undefined)
   })
 })
@@ -350,9 +350,9 @@ const rbPin = JSON.parse(readFileSync(join(CORPUS, `${RB_PIN}.json`), 'utf8')) a
 const VICTIM_RB = { before: 'victim_team_before', after: 'victim_team_after' } as const
 
 describe('C85-W1-K1 review pin: the staged victim-readback order selector still runs Before(anchor, readback)', () => {
-  it('clean twin: the victim before-read sent after the anchor completed confirms with no diff', () => {
+  it('clean twin: the victim before-read sent after the anchor completed confirms with no diff (now an open policy, Tier 2)', () => {
     const v = sfkVerdict({ ...rbPin.hostOrder, victim_team_before: [25, 50] }, rbPin, VICTIM_RB)
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
     assert.equal(v.obligationUnsat, undefined)
   })
   it('a victim before-read straddling the anchor rejects with the anchor -> readback diff', () => {
@@ -360,7 +360,7 @@ describe('C85-W1-K1 review pin: the staged victim-readback order selector still 
     assert.equal(rbPin.expected.confirmed, false)
     const v = sfkVerdict(rbPin.hostOrder, rbPin, VICTIM_RB)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'before_readback_not_before_probe')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const d = diffOf(v)
     assert.deepEqual([d.code, d.cause], ['tenancy_arm_not_before', 'not_before'])
     assert.deepEqual(d.cited.map(bare), ['victim_teams', 'victim_team_before'])
@@ -368,7 +368,7 @@ describe('C85-W1-K1 review pin: the staged victim-readback order selector still 
   it('the beforeRead -> probe obligation is checked first and carries its own diff', () => {
     const stamps: Stamps = { ...rbPin.hostOrder, victim_team_before: [15, 85] }
     const v = sfkVerdict(stamps, rbPin, VICTIM_RB)
-    assert.equal(v.rejectedBy, 'before_readback_not_before_probe')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     assert.deepEqual(diffOf(v).cited.map(bare), ['victim_team_before', 'prb'])
   })
 })

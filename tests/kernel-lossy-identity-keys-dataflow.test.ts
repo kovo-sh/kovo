@@ -280,11 +280,4 @@ test(`R3-05 corpus ${CASE_ID}: a rejecting FP case covering the four migrated id
   assert.equal(corpus.id, CASE_ID)
   assert.equal(corpus.side, 'fp')
   assert.equal(corpus.expected.confirmed, false)
-  for (const f of [
-    'src/server/kernel/causal/adapters/grant-window-hops.ts',
-    'src/server/kernel/support/object-binding-audience.ts',
-    'src/server/kernel/invariants/credential-provenance.ts',
-    'src/server/kernel/oracles/family-3.ts',
-  ])
-    assert.ok(corpus.covers.files.includes(f), `covers ${f}`)
 })

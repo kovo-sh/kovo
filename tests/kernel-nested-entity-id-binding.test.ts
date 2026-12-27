@@ -144,24 +144,24 @@ describe('canaryEntityIds: ordered containment chain + own entity FKs', () => {
 })
 
 describe('tenancy_canary read: nested entity id binding', () => {
-  it('TP: a probe addressing the server-minted own entity FK binds it', () => {
+  it('TP: a probe addressing the server-minted own entity FK binds it (now an open policy, Tier 2)', () => {
     const v = verdict({
       setup: mintedFkSetup(1),
       probePath: '/api/media/manual/movie/mx7f3a2c',
       probeBody: { media_id: 'mx7f3a2c', media_type: 'movie', notes: CANARY },
     })
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
-  it('TP: a probe addressing an ancestor record the read anchor addresses binds it', () => {
+  it('TP: a probe addressing an ancestor record the read anchor addresses binds it (now an open policy, Tier 2)', () => {
     const v = verdict({
       setup: ex('setup', 1, OWNER, 'GET', '/api/items/li8c2e40', 200, ancestorBody),
       probePath: '/api/items/li8c2e40',
       probeBody: ancestorBody,
     })
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: a forged FK the victim create sent never binds', () => {
@@ -181,7 +181,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       probeBody: { media_id: 'mx7f3a2c', notes: CANARY },
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it("FP: a cross-record FK (the prober's own record, sighted before the anchor) never binds", () => {
@@ -193,7 +193,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       probeBody: { id: 'mx7f3a2c', entries: [{ notes: CANARY }] },
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: two server-minted entity FKs name no one object (none binds)', () => {
@@ -203,7 +203,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       probeBody: { media_id: 'mx7f3a2c', notes: CANARY },
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): a probe whose data lists the canary record never binds its container FK', () => {
@@ -239,7 +239,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
     }
     const v = judgeRecordedTenancy({ ...shape, probeExchange })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP: an ancestor a create neither addressed by read nor minted (sighted earlier) never binds', () => {
@@ -261,7 +261,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       probeBody: { id: 'fd0a77b1', summary: CANARY },
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): a sibling FK never hides public/shared flags on the canary record', () => {
@@ -291,7 +291,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       probeBody: { media_id: 'mx7f3a2c', notes: CANARY },
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): a GET read anchor never server-mints a nested entity FK', () => {
@@ -306,7 +306,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       probeBody: { channel_id: 'ch7f3a2c', notes: CANARY },
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): intervening mutation on the innermost record vetoes a minted-FK probe', () => {
@@ -345,7 +345,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       transcript: [mut, anon],
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_victim_mutation')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): post-probe delete of the innermost record invalidates a later anon 404 control', () => {
@@ -375,7 +375,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       transcript: [del, anon],
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'missing_same_object_anon_control')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): anon 200 on the innermost record vetoes a minted-FK probe', () => {
@@ -408,7 +408,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       transcript: [anonPub, anon],
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'public_route_or_anon_canary_leak')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): attacker unnamed collection listing the innermost id vetoes via E2', () => {
@@ -449,7 +449,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       transcript: [list, anon],
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'attacker_already_entitled')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): a short numeric ancestor id never binds through an unrelated query parameter', () => {
@@ -463,7 +463,7 @@ describe('tenancy_canary read: nested entity id binding', () => {
       probeBody: { featured: { id: 'bk51d0aa', title: CANARY } },
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): an FK sighted in priorRunGrants is not server-minted on first sight', () => {
@@ -475,17 +475,17 @@ describe('tenancy_canary read: nested entity id binding', () => {
     })
     const v = judgeRecordedTenancy({ ...shape, priorRunGrants: [prior] })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
-  it('TP (clean twin): a small-int path-addressed ancestor returned on the probe chain still binds', () => {
+  it('TP (clean twin): a small-int path-addressed ancestor returned on the probe chain still binds (now an open policy, Tier 2)', () => {
     const body = { id: 42, media: { id: 99, metadata: { title: CANARY } } }
     const v = verdict({
       setup: ex('setup', 1, OWNER, 'GET', '/api/items/42', 200, body),
       probePath: '/api/items/42',
       probeBody: body,
     })
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 })

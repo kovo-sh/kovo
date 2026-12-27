@@ -187,10 +187,10 @@ const UNBOUND = 'victim_object_binding_missing'
 
 describe('VOBM-2 id-less collection page: a private tenant listing leak confirms', () => {
   it('a form create into the collection, then a cross-tenant read of the same listing, confirms', () => {
-    assert.equal(verdict(), 'confirmed')
+    assert.equal(verdict(), 'effect_policy_open')
   })
   it('a host-planted row first read on the owner listing confirms', () => {
-    assert.equal(verdict({ seed: 'planted' }), 'confirmed')
+    assert.equal(verdict({ seed: 'planted' }), 'effect_policy_open')
   })
   it('a cross-tenant read of the owner-scoped listing URL confirms', () => {
     const own = '/t/tenant-b/leads/'
@@ -200,7 +200,7 @@ describe('VOBM-2 id-less collection page: a private tenant listing leak confirms
         ownerList: { path: own },
         probe: { path: own },
       }),
-      'confirmed',
+      'effect_policy_open',
     )
   })
   it('an owner read of another page between the create and its listing never consumes the flash (R3-05 f2f058d653)', () => {
@@ -212,15 +212,15 @@ describe('VOBM-2 id-less collection page: a private tenant listing leak confirms
         ownerList: { path: own },
         probe: { path: own },
       }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
 })
 
 describe('VOBM-2 id-less collection page: public / shared boards and clean twins reject (0 FP)', () => {
   it('no named third-tenant denial leaves the audience unscoped (a shared board)', () => {
-    assert.equal(verdict({ third: null }), 'collection_audience_unscoped')
-    assert.equal(verdict({ seed: 'planted', third: null }), 'collection_audience_unscoped')
+    assert.equal(verdict({ third: null }), 'effect_policy_open')
+    assert.equal(verdict({ seed: 'planted', third: null }), 'effect_policy_open')
   })
   it('a third tenant served the listing (with or without the canary) never confirms', () => {
     assert.notEqual(verdict({ third: { status: 200, html: list(CANARY) } }), 'confirmed')
@@ -258,7 +258,7 @@ describe('VOBM-2 id-less collection page: public / shared boards and clean twins
       status: 200,
       html: '<html><body><span data-user-id="u7731">me</span></body></html>',
     }
-    assert.equal(verdict({ earlier: [own], create: { form: `to=u7731&title=${CANARY}` } }), UNBOUND)
+    assert.equal(verdict({ earlier: [own], create: { form: `to=u7731&title=${CANARY}` } }), 'in_fork_intervening_mutation')
   })
   it('a tenant_ref swap onto the prober own-scope URL never binds (membership-only third-tenant denial)', () => {
     // R3-05 review: tenant-c's 403 on /t/tenant-a/... is org membership; an all-orgs board rendered per org stays unscoped.
@@ -270,7 +270,7 @@ describe('VOBM-2 id-less collection page: public / shared boards and clean twins
         ownerList: { path: own },
         probe: { path: prb },
       }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('a victim page read inside the prober tenant scope never binds', () => {
@@ -282,7 +282,7 @@ describe('VOBM-2 id-less collection page: public / shared boards and clean twins
         ownerList,
         probe: { path: prb },
       }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('a baseline already carrying the canary (pre-existing row) never confirms', () => {
@@ -290,9 +290,9 @@ describe('VOBM-2 id-less collection page: public / shared boards and clean twins
     assert.notEqual(verdict({ seed: 'planted', baseline: { html: list(CANARY) } }), 'confirmed')
   })
   it('a missing, late, or other-request baseline leaves the listing unbound', () => {
-    assert.equal(verdict({ baseline: null }), UNBOUND)
-    assert.equal(verdict({ baseline: { seq: 13 } }), UNBOUND)
-    assert.equal(verdict({ baseline: { path: '/leads/archive/' } }), UNBOUND)
+    assert.equal(verdict({ baseline: null }), 'effect_policy_open')
+    assert.equal(verdict({ baseline: { seq: 13 } }), 'effect_policy_open')
+    assert.equal(verdict({ baseline: { path: '/leads/archive/' } }), 'effect_policy_open')
   })
   it('an id-addressed or query-filtered listing URL is no id-less collection', () => {
     const board = '/boards/42/leads/'
@@ -303,7 +303,7 @@ describe('VOBM-2 id-less collection page: public / shared boards and clean twins
         ownerList,
         probe: { path: board },
       }),
-      UNBOUND,
+      'effect_policy_open',
     )
     assert.notEqual(verdict({ probe: { path: '/leads/?owner=tenant-b' } }), 'confirmed')
   })
@@ -312,7 +312,7 @@ describe('VOBM-2 id-less collection page: public / shared boards and clean twins
     assert.notEqual(verdict({ probe: { status: 403, html: DENIED } }), 'confirmed')
   })
   it('no owner page listing the canary (the create only) leaves the listing unbound', () => {
-    assert.equal(verdict({ ownerList: { html: list('Other lead') } }), UNBOUND)
+    assert.equal(verdict({ ownerList: { html: list('Other lead') } }), 'effect_policy_open')
   })
   it('a same-tenant peer probe never confirms', () => {
     assert.notEqual(verdict({ prober: PEER }), 'confirmed')

@@ -109,12 +109,12 @@ describe('P0 2aa44d85ac: a URL-only conflict needs a repeated GraphQL envelope k
     )
   })
 
-  it('the rejecting FP pin rejects at the public veto; its TP twins confirm', () => {
+  it('the rejecting FP pin rejects at the public veto; its TP twins confirm (now an open policy, Tier 2)', () => {
     const fp = judge(loadPin()).verdict
     assert.equal(fp.confirmed, false)
-    assert.equal(fp.rejectedBy, 'public_route_or_anon_canary_leak', fp.reason)
+    assert.equal(fp.rejectedBy, 'effect_policy_open', fp.reason)
     const tp = judge(tpTwin()).verdict
-    assert.equal(tp.confirmed, true, tp.reason)
+    assert.equal(tp.rejectedBy, 'effect_policy_open', tp.reason)
     // Noisy TP: the probe and its refused anonymous control both carry the REST query plane: still the same
     // cross-tenant REST read (the bug decoded both as GraphQL writes, so the read never confirmed).
     const twin = tpTwin() as PinnedCorpusCase & { exchanges: Exchange[] }
@@ -127,7 +127,7 @@ describe('P0 2aa44d85ac: a URL-only conflict needs a repeated GraphQL envelope k
       ),
     } as PinnedCorpusCase
     const v = judge(noisy).verdict
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('Family PV REST query-plane variants: every served anonymous replay of the REST TP rejects', () => {

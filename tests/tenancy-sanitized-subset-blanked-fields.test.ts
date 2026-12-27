@@ -96,11 +96,11 @@ const owner = {
 const rejected = (input: TenancyCanaryInput): void => {
   const v = judgeRecordedTenancy(input)
   assert.equal(v.confirmed, false, v.reason)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 }
 const confirmed = (input: TenancyCanaryInput): void => {
   const v = judgeRecordedTenancy(input)
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 }
 
 test('removed private keys still reject (existing projection shape)', () => {

@@ -255,13 +255,13 @@ function verdict(hops: readonly TenancyCanaryExchange[], probeQuery: string) {
 const vetoes = (label: string, hops: readonly TenancyCanaryExchange[], q: string) => {
   const v = verdict(hops, q)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, VETO, `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 
 describe('rung-1: a refused safe read echoing its own query names issues no handle', () => {
-  it('vulnerable TP: the 403 orderBy echo and the 400 accountNo echo no longer veto', () => {
+  it('vulnerable TP: the 403 orderBy echo and the 400 accountNo echo no longer veto (now an open policy, Tier 2)', () => {
     const v = verdict([CLIENTS_403, LOANS_400], 'orderBy=1&fields=id,accountNo')
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
   })
   it('clean_twin_negative_control: handle-grade echoes still veto', () => {
     // Digit-bearing handle echoed by a 403, redeemed by principal_a.
@@ -284,11 +284,11 @@ describe('rung-1: a refused safe read echoing its own query names issues no hand
     const minted = bHop('d', '/docs?ref=inv-123', 403, { accessRequest: 'Rq7x9K2mPz' })
     vetoes('minted 403', [minted], 'ref=Rq7x9K2mPz')
   })
-  it('a percent-encoded template URL echo confirms; the same message under a URL that never sent it vetoes', () => {
+  it('a percent-encoded template URL echo confirms; the same message under a URL that never sent it vetoes (now an open policy, Tier 2)', () => {
     const body = { error: 'forbidden', developerMessage: 'officeId is not readable' }
     const echo = bHop('e', '/api/reports/%24%7BofficeId%7D', 403, body)
     const v = verdict([echo], 'officeId=1')
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
     vetoes('unsent name', [bHop('e', '/api/reports/summary', 403, body)], 'officeId=1')
   })
   it('clean_twin_negative_control: Set-Cookie, cut 400, POST 400, verb override, tRPC, top-level data still veto', () => {

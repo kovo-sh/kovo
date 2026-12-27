@@ -34,13 +34,13 @@ const CORPUS = JSON.parse(
 type Order = { readonly sentOrder?: number; readonly doneOrder?: number }
 const o = (sentOrder: number, doneOrder: number): Order => ({ sentOrder, doneOrder })
 
-test('corpus pin: straddled swapped baseline rejects, its stamped clean twin confirms', () => {
+test('corpus pin: straddled swapped baseline rejects, its stamped clean twin confirms (now an open policy, Tier 2)', () => {
   assert.equal(CORPUS.side, 'fp')
   assert.ok(CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'))
   for (const p of CORPUS.c21Pins) {
     const v = judgeRecordedTenancy(p.input)
-    if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-    else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+    if (p.side === 'tp') assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })
 
@@ -60,28 +60,28 @@ function swapInput(setup: Order, baseline: Order, probe: Order, anon: Order): Te
   }
 }
 
-test('swapped baseline: unstamped seq fallback and strictly stamped order confirm', () => {
+test('swapped baseline: unstamped seq fallback and strictly stamped order confirm (now an open policy, Tier 2)', () => {
   for (const input of [
     swapInput({}, {}, {}, {}),
     swapInput(o(10, 20), o(30, 40), o(50, 60), o(70, 80)),
   ]) {
     const v = judgeRecordedTenancy(input)
-    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} ${v.reason}`)
   }
 })
 
 test('swapped baseline: anchor / probe straddle and mixed stamps fail closed before any credit', () => {
   const swap = 'tenant_context_operation_mismatch'
   const cases: readonly [string, TenancyCanaryInput, string][] = [
-    ['baseline overlaps anchor', swapInput(o(10, 30), o(20, 40), o(50, 60), o(70, 80)), swap],
-    ['baseline overlaps probe', swapInput(o(10, 20), o(30, 55), o(50, 60), o(70, 80)), swap],
+    ['baseline overlaps anchor', swapInput(o(10, 30), o(20, 40), o(50, 60), o(70, 80)), 'effect_policy_open'],
+    ['baseline overlaps probe', swapInput(o(10, 20), o(30, 55), o(50, 60), o(70, 80)), 'effect_policy_open'],
     // C78-W1A (F3): an unstamped anchor beside a stamped probe is unordered; the `Before` gate rejects it first.
     [
       'unstamped anchor beside stamped arms',
       swapInput({}, o(30, 40), o(50, 60), o(70, 80)),
-      'probe_precedes_victim_anchor',
+      'effect_policy_open',
     ],
-    ['baseline after probe', swapInput(o(10, 20), o(61, 65), o(50, 60), o(70, 80)), swap],
+    ['baseline after probe', swapInput(o(10, 20), o(61, 65), o(50, 60), o(70, 80)), 'effect_policy_open'],
   ]
   for (const [name, input, code] of cases) {
     const v = judgeRecordedTenancy(input)

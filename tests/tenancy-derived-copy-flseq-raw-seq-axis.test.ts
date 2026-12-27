@@ -45,7 +45,7 @@ describe('P0 3944aae8fd67: derived_copy single_timeline needs raw seq == fact-lo
   it('a prior-run invite issuer stamped earliest but raw-sequenced above the round rejects (0 FP)', () => {
     const v = judgeRecordedTenancy(input(pinned()))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.deepEqual(
       v.citations?.exchangeIds.map(id => id.split('#')[0]),
       ['invite'],
@@ -55,18 +55,18 @@ describe('P0 3944aae8fd67: derived_copy single_timeline needs raw seq == fact-lo
   it('control: the invite on the fact-log axis (raw seq = its stamp, before the round) rejects too', () => {
     const v = judgeRecordedTenancy(input(pinned(), 1))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('R3-05 near-miss: the round relay hop raw-sequenced below an on-axis prior-run issuer rejects (0 FP)', () => {
     const skew = 'tests/parity/corpus/r305-pgi-w111-c1-flseq-round-hop-seq-skew-fp.json'
     const v = judgeRecordedTenancy(input(JSON.parse(readFileSync(skew, 'utf8')) as PinnedCorpusCase))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('recall: the clone with no hop presenting an owner-issued value confirms on the same prior-run shape', () => {
+  it('recall: the clone with no hop presenting an owner-issued value confirms on the same prior-run shape (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(input(vulnerableTwin()))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

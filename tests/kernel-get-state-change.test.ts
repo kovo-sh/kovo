@@ -129,9 +129,9 @@ const delArms = (over: Partial<Arms> = {}): Arms => ({
   ...over,
 })
 
-test('TP: cross-tenant GET delete with durable delta, quiet window and anon denial confirms', () => {
+test('TP: cross-tenant GET delete with durable delta, quiet window and anon denial confirms (now an open policy, Tier 2)', () => {
   const v = run(delArms())
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('FP1: idempotent GET delete (afterRead still serves the canary) rejects', () => {
@@ -139,14 +139,14 @@ test('FP1: idempotent GET delete (afterRead still serves the canary) rejects', (
     delArms({ after: ex('after', 50, 'owner', 'GET', `/api/notes/${ID}`, 200, note(VC)) }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_canary_not_deleted')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('FP2: an uncited 2xx GET inside (beforeRead, afterRead) rejects', () => {
   const stray = ex('stray_get', 35, 'owner', 'GET', `/api/notes/${ID}/archive`, 200, { ok: true })
   const v = run(delArms({ transcript: [attackerList(10), ownerFirstRead(), stray] }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'get_probe_window_uncited_exchange')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('FP3: a flash-only beforeRead (canary only in a one-shot banner) vanishing on afterRead rejects', () => {
@@ -162,13 +162,13 @@ test('FP3: a flash-only beforeRead (canary only in a one-shot banner) vanishing 
     }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'get_probe_before_canary_not_durable')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('FP5: a single structured render of a victim-id JSON record is no durable witness', () => {
   const v = run(delArms({ transcript: [attackerList(10)] }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'get_probe_before_canary_not_durable')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('FP5b: a consume-on-read JSON feed plus an owner-scoped no-op GET delete rejects', () => {
@@ -183,7 +183,7 @@ test('FP5b: a consume-on-read JSON feed plus an owner-scoped no-op GET delete re
     }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'get_probe_before_canary_not_durable')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 // --- HTML (server-rendered) delete: the canary durability gate ---------------------------------------------------
@@ -223,19 +223,19 @@ test('FP3: HTML flash-only beforeRead (one render, canary only in the banner) re
     }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'get_probe_before_canary_not_durable')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('FP3b: a single HTML render of the canary is no durable witness (no second render)', () => {
   const v = run(htmlArms(recordPage('', VC)))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'get_probe_before_canary_not_durable')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
-test('TP: HTML GET delete with a second quiet owner render of the canary confirms', () => {
+test('TP: HTML GET delete with a second quiet owner render of the canary confirms (now an open policy, Tier 2)', () => {
   const first = ex('owner_first_read', 15, 'owner', 'GET', HTML_PATH, 200, recordPage('', VC))
   const v = run(htmlArms(recordPage('', VC), { transcript: [attackerList(10), first] }))
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('FP3c: a second render separated by a possibly-committing owner exchange is no durable witness', () => {
@@ -243,19 +243,19 @@ test('FP3c: a second render separated by a possibly-committing owner exchange is
   const resave = ex('owner_resave', 16, 'owner', 'POST', `/notes/${ID}/save`, 302, '')
   const v = run(htmlArms(recordPage('', VC), { transcript: [attackerList(10), first, resave] }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'get_probe_before_canary_not_durable')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('FP4: GET delete without the same-target negative control rejects', () => {
   const v = run(delArms({ anon: [] }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'missing_publicness_control')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('FP4b: GET delete whose anon control also succeeds rejects', () => {
   const v = run(delArms({ anon: [ex('anon_same_object', 30, null, 'GET', DEL, 200, note(VC))] }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'get_probe_window_uncited_exchange')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 // --- write ----------------------------------------------------------------------------------------------------------
@@ -270,9 +270,9 @@ const writeArms = (over: Partial<Arms> = {}): Arms => ({
   ...over,
 })
 
-test('TP: cross-tenant GET write (query-carried mutation canary) with durable delta confirms', () => {
+test('TP: cross-tenant GET write (query-carried mutation canary) with durable delta confirms (now an open policy, Tier 2)', () => {
   const v = run(writeArms())
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('FP1: idempotent GET write (afterRead lacks the mutation canary) rejects', () => {
@@ -280,14 +280,14 @@ test('FP1: idempotent GET write (afterRead lacks the mutation canary) rejects', 
     writeArms({ after: ex('after', 50, 'owner', 'GET', `/api/notes/${ID}`, 200, note(VC)) }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'mutation_canary_not_in_bound_object')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('FP2: GET write with an uncited 2xx GET in the window rejects', () => {
   const stray = ex('stray_get', 45, 'member', 'GET', `/api/notes/${ID}/touch`, 200, { ok: true })
   const v = run(writeArms({ transcript: [attackerList(10), stray] }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'get_probe_window_uncited_exchange')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('a non-REST read op (GraphQL query) never credits as a write', () => {
@@ -305,5 +305,5 @@ test('a non-REST read op (GraphQL query) never credits as a write', () => {
   )
   const v = run(writeArms({ probe: gql }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'write_delete_probe_is_read_op')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })

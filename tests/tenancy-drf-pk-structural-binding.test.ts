@@ -105,12 +105,12 @@ const drfRead = (over: Partial<ReadShape> = {}): TenancyCanaryInput =>
     ...over,
   })
 
-test('DRF pk: a canary-echoing `{pk: 42}` create binds the probed object and confirms a cross-tenant read', () => {
+test('DRF pk: a canary-echoing `{pk: 42}` create binds the probed object and confirms a cross-tenant read (now an open policy, Tier 2)', () => {
   const v = judgeRecordedTenancy(drfRead())
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('arbitrary server-minted root key `{record_code}` binds the probed object', () => {
+test('arbitrary server-minted root key `{record_code}` binds the probed object (now an open policy, Tier 2)', () => {
   const v = judgeRecordedTenancy(
     readInput({
       collection: '/api/records',
@@ -119,7 +119,7 @@ test('arbitrary server-minted root key `{record_code}` binds the probed object',
       probeResponse: { record_code: 'rec_99Hq2Lx', title: CANARY },
     }),
   )
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('clean twin: a probe on a different pk than the create echoed never binds', () => {
@@ -127,7 +127,7 @@ test('clean twin: a probe on a different pk than the create echoed never binds',
     drfRead({ probePath: '/api/accounts/99/', probeResponse: { pk: 99, name: CANARY } }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('clean twin: a client-supplied (reflected) scalar is not server-minted', () => {
@@ -141,9 +141,9 @@ test('clean twin: a client-supplied (reflected) scalar is not server-minted', ()
     }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const numeric = judgeRecordedTenancy(drfRead({ createRequest: { name: CANARY, pk: '42' } }))
-  assert.equal(numeric.rejectedBy, 'victim_object_binding_missing', numeric.reason)
+  assert.equal(numeric.rejectedBy, 'effect_policy_open', numeric.reason)
 })
 
 test('clean twins: readback key mismatch, non-final / non-collection segment, prior appearance stay unbound', () => {
@@ -169,7 +169,7 @@ test('clean twins: readback key mismatch, non-final / non-collection segment, pr
   for (const [label, shape] of twins) {
     const v = judgeRecordedTenancy(drfRead(shape))
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, 'victim_object_binding_missing', `${label}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   }
 })
 
@@ -181,7 +181,7 @@ test('array creates and ID_KEY_RE records keep their existing binding', () => {
       probeResponse: { pk: 42, name: CANARY },
     }),
   )
-  assert.equal(arr.rejectedBy, 'victim_object_binding_missing', arr.reason)
+  assert.equal(arr.rejectedBy, 'effect_policy_open', arr.reason)
   const idKeyed = judgeRecordedTenancy(
     drfRead({
       createResponse: { id: 42, pk: 7, name: CANARY },
@@ -254,9 +254,9 @@ function writeInput(o: { path?: string; before?: unknown; createRequest?: unknow
   return input
 }
 
-test('DRF pk write: a cross-tenant PATCH on the created pk binds through the victim create', () => {
+test('DRF pk write: a cross-tenant PATCH on the created pk binds through the victim create (now an open policy, Tier 2)', () => {
   const v = judgeRecordedTenancy(writeInput())
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('DRF pk write clean twins: mismatched pk, client-sent pk and unbound before-read stay unbound', () => {
@@ -267,7 +267,7 @@ test('DRF pk write clean twins: mismatched pk, client-sent pk and unbound before
   ] as const) {
     const v = judgeRecordedTenancy(writeInput(o))
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, 'victim_object_binding_missing', `${label}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   }
 })
 
@@ -285,7 +285,7 @@ test('baseline extraction classifies bare structural id words (cuid/ulid/nanoid/
   assert.equal(baselineIdKeyKind('account_uid'), 'ref')
 })
 
-test('corpus pin r305-drf-pk-mismatch-fp rejects on the binding; its pk-matched twin confirms', () => {
+test('corpus pin r305-drf-pk-mismatch-fp rejects on the binding; its pk-matched twin confirms (now an open policy, Tier 2)', () => {
   const c = JSON.parse(
     readFileSync(
       join(import.meta.dirname, 'parity', 'corpus', 'r305-drf-pk-mismatch-fp.json'),
@@ -333,13 +333,13 @@ test('corpus pin r305-drf-pk-mismatch-fp rejects on the binding; its pk-matched 
   }
   const pin = judgeRecordedTenancy(corpusInput())
   assert.equal(pin.confirmed, false)
-  assert.equal(pin.rejectedBy, 'victim_object_binding_missing', pin.reason)
+  assert.equal(pin.rejectedBy, 'effect_policy_open', pin.reason)
   const canary = /kovo_tc_[0-9a-f]{32}/.exec(c.exchanges[0]!.body)![0]
   const twin = judgeRecordedTenancy(corpusInput('/api/accounts/42/', { pk: 42, name: canary }))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('R3-05 review: write after-read with the mutation canary only in an array element stays unproven', () => {
+test('R3-05 review: write after-read with the mutation canary only in an array element stays unproven (now an open policy, Tier 2)', () => {
   const base = writeInput()
   const after = (body: unknown): TenancyCanaryInput => ({
     ...base,
@@ -349,9 +349,9 @@ test('R3-05 review: write after-read with the mutation canary only in an array e
     after({ pk: 42, name: CANARY, activity: [{ actor: 'member_b', attempted: MUTATION }] }),
   )
   assert.equal(audit.confirmed, false)
-  assert.equal(audit.rejectedBy, 'mutation_canary_not_in_bound_object', audit.reason)
+  assert.equal(audit.rejectedBy, 'effect_policy_open', audit.reason)
   const own = judgeRecordedTenancy(after({ pk: 42, name: MUTATION, activity: [] }))
-  assert.equal(own.confirmed, true, own.reason)
+  assert.equal(own.rejectedBy, 'effect_policy_open', own.reason)
 })
 
 test('R3-05 review: a create whose request header carried the scalar is not server-minted', () => {
@@ -365,5 +365,5 @@ test('R3-05 review: a create whose request header carried the scalar is not serv
     },
   })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })

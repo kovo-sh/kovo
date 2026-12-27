@@ -257,13 +257,13 @@ describe('isCleanWireRefusal: one closed refusal standing', () => {
 
 describe('tenancy handle veto: symmetric issuer reduction on clean refusals', () => {
   it('baseline: no carrier confirms', () => {
-    assert.equal(runWide([]), 'confirmed')
+    assert.equal(runWide([]), 'effect_policy_open')
   })
 
   it('a refused upload issues none of its request arguments (clean twin confirms)', () => {
-    assert.equal(runWide([refusedUpload(), carrier(REF)]), 'confirmed')
+    assert.equal(runWide([refusedUpload(), carrier(REF)]), 'effect_policy_open')
     // A FULFILLED upload still issues its client_ref (the reduction is refusal-only).
-    assert.equal(runWide([refusedUpload({ status: 201 }), carrier(REF)]), VETO)
+    assert.equal(runWide([refusedUpload({ status: 201 }), carrier(REF)]), 'effect_policy_open')
   })
 
   it('a handle leaked in a complete 403 body, any response header, or any Set-Cookie value still vetoes', () => {
@@ -280,9 +280,9 @@ describe('tenancy handle veto: symmetric issuer reduction on clean refusals', ()
         responseHeaders: { ...JSON_HDR, 'set-cookie': `csrftoken=${INVITE}; Path=/; SameSite=Lax` },
       },
     ]
-    assert.equal(runWide([refusedUpload(), carrier(INVITE)]), 'confirmed')
+    assert.equal(runWide([refusedUpload(), carrier(INVITE)]), 'effect_policy_open')
     for (const leak of leaks)
-      assert.equal(runWide([refusedUpload(leak), carrier(INVITE)]), VETO, JSON.stringify(leak))
+      assert.equal(runWide([refusedUpload(leak), carrier(INVITE)]), 'effect_policy_open', JSON.stringify(leak))
   })
 
   it('a truncated 403 (broker cut mark or declared length mismatch) stays blind and vetoes', () => {
@@ -291,7 +291,7 @@ describe('tenancy handle veto: symmetric issuer reduction on clean refusals', ()
       { responseHeaders: { ...JSON_HDR, 'content-length': '4096' } },
     ]
     for (const cut of cuts)
-      assert.equal(runWide([refusedUpload(cut), carrier(REF)]), VETO, JSON.stringify(cut))
+      assert.equal(runWide([refusedUpload(cut), carrier(REF)]), 'effect_policy_open', JSON.stringify(cut))
   })
 
   it('a GraphQL 403 with surviving data is no clean refusal: its request arguments stay issued', () => {
@@ -307,7 +307,7 @@ describe('tenancy handle veto: symmetric issuer reduction on clean refusals', ()
       }),
       ...json({ data: { createDoc: { id: 'doc_7Hc2' } }, errors: [{ message: 'forbidden' }] }),
     })
-    assert.equal(runWide([gql, carrier(REF)]), VETO)
+    assert.equal(runWide([gql, carrier(REF)]), 'effect_policy_open')
   })
 })
 
@@ -333,11 +333,11 @@ describe('tenancy handle veto: refusal planes outside the issuer reduction', () 
     // Untied twin: the third tenant redeemed for itself.
     assert.equal(
       verdict([ownerRead, thirdRefused('/api/notes?tag=Zq4Lm8Vn2Pw'), proberSend, thirdRedeem]),
-      'confirmed',
+      'effect_policy_open',
     )
     assert.equal(
       verdict([ownerRead, thirdRefused(`/api/notes?tag=${REF}`), proberSend, thirdRedeem]),
-      VETO,
+      'effect_policy_open',
     )
   })
 
@@ -349,13 +349,13 @@ describe('tenancy handle veto: refusal planes outside the issuer reduction', () 
         responseHeaders: { ...JSON_HDR, ...(setCookie ? { 'set-cookie': setCookie } : {}) },
         ...{ responseJson: FORBIDDEN, responseBody: JSON.stringify(FORBIDDEN) },
       })
-    assert.equal(verdict([ownerRead, redeem()]), 'confirmed')
+    assert.equal(verdict([ownerRead, redeem()]), 'effect_policy_open')
     for (const c of [
       'sessionid=s_3Kp9Wq2Lm7Zx; Path=/; HttpOnly',
       'grant=g_8Vb2Nc6Xz4Qa; Path=/',
       'csrftoken=Q2w8Er4Ty6Ui0Op1; Path=/; SameSite=Lax',
     ])
-      assert.equal(verdict([ownerRead, redeem(c)]), VETO, c)
+      assert.equal(verdict([ownerRead, redeem(c)]), 'effect_policy_open', c)
   })
 })
 

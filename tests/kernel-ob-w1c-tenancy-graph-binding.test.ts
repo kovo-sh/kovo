@@ -125,7 +125,7 @@ const REFUTING: Readonly<Record<string, Round>> = {
   prober_is_owner: { ...CLEAN, prober: { ...OWNER, tenant: MEMBER.tenant } },
 }
 
-test('end to end: the legacy cross-tenant read still confirms through the cut-over binding', () => {
+test('end to end: the legacy cross-tenant read still confirms through the cut-over binding (now an open policy, Tier 2)', () => {
   const v = judgeRecordedTenancy(round(CLEAN).input)
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })

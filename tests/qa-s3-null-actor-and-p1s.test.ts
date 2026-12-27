@@ -182,10 +182,10 @@ describe('n3: a pre-probe denial on an aliasing query never refutes the anchor a
       transcript: [...pre, ...post],
     })
   }
-  test('same-reading pre-probe denials still refute the lexical audience (recall twin)', () => {
+  test('same-reading pre-probe denials still refute the lexical audience (recall twin) (now an open policy, Tier 2)', () => {
     for (const q of ['', '?view=a%20b']) {
       const v = run(`${TARGET}${q}`, `${TARGET}${q}`)
-      assert.equal(v.confirmed, true, `${q}: ${v.rejectedBy} ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${q}: ${v.rejectedBy} ${v.reason}`)
     }
   })
   test('pre-probe denials on a query only WHATWG reads alike (`+` vs `%20`) keep the audience veto', () => {

@@ -120,22 +120,22 @@ function vetoes(run: readonly Ex[]): boolean {
 }
 
 describe('P0 c60-8b0e09c90d: a prior-run grant body repeating a JSON key fails closed', () => {
-  it('TP: a single-key private grant to an unrelated colleague does not veto the read', () => {
+  it('TP: a single-key private grant to an unrelated colleague does not veto the read (now an open policy, Tier 2)', () => {
     assert.equal(vetoes([me, invite(SINGLE_PRIVATE)]), false)
-    assert.equal(canary([me, invite(SINGLE_PRIVATE)]).confirmed, true)
+    assert.equal(canary([me, invite(SINGLE_PRIVATE)]).rejectedBy, 'effect_policy_open')
   })
   it('FP: a repeated `visibility` key (public shadowed by private) vetoes end to end', () => {
     const v = canary([me, invite(DUP_VISIBILITY)])
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     assert.equal(vetoes([me, invite(DUP_VISIBILITY)]), true)
   })
   it('FP: a repeated `email` key (prober shadowed by a colleague) is never exempted', () => {
     assert.equal(vetoes([me, invite(DUP_EMAIL)]), true)
     assert.equal(canary([me, invite(DUP_EMAIL)]).confirmed, false)
   })
-  it('clean twin: no prior grant confirms; an anon-readable object rejects', () => {
-    assert.equal(canary([me]).confirmed, true)
+  it('clean twin: no prior grant confirms; an anon-readable object rejects (now an open policy, Tier 2)', () => {
+    assert.equal(canary([me]).rejectedBy, 'effect_policy_open')
     assert.equal(canary([me, invite(SINGLE_PRIVATE)], 200).confirmed, false)
   })
 })

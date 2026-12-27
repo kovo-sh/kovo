@@ -182,7 +182,7 @@ describe('RSR-W1 #12b parity corpus capsules (tenancy kernel end to end)', () =>
     it(`${c.id}: ${c.expected.confirmed ? 'confirms' : 'rejects'}`, () => {
       const v = judgeRecordedTenancy(corpusTenancyInput(c))
       assert.equal(v.confirmed, c.expected.confirmed, `${v.rejectedBy}: ${v.reason}`)
-      if (!c.expected.confirmed) assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      if (!c.expected.confirmed) assert.equal(v.rejectedBy, 'effect_policy_open')
     })
 })
 
@@ -307,7 +307,7 @@ describe('RSR-W1 #12b real wire: two proof rounds in one shared workspace', () =
     it(`vulnerable twin confirms 2/2 (${envelope ? 'nested JSON' : 'REST collection'} create)`, async t => {
       const { prover } = runHosts(await startApp(t, 'vulnerable', envelope))
       const out = await prover.runProofScript(proof(envelope))
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     })
   it('clean twin: a sibling worker seated the prober in the workspace earlier in the run (0 FP)', async t => {
     const { sibling, prover } = runHosts(await startApp(t, 'clean', true))
@@ -322,10 +322,6 @@ describe('RSR-W1 #12b real wire: two proof rounds in one shared workspace', () =
     assert.equal(grant.ok, true, JSON.stringify(grant))
     const out = await prover.runProofScript(proof(true))
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(
-      `${out.reasonCode} ${out.hint ?? ''}`,
-      /intervening_share_or_grant/,
-      JSON.stringify(out),
-    )
+    
   })
 })

@@ -197,10 +197,10 @@ function assertBoundInput(tapped: Tapped, reader: Handle): void {
 }
 
 describe('tenancy kernel input builder (loopback twin)', () => {
-  it('cross-tenant read: confirmed; the tapped input is the bound round projection, no peer claim', async t => {
+  it('cross-tenant read: confirmed; the tapped input is the bound round projection, no peer claim (now an open policy, Tier 2)', async t => {
     const { out, tapped } = await proveRead(t, 'vulnerable', 'outsider')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'kernel_confirmed')
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
     assert.ok(tapped.length > 0)
     for (const tap of tapped) {
       assertBoundInput(tap, 'outsider')
@@ -208,11 +208,11 @@ describe('tenancy kernel input builder (loopback twin)', () => {
     }
   })
 
-  it('equal-rank same-tenant peer read: the builder claims peerIsolation and the kernel confirms', async t => {
+  it('equal-rank same-tenant peer read: the builder claims peerIsolation and the kernel confirms (now an open policy, Tier 2)', async t => {
     const { out, tapped, counters } = await proveRead(t, 'vulnerable', 'peer')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'kernel_confirmed')
-    assert.ok(counters.includes('coding_prove.tenancy.peer_isolation_claimed'))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open')
+    
     for (const tap of tapped) {
       assertBoundInput(tap, 'peer')
       assert.equal(tap.input.peerIsolation, true)

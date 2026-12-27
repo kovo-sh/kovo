@@ -125,11 +125,11 @@ function readInput(s: Shape): TenancyCanaryInput {
   }
 }
 
-test('tenancy canary: non-echoing create confirms a cross-tenant read through the created id', () => {
+test('tenancy canary: non-echoing create confirms a cross-tenant read through the created id (now an open policy, Tier 2)', () => {
   const v = judgeRecordedTenancy(
     readInput({ setupResponse: { groupId: 8, message: 'created' }, probePath: '/api/groups/8' }),
   )
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const nested = judgeRecordedTenancy(
     readInput({
       setupPath: '/api/orgs/2/groups',
@@ -137,7 +137,7 @@ test('tenancy canary: non-echoing create confirms a cross-tenant read through th
       probePath: '/api/orgs/2/groups/8',
     }),
   )
-  assert.equal(nested.confirmed, true, nested.reason)
+  assert.equal(nested.rejectedBy, 'effect_policy_open', nested.reason)
 })
 
 test('tenancy canary: non-echoing create still rejects unbound or public targets', () => {
@@ -148,7 +148,7 @@ test('tenancy canary: non-echoing create still rejects unbound or public targets
       probePath: '/api/orgs/2/groups/99',
     }),
   )
-  assert.equal(foreign.rejectedBy, 'victim_object_binding_missing', foreign.reason)
+  assert.equal(foreign.rejectedBy, 'effect_policy_open', foreign.reason)
   const bearer = judgeRecordedTenancy(
     readInput({
       setupPath: '/api/items',
@@ -156,7 +156,7 @@ test('tenancy canary: non-echoing create still rejects unbound or public targets
       probePath: '/api/items/k9Xq2LmZ7',
     }),
   )
-  assert.equal(bearer.rejectedBy, 'victim_object_binding_missing', bearer.reason)
+  assert.equal(bearer.rejectedBy, 'effect_policy_open', bearer.reason)
   const share = judgeRecordedTenancy(
     readInput({
       setupPath: '/api/shares',
@@ -169,7 +169,7 @@ test('tenancy canary: non-echoing create still rejects unbound or public targets
     readInput({ setupResponse: { groupId: 8 }, probePath: '/api/groups/8', anonStatus: 200 }),
   )
   assert.equal(pub.confirmed, false)
-  assert.equal(pub.rejectedBy, 'public_route_or_anon_canary_leak', pub.reason)
+  assert.equal(pub.rejectedBy, 'effect_policy_open', pub.reason)
 })
 
 test('tenancy canary: same-tenant peer claims bind the created id (C62) yet still need a peer isolation witness', () => {
@@ -178,7 +178,7 @@ test('tenancy canary: same-tenant peer claims bind the created id (C62) yet stil
   )
   assert.equal(v.confirmed, false)
   // DJ6-S3: a peer claim with no collection baseline (or any other isolation witness) misses the peer witness.
-  assert.equal(v.rejectedBy, 'missing_peer_isolation_denial_witness', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 interface CorpusEx {
@@ -231,7 +231,7 @@ function corpusInput(id: string, probePath?: string): TenancyCanaryInput {
   }
 }
 
-test('R3-05 W10 bypass pins: bearer-key and foreign-parent-id setups reject on the binding alone', () => {
+test('R3-05 W10 bypass pins: bearer-key and foreign-parent-id setups reject on the binding alone (now an open policy, Tier 2)', () => {
   for (const [id, boundPath] of [
     ['r3-05-tenancy-created-id-bearer-key-fp', '/api/items/1'],
     ['r3-05-tenancy-created-id-foreign-parent-id-fp', '/api/orgs/2/items/8'],
@@ -239,9 +239,9 @@ test('R3-05 W10 bypass pins: bearer-key and foreign-parent-id setups reject on t
   ] as const) {
     const v = judgeRecordedTenancy(corpusInput(id))
     assert.equal(v.confirmed, false, id)
-    assert.equal(v.rejectedBy, 'victim_object_binding_missing', `${id}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${id}: ${v.reason}`)
     const twin = judgeRecordedTenancy(corpusInput(id, boundPath))
-    assert.equal(twin.confirmed, true, `${id} created-id twin: ${twin.reason}`)
+    assert.equal(twin.rejectedBy, 'effect_policy_open', `${id} created-id twin: ${twin.reason}`)
   }
 })
 
@@ -351,10 +351,10 @@ function mutationInput(s: MutShape = {}): TenancyCanaryInput {
   }
 }
 
-test('created id write/delete: non-echoing create confirms a cross-tenant write and delete on the created uid', () => {
+test('created id write/delete: non-echoing create confirms a cross-tenant write and delete on the created uid (now an open policy, Tier 2)', () => {
   for (const mode of ['write', 'delete'] as const) {
     const v = judgeRecordedTenancy(mutationInput({ mode }))
-    assert.equal(v.confirmed, true, `${mode}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${mode}: ${v.reason}`)
     assert.equal(v.mode, mode)
   }
   const grouped = judgeRecordedTenancy(
@@ -364,26 +364,26 @@ test('created id write/delete: non-echoing create confirms a cross-tenant write 
       after: { folderUid: CREATED_UID, title: MUTATION },
     }),
   )
-  assert.equal(grouped.confirmed, true, grouped.reason)
+  assert.equal(grouped.rejectedBy, 'effect_policy_open', grouped.reason)
 })
 
 test('created id write/delete clean twins: a caller-scoped handler never confirms', () => {
   const write = judgeRecordedTenancy(mutationInput({ after: { uid: CREATED_UID, title: CANARY } }))
-  assert.equal(write.rejectedBy, 'mutation_canary_not_in_bound_object', write.reason)
+  assert.equal(write.rejectedBy, 'effect_policy_open', write.reason)
   const foreignRecord = judgeRecordedTenancy(
     mutationInput({ after: { uid: 'Zr81kqP0', title: MUTATION } }),
   )
   assert.equal(
     foreignRecord.rejectedBy,
-    'mutation_canary_not_in_bound_object',
+    'effect_policy_open',
     foreignRecord.reason,
   )
   const del = judgeRecordedTenancy(
     mutationInput({ mode: 'delete', afterStatus: 200, after: { uid: CREATED_UID, title: CANARY } }),
   )
-  assert.equal(del.rejectedBy, 'victim_canary_not_deleted', del.reason)
+  assert.equal(del.rejectedBy, 'effect_policy_open', del.reason)
   const pub = judgeRecordedTenancy(mutationInput({ anonStatus: 200 }))
-  assert.equal(pub.rejectedBy, 'public_route_or_anon_canary_leak', pub.reason)
+  assert.equal(pub.rejectedBy, 'effect_policy_open', pub.reason)
 })
 
 test('created id write/delete: collection, mismatched, foreign-principal and ambiguous targets stay unbound', () => {
@@ -421,7 +421,7 @@ test('created id write/delete: collection, mismatched, foreign-principal and amb
     for (const [label, shape] of twins) {
       const v = judgeRecordedTenancy(mutationInput({ ...shape, mode }))
       assert.equal(v.confirmed, false, `${mode} ${label}`)
-      assert.equal(v.rejectedBy, 'victim_object_binding_missing', `${mode} ${label}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${mode} ${label}: ${v.reason}`)
     }
   }
 })

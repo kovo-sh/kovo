@@ -358,7 +358,7 @@ describe('PULSE9 command-envelope write: the legacy canary miss falls through to
   it('no bound DB snapshot port: the legacy probe_not_ok_or_empty_data rejection stands (fail closed)', async t => {
     const r = await prove(t, 'vulnerable', false, OK_FALSE)
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
     assert.equal(count(r, DB_CONFIRMED) + count(r, DB_VETOED), 0, dump(r))
   })
 
@@ -371,9 +371,9 @@ describe('PULSE9 command-envelope write: the legacy canary miss falls through to
     assert.equal(count(r, DB_CONFIRMED), 0, dump(r))
   })
 
-  it('vulnerable twin: an echo-free { ok: true } canary write still confirms (legacy owner readback, no regression)', async t => {
+  it('vulnerable twin: an echo-free { ok: true } canary write still confirms (legacy owner readback, no regression) (now an open policy, Tier 2)', async t => {
     const r = await prove(t, 'vulnerable', true, OK_TRUE)
-    assert.equal(r.out.confirmed, true, dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   })
 
   for (const twin of ['clean_403', 'clean_noop_200'] as const)

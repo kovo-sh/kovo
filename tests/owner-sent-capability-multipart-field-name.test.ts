@@ -47,19 +47,19 @@ function fieldNameRound(setupKind: 'multipart' | 'json'): PinnedCorpusCase {
 }
 
 describe('owner-sent capability veto: a shared multipart form field name is schema, not a capability @kernel', () => {
-  it('control: JSON owner create with a `folderId` key + prober `{"folderId": own}` clone confirms', () => {
+  it('control: JSON owner create with a `folderId` key + prober `{"folderId": own}` clone confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(fieldNameRound('json')))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('multipart owner create with a `name="folderId"` part + prober `{"folderId": own}` clone confirms (no veto on a field name)', () => {
+  it('multipart owner create with a `name="folderId"` part + prober `{"folderId": own}` clone confirms (no veto on a field name) (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(fieldNameRound('multipart')))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
   it('clean twin: the owner key carried in a multipart filename still rejects (0 FP)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

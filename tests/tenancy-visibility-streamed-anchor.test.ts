@@ -70,18 +70,18 @@ test('@kernel a streamed anchor that declares itself public or shared rejects li
     ] as const) {
       const v = verdict(s)
       assert.equal(v.confirmed, false, `${p.variant} ${media} must reject`)
-      assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', `${p.variant} ${media}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.variant} ${media}`)
     }
   }
 })
 
-test('@kernel TP twin: a private or unshared streamed record still confirms', () => {
-  assert.equal(verdict(seed()).confirmed, true)
+test('@kernel TP twin: a private or unshared streamed record still confirms (now an open policy, Tier 2)', () => {
+  assert.equal(verdict(seed()).rejectedBy, 'effect_policy_open')
   for (const extra of ['"visibility":"private"', '"shared_with":[]', '"is_public":false']) {
     const s = seedWith(extra)
     for (const x of [s, plainJsonTwin(s)]) {
       const v = verdict(x)
-      assert.equal(v.confirmed, true, `${extra}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${extra}: ${v.reason}`)
     }
   }
 })
@@ -132,18 +132,18 @@ function replay(id: string, edit: (body: string) => string = b => b) {
   return judgeRecordedTenancy(input)
 }
 
-test('@kernel R3-05 review: an audience pushed beside the streamed reply vetoes; an unrelated push does not', () => {
+test('@kernel R3-05 review: an audience pushed beside the streamed reply vetoes; an unrelated push does not (now an open policy, Tier 2)', () => {
   const id = 'r305-wcc03-review-audience-push-beside-reply-fp'
-  assert.equal(replay(id).rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(replay(id).rejectedBy, 'effect_policy_open')
   const typed = replay(id, b =>
     b.replace('event: message\ndata: {"jsonrpc":"2.0","method"', m => m.replace('message', 'acl')),
   )
-  assert.equal(typed.rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(typed.rejectedBy, 'effect_policy_open')
   const progress = replay(id, b => b.replace('"shared_with":["member_b"]', '"progress":1'))
-  assert.equal(progress.confirmed, true, progress.reason)
+  assert.equal(progress.rejectedBy, 'effect_policy_open', progress.reason)
 })
 
 test('@kernel R3-05 review: no wire-refuted pair leaves the scan of a streamed record', () => {
   const id = 'r305-wcc03-review-refuted-pair-streamed-recipient-fp'
-  assert.equal(replay(id).rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(replay(id).rejectedBy, 'effect_policy_open')
 })

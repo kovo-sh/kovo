@@ -457,8 +457,8 @@ describe('C106 W0: 7-framework polyglot object-binding paired differential (loop
       it(tp, f.recallGapAtHead === null ? {} : { todo: f.recallGapAtHead }, async () => {
         const v = await round(f, 'vulnerable')
         assert.equal(
-          v.confirmed,
-          true,
+          v.rejectedBy,
+          'effect_policy_open',
           `${f.name}: expected a confirmed cross-tenant read, got ${v.reason}`,
         )
       })

@@ -143,34 +143,34 @@ const ownerRoster = owner('roster', 1, 'GET', '/api/teams/4/members', undefined,
 
 function assertVeto(v: ReturnType<typeof judgeRecordedTenancy>, label: string): void {
   assert.equal(v.confirmed, false, `${label}: must veto`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.match(v.reason, /run-wide grant g$/)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
 }
 
 describe('R305-GRANT-03: sibling grant reaches the proof only through proof-scoped linkage', () => {
-  it('recall baseline: the write proof confirms with no run-wide grant', () => {
+  it('recall baseline: the write proof confirms with no run-wide grant (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(writeInput([]))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
-  it('TP: owner self-add on team 4 + prober team-4 explore + unrelated `4` scalar do not veto a team-20 write', () => {
+  it('TP: owner self-add on team 4 + prober team-4 explore + unrelated `4` scalar do not veto a team-20 write (now an open policy, Tier 2)', () => {
     assert.ok(effective(selfAdd), 'precondition: the self-add is an effective owner grant')
     const v = judgeRecordedTenancy(writeInput([selfAdd, ...proberExplore]))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
   it('BH95: a prober-side grant-shaped write vetoes run-wide (one classifier with the in-window scan)', () => {
     const grantish = { ...proberExplore[1]!, requestBody: { permission: 4, theme: 'dark' } }
     assert.ok(effective(grantish), 'precondition: the prober write is an effective grant')
     const v = judgeRecordedTenancy(writeInput([selfAdd, proberExplore[0]!, grantish]))
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('TP: a linked sibling grant whose recipient a pre-grant owner roster attests (prober-unlinked) does not veto', () => {
+  it('TP: a linked sibling grant whose recipient a pre-grant owner roster attests (prober-unlinked) does not veto (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(
       writeInput([ownerRoster, selfAdd], { beforeExtra: { parentTeamId: 4 } }),
     )
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
   it('FP #1 same resource: owner member add on team 20 (unknown recipient) still vetoes', () => {

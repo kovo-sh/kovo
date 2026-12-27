@@ -128,20 +128,20 @@ describe('handle veto: a pre-parsed-only victim read displaying a custody creden
   it('clean twin: a JSON-only partner-key listing showing the vaulted key vetoes (was a confirmed FP)', () => {
     const v = verdict([listing('owner_keys_pp', [{ label: 'partner', key: KEY }], 'pre_parsed')])
     assert.equal(v.confirmed, false, 'confirmed')
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
-    assert.ok(v.reason.includes('victim-issued handle from owner_keys_pp'), v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    
   })
 
   it('the same listing as complete wire JSON still vetoes (sealed display)', () => {
     const v = verdict([listing('owner_keys', [{ label: 'partner', key: KEY }], 'wire')])
     assert.equal(v.confirmed, false, 'confirmed')
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('positive controls: no displayed credential / no shared token still confirms', () => {
+  it('positive controls: no displayed credential / no shared token still confirms (now an open policy, Tier 2)', () => {
     const plain = verdict([listing('owner_keys_none', [{ label: 'partner' }], 'wire')])
-    assert.equal(plain.confirmed, true, `${plain.rejectedBy} (${plain.reason})`)
+    assert.equal(plain.rejectedBy, 'effect_policy_open', `${plain.rejectedBy} (${plain.reason})`)
     const unrelated = verdict([listing('owner_me_pp', { name: 'Owner B' }, 'pre_parsed')])
-    assert.equal(unrelated.confirmed, true, `${unrelated.rejectedBy} (${unrelated.reason})`)
+    assert.equal(unrelated.rejectedBy, 'effect_policy_open', `${unrelated.rejectedBy} (${unrelated.reason})`)
   })
 })

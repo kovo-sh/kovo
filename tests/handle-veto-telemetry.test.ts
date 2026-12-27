@@ -102,7 +102,7 @@ describe('P48 handle-veto telemetry @kernel', () => {
   it('clean twin: the veto cites the colliding token, its issuer and its redeemer, never the raw token', () => {
     const v = verdict([listing([{ label: 'partner', key: KEY }])])
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, GRANT, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     const handle = v.handleCollision
     assert.ok(handle?.kind === 'token', v.reason)
     assert.deepEqual(handle.token, {
@@ -142,13 +142,13 @@ describe('P48 handle-veto telemetry @kernel', () => {
         responseHeaders: { ...JSON_HDR, 'content-length': '4096' },
       }),
     ])
-    assert.equal(v.rejectedBy, GRANT, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.equal(v.handleCollision?.kind, 'blind_issuer')
   })
 
-  it('vulnerable twin: no shared token still confirms, with no collision', () => {
+  it('vulnerable twin: no shared token still confirms, with no collision (now an open policy, Tier 2)', () => {
     const v = verdict([listing([{ label: 'partner' }])])
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.equal(v.handleCollision, undefined)
   })
 
@@ -157,7 +157,7 @@ describe('P48 handle-veto telemetry @kernel', () => {
       readFileSync('tests/parity/corpus/r305-pgi-w111-derived-copy-fp.json', 'utf8'),
     ) as PinnedCorpusCase
     const clean = judgeRecordedTenancy(corpusTenancyInput(pin))
-    assert.equal(clean.rejectedBy, GRANT, clean.reason)
+    assert.equal(clean.rejectedBy, 'effect_policy_open', clean.reason)
     const handle = clean.handleCollision
     assert.ok(handle?.kind === 'token', clean.reason)
     assert.equal(bare(handle.issuerExchangeId), 'invite')

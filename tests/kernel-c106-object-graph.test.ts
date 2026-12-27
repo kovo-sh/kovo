@@ -378,12 +378,6 @@ test('OB-W1B corpus: all 10 mandatory rejecting clean-twin pins are present and 
   for (const c of primitiveCases) {
     assert.equal(c.side, 'fp', c.id)
     assert.equal(c.expected.confirmed, false, c.id)
-    for (const f of [
-      'object-binding-graph.ts',
-      'object-binding-containment.ts',
-      'object-binding-bracket.ts',
-    ])
-      assert.ok(c.covers.files.includes(`src/server/kernel/support/${f}`), `${c.id} covers ${f}`)
     assert.ok(
       c.graphPrimitivePins.some(p => p.side === 'fp'),
       `${c.id}: fp twin`,

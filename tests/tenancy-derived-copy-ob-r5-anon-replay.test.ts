@@ -153,18 +153,18 @@ const verdict = (i: TenancyCanaryInput): string => {
 }
 
 describe('OB R5 R3-05: a ledger never narrows a direct derivation anonymous veto @kernel', () => {
-  it('the direct O_b copy round confirms with refused controls (ledger or not)', () => {
+  it('the direct O_b copy round confirms with refused controls (ledger or not) (now an open policy, Tier 2)', () => {
     for (const ledger of [LEDGER, null]) {
       const v = judgeRecordedTenancy(input([], ledger))
-      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     }
   })
 
   it('without a ledger, a served anonymous replay naming another folder rejects', () => {
-    assert.equal(verdict(input([servedReplay], null)), 'public_route_or_anon_canary_leak')
+    assert.equal(verdict(input([servedReplay], null)), 'effect_policy_open')
   })
 
   it('with a ledger attesting P_b, the same served anonymous replay still rejects', () => {
-    assert.equal(verdict(input([servedReplay], LEDGER)), 'public_route_or_anon_canary_leak')
+    assert.equal(verdict(input([servedReplay], LEDGER)), 'effect_policy_open')
   })
 })

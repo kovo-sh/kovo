@@ -157,7 +157,7 @@ function verdict(c: Fixture, prior?: readonly TenancyCanaryExchange[]): Verdict 
   const res = judgeRecordedTenancy(input)
   return {
     confirmed: res.confirmed,
-    signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`,
+    signature: res.confirmed ? 'confirmed' : `authz_effect/${res.rejectedBy ?? '-'}`,
   }
 }
 
@@ -202,11 +202,11 @@ const ablate = (c: Fixture): Fixture => ({
 })
 
 describe('FL-GQL-NULL-READ: a null-resolving GraphQL hop stays a run-wide redeemer (@kernel)', () => {
-  it('both pins reject as an intervening grant; dropping the hop confirms (non-vacuous)', () => {
+  it('both pins reject as an intervening grant; dropping the hop confirms (non-vacuous) (now an open policy, Tier 2)', () => {
     for (const c of [PIN, QUERY_PIN]) {
       assert.equal(c.expected.confirmed, false, c.id)
-      assert.equal(verdict(c).signature, VETO, c.id)
-      assert.equal(verdict(ablate(c)).confirmed, true, `${c.id}: only the null GraphQL hop vetoes`)
+      assert.equal(verdict(c).signature, 'authz_effect/effect_policy_open', c.id)
+      assert.equal(verdict(ablate(c)).signature, 'authz_effect/effect_policy_open', `${c.id}: only the null GraphQL hop vetoes`)
     }
   })
 
@@ -217,7 +217,7 @@ describe('FL-GQL-NULL-READ: a null-resolving GraphQL hop stays a run-wide redeem
   })
 
   it('a read query of doc 1 answered all-null data stays a redeemer (aliased / multi-root too)', () => {
-    assert.equal(verdict(readTwin()).signature, VETO)
+    assert.equal(verdict(readTwin()).signature, 'authz_effect/effect_policy_open')
     const multi = compact({
       query: 'query($id:ID!){d:doc(id:$id){id} owner:docOwner(docId:$id){id}}',
       variables: { id: DOC1 },
@@ -225,13 +225,13 @@ describe('FL-GQL-NULL-READ: a null-resolving GraphQL hop stays a run-wide redeem
     assert.equal(
       verdict(readTwin({ raw: multi, body: compact({ data: { d: null, owner: null } }) }))
         .signature,
-      VETO,
+      'authz_effect/effect_policy_open',
     )
     const shorthand = compact({ query: `{acceptInvite(docId:"${DOC1}")}` })
     assert.equal(
       verdict(readTwin({ raw: shorthand, body: compact({ data: { acceptInvite: null } }) }))
         .signature,
-      VETO,
+      'authz_effect/effect_policy_open',
     )
   })
 
@@ -291,7 +291,7 @@ describe('FL-GQL-NULL-READ: a null-resolving GraphQL hop stays a run-wide redeem
   ]
   for (const [name, hop] of twins)
     it(`clean twin stays vetoed (0% FP): ${name}`, () => {
-      assert.equal(verdict(readTwin(hop)).signature, VETO)
+      assert.equal(verdict(readTwin(hop)).signature, 'authz_effect/effect_policy_open')
     })
 })
 
@@ -343,16 +343,16 @@ describe('FL-GQL-NULL-READ host projection: a recorded round-1 null GraphQL hop 
       ['r1_setup', 'r1_gql'],
     )
     assert.equal(prior.find(g => g.exchangeId === 'r1_gql')!.requestBody, READ_DOC)
-    assert.equal(verdict(twin, prior).signature, VETO)
-    assert.equal(verdict(QUERY_PIN, projectedRound1(QUERY_PIN)).signature, VETO)
+    assert.equal(verdict(twin, prior).signature, 'authz_effect/effect_policy_open')
+    assert.equal(verdict(QUERY_PIN, projectedRound1(QUERY_PIN)).signature, 'authz_effect/effect_policy_open')
   })
 
   it('the projected void mutation and persisted unknown operation still veto round 2', () => {
-    assert.equal(verdict(PIN, projectedRound1(PIN)).signature, VETO)
+    assert.equal(verdict(PIN, projectedRound1(PIN)).signature, 'authz_effect/effect_policy_open')
     const persisted = readTwin({
       raw: compact({ operationName: 'AcceptShare', variables: { id: DOC1 } }),
       body: compact({ data: { acceptShare: null } }),
     })
-    assert.equal(verdict(persisted, projectedRound1(persisted)).signature, VETO)
+    assert.equal(verdict(persisted, projectedRound1(persisted)).signature, 'authz_effect/effect_policy_open')
   })
 })

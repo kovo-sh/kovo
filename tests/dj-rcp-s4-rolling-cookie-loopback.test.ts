@@ -570,7 +570,7 @@ const RELOGIN: Step = {
 }
 
 describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact log -> kernel)', () => {
-  test('TP: the rolled-cookie 403 / 422 refusals pair with the probe through the sealed lineage and confirm', async () => {
+  test('TP: the rolled-cookie 403 / 422 refusals pair with the probe through the sealed lineage and confirm (now an open policy, Tier 2)', async () => {
     const hops = await drive('tp', TP_STEPS)
     assertRollingWire(hops, 201)
     assert.equal(hopOf(hops, 'prober_team_denied').res.status, 403)
@@ -587,7 +587,7 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
       const l = attestedOf(hopOf(hops, id))
       return `${id}: epoch ${l.principalEpochAtSend}->${l.principalEpochAtSettle} inc ${l.incarnationAtSend}->${l.incarnationAtSettle}`
     })
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`)
   })
 
   test('wire facts: every member_a hop rolls sid + XSRF-TOKEN and rides an attested in-run-jar lineage', async () => {

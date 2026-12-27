@@ -309,12 +309,12 @@ describe('an anonymous protocol call vetoes only the object it was served', () =
     assert.deepEqual(vetoesOf(paged(7, MINT), paged(1, 'text'), MINT, custodyOf('7')), ADMITTED)
   })
 
-  test('a live capsule names the planted record through its sealed binding ledger alone', () => {
+  test('a recorded capsule names the planted record through its sealed binding ledger alone', () => {
     const sealed = (pk: string, body: string): boolean => {
       const own = fact('probe', 'member_a', viewed('d-7', 'fr', MINT))
       const anon = fact('anon', 'anonymous', viewed(pk, 'fr', body))
       const gap = gapOf('tenancy_canary', [own, anon], {}, MINT)
-      return probedObjectServedAnonymously({ ...gap, }, own)
+      return probedObjectServedAnonymously({ ...gap, bindingLedger: ledgerOf('d-7') }, own)
     }
     assert.equal(sealed('d-1', 'text'), false, 'TP: a public sibling is another record')
     assert.equal(sealed('d-7', 'text'), true, 'clean twin: the planted record itself is public')

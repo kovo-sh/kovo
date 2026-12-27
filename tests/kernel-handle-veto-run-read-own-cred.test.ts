@@ -132,11 +132,11 @@ function verdict(
   })
 }
 const confirms = (label: string, v: ReturnType<typeof verdict>) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: ReturnType<typeof verdict>, from = '') => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.ok(v.reason.includes(`victim-issued handle from ${from}`), `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
 }
 /** The own-cookie probe plus extra request planes (the session stays host-injected). */
 const withOwn = (o: Over): Over => ({

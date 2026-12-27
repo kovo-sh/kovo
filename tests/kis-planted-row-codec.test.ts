@@ -97,7 +97,7 @@ describe('planted-row slot codec', () => {
       principals: [],
     } as unknown as SealedHostBindingLedger
     const custody = [{ plaintext: 'v', pk: ROW.pk }]
-    assert.deepEqual(kisPlantedCustodyRowsOf({ canaries: [canary], }), custody)
+    assert.deepEqual(kisPlantedCustodyRowsOf({ canaries: [canary], bindingLedger }), custody)
     assert.deepEqual(kisPlantedCustodyRowsOf({ canaries: [{ ...canary, ...CUSTODY }] }), custody)
     assert.deepEqual(kisPlantedCustodyRowsOf({ canaries: [{ ...canary, plantedRow: ROW }] }), [])
   })

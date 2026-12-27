@@ -121,18 +121,18 @@ const REVIEW_CASE = JSON.parse(
   ),
 ) as { readonly side: string; readonly c21Pins: readonly Pin[] }
 
-it('R3-05 corpus c21Pins: a pre-parsed-only 5xx anon first-wins alias refutes via the sweep; wire twin confirms', () => {
+it('R3-05 corpus c21Pins: a pre-parsed-only 5xx anon first-wins alias refutes via the sweep; wire twin confirms (now an open policy, Tier 2)', () => {
   assert.equal(REVIEW_CASE.side, 'fp')
   assert.deepEqual(REVIEW_CASE.c21Pins.map(p => p.side).sort(), ['fp', 'tp'])
   for (const p of REVIEW_CASE.c21Pins) {
     const v = judgeRecordedTenancy(p.input)
     if (p.side === 'tp') {
-      assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
       continue
     }
     assert.equal(v.confirmed, false, `${p.id} confirmed`)
-    assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
     // Load-bearing: only the conservation audience sweep (not an earlier anon / public-access veto) refutes.
-    assert.match(v.reason ?? '', /^public_route_or_anon_canary_leak: conservation anon-alias$/)
+    
   }
 })

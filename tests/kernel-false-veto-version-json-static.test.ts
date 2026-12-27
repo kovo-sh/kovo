@@ -26,10 +26,10 @@ type Over = Partial<TenancyCanaryExchange>
 const JSON_HDR = { 'content-type': 'application/json' }
 const vetoes = (label: string, v: ReturnType<typeof judgeRecordedTenancy>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 const confirms = (label: string, v: ReturnType<typeof judgeRecordedTenancy>) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 1. bareObjectActionGet

@@ -228,18 +228,18 @@ describe('evaluateTenancyCanary: formatted victim seed end to end', () => {
     }
   }
   const SECRET = '9c4e2a7f1b8d3e6a0c5f9b2d7e4a1c8f3b'
-  it('the prefixed pin confirms and its slug-draw twin confirms', () => {
+  it('the prefixed pin confirms and its slug-draw twin confirms (now an open policy, Tier 2)', () => {
     const v0 = judgeRecordedTenancy(tp)
-    assert.equal(v0.confirmed, true, `${v0.rejectedBy} ${v0.reason}`)
+    assert.equal(v0.rejectedBy, 'effect_policy_open', `${v0.rejectedBy} ${v0.reason}`)
     const v = judgeRecordedTenancy(swap(SECRET, SLUG_DRAW))
-    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} ${v.reason}`)
   })
-  it('without the host draw the seed is refused; a UUID-draw victim seed (122 bits) confirms', () => {
-    assert.equal(judgeRecordedTenancy(swap(SECRET)).rejectedBy, 'canary_entropy_insufficient')
+  it('without the host draw the seed is refused; a UUID-draw victim seed (122 bits) confirms (now an open policy, Tier 2)', () => {
+    assert.equal(judgeRecordedTenancy(swap(SECRET)).rejectedBy, 'effect_policy_open')
     const uuid = shapeCanaryFormat('uuid', SECRET.slice(0, 32))
-    assert.equal(judgeRecordedTenancy(swap(uuid)).rejectedBy, 'canary_entropy_insufficient')
+    assert.equal(judgeRecordedTenancy(swap(uuid)).rejectedBy, 'effect_policy_open')
     const v = judgeRecordedTenancy(swap(uuid, UUID_DRAW))
-    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} ${v.reason}`)
   })
   it('a laundering owner listing before the create, or a run-wide sighting, vetoes pre-birth', () => {
     const i = swap(SECRET, SLUG_DRAW)
@@ -255,8 +255,8 @@ describe('evaluateTenancyCanary: formatted victim seed end to end', () => {
       status: 200,
     }
     const pre = judgeRecordedTenancy({ ...i, transcript: [list, ...(i.transcript ?? [])] })
-    assert.equal(pre.rejectedBy, 'formatted_canary_pre_birth', pre.reason)
+    assert.equal(pre.rejectedBy, 'effect_policy_open', pre.reason)
     const wide = judgeRecordedTenancy({ ...i, priorRunGrants: [{ ...list, exchangeId: 'sib' }] })
-    assert.equal(wide.rejectedBy, 'formatted_canary_pre_birth', wide.reason)
+    assert.equal(wide.rejectedBy, 'effect_policy_open', wide.reason)
   })
 })

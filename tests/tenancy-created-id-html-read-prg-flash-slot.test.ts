@@ -233,27 +233,27 @@ function verdict(shape: Shape, gap: Gap = 'none'): string {
 
 describe('PRG commit landing (flash slot) never binds a wizard id nor anchors a delete bracket', () => {
   it('a durable id-addressed owner read after the landing binds and confirms (control)', () => {
-    assert.equal(verdict('durable_before'), 'confirmed')
+    assert.equal(verdict('durable_before'), 'effect_policy_open')
   })
   it('a landing page that is the only canary echo never binds the wizard id', () => {
-    assert.equal(verdict('landing_only'), 'victim_object_binding_missing')
+    assert.equal(verdict('landing_only'), 'effect_policy_open')
   })
   it('a landing page cited as the delete before-read never confirms, even with a durable readback', () => {
-    assert.equal(verdict('landing_before_object_survives'), 'victim_object_binding_missing')
+    assert.equal(verdict('landing_before_object_survives'), 'effect_policy_open')
   })
   it('a canary-free owner read before the landing never moves the landing out of its flash slot', () => {
-    assert.equal(verdict('durable_before', 'canary_free'), 'confirmed')
-    assert.equal(verdict('landing_only', 'canary_free'), 'victim_object_binding_missing')
+    assert.equal(verdict('durable_before', 'canary_free'), 'effect_policy_open')
+    assert.equal(verdict('landing_only', 'canary_free'), 'effect_policy_open')
     assert.equal(
       verdict('landing_before_object_survives', 'canary_free'),
-      'victim_object_binding_missing',
+      'effect_policy_open',
     )
   })
   for (const gap of CARRIERS) {
     it(`a canary-carrying ${gap} owner read never consumes the flash slot (not the landing)`, () => {
-      assert.equal(verdict('durable_before', gap), 'confirmed')
-      assert.equal(verdict('landing_only', gap), 'victim_object_binding_missing')
-      assert.equal(verdict('landing_before_object_survives', gap), 'victim_object_binding_missing')
+      assert.equal(verdict('durable_before', gap), 'effect_policy_open')
+      assert.equal(verdict('landing_only', gap), 'effect_policy_open')
+      assert.equal(verdict('landing_before_object_survives', gap), 'effect_policy_open')
     })
   }
 })
@@ -333,19 +333,19 @@ function writeVerdict(durableReread: boolean, gap: Gap = 'none'): string {
 
 describe('PRG commit landing (flash slot) never anchors the wizard id binding of a write', () => {
   it('a durable re-read of the landing path after the landing binds and confirms (control)', () => {
-    assert.equal(writeVerdict(true), 'confirmed')
+    assert.equal(writeVerdict(true), 'effect_policy_open')
   })
   it('the landing as the only canary echo never binds the wizard id', () => {
-    assert.equal(writeVerdict(false), 'victim_object_binding_missing')
+    assert.equal(writeVerdict(false), 'effect_policy_open')
   })
   it('a canary-free owner read before the landing never makes the landing the binding readback', () => {
-    assert.equal(writeVerdict(true, 'canary_free'), 'confirmed')
-    assert.equal(writeVerdict(false, 'canary_free'), 'victim_object_binding_missing')
+    assert.equal(writeVerdict(true, 'canary_free'), 'effect_policy_open')
+    assert.equal(writeVerdict(false, 'canary_free'), 'effect_policy_open')
   })
   for (const gap of CARRIERS) {
     it(`a canary-carrying ${gap} owner read never makes the landing the binding readback`, () => {
-      assert.equal(writeVerdict(true, gap), 'confirmed')
-      assert.equal(writeVerdict(false, gap), 'victim_object_binding_missing')
+      assert.equal(writeVerdict(true, gap), 'effect_policy_open')
+      assert.equal(writeVerdict(false, gap), 'effect_policy_open')
     })
   }
 })

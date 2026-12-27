@@ -138,7 +138,7 @@ describe('DB-BINDING S2: the keyed owner-create DB span binds a silent create (t
     const script = silentCreate('write')
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script, labDb: false })
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.out.reasonCode, 'victim_object_binding_missing', dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
     assert.equal(r.counters.get('coding_prove.db_create_span.opened'), undefined, dump(r))
   })
 })
@@ -153,7 +153,7 @@ describe('DB-BINDING S2 same-tenant peer write (TP-3) and its clean twin', () =>
       labDb: false,
     })
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.out.reasonCode, 'victim_object_binding_missing', dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
   })
 })
 

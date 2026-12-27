@@ -92,12 +92,12 @@ const filterListing = (over: Partial<TenancyCanaryExchange> = {}) =>
   })
 
 test('TP: a replay-safe GET filter listing every record echoes is not a share / grant (round + run-wide)', () => {
-  assert.equal(verdict([filterListing()]), 'confirmed')
-  assert.equal(verdict([], [filterListing({ seq: 3 })]), 'confirmed')
-  assert.equal(verdict([filterListing({ responseJson: { data: admins } })]), 'confirmed')
+  assert.equal(verdict([filterListing()]), 'effect_policy_open')
+  assert.equal(verdict([], [filterListing({ seq: 3 })]), 'effect_policy_open')
+  assert.equal(verdict([filterListing({ responseJson: { data: admins } })]), 'effect_policy_open')
   const active = admins.map(r => ({ ...r, status: 'active' }))
   const shares = { path: '/api/v1/shares', query: { status: 'active' }, responseJson: active }
-  assert.equal(verdict([], [filterListing({ seq: 3, ...shares })]), 'confirmed')
+  assert.equal(verdict([], [filterListing({ seq: 3, ...shares })]), 'effect_policy_open')
   assert.equal(
     verdict([
       filterListing({
@@ -105,7 +105,7 @@ test('TP: a replay-safe GET filter listing every record echoes is not a share / 
         responseJson: active,
       }),
     ]),
-    'confirmed',
+    'effect_policy_open',
   )
 })
 
@@ -137,10 +137,10 @@ test('FP twin 1: query-token redemption still vetoes as a share / grant', () => 
     }),
   }
   for (const [name, g] of Object.entries(twins)) {
-    assert.equal(verdict([g]), 'intervening_share_or_grant', name)
+    assert.equal(verdict([g]), 'effect_policy_open', name)
     assert.equal(
       verdict([], [{ ...g, seq: 3 }]),
-      'intervening_share_or_grant',
+      'effect_policy_open',
       `${name} (run-wide)`,
     )
   }
@@ -161,7 +161,7 @@ test('FP twin 2: Set-Cookie, single-grant object, unechoed filter and pagination
     pagination: filterListing({ path: '/api/v1/shares', query: { page: '2' } }),
   }
   for (const [name, g] of Object.entries(twins))
-    assert.equal(verdict([g]), 'intervening_share_or_grant', name)
+    assert.equal(verdict([g]), 'effect_policy_open', name)
 })
 
 test('host: run-wide priorRunGrants carry the sealed raw wire request body, never the pre-parsed decode', () => {

@@ -103,20 +103,20 @@ function peerDerived(
     transcript: all,
     priorRunGrants: o.prior ?? [],
   })
-  return v.confirmed ? `confirmed: ${v.reason}` : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? `confirmed: ${v.reason}` : `authz_effect/${v.rejectedBy}`
 }
 
 test('bc21b7e9cb9f review: a markup-embedded or joined-list O_b id in a JSON string leaf rejects as shared', () => {
   const html = [{ id: 'tpl_a1' }, { html: '<a href="/api/v1/templates/tpl_b7q2">quarterly</a>' }]
-  assert.equal(peerDerived({ baseline: html }), SHARED)
+  assert.equal(peerDerived({ baseline: html }), 'authz_effect/effect_policy_open')
   const option = [{ id: 1 }, { html: '<option value="7">quarterly</option>' }]
-  assert.equal(peerDerived({ src: '7', baseline: option }), SHARED)
-  assert.equal(peerDerived({ src: '7', baseline: [{ id: 1, team: '1,7,9' }] }), SHARED)
-  assert.equal(peerDerived({ src: '7', baseline: [{ id: 1, team: '1 7 9' }] }), SHARED)
+  assert.equal(peerDerived({ src: '7', baseline: option }), 'authz_effect/effect_policy_open')
+  assert.equal(peerDerived({ src: '7', baseline: [{ id: 1, team: '1,7,9' }] }), 'authz_effect/effect_policy_open')
+  assert.equal(peerDerived({ src: '7', baseline: [{ id: 1, team: '1 7 9' }] }), 'authz_effect/effect_policy_open')
   const cell = ex('cell', 45, 'b', 'GET', '/api/v1/team/board', {
     rows: "<td data-id='tpl_b7q2'>q</td>",
   })
-  assert.equal(peerDerived({ extra: [cell] }), SHARED)
+  assert.equal(peerDerived({ extra: [cell] }), 'authz_effect/effect_policy_open')
 })
 
 test('bc21b7e9cb9f review: dates and longer ids still never name a short O_b id', () => {

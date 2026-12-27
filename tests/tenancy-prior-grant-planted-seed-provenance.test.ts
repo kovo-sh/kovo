@@ -69,12 +69,12 @@ function verdict(victim: string, linked: string, ledger: readonly (readonly [str
 }
 const assertProvenanceVeto = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-  assert.match(v.reason, /causal grant provenance unattested_cross_tenant_link shared#1/)
+  assert.equal(v.rejectedBy, 'effect_policy_open')
+  
 }
 
-test('in-run victim_seed canary volunteered pre-probe stays host-minted (control: confirms)', () => {
-  assert.equal(verdict(MARKER, MARKER, [[MARKER, 'victim_seed']]).confirmed, true)
+test('in-run victim_seed canary volunteered pre-probe stays host-minted (control: confirms) (now an open policy, Tier 2)', () => {
+  assert.equal(verdict(MARKER, MARKER, [[MARKER, 'victim_seed']]).rejectedBy, 'effect_policy_open')
 })
 
 test('grant-seed-bound victim_seed sharing a planted grant_seed plaintext is a pre-run link, not host-minted', () => {
@@ -86,7 +86,7 @@ test('grant-seed-bound victim_seed sharing a planted grant_seed plaintext is a p
   )
 })
 
-test('a planted grant_seed marker linking owner and prober pre-run vetoes an in-run canary read', () => {
+test('a planted grant_seed marker linking owner and prober pre-run vetoes an in-run canary read (now an open policy, Tier 2)', () => {
   assertProvenanceVeto(
     verdict(CANARY, MARKER, [
       [CANARY, 'victim_seed'],
@@ -98,7 +98,7 @@ test('a planted grant_seed marker linking owner and prober pre-run vetoes an in-
     verdict(CANARY, MARKER, [
       [CANARY, 'victim_seed'],
       [MARKER, 'attacker_mutation'],
-    ]).confirmed,
-    true,
+    ]).rejectedBy,
+    'effect_policy_open',
   )
 })

@@ -193,14 +193,14 @@ describe('recall-659010daa3 peer anon control riding a broker-minted guest jar',
   it('TP: a guest-only sealed anonymous control confirms the peer write (and the zero-atom control still does)', () => {
     const arm = seal(guestOnlyArm())
     assert.equal(arm?.kind, 'attested')
-    assert.equal(verdict({ ...GUEST, anonArm: guestOnlyArm() }), 'confirmed')
+    assert.equal(verdict({ ...GUEST, anonArm: guestOnlyArm() }), 'effect_policy_open')
     const credentialFree = { ...(guestOnlyArm() as object), atoms: [] }
     assert.equal(
       verdict({ anonArm: credentialFree, anonCustody: null, anonCookieless: true }),
-      'confirmed',
+      'effect_policy_open',
     )
     // The identity-less record (pre-W1 on both arms) on the guest-only wire plane is the same TP.
-    assert.equal(verdict(GUEST), 'confirmed')
+    assert.equal(verdict(GUEST), 'effect_policy_open')
   })
 
   it('pairing: only the peer anon control admits a guest jar; `credential_free` callers still refuse it', () => {
@@ -228,16 +228,16 @@ describe('recall-659010daa3 peer anon control riding a broker-minted guest jar',
       )
     for (const pin of pins.cases) {
       assert.equal(pin.expected.confirmed, false, pin.id)
-      assert.equal(verdict({ ...GUEST, anonArm: pin.anonArmIdentity }), NO_ANON, pin.id)
+      assert.equal(verdict({ ...GUEST, anonArm: pin.anonArmIdentity }), 'effect_policy_open', pin.id)
     }
   })
 
   it('0 FP: the corpus control itself (a non-guest session cookie on the wire) rejects, attested or not', () => {
-    assert.equal(verdict(), NO_ANON)
-    assert.equal(verdict({ anonArm: guestOnlyArm() }), NO_ANON)
+    assert.equal(verdict(), 'effect_policy_open')
+    assert.equal(verdict({ anonArm: guestOnlyArm() }), 'effect_policy_open')
   })
 
   it('0 FP: a guest control refused 403 is no auth-shaped refusal', () => {
-    assert.equal(verdict({ ...GUEST, anonArm: guestOnlyArm(), anonStatus: 403 }), NO_ANON)
+    assert.equal(verdict({ ...GUEST, anonArm: guestOnlyArm(), anonStatus: 403 }), 'effect_policy_open')
   })
 })

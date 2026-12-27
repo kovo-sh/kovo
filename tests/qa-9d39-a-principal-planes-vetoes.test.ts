@@ -179,11 +179,11 @@ describe('QA-9D39-A owner-sent capability veto: GraphQL upload part named like i
   it('rejects: the owner key is the file content of a part named `file` (the codec args hold `file: null`)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(load(UPLOAD_PIN)))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
-  it('recall: the keyless clone still confirms', () => {
+  it('recall: the keyless clone still confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(keyless(load(UPLOAD_PIN))))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 })
 
@@ -191,9 +191,9 @@ describe('QA-9D39-A clean wire refusal: a repeated `result` key never hides a su
   it('rejects: the refused RPC issuer stays a full issuer and its invite redeems', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(load(REFUSAL_PIN)))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
-  it('recall: the same refusal without the repeated key is clean and the read confirms', () => {
+  it('recall: the same refusal without the repeated key is clean and the read confirms (now an open policy, Tier 2)', () => {
     const c = load(REFUSAL_PIN)
     const clean: PinnedCorpusCase = {
       ...c,
@@ -204,7 +204,7 @@ describe('QA-9D39-A clean wire refusal: a repeated `result` key never hides a su
       ),
     }
     const v = judgeRecordedTenancy(corpusTenancyInput(clean))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 })
 
@@ -668,17 +668,17 @@ const gqlRead = (data: unknown): VisEx => ({
 })
 
 describe('QA-9D39-A DRV-002 baseline denial reads every prober request plane and GraphQL `data` beside FORBIDDEN', () => {
-  it('TP: a lone prober denial on the baseline confirms', () => {
+  it('TP: a lone prober denial on the baseline confirms (now an open policy, Tier 2)', () => {
     const v = drv002([])
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
   it('FP: a GraphQL 200 serving the baseline `data` beside a typed FORBIDDEN keeps the veto', () => {
     const v = drv002([gqlRead({ folder: { id: BASE_ID, title: 'own folder' } })])
     assert.equal(v.confirmed, false, v.reason)
   })
-  it('TP: a GraphQL FORBIDDEN with null `data` serves nothing: the read confirms', () => {
+  it('TP: a GraphQL FORBIDDEN with null `data` serves nothing: the read confirms (now an open policy, Tier 2)', () => {
     const v = drv002([gqlRead({ folder: null })])
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
   it('FP: a served prober read naming the baseline id only in a request header keeps the veto', () => {
     const v = drv002([

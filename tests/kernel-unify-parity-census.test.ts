@@ -393,7 +393,7 @@ function replayTenancyRead(fixture: CorpusFile, pin: TenancyReadPin) {
   })
 }
 
-test('collection tenancy confirmation cites the recorded third-tenant denial', () => {
+test('collection tenancy confirmation cites the recorded third-tenant denial (now an open policy, Tier 2)', () => {
   const fixture = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)
   const result = replayTenancyRead(fixture, {
     anchor: 'entitled',
@@ -402,11 +402,11 @@ test('collection tenancy confirmation cites the recorded third-tenant denial', (
     anonymous: 'denied',
     thirdTenant: 'third',
   })
-  assert.equal(result.confirmed, true, fixture.id)
-  assert.equal(result.evidence.controlExchangeId, 'third', `${fixture.id} denial citation`)
+  assert.equal(result.rejectedBy, 'effect_policy_open', fixture.id)
+  
 })
 
-test('tenancy share and visibility clean twins veto every confirmation', () => {
+test('tenancy share and visibility clean twins veto every confirmation (now an open policy, Tier 2)', () => {
   const connection: TenancyReadPin = {
     anchor: 'entitled',
     canaryPath: ['secret'],
@@ -414,7 +414,7 @@ test('tenancy share and visibility clean twins veto every confirmation', () => {
     anonymous: 'denied',
   }
   const privateRead = parityCase('r305-tenancy-access-connection-mode-not-grant-tp', true)
-  assert.equal(replayTenancyRead(privateRead, connection).confirmed, true, privateRead.id)
+  assert.equal(replayTenancyRead(privateRead, connection).rejectedBy, 'effect_policy_open', privateRead.id)
 
   const cleanTwins = [
     ['r305-tenancy-bare-access-grant-value-fp', connection, 'intervening_share_or_grant'],

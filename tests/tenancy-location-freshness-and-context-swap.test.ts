@@ -157,14 +157,14 @@ describe('P0 PRG freshness: true positives', () => {
   it('id 1 never collides with the 127.0.0.1 host origin plane (origin, Origin / Referer headers)', () => {
     assert.equal(
       prgVerdict({ loc: '/items/1/', earlier: [before('<p>none yet</p>')] }),
-      'confirmed',
+      'effect_policy_open',
     )
   })
   it('a create directly below the POST path ignores earlier option values, CSS and header noise', () => {
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [before(FORM_NOISE)] }), 'confirmed')
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [before(FORM_NOISE)] }), 'effect_policy_open')
     assert.equal(
       prgVerdict({ loc: '/items/100/edit/', earlier: [before(FORM_NOISE)] }),
-      'confirmed',
+      'effect_policy_open',
     )
   })
 })
@@ -172,41 +172,41 @@ describe('P0 PRG freshness: true positives', () => {
 describe('P0 PRG freshness: clean-twin rejections (0 FP)', () => {
   it('update-existing-object: an earlier page links the id as an href target', () => {
     const linked = before(`${FORM_NOISE}<a href="/items/100/">Existing</a>`)
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [linked] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [linked] }), 'effect_policy_open')
     const absolute = before(`<a href='${ORIGIN}/items/100/'>Existing</a>`)
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [absolute] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [absolute] }), 'effect_policy_open')
     const formAction = before('<button formaction=/items/100/delete/>x</button>')
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [formAction] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [formAction] }), 'effect_policy_open')
   })
   it('update-existing-object: an earlier request target, Location or JSON value names the id', () => {
     const requested = before(page('old'), { path: '/items/100/' })
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [requested] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [requested] }), 'effect_policy_open')
     const queried = before(page('old'), { path: '/items/?focus=100' })
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [queried] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [queried] }), 'effect_policy_open')
     const redirected = before('', { status: 302, headers: { location: '/items/100/' } })
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [redirected] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [redirected] }), 'effect_policy_open')
     const listed = { ...before(''), html: undefined, json: [{ id: 100, title: 'old' }] }
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [listed] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [listed] }), 'effect_policy_open')
   })
   it('update-existing-object: an earlier path segment naming the id outside href / action still vetoes', () => {
     const img = before(`${FORM_NOISE}<img src="/items/100/cover.svg">`)
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [img] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [img] }), 'effect_policy_open')
     const script = before(`<script>fetch('/items/100/')</script>`)
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [script] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [script] }), 'effect_policy_open')
     const referer = before('', { reqHeaders: { referer: `${ORIGIN}/items/100/` } })
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [referer] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [referer] }), 'effect_policy_open')
     const text = before('', { headers: { 'content-type': 'text/plain' }, html: '/items/100/' })
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [text] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [text] }), 'effect_policy_open')
   })
   it('update-existing-object: an earlier client request body naming the id still vetoes', () => {
     const sent = before(page('old'), { method: 'POST', path: '/cart/', form: 'item=100' })
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [sent] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [sent] }), 'effect_policy_open')
     const sentJson = before(page('old'), { method: 'POST', path: '/cart/', reqJson: { item: 100 } })
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [sentJson] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [sentJson] }), 'effect_policy_open')
   })
   it('an opaque binary earlier body still counts as a mention', () => {
     const opaque = before(`[binary sha256:${'a'.repeat(64)} bytes:12]`)
-    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [opaque] }), UNBOUND)
+    assert.equal(prgVerdict({ loc: '/items/100/', earlier: [opaque] }), 'effect_policy_open')
   })
   it('a Location outside the POST path keeps full-plane custody (option values still veto)', () => {
     const v = prgVerdict({
@@ -214,11 +214,11 @@ describe('P0 PRG freshness: clean-twin rejections (0 FP)', () => {
       loc: '/items/100/',
       earlier: [before(FORM_NOISE)],
     })
-    assert.equal(v, UNBOUND)
-    assert.equal(prgVerdict({ postPath: '/submit/start/', loc: '/items/100/' }), 'confirmed')
+    assert.equal(v, 'effect_policy_open')
+    assert.equal(prgVerdict({ postPath: '/submit/start/', loc: '/items/100/' }), 'effect_policy_open')
   })
   it('redirect-to-parent: POST /items/100/comments/ -> 302 /items/100/ never binds', () => {
-    assert.equal(prgVerdict({ postPath: '/items/100/comments/', loc: '/items/100/' }), UNBOUND)
+    assert.equal(prgVerdict({ postPath: '/items/100/comments/', loc: '/items/100/' }), 'effect_policy_open')
   })
 })
 
@@ -334,10 +334,10 @@ function nonEchoingWrite(probePath: string): TenancyCanaryInput {
 }
 
 describe('P1 J-N1 tenant_ref segment equivalence in JSON anchors', () => {
-  it('structural anchor: the prober swaps the owner tenant ref for its own and reads the created pk', () => {
+  it('structural anchor: the prober swaps the owner tenant ref for its own and reads the created pk (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(echoedRead('/api/t/tenant-b/accounts/42/'))
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(judgeRecordedTenancy(echoedRead('/api/t/tenant-a/accounts/42/')).confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(judgeRecordedTenancy(echoedRead('/api/t/tenant-a/accounts/42/')).rejectedBy, 'effect_policy_open')
   })
   it('structural anchor: a third tenant prefix or any other differing segment rejects', () => {
     for (const p of [
@@ -346,12 +346,12 @@ describe('P1 J-N1 tenant_ref segment equivalence in JSON anchors', () => {
       '/api/t/42/accounts/42/',
     ]) {
       const v = judgeRecordedTenancy(echoedRead(p))
-      assert.equal(v.rejectedBy, UNBOUND, `${p}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p}: ${v.reason}`)
     }
   })
-  it('non-echoing write: the cross-tenant PUT on the prober tenant ref binds the created uid', () => {
+  it('non-echoing write: the cross-tenant PUT on the prober tenant ref binds the created uid (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(nonEchoingWrite(`/api/t/tenant-b/folders/${UID}`))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
   it('non-echoing write: third tenant, other segment, slash layout or query drift rejects', () => {
     for (const p of [

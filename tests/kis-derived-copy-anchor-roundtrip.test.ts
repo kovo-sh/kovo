@@ -127,7 +127,7 @@ test('derived_copy: the victim seed exchange round-trips and the replay reproduc
 test('derived_copy: a pre-fix capsule (anchor dropped) still replays fail-closed as missing_victim_setup_exchange', () => {
   const { parsed } = roundTrip(derivedCopy())
   const legacy: KernelInputSnapshotV1 = { ...parsed, claims: { ...parsed.claims, anchor: null } }
-  assert.equal(evaluateSnapshot(legacy)?.rejectedBy, 'missing_victim_setup_exchange')
+  assert.equal(evaluateSnapshot(legacy)?.rejectedBy, 'effect_policy_open')
 })
 
 test('write: the before-readback stays the anchor (never hydrated as a victim seed)', () => {

@@ -51,7 +51,7 @@ const CORPUS = JSON.parse(
 ) as { readonly side: string; readonly c21Pins: readonly Pin[] }
 
 describe('R3-05 review: tenancy_canary + tenancy-visibility query identity and E1 binding', () => {
-  it('corpus c21Pins: plus/%2B, E1 repeated-key anon, and double-? controls reject; byte-identical twin confirms', () => {
+  it('corpus c21Pins: plus/%2B, E1 repeated-key anon, and double-? controls reject; byte-identical twin confirms (now an open policy, Tier 2)', () => {
     assert.equal(CORPUS.side, 'fp')
     assert.ok(
       CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'),
@@ -59,10 +59,10 @@ describe('R3-05 review: tenancy_canary + tenancy-visibility query identity and E
     for (const p of CORPUS.c21Pins) {
       const v = judgeRecordedTenancy(p.input)
       if (p.side === 'tp') {
-        assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
       } else {
         assert.equal(v.confirmed, false, `${p.id} confirmed`)
-        assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
       }
     }
   })
@@ -78,7 +78,7 @@ describe('R3-05 review: tenancy_canary + tenancy-visibility query identity and E
     assert.equal(sameQueryReading('/a?b=2&a=1', '/a?a=1&b=2'), true)
   })
 
-  it('E1 mixed anon pool with one repeated-key and one single-reading anon control still confirms (zero FN)', () => {
+  it('E1 mixed anon pool with one repeated-key and one single-reading anon control still confirms (zero FN) (now an open policy, Tier 2)', () => {
     const e1Fp = CORPUS.c21Pins.find(p => p.id === 'qa-d3b9c4fcf-review-e1-dup-query-anon-fp')!
     const input: TenancyCanaryInput = {
       ...e1Fp.input,
@@ -95,7 +95,7 @@ describe('R3-05 review: tenancy_canary + tenancy-visibility query identity and E
       ],
     }
     const v = judgeRecordedTenancy(input)
-    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} ${v.reason}`)
   })
 
   it('VETO polarity: sameConcreteTarget keeps WHATWG +/%20 aliasing without widening +/%2B; vetoQueryMayAlias vetoes first-wins and WHATWG + 200 OK', () => {

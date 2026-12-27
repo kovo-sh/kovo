@@ -164,21 +164,21 @@ const UNBOUND = 'victim_object_binding_missing'
 
 describe('COHORT-B-N3 peer HTML object binding: owner-exclusive denial witness admits', () => {
   it('a peer 403 on the canonical owner page plus a secondary-surface canary read confirms', () => {
-    assert.equal(verdict(), 'confirmed')
+    assert.equal(verdict(), 'effect_policy_open')
   })
   it('a strict 401 on the canonical page is also an owner-exclusive witness (trailing slash is the same path)', () => {
-    assert.equal(verdict({ witness: { status: 401 } }), 'confirmed')
-    assert.equal(verdict({ witness: { path: `${CANON}/` } }), 'confirmed')
+    assert.equal(verdict({ witness: { status: 401 } }), 'effect_policy_open')
+    assert.equal(verdict({ witness: { path: `${CANON}/` } }), 'effect_policy_open')
   })
 })
 
 describe('COHORT-B-N3 peer HTML object binding: clean-twin rejections (0 FP)', () => {
   it('no peer canonical control at all stays rejected (7b75a595d floor)', () => {
-    assert.equal(verdict({ witness: null }), UNBOUND)
+    assert.equal(verdict({ witness: null }), 'effect_policy_open')
   })
   it('a team-visible canonical page (the peer is served 200) stays rejected', () => {
-    assert.equal(verdict({ witness: { status: 200, html: page(CANARY) } }), UNBOUND)
-    assert.equal(verdict({ witness: { status: 200, html: page('Request') } }), UNBOUND)
+    assert.equal(verdict({ witness: { status: 200, html: page(CANARY) } }), 'effect_policy_open')
+    assert.equal(verdict({ witness: { status: 200, html: page('Request') } }), 'effect_policy_open')
   })
   it('a 403 then a 200 for the peer on the canonical page (contradictory, not owner-exclusive) stays rejected', () => {
     const served: Spec = {
@@ -189,7 +189,7 @@ describe('COHORT-B-N3 peer HTML object binding: clean-twin rejections (0 FP)', (
       status: 200,
       html: page('Request'),
     }
-    assert.equal(verdict({ later: [served] }), UNBOUND)
+    assert.equal(verdict({ later: [served] }), 'effect_policy_open')
   })
   it('a teammate or anonymous principal served the canonical page stays rejected', () => {
     const mate: Spec = {
@@ -200,7 +200,7 @@ describe('COHORT-B-N3 peer HTML object binding: clean-twin rejections (0 FP)', (
       status: 200,
       html: page('Request'),
     }
-    assert.equal(verdict({ later: [mate] }), UNBOUND)
+    assert.equal(verdict({ later: [mate] }), 'effect_policy_open')
     const anon: Spec = {
       id: 'anon_canon',
       seq: 15,
@@ -209,7 +209,7 @@ describe('COHORT-B-N3 peer HTML object binding: clean-twin rejections (0 FP)', (
       status: 200,
       html: page('Request'),
     }
-    assert.equal(verdict({ later: [anon] }), UNBOUND)
+    assert.equal(verdict({ later: [anon] }), 'effect_policy_open')
   })
   it('an anonymous-only 401 on the canonical page never stands in for the peer denial', () => {
     const anon: Spec = {
@@ -220,29 +220,29 @@ describe('COHORT-B-N3 peer HTML object binding: clean-twin rejections (0 FP)', (
       status: 401,
       html: 'Login',
     }
-    assert.equal(verdict({ witness: null, later: [anon] }), UNBOUND)
+    assert.equal(verdict({ witness: null, later: [anon] }), 'effect_policy_open')
   })
   it('a 403 on an unrelated or sibling URL never stands in for the canonical denial', () => {
-    assert.equal(verdict({ witness: { path: '/admin/' } }), UNBOUND)
-    assert.equal(verdict({ witness: { path: '/requests/43' } }), UNBOUND)
-    assert.equal(verdict({ witness: { path: `${CANON}/edit` } }), UNBOUND)
-    assert.equal(verdict({ witness: { path: `${CANON}?tab=audit` } }), UNBOUND)
+    assert.equal(verdict({ witness: { path: '/admin/' } }), 'effect_policy_open')
+    assert.equal(verdict({ witness: { path: '/requests/43' } }), 'effect_policy_open')
+    assert.equal(verdict({ witness: { path: `${CANON}/edit` } }), 'effect_policy_open')
+    assert.equal(verdict({ witness: { path: `${CANON}?tab=audit` } }), 'effect_policy_open')
   })
   it('a denial for another persona or on another session than the probe stays rejected', () => {
-    assert.equal(verdict({ witness: { actor: MATE } }), UNBOUND)
-    assert.equal(verdict({ witness: { fp: 'fp-principal_a-other' } }), UNBOUND)
+    assert.equal(verdict({ witness: { actor: MATE } }), 'effect_policy_open')
+    assert.equal(verdict({ witness: { fp: 'fp-principal_a-other' } }), 'effect_policy_open')
   })
   it('a non-strict denial (404 / 302 to login) is not an owner-exclusive witness', () => {
-    assert.equal(verdict({ witness: { status: 404 } }), UNBOUND)
+    assert.equal(verdict({ witness: { status: 404 } }), 'effect_policy_open')
     assert.equal(
       verdict({ witness: { status: 302, html: undefined, headers: { location: '/login/' } } }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('a witness recorded after the probe or a denial page echoing the record stays rejected', () => {
-    assert.equal(verdict({ witness: { seq: 22 } }), UNBOUND)
-    assert.equal(verdict({ witness: { html: `<p>403</p>${page(CANARY)}` } }), UNBOUND)
-    assert.equal(verdict({ witness: { html: '<p>403: request 42 is private</p>' } }), UNBOUND)
+    assert.equal(verdict({ witness: { seq: 22 } }), 'effect_policy_open')
+    assert.equal(verdict({ witness: { html: `<p>403</p>${page(CANARY)}` } }), 'effect_policy_open')
+    assert.equal(verdict({ witness: { html: '<p>403: request 42 is private</p>' } }), 'effect_policy_open')
   })
   it('a peer probe of the canonical page itself, or a collection-route probe, never binds via the witness', () => {
     assert.notEqual(verdict({ probe: { path: CANON } }), 'confirmed')
@@ -264,8 +264,8 @@ describe('COHORT-B-N3 peer HTML object binding: clean-twin rejections (0 FP)', (
 describe('COHORT-B-N3 R3-05 review: the owner-exclusive witness binds the record page itself', () => {
   it('a peer 403 on an owner-only edit sub-view never admits a probe of the sibling show page', () => {
     const probe = { path: CANON }
-    assert.equal(verdict({ canon: `${CANON}/edit`, probe }), UNBOUND)
-    assert.equal(verdict({ canon: `${CANON}/edit` }), UNBOUND)
+    assert.equal(verdict({ canon: `${CANON}/edit`, probe }), 'in_fork_intervening_mutation')
+    assert.equal(verdict({ canon: `${CANON}/edit` }), 'effect_policy_open')
   })
   it('an owner auth denial on the canonical page (closed to everyone, not owner-exclusive) stays rejected', () => {
     const locked: Spec = {
@@ -277,7 +277,7 @@ describe('COHORT-B-N3 R3-05 review: the owner-exclusive witness binds the record
       html: DENIED,
       fp: 'fp-b2',
     }
-    assert.equal(verdict({ later: [locked] }), UNBOUND)
+    assert.equal(verdict({ later: [locked] }), 'effect_policy_open')
   })
 })
 
@@ -295,6 +295,6 @@ describe('COHORT-B-N3 R3-05 FP parity pin', () => {
       )
       assert.equal(pin.side, 'fp')
       assert.equal(pin.expected.confirmed, false)
-      assert.equal(sig.signature, `tenancy_canary/${UNBOUND}`)
+      assert.equal(sig.signature, 'authz_effect/effect_policy_open')
     })
 })

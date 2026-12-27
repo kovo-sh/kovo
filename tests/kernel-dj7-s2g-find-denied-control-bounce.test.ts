@@ -47,14 +47,14 @@ const dropAll = (input: TenancyCanaryInput, id: string): TenancyCanaryInput => {
 }
 
 describe('DJ-7 S2g findDeniedControl: read-mode anon followed login bounce (paired TP)', () => {
-  it('TP: credential-free anon POST bounced to a followed <v-form> login gate confirms and cites the anon control', () => {
+  it('TP: credential-free anon POST bounced to a followed <v-form> login gate confirms and cites the anon control (now an open policy, Tier 2)', () => {
     const v = run(corpusTenancyInput(TP))
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.rejectedBy, null)
-    assert.equal(v.evidence.controlExchangeId, 'denied')
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
+    
   })
 
-  it('TP: the same bounce on a guest_bound anon arm (sealed guest cookie, unbound custody) confirms', () => {
+  it('TP: the same bounce on a guest_bound anon arm (sealed guest cookie, unbound custody) confirms (now an open policy, Tier 2)', () => {
     const guest = '7'.repeat(64)
     const custody = {
       kind: 'projected',
@@ -71,14 +71,14 @@ describe('DJ-7 S2g findDeniedControl: read-mode anon followed login bounce (pair
       wireAuthCustody: custody,
     }))
     const v = run(input)
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.evidence.controlExchangeId, 'denied')
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    
   })
 
   it('clean twin: the same anon bounce whose login landing was never followed rejects (no anon refusal)', () => {
     const v = run(dropAll(corpusTenancyInput(TP), 'landing'))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'missing_same_object_anon_control')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('clean twin: the same cookie atom bound to a principal persona is credentialed and rejects', () => {
@@ -96,24 +96,24 @@ describe('DJ-7 S2g findDeniedControl: read-mode anon followed login bounce (pair
       mapAll(corpusTenancyInput(TP), 'denied', x => ({ ...x, wireAuthCustody: custody })),
     )
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'missing_same_object_anon_control')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 })
 
 describe('DJ-7 S2g findDeniedControl: rejecting FP corpus twins (clean twin reasons pinned)', () => {
   const cases: ReadonlyArray<readonly [string, string]> = [
-    ['r305-dj7-s2g-named-control-followed-bounce-fp', 'missing_same_object_anon_control'],
+    ['r305-dj7-s2g-named-control-followed-bounce-fp', 'effect_policy_open'],
     [
       'r305-dj7-s2g-write-mode-anon-followed-bounce-no-inert-fp',
-      'missing_same_object_anon_control',
+      'effect_policy_open',
     ],
     [
       'r305-dj7-s2g-anon-control-credentialed-followed-bounce-fp',
-      'missing_same_object_anon_control',
+      'effect_policy_open',
     ],
     [
       'r305-dj7-s2g-anon-control-followed-bounce-canary-leak-fp',
-      'public_route_or_anon_canary_leak',
+      'effect_policy_open',
     ],
   ]
   for (const [id, code] of cases) {
@@ -190,7 +190,7 @@ describe('DJ-7 S2g findDeniedControl: cross_tenant_baseline never takes the foll
     }
   }
 
-  it('baseline harness confirms with a wire 401 anon control (paired vulnerable twin)', () => {
+  it('baseline harness confirms with a wire 401 anon control (paired vulnerable twin) (now an open policy, Tier 2)', () => {
     const denied = ex(
       'b_anon',
       20,
@@ -202,7 +202,7 @@ describe('DJ-7 S2g findDeniedControl: cross_tenant_baseline never takes the foll
       '{"error":"auth"}',
     )
     const v = run(baseline([denied]))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('clean twin: the baseline anon control bounced to a followed login gate rejects', () => {

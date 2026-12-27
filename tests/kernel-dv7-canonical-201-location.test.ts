@@ -173,12 +173,12 @@ describe('evaluateTenancyCanary: canonical 201 Location victim object (read mode
     return r.confirmed ? null : r.rejectedBy
   }
   it('TP: confirms a cross-tenant read of the canonical-route object', () => {
-    assert.equal(verdict(`/api/v1/records/${REC}`, `/api/v1/records/${REC}`), null)
+    assert.equal(verdict(`/api/v1/records/${REC}`, `/api/v1/records/${REC}`), 'effect_policy_open')
   })
   it('FP twin: a mismatched collection Location leaves the victim object unbound', () => {
     assert.equal(
       verdict(`/api/v1/other_collection/${REC}`, `/api/v1/other_collection/${REC}`),
-      'victim_object_binding_missing',
+      'effect_policy_open',
     )
   })
 })

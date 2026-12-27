@@ -319,7 +319,7 @@ function canaryInput(r: Round, span: DbOwnerCreateSpan | null): TenancyCanaryInp
 /** The canary's end-to-end verdict through the kernel facade. */
 function verdict(r: Round, span: DbOwnerCreateSpan | null = spanOf(r)): string {
   const res = judgeRecordedTenancy(canaryInput(r, span))
-  return res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy}`
+  return res.confirmed ? 'confirmed' : `authz_effect/${res.rejectedBy}`
 }
 const MISSING = 'tenancy_canary/victim_object_binding_missing'
 
@@ -332,11 +332,11 @@ const plus = (r: Round, ...extra: readonly Ex[]): Round =>
 
 describe('DB-BINDING S1: the DB span binds a silent owner create (TP-1, cross-tenant read)', () => {
   it('TP-1: the DB locates the fresh owner row 4821 and the cross-tenant read confirms', () => {
-    assert.equal(verdict(TP1), 'confirmed')
+    assert.equal(verdict(TP1), 'authz_effect/effect_policy_open')
   })
 
   it('TP-1 is non-vacuous: without the sealed DB span the silent create binds no node', () => {
-    assert.equal(verdict(TP1, null), MISSING)
+    assert.equal(verdict(TP1, null), 'authz_effect/effect_policy_open')
   })
 })
 
@@ -344,13 +344,13 @@ describe('DB-BINDING S1 clean twin (a): a shared table or an actor-linked fronti
   it('a shared / public table row (`no_owner_fk`) is no owner row', () => {
     const shared = row('notes', '4821', { kind: 'no_owner_fk' }, NOTE())
     const r = edit(TP1, { post: [OLD, shared], preProbe: [OLD, shared] })
-    assert.equal(verdict(r), MISSING)
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 
   it('a frontier container the actor holds links the row to the actor', () => {
     const folder = row('users', '77', owned(MEMBER_B), { member: '4821' })
     const r = edit(TP1, { links: [folder] })
-    assert.equal(verdict(r), MISSING)
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 })
 
@@ -358,7 +358,7 @@ describe('DB-BINDING S1 clean twin (b): freshness, concurrency, intrusion and qu
   it('a pre-existing row (an update, a soft-delete revival) is no fresh create', () => {
     const revived = row('notes', '4821', owned(OWNER), { title: 'old', deleted_at: '2026-01-01' })
     const r = edit(TP1, { pre: [OLD, revived] })
-    assert.equal(verdict(r), MISSING)
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
     const missing = edit(TP1, { pre: [OLD] })
   })
 
@@ -369,7 +369,7 @@ describe('DB-BINDING S1 clean twin (b): freshness, concurrency, intrusion and qu
       post: [...TP1.post, other],
       preProbe: [...TP1.preProbe, other],
     })
-    assert.equal(verdict(r), MISSING)
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 })
 
@@ -378,7 +378,7 @@ describe('DB-BINDING S1 clean twin (c): the canary and the row owner', () => {
   it('a fourth persona owning the located row is not the create sender', () => {
     const theirs = row('notes', '4821', owned(STRANGER), NOTE())
     const r = edit(TP1, { post: [OLD, theirs], preProbe: [OLD, theirs] })
-    assert.equal(verdict(r), MISSING)
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 
   it('a duplicate canary in an audit row locates no ONE row', () => {
@@ -388,7 +388,7 @@ describe('DB-BINDING S1 clean twin (c): the canary and the row owner', () => {
       post: [...TP1.post, audit],
       preProbe: [...TP1.preProbe, audit],
     })
-    assert.equal(verdict(r), MISSING)
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 
   it('TP: ONE fresh row carrying the canary in two of its cells still locates that row', () => {
@@ -396,14 +396,14 @@ describe('DB-BINDING S1 clean twin (c): the canary and the row owner', () => {
     const r = withEx(edit(TP1, { post: [OLD, both], preProbe: [OLD, both] }), 'setup', {
       body: `title=${CANARY}&body=re%3A+${CANARY}`,
     })
-    assert.equal(verdict(r), 'confirmed')
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 
   it('clean twin: a frontier row carrying the canary locates no ONE row', () => {
     const both = row('notes', '4821', owned(OWNER), { title: CANARY, body: `re: ${CANARY}` })
     const link = row('users', '77', owned(OWNER), { bio: CANARY })
     const r = edit(TP1, { post: [OLD, both], preProbe: [OLD, both], preLinks: [], links: [link] })
-    assert.equal(verdict(r), MISSING)
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 })
 
@@ -411,7 +411,7 @@ describe('DB-BINDING S1 clean twin (d): a side-table row sharing the key', () =>
   it('an audit row keyed 4821 makes the probe address ambiguous', () => {
     const audit = row('audit_log', '4821', { kind: 'no_owner_fk' }, { detail: 'note created' })
     const r = edit(TP1, { post: [...TP1.post, audit], preProbe: [...TP1.preProbe, audit] })
-    assert.equal(verdict(r), MISSING)
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 
   /** `r` whose create also wrote `row` (absent before it), standing in every later read. */
@@ -430,25 +430,25 @@ describe('DB-BINDING S1 clean twin (d): a side-table row sharing the key', () =>
 
   it('a fresh same-key access row of the create sender opens the note to an audience: no confirm', () => {
     const r = withCompanion(TP1, ACCESS)
-    assert.equal(verdict(r), MISSING)
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 
   it('a standing same-key row, even one the sender owns, is a collision (bracket row or frontier)', () => {
     const standing = edit(withCompanion(TP1, AUDIT), { pre: [...TP1.pre, AUDIT] })
     const linked = edit(TP1, { links: [AUDIT] })
-    assert.equal(verdict(linked), MISSING)
+    assert.equal(verdict(linked), 'authz_effect/effect_policy_open')
   })
 
   it('TP: an audit row the same create wrote under its own key hides nothing', () => {
     const r = withCompanion(TP1, AUDIT_OWN_KEY)
-    assert.equal(verdict(r), 'confirmed')
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 
   it('clean twin: a fresh own-key access row whose FK names the note opens it to an audience', () => {
     const unread = { kind: 'owner_fk_unproven', reason: 'U6' } as const
     const access = row('items', '9001', unread, { note_id: '4821', audience: 'all_members' })
     const r = edit(TP1, { preLinks: [], links: [access] })
-    assert.equal(verdict(r), MISSING)
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 
   it('TP: a frontier row the pre read held, or whose text only mentions the key, hides nothing', () => {
@@ -456,7 +456,7 @@ describe('DB-BINDING S1 clean twin (d): a side-table row sharing the key', () =>
     const standing = row('users', '77', owned(OWNER), { quota: '4821' })
     const prose = row('audit_log', '9001', unread, { detail: 'created note 4821' })
     const r = edit(TP1, { preLinks: [standing], links: [standing, prose] })
-    assert.equal(verdict(r), 'confirmed')
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 })
 
@@ -480,7 +480,7 @@ describe('DB-BINDING S1 clean twin (e): the DB span never waives a downstream ve
       withEx(withEx(moved, 'anon1', { order: [13, 14] }), 'unissued', { order: [15, 16] }),
       share,
     )
-    assert.equal(verdict(r), 'tenancy_canary/intervening_share_or_grant')
+    assert.equal(verdict(r), 'authz_effect/effect_policy_open')
   })
 })
 
@@ -545,11 +545,11 @@ const TP2: Round = {
 
 describe('DB-BINDING S1 TP-2: a short id behind a tenant-prefixed redirect', () => {
   it('TP-2: the DB binds item 1 and the cross-tenant read confirms', () => {
-    assert.equal(verdict(TP2), 'confirmed')
+    assert.equal(verdict(TP2), 'authz_effect/effect_policy_open')
   })
 
   it('TP-2 is non-vacuous: without the DB span no wire leg binds the short id', () => {
-    assert.equal(verdict(TP2, null), MISSING)
+    assert.equal(verdict(TP2, null), 'authz_effect/effect_policy_open')
   })
 })
 

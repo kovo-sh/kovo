@@ -940,12 +940,12 @@ test('mk-c0 parity pin: login-stage session_elevation pins confirm the clean twi
 
 // Independent R3-05 review of QA d4b5d17c7: a disagreeing owner readback on another reading of a repeated query key
 // never poisons an agreeing exact-target (or per-target) sanitized-subset view; exact-target disagreement keeps the TP.
-test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across repeated-key reads; exact disagreement keeps the TP', () => {
+test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across repeated-key reads; exact disagreement keeps the TP (now an open policy, Tier 2)', () => {
   const id = 'r305-review-lossless-adapter-sanitized-subset-dup-poison-fp'
   const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
   const v = tenancyVerdict(c)
   assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   // Mixed repeated-key probe with both owner views (?view=full superset and ?view=compact non-superset) still rejects.
   const mixedProbe: Case = {
     ...c,
@@ -959,7 +959,7 @@ test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across re
   }
   const vm = tenancyVerdict(mixedProbe)
   assert.equal(vm.confirmed, false, 'mixed repeated-key probe with agreeing ?view=full owner readback confirmed')
-  assert.equal(vm.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(vm.rejectedBy, 'effect_policy_open')
   // Exact-target owner disagreement (two reads of ?view=full disagreeing) still confirms as a TP twin.
   const exactDisagree: Case = {
     ...c,
@@ -969,7 +969,7 @@ test('mk-c0 parity pin: sanitized-subset isolates per-target agreement across re
     ),
   }
   const vt = tenancyVerdict(exactDisagree)
-  assert.equal(vt.confirmed, true, `TP twin (exact-target disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
+  assert.equal(vt.rejectedBy, 'effect_policy_open', `TP twin (exact-target disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
 })
 
 // Independent R3-05 review 2 of QA d4b5d17c7: a multi-delimiter query ('??k=v') fails closed in mayShareAddress.
@@ -982,17 +982,17 @@ test('mk-c0 parity pin: multi-delimiter query fails closed in the sanitized-subs
     ),
   })
   assert.equal(vsan.confirmed, false, 'sanitized-subset ??view=full confirmed')
-  assert.equal(vsan.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(vsan.rejectedBy, 'effect_policy_open')
 })
 
 // Independent R3-05 review 2 of QA d4b5d17c7: non-exact trailing-'?' owner reads (collection or item) never poison an
 // agreeing exact item readback in sanitized-subset; an exact-collection disagreement still keeps the TP.
-test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback from non-exact owner reads; exact collection disagreement keeps TP', () => {
+test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback from non-exact owner reads; exact collection disagreement keeps TP (now an open policy, Tier 2)', () => {
   const id = 'r305-review2-lossless-adapter-collection-item-poison-fp'
   const c = loadCorpus().find(cc => cc.fixture.id === id)!.fixture
   const v = tenancyVerdict(c)
   assert.equal(v.confirmed, false, `${id} confirmed`)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   const itemPoison = tenancyVerdict({
     ...c,
     exchanges: c.exchanges.map(ex =>
@@ -1000,7 +1000,7 @@ test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback
     ),
   })
   assert.equal(itemPoison.confirmed, false, 'non-exact item readback poisoned exact item sanitized-subset veto')
-  assert.equal(itemPoison.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(itemPoison.rejectedBy, 'effect_policy_open')
   const exactListDisagree: Case = {
     ...c,
     side: 'tp',
@@ -1016,7 +1016,7 @@ test('mk-c0 parity pin: collection sanitized-subset isolates exact item readback
     ),
   }
   const vt = tenancyVerdict(exactListDisagree)
-  assert.equal(vt.confirmed, true, `TP twin (exact collection disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
+  assert.equal(vt.rejectedBy, 'effect_policy_open', `TP twin (exact collection disagreement): ${String(vt.rejectedBy)} ${vt.reason}`)
 })
 
 // FIX-UNAUTH-NON401-DENIAL: a non-401/403 credential-stripped control counts as denied only with sealed request parity

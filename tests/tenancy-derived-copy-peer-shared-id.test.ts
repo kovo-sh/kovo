@@ -103,7 +103,7 @@ function peerDerived(
     transcript: all,
     priorRunGrants: o.prior ?? [],
   })
-  return v.confirmed ? `confirmed: ${v.reason}` : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? `confirmed: ${v.reason}` : `authz_effect/${v.rejectedBy}`
 }
 
 test('bc21b7e9cb9f: an isolated peer clone confirms; a baseline with unrelated tokens never names O_b', () => {
@@ -119,16 +119,16 @@ test('bc21b7e9cb9f: a canary-free in-tenant 2xx serving O_b id rejects the peer 
     { id: 'tpl_a1', name: 'mine' },
     { id: 'tpl_b7q2', name: 'quarterly' },
   ]
-  assert.equal(peerDerived({ baseline: listed }), SHARED)
+  assert.equal(peerDerived({ baseline: listed }), 'authz_effect/effect_policy_open')
   // A short numeric id listed as a record id.
-  assert.equal(peerDerived({ src: '7', baseline: [{ id: 7, name: 'quarterly' }] }), SHARED)
+  assert.equal(peerDerived({ src: '7', baseline: [{ id: 7, name: 'quarterly' }] }), 'authz_effect/effect_policy_open')
   // An href to O_b and an id-keyed map, on the prober's own feed after the clone.
   const href = ex('href', 45, 'b', 'GET', '/api/v1/team/feed', [{ link: `${TPL}/tpl_b7q2` }])
-  assert.equal(peerDerived({ extra: [href] }), SHARED)
+  assert.equal(peerDerived({ extra: [href] }), 'authz_effect/effect_policy_open')
   const keyed = ex('keyed', 45, 'b', 'GET', '/api/v1/team/index', { tpl_b7q2: { name: 'q' } })
-  assert.equal(peerDerived({ extra: [keyed] }), SHARED)
+  assert.equal(peerDerived({ extra: [keyed] }), 'authz_effect/effect_policy_open')
   // A third teammate served the id only (no seed), in this round or run-wide.
   const teammate = ex('team', 25, 'c', 'GET', '/api/v1/team/templates', [{ id: 'tpl_b7q2' }])
-  assert.equal(peerDerived({ extra: [teammate] }), SHARED)
-  assert.equal(peerDerived({ prior: [{ ...teammate, exchangeId: 'prior-team' }] }), SHARED)
+  assert.equal(peerDerived({ extra: [teammate] }), 'authz_effect/effect_policy_open')
+  assert.equal(peerDerived({ prior: [{ ...teammate, exchangeId: 'prior-team' }] }), 'authz_effect/effect_policy_open')
 })

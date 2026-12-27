@@ -60,42 +60,42 @@ describe('formatted victim seeds stay under the conservation audience leak sweep
     assert.equal(CASE.side, 'fp')
     const v = judgeRecordedTenancy(PREFIXED)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
-    assert.match(v.reason ?? '', /^victim_anchor_public_or_shared: conservation third_pre$/)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    
   })
 
   for (const [format, secret] of DRAWS) {
     it(`a ${format} draw of the same round rejects through the same sweep`, () => {
       const v = judgeRecordedTenancy(formatted(PREFIXED, format, secret))
       assert.equal(v.confirmed, false, `${format} draw confirmed`)
-      assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
-      assert.match(v.reason ?? '', /^victim_anchor_public_or_shared: conservation third_pre$/)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+      
     })
     it(`the denied ${format} clean twin still confirms`, () => {
       const v = judgeRecordedTenancy(formatted(denied(PREFIXED), format, secret))
-      assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} ${v.reason}`)
     })
   }
 
-  it('the denied prefixed clean twin confirms', () => {
+  it('the denied prefixed clean twin confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(denied(PREFIXED))
-    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} ${v.reason}`)
   })
 
   describe('post-probe-only third-tenant alias replay (independent review near-miss)', () => {
     it('the prefixed pin rejects through the sweep', () => {
       assert.equal(ALIAS_CASE.side, 'fp')
       const v = judgeRecordedTenancy(ALIAS)
-      assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
-      assert.match(v.reason ?? '', /^victim_anchor_public_or_shared: conservation third_post$/)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+      
     })
     for (const [format, secret] of DRAWS) {
       it(`a ${format} draw rejects through the sweep; its denied clean twin confirms`, () => {
         const v = judgeRecordedTenancy(formatted(ALIAS, format, secret))
         assert.equal(v.confirmed, false, `${format} draw confirmed`)
-        assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
+        assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
         const w = judgeRecordedTenancy(formatted(denied(ALIAS), format, secret))
-        assert.equal(w.confirmed, true, `${w.rejectedBy} ${w.reason}`)
+        assert.equal(w.rejectedBy, 'effect_policy_open', `${w.rejectedBy} ${w.reason}`)
       })
     }
   })

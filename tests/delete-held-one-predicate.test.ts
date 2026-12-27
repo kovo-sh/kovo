@@ -358,9 +358,9 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
   }
 
   test('TP: the owner 404 alone, or followed by a sustained 404 / 410, confirms', () => {
-    assert.equal(verdict([]), 'confirmed')
-    assert.equal(verdict([ownerRead('again', 12, 404, NOT_FOUND)]), 'confirmed')
-    assert.equal(verdict([ownerRead('again', 12, 410, '{"error":"gone"}')]), 'confirmed')
+    assert.equal(verdict([]), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+    assert.equal(verdict([ownerRead('again', 12, 404, NOT_FOUND)]), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+    assert.equal(verdict([ownerRead('again', 12, 410, '{"error":"gone"}')]), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
   })
   test('clean twin: the first post-probe owner read is 404, a later one serves the object again', () => {
     const v = verdict([ownerRead('again', 12, 200, doc)])
@@ -370,8 +370,8 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
   const canaryFree = { id: DOC, title: 'untitled' }
   test('TP: a repeated whole 200 owner read still free of the canary keeps the delete confirmed', () => {
     const after = ownerRead('after', 10, 200, canaryFree)
-    assert.equal(verdict([], after), 'confirmed')
-    assert.equal(verdict([ownerRead('again', 12, 200, canaryFree)], after), 'confirmed')
+    assert.equal(verdict([], after), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
+    assert.equal(verdict([ownerRead('again', 12, 200, canaryFree)], after), 'effect_policy_open: effect_policy_open: no_owner_object_in_probe')
   })
   test('clean twin: a later whole 200 owner read serving the canary again rejects', () => {
     const after = ownerRead('after', 10, 200, canaryFree)

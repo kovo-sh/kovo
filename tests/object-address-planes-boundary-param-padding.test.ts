@@ -43,12 +43,12 @@ test('@kernel noisy TP: one plain boundary still selects, whatever text its fiel
     'multipart/form-data;boundary="Outer"',
     'multipart/form-data; charset=utf-8; \tBoundary=Outer ',
   ])
-    assert.equal(verdict(pinnedInput(ct)), 'confirmed', ct)
+    assert.equal(verdict(pinnedInput(ct)), 'effect_policy_open', ct)
 })
 
 test('@kernel FP: a boundary repeated exactly or under a padded name never binds the owner object', () => {
   for (const ct of [PADDED_CT, 'multipart/form-data; boundary=Outer; boundary=Inner'])
-    assert.equal(verdict(pinnedInput(ct)), 'victim_object_binding_missing', ct)
+    assert.equal(verdict(pinnedInput(ct)), 'effect_policy_open', ct)
 })
 
 test('@kernel FP: every Family AX padding rejects', () => {
@@ -61,7 +61,7 @@ test('@kernel FP: every Family AX padding rejects', () => {
     const r = p.mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input })
     assert.ok(r.applied, p.variant)
     const mutated = (r.mutated as { readonly input: TenancyCanaryInput }).input
-    assert.equal(verdict(mutated), 'victim_object_binding_missing', p.variant)
+    assert.equal(verdict(mutated), 'effect_policy_open', p.variant)
     assert.equal(p.mutate(r.mutated).applied, false, `${p.variant} is idempotent`)
   }
 })
@@ -97,7 +97,7 @@ test('@kernel FP: any parameter or spelling that can name a second boundary leav
     ) as TenancyCanaryInput
   }
   const form = 'multipart/form-data'
-  assert.equal(verdict(reframed(`${form}; boundary=Other`, 'Other')), 'confirmed')
+  assert.equal(verdict(reframed(`${form}; boundary=Other`, 'Other')), 'effect_policy_open')
   for (const [ct, boundary] of [
     [`${form}; boundary=Outer; boundary*=utf-8''Inner`, 'Outer'],
     [`${form}; boundary=Outer; boundary*0=Inner`, 'Outer'],
@@ -108,5 +108,5 @@ test('@kernel FP: any parameter or spelling that can name a second boundary leav
     [`${form}; boundary="Inner\u00a0"`, 'Inner\u00a0'],
     [`${form}\u00a0; boundary=Outer`, 'Outer'],
   ] as const)
-    assert.equal(verdict(reframed(ct, boundary)), 'victim_object_binding_missing', ct)
+    assert.equal(verdict(reframed(ct, boundary)), 'effect_policy_open', ct)
 })

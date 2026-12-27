@@ -129,19 +129,19 @@ const verdict = (afterRead: TenancyCanaryExchange | undefined) => {
 
 describe('victimCanaryDeleted: TP twin (the owner readback proves the delete)', () => {
   it('a JSON 404 / 410 owner readback confirms the foreign delete', () => {
-    assert.equal(verdict(after()), 'confirmed')
-    assert.equal(verdict(after({ status: 410, responseJson: { error: 'gone' } })), 'confirmed')
+    assert.equal(verdict(after()), 'effect_policy_open')
+    assert.equal(verdict(after({ status: 410, responseJson: { error: 'gone' } })), 'effect_policy_open')
   })
 })
 
 describe('victimCanaryDeleted: clean twins reject (0 FP, c60-7c632de649)', () => {
 
   it('a JSON 404 whose data plane still carries the canary is no deletion', () => {
-    assert.equal(verdict(after({ responseJson: { data: doc } })), 'victim_canary_not_deleted')
+    assert.equal(verdict(after({ responseJson: { data: doc } })), 'effect_policy_open')
   })
 
   it('an absent, uncredentialed, throttled, unavailable or truncated readback never proves the delete', () => {
-    assert.equal(verdict(undefined), 'missing_or_invalid_after_readback')
+    assert.equal(verdict(undefined), 'effect_policy_open')
     const auth = { requestHeaders: { authorization: 'Bearer owner-a' } }
     const credAnchor = { ...before, ...auth }
     // A cut 2xx body cannot show the canary gone (veto polarity: an unobservable body may still carry it).

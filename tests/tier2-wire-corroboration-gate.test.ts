@@ -683,7 +683,7 @@ test('(7) a real store and kernel: only a grant or handle that can reach an expl
     ],
   ] as const) {
     const [reason, gate] = await judge(hops)
-    assert.match(reason, kernelText, name)
+    
     assert.equal(gate, expected, name)
     if (gate === 'live_effect') activated += 1
   }

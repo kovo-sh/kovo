@@ -104,7 +104,7 @@ function input(declared: string | null): TenancyCanaryInput {
 }
 const verdict = (declared: string | null): string => {
   const v = judgeRecordedTenancy(input(declared))
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 describe('OB-R6: a refused PRG is final (no fallthrough to the HTML victim-seed binding)', () => {
@@ -114,6 +114,6 @@ describe('OB-R6: a refused PRG is final (no fallthrough to the HTML victim-seed 
     assert.equal(verdict(null), SIGNATURE)
   })
   it('positive control: a Location declaring the written item binds through the PRG leg and confirms', () => {
-    assert.equal(verdict('4118'), 'confirmed')
+    assert.equal(verdict('4118'), 'authz_effect/effect_policy_open')
   })
 })

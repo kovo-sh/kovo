@@ -90,10 +90,10 @@ function input(probe: TenancyCanaryExchange): TenancyCanaryInput {
   }
 }
 
-test('positive: a GET probe addressing the owner-minted alias binds own_id_alias and confirms', () => {
+test('positive: a GET probe addressing the owner-minted alias binds own_id_alias and confirms (now an open policy, Tier 2)', () => {
   const i = input(ex('prb', 4, PROBER, 'GET', `/api/posts/${ALIAS}`, 200, rec))
   const v = judgeRecordedTenancy(i)
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('FP: a GET probe carrying a method override never binds the alias (verb unknowable)', () => {

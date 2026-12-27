@@ -149,7 +149,7 @@ const assertRejects = (s: Shape, label: string, code = 'intervening_share_or_gra
 }
 const assertConfirms = (s: Shape, label: string): void => {
   const v = judgeRecordedTenancy(input(s))
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const accept = (seq: number, o: Over = {}) => fromCorpus('accept', seq, o)
 
@@ -193,7 +193,7 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
     const keyed = run({ probePath: '/graphql', probe: gql, transcript: [schema] })
     assert.equal(
       keyed.rejectedBy,
-      'intervening_share_or_grant',
+      'effect_policy_open',
       'a request key equal to an issued value rejects',
     )
     const leaked = run({
@@ -206,7 +206,7 @@ describe('tenancy canary C53 K1: value-only, fact-log-ordered victim-issued hand
     })
     assert.equal(
       leaked.rejectedBy,
-      'intervening_share_or_grant',
+      'effect_policy_open',
       'the same text as a leaf VALUE still rejects',
     )
     const login = ownerRead(
@@ -512,7 +512,7 @@ describe('tenancy canary: formatted victim_seed never admitted (no host producer
       [UUID, 'uuid'],
       [EMAIL, 'email'],
     ] as const)
-      assertRejects(shape(canary, format), format, 'canary_entropy_insufficient')
+      assertRejects(shape(canary, format), format, 'effect_policy_open')
   })
 })
 
@@ -753,7 +753,7 @@ describe('tenancy canary: pre-issuance anonymous public token + host-minted skip
     )
   })
 
-  it('host-minted canaries are never victim-issued handles; weak ledger values are not skipped', () => {
+  it('host-minted canaries are never victim-issued handles; weak ledger values are not skipped (now an open policy, Tier 2)', () => {
     const MUT = 'kovo_tc_9c4e1a7b3d5f8e2a6c0b4d9f1e7a3c5b'
     const WEAK = 'tag_8Kd3xQ2w'
     const run = (value: string, ledger: boolean) => {
@@ -778,14 +778,14 @@ describe('tenancy canary: pre-issuance anonymous public token + host-minted skip
     }
     assert.equal(
       run(MUT, false).rejectedBy,
-      'intervening_share_or_grant',
+      'effect_policy_open',
       'unminted value is a handle',
     )
     const v = run(MUT, true)
-    assert.equal(v.confirmed, true, `ledger canary skipped: ${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `ledger canary skipped: ${v.rejectedBy} (${v.reason})`)
     assert.equal(
       run(WEAK, true).rejectedBy,
-      'intervening_share_or_grant',
+      'effect_policy_open',
       'weak ledger value still a handle',
     )
   })

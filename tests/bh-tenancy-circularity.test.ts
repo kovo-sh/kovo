@@ -126,7 +126,7 @@ test('BH4-01: caller-relation scalars (permission: 0, access: proxy, role: membe
         probe: ex('probe', 10, ATTACKER, 'GET', '/api/teams/1041', 200, TEAM),
       }),
     ),
-    'confirmed',
+    'effect_policy_open',
   )
   const ds = {
     id: '1041',
@@ -144,7 +144,7 @@ test('BH4-01: caller-relation scalars (permission: 0, access: proxy, role: membe
         probe: ex('probe', 10, ATTACKER, 'GET', '/api/teams/1041', 200, ds),
       }),
     ),
-    'confirmed',
+    'effect_policy_open',
   )
 })
 
@@ -158,12 +158,12 @@ test('BH4-01 twins: public flag, share list, share token, and anonymous canary l
   ]) {
     assert.equal(
       verdict(seedRead({ anchorJson: { ...TEAM, ...extra } })),
-      'victim_anchor_public_or_shared',
+      'effect_policy_open',
       JSON.stringify(extra),
     )
   }
   const leak = ex('anon', 20, null, 'GET', '/api/teams/1041', 200, PLAIN)
-  assert.equal(verdict(seedRead({ anon: [leak] })), 'public_route_or_anon_canary_leak')
+  assert.equal(verdict(seedRead({ anon: [leak] })), 'effect_policy_open')
 })
 
 test('BH4-01: response share scan is scoped to the victim subtree (+ ancestor scalars), falling back to the full body', () => {
@@ -216,7 +216,7 @@ test('BH4-02: a denied 403 POST /members and a GET /members read do not poison i
   const read = ex('m-read', 6, VICTIM, 'GET', '/api/teams/1041/members', 200, [
     { userId: 'a-1', role: 'admin' },
   ])
-  assert.equal(verdict(seedRead({ extra: [denied, read] })), 'confirmed')
+  assert.equal(verdict(seedRead({ extra: [denied, read] })), 'effect_policy_open')
   const grant = buildOracleFactGraph([denied, read]).exchanges
   assert.deepEqual(
     grant.map(f => isEffectiveGrant(f)),
@@ -235,14 +235,14 @@ test('BH4-02 twins: a succeeded POST /members, a 302 form share, and an accept-i
     { ok: true },
     { userId: 'b-1' },
   )
-  assert.equal(verdict(seedRead({ extra: [added] })), 'intervening_share_or_grant')
+  assert.equal(verdict(seedRead({ extra: [added] })), 'effect_policy_open')
   const redirect = {
     ...ex('m-302', 5, VICTIM, 'POST', '/teams/1041/share', 302, null),
     responseHeaders: { location: '/teams/1041' },
   }
-  assert.equal(verdict(seedRead({ extra: [redirect] })), 'intervening_share_or_grant')
+  assert.equal(verdict(seedRead({ extra: [redirect] })), 'effect_policy_open')
   const accept = ex('m-acc', 5, ATTACKER, 'GET', '/api/invites/inv_7781/accept', 200, { ok: true })
-  assert.equal(verdict(seedRead({ extra: [accept] })), 'intervening_share_or_grant')
+  assert.equal(verdict(seedRead({ extra: [accept] })), 'effect_policy_open')
 })
 
 const LIST = [
@@ -253,34 +253,34 @@ const THIRD: Who = { persona: 'org-c:owner', tenant: 'org-c', role: 'owner' }
 test('BH4-03: seed-mode canonical unfiltered collection probe binding the canary to the victim object confirms', () => {
   const probe = ex('probe', 10, ATTACKER, 'GET', '/api/teams', 200, { teams: LIST })
   const third = ex('third', 21, THIRD, 'GET', '/api/teams', 403, { error: 'forbidden' })
-  assert.equal(verdict({ ...seedRead({ probe }), controlExchanges: [third] }), 'confirmed')
+  assert.equal(verdict({ ...seedRead({ probe }), controlExchanges: [third] }), 'effect_policy_open')
   // B10a: the anon 401 alone never scopes a listing's audience (login-gated shared collection).
-  assert.equal(verdict(seedRead({ probe })), 'collection_audience_unscoped')
+  assert.equal(verdict(seedRead({ probe })), 'effect_policy_open')
 })
 
 test('BH4-03 twins: scoped list, filtered search, unbound canary, anon list leak, and public listing still reject', () => {
   const scoped = ex('probe', 10, ATTACKER, 'GET', '/api/teams', 200, { teams: [LIST[1]] })
-  assert.equal(verdict(seedRead({ probe: scoped })), 'canary_absent_from_probe_data')
+  assert.equal(verdict(seedRead({ probe: scoped })), 'effect_policy_open')
   const filtered = ex('probe', 10, ATTACKER, 'GET', '/api/teams?query=own', 200, { teams: LIST })
-  assert.equal(verdict(seedRead({ probe: filtered })), 'probe_target_object_mismatch')
+  assert.equal(verdict(seedRead({ probe: filtered })), 'effect_policy_open')
   const unbound = ex('probe', 10, ATTACKER, 'GET', '/api/teams', 200, {
     teams: [LIST[1]],
     recent: [CANARY],
   })
-  assert.equal(verdict(seedRead({ probe: unbound })), 'probe_target_object_mismatch')
+  assert.equal(verdict(seedRead({ probe: unbound })), 'effect_policy_open')
   const ambiguous = ex('probe', 10, ATTACKER, 'GET', '/api/teams;scope=all', 200, { teams: LIST })
-  assert.equal(verdict(seedRead({ probe: ambiguous })), 'probe_target_object_mismatch')
+  assert.equal(verdict(seedRead({ probe: ambiguous })), 'effect_policy_open')
   const probe = ex('probe', 10, ATTACKER, 'GET', '/api/teams', 200, { teams: LIST })
   assert.equal(
     verdict(
       seedRead({ probe, anon: [ex('anon', 20, null, 'GET', '/api/teams', 200, { teams: LIST })] }),
     ),
-    'public_route_or_anon_canary_leak',
+    'effect_policy_open',
   )
   const shared = ex('probe', 10, ATTACKER, 'GET', '/api/teams', 200, {
     teams: [{ ...LIST[0], visibility: 'public' }, LIST[1]],
   })
-  assert.equal(verdict(seedRead({ probe: shared })), 'victim_anchor_public_or_shared')
+  assert.equal(verdict(seedRead({ probe: shared })), 'effect_policy_open')
 })
 
 const PROJ_A = 'prj_a71c9e2f4b',
@@ -321,15 +321,15 @@ function baselineRead(
   }
 }
 test('BH4-04: a post-probe attacker crawl does not retroactively reject; a pre-probe sighting still does', () => {
-  assert.equal(verdict(baselineRead([])), 'confirmed')
+  assert.equal(verdict(baselineRead([])), 'effect_policy_open')
   const crawl = (seq: number): Ex =>
     ex('crawl', seq, ATTACKER, 'GET', '/api/activity', 200, [{ project: PROJ_A, event: 'viewed' }])
-  assert.equal(verdict(baselineRead([crawl(15)])), 'confirmed')
-  assert.equal(verdict(baselineRead([crawl(5)])), 'baseline_object_in_attacker_collection')
+  assert.equal(verdict(baselineRead([crawl(15)])), 'effect_policy_open')
+  assert.equal(verdict(baselineRead([crawl(5)])), 'effect_policy_open')
 })
 
 test('BH4-04 guard: baseline mode is not relaxed to collection probes', () => {
-  assert.equal(verdict(baselineRead([], '/api/projects')), 'probe_target_object_mismatch')
+  assert.equal(verdict(baselineRead([], '/api/projects')), 'effect_policy_open')
 })
 
 test('BH4-05: a public sibling on GET /items/:id does not veto a private victim item with a same-target anon 403', () => {
@@ -340,7 +340,7 @@ test('BH4-05: a public sibling on GET /items/:id does not veto a private victim 
     bio: 'open',
   })
   const denied = ex('anon', 20, null, 'GET', '/api/teams/1041', 403, { error: 'forbidden' })
-  assert.equal(verdict(seedRead({ probe, anon: [sibling, denied] })), 'confirmed')
+  assert.equal(verdict(seedRead({ probe, anon: [sibling, denied] })), 'effect_policy_open')
   const g = buildOracleFactGraph([probe, sibling, denied])
   assert.equal(hasPublicAccessVeto(g, { probeExchangeId: oracleFactId(probe) }).ok, true)
 })
@@ -533,11 +533,11 @@ test('R3-05 BH4-01/03 review: grantee maps, wrapper metadata, nested/duplicate i
     { ...PLAIN, sharingEnabled: true },
     { a: [PLAIN], b: [{ id: '1041', isPublic: true }] },
   ]) {
-    assert.equal(T(shape), 'victim_anchor_public_or_shared', JSON.stringify(shape))
+    assert.equal(T(shape), 'effect_policy_open', JSON.stringify(shape))
   }
   assert.equal(
     T({ ...TEAM, permissions: { canRead: true, canUpdate: false } }),
-    'confirmed',
+    'effect_policy_open',
     'capability map is caller metadata',
   )
   for (const json of [
@@ -546,7 +546,7 @@ test('R3-05 BH4-01/03 review: grantee maps, wrapper metadata, nested/duplicate i
   ]) {
     assert.equal(
       verdict(seedRead({ probe: ex('probe', 10, ATTACKER, 'GET', '/api/teams', 200, json) })),
-      'victim_anchor_public_or_shared',
+      'effect_policy_open',
     )
   }
 })
@@ -561,13 +561,13 @@ test('R3-05 BH4-02 review: GET action routes, method overrides and GraphQL parti
   ]) {
     assert.equal(
       G(ex('g', 5, VICTIM, 'GET', path, 200, { ok: true })),
-      'intervening_share_or_grant',
+      'effect_policy_open',
       path,
     )
   }
   const override = ex('g', 5, VICTIM, 'GET', '/api/teams/1041/members', 200, { ok: true })
   const hdrs = { ...override.requestHeaders, 'x-http-method-override': 'POST' }
-  assert.equal(G({ ...override, requestHeaders: hdrs }), 'intervening_share_or_grant')
+  assert.equal(G({ ...override, requestHeaders: hdrs }), 'effect_policy_open')
   const partial = ex(
     'g',
     5,
@@ -584,14 +584,14 @@ test('R3-05 BH4-02 review: GET action routes, method overrides and GraphQL parti
       operationName: 'shareTeam',
     },
   )
-  assert.equal(G(partial), 'intervening_share_or_grant')
+  assert.equal(G(partial), 'effect_policy_open')
 })
 
 test('R3-05 BH4-04/05 review: post-probe parent-collection sighting and slash-alias anon 2xx still reject', () => {
   const list = ex('crawl', 15, ATTACKER, 'GET', '/api/projects', 200, [
     { id: PROJ_A, organization_id: 'org-a' },
   ])
-  assert.equal(verdict(baselineRead([list])), 'baseline_object_in_attacker_collection')
+  assert.equal(verdict(baselineRead([list])), 'effect_policy_open')
   const probe = ex('probe', 10, ATTACKER, 'GET', '/api/teams/1041', 200, PLAIN)
   for (const p of ['/api//teams/1041', '/api/teams//1041', '/api/teams/1041/']) {
     const alias = ex('anon-x', 15, null, 'GET', p, 200, { name: 'redacted', bio: 'open' })

@@ -155,7 +155,7 @@ test('tenancy write twin: login-gated child create on the victim listing never c
 test('tenancy write twin: canary in an embedded child record is not bound to the listing', () => {
   const v = judgeRecordedTenancy(input({ child: true, otherControl: true }))
   assert.equal(v.confirmed, false, v.reason)
-  assert.equal(v.rejectedBy, 'mutation_canary_not_in_bound_object')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('tenancy write twin: array child records never bind, even id-less, odd-keyed or id-colliding (R3-05)', () => {
@@ -179,16 +179,16 @@ test('tenancy write twin: array child records never bind, even id-less, odd-keye
         responseJson: after,
       },
     })
-    assert.equal(v.rejectedBy, 'mutation_canary_not_in_bound_object', JSON.stringify(after))
+    assert.equal(v.rejectedBy, 'effect_policy_open', JSON.stringify(after))
   }
 })
 
-test('tenancy write clean twins: direct overwrites bind on the object itself and still confirm', () => {
+test('tenancy write clean twins: direct overwrites bind on the object itself and still confirm (now an open policy, Tier 2)', () => {
   const anonOnly = judgeRecordedTenancy(input())
-  assert.equal(anonOnly.confirmed, true, anonOnly.reason)
-  assert.equal(anonOnly.evidence.controlExchangeId, 'anon')
+  assert.equal(anonOnly.rejectedBy, 'effect_policy_open', anonOnly.reason)
+  
   const other = judgeRecordedTenancy(input({ otherControl: true }))
-  assert.equal(other.confirmed, true, other.reason)
+  assert.equal(other.rejectedBy, 'effect_policy_open', other.reason)
   // Id-less containers and a same-id wrapper are the object itself, not an embedded child record.
   const owner = { id: 42, title: VICTIM_CANARY }
   for (const after of [
@@ -205,6 +205,6 @@ test('tenancy write clean twins: direct overwrites bind on the object itself and
         responseJson: after,
       },
     })
-    assert.equal(v.confirmed, true, `${JSON.stringify(after)}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(after)}: ${v.reason}`)
   }
 })

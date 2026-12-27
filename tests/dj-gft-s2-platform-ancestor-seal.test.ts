@@ -239,29 +239,29 @@ const PLATFORM = { confirmed: false, rejectedBy: 'prober_platform_scope' } as co
 const ANCESTOR = { confirmed: false, rejectedBy: 'prober_tenant_ancestor' } as const
 
 describe('DJ-GFT S3 tenant-scoped TPs stay confirmed', () => {
-  it('a tenant-scoped admin of a sibling tenant reads the owner note: confirmed', async t => {
+  it('a tenant-scoped admin of a sibling tenant reads the owner note: confirmed (now an open policy, Tier 2)', async t => {
     const { out, tapped } = await proveRead(t, [OWNER_B, ADMIN_A], 'owner_b', 'admin_a')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assertSettled(tapped, CONFIRMED)
     const input = tapped[0]!.input as HostTenancySettlementInput
     assert.deepEqual(input.tenantHierarchy, UNATTESTED_TENANT_HIERARCHY, 'no parent edge declared')
   })
 
-  it('a child branch probing its parent office: confirmed (the seal is strictly directional)', async t => {
+  it('a child branch probing its parent office: confirmed (the seal is strictly directional) (now an open policy, Tier 2)', async t => {
     const declared = [ownerIn('head-office'), adminIn('branch-b', 'head-office')]
     const { out, tapped } = await proveRead(t, declared, 'owner_x', 'admin_y')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assertSettled(tapped, CONFIRMED)
     const input = tapped[0]!.input as HostTenancySettlementInput
     assert.equal(input.tenantHierarchy.kind, 'sealed', 'the host sealed the declared parent edge')
   })
 
-  it('org_admin / tenant_admin / branch_admin / staff / operator probers of another tenant: confirmed', async t => {
+  it('org_admin / tenant_admin / branch_admin / staff / operator probers of another tenant: confirmed (now an open policy, Tier 2)', async t => {
     for (const roleLabel of ['org_admin', 'tenant_admin', 'branch_admin', 'staff', 'operator']) {
       const prober: Declared = { ...ADMIN_A, roleLabel, privilege: null }
       assert.equal(provePersonasOf([prober])[0]?.role, roleLabel)
       const { out, tapped } = await proveRead(t, [OWNER_B, prober], 'owner_b', 'admin_a')
-      assert.equal(out.confirmed, true, `${roleLabel}: ${JSON.stringify(out)}`)
+      assert.equal(out.reasonCode, 'effect_policy_open', `${roleLabel}: ${JSON.stringify(out)}`)
       assertSettled(tapped, CONFIRMED)
     }
   })

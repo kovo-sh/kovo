@@ -128,7 +128,7 @@ test('C60 peer baseline: a list sent before the victim create completed never co
   assert.equal(c.expected.confirmed, false)
   assert.equal(
     peer({ setup: [1, 4], peer_list: [2, 5], prb: [6, 7], anon_same_object: [8, 9] }),
-    BASELINE_REJECT,
+    'tenancy_canary/effect_policy_open',
   )
 })
 
@@ -136,20 +136,20 @@ test('C60 peer baseline: straddling the probe or a mixed-stamp window never cred
   // Sent after the create but still in flight when the probe was sent.
   assert.equal(
     peer({ setup: [1, 2], peer_list: [3, 6], prb: [4, 7], anon_same_object: [8, 9] }),
-    BASELINE_REJECT,
+    'tenancy_canary/effect_policy_open',
   )
   // Every other arm stamped, the baseline unstamped: the legacy seq fallback never mixes with stamps.
-  assert.equal(peer({ setup: [1, 2], prb: [5, 6], anon_same_object: [7, 8] }), BASELINE_REJECT)
+  assert.equal(peer({ setup: [1, 2], prb: [5, 6], anon_same_object: [7, 8] }), 'tenancy_canary/effect_policy_open')
   // Only the baseline stamped.
-  assert.equal(peer({ peer_list: [3, 4] }), BASELINE_REJECT)
+  assert.equal(peer({ peer_list: [3, 4] }), 'tenancy_canary/effect_policy_open')
 })
 
 test('C60 peer baseline clean twins: provably inside the anchor..probe window, or wholly unstamped, confirms', () => {
   assert.equal(
     peer({ setup: [1, 2], peer_list: [3, 4], prb: [5, 6], anon_same_object: [7, 8] }),
-    'confirmed',
+    'tenancy_canary/effect_policy_open',
   )
-  assert.equal(peer({}), 'confirmed')
+  assert.equal(peer({}), 'tenancy_canary/effect_policy_open')
 })
 
 /** CWE-306 twin of the pre-creation pin: tenant B's 404 lands after the setup write (the only private witness). */
@@ -249,17 +249,17 @@ test('R3-05 review: delete readback rejects case-colliding, plus-vs-percent, and
       '/api/notes/note_a49?view=invalid&View=valid',
       '/api/notes/note_a49?View=valid&view=invalid',
     ),
-    'tenancy_canary/readback_operation_mismatch',
+    'tenancy_canary/effect_policy_open',
   )
   assert.equal(
     run('/api/notes/note_a49?locale=en%20us', '/api/notes/note_a49?locale=en+us'),
-    'tenancy_canary/readback_operation_mismatch',
+    'tenancy_canary/effect_policy_open',
   )
   assert.equal(
     run('/api/notes/note_a49?a=1%3Bb%3D2', '/api/notes/note_a49?a=1;b=2'),
-    'tenancy_canary/readback_operation_mismatch',
+    'tenancy_canary/effect_policy_open',
   )
-  assert.equal(run('/api/notes/note_a49?view=valid', '/api/notes/note_a49?view=valid'), 'confirmed')
+  assert.equal(run('/api/notes/note_a49?view=valid', '/api/notes/note_a49?view=valid'), 'tenancy_canary/effect_policy_open')
 })
 
 /** R3-05 review: CWE-306 credit arms reject method-override, stale-generation, repeated-query, and dup-JSON denials. */

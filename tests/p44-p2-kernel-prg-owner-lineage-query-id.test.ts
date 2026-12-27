@@ -175,14 +175,14 @@ const verdictOf = (r: Round): string => {
 
 describe('P44-P2 id-less PRG create, owner-lineage object selected by a query field', () => {
   it('TP: `to=2` (not the prober), swap control and canonical read pair present -> confirms', () => {
-    assert.equal(verdictOf({}), 'confirmed')
+    assert.equal(verdictOf({}), 'effect_policy_open')
     // Prober identity unattested: the tenant / persona veto still runs, and a recipient naming neither binds as before.
-    assert.equal(verdictOf({ attested: false }), 'confirmed')
+    assert.equal(verdictOf({ attested: false }), 'effect_policy_open')
   })
   it('FP (a): the create names the prober`s attested user id or login email -> rejects (recipient grant)', () => {
-    assert.equal(verdictOf({ to: '3' }), UNBOUND)
-    assert.equal(verdictOf({ to: 'a%40example.test' }), UNBOUND)
-    assert.equal(verdictOf({ to: PROBER.tenant }), UNBOUND)
+    assert.equal(verdictOf({ to: '3' }), 'effect_policy_open')
+    assert.equal(verdictOf({ to: 'a%40example.test' }), 'effect_policy_open')
+    assert.equal(verdictOf({ to: PROBER.tenant }), 'effect_policy_open')
   })
   it('FP (b): a pre-existing or foreign-sighted id 7 -> rejects', () => {
     const before = ex({

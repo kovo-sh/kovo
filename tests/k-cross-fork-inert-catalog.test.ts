@@ -107,23 +107,23 @@ function inputOf(prior: readonly Hop[], proofOn?: EgressUniverse): TenancyCanary
 }
 const confirms = (label: string, i: TenancyCanaryInput): void => {
   const v = judgeRecordedTenancy(i)
-  assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 const vetoes = (label: string, i: TenancyCanaryInput): void => {
   const v = judgeRecordedTenancy(i)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 
 describe('P46 corpus pins', () => {
   it('the cross-fork seeded invite rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(FP))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(FP).signature)
+    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(FP).signature)
   })
-  it('the inert catalog read of pre-held words confirms', () => {
+  it('the inert catalog read of pre-held words confirms (now an open policy, Tier 2)', () => {
     const v = pinnedVerdict(pinnedCase(TP))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })
 

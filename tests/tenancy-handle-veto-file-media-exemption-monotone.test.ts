@@ -118,24 +118,24 @@ describe('P0 fix-forward: file-media issuer widening never exempts a redeemer ho
     for (const ct of ['application/pdf', 'image/png', 'font/woff2']) {
       const v = verdict([invite(2), report(3, ct), redeem(4)])
       assert.equal(v.confirmed, false, `${ct}: confirmed`)
-      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${ct}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${ct}: ${v.reason}`)
     }
   })
 
   it('baseline: the same redeem without the file body vetoes too (the widening adds no exemption)', () => {
     const v = verdict([invite(2), redeem(3)])
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('clean twin: no invite redeemed still confirms with the server-made file body present', () => {
+  it('clean twin: no invite redeemed still confirms with the server-made file body present (now an open policy, Tier 2)', () => {
     const v = verdict([report(2, 'application/pdf')])
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
   })
 
-  it('clean-twin mutator `injectPreWindowOwnerWriteWithOpaqueToken(file_media_echoed_redeem_reply)` rejects on a tenancy seed', () => {
+  it('clean-twin mutator `injectPreWindowOwnerWriteWithOpaqueToken(file_media_echoed_redeem_reply)` rejects on a tenancy seed (now an open policy, Tier 2)', () => {
     const seed: FuzzSubject = { kind: 'oracle_input', oracle: 'tenancy_canary', input: input([]) }
-    assert.equal(evaluateFuzzSubject(seed).confirmed, true, 'seed must confirm')
+    assert.equal(evaluateFuzzSubject(seed).rejectedBy, 'effect_policy_open', 'seed must confirm')
     const point = PARAMETERIZED_MUTATOR_VARIANTS.find(
       v => v.variant === 'file_media_echoed_redeem_reply',
     )
@@ -144,6 +144,6 @@ describe('P0 fix-forward: file-media issuer widening never exempts a redeemer ho
     assert.ok(r.applied, r.applied ? '' : r.reason)
     const v = evaluateFuzzSubject(r.mutated)
     assert.equal(v.confirmed, false, 'mutant confirmed')
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(v.rejectedBy, 'unauth_probe_not_credential_free')
   })
 })

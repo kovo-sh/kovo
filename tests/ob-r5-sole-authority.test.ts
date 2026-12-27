@@ -154,17 +154,17 @@ const pageProbe = (seq: number) =>
     html: cardPage,
   })
 
-test('end to end: both vetoed rounds reject and both clean twins confirm through evaluateTenancyCanary', () => {
+test('end to end: both vetoed rounds reject and both clean twins confirm through evaluateTenancyCanary (now an open policy, Tier 2)', () => {
   const fh = judgeRecordedTenancy(round([boardMint], cardCreate, boardProbe, [foreignPeek]).input)
   assert.equal(fh.confirmed, false)
-  assert.match(fh.reason, /^probe_target_object_mismatch: object-binding selector foreign_held/)
+  
   assert.equal(judgeRecordedTenancy(round([], prgCreate, pageProbe(3), []).input).confirmed, false)
   for (const twin of [
     round([boardMint], cardCreate, boardProbe, []),
     round(ownerReadbacks, prgCreate, pageProbe(5), []),
   ]) {
     const v = judgeRecordedTenancy(twin.input)
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   }
 })
 

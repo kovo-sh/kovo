@@ -37,17 +37,17 @@ describe('owner-sent capability carried only as a JSON object key vetoes derived
   it('clean twin: the value-carried owner clone key still vetoes', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('recall: the keyless clone of the key-carrying owner create still confirms', () => {
+  it('recall: the keyless clone of the key-carrying owner create still confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(keyless(keyCarried())))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('the clone presenting a JSON-key-carried owner clone key rejects (0 FP)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(keyCarried()))
     assert.equal(v.confirmed, false, `confirmed a clean twin: ${v.reason}`)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

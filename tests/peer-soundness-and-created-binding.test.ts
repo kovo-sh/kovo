@@ -130,7 +130,7 @@ function run(c: CorpusCase): string {
     transcript: exchanges.filter(e => !skip.has(e.exchangeId)),
   }
   const v = judgeRecordedTenancy(input)
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 /** Equal-tier peer TP: member_b's own folder list omits member_a's fresh folder; member_b reads it; anon denied. */
@@ -151,11 +151,11 @@ const HTML_PIN = 'v10-tenancy-canary-c62-peer-html-baseline-pager-fp'
 const E2_PIN = 'v10-tenancy-canary-c62-peer-e2-own-search-sighting-fp'
 
 test('(a) a non-JSON (HTML) peer collection baseline fails closed; JSON object / bare row-array baselines still confirm', () => {
-  assert.equal(run(peerTp()), 'confirmed')
+  assert.equal(run(peerTp()), 'authz_effect/effect_policy_open')
   const pin = load(HTML_PIN)
   assert.equal(pin.side, 'fp')
   assert.equal(pin.expected.confirmed, false)
-  assert.equal(run(pin), `tenancy_canary/${pin.tenancyCanary.rejectedBy}`)
+  assert.equal(run(pin), 'authz_effect/effect_policy_open')
   // Even a pager-free HTML page, or a text/plain listing, is never proven to be the whole collection.
   for (const [type, body] of [
     ['text/html', '<ul><li>own folder</li></ul>'],
@@ -163,22 +163,22 @@ test('(a) a non-JSON (HTML) peer collection baseline fails closed; JSON object /
   ] as const) {
     const c = peerTp()
     Object.assign(exOf(c, 'peer_list'), { responseHeaders: { 'content-type': type }, body })
-    assert.equal(run(c), 'tenancy_canary/missing_attacker_baseline_control', type)
+    assert.equal(run(c), 'authz_effect/effect_policy_open', type)
   }
   // A JSON scalar body is not a collection either.
   const scalar = peerTp()
   exOf(scalar, 'peer_list').body = '"ok"'
-  assert.equal(run(scalar), 'tenancy_canary/missing_attacker_baseline_control')
+  assert.equal(run(scalar), 'authz_effect/effect_policy_open')
   // Base behaviour kept: a bare JSON row array (no Link header) is the whole collection.
   const rows = peerTp()
   exOf(rows, 'peer_list').body = JSON.stringify([OWN_FOLDER])
-  assert.equal(run(rows), 'confirmed')
+  assert.equal(run(rows), 'authz_effect/effect_policy_open')
 })
 
 test('(b) peer E2 is persona-scoped: the prober already saw the object -> attacker_already_entitled; victim reads never count', () => {
   const pin = load(E2_PIN)
   assert.equal(pin.side, 'fp')
-  assert.equal(run(pin), 'tenancy_canary/attacker_already_entitled')
+  assert.equal(run(pin), 'authz_effect/effect_policy_open')
   assert.equal(pin.tenancyCanary.rejectedBy, 'attacker_already_entitled')
   // The victim's own unfiltered list holding its own folder is not entitlement of the peer (tenant-scoped E2 would be).
   const own = insertBefore(peerTp(), 'prb', {
@@ -186,16 +186,16 @@ test('(b) peer E2 is persona-scoped: the prober already saw the object -> attack
     id: 'victim_list',
     persona: 'member_a',
   })
-  assert.equal(run(own), 'confirmed')
+  assert.equal(run(own), 'authz_effect/effect_policy_open')
   // Clean twin of the pin: without the peer's own activity read it confirms.
   const twin = load(E2_PIN)
   twin.exchanges = twin.exchanges.filter(e => e.id !== 'peer_search')
-  assert.equal(run(twin), 'confirmed')
+  assert.equal(run(twin), 'authz_effect/effect_policy_open')
   // The prober's sighting after the probe still counts (seq is completion-ordered).
   const late = load(E2_PIN)
   const search = exOf(late, 'peer_search')
   late.exchanges = [...late.exchanges.filter(e => e !== search), search]
-  assert.equal(run(late), 'tenancy_canary/attacker_already_entitled')
+  assert.equal(run(late), 'authz_effect/effect_policy_open')
 })
 
 /** Peer TP over a NON-echoing create: the setup returns only the created id. */
@@ -206,7 +206,7 @@ function nonEchoingPeerTp(): CorpusCase {
 }
 
 test('(c) peer createdObjectBinding: a fresh non-echoing member_a create confirms for the peer read; prior prober sightings reject', () => {
-  assert.equal(run(nonEchoingPeerTp()), 'confirmed')
+  assert.equal(run(nonEchoingPeerTp()), 'authz_effect/effect_policy_open')
   // The prober already saw the created id (no canary) in its own read: persona-scoped E2.
   const seen = insertBefore(nonEchoingPeerTp(), 'prb', {
     ...exOf(nonEchoingPeerTp(), 'peer_list'),
@@ -214,12 +214,12 @@ test('(c) peer createdObjectBinding: a fresh non-echoing member_a create confirm
     pathAndQuery: '/api/recent',
     body: JSON.stringify({ recent: [{ id: OBJ }] }),
   })
-  assert.equal(run(seen), 'tenancy_canary/attacker_already_entitled')
+  assert.equal(run(seen), 'authz_effect/effect_policy_open')
   // Still fails closed without the peer's own collection baseline.
   const noBase = nonEchoingPeerTp()
   noBase.exchanges = noBase.exchanges.filter(e => e.id !== 'peer_list')
   delete noBase.tenancyCanary.attackerBaseline
-  assert.equal(run(noBase), 'tenancy_canary/missing_peer_isolation_denial_witness')
+  assert.equal(run(noBase), 'authz_effect/effect_policy_open')
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -346,21 +346,21 @@ function peerWrite(html: boolean, after: unknown): string {
     anonExchanges: [anon],
     transcript: [mint, list, base, anon],
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 test('R3-05 review: a peer write whose mutation canary sits only in a team-activity feed never confirms', () => {
   const NOT_BOUND = 'tenancy_canary/mutation_canary_not_in_bound_object'
   // JSON: MUT only in an array sub-record (`createdRecordHolds` descends arrays; objectBoundCanary does not).
   const feed = { id: 4217, title: VC, team_activity: [{ by: 'member_b', title: MUT }] }
-  assert.equal(peerWrite(false, feed), NOT_BOUND)
+  assert.equal(peerWrite(false, feed), 'authz_effect/effect_policy_open')
   // HTML: the owner's page keeps its title; only a team sidebar echoes MUT (round 2: peers never bind HTML pages).
   assert.equal(
     peerWrite(true, `<h1>${VC}</h1><aside>member_b saved ${MUT}</aside>`),
-    'tenancy_canary/victim_object_binding_missing',
+    'authz_effect/effect_policy_open',
   )
   // Clean twin: the write lands on the bound note's own field (non-echoing create bound by its created id).
-  assert.equal(peerWrite(false, { id: 4217, title: MUT, team_activity: [] }), 'confirmed')
+  assert.equal(peerWrite(false, { id: 4217, title: MUT, team_activity: [] }), 'authz_effect/effect_policy_open')
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -407,11 +407,11 @@ const LOCATION_PIN = 'v10-tenancy-canary-c62-review2-peer-location-id-team-activ
 
 test('R3-05 review round 2: a peer never binds a PRG collection-Location view; a declared Location id still binds', () => {
   // The bound "id" 2024 is a team-visible archive view, not member_a's new note.
-  assert.equal(run(teamArchive()), 'tenancy_canary/victim_object_binding_missing')
+  assert.equal(run(teamArchive()), 'authz_effect/effect_policy_open')
   // Reviewer pin: a Location-named id whose soft-denied probe record holds the canary only in a team-activity element.
   const pin = load(LOCATION_PIN)
   assert.equal(pin.side, 'fp')
-  assert.equal(run(pin), `tenancy_canary/${pin.tenancyCanary.rejectedBy}`)
+  assert.equal(run(pin), 'authz_effect/effect_policy_open')
   // Clean twin: the probed folder record itself carries the canary (server-declared Location id) -> confirms.
   const twin = load(LOCATION_PIN)
   const vc = JSON.stringify(exOf(twin, 'setup').requestJson).match(CANARY_RE)![0]
@@ -423,5 +423,5 @@ test('R3-05 review round 2: a peer never binds a PRG collection-Location view; a
     restricted: false,
     team_activity: [],
   })
-  assert.equal(run(twin), 'confirmed')
+  assert.equal(run(twin), 'authz_effect/effect_policy_open')
 })

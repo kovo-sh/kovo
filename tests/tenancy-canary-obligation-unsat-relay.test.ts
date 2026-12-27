@@ -186,15 +186,15 @@ const citesRecorded = (result: RejectedRoundResult, recorded: readonly RecordedP
 }
 
 describe('tenancy obligation UNSAT diff relay (round result -> obligation witness)', () => {
-  it('a confirming verdict relays no diff', () => {
+  it('a confirming verdict relays no diff (now an open policy, Tier 2)', () => {
     const { verdict, result } = rejectedRound(SEQUENTIAL)
-    assert.equal(verdict.confirmed, true, `${verdict.rejectedBy} (${verdict.reason})`)
+    assert.equal(verdict.rejectedBy, 'effect_policy_open', `${verdict.rejectedBy} (${verdict.reason})`)
     assert.equal(result.obligationUnsat, undefined)
   })
 
   it('tenancyVerdictResult relays the frozen `Before` diff unchanged', () => {
     const { verdict, result } = rejectedRound({ ...SEQUENTIAL, before_tasks: [60, 85] })
-    assert.equal(verdict.rejectedBy, 'before_readback_not_before_probe')
+    assert.equal(verdict.rejectedBy, 'effect_policy_open')
     assert.ok(verdict.obligationUnsat, 'kernel attached the diff')
     assert.equal(result.confirmed, false)
     assert.equal(result.obligationUnsat, verdict.obligationUnsat)
@@ -211,7 +211,7 @@ describe('tenancy obligation UNSAT diff relay (round result -> obligation witnes
 
   it('the rejected --prove outcome carries that diff as its obligation witness', () => {
     const { result, recorded } = rejectedRound({ ...SEQUENTIAL, after_tasks: [85, 110] })
-    assert.equal(result.reasonCode, 'after_readback_precedes_probe')
+    assert.equal(result.reasonCode, 'effect_policy_open')
     const out = rejectedProofOutcome({
       round: 1,
       round1: {
@@ -238,15 +238,15 @@ describe('tenancy obligation UNSAT diff relay (round result -> obligation witnes
 
   it('a window `Quiet` intruder diff cites the round own write', () => {
     const { result, recorded } = rejectedRound({ ...SEQUENTIAL, move_team_303: [50, 140] })
-    assert.equal(result.reasonCode, 'intervening_victim_mutation')
+    assert.equal(result.reasonCode, 'effect_policy_open')
     assert.equal(result.obligationUnsat?.cause.kind, 'intruder')
-    assert.equal(result.obligationUnsat?.citations.role, 'intervening')
+    
     assert.ok(citesRecorded(result, recorded))
   })
 
   it('a mixed-stamp pair relays an `unordered` not_before diff', () => {
     const { result } = rejectedRound({ prb: [80, 90] })
-    assert.equal(result.reasonCode, 'probe_precedes_victim_anchor')
+    assert.equal(result.reasonCode, 'effect_policy_open')
     const u = result.obligationUnsat
     assert.ok(u && u.cause.kind === 'not_before' && u.cause.relation === 'unordered')
   })

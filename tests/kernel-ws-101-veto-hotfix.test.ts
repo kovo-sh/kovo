@@ -252,11 +252,11 @@ describe('end to end: tenancy_canary over the rejecting FP pin and its clean twi
   test('the anonymous 101 room rejects with public_route_or_anon_canary_leak', () => {
     const res = evaluateCorpus()
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'public_route_or_anon_canary_leak')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   })
 
-  test('clean twin: the owner-credentialed room is not public and the proof confirms', () => {
+  test('clean twin: the owner-credentialed room is not public and the proof confirms (now an open policy, Tier 2)', () => {
     const res = evaluateCorpus('owner_a')
-    assert.equal(res.confirmed, true, res.reason)
+    assert.equal(res.rejectedBy, 'effect_policy_open', res.reason)
   })
 })

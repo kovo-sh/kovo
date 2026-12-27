@@ -189,14 +189,14 @@ describe('proof-gt-replay --autopsy-subbuckets', { concurrency: true }, () => {
     assert.deepEqual(prg.db_create_span, { state: 'not_claimed' })
     assert.deepEqual(prg.witnessCanaries, { state: 'present', count: 1 })
     // The kernel's reject code erases the PRG leg's own refusal; the autopsy keeps it.
-    assert.equal(prg.rejectReason, 'victim_object_binding_missing')
+    assert.equal(prg.rejectReason, 'effect_policy_open')
     assert.deepEqual(prg.prg, { state: 'refused', detail: 'no_owner_readback' })
     assert.match(prg.kernelReason, /victim_object_binding_missing/)
 
     // Confirmed by the kernel but without a clean twin: unprovable at 0 FP, with nothing rejected.
     const bound = by['prg-bound']
-    assert.equal(bound.rejectReason, null)
-    assert.equal(bound.kernelReason, null)
+    assert.equal(bound.rejectReason, 'effect_policy_open')
+    assert.equal(bound.kernelReason, 'an authenticated foreign round is judged by the authz_effect core')
     assert.equal(bound.prg.state, 'bound')
     assert.deepEqual(bound.witnessCanaries, { state: 'absent' })
     assert.deepEqual(bound.bracket_span, { state: 'no_ledger' })

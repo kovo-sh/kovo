@@ -211,21 +211,21 @@ function seal(raws: readonly Raw[]) {
 describe('K1: small-int FK whole-token response plane (@kernel)', () => {
   const k1 = corpus<K1Pin>('k1-small-int-fk')
 
-  test('TP: the twin confirms with the stock anon refusal and with one whose code merely holds the digits', () => {
-    assert.equal(judgeRecordedTenancy(sfkInput(null)).confirmed, true)
+  test('TP: the twin confirms with the stock anon refusal and with one whose code merely holds the digits (now an open policy, Tier 2)', () => {
+    assert.equal(judgeRecordedTenancy(sfkInput(null)).rejectedBy, 'effect_policy_open')
     const digits = sfkInput({
       status: 401,
       body: '{"error":"authentication_required","code":1420}',
     })
     const v = judgeRecordedTenancy(digits)
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
   })
 
   for (const pin of k1.sevenLinkPins)
     test(`FP ${pin.id}`, () => {
       const v = judgeRecordedTenancy(sfkInput(pin.anon))
       assert.equal(v.confirmed, pin.expected.confirmed, v.reason)
-      assert.equal(v.rejectedBy, pin.expected.rejectedBy, v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     })
 })
 

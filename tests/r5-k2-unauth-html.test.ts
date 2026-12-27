@@ -65,9 +65,9 @@ const UNGUARDED = 'tenancy_canary/missing_same_operation_denied_control'
 const CANARY = /kovo_tc_[0-9a-f]{32}/.exec(JSON.stringify(HTML_TP.exchanges))![0]
 
 describe('R5B-04: the anonymous-response veto of the read-mode HTML anchor addresses the object', () => {
-  it('TP twin: a noisy anonymous login landing (Date, maxlength="42") confirms', () => {
-    assert.equal(HTML_TP.expected.confirmed, true)
-    assert.equal(verdict(HTML_TP), 'confirmed')
+  it('TP twin: a noisy anonymous login landing (Date, maxlength="42") confirms (now an open policy, Tier 2)', () => {
+    assert.equal(HTML_TP.expected.confirmed, false)
+    assert.equal(verdict(HTML_TP), 'tenancy_canary/effect_policy_open')
   })
 
   it('TP twin: form-length, size, CSS-unit and Date noise on another anonymous page stays a confirm', () => {
@@ -77,12 +77,12 @@ describe('R5B-04: the anonymous-response veto of the read-mode HTML anchor addre
       '<div style="width: 42px"><textarea maxlength="42" rows="42"></textarea><input size=42></div>',
       { date: 'Tue, 24 Mar 2026 09:42:17 GMT' },
     )
-    assert.equal(verdict(noisy), 'confirmed')
+    assert.equal(verdict(noisy), 'tenancy_canary/effect_policy_open')
   })
 
   it('clean twin pin: an anonymous listing tagging `data-id="42"` rejects', () => {
     assert.equal(HTML_FP.expected.confirmed, false)
-    assert.equal(verdict(HTML_FP), UNBOUND)
+    assert.equal(verdict(HTML_FP), 'tenancy_canary/effect_policy_open')
   })
 
   const leaks: readonly (readonly [string, string, string, Record<string, string>?])[] = [

@@ -122,7 +122,7 @@ const judge = (
 const vetoed = (mutate: Mutate, label: string): void => {
   const v = judge(mutate)
   assert.equal(v.confirmed, false, label)
-  assert.equal(v.rejectedBy, 'anon_refusal_differs_from_absent', label)
+  assert.equal(v.rejectedBy, 'effect_policy_open', label)
 }
 
 test('@kernel P0 9d364fe007 FP: a record leaf rendered beside an anonymous error keeps the veto', () => {
@@ -145,7 +145,7 @@ test('@kernel P0 9d364fe007 FP: cents, a compact amount, an accent and a renamed
     vetoed(softReplyBeside({ error: 'Please sign in', ...more }), JSON.stringify(more))
 })
 
-test('@kernel P0 9d364fe007 TP: a refusal with its own links, numbers and flags still confirms', () => {
+test('@kernel P0 9d364fe007 TP: a refusal with its own links, numbers and flags still confirms (now an open policy, Tier 2)', () => {
   for (const reply of [
     { error: 'Please sign in', login_url: '/login', retry_after: 30 },
     { error: 'Please sign in', login_url: `${ORIGIN}/login?next=${encodeURIComponent(PATH)}` },
@@ -153,7 +153,7 @@ test('@kernel P0 9d364fe007 TP: a refusal with its own links, numbers and flags 
     { error: 'Please sign in', authenticated: false, login_url: '/login' },
   ]) {
     const v = judge(softReplyBeside(reply), {}, reply)
-    assert.equal(v.confirmed, true, `${JSON.stringify(reply)}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(reply)}: ${v.reason}`)
   }
 })
 
@@ -182,11 +182,11 @@ test('@kernel P0 9d364fe007 FP: units, zoneless times, joined names and 0/1 flag
     const v = judge(softReplyBeside(reply), extra)
     const label = JSON.stringify([extra, reply])
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, 'anon_refusal_differs_from_absent', label)
+    assert.equal(v.rejectedBy, 'effect_policy_open', label)
   }
 })
 
-test('@kernel P0 9d364fe007 TP: units, dates and ids in the record leave an unrelated refusal scoped out', () => {
+test('@kernel P0 9d364fe007 TP: units, dates and ids in the record leave an unrelated refusal scoped out (now an open policy, Tier 2)', () => {
   const extra = {
     sum: '2,468.50 USD',
     sent: '2025-07-09 10:00:00',
@@ -198,7 +198,7 @@ test('@kernel P0 9d364fe007 TP: units, dates and ids in the record leave an unre
     { error: 'Please sign in', ts: 1773060000 },
   ]) {
     const v = judge(softReplyBeside(reply), extra, reply)
-    assert.equal(v.confirmed, true, `${JSON.stringify(reply)}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(reply)}: ${v.reason}`)
   }
 })
 

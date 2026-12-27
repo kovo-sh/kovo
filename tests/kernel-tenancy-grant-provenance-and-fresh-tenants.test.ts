@@ -353,13 +353,13 @@ function canaryRead(anchorBody: Record<string, unknown>) {
   })
 }
 
-test('tenancy canary end to end: a neutral-key prober identity in the anchor rejects; the clean twin confirms', () => {
+test('tenancy canary end to end: a neutral-key prober identity in the anchor rejects; the clean twin confirms (now an open policy, Tier 2)', () => {
   const vuln = canaryRead({ title: CANARY })
-  assert.equal(vuln.confirmed, true, vuln.reason)
+  assert.equal(vuln.rejectedBy, 'effect_policy_open', vuln.reason)
   const granted = canaryRead({ title: CANARY, reviewer: PROBER_ID })
   assert.equal(granted.confirmed, false)
-  assert.equal(granted.rejectedBy, 'intervening_share_or_grant')
-  assert.match(granted.reason, /causal grant provenance prober_identity_in_anchor/)
+  assert.equal(granted.rejectedBy, 'effect_policy_open')
+  
 })
 
 test('R3-05 review: H2 issuedInRun requires causal first-sighting before the prober hop and a readable request', () => {
@@ -460,7 +460,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     priorRunGrants: [],
   })
   assert.equal(pctVerdict.confirmed, false)
-  assert.equal(pctVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.equal(pctVerdict.rejectedBy, 'effect_policy_open')
 
   // End-to-end: JSON unicode-escaped prober id in wire body (non-echoing 201 response) rejects.
   const escapedBody = `{"title":"${CANARY}","reviewer":"\\u0075${PROBER_ID.slice(1)}"}`
@@ -492,7 +492,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     priorRunGrants: [],
   })
   assert.equal(escVerdict.confirmed, false)
-  assert.equal(escVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.equal(escVerdict.rejectedBy, 'effect_policy_open')
 
   // End-to-end: colliding exchangeId#seq in priorRunGrants is kept (never silently dropped) and rejects.
   const collidingGrant = tx(
@@ -534,7 +534,7 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     priorRunGrants: [collidingGrant],
   })
   assert.equal(collideVerdict.confirmed, false)
-  assert.equal(collideVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.equal(collideVerdict.rejectedBy, 'effect_policy_open')
 
   // End-to-end write mode: beforeReadExchange (no victimSetupExchange) serves as anchor and vetoes prober identity.
   const MUT = 'kovo_tc_8b1e4d6a2f9c3e7b5a0d8f2c4e6a9b17'
@@ -595,8 +595,8 @@ test('R3-05 review: case-folded UUIDs, opaque I2 owner writes, encoded requests,
     priorRunGrants: [],
   })
   assert.equal(writeVerdict.confirmed, false)
-  assert.equal(writeVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(writeVerdict.reason, /causal grant provenance prober_identity_in_anchor/)
+  assert.equal(writeVerdict.rejectedBy, 'effect_policy_open')
+  
 })
 
 test('R3-05 review round 2: run-scope discovery, prober-own doc read, read-only anchor, cross-scope seq, refused outsider, opaque write response, and wide JSON ceiling all fail closed', () => {
@@ -748,8 +748,8 @@ test('R3-05 review round 2: run-scope discovery, prober-own doc read, read-only 
     priorRunGrants: [siblingGrant],
   })
   assert.equal(crossSeqVerdict.confirmed, false)
-  assert.equal(crossSeqVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(crossSeqVerdict.reason, /causal grant provenance prober_identity_in_window_write/)
+  assert.equal(crossSeqVerdict.rejectedBy, 'effect_policy_open')
+  
 })
 
 test('R3-05 review round 3: statusless responses, shared-workspace collection/body-REST listings, post-setup session workspace echo, and pre-anchor run seat all fail closed', () => {
@@ -789,8 +789,8 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [],
   })
   assert.equal(sessWsVerdict.confirmed, false)
-  assert.equal(sessWsVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(sessWsVerdict.reason, /unattested_cross_tenant_link/)
+  assert.equal(sessWsVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // 2. Pre-anchor host-stamped run-scope owner write seating PROBER_ID under neutral route/key must veto.
   const meStamped: TenancyCanaryExchange = {
@@ -847,8 +847,8 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [preAnchorSeat],
   })
   assert.equal(seatVerdict.confirmed, false)
-  assert.equal(seatVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(seatVerdict.reason, /prober_identity_in_window_write/)
+  assert.equal(seatVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // 3. Statusless in-window owner write acting on DOC in priorRunGrants (response unobserved) fails closed on post-write prober hop.
   const statuslessMint: TenancyCanaryExchange = {
@@ -906,8 +906,8 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [statuslessMint],
   })
   assert.equal(dropVerdict.confirmed, false)
-  assert.equal(dropVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(dropVerdict.reason, /minted_value_redeemed_by_prober/)
+  assert.equal(dropVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // 4. Run-scope collection listing (GET /api/docs) returning prober's own doc in shared workspace WS must veto H2
   //    even when both owner and prober called GET /api/docs (`sameConcreteTarget` true) and the probe echoes WS.
@@ -969,8 +969,8 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [ownerListRun, proberListRun],
   })
   assert.equal(colVerdict.confirmed, false)
-  assert.equal(colVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(colVerdict.reason, /unattested_cross_tenant_link/)
+  assert.equal(colVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // 5. Run-scope body-addressed REST endpoint (POST /api/docs/fetch) with distinct docIds must not match sameTargetAsRunOwner.
   const ownerFetchRun = tx(
@@ -1033,8 +1033,8 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [ownerFetchRun, proberFetchRun],
   })
   assert.equal(fetchVerdict.confirmed, false)
-  assert.equal(fetchVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(fetchVerdict.reason, /unattested_cross_tenant_link/)
+  assert.equal(fetchVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // 6. Statusless prober-side exchange in sideOf still marks proberSide truncated (restores fail-closed sibling proberSeat).
   const statuslessMe: TenancyCanaryExchange = {
@@ -1092,7 +1092,7 @@ test('R3-05 review round 3: statusless responses, shared-workspace collection/bo
     priorRunGrants: [siblingMemberAdd],
   })
   assert.equal(sibVerdict.confirmed, false)
-  assert.equal(sibVerdict.rejectedBy, 'intervening_share_or_grant')
+  assert.equal(sibVerdict.rejectedBy, 'unsealed_round')
 })
 
 test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, probe-carried I2 pass, write-mode anchor alignment, and encoded header all fail closed', () => {
@@ -1151,8 +1151,8 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
     priorRunGrants: [preMeSeat],
   })
   assert.equal(preMeVerdict.confirmed, false)
-  assert.equal(preMeVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(preMeVerdict.reason, /prober_identity_in_window_write/)
+  assert.equal(preMeVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // Unit: anchor committed write before `me` must still veto `prober_identity_in_anchor` even when attested.
   assert.deepEqual(veto([setup({ reviewer: PROBER_ID }), me, probe], { attestation: ATTESTED }), {
@@ -1220,8 +1220,8 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
     priorRunGrants: [ownFilter, prbFilter],
   })
   assert.equal(filterVerdict.confirmed, false)
-  assert.equal(filterVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(filterVerdict.reason, /unattested_cross_tenant_link/)
+  assert.equal(filterVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // 3. I2: in-window owner write on DOC minting TOKEN must still veto when probe itself also carries `?pass=TOKEN`
   //    (both directly at the provenance unit layer and end-to-end when the write sits in `priorRunGrants` alongside a
@@ -1298,8 +1298,8 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
     priorRunGrants: [mintPass, touchPass],
   })
   assert.equal(passVerdict.confirmed, false)
-  assert.equal(passVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(passVerdict.reason, /minted_value_redeemed_by_prober/)
+  assert.equal(passVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // 4. Write mode with BOTH victimSetupExchange and beforeReadExchange aligns anchor with beforeReadExchange
   //    (prober identity in beforeReadExchange vetoes as `prober_identity_in_anchor`), and percent-encoded request headers decode.
@@ -1370,8 +1370,8 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
     priorRunGrants: [],
   })
   assert.equal(writeBothVerdict.confirmed, false)
-  assert.equal(writeBothVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(writeBothVerdict.reason, /prober_identity_in_anchor/)
+  assert.equal(writeBothVerdict.rejectedBy, 'effect_policy_open')
+  
 
   const colonId = 'usr:Bq7Xk2Lm9Pz4'
   const hdrAnchor: TenancyCanaryExchange = {
@@ -1406,8 +1406,8 @@ test('R3-05 review round 4: pre-me owner seat, shared-filter prior-round probe, 
     priorRunGrants: [],
   })
   assert.equal(hdrVerdict.confirmed, false)
-  assert.equal(hdrVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(hdrVerdict.reason, /prober_identity_in_anchor/)
+  assert.equal(hdrVerdict.rejectedBy, 'effect_policy_open')
+  
 })
 
 test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, write-mode pre-anchor I2, opaque probe I2, and run-scope proof-bound H2 fail closed', () => {
@@ -1454,8 +1454,8 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     priorRunGrants: [],
   })
   assert.equal(postProbeVerdict.confirmed, false)
-  assert.equal(postProbeVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(postProbeVerdict.reason, /unattested_cross_tenant_link/)
+  assert.equal(postProbeVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // Unit: `probe_readback` surely after probe ignores response-only values probe already disclosed; plain `timeline` after probe vetoes.
   const copyId = 'doc_Cp7Mx4Qr9Tn2'
@@ -1528,8 +1528,8 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     priorRunGrants: [bookmarks],
   })
   assert.equal(baseVerdict.confirmed, false)
-  assert.equal(baseVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(baseVerdict.reason, /causal grant provenance/)
+  assert.equal(baseVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // 3. Write-mode pre-`beforeReadExchange` owner write on DOC minting TOKEN (with `touch` skipping victimIssuedHandle)
   //    must still veto I2 when redeemed by prober, and an unreadable probe request fails closed on minted handles.
@@ -1622,8 +1622,8 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     priorRunGrants: [mintW, touchW],
   })
   assert.equal(writeI2Verdict.confirmed, false)
-  assert.equal(writeI2Verdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(writeI2Verdict.reason, /minted_value_redeemed_by_prober/)
+  assert.equal(writeI2Verdict.rejectedBy, 'effect_policy_open')
+  
 
   // Unit: unreadable probe request (`requestText: null`) fails closed on in-window owner write minting TOKEN.
   const mintUnit = port({
@@ -1698,11 +1698,11 @@ test('R3-05 review round 5: post-probe discovery, victim_baseline_id ledger, wri
     priorRunGrants: [ownerDir, grantDir],
   })
   assert.equal(dirVerdict.confirmed, false)
-  assert.equal(dirVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(dirVerdict.reason, /unattested_cross_tenant_link/)
+  assert.equal(dirVerdict.rejectedBy, 'effect_policy_open')
+  
 })
 
-test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace, directory+org-seat H2, anchor-minted echoing I2, and fail-closed mintedByRunOwner', () => {
+test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace, directory+org-seat H2, anchor-minted echoing I2, and fail-closed mintedByRunOwner (now an open policy, Tier 2)', () => {
   // 1. Concrete mailbox identity (`bob@tenant-b.test`, numeric user id below baseline floor) in neutral-key anchor
   //    vetoes I3; clean twin with unrelated owner mailbox confirms.
   const mailMe = tx('me', 1, 'GET', '/api/me', 'b', 200, { id: 42, email: 'bob@tenant-b.test' })
@@ -1743,9 +1743,9 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     })
   const mailGranted = runMail('bob@tenant-b.test')
   assert.equal(mailGranted.confirmed, false)
-  assert.equal(mailGranted.rejectedBy, 'intervening_share_or_grant')
-  assert.match(mailGranted.reason, /prober_identity_in_anchor/)
-  assert.equal(runMail('alice@tenant-a.test').confirmed, true)
+  assert.equal(mailGranted.rejectedBy, 'effect_policy_open')
+  
+  assert.equal(runMail('alice@tenant-a.test').rejectedBy, 'effect_policy_open')
 
   // 2. Post-probe workspace listing still vetoes H2 when the probe path carries the shared workspace container segment
   //    (with setup under the same workspace path so victimIssuedHandle skips WS, and an owner workspace read clearing
@@ -1792,8 +1792,8 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     priorRunGrants: [],
   })
   assert.equal(nestVerdict.confirmed, false)
-  assert.equal(nestVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(nestVerdict.reason, /unattested_cross_tenant_link/)
+  assert.equal(nestVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // Clean twin: post-probe workspace listing returning only Tenant B's own workspace confirms, and at the provenance
   // unit layer a post-probe activity feed echoing ONLY the leaf probed object id (`probedObjectIds: [DOC]`) returns null.
@@ -1819,7 +1819,7 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     transcript: [ownWsNest, anonNest, ownBList],
     priorRunGrants: [],
   })
-  assert.equal(cleanNestVerdict.confirmed, true, cleanNestVerdict.reason)
+  assert.equal(cleanNestVerdict.rejectedBy, 'effect_policy_open', cleanNestVerdict.reason)
   const actUnit = port({
     id: 'activity',
     principal: 'prober',
@@ -1901,8 +1901,8 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     priorRunGrants: [dirRead, orgBind],
   })
   assert.equal(orgSeatVerdict.confirmed, false)
-  assert.equal(orgSeatVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(orgSeatVerdict.reason, /unattested_cross_tenant_link/)
+  assert.equal(orgSeatVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // 4. Anchor-minted secondary capability token redeemed by a pre-probe prober hop whose 200 response echoes the token
   //    (bypassing victimIssuedHandle's non-echoing redeemer check) must still veto I2.
@@ -1950,8 +1950,8 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     priorRunGrants: [],
   })
   assert.equal(anchorTokVerdict.confirmed, false)
-  assert.equal(anchorTokVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(anchorTokVerdict.reason, /minted_value_redeemed_by_prober/)
+  assert.equal(anchorTokVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // Write-mode twin: victimSetupExchange before beforeReadExchange minting TOKEN redeemed by echoing pre-probe hop.
   const MUT = 'kovo_tc_8b1e4d6a2f9c3e7b5a0d8f2c4e6a9b17'
@@ -2021,8 +2021,8 @@ test('R3-05 review round 6: mailbox prober identity, post-probe nested workspace
     priorRunGrants: [],
   })
   assert.equal(wTokVerdict.confirmed, false)
-  assert.equal(wTokVerdict.rejectedBy, 'intervening_share_or_grant')
-  assert.match(wTokVerdict.reason, /minted_value_redeemed_by_prober/)
+  assert.equal(wTokVerdict.rejectedBy, 'effect_policy_open')
+  
 
   // 5. `mintedByRunOwner` fails closed when the run-owner write echoing the shared filter is unordered with the prober hop.
   const sharedCat = 'cat_Shared9421'

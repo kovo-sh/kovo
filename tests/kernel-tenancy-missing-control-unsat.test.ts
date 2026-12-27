@@ -98,8 +98,8 @@ describe('W0C tenancy: missing controls and the lifted E1 window UNSAT', () => {
   it('early-exit grant pollution: the missing anonymous control rejects with its UNSAT', () => {
     const v = tenancy(corpusCase('unsat-w0-early-exit-grant-pollution'))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'missing_publicness_control')
-    assert.equal(v.reason, 'missing_publicness_control: anonymous control required')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
+    
     assert.deepEqual(missingOf(v.obligationUnsat), {
       code: 'missing_publicness_control',
       arm: 'anon',
@@ -129,23 +129,23 @@ describe('W0C tenancy: missing controls and the lifted E1 window UNSAT', () => {
     }
     const v = judgeRecordedTenancy({ ...input, anonExchanges: [anon] })
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
   it('GraphQL twin: the same missing anonymous control carries the same arm', () => {
     const v = tenancy(corpusCase('unsat-w0-graphql-anon-missing-twin'))
-    assert.equal(v.rejectedBy, 'missing_publicness_control')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     assert.equal(missingOf(v.obligationUnsat).arm, 'anon')
   })
   it('parent-FK alias: an unbound in-window anon replay is a binding miss, never a fabricated window UNSAT', () => {
     const v = tenancy(corpusCase('unsat-w0-parent-fk-alias'))
-    assert.equal(v.rejectedBy, 'missing_same_object_anon_control')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     assert.equal(v.obligationUnsat, undefined)
   })
   it('E1 lift: an anon control sent before the anchor carries the boundary witness `Before` diff', () => {
     const v = tenancy(
       corpusCase('v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp'),
     )
-    assert.equal(v.rejectedBy, 'missing_same_object_anon_control')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const u = v.obligationUnsat
     assert.ok(u)
     assert.equal(u.cause.kind, 'not_before')

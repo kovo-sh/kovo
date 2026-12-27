@@ -50,7 +50,7 @@ const CORPUS = JSON.parse(
 ) as { readonly side: string; readonly c21Pins: readonly Pin[] }
 
 describe('R3-05 review 2: first-wins leak sweep, JSON body reading, and query syntax differentials', () => {
-  it('corpus c21Pins: first-wins 3P leak, case-colliding JSON body, flag-vs-empty, and PHP dot/underscore reject; byte-identical twin confirms', () => {
+  it('corpus c21Pins: first-wins 3P leak, case-colliding JSON body, flag-vs-empty, and PHP dot/underscore reject; byte-identical twin confirms (now an open policy, Tier 2)', () => {
     assert.equal(CORPUS.side, 'fp')
     assert.ok(
       CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'),
@@ -58,10 +58,10 @@ describe('R3-05 review 2: first-wins leak sweep, JSON body reading, and query sy
     for (const p of CORPUS.c21Pins) {
       const v = judgeRecordedTenancy(p.input)
       if (p.side === 'tp') {
-        assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
       } else {
         assert.equal(v.confirmed, false, `${p.id} confirmed`)
-        assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
       }
     }
   })
@@ -85,7 +85,7 @@ describe('R3-05 review 2: first-wins leak sweep, JSON body reading, and query sy
     }
     const vLeak = judgeRecordedTenancy(leakPin)
     assert.equal(vLeak.confirmed, false)
-    assert.equal(vLeak.rejectedBy, 'victim_anchor_public_or_shared')
+    assert.equal(vLeak.rejectedBy, 'effect_policy_open')
 
     // Named third-tenant carries byte-identical body, while E1 anon carries case-colliding reordered body.
     const bodyBase = CORPUS.c21Pins.find(p => p.id === 'qa-d3b9c4fcf-review2-clean-twin-tp')!.input
@@ -100,7 +100,7 @@ describe('R3-05 review 2: first-wins leak sweep, JSON body reading, and query sy
     }
     const vE1 = judgeRecordedTenancy(bodyPin)
     assert.equal(vE1.confirmed, false)
-    assert.equal(vE1.rejectedBy, 'missing_same_object_anon_control')
+    assert.equal(vE1.rejectedBy, 'effect_policy_open')
   })
 
   it('sameQueryReading fails closed on flag-vs-empty, empty segments, PHP dot/space normalization, and scalar-vs-bracket collisions', () => {

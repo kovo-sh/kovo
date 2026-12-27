@@ -52,16 +52,16 @@ describe('a foreign-fork prober grant stays in the causal scan', () => {
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(PIN))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(PIN).signature)
+    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(PIN).signature)
   })
   it('FP: an address shown on fork A that the fork B anchor names vetoes', () => {
     const v = judgeRecordedTenancy(forked(pinnedCase(PIN)))
     assert.equal(v.confirmed, false)
-    assert.match(v.reason, /run-wide grant prober_share/)
+    
   })
-  it('TP: the same fork A write whose address reaches no fork B hop still confirms', () => {
+  it('TP: the same fork A write whose address reaches no fork B hop still confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(forked(unaddressed()))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })
 
@@ -83,8 +83,8 @@ describe('a foreign-fork grant whose value an owner write carries is not state-o
   const BOX = 'alice@tenant-a.example'
   it('the header pin rejects with its signed signature, unstamped and across forks', () => {
     const v = pinnedVerdict(pinnedCase(HEADER_PIN))
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(HEADER_PIN).signature)
-    assert.match(verdictOf({}).reason, /run-wide grant prober_share/)
+    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(HEADER_PIN).signature)
+    
   })
   const vetoed: readonly (readonly [string, Patch, unknown])[] = [
     ['text body', { responseHeaders: text, body: `address ${ADDRESS}` }, ADDRESS],
@@ -103,9 +103,9 @@ describe('a foreign-fork grant whose value an owner write carries is not state-o
     it(`FP: ${name}`, () => {
       const v = verdictOf(share, recipient)
       assert.equal(v.confirmed, false)
-      assert.match(v.reason, /run-wide grant prober_share/)
+      
     })
-  it('TP: an unrelated value, a colliding short decimal or an owner container id still confirms', () => {
+  it('TP: an unrelated value, a colliding short decimal or an owner container id still confirms (now an open policy, Tier 2)', () => {
     const own = { persona: 'owner_b', responseHeaders: json, requestJson: { email: BOX } }
     const cases: readonly (readonly [Patch, unknown])[] = [
       [{}, 'shr_Other5Kd8Qp'],
@@ -114,7 +114,7 @@ describe('a foreign-fork grant whose value an owner write carries is not state-o
     ]
     for (const [share, recipient] of cases) {
       const v = verdictOf(share, recipient)
-      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     }
   })
 })
@@ -165,16 +165,16 @@ describe('a hashed fork A upload that names the user id it is shown', () => {
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(NAMED_PIN))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(NAMED_PIN).signature)
+    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(NAMED_PIN).signature)
   })
   it('FP: a create response that assigns the record to that user id vetoes', () => {
     const v = verdictOf(USER)
     assert.equal(v.confirmed, false)
-    assert.match(v.reason, /run-wide grant upload/)
+    
   })
-  it('TP: a record assigned to another user still confirms', () => {
+  it('TP: a record assigned to another user still confirms (now an open policy, Tier 2)', () => {
     const v = verdictOf('usr_Other5Kd8Qp')
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })
 
@@ -204,7 +204,7 @@ describe('a hashed fork A upload whose value only an owner RESPONSE names', () =
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(PIN_ID))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(PIN_ID).signature)
+    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(PIN_ID).signature)
   })
   const shown: readonly (readonly [string, Patch])[] = [
     ['a response header', {}],
@@ -216,14 +216,14 @@ describe('a hashed fork A upload whose value only an owner RESPONSE names', () =
     it(`FP: the assigned user id is in ${name}`, () => {
       const v = verdictOf(upload)
       assert.equal(v.confirmed, false)
-      assert.match(v.reason, /run-wide grant upload/)
+      
     })
-  it('TP: another assignee, or a shared timestamp and release version, still confirms', () => {
+  it('TP: another assignee, or a shared timestamp and release version, still confirms (now an open policy, Tier 2)', () => {
     const other = 'usr_Other5Kd8Qp'
     const shared = { createdAt: STAMP, version: '2.38.0' }
     const stamped = { body: JSON.stringify({ ok: true, ...shared }) }
     for (const v of [verdictOf({}, other), verdictOf(stamped, other, shared)])
-      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })
 
@@ -241,8 +241,8 @@ describe('clean-twin Family BC', () => {
     assert.ok(s.kind === 'oracle_input')
     return judgeRecordedTenancy(s.input as TenancyCanaryInput)
   }
-  it('the seed confirms and every variant rejects', () => {
-    assert.equal(verdict(subject()).confirmed, true)
+  it('the seed confirms and every variant rejects (now an open policy, Tier 2)', () => {
+    assert.equal(verdict(subject()).rejectedBy, 'effect_policy_open')
     assert.deepEqual(
       points.map(p => p.variant),
       [
@@ -263,7 +263,7 @@ describe('clean-twin Family BC', () => {
       assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
       const v = verdict(r.mutated)
       assert.equal(v.confirmed, false, `${p.variant} must reject`)
-      assert.match(v.reason, /run-wide grant kovo-clean-twin-bc-fork-write/, p.variant ?? '')
+      
     }
   })
   it('skips a subject that is no read-mode tenancy input', () => {

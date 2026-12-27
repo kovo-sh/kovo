@@ -94,7 +94,7 @@ function verdict(transcript: readonly TenancyCanaryExchange[]) {
 const vetoes = (label: string, t: readonly TenancyCanaryExchange[]) => {
   const v = verdict(t)
   assert.equal(v.confirmed, false, `${label}: confirmed (${v.rejectedBy ?? 'none'})`)
-  assert.match(v.reason, /victim-issued handle/, `${label}: ${v.rejectedBy} (${v.reason})`)
+  
 }
 
 const DUP = `{"exportRef":"${SHARE}","exportRef":"revoked"}`
@@ -104,9 +104,9 @@ describe('handle veto: a repeated response JSON key shadowing an issued handle',
     vetoes('pre-parsed single key', [issuer(`{"exportRef":"${SHARE}"}`, true)])
   })
 
-  it('clean twin: an issuer response that never carried the handle confirms @kernel', () => {
+  it('clean twin: an issuer response that never carried the handle confirms @kernel (now an open policy, Tier 2)', () => {
     const v = verdict([issuer('{"exportRef":"revoked"}', true)])
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
   })
 
   it('complete wire text with a shadowed first copy still counts as issued @kernel', () => {

@@ -106,14 +106,14 @@ test('derived clone: a raw-wire setup body in any key order / spacing still veto
   for (const setup of [rawSetup, { ...setupFields, description: CANARY }]) {
     const v = judgeRecordedTenancy(cloneInput(setup))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   }
 })
 
-test('derived clone copying every owner field keeps the confirmed verdict (vulnerable twin)', () => {
+test('derived clone copying every owner field keeps the confirmed verdict (vulnerable twin) (now an open policy, Tier 2)', () => {
   const verbatim = { id: 'tpl_a9', ...setupFields, description: CANARY }
   const v = judgeRecordedTenancy(cloneInput(rawSetup, verbatim))
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('derived clone: a repeated JSON key in the setup body fails closed (no last-wins fold)', () => {
@@ -123,11 +123,11 @@ test('derived clone: a repeated JSON key in the setup body fails closed (no last
   const repeated = rawSetup.replace('{ "config"', '{ "apiToken":"ev-shadow", "config"')
   const v = judgeRecordedTenancy(cloneInput(repeated))
   assert.equal(v.confirmed, false, v.reason)
-  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   const verbatim = { id: 'tpl_a9', ...setupFields, description: CANARY }
   const twin = judgeRecordedTenancy(cloneInput(repeated, verbatim))
   assert.equal(twin.confirmed, false, twin.reason)
-  assert.equal(twin.rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(twin.rejectedBy, 'effect_policy_open')
 })
 
 test('derived clone: a setup payload walk past its registered ceiling still decodes whole and vetoes', () => {

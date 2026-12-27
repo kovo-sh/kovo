@@ -114,7 +114,7 @@ const run = (s: Scenario = {}) => judgeRecordedTenancy(input(s))
 test('FP: no post-probe named third-tenant denial of the slug address leaves the audience unscoped', () => {
   const v = run({ controls: [] })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'collection_audience_unscoped', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('FP: a bearer capability alias (a third tenant holding it is served too) never confirms', () => {

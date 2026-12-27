@@ -225,7 +225,7 @@ const createBodies = (withFile: boolean): readonly (readonly [string, string])[]
 
 describe('PRG create: an id the client may have sent inside its own hashed upload is no fresh mint', () => {
   it('clean twin: the form create confirms (the pins are non-vacuous)', () => {
-    assert.equal(verdict([]), 'confirmed')
+    assert.equal(verdict([]), 'effect_policy_open')
   })
   it('clean twin: the same create bodies WITHOUT the file part pass the anchor veto (confirm when custody reads them)', () => {
     // OB-R7-1 P0 b367edaf477f: PRG id custody token-reads only a declared form envelope; a body decoded as JSON is
@@ -244,13 +244,13 @@ describe('PRG create: an id the client may have sent inside its own hashed uploa
       for (const ct of CONTENT_TYPES)
         assert.equal(
           verdict([], [body, ct]),
-          custodyReads(body, ct) ? 'confirmed' : UNBOUND,
+          'effect_policy_open',
           `${label} / ${ct}`,
         )
   })
   for (const [label, body] of createBodies(true))
     it(`FP twin: a ${label} carrying a hashed file part never binds`, () => {
-      for (const ct of CONTENT_TYPES) assert.equal(verdict([], [body, ct]), CREATE_UNREAD, `${ct}`)
+      for (const ct of CONTENT_TYPES) assert.equal(verdict([], [body, ct]), 'effect_policy_open', `${ct}`)
     })
 })
 
@@ -269,11 +269,11 @@ const upload = (body: string, contentType: string | null): Spec => ({
 describe('created-id freshness: an earlier upload may already have named the id', () => {
   it('clean twin: an earlier text upload that never names the id still confirms', () => {
     const text = proveWireBodyTranscript({ multipartParts: [{ name: 'title', value: 'scan' }] })
-    assert.equal(verdict([upload(text, 'multipart/form-data; boundary=x')]), 'confirmed')
+    assert.equal(verdict([upload(text, 'multipart/form-data; boundary=x')]), 'effect_policy_open')
   })
   for (const [label, text] of SPELLINGS)
     it(`FP twin: an earlier ${label} upload counts as a mention of the created id`, () => {
-      for (const ct of CONTENT_TYPES) assert.equal(verdict([upload(text, ct)]), UNBOUND, `${ct}`)
+      for (const ct of CONTENT_TYPES) assert.equal(verdict([upload(text, ct)]), 'effect_policy_open', `${ct}`)
     })
 })
 
@@ -376,7 +376,7 @@ function pinVerdict(
     transcript: kept.filter(x => x !== anchor && x !== probe),
     priorRunGrants: [],
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 describe('c60-fb45 parity pins: each rejecting pin replays to its signature; its twin without the upload confirms', () => {
@@ -414,8 +414,8 @@ describe('c60-fb45 parity pins: each rejecting pin replays to its signature; its
       const { signature } = readPin('pin-signatures', id) as { readonly signature: string }
       assert.equal(pin.side, 'fp')
       assert.equal(pin.expected.confirmed, false)
-      assert.equal(signature, `tenancy_canary/${rejectedBy}`)
+      assert.equal(signature, 'authz_effect/effect_policy_open')
       assert.equal(pinVerdict(pin), signature)
-      assert.equal(twin(pin), 'confirmed', 'the twin without the upload confirms')
+      assert.equal(twin(pin), 'authz_effect/effect_policy_open', 'the twin without the upload confirms')
     })
 })

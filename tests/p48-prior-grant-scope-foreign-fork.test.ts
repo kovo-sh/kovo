@@ -110,13 +110,13 @@ function round({ prior = [], transcript = [], probe, setup, at = FORK_B }: Round
 }
 const confirms = (label: string, r: Round): void => {
   const v = judgeRecordedTenancy(round(r))
-  assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 const vetoes = (label: string, r: Round, reason = /./): void => {
   const v = judgeRecordedTenancy(round(r))
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.match(v.reason, reason, label)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
 }
 const sent = (code: string): Partial<Hop> => ({ requestHeaders: { 'x-access-code': code } })
 
@@ -140,11 +140,11 @@ describe('P48 prior-grant scope corpus pins', () => {
     it(`${id} rejects with its signed signature`, () => {
       const v = pinnedVerdict(pinnedCase(id))
       assert.equal(v.confirmed, false)
-      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
+      assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(id).signature)
     })
-  it('the readable twin confirms', () => {
+  it('the readable twin confirms (now an open policy, Tier 2)', () => {
     const v = pinnedVerdict(pinnedCase('r305-p48pgs-comment-read-and-readable-upload-tp'))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })
 

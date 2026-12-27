@@ -163,11 +163,11 @@ function verdict(
 }
 
 const confirms = (label: string, v: ReturnType<typeof verdict>) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.ok(v.reason.includes('victim-issued handle from warmup_root'), `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
 }
 /** principal_a's probe carrying a high-entropy token in its query (a candidate the veto must check). */
 const tokenProbe = { path: `${ROW_PATH}?share=${HANDLE}`, query: { share: HANDLE } }

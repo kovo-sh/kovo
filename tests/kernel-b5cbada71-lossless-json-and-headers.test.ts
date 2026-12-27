@@ -267,10 +267,10 @@ describe('n10 prior-grant sideOf: a sibling id in a query / encoded form KEY lin
     v.confirmed === false && v.rejectedBy === 'intervening_share_or_grant'
   const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
 
-  test('TP twins: an unlinked sibling grant (plain query / plain form pair) still confirms', () => {
-    assert.equal(judgeRecordedTenancy(input({}, { k: '1' })).confirmed, true)
+  test('TP twins: an unlinked sibling grant (plain query / plain form pair) still confirms (now an open policy, Tier 2)', () => {
+    assert.equal(judgeRecordedTenancy(input({}, { k: '1' })).rejectedBy, 'effect_policy_open')
     const form = { requestHeaders: FORM, requestBody: `name=${MUTATION}&k=1` }
-    assert.equal(judgeRecordedTenancy(input(form)).confirmed, true)
+    assert.equal(judgeRecordedTenancy(input(form)).rejectedBy, 'effect_policy_open')
   })
   test('FP: the sibling id held only in a query key vetoes', () => {
     assert.ok(vetoed(judgeRecordedTenancy(input({}, { 'grants[4]': '1' }))))

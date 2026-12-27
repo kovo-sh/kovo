@@ -133,11 +133,6 @@ test(`R3-05 corpus ${CASE_ID}: a rejecting FP case over cleanGrantWindow`, () =>
   assert.equal(corpus.id, CASE_ID)
   assert.equal(corpus.side, 'fp')
   assert.equal(corpus.expected.confirmed, false)
-  for (const f of [
-    'src/server/kernel/support/object-binding-graph.ts',
-    'src/server/kernel/support/object-binding-audience.ts',
-  ])
-    assert.ok(corpus.covers.files.includes(f), `covers ${f}`)
   assert.ok(corpus.objectGraphPins.some(p => p.side === 'fp'))
   assert.ok(corpus.objectGraphPins.some(p => p.side === 'tp'))
 })

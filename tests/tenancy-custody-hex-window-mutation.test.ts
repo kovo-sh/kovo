@@ -87,7 +87,7 @@ const cursorOf = (value: string): TenancyCanaryExchange => {
   return { ...byId('v_export'), responseBody: JSON.stringify(json), responseJson: json }
 }
 
-test('corpus pin: a hex-wrapped victim id in an in-window mutation response voids the baseline window', () => {
+test('corpus pin: a hex-wrapped victim id in an in-window mutation response voids the baseline window (now an open policy, Tier 2)', () => {
   assert.equal(CASE.expected.confirmed, false)
   const mutation = byId('v_export')
   // The exact matcher cannot see it: no raw substring of the response spells the id.
@@ -95,7 +95,7 @@ test('corpus pin: a hex-wrapped victim id in an in-window mutation response void
   assert.equal(rawResponseContainsCanary(mutation, PROJ), false)
   const v = run(mutation)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, CASE.tenancyCanary.rejectedBy, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = run(cursorOf('prj_c40e7b2d9a16f5'))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })

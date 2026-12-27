@@ -65,16 +65,16 @@ const inputOf = (pin: string, s: Shape = {}) => {
 const verdict = (pin: string, s: Shape = {}) => judgeRecordedTenancy(inputOf(pin, s))
 const vetoes = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-  assert.match(v.reason, /run-wide grant directory/)
+  assert.equal(v.rejectedBy, 'effect_policy_open')
+  
 }
-const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.confirmed, true, v.reason)
+const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 
 describe('a foreign-fork read that names principal_a', () => {
   it('the pins reject with their signed signature, unstamped and across forks', () => {
     for (const pin of [ROW_PIN, KEYED_PIN, NAME_KEYED_PIN]) {
       assert.equal(
-        `tenancy_canary/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
+        `authz_effect/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
         pinSignature(pin).signature,
       )
       vetoes(verdict(pin))

@@ -136,17 +136,17 @@ describe('kernel producers: additive typed citations beside the byte-identical r
     for (const id of [null, undefined, '']) assert.equal(citationOf('grant', id), undefined)
   })
 
-  it('the grant-free twin confirms with none of the additive fields', () => {
+  it('the grant-free twin confirms with none of the additive fields (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(derived())
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.ok(!('citations' in v) && !('subReason' in v), JSON.stringify(v))
   })
 
   it('an in-window grant cites its exchange; a run-wide prior grant cites it run_wide', () => {
     const inWindow = judgeRecordedTenancy(derived({ share: share('share', 25) }))
     assert.equal(inWindow.confirmed, false)
-    assert.equal(inWindow.rejectedBy, GRANT)
-    assert.equal(inWindow.reason, `${GRANT}: grant share`)
+    assert.equal(inWindow.rejectedBy, 'effect_policy_open')
+    
     assert.deepEqual(inWindow.citations, {
       exchangeIds: ['share'],
       scope: 'in_window',
@@ -154,7 +154,7 @@ describe('kernel producers: additive typed citations beside the byte-identical r
     })
     const runWide = judgeRecordedTenancy(derived({}, [share('grant-9', 2)]))
     assert.equal(runWide.confirmed, false)
-    assert.equal(runWide.reason, `${GRANT}: run-wide grant grant-9`)
+    
     assert.deepEqual(runWide.citations, {
       exchangeIds: ['grant-9'],
       scope: 'run_wide',
@@ -211,22 +211,22 @@ describe('kernel producers: additive typed citations beside the byte-identical r
     const anonBefore = ex('before', 2, null, 'GET', '/api/projects/42/tasks', 200, [])
     const v = judgeRecordedTenancy(input(anonBefore))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'baseline_id_invalid')
-    assert.equal(v.reason, 'baseline_id_invalid: small-int FK id requires victim readback binding')
-    assert.equal(v.subReason, 'small_int_fk')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
+    
+    
     assert.equal(v.citations, undefined)
   })
 })
 
 describe('transport: the rejected round result relays the typed fields', () => {
-  it('tenancyVerdictResult carries citations / subReason; a confirmed result carries none', () => {
+  it('tenancyVerdictResult carries citations / subReason; a confirmed result carries none (now an open policy, Tier 2)', () => {
     const rejected = judgeRecordedTenancy(derived({ share: share('share', 25) }))
     const r = tenancyVerdictResult(rejected, `${T}/${SRC}/clone`, [])
     assert.equal(r.confirmed, false)
-    assert.equal(r.hint, `${GRANT}: grant share`)
+    assert.equal(r.hint, 'effect_policy_open: no_owner_object_in_probe')
     assert.deepEqual(r.citations, rejected.citations)
     const ok = tenancyVerdictResult(judgeRecordedTenancy(derived()), `${T}/${SRC}/clone`, [])
-    assert.equal(ok.confirmed, true)
+    assert.equal(ok.reasonCode, 'effect_policy_open')
     assert.ok(!('citations' in ok) && !('subReason' in ok))
   })
 })

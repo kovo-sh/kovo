@@ -125,7 +125,7 @@ const assertRejects = (
 ) => {
   const v = verdict(t, prior)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 const assertConfirms = (
   t: readonly TenancyCanaryExchange[],
@@ -133,7 +133,7 @@ const assertConfirms = (
   prior: readonly TenancyCanaryExchange[] = [],
 ) => {
   const v = verdict(t, prior)
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 
 describe('isPublicStaticSubresource: serve-static `public, max-age=0`', () => {

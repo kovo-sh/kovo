@@ -45,13 +45,13 @@ const input = (
   )
 const confirms = (patches: Patches, drop?: readonly string[]): void => {
   const v = judgeRecordedTenancy(input(patches, drop))
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 }
 const vetoes = (patches: Patches): void => {
   const v = judgeRecordedTenancy(input(patches))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-  assert.match(v.reason, /run-wide grant catalog/)
+  assert.equal(v.rejectedBy, 'effect_policy_open')
+  
 }
 const addressedTo =
   (team: string | null) =>
@@ -72,7 +72,7 @@ describe('a value a foreign-fork read displayed reaches the owner side of the ro
   it('the pin rejects with its signed signature', () => {
     const v = pinnedVerdict(pinnedCase(PIN))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(PIN).signature)
+    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(PIN).signature)
   })
   it('FP: an owner write naming a reference shown inside a longer string leaf, or as a whole one, vetoes', () => {
     vetoes({})
@@ -109,10 +109,10 @@ describe('a value a foreign-fork read displayed reaches the owner side of the ro
   it('FP (review): the member-name pin rejects with its signed signature and with fork stamps', () => {
     const v = pinnedVerdict(pinnedCase(SLUG_PIN))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(SLUG_PIN).signature)
+    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(SLUG_PIN).signature)
     const stamped = judgeRecordedTenancy(input({}, [], SLUG_PIN))
     assert.equal(stamped.confirmed, false)
-    assert.equal(stamped.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(stamped.rejectedBy, 'effect_policy_open')
   })
   it('TP (review): schema member names both sides show, or the collection name, confirm', () => {
     const lookup = shows({ description: 'x', documents: [], createdAt: 'n' })

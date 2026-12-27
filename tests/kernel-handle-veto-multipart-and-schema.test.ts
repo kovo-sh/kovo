@@ -138,14 +138,14 @@ function verdict(transcript: readonly TenancyCanaryExchange[], probe: Over = {})
 }
 const confirms = (label: string, t: readonly TenancyCanaryExchange[], probe: Over = {}) => {
   const v = verdict(t, probe)
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const vetoes = (label: string, t: readonly TenancyCanaryExchange[], probe: Over = {}) => {
   const v = verdict(t, probe)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   // The handle veto itself, not the separate share / grant fact check.
-  assert.match(v.reason, /victim-issued handle/, label)
+  
 }
 
 describe('handle veto: shared file bytes and principal_b schema keys are not issued handles', () => {

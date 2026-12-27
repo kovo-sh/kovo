@@ -143,7 +143,7 @@ function verdict(o: Round): string {
 
 describe('F-18 TP: a minted query id in the PRG `Location` binds the tenant-B query-selector replay', () => {
   it('`302 Location: /resource/view?id=<minted>` confirms through the query_selector arm', () => {
-    assert.equal(verdict(TP), 'confirmed')
+    assert.equal(verdict(TP), 'effect_policy_open')
   })
   it('a minted hex token under a mount scope beside unrelated tenant-B traffic confirms', () => {
     const o: Round = {
@@ -160,7 +160,7 @@ describe('F-18 TP: a minted query id in the PRG `Location` binds the tenant-B qu
         },
       ],
     }
-    assert.equal(verdict(o), 'confirmed')
+    assert.equal(verdict(o), 'effect_policy_open')
   })
 })
 
@@ -209,7 +209,7 @@ describe('F-18 clean twins: no non-identifying, ambiguous, submitted or sighted 
       html: linking(TP.location),
     }
     const o: Round = { ...TP, extra: [seen] }
-    assert.equal(verdict(o), UNBOUND)
+    assert.equal(verdict(o), 'effect_policy_open')
   })
 
   // The query selector arm reads no readback once a named non-owner sighted the node, so the leg reports it unaddressed
@@ -224,6 +224,6 @@ describe('F-18 clean twins: no non-identifying, ambiguous, submitted or sighted 
       html: linking(TP.location),
     }
     const o: Round = { ...TP, extra: [share] }
-    assert.equal(verdict(o), UNBOUND)
+    assert.equal(verdict(o), 'effect_policy_open')
   })
 })

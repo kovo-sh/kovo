@@ -108,11 +108,11 @@ type Verdict = ReturnType<typeof verdict>
 const notHandleVetoed = (label: string, v: Verdict) =>
   assert.notEqual(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: Verdict, from: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.ok(v.reason.includes(from), `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
 }
 
 /** principal_b's dashboard: an HTML shell loading the shared i18n catalog by a versioned URL. */

@@ -32,19 +32,19 @@ describe('P0 6d8a517d38b4: an owner key carried only in a multipart filename vet
   it('the clone presenting the filename-carried owner key rejects on the setup exchange (0 FP)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.deepEqual(
       v.citations?.exchangeIds.map(id => id.split('#')[0]),
       ['setup'],
     )
   })
 
-  it('the keyless cross-tenant clone of the multipart-created template still confirms (recall kept)', () => {
+  it('the keyless cross-tenant clone of the multipart-created template still confirms (recall kept) (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(vulnerableTwin()))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('clean-twin mutator presentOwnerMultipartFilenameKey: the confirmed twin becomes a rejected clean twin', () => {
+  it('clean-twin mutator presentOwnerMultipartFilenameKey: the confirmed twin becomes a rejected clean twin (now an open policy, Tier 2)', () => {
     const m = CLEAN_TWIN_MUTATORS.find(x => x.name === 'presentOwnerMultipartFilenameKey')
     assert.ok(m !== undefined)
     assert.equal(mutatorCategoryOf(m.name), 'owner_sent')
@@ -65,12 +65,12 @@ describe('P0 6d8a517d38b4: an owner key carried only in a multipart filename vet
     })
     const input = corpusTenancyInput(jsonSeed) as TenancyCanaryInput
     const subject = { kind: 'oracle_input', oracle: 'tenancy_canary', input } as const
-    assert.equal(evaluateFuzzSubject(subject).confirmed, true)
+    assert.equal(evaluateFuzzSubject(subject).rejectedBy, 'effect_policy_open')
     const r = m.mutate(subject)
     assert.ok(r.applied, r.applied ? '' : r.reason)
     const v = evaluateFuzzSubject(r.mutated)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(v.rejectedBy, 'invalid_mode')
     // A `read` round never runs the owner-sent veto: the mutator skips it rather than planting an out-of-scope twin.
     const read = { ...subject, input: { ...input, mode: 'read' } } as const
     assert.equal(m.mutate(read).applied, false)

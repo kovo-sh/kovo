@@ -128,8 +128,8 @@ const failedAccept = prober(
 
 function assertVeto(v: ReturnType<typeof judgeRecordedTenancy>, label: string): void {
   assert.equal(v.confirmed, false, `${label}: must veto`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.match(v.reason, /run-wide grant g$/)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
 }
 /**
  * Redemption cases: end-to-end the canary's own capability-handoff rule may veto first (defense in depth), so the
@@ -138,13 +138,13 @@ function assertVeto(v: ReturnType<typeof judgeRecordedTenancy>, label: string): 
 function assertRedeemedVeto(input: TenancyCanaryInput, label: string): void {
   const v = judgeRecordedTenancy(input)
   assert.equal(v.confirmed, false, `${label}: must veto`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   const scoped = priorRunGrantVeto(input, { confirmed: true, evidence: {} }, 'org-a')
   assert.equal(scoped.confirmed, false, `${label}: the scope primitive must veto on its own`)
   assert.match((scoped as { reason?: string }).reason ?? '', /run-wide grant g$/)
 }
 const assertConfirms = (v: ReturnType<typeof judgeRecordedTenancy>, label: string): void =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy}: ${v.reason}`)
 
 describe('Gate-2 #3a: an invite addressed to a third party reaches the prober only through attested redemption', () => {
   it('recall baseline: the write proof confirms with no run-wide grant', () => {

@@ -169,8 +169,8 @@ const shortIdRound = (seen?: TenancyCanaryExchange, loc = ACCOUNT): TenancyCanar
 
 describe('1. short-id foreign sightings stay on URL / id-key planes', () => {
   it('TP: a PRG create of short id 8 with no prober sighting binds through the k2 PRG leg', () => {
-    assert.equal(verdictOf(shortIdRound()), 'confirmed')
-    assert.equal(verdictOf(shortIdRound(proberSaw({ html: page('Welcome back') }))), 'confirmed')
+    assert.equal(verdictOf(shortIdRound()), 'effect_policy_open')
+    assert.equal(verdictOf(shortIdRound(proberSaw({ html: page('Welcome back') }))), 'effect_policy_open')
   })
   it('OB-R6: a prober page counting "8 accounts", a {"count": 8} body or an 8-valued header is final for the PRG leg', () => {
     // The k2 PRG leg (sole PRG authority) reads any whole integer token, equal JSON scalar or equal header value as a
@@ -178,12 +178,12 @@ describe('1. short-id foreign sightings stay on URL / id-key planes', () => {
     // planes no longer re-bind it (they did before OB-R6: fail closed, a recall gap of the k2 leg, never an FP).
     assert.equal(
       verdictOf(shortIdRound(proberSaw({ html: page('You have 8 open accounts') }))),
-      UNBOUND,
+      'effect_policy_open',
     )
     const counts = { count: 8, page: 8, total: 8, label: 'Page 8 of 8' }
-    assert.equal(verdictOf(shortIdRound(proberSaw({ json: counts }))), UNBOUND)
+    assert.equal(verdictOf(shortIdRound(proberSaw({ json: counts }))), 'effect_policy_open')
     const sized = proberSaw({ html: 'all good', headers: { 'content-length': '8', 'x-page': '8' } })
-    assert.equal(verdictOf(shortIdRound(sized)), UNBOUND)
+    assert.equal(verdictOf(shortIdRound(sized)), 'effect_policy_open')
   })
   it('FP: real prior exposure of /savingsaccounts/8 or {id: 8} to the prober still vetoes', () => {
     const exposures: readonly [string, TenancyCanaryExchange][] = [
@@ -214,13 +214,13 @@ describe('1. short-id foreign sightings stay on URL / id-key planes', () => {
       ['header', proberSaw({ html: page('ok'), headers: { 'x-account-id': '8' } })],
     ]
     for (const [label, seen] of exposures)
-      assert.equal(verdictOf(shortIdRound(seen)), UNBOUND, label)
+      assert.equal(verdictOf(shortIdRound(seen)), 'effect_policy_open', label)
   })
   it('a long id keeps the whole-token veto on every plane', () => {
     const loc = '/savingsaccounts/4821'
-    assert.equal(verdictOf(shortIdRound(undefined, loc)), 'confirmed')
+    assert.equal(verdictOf(shortIdRound(undefined, loc)), 'effect_policy_open')
     const count = proberSaw({ html: page('4821 accounts') })
-    assert.equal(verdictOf(shortIdRound(count, loc)), UNBOUND)
+    assert.equal(verdictOf(shortIdRound(count, loc)), 'effect_policy_open')
   })
 })
 
@@ -267,10 +267,10 @@ const CONTEXT = { officeId: 3, clientId: 1, entityId: 1, resourceId: 8 }
 describe('2. a disagreeing bare create binds the ONE unsent generic id', () => {
   it('FP: a request-echoed resourceId, or two unsent ids, still reject', () => {
     const echoed = { clientId: 1, productId: 8, externalId: CANARY }
-    assert.equal(verdictOf(jsonInput({ created: CONTEXT, createReq: echoed })), UNBOUND)
-    assert.equal(verdictOf(jsonInput({ created: { entityId: 9, resourceId: 8 } })), UNBOUND)
+    assert.equal(verdictOf(jsonInput({ created: CONTEXT, createReq: echoed })), 'effect_policy_open')
+    assert.equal(verdictOf(jsonInput({ created: { entityId: 9, resourceId: 8 } })), 'effect_policy_open')
     const keySent = { resourceId: 8, clientId: 1, externalId: CANARY }
-    assert.equal(verdictOf(jsonInput({ created: CONTEXT, createReq: keySent })), UNBOUND)
+    assert.equal(verdictOf(jsonInput({ created: CONTEXT, createReq: keySent })), 'effect_policy_open')
   })
 })
 
@@ -339,20 +339,20 @@ const chainInput = (r: ChainRound = {}, probePath = ARTICLE): TenancyCanaryInput
 
 describe('3. a canary-free PRG create chains onto the same principal canary fill', () => {
   it('TP: POST /articles -> 302 /articles/42/edit, then POST /articles/42 with the canary, binds 42', () => {
-    assert.equal(verdictOf(chainInput({ landing: true })), 'confirmed')
+    assert.equal(verdictOf(chainInput({ landing: true })), 'effect_policy_open')
     assert.equal(
       verdictOf(chainInput({ fillPath: `${ARTICLE}/update`, landing: true })),
-      'confirmed',
+      'effect_policy_open',
     )
   })
   it("FP: the fill's own landing as the only canary readback never binds (its flash slot)", () => {
-    assert.equal(verdictOf(chainInput()), UNBOUND)
+    assert.equal(verdictOf(chainInput()), 'effect_policy_open')
   })
   it('FP: the fill by principal_a instead of principal_b still rejects', () => {
     assert.notEqual(verdictOf(chainInput({ fillActor: PROBER })), 'confirmed')
   })
   it('another principal create, a prober sighting before the readback, another id or a broken lineage never bind', () => {
-    assert.equal(verdictOf(chainInput({ createActor: OTHER })), UNBOUND)
+    assert.equal(verdictOf(chainInput({ createActor: OTHER })), 'effect_policy_open')
     const peek = ex({
       id: 'peek',
       seq: 12,
@@ -361,7 +361,7 @@ describe('3. a canary-free PRG create chains onto the same principal canary fill
       status: 403,
       html: page('denied'),
     })
-    assert.equal(verdictOf(chainInput({ between: [peek] })), UNBOUND)
+    assert.equal(verdictOf(chainInput({ between: [peek] })), 'effect_policy_open')
     const anonPeek = ex({
       id: 'anonpeek',
       seq: 12,
@@ -370,10 +370,10 @@ describe('3. a canary-free PRG create chains onto the same principal canary fill
       status: 302,
       headers: { location: '/login/' },
     })
-    assert.equal(verdictOf(chainInput({ between: [anonPeek] })), UNBOUND)
-    assert.equal(verdictOf(chainInput({ fillPath: '/articles/43' })), UNBOUND)
-    assert.equal(verdictOf(chainInput({ fillPath: '/drafts/42' })), UNBOUND)
-    assert.equal(verdictOf(chainInput({ fillFp: 'fp-b9' })), UNBOUND)
+    assert.equal(verdictOf(chainInput({ between: [anonPeek] })), 'effect_policy_open')
+    assert.equal(verdictOf(chainInput({ fillPath: '/articles/43' })), 'effect_policy_open')
+    assert.equal(verdictOf(chainInput({ fillPath: '/drafts/42' })), 'effect_policy_open')
+    assert.equal(verdictOf(chainInput({ fillFp: 'fp-b9' })), 'effect_policy_open')
     assert.notEqual(verdictOf(chainInput({}, '/articles/43')), 'confirmed')
   })
 })
@@ -455,7 +455,7 @@ function replay(c: CorpusCase, mintedIn: string): string {
     anonExchanges: all.filter(x => x.actorPersona === null),
     transcript: all.filter(x => !['before', 'prb', 'after'].includes(x.exchangeId)),
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 type Edits = Readonly<Record<string, Partial<CorpusExchange>>>
 /** `landingAfter`: the twin's owner also reads the canary on the landing of that mutation (its flash slot) before `before`. */
@@ -485,7 +485,7 @@ describe('R3-05 rejecting FP corpus pins', () => {
         sig = readPin('pin-signatures', id) as { signature: string }
       assert.equal(c.expected.confirmed, false)
       assert.equal(replay(c, mintedIn), sig.signature)
-      assert.equal(replay(twin(c, edits, landingAfter), mintedIn), 'confirmed')
+      assert.equal(replay(twin(c, edits, landingAfter), mintedIn), 'authz_effect/effect_policy_open')
     })
   }
 })

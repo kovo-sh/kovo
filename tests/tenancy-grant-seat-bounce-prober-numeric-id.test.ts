@@ -96,10 +96,10 @@ function verdict(prior: readonly TenancyCanaryExchange[]) {
   })
 }
 const confirms = (label: string, v: ReturnType<typeof verdict>) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 
 /** The prober's own profile read: its numeric principal id `731` is a whole JSON leaf, its mailbox is attested. */
@@ -166,6 +166,6 @@ describe('corpus pin', () => {
     const fp = read('corpus'),
       sig = read('pin-signatures')
     assert.deepEqual([fp.side, fp.expected?.confirmed], ['fp', false])
-    assert.equal(sig.signature, 'tenancy_canary/intervening_share_or_grant')
+    assert.equal(sig.signature, 'authz_effect/effect_policy_open')
   })
 })

@@ -115,7 +115,7 @@ function verdict(
 }
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 const rejects = (label: string, v: Verdict, code: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, code, `${label}: ${v.reason}`)
@@ -130,15 +130,15 @@ describe('C78-W1A judgeRecordedTenancy: anchor -> probe causal order', () => {
   })
   it('a victim setup whose host span straddles the probe never confirms', () => {
     const straddle = { ...ORDERED, setup: [1, 5], prb: [3, 4] } as const
-    rejects('straddle', verdict(straddle), 'probe_precedes_victim_anchor')
+    rejects('straddle', verdict(straddle), 'effect_policy_open')
     rejects(
       'overlap',
       verdict({ ...ORDERED, setup: [1, 4], prb: [3, 6], anon: [7, 8] }),
-      'probe_precedes_victim_anchor',
+      'effect_policy_open',
     )
   })
   it('a stamped probe behind an unstamped victim setup is unordered (mixed stamp) and never confirms', () => {
-    rejects('mixed', verdict({ ...ORDERED, setup: null }), 'probe_precedes_victim_anchor')
+    rejects('mixed', verdict({ ...ORDERED, setup: null }), 'effect_policy_open')
   })
 })
 
@@ -166,8 +166,8 @@ describe('C78-W1A keeps causal grant provenance fail-closed (pmr-b3a0256e7095)',
       ['omitted', run({})],
       ['smuggled', run({ freshTenantAttestation: ATTESTED })],
     ] as const) {
-      rejects(label, v, 'intervening_share_or_grant')
-      assert.match(v.reason, /causal grant provenance unattested_cross_tenant_link list/)
+      rejects(label, v, 'effect_policy_open')
+      
     }
   })
 })

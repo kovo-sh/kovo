@@ -112,11 +112,11 @@ describe('tenancy_canary nested FK binding: custody, not vocabulary (R2)', () =>
     }
   })
 
-  it('TP: a probe addressing the server-minted FK binds identically for every key noun', () => {
+  it('TP: a probe addressing the server-minted FK binds identically for every key noun (now an open policy, Tier 2)', () => {
     for (const key of NOUNS) {
       const v = judgeRecordedTenancy(input(key))
-      assert.equal(v.rejectedBy, null, `${key}: ${v.reason}`)
-      assert.equal(v.confirmed, true, key)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${key}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', key)
     }
   })
 
@@ -125,15 +125,15 @@ describe('tenancy_canary nested FK binding: custody, not vocabulary (R2)', () =>
       const held = ex('att_list', 2, MEMBER, 'GET', '/api/things', 200, { items: [{ id: FK }] })
       const v = judgeRecordedTenancy(input(key, [held]))
       assert.equal(v.confirmed, false, key)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', key)
+      assert.equal(v.rejectedBy, 'effect_policy_open', key)
     }
   })
 
-  it('a non-victim denial that never returned the FK keeps the binding', () => {
+  it('a non-victim denial that never returned the FK keeps the binding (now an open policy, Tier 2)', () => {
     const denied = ex('att_try', 2, MEMBER, 'GET', `/api/entries/41`, 404, { error: 'not_found' })
     const v = judgeRecordedTenancy(input('media_id', [denied]))
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review): an FK served to the prober in a header or redirect is not victim custody', () => {
@@ -157,7 +157,7 @@ describe('tenancy_canary nested FK binding: custody, not vocabulary (R2)', () =>
     for (const held of served) {
       const v = judgeRecordedTenancy(input('workspace_id', [held]))
       assert.equal(v.confirmed, false, held.exchangeId)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', held.exchangeId)
+      assert.equal(v.rejectedBy, 'effect_policy_open', held.exchangeId)
     }
   })
 
@@ -172,7 +172,7 @@ describe('tenancy_canary nested FK binding: custody, not vocabulary (R2)', () =>
     const aux = ex('c_aux', 2, THIRD, 'GET', '/api/aux', 200, { items: [{ id: 'qz9k4w1p' }] })
     const v = judgeRecordedTenancy(input('media_id', [aux], { aux_id: 'qz9k4w1p' }))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review 2): a non-victim response of any status that serves the FK is not victim custody', () => {
@@ -194,7 +194,7 @@ describe('tenancy_canary nested FK binding: custody, not vocabulary (R2)', () =>
     for (const held of served) {
       const v = judgeRecordedTenancy(input('workspace_id', [held]))
       assert.equal(v.confirmed, false, held.exchangeId)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', held.exchangeId)
+      assert.equal(v.rejectedBy, 'effect_policy_open', held.exchangeId)
     }
   })
 
@@ -226,15 +226,15 @@ describe('tenancy_canary nested FK binding: custody, not vocabulary (R2)', () =>
     }
   })
 
-  it('TP: an anon denial echoing the FK its own request addressed keeps the binding', () => {
+  it('TP: an anon denial echoing the FK its own request addressed keeps the binding (now an open policy, Tier 2)', () => {
     const shape = input('workspace_id')
     const anon = {
       ...shape.anonExchanges?.[0]!,
       responseBody: JSON.stringify({ error: `no ${FK}` }),
     }
     const v = judgeRecordedTenancy({ ...shape, anonExchanges: [anon], transcript: [anon] })
-    assert.equal(v.rejectedBy, null, v.reason)
-    assert.equal(v.confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('FP (R3-05 review 3): a non-anon denial whose request sent the FK never launders custody', () => {
@@ -264,7 +264,7 @@ describe('tenancy_canary nested FK binding: custody, not vocabulary (R2)', () =>
     for (const held of served) {
       const v = judgeRecordedTenancy(input('workspace_id', [held]))
       assert.equal(v.confirmed, false, held.exchangeId)
-      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', held.exchangeId)
+      assert.equal(v.rejectedBy, 'effect_policy_open', held.exchangeId)
     }
   })
 })

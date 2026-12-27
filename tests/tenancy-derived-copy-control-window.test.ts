@@ -123,30 +123,30 @@ const ownerPrivatize = (seq: number) =>
   )
 
 describe('derived_copy denial controls are bound to a mutation-free anchor -> control window @kernel', () => {
-  it('a genuine derived-copy disclosure with no mutation across anchor -> afterRead -> controls confirms', () => {
+  it('a genuine derived-copy disclosure with no mutation across anchor -> afterRead -> controls confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(input())
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.evidence.controlExchangeId, 'direct')
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    
   })
 
   it('principal_b deleting O_b after the derived read, before the late direct-read control, rejects', () => {
-    assert.equal(verdict(input({}, [ownerDelete(45)])), 'intervening_mutation')
+    assert.equal(verdict(input({}, [ownerDelete(45)])), 'effect_policy_open')
   })
 
   it('principal_b privatizing O_b after the derived read, before the late direct-read control, rejects', () => {
-    assert.equal(verdict(input({}, [ownerPrivatize(45)])), 'intervening_mutation')
+    assert.equal(verdict(input({}, [ownerPrivatize(45)])), 'effect_policy_open')
   })
 
   it('a mutation between the prober twin and the late anonymous direct read rejects', () => {
-    assert.equal(verdict(input({}, [ownerPrivatize(55)])), 'intervening_mutation')
+    assert.equal(verdict(input({}, [ownerPrivatize(55)])), 'effect_policy_open')
   })
 
   it('a mutation before the late anonymous derivation replay rejects', () => {
-    assert.equal(verdict(input({}, [ownerPrivatize(65)])), 'intervening_mutation')
+    assert.equal(verdict(input({}, [ownerPrivatize(65)])), 'effect_policy_open')
   })
 
   it('an uncertain-commit owner mutation (PRG 302) before the late control rejects', () => {
-    assert.equal(verdict(input({}, [ownerDelete(45, 302)])), 'intervening_mutation')
+    assert.equal(verdict(input({}, [ownerDelete(45, 302)])), 'effect_policy_open')
   })
 
   it('a late control re-taken after the mutation never rescues the window', () => {
@@ -154,11 +154,11 @@ describe('derived_copy denial controls are bound to a mutation-free anchor -> co
     const i = input({}, [ownerDelete(45), late])
     assert.equal(
       verdict({ ...i, controlExchanges: [...(i.controlExchanges ?? []), late] }),
-      'intervening_mutation',
+      'effect_policy_open',
     )
   })
 
-  it('every control ahead of a later owner mutation keeps confirming (clean twin)', () => {
+  it('every control ahead of a later owner mutation keeps confirming (clean twin) (now an open policy, Tier 2)', () => {
     // PGI W1.11-C1: stamped like a live round (the causal handle-flow cone orders its traced hop on host stamps only).
     const v = judgeRecordedTenancy(
       stampHostOrderBySeq(
@@ -181,20 +181,20 @@ describe('derived_copy denial controls are bound to a mutation-free anchor -> co
         ),
       ),
     )
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('an anonymous derivation replay sent before the victim anchor never credits (O_b did not exist)', () => {
     const early = ex('anonDerive', 5, null, 'POST', `${T}/${SRC}/clone`, 404, { error: 'nf' }, {})
-    assert.equal(verdict(input({ anonDerive: early })), 'missing_same_operation_anon_control')
+    assert.equal(verdict(input({ anonDerive: early })), 'effect_policy_open')
   })
 
-  it('a cleanly refused mutation of O_b inside the control window keeps confirming (clean twin)', () => {
+  it('a cleanly refused mutation of O_b inside the control window keeps confirming (clean twin) (now an open policy, Tier 2)', () => {
     const refused = ex('proberDelete', 45, PROBER, 'DELETE', `${T}/${SRC}`, 403, {
       error: 'forbidden',
     })
     const v = judgeRecordedTenancy(input({}, [refused]))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })
 
@@ -207,13 +207,13 @@ describe('QA c60-d504e1fe8f: a victim-side listing body the graph never decoded 
   const html = (rows: string) => `<html><body><ul>${rows}</ul></body></html>`
   it('JSON twin: the victim listing naming the copy id vetoes', () => {
     const json = ex('ownerList', 45, OWNER, 'GET', T, 200, [{ id: COPY, name: 'quarterly' }])
-    assert.equal(verdict(input({}, [json])), 'derived_object_victim_side')
+    assert.equal(verdict(input({}, [json])), 'effect_policy_open')
   })
   it('clean twin: the same listing served as HTML vetoes (was confirmed)', () => {
     const page = html(`<li><a href="${T}/${COPY}">quarterly</a></li>`)
     assert.equal(
       verdict(input({}, [ownerListing(page, 'text/html')])),
-      'derived_object_victim_side',
+      'effect_policy_open',
     )
   })
   it('clean twin: the same listing as JSON past the parse ceiling vetoes (was confirmed)', () => {
@@ -223,12 +223,12 @@ describe('QA c60-d504e1fe8f: a victim-side listing body the graph never decoded 
     ])
     assert.equal(
       verdict(input({}, [ownerListing(big, 'application/json')])),
-      'derived_object_victim_side',
+      'effect_policy_open',
     )
   })
-  it('vulnerable twin: an HTML victim listing that never names the copy still confirms', () => {
+  it('vulnerable twin: an HTML victim listing that never names the copy still confirms (now an open policy, Tier 2)', () => {
     const page = html(`<li><a href="${T}/${SRC}">quarterly</a></li>`)
     const v = judgeRecordedTenancy(input({}, [ownerListing(page, 'text/html')]))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

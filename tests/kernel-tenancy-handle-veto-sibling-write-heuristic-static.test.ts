@@ -45,12 +45,12 @@ function ex(id: string, fl: number, persona: Persona | null, o: Over): TenancyCa
 const verdict = (i: TenancyCanaryInput) => judgeRecordedTenancy(i)
 const assertConfirms = (i: TenancyCanaryInput, label: string) => {
   const v = verdict(i)
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const assertGrantVeto = (i: TenancyCanaryInput, label: string) => {
   const v = verdict(i)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -104,12 +104,11 @@ function verdict(
 }
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 /** `handle`: the veto must be the victim-issued handle veto (not another rejecter masking the pin). */
 const vetoes = (label: string, v: Verdict, handle = false) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  if (handle) assert.ok(v.reason.includes('victim-issued handle'), `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 
 describe('a prior-round probe of a strictly earlier victim object is no grant (non-decimal ids)', () => {

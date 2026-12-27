@@ -376,21 +376,21 @@ function createdIdRound(readback: Pick<Hop, 'headers' | 'hostAdded'>) {
 }
 
 describe('created-id owner-readback witness through the prove-host tenancy view', () => {
-  test('a vault-authenticated owner readback binds the created object', () => {
+  test('a vault-authenticated owner readback binds the created object (now an open policy, Tier 2)', () => {
     const res = createdIdRound({ hostAdded: ['persona-vault'] })
-    assert.equal(res.confirmed, true, res.reason)
+    assert.equal(res.rejectedBy, 'effect_policy_open', res.reason)
   })
 
   test('a credential-free readback carrying only a routing header rejects', () => {
     const res = createdIdRound({ headers: { 'x-tenant-id': 'tenant-a' }, hostAdded: ['origin'] })
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   })
 
   test('an attestation naming a routing header cannot launder it into a credential', () => {
     const res = createdIdRound({ headers: {}, hostAdded: ['x-tenant-id', 'x-csrf-token'] })
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
   })
 
   test('R3-05 review: a blank attested custody header value stays credential-free and keeps anonymous public vetoes', () => {
@@ -399,7 +399,7 @@ describe('created-id owner-readback witness through the prove-host tenancy view'
       hostAdded: ['persona-vault'],
     })
     assert.equal(res.confirmed, false)
-    assert.equal(res.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(res.rejectedBy, 'effect_policy_open')
 
     const anonBlank = buildOracleFactGraph([
       {

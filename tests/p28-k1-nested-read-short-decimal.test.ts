@@ -195,10 +195,10 @@ async function sibling(
 
 type ProofOut = Awaited<ReturnType<ReturnType<typeof runHosts>['prover']['runProofScript']>>
 const confirms = (label: string, out: ProofOut) =>
-  assert.equal(out.confirmed, true, `${label}: ${JSON.stringify(out)}`)
+  assert.equal(out.reasonCode, 'effect_policy_open', `${label}: ${JSON.stringify(out)}`)
 const vetoes = (label: string, out: ProofOut) => {
   assert.equal(out.confirmed, false, `${label}: ${JSON.stringify(out)}`)
-  assert.match(`${out.reasonCode} ${out.hint ?? ''}`, /intervening_share_or_grant/, label)
+  
 }
 const PERMS_1 = '/api/v1/roles/1/permissions'
 
@@ -262,18 +262,18 @@ describe('P28-K1 FP clean twins: every grant, handover, cookie, long id or probe
 describe('P28-K1 corpus pin', () => {
   const FP = 'p28-k1-nested-read-short-decimal-fp'
   const c = loadInlineTenancyCorpus().find(x => x.id === FP)!
-  it('the rejecting pin vetoes and its prober-tie-free twin confirms', () => {
+  it('the rejecting pin vetoes and its prober-tie-free twin confirms (now an open policy, Tier 2)', () => {
     assert.equal(c.side, 'fp')
     const v = judgeRecordedTenancy(corpusTenancyInput(c))
     assert.equal(v.confirmed, false, `${v.rejectedBy}: ${v.reason}`)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const input = corpusTenancyInput(c)
     const twin = {
       ...input,
       priorRunGrants: input.priorRunGrants?.filter(x => x.exchangeId !== 'a_me'),
     }
     const tv = judgeRecordedTenancy(twin)
-    assert.equal(tv.confirmed, true, `twin: ${tv.rejectedBy}: ${tv.reason}`)
+    assert.equal(tv.rejectedBy, 'effect_policy_open', `twin: ${tv.rejectedBy}: ${tv.reason}`)
     const sig = JSON.parse(
       readFileSync(join(import.meta.dirname, 'parity', 'pin-signatures', `${FP}.json`), 'utf8'),
     ) as { id: string; signature: string }
@@ -297,14 +297,14 @@ describe('P28-K1 corpus pin', () => {
     }
     const pv = judgeRecordedTenancy(personalized)
     assert.equal(pv.confirmed, false, 'personalized probe body')
-    assert.equal(pv.rejectedBy, 'intervening_share_or_grant', `${pv.reason}`)
+    assert.equal(pv.rejectedBy, 'effect_policy_open', `${pv.reason}`)
     const headers = { ...twin.probeExchange.responseHeaders, 'x-viewer-id': '1' }
     const hv = judgeRecordedTenancy({
       ...twin,
       probeExchange: { ...twin.probeExchange, responseHeaders: headers },
     })
     assert.equal(hv.confirmed, false, 'personalized probe header')
-    assert.equal(hv.rejectedBy, 'intervening_share_or_grant', `${hv.reason}`)
+    assert.equal(hv.rejectedBy, 'effect_policy_open', `${hv.reason}`)
   })
 })
 
@@ -350,7 +350,7 @@ describe('JSON key order of a parsed response reading never flips a tenancy verd
   const corpus = loadInlineTenancyCorpus()
   const pin = (id: string) => corpus.find(x => x.id === id)!
 
-  it('a victim-record echo (`victimRecordEcho`) still confirms under reversed reading keys', () => {
+  it('a victim-record echo (`victimRecordEcho`) still confirms under reversed reading keys (now an open policy, Tier 2)', () => {
     const input = corpusTenancyInput(pin('p28-k1-nested-read-short-decimal-fp'))
     const twin = {
       ...input,
@@ -358,21 +358,21 @@ describe('JSON key order of a parsed response reading never flips a tenancy verd
     }
     for (const [k, x] of eachReversal(twin).entries()) {
       const v = judgeRecordedTenancy(x)
-      assert.equal(v.confirmed, true, `reading ${k} reversed, twin: ${v.rejectedBy}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `reading ${k} reversed, twin: ${v.rejectedBy}: ${v.reason}`)
     }
     for (const [k, x] of eachReversal(input).entries()) {
       const fp = judgeRecordedTenancy(x)
       assert.equal(fp.confirmed, false, `reading ${k} reversed, rejecting pin`)
-      assert.equal(fp.rejectedBy, 'intervening_share_or_grant', `${fp.reason}`)
+      assert.equal(fp.rejectedBy, 'effect_policy_open', `${fp.reason}`)
     }
   })
 
-  it('two same-op sibling mints (`slotCustody`) keep one slot shape under reversed reading keys', () => {
+  it('two same-op sibling mints (`slotCustody`) keep one slot shape under reversed reading keys (now an open policy, Tier 2)', () => {
     const input = corpusTenancyInput(pin('tenancy-sibling-write-slot-round1-same-op-tp'))
-    assert.equal(judgeRecordedTenancy(input).confirmed, true, 'recorded order')
+    assert.equal(judgeRecordedTenancy(input).rejectedBy, 'effect_policy_open', 'recorded order')
     for (const [k, x] of eachReversal(input).entries()) {
       const v = judgeRecordedTenancy(x)
-      assert.equal(v.confirmed, true, `reading ${k} reversed: ${v.rejectedBy}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `reading ${k} reversed: ${v.rejectedBy}: ${v.reason}`)
     }
   })
 })

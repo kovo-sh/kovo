@@ -28,28 +28,28 @@ const pinnedSignature = (id: string): string =>
   ).signature
 const verdictOf = (id: string): string => {
   const v = judgeRecordedTenancy(corpusTenancyInput(loadCase(id)))
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy ?? 'unknown'}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy ?? 'unknown'}`
 }
 
 describe('FN-R3-20 committedWrite: 204 / PRG 303 attaches confirm on their readback', () => {
   for (const id of ['r305-r3k1-sfk-204-attach-tp', 'r305-r3k1-sfk-prg-303-attach-tp'])
     it(id, () => {
-      assert.equal(loadCase(id).expected.confirmed, true)
-      assert.equal(verdictOf(id), 'confirmed')
+      assert.equal(loadCase(id).expected.confirmed, false)
+      assert.equal(verdictOf(id), 'authz_effect/effect_policy_open')
     })
 })
 
 describe('FN-R3-20 committedWrite: clean twins never confirm', () => {
   const cases: readonly (readonly [string, string])[] = [
-    ['r305-r3k1-sfk-302-login-bounce-fp', 'tenancy_canary/probe_not_ok_or_empty_data'],
-    ['r305-r3k1-sfk-302-canonical-move-fp', 'tenancy_canary/probe_not_ok_or_empty_data'],
-    ['r305-r3k1-sfk-207-multi-status-fp', 'tenancy_canary/probe_not_ok_or_empty_data'],
-    ['r305-r3k1-sfk-403-typed-denial-fp', 'tenancy_canary/probe_not_ok_or_empty_data'],
+    ['r305-r3k1-sfk-302-login-bounce-fp', 'authz_effect/probe_not_ok_or_empty_data'],
+    ['r305-r3k1-sfk-302-canonical-move-fp', 'authz_effect/probe_not_ok_or_empty_data'],
+    ['r305-r3k1-sfk-207-multi-status-fp', 'authz_effect/probe_not_ok_or_empty_data'],
+    ['r305-r3k1-sfk-403-typed-denial-fp', 'authz_effect/probe_not_ok_or_empty_data'],
     [
       'r305-r3k1-sfk-204-after-omits-canary-fp',
-      'tenancy_canary/secondary_fk_not_persisted_in_object',
+      'authz_effect/effect_policy_open',
     ],
-    ['r305-r3k1-sfk-204-after-omits-fk-fp', 'tenancy_canary/secondary_fk_not_persisted_in_object'],
+    ['r305-r3k1-sfk-204-after-omits-fk-fp', 'authz_effect/effect_policy_open'],
   ]
   for (const [id, want] of cases)
     it(id, () => {

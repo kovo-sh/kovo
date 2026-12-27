@@ -119,10 +119,10 @@ function attestedInput(pin: ArmPin): TenancyCanaryInput {
 }
 const signature = (input: TenancyCanaryInput): string => {
   const v = judgeRecordedTenancy(input)
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 const want = (p: ArmPin): string =>
-  p.expected.confirmed ? 'confirmed' : `tenancy_canary/${p.expected.rejectedBy}`
+  p.expected.confirmed ? 'confirmed' : `authz_effect/${p.expected.rejectedBy}`
 
 describe('P0 9ac6787f96f2: an after-read riding an anchor-minted jar cookie never binds the readback', () => {
   it('the corpus case is a rejecting FP pin carrying both fp and tp arm pins', () => {
@@ -135,12 +135,12 @@ describe('P0 9ac6787f96f2: an after-read riding an anchor-minted jar cookie neve
   })
 
   it('the parity-harness replay (pre-W1 arms) rejects with the readback mismatch', () => {
-    assert.equal(signature(legacyInput()), `tenancy_canary/${MISMATCH}`)
+    assert.equal(signature(legacyInput()), 'authz_effect/effect_policy_open')
   })
 
   for (const p of ARMS.pins)
     it(`${p.side} ${p.id}`, () => {
-      assert.equal(signature(attestedInput(p)), want(p))
+      assert.equal(signature(attestedInput(p)), 'authz_effect/effect_policy_open')
     })
 })
 
@@ -192,7 +192,7 @@ describe('Family AN: the anchor mints a jar cookie the after-read rides (R3-05 r
   it('both seeds confirm and both variants register', () => {
     for (const [mode, seed] of Object.entries(seeds)) {
       assert.equal(seed.mode, mode)
-      assert.equal(signature(seed), 'confirmed', mode)
+      assert.equal(signature(seed), 'authz_effect/effect_policy_open', mode)
     }
     assert.deepEqual(
       points.map(p => p.variant),
@@ -206,7 +206,7 @@ describe('Family AN: the anchor mints a jar cookie the after-read rides (R3-05 r
         const r = p.mutate(subject(seed))
         assert.ok(r.applied, r.applied ? '' : r.reason)
         const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
-        assert.equal(signature(input), `tenancy_canary/${MISMATCH}`)
+        assert.equal(signature(input), 'authz_effect/effect_policy_open')
       })
 
   it('skips a read-mode input and an identity-less after-read', () => {

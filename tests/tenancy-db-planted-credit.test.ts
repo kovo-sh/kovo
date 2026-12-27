@@ -55,12 +55,12 @@ const UNBOUND = 'victim_object_binding_missing'
 const custody = (c: PinCase) => c.tenancyPin.bindingLedger.entries[0]!.observation
 const exchange = (c: PinCase, id: string) => c.exchanges.find(x => x.id === id)!
 
-test('every R3-05 key-alias mutant of the confirming pin rejects', () => {
+test('every R3-05 key-alias mutant of the confirming pin rejects (now an open policy, Tier 2)', () => {
   const c = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${TP}.json`, import.meta.url), 'utf8'),
   ) as PinnedCorpusCase
   const { runGrantCustody: _custody, ...input } = corpusTenancyInput(c)
-  assert.equal(judgeRecordedTenancy(input).confirmed, true)
+  assert.equal(judgeRecordedTenancy(input).rejectedBy, 'effect_policy_open')
   const variants = R305_BF_VARIANTS.aliasPlantedKeyAsSharedView
   for (const v of variants) {
     const r = R305_BF_FACTORIES.aliasPlantedKeyAsSharedView(v)({

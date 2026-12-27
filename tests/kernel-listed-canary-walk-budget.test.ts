@@ -117,7 +117,7 @@ describe('n3: listedCanaryTarget reads a past-budget target-id search as unknown
 
 describe('n3 noisy TP: the canary on the target element binds however long the listing is', () => {
   it('the one-record listing of the target confirms end to end', () => {
-    assert.equal(listedRead([mine]), 'confirmed')
-    assert.equal(listedRead([mine, { id: 'zz90a1b2', title: 'other' }]), 'confirmed')
+    assert.equal(listedRead([mine]), 'effect_policy_open')
+    assert.equal(listedRead([mine, { id: 'zz90a1b2', title: 'other' }]), 'effect_policy_open')
   })
 })

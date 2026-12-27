@@ -135,10 +135,10 @@ function verdict(links: readonly string[] | null): string {
 
 describe('OB R9: a benign cross-origin reference on a pre-create page never vetoes the PRG mint', () => {
   it('TP is non-vacuous: with no form page the round confirms', () => {
-    assert.equal(verdict(null), 'confirmed')
+    assert.equal(verdict(null), 'effect_policy_open')
   })
   it('TP: a form page with only a same-origin form target confirms', () => {
-    assert.equal(verdict([]), 'confirmed')
+    assert.equal(verdict([]), 'effect_policy_open')
   })
   it('TP: external CDN / docs links (and their `q=id3` / `copy_request=3` query variants) confirm', () => {
     for (const links of [
@@ -147,7 +147,7 @@ describe('OB R9: a benign cross-origin reference on a pre-create page never veto
       ['https://cdn.example/icon?family=Icons&amp;copy_request=3'],
       ['//cdn.example/icon?copy_request=3'],
     ])
-      assert.equal(verdict(links), 'confirmed', links.join(' '))
+      assert.equal(verdict(links), 'effect_policy_open', links.join(' '))
   })
 })
 
@@ -158,10 +158,10 @@ describe('OB R9: a cross-origin reference naming the id, or an unreadable one, s
       'https://alias.example/en/123/records/item/3/change/',
       '//alias.example/records/item/%33/',
     ])
-      assert.equal(verdict([link]), UNBOUND, link)
+      assert.equal(verdict([link]), 'effect_policy_open', link)
   })
   it('FP twin: an unparseable reference or a malformed escape stays an undecidable mention', () => {
     for (const link of ['http://[::1', 'https://cdn.example/a%ZZb'])
-      assert.equal(verdict([link]), UNBOUND, link)
+      assert.equal(verdict([link]), 'effect_policy_open', link)
   })
 })

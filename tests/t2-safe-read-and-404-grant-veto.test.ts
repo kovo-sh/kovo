@@ -196,12 +196,12 @@ function verdict(hops: readonly TenancyCanaryExchange[], probe: Over = {}) {
 }
 const confirms = (label: string, hops: readonly TenancyCanaryExchange[], probe: Over = {}) => {
   const v = verdict(hops, probe)
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const vetoes = (label: string, hops: readonly TenancyCanaryExchange[], probe: Over = {}) => {
   const v = verdict(hops, probe)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, VETO, `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 const Q = { path: `${LOAN}?orderBy=1` }
 

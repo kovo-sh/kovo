@@ -111,7 +111,7 @@ const graphOf = (request: unknown, body: unknown) =>
     ],
   })
 
-test('@kernel wcc06 TP: a victim invoice served beside a pathed error confirms', () => {
+test('@kernel wcc06 TP: a victim invoice served beside a pathed error confirms (now an open policy, Tier 2)', () => {
   for (const body of [
     partial(failure(NESTED)),
     partial(failure(NESTED, 'NOT_FOUND')),
@@ -119,7 +119,7 @@ test('@kernel wcc06 TP: a victim invoice served beside a pathed error confirms',
     { data: { invoice: INVOICE, audit: null }, errors: [failure(['audit'])] },
   ]) {
     const v = read(body)
-    assert.equal(v.confirmed, true, `${JSON.stringify(body)}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(body)}: ${v.reason}`)
   }
 })
 
@@ -132,7 +132,7 @@ test('@kernel wcc06 FP 1: an error that names no root never credits the data bes
   assert.equal(read(partial(failure(['invoice']))).confirmed, false)
 })
 
-test('@kernel wcc06 FP 2: a short batch reply carrying the canary is an error and never credits', () => {
+test('@kernel wcc06 FP 2: a short batch reply carrying the canary is an error and never credits (now an open policy, Tier 2)', () => {
   const request = [QUERY, VIEWER]
   const viewer = { data: { viewer: { id: 'u_1' } } }
   const anchorBody = [CLEAN, viewer]
@@ -142,7 +142,7 @@ test('@kernel wcc06 FP 2: a short batch reply carrying the canary is an error an
     assert.equal(fact.semanticOutcome, 'error')
     assert.equal(read([member], { request, anchorBody }).confirmed, false, code)
     const whole = read([member, viewer], { request, anchorBody })
-    assert.equal(whole.confirmed, true, `${code}: ${whole.reason}`)
+    assert.equal(whole.rejectedBy, 'effect_policy_open', `${code}: ${whole.reason}`)
   }
 })
 

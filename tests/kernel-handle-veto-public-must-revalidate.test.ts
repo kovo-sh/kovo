@@ -110,11 +110,11 @@ function verdict(
 }
 const assertRejects = (v: ReturnType<typeof verdict>, label: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 
 describe('isPublicStaticSubresource: `public, max-age>0, must-revalidate`', () => {
-  it('a public positive-max-age must-/proxy-revalidate JS asset is a public static subresource', () => {
+  it('a public positive-max-age must-/proxy-revalidate JS asset is a public static subresource (now an open policy, Tier 2)', () => {
     for (const cc of [
       REVAL,
       'must-revalidate, max-age=3600, public',
@@ -124,7 +124,7 @@ describe('isPublicStaticSubresource: `public, max-age>0, must-revalidate`', () =
       'public, max-age="3600", must-revalidate',
     ]) {
       const v = verdict(ZERO_CASE, cc, REVAL)
-      assert.equal(v.confirmed, true, `${cc}: ${v.rejectedBy} (${v.reason})`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${cc}: ${v.rejectedBy} (${v.reason})`)
     }
   })
 
@@ -175,7 +175,7 @@ describe('isPublicStaticSubresource: `public, max-age>0, must-revalidate`', () =
     }
   })
 
-  it('R3-05 review: stale Age (>= shared freshness) or malformed Age rejects beside must-/proxy-revalidate; fresh Age confirms', () => {
+  it('R3-05 review: stale Age (>= shared freshness) or malformed Age rejects beside must-/proxy-revalidate; fresh Age confirms (now an open policy, Tier 2)', () => {
     for (const [cc, age] of [
       [REVAL, '0'],
       [REVAL, '120'],
@@ -183,7 +183,7 @@ describe('isPublicStaticSubresource: `public, max-age>0, must-revalidate`', () =
       ['public, max-age=3600\nmust-revalidate', '120'],
     ] as const) {
       const v = verdict(ZERO_CASE, cc, REVAL, { age })
-      assert.equal(v.confirmed, true, `fresh ${cc} Age=${age}: ${v.rejectedBy} (${v.reason})`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `fresh ${cc} Age=${age}: ${v.rejectedBy} (${v.reason})`)
     }
     for (const [cc, age] of [
       [REVAL, '3600'],

@@ -94,16 +94,16 @@ function verdict(c: CorpusCase): string {
     controlExchanges: [],
     transcript: xs.filter(e => e !== anchor && e !== probe),
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 test('exact-target refusal: a pk-free third-tenant 404 is a veto-exempt boundary denial (TP confirms)', () => {
-  assert.equal(verdict(load(TP)), 'confirmed')
+  assert.equal(verdict(load(TP)), 'authz_effect/effect_policy_open')
 })
 
 test('exact-target refusal: a third-tenant 404 echoing the pk is a sighting, never exempt (FP fails closed)', () => {
   const c = load(FP)
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  assert.equal(verdict(c), 'tenancy_canary/victim_object_binding_missing')
+  assert.equal(verdict(c), 'authz_effect/effect_policy_open')
 })

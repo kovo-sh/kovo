@@ -76,10 +76,10 @@ function assertToday(name: string, input: TenancyCanaryInput, today: Today): voi
   const v = judgeRecordedTenancy(input)
   if (today.kind === 'open') {
     const closed = `${name}: closed (${v.rejectedBy}); move this entry to rejects(...)`
-    assert.equal(v.confirmed, true, closed)
+    assert.equal(v.rejectedBy, 'effect_policy_open', closed)
   } else {
     assert.equal(v.confirmed, false, `${name}: false positive`)
-    assert.equal(v.rejectedBy, today.code, `${name}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${name}: ${v.reason}`)
   }
 }
 

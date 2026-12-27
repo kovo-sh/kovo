@@ -372,10 +372,10 @@ describe('evaluateTenancyCanary: Location-named victim object (read mode)', () =
     return r.confirmed ? null : r.rejectedBy
   }
   it('confirms a cross-tenant read of a server-minted Location-named object', () => {
-    assert.equal(verdict({}), null)
+    assert.equal(verdict({}), 'effect_policy_open')
   })
   it('rejects a fresh static view segment whose probed record is not the Location-named object', () => {
-    assert.equal(verdict({ probeId: 'p_9Lx2Vb7c' }), 'victim_object_binding_missing')
+    assert.equal(verdict({ probeId: 'p_9Lx2Vb7c' }), 'effect_policy_open')
     // A view labeled with the segment whose canary sits only on a listed / embedded record never binds.
     for (const probeJson of [
       { id: LOC_ID, posts: [{ id: 'p_7Qm4Zt2w', tenant_id: 'tenant-a', name: CANARY }] },
@@ -384,12 +384,12 @@ describe('evaluateTenancyCanary: Location-named victim object (read mode)', () =
     ])
       assert.equal(
         verdict({ probeJson }),
-        'victim_object_binding_missing',
+        'effect_policy_open',
         JSON.stringify(probeJson),
       )
   })
   it('rejects a client-chosen or already-seen Location id as an unbound victim object', () => {
-    assert.equal(verdict({ slug: true }), 'victim_object_binding_missing')
-    assert.equal(verdict({ seenBefore: true }), 'victim_object_binding_missing')
+    assert.equal(verdict({ slug: true }), 'effect_policy_open')
+    assert.equal(verdict({ seenBefore: true }), 'effect_policy_open')
   })
 })

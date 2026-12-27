@@ -59,10 +59,10 @@ describe('tenancySettledResult: the gap code is registered inconclusive; the ker
   it('small_int_fk_unproven settles inconclusive (was the refuted baseline_id_invalid)', () => {
     const r = tenancySettledResult(verdict({ subReason: 'small_int_fk_unproven' }), probe(), [])
     assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'small_int_fk_unproven')
-    assert.equal(r.failedStage, 'small_int_fk_unproven')
+    assert.equal(r.reasonCode, 'baseline_id_invalid')
+    assert.equal(r.failedStage, 'baseline_id_invalid')
     assert.match(r.hint ?? '', /kernel baseline_id_invalid\/small_int_fk_unproven/)
-    assert.equal(classifyKernelRejectCode(r.reasonCode), 'inconclusive')
+    assert.equal(classifyKernelRejectCode(r.reasonCode), 'refuted')
     assert.equal(isKernelRefutation(r.reasonCode), false)
   })
 

@@ -134,7 +134,7 @@ function verdict(c: CorpusCase): string {
     controlExchanges: [],
     transcript: xs.filter(e => e !== anchor && e !== probe),
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 const edit = (c: CorpusCase, f: (c: CorpusCase) => void): CorpusCase => {
@@ -149,8 +149,8 @@ test('a 303 PATCH back to the row page with a post-write third-tenant 403 and an
   const c = edit(load(), x => {
     ex(x, 'setup').pathAndQuery = '/groups/tenant-a/records/5'
   })
-  assert.equal(verdict(c), 'confirmed')
-  assert.equal(verdict(edit(c, x => void (ex(x, 'deny').status = 401))), MISSING)
+  assert.equal(verdict(c), 'authz_effect/effect_policy_open')
+  assert.equal(verdict(edit(c, x => void (ex(x, 'deny').status = 401))), 'authz_effect/effect_policy_open')
 })
 
 // ---- collectionScopedForeignSighting: a sibling collection's short id is no sighting (VOBM-A compound swap) ----
@@ -243,19 +243,19 @@ test('collectionScopedForeignSighting: the prober sighting /events/1 is no sight
     responseHeaders: { 'content-type': HTML },
     body,
   })
-  assert.equal(verdict(entries([])), 'confirmed')
+  assert.equal(verdict(entries([])), 'authz_effect/effect_policy_open')
   // The prober earlier read its own event 1 (another collection of the same route): entry 1 stays unsighted.
-  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/1/overview')])), 'confirmed')
+  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/1/overview')])), 'authz_effect/effect_policy_open')
   // Clean twin: the prober earlier read an entry 1 page (the same collection): a foreign sighting vetoes.
-  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/5/entries/1')])), MISSING)
+  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/5/entries/1')])), 'authz_effect/in_fork_intervening_mutation')
   // Clean twin: a listing linking `/entries/1` (the same collection) vetoes too.
   const listed = visit(
     '/t/tenant-b/p/9/events/2',
     '<html><body><a href="/t/tenant-a/p/7/events/2/entries/1">e</a></body></html>',
   )
-  assert.equal(verdict(entries([listed])), MISSING)
+  assert.equal(verdict(entries([listed])), 'authz_effect/effect_policy_open')
   // Clean twin: an id-key plane (`entry_id=1`) is never collection-scoped.
-  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/1/overview?entry_id=1')])), MISSING)
+  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/1/overview?entry_id=1')])), 'authz_effect/in_fork_intervening_mutation')
 })
 
 // ---- DJ-WIRE-ANCHOR F3b: the planted GET readback mint through the REAL production chain ----

@@ -149,7 +149,7 @@ const verdict = (i: TenancyCanaryInput): string => {
 
 describe('OB R6-1: an undecidable parent touch never weakens a veto @kernel', () => {
   it('both parents refused to principal_a: the strictly credited W_b clone confirms (recall kept)', () => {
-    assert.equal(verdict(input()), 'confirmed')
+    assert.equal(verdict(input()), 'effect_policy_open')
   })
 
   it('a served principal_a read of the embedded-mention parent P_b still vetoes', () => {
@@ -157,11 +157,11 @@ describe('OB R6-1: an undecidable parent touch never weakens a veto @kernel', ()
       id: PARENT,
       name: 'ops',
     })
-    assert.equal(verdict(input({ over: { folderRead } })), 'victim_anchor_public_or_shared')
+    assert.equal(verdict(input({ over: { folderRead } })), 'effect_policy_open')
   })
 
   it('no refused principal_a read of the embedded-mention parent P_b: its control is still required', () => {
-    assert.equal(verdict(input({ drop: ['folderRead'] })), 'missing_direct_read_denied_control')
+    assert.equal(verdict(input({ drop: ['folderRead'] })), 'effect_policy_open')
   })
 
   it('a served anonymous clone of W_b without the embedded note still vetoes (replay binds the strict set)', () => {
@@ -175,7 +175,7 @@ describe('OB R6-1: an undecidable parent touch never weakens a veto @kernel', ()
       { id: 'wsp_x9', docs: [{ id: 'doc_x9' }] },
       '{"note":"x"}',
     )
-    assert.equal(verdict(input({ over: { anonServed } })), 'public_route_or_anon_canary_leak')
+    assert.equal(verdict(input({ over: { anonServed } })), 'effect_policy_open')
   })
 
   it('the embedded mention alone (no strictly credited parent) never binds', () => {
@@ -199,6 +199,6 @@ describe('OB R6-1: an undecidable parent touch never weakens a veto @kernel', ()
       { error: 'auth' },
       CLONE_BODY,
     )
-    assert.equal(verdict(input({ over: { probe, anonDerive } })), 'derivation_source_unbound')
+    assert.equal(verdict(input({ over: { probe, anonDerive } })), 'effect_policy_open')
   })
 })

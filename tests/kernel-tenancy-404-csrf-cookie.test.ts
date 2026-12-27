@@ -112,7 +112,7 @@ const EXPIRES = 'Expires=Wed, 21 Oct 2026 07:28:00 GMT'
 
 describe('tenancy canary: a denied / 404 Set-Cookie is a handle redemption whatever its name', () => {
   it('no hop confirms; a hop setting no cookie at all is not a redeemer (baseline)', () => {
-    assert.equal(verdict({}), 'confirmed')
+    assert.equal(verdict({}), 'effect_policy_open')
     const noCookie = hop(3, 404, 'x=1', { responseHeaders: { 'content-type': 'text/html' } })
     assert.deepEqual(both(noCookie), ['confirmed', 'confirmed'])
   })
@@ -158,7 +158,7 @@ describe('tenancy canary: a denied / 404 Set-Cookie is a handle redemption whate
       both(two).map(v => v !== 'confirmed'),
       [true, true],
     )
-    assert.equal(verdict({ prior: [{ ...two, seq: 90 }] }), VETO)
+    assert.equal(verdict({ prior: [{ ...two, seq: 90 }] }), 'effect_policy_open')
   })
 
   it('an anti-forgery cookie on a 2xx / 3xx redemption still vetoes', () => {

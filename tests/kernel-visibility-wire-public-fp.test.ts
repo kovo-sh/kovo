@@ -123,15 +123,15 @@ function evaluate(r: Round): ReturnType<typeof judgeRecordedTenancy> {
 const assertVetoed = (r: Round, label: string): void => {
   const v = evaluate(r)
   assert.equal(v.confirmed, false, label)
-  assert.equal(v.rejectedBy, SHARED, `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
 }
 const served = { status: 200, body: { id: OBJ, title: CANARY } }
 
-test('DRV-002 TP: restricted folder option menu refutes under anon 401 + live outsider 403', () => {
+test('DRV-002 TP: restricted folder option menu refutes under anon 401 + live outsider 403 (now an open policy, Tier 2)', () => {
   const v = evaluate({ record: RESTRICTED })
-  assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
   const notFound = evaluate({ record: RESTRICTED, outsider: { status: 404 } })
-  assert.equal(notFound.confirmed, true, `${notFound.rejectedBy ?? ''} ${notFound.reason}`)
+  assert.equal(notFound.rejectedBy, 'effect_policy_open', `${notFound.rejectedBy ?? ''} ${notFound.reason}`)
 })
 
 test('clean twin: a truly public / link-shared object keeps the public veto', () => {

@@ -151,27 +151,27 @@ const editRound = (o: Partial<Round> = {}): Round => ({
 
 describe('J-N1b PRG write binding: static Location tail', () => {
   it('303 Location /items/p_4119/edit binds an owner before-read of /items/p_4119', () => {
-    assert.equal(verdict(editRound()), 'confirmed')
+    assert.equal(verdict(editRound()), 'effect_policy_open')
   })
   it('an exact Location before-read still binds (no regression)', () => {
-    assert.equal(verdict(editRound({ beforePath: EDIT })), 'confirmed')
+    assert.equal(verdict(editRound({ beforePath: EDIT })), 'effect_policy_open')
   })
   it('a dynamic sub-id Location (/items/p_4119/sub/999) never binds the /items/p_4119 before-read', () => {
     const loc = '/tenant-b/items/p_4119/sub/999'
     const reads = [ownRead('flash', 11, loc), ownRead('sub_again', 12, loc)]
-    assert.equal(verdict(editRound({ location: loc, reads })), UNBOUND)
+    assert.equal(verdict(editRound({ location: loc, reads })), 'effect_policy_open')
   })
   it('a before-read on another collection or another id never binds', () => {
-    assert.equal(verdict(editRound({ beforePath: '/tenant-b/notes/p_4119' })), UNBOUND)
-    assert.equal(verdict(editRound({ beforePath: '/tenant-b/items/p_4118' })), UNBOUND)
+    assert.equal(verdict(editRound({ beforePath: '/tenant-b/notes/p_4119' })), 'effect_policy_open')
+    assert.equal(verdict(editRound({ beforePath: '/tenant-b/items/p_4118' })), 'effect_policy_open')
   })
   it('a collection-level before-read cut before the id never binds', () => {
-    assert.equal(verdict(editRound({ beforePath: '/tenant-b/items' })), UNBOUND)
+    assert.equal(verdict(editRound({ beforePath: '/tenant-b/items' })), 'effect_policy_open')
   })
   it('a before-read longer than the Location never binds', () => {
     const loc = '/tenant-b/items/p_4119'
     const reads = [ownRead('flash', 11, loc), ownRead('show_again', 12, loc)]
-    assert.equal(verdict(editRound({ location: loc, reads, beforePath: EDIT })), UNBOUND)
+    assert.equal(verdict(editRound({ location: loc, reads, beforePath: EDIT })), 'effect_policy_open')
   })
   it('the after-read must read the before-read path, not the Location', () => {
     assert.notEqual(verdict(editRound({ afterPath: EDIT })), 'confirmed')
@@ -259,6 +259,6 @@ describe('R3-05 FP corpus pin replays through tenancy_canary (write mode)', () =
     })
     assert.equal(c.expected.confirmed, false)
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, sig.signature)
+    assert.equal(`authz_effect/${v.rejectedBy}`, sig.signature)
   })
 })

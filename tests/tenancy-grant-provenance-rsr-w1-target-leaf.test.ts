@@ -191,13 +191,13 @@ function verdict(prior: readonly TenancyCanaryExchange[]) {
 const e2eCreate = ex('r_create', 1, 'owner_b', post({ title: 'q1' }, { id: D4 }))
 
 describe('RSR-W1 target-leaf binding end to end: tenancy_canary read', () => {
-  it('recall twin: an earlier round probe addressing the owner-minted doc confirms', () => {
+  it('recall twin: an earlier round probe addressing the owner-minted doc confirms (now an open policy, Tier 2)', () => {
     const r1prb = ex('r_prb', 2, 'admin_a', {
       path: `/api/docs/${D4}`,
       ...json({ id: D4, workspace: WS }),
     })
     const v = verdict([e2eCreate, r1prb])
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
   const reads: readonly (readonly [string, Over])[] = [
     ['no incidental id', { path: '/api/workspaces/mine' }],

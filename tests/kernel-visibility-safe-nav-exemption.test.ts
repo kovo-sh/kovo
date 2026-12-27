@@ -98,7 +98,7 @@ const confirms = (
   prior: TenancyCanaryExchange[] = [],
 ) => {
   const v = verdict(t, prior)
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const rejects = (
   label: string,

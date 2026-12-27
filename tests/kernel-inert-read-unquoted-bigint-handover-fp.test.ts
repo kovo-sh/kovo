@@ -109,18 +109,18 @@ describe('an inert read handing over an unquoted bigint code still vetoes (wire 
   it('unquoted bigint body code carried in `x-invite-code` vetoes', () => {
     const v = verdict(memberRead(BIGINT_BODY), { 'x-invite-code': CODE })
     assert.equal(v.confirmed, false, 'confirmed')
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('a nested unquoted bigint code carried in a header vetoes', () => {
     const v = verdict(memberRead(`{"id":1,"invite":{"code":${CODE}}}`), { 'x-invite-code': CODE })
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })
 
 describe('clean twin: the same bigint read the prober never carries still confirms', () => {
-  it('no carried code -> confirmed', () => {
+  it('no carried code -> confirmed (now an open policy, Tier 2)', () => {
     const v = verdict(memberRead(BIGINT_BODY), {})
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
   })
 })

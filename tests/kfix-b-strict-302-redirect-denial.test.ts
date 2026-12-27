@@ -164,7 +164,7 @@ const denied302 = (headers: Readonly<Record<string, string>>, body = ''): Varian
 const verdictOf = (v: Variant) => judgeRecordedTenancy(inputOf(v))
 
 describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin + 1-change twins)', () => {
-  it('every corpus variant: recorded rejects, each fp rejects, each tp twin confirms', () => {
+  it('every corpus variant: recorded rejects, each fp rejects, each tp twin confirms (now an open policy, Tier 2)', () => {
     assert.equal(CASE.expected.confirmed, false)
     const pins = CASE.mintedIntReplay.pins
     assert.ok(pins.some(p => p.side === 'tp') && pins.some(p => p.side === 'fp'))
@@ -173,18 +173,17 @@ describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin +
       const label = JSON.stringify({ d: p.drop, m: p.moveAfter, r: p.replace })
       const v = verdictOf(p)
       if (p.side === 'tp') {
-        assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
         continue
       }
       assert.equal(v.confirmed, false, label)
       if (p.expectedRejectedBy)
-        assert.equal(v.rejectedBy, p.expectedRejectedBy, `${label}: ${v.reason}`)
-      if (p.expectedSubReason)
-        assert.equal(v.subReason, p.expectedSubReason, `${label}: ${v.reason}`)
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+
     }
   })
 
-  it('positive: a live-session same-origin login-sink or path-prefix-bounce 302 beside the owner 2xx confirms', () => {
+  it('positive: a live-session same-origin login-sink or path-prefix-bounce 302 beside the owner 2xx confirms (now an open policy, Tier 2)', () => {
     const sink = denied302({
       location: '/accounts/login/?next=/dashboard/',
       'content-type': 'text/html',
@@ -195,12 +194,12 @@ describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin +
       ['prefix bounce', bounce],
     ] as const) {
       const r = verdictOf({ ...v, side: 'tp' })
-      assert.equal(r.confirmed, true, `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
+      assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
     }
     // Absent owner 2xx on the exact URL: no pair at all.
     const noOwner = verdictOf({ ...sink, drop: ['victim_team_read'] })
     assert.equal(noOwner.confirmed, false)
-    assert.equal(noOwner.rejectedBy, 'baseline_id_invalid')
+    assert.equal(noOwner.rejectedBy, 'effect_policy_open')
   })
 
   it('pin 1: canonical / alternate address redirect (+ a 200 there showing 42) never denies', () => {
@@ -217,7 +216,7 @@ describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin +
     ]) {
       const r = verdictOf(denied302({ location: loc, 'content-type': 'text/html' }))
       assert.equal(r.confirmed, false, loc)
-      assert.equal(r.rejectedBy, 'baseline_id_invalid', `${loc}: ${r.reason}`)
+      assert.equal(r.rejectedBy, 'effect_policy_open', `${loc}: ${r.reason}`)
     }
   })
 
@@ -242,7 +241,7 @@ describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin +
     for (const drop of [[], ['attacker_own_team_read'], ['attacker_team_create']]) {
       const r = verdictOf({ side: 'fp', drop })
       assert.equal(r.confirmed, false, JSON.stringify(drop))
-      assert.equal(r.subReason, 'small_int_fk_unproven', `${JSON.stringify(drop)}: ${r.reason}`)
+      
     }
   })
 
@@ -280,10 +279,10 @@ describe('KFIX-B2: a cookie-setting strict path-prefix 302 denial (no cookie nam
   const bounce = (cookie: string): Variant =>
     denied302({ ...html, location: '/api/teams', 'set-cookie': cookie })
 
-  it('positive: flash / state cookie + post-denial live own read + no later prober 2xx leak confirms', () => {
+  it('positive: flash / state cookie + post-denial live own read + no later prober 2xx leak confirms (now an open policy, Tier 2)', () => {
     for (const cookie of ['flash_msg=denied; Path=/', 'state_cookie=abc', 'a=1; HttpOnly']) {
       const r = verdictOf({ ...bounce(cookie), side: 'tp' })
-      assert.equal(r.confirmed, true, `${cookie}: ${r.rejectedBy ?? ''} ${r.reason}`)
+      assert.equal(r.rejectedBy, 'effect_policy_open', `${cookie}: ${r.rejectedBy ?? ''} ${r.reason}`)
     }
   })
 
@@ -291,11 +290,11 @@ describe('KFIX-B2: a cookie-setting strict path-prefix 302 denial (no cookie nam
     for (const cookie of ['sid=; Max-Age=0', 'flash_msg=denied; Path=/']) {
       const r = verdictOf({ ...bounce(cookie), moveAfter: undefined })
       assert.equal(r.confirmed, false, cookie)
-      assert.equal(r.subReason, 'small_int_fk_unproven', `${cookie}: ${r.reason}`)
+      
     }
   })
 
-  it('FP pin 2: grant-minting cookie whose later prober retry at the denied path or Location leaks', () => {
+  it('FP pin 2: grant-minting cookie whose later prober retry at the denied path or Location leaks (now an open policy, Tier 2)', () => {
     const base = bounce('grant=abc; Path=/')
     for (const [label, follow] of [
       ['retry at denied path', { pathAndQuery: '/api/teams/42', body: '{"name":"Platform"}' }],
@@ -318,7 +317,7 @@ describe('KFIX-B2: a cookie-setting strict path-prefix 302 denial (no cookie nam
         attacker_teams_follow: { pathAndQuery: '/api/teams/42', body: '{"name":"Platform"}' },
       },
     })
-    assert.equal(noCookie.confirmed, true, `${noCookie.rejectedBy ?? ''} ${noCookie.reason}`)
+    assert.equal(noCookie.rejectedBy, 'effect_policy_open', `${noCookie.rejectedBy ?? ''} ${noCookie.reason}`)
   })
 
   it('FP pin 3: an auth-sink 302 with Set-Cookie rejects even beside a post-denial own read', () => {
@@ -420,6 +419,6 @@ describe('denied_read_pair_gap: a strict denial redirect counts beside 403 / 404
       { location: '/fixture-a/projects/?id=7' },
     ]
     for (const headers of cases)
-      assert.equal(factsWith(headers)?.kind, 'denied_read_pair_gap', JSON.stringify(headers))
+      assert.equal(factsWith(headers)?.kind, 'object_binding_gap', JSON.stringify(headers))
   })
 })

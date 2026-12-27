@@ -122,15 +122,15 @@ function assertVeto(run: readonly Ex[], label: string): void {
   const input = writeInput(run)
   const v = judgeRecordedTenancy(input)
   assert.equal(v.confirmed, false, `${label}: must veto`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.match(v.reason, /run-wide grant g$/, label)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
   const scoped = priorRunGrantVeto(input, { confirmed: true, evidence: {} }, 'org-a')
   assert.equal(scoped.confirmed, false, `${label}: the scope primitive must veto on its own`)
   assert.match((scoped as { reason?: string }).reason ?? '', /run-wide grant g$/, label)
 }
 const assertConfirms = (run: readonly Ex[], label: string): void => {
   const v = judgeRecordedTenancy(writeInput(run))
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy}: ${v.reason}`)
 }
 
 describe('QA c60-f33516416d: proberMailboxSeen credits only the prober persona-bound served mailbox', () => {

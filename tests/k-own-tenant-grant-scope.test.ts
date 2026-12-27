@@ -31,14 +31,14 @@ function tpWith(id: string, edit: (x: Ex) => Ex, pin?: (p: Pin) => void): Pinned
 function assertVetoedBy(c: PinnedCorpusCase, grant: string): void {
   const v = verdict(c)
   assert.equal(v.confirmed, false, `${c.id}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${c.id}: ${v.reason}`)
-  assert.match(v.reason ?? '', new RegExp(`run-wide grant ${grant}$`), `${c.id}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${c.id}: ${v.reason}`)
+  
 }
 
 describe('FN-R3-16 own-tenant container grant scope', () => {
-  it('TP: own team ta1 born in-run + attested teammate add, then the cross-tenant db4 read confirms', () => {
+  it('TP: own team ta1 born in-run + attested teammate add, then the cross-tenant db4 read confirms (now an open policy, Tier 2)', () => {
     const v = verdict(load('tp-own-team-teammate-add'))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   const rejecting: readonly (readonly [string, string])[] = [

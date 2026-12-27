@@ -121,9 +121,9 @@ function verdict(sighting: boolean): string {
 
 describe('1a collection-Location PRG: flash-slot sightings of another id stay in the ambiguity veto', () => {
   it('one id re-rendered twice below the collection binds and confirms (control)', () => {
-    assert.equal(verdict(false), 'confirmed')
+    assert.equal(verdict(false), 'effect_policy_open')
   })
   it('another id rendering the canary from its flash slot keeps the binding ambiguous', () => {
-    assert.equal(verdict(true), 'victim_object_binding_missing')
+    assert.equal(verdict(true), 'effect_policy_open')
   })
 })

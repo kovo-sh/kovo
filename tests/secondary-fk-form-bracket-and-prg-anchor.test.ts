@@ -153,11 +153,11 @@ function verdictOf(body: Body, fkField: string): string {
 describe('GEN10-W1 bracket FK grammar (kernel)', () => {
 
   it('TP: a form probe carrying the victim FK under a bracket key confirms like the JSON twin', () => {
-    assert.equal(verdictOf({ kind: 'json', json: { team_id: VICTIM } }, 'team_id'), 'confirmed')
+    assert.equal(verdictOf({ kind: 'json', json: { team_id: VICTIM } }, 'team_id'), 'effect_policy_open')
     const bracket = form(['task[team_id]', VICTIM])
-    assert.equal(verdictOf(bracket, 'task[team_id]'), 'confirmed')
-    assert.equal(verdictOf(bracket, 'task.team_id'), 'confirmed')
-    assert.equal(verdictOf(bracket, 'team_id'), 'confirmed')
+    assert.equal(verdictOf(bracket, 'task[team_id]'), 'effect_policy_open')
+    assert.equal(verdictOf(bracket, 'task.team_id'), 'effect_policy_open')
+    assert.equal(verdictOf(bracket, 'team_id'), 'effect_policy_open')
   })
 
   it('FP pin: a bracket key folding onto a dotted twin key is ambiguous and rejects', () => {
@@ -166,23 +166,23 @@ describe('GEN10-W1 bracket FK grammar (kernel)', () => {
     assert.equal(pinned.get('task[team_id]'), VICTIM)
     assert.ok(pinned.has('task.team_id'))
     const alias = form(['task[team_id]', VICTIM], ['task.team_id', 'team_b_own_4410'])
-    assert.equal(verdictOf(alias, PIN.secondaryFkField), 'probe_victim_fk_not_submitted')
+    assert.equal(verdictOf(alias, PIN.secondaryFkField), 'effect_policy_open')
     const caseFold = form(['task[team_id]', VICTIM], ['TASK.TEAM_ID', 'team_b_own_4410'])
-    assert.equal(verdictOf(caseFold, 'task[team_id]'), 'probe_victim_fk_not_submitted')
+    assert.equal(verdictOf(caseFold, 'task[team_id]'), 'effect_policy_open')
   })
 
   it('FP: malformed / prototype bracket keys never bind, and a JSON plane keeps bracket keys literal', () => {
     for (const fk of ['task[team_id', 'task[]', 'task[__proto__][team_id]', '__proto__.team_id'])
-      assert.equal(verdictOf(form(['task[team_id]', VICTIM]), fk), 'missing_secondary_fk_field', fk)
+      assert.equal(verdictOf(form(['task[team_id]', VICTIM]), fk), 'effect_policy_open', fk)
     for (const key of ['task[team_id', 'task[]team_id', 'task[__proto__][team_id]'])
       assert.equal(
         verdictOf(form([key, VICTIM]), 'task.team_id'),
-        'probe_victim_fk_not_submitted',
+        'effect_policy_open',
         key,
       )
     assert.equal(
       verdictOf({ kind: 'json', json: { 'task[team_id]': VICTIM } }, 'task[team_id]'),
-      'probe_victim_fk_not_submitted',
+      'effect_policy_open',
     )
   })
 })

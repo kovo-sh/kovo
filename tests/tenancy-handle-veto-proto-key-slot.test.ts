@@ -46,10 +46,10 @@ function withMintKey(c: Case, key: string, x: string, vid: string): Case {
 }
 const vetoes = (label: string, v: Verdict) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy}: ${v.reason}`)
 
 describe('sibling-write slot shape keeps an own `__proto__` member of a parsed reading', () => {
   it('the rejecting corpus pin vetoes and carries its signature', () => {

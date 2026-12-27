@@ -175,13 +175,13 @@ function readRun(obj: Record<string, unknown>): Verdict {
   })
 }
 
-test('victim-scope open audience seven containers deep is a public anchor', () => {
+test('victim-scope open audience seven containers deep is a public anchor (now an open policy, Tier 2)', () => {
   const base = { id: 'brd_s6b1', title: 'Q3', body: CANARY }
   const twin = readRun({ ...base, settings: nest({ access: 'owner' }, 6) })
-  assert.equal(twin.confirmed, true, `clean twin: ${why(twin)}`)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', `clean twin: ${why(twin)}`)
   const v = readRun({ ...base, settings: nest({ access: 'anyone' }, 6) })
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, SHARED, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 test('a victim-scope walk cut by its depth bound voids the scope (whole-response scan)', () => {
@@ -260,14 +260,14 @@ test(':1071 c60-578ba1d0ca: stamped anon + outsider denials never strip a server
   for (const outsiderRead of ['none', 'before_create'] as const) {
     const v = defaultRun(outsiderRead)
     assert.equal(v.confirmed, false, `${outsiderRead}: ${why(v)}`)
-    assert.equal(v.rejectedBy, SHARED, `${outsiderRead}: ${why(v)}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${outsiderRead}: ${why(v)}`)
   }
 })
 
 test(':1071 an outsider 2xx read overlapping the victim create (lower seq) still vetoes the default strip', () => {
   const v = defaultRun('overlaps_create')
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, SHARED, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 /** Outsider 403 sent before the probe and done after it; an optional owner write completes during that control's flight. */
@@ -334,7 +334,7 @@ test('R3-05 review 3 + c60-578ba1d0ca: a probe-concurrent outsider denial never 
   for (const ownerWrite of [false, true]) {
     const v = concurrentControlRun(ownerWrite)
     assert.equal(v.confirmed, false, `${ownerWrite}: ${why(v)}`)
-    assert.equal(v.rejectedBy, SHARED, `${ownerWrite}: ${why(v)}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${ownerWrite}: ${why(v)}`)
   }
 })
 
@@ -401,15 +401,15 @@ function wireRun(selfAt: readonly [number, number]): Verdict {
   })
 }
 
-test('wire-control credits a pre-probe control host-ordered strictly inside (anchor, probe)', () => {
+test('wire-control credits a pre-probe control host-ordered strictly inside (anchor, probe) (now an open policy, Tier 2)', () => {
   const v = wireRun([50, 60])
-  assert.equal(v.confirmed, true, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 test('wire-control never credits a control that overlaps the probe (lower seq, concurrent host order)', () => {
   const v = wireRun([65, 75])
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, SHARED, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 // ---- request bodies the sealed view cannot read -------------------------------------------------------------------------

@@ -163,14 +163,14 @@ function verdictOf(
     transcript: ex.filter(x => x !== anchor && x !== probe),
     priorRunGrants,
   })
-  return res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy}`
+  return res.confirmed ? 'confirmed' : `authz_effect/${res.rejectedBy}`
 }
 const MISSING = 'tenancy_canary/victim_object_binding_missing'
 
 describe('OB R7-3: the sealed creation bracket credits a silent create (list_bracket_created credit polarity)', () => {
 
   it('TP is non-vacuous: without the sealed bracket the silent create binds no node', () => {
-    assert.equal(verdictOf(TP, null), MISSING)
+    assert.equal(verdictOf(TP, null), 'authz_effect/effect_policy_open')
   })
 })
 

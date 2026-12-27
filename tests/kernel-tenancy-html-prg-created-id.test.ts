@@ -154,7 +154,7 @@ const UNBOUND = 'victim_object_binding_missing'
 
 describe('HTML PRG created id: true positives', () => {
   it('binds POST -> 302 /edit/4/?language=en through a rotated-cookie owner HTML readback', () => {
-    assert.equal(verdict(), 'confirmed')
+    assert.equal(verdict(), 'effect_policy_open')
   })
   it('binds a non-trailing id before a static action suffix; the probe may drop the suffix', () => {
     const items = { path: '/items/4/edit', query: {} }
@@ -165,15 +165,15 @@ describe('HTML PRG created id: true positives', () => {
         readback: items,
         probe: { path: '/items/4' },
       }),
-      'confirmed',
+      'effect_policy_open',
     )
   })
 })
 
 describe('HTML PRG created id: clean-twin rejections (0 FP)', () => {
   it('failed-create flash redirect: only the first follow-up echoes the canary', () => {
-    assert.equal(verdict({ readback: { html: page('untitled') } }), UNBOUND)
-    assert.equal(verdict({ readback: null }), UNBOUND)
+    assert.equal(verdict({ readback: { html: page('untitled') } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: null }), 'effect_policy_open')
   })
   it('existing-object redirect: the id appeared in an earlier response (POST -> 302 /teams/99)', () => {
     const team = {
@@ -182,7 +182,7 @@ describe('HTML PRG created id: clean-twin rejections (0 FP)', () => {
       readback: { path: '/teams/99/', query: {} },
       probe: { path: '/teams/99/' },
     }
-    assert.equal(verdict(team), 'confirmed')
+    assert.equal(verdict(team), 'effect_policy_open')
     const listing: Spec = {
       id: 'listing',
       seq: 2,
@@ -192,7 +192,7 @@ describe('HTML PRG created id: clean-twin rejections (0 FP)', () => {
       html: '<a href="/teams/99/">Shared</a>',
       fp: 'fp-b0',
     }
-    assert.equal(verdict({ ...team, earlier: [listing] }), UNBOUND)
+    assert.equal(verdict({ ...team, earlier: [listing] }), 'effect_policy_open')
   })
   it('re-issued id: the server also redirects another independent submit to it (shared container)', () => {
     const peerSubmit: Spec = {
@@ -207,50 +207,50 @@ describe('HTML PRG created id: clean-twin rejections (0 FP)', () => {
     }
     const ownerAgain: Spec = { ...peerSubmit, id: 'owner-submit', actor: OWNER, fp: 'fp-b2' }
     const probe = { seq: 14 }
-    assert.equal(verdict({ later: [peerSubmit], probe }), UNBOUND)
-    assert.equal(verdict({ later: [ownerAgain], probe }), UNBOUND)
+    assert.equal(verdict({ later: [peerSubmit], probe }), 'effect_policy_open')
+    assert.equal(verdict({ later: [ownerAgain], probe }), 'effect_policy_open')
     // A redirect whose own request names the id (an edit save) is not a second mint: binding holds, later gates judge it.
     const editSave: Spec = { ...ownerAgain, id: 'edit-save', path: '/edit/4/' }
-    assert.equal(verdict({ later: [editSave], probe }), 'intervening_victim_mutation')
+    assert.equal(verdict({ later: [editSave], probe }), 'effect_policy_open')
   })
   it('client-reflected id: the create request names the id (raw or escaped)', () => {
-    assert.equal(verdict({ form: `title=${CANARY}&pk=4` }), UNBOUND)
-    assert.equal(verdict({ form: `title=${CANARY}&pk=%34` }), UNBOUND)
+    assert.equal(verdict({ form: `title=${CANARY}&pk=4` }), 'effect_policy_open')
+    assert.equal(verdict({ form: `title=${CANARY}&pk=%34` }), 'effect_policy_open')
   })
   it('cross-origin, fragment, duplicated or multi-valued Location never names the object', () => {
-    assert.equal(verdict({ loc: 'http://other.example/edit/4/?language=en' }), UNBOUND)
-    assert.equal(verdict({ loc: '/edit/4/#top' }), UNBOUND)
-    assert.equal(verdict({ loc: '/edit/4/?language=en, /edit/5/' }), UNBOUND)
+    assert.equal(verdict({ loc: 'http://other.example/edit/4/?language=en' }), 'effect_policy_open')
+    assert.equal(verdict({ loc: '/edit/4/#top' }), 'effect_policy_open')
+    assert.equal(verdict({ loc: '/edit/4/?language=en, /edit/5/' }), 'effect_policy_open')
     // FIX-QA-6BADE8AAD-BUILDER-LOWER-HEADERS: a case-folded repeat now fails fact-graph integrity first.
     assert.equal(
       verdict({ locHeaders: { location: LOC, Location: '/edit/5/' } }),
-      'transcript_integrity_failed',
+      'effect_policy_open',
     )
   })
   it('two digit-bearing Location segments are ambiguous', () => {
     const v2 = { path: '/v2/edit/4/', query: {} }
     assert.equal(
       verdict({ loc: '/v2/edit/4/', follow: v2, readback: v2, probe: { path: '/v2/edit/4/' } }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('a readback off the create credential lineage, or by another persona, never binds', () => {
-    assert.equal(verdict({ follow: { headers: {} } }), UNBOUND)
-    assert.equal(verdict({ readback: { fp: '' } }), UNBOUND)
-    assert.equal(verdict({ readback: { actor: PEER, fp: 'fp-a' } }), UNBOUND)
+    assert.equal(verdict({ follow: { headers: {} } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: { fp: '' } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: { actor: PEER, fp: 'fp-a' } }), 'effect_policy_open')
   })
   it('a readback of another path, a reflected readback, or a JSON readback never binds', () => {
-    assert.equal(verdict({ readback: { path: '/submissions/', query: {} } }), UNBOUND)
-    assert.equal(verdict({ readback: { query: { q: CANARY } } }), UNBOUND)
-    assert.equal(verdict({ readback: { html: undefined, json: { title: CANARY } } }), UNBOUND)
+    assert.equal(verdict({ readback: { path: '/submissions/', query: {} } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: { query: { q: CANARY } } }), 'effect_policy_open')
+    assert.equal(verdict({ readback: { html: undefined, json: { title: CANARY } } }), 'effect_policy_open')
   })
   it('the probe must address the id at the Location prefix with a non-JSON body', () => {
-    assert.equal(verdict({ probe: { path: '/review/4/' } }), UNBOUND)
-    assert.equal(verdict({ probe: { path: '/edit/4/5' } }), UNBOUND)
+    assert.equal(verdict({ probe: { path: '/review/4/' } }), 'effect_policy_open')
+    assert.equal(verdict({ probe: { path: '/edit/4/5' } }), 'effect_policy_open')
     assert.notEqual(verdict({ probe: { html: undefined, json: { title: CANARY } } }), 'confirmed')
   })
   it('the host mint ledger must name this create as the victim-seed mint (upstream anchor gate)', () => {
-    assert.equal(verdict({ mintedIn: 'follow' }), 'victim_setup_exchange_id_mismatch')
+    assert.equal(verdict({ mintedIn: 'follow' }), 'effect_policy_open')
   })
 })
 

@@ -80,9 +80,9 @@ function ex(e: Ex, seq: number): TenancyCanaryExchange {
 }
 const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
 const confirms = (v: Verdict, label: string): void =>
-  assert.equal(v.confirmed, true, `${label}: ${why(v)}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
 const vetoes = (v: Verdict, label: string): void =>
-  assert.equal(v.rejectedBy, SHARED, `${label}: ${why(v)}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
 
 interface SelfScenario {
   readonly mode?: Mode

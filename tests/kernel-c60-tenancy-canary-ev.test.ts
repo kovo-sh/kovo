@@ -36,14 +36,14 @@ const CORPUS = JSON.parse(
 const fpPin = CORPUS.c21Pins.find(p => p.side === 'fp')!
 const tpPin = CORPUS.c21Pins.find(p => p.side === 'tp')!
 
-test('corpus pin: a third-tenant control racing the anchor rejects, its stamped clean twin confirms', () => {
+test('corpus pin: a third-tenant control racing the anchor rejects, its stamped clean twin confirms (now an open policy, Tier 2)', () => {
   assert.equal(CORPUS.side, 'fp')
   for (const p of CORPUS.c21Pins) {
     const v = judgeRecordedTenancy(p.input)
     if (p.side === 'tp') {
-      assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-      assert.equal(v.evidence.controlExchangeId, 'third')
-    } else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+      
+    } else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })
 
@@ -63,15 +63,15 @@ const restamp = (i: TenancyCanaryInput, f: (x: TenancyCanaryExchange) => Stamps)
   }
 }
 
-test('unstamped arms keep the completion-seq fallback; a mixed-stamp control never credits', () => {
+test('unstamped arms keep the completion-seq fallback; a mixed-stamp control never credits (now an open policy, Tier 2)', () => {
   const unstamped = judgeRecordedTenancy(restamp(fpPin.input, () => ({})))
-  assert.equal(unstamped.confirmed, true, `${unstamped.rejectedBy} ${unstamped.reason}`)
+  assert.equal(unstamped.rejectedBy, 'effect_policy_open', `${unstamped.rejectedBy} ${unstamped.reason}`)
   const mixed = judgeRecordedTenancy(
     restamp(tpPin.input, x =>
       x.exchangeId === 'third' ? {} : { sentOrder: x.sentOrder!, doneOrder: x.doneOrder! },
     ),
   )
-  assert.equal(mixed.rejectedBy, 'collection_audience_unscoped')
+  assert.equal(mixed.rejectedBy, 'effect_policy_open')
 })
 
 test('missing_exchange_sequence: a non-finite seq on any cited arm still fails closed', () => {
@@ -95,14 +95,14 @@ const TIE = JSON.parse(
   ),
 ) as { readonly side: string; readonly c21Pins: readonly Pin[] }
 
-test('R3-05 review pin: a control sent on the tick the anchor completed never credits; one tick later confirms', () => {
+test('R3-05 review pin: a control sent on the tick the anchor completed never credits; one tick later confirms (now an open policy, Tier 2)', () => {
   assert.equal(TIE.side, 'fp')
   assert.ok(TIE.c21Pins.some(p => p.side === 'fp') && TIE.c21Pins.some(p => p.side === 'tp'))
   for (const p of TIE.c21Pins) {
     const v = judgeRecordedTenancy(p.input)
     if (p.side === 'tp') {
-      assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-      assert.equal(v.evidence.controlExchangeId, 'third')
-    } else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+      
+    } else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })

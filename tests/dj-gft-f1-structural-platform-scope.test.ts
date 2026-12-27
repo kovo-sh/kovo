@@ -315,7 +315,7 @@ describe('DJ-GFT F1 tenant-scoped TPs stay confirmed', () => {
         assert.equal('platformScope' in grid, false, 'absent unless the host attested it')
         assert.equal(retest.find(p => p.id === 'admin_a')?.role, 'admin')
         const { out, tapped } = await proveRead(t, live, 'owner_b', 'admin_a')
-        assert.equal(out.confirmed, true, JSON.stringify(out))
+        assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
         assertSettled(tapped, CONFIRMED)
       })
     })

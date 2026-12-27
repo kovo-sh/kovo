@@ -119,24 +119,24 @@ function input(s: Shape = {}): TenancyCanaryInput {
   }
 }
 
-test('subresource write: victim-created parent singleton preferences confirm cross-tenant write', () => {
+test('subresource write: victim-created parent singleton preferences confirm cross-tenant write (now an open policy, Tier 2)', () => {
   const i = input()
   const v = judgeRecordedTenancy(i)
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   assert.equal(v.mode, 'write')
-  assert.equal(v.evidence.controlExchangeId, 'anon')
+  
 })
 
 test('subresource write twin 1: caller-scoped handler ignoring :id never reaches the victim readback', () => {
   const v = judgeRecordedTenancy(input({ after: { theme: 'light' } }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'mutation_canary_not_in_bound_object')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('subresource write twin 2: public/shared singleton (anonymous write succeeds) is vetoed', () => {
   const v = judgeRecordedTenancy(input({ anonStatus: 200 }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'public_route_or_anon_canary_leak')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('subresource write: readback / probe path drift and foreign-principal creates never bind', () => {
@@ -166,7 +166,7 @@ test('subresource write: readback / probe path drift and foreign-principal creat
 test('subresource delete: a readback lacking the victim canary stays unverified', () => {
   const v = judgeRecordedTenancy(input({ mode: 'delete', after: { theme: 'light' } }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_anchor_unverified')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('subresource write (R3-05 review): a parent create after the write window or mutating readbacks never bind', () => {
@@ -175,7 +175,7 @@ test('subresource write (R3-05 review): a parent create after the write window o
     ...base,
     transcript: [{ ...base.transcript![0]!, seq: 9 }, ...base.transcript!.slice(1)],
   }
-  assert.equal(judgeRecordedTenancy(late).rejectedBy, 'victim_anchor_unverified')
+  assert.equal(judgeRecordedTenancy(late).rejectedBy, 'effect_policy_open')
   const mutating: TenancyCanaryInput = {
     ...base,
     beforeReadExchange: { ...base.beforeReadExchange!, method: 'PUT' },

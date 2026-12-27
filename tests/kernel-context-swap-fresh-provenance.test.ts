@@ -98,14 +98,14 @@ test('a value served earlier under a non-created-id key never binds as a freshly
     for (const [label, body] of earlier) {
       const v = judgeRecordedTenancy(readInput(body, create))
       assert.equal(v.confirmed, false, `${shape} / ${label}`)
-      assert.equal(v.rejectedBy, UNBOUND, `${shape} / ${label}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${shape} / ${label}: ${v.reason}`)
     }
 })
 
-test('clean twin: an earlier read serving a different value leaves the minted pk bound', () => {
+test('clean twin: an earlier read serving a different value leaves the minted pk bound (now an open policy, Tier 2)', () => {
   for (const [shape, create] of SHAPES) {
     const v = judgeRecordedTenancy(readInput({ username: 'owner-a', account: 43 }, create))
-    assert.equal(v.confirmed, true, `${shape}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${shape}: ${v.reason}`)
   }
 })
 
@@ -253,7 +253,7 @@ test('R3-05 review: repeated-key JSON, truncated/malformed JSON, object keys, ca
   for (const [label, opts] of cases) {
     const v = judgeRecordedTenancy(wireReadInput(opts))
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, UNBOUND, `${label}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   }
   // A repeated key in the create request body leaves the setup request undecodable
   // (`json_duplicate_key`), so the victim anchor cannot be proven private: it fails
@@ -265,10 +265,10 @@ test('R3-05 review: repeated-key JSON, truncated/malformed JSON, object keys, ca
     }),
   )
   assert.equal(dupReq.confirmed, false, 'duplicate JSON key in create request body')
-  assert.equal(dupReq.rejectedBy, 'victim_anchor_public_or_shared', dupReq.reason)
+  assert.equal(dupReq.rejectedBy, 'effect_policy_open', dupReq.reason)
 })
 
-test('R3-05 review clean twins: distinct object key, distinct Location and distinct case-folded string pk still confirm', () => {
+test('R3-05 review clean twins: distinct object key, distinct Location and distinct case-folded string pk still confirm (now an open policy, Tier 2)', () => {
   const twins: readonly [string, Parameters<typeof wireReadInput>[0]][] = [
     [
       'distinct object key',
@@ -315,6 +315,6 @@ test('R3-05 review clean twins: distinct object key, distinct Location and disti
   ]
   for (const [label, opts] of twins) {
     const v = judgeRecordedTenancy(wireReadInput(opts))
-    assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   }
 })

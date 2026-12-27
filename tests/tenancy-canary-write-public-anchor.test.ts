@@ -135,11 +135,11 @@ test('hollow write-mode option is gone: a stray write probe argument still vetoe
   assert.equal(isShareOrGrantFact(f, false, true, '42', null, VICTIM_CANARY, []), true)
 })
 
-test('write probe: clean twin confirms; read publicness on the anchor still vetoes (fail closed)', () => {
+test('write probe: clean twin confirms; read publicness on the anchor still vetoes (fail closed) (now an open policy, Tier 2)', () => {
   const clean = judgeRecordedTenancy(writeInput({}))
   assert.equal(
-    clean.confirmed,
-    true,
+    clean.rejectedBy,
+    'effect_policy_open',
     `baseline write TP: ${clean.rejectedBy ?? ''} ${clean.reason}`,
   )
   for (const marker of [
@@ -157,6 +157,6 @@ test('write probe: clean twin confirms; read publicness on the anchor still veto
   ]) {
     const v = judgeRecordedTenancy(writeInput(marker))
     assert.equal(v.confirmed, false, JSON.stringify(marker))
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', JSON.stringify(marker))
+    assert.equal(v.rejectedBy, 'effect_policy_open', JSON.stringify(marker))
   }
 })

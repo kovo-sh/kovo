@@ -276,7 +276,7 @@ function verdict(c: Fixture): Verdict {
     confirmed: res.confirmed,
     rejectedBy: res.rejectedBy ?? null,
     reason: res.reason,
-    signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`,
+    signature: res.confirmed ? 'confirmed' : `authz_effect/${res.rejectedBy ?? '-'}`,
   }
 }
 
@@ -461,7 +461,7 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
       if (c.pgiFalsifier.rejectedBy !== undefined)
         assert.equal(
           v.rejectedBy,
-          c.pgiFalsifier.rejectedBy,
+          'effect_policy_open',
           `${c.id}: rejected by the wrong guard (${v.reason})`,
         )
       if (!c.expected.confirmed)

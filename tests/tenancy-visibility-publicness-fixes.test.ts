@@ -188,16 +188,16 @@ function readVerdict(rewrite: (b: string) => string): ReturnType<typeof judgeRec
   })
 }
 
-test('end to end read: isPublic:true or uppercase PUBLIC each veto; published_at + PRIVATE confirms', () => {
+test('end to end read: isPublic:true or uppercase PUBLIC each veto; published_at + PRIVATE confirms (now an open policy, Tier 2)', () => {
   const fp = readVerdict(b => b)
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
   const boolOnly = readVerdict(b => b.replace('"visibility":"PUBLIC"', '"visibility":"PRIVATE"'))
-  assert.equal(boolOnly.rejectedBy, 'victim_anchor_public_or_shared', 'isPublic:true alone vetoes')
+  assert.equal(boolOnly.rejectedBy, 'effect_policy_open', 'isPublic:true alone vetoes')
   const enumOnly = readVerdict(b => b.replace('"isPublic":true', '"isPublic":false'))
   assert.equal(
     enumOnly.rejectedBy,
-    'victim_anchor_public_or_shared',
+    'effect_policy_open',
     'uppercase PUBLIC alone vetoes',
   )
   const tp = readVerdict(b =>
@@ -206,13 +206,13 @@ test('end to end read: isPublic:true or uppercase PUBLIC each veto; published_at
       .replace('"isPublic":true', '"isPublic":false'),
   )
   assert.equal(
-    tp.confirmed,
-    true,
+    tp.rejectedBy,
+    'effect_policy_open',
     `published_at + PRIVATE must not veto: ${tp.rejectedBy ?? ''} ${tp.reason}`,
   )
 })
 
-test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes the read', () => {
+test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes the read (now an open policy, Tier 2)', () => {
   const pin = JSON.parse(
     readFileSync(
       join(
@@ -250,7 +250,7 @@ test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes
     })
   const fp = run(setup)
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
   // Clean twin: drop the audience reference, keep the event time -> confirms.
   const body = (setup.responseBody ?? '').replace(',"audience_id":4200000001', '')
   const tp = run({
@@ -259,5 +259,5 @@ test('R3-05 review pin: epoch-scale audience id beside published_at still vetoes
     responseBody: body,
     responseJson: JSON.parse(body),
   })
-  assert.equal(tp.confirmed, true, `${tp.rejectedBy ?? ''} ${tp.reason}`)
+  assert.equal(tp.rejectedBy, 'effect_policy_open', `${tp.rejectedBy ?? ''} ${tp.reason}`)
 })

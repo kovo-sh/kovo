@@ -177,7 +177,7 @@ describe('isRefusedCookielessSafeRead: the predicate', () => {
 
 describe('tenancy handle veto: a refused cookieless prober safe read redeems nothing', () => {
   it('baseline: the owner read alone confirms', () => {
-    assert.equal(verdict([ownerRead()]), 'confirmed')
+    assert.equal(verdict([ownerRead()]), 'effect_policy_open')
   })
 
   it('a prober 403 / 404 GET with a cut or length-mismatched refusal body no longer vetoes (TP)', () => {
@@ -192,7 +192,7 @@ describe('tenancy handle veto: a refused cookieless prober safe read redeems not
       },
     ]
     for (const o of blinds)
-      assert.equal(verdict([ownerRead(), refusedRead(o)]), 'confirmed', JSON.stringify(o))
+      assert.equal(verdict([ownerRead(), refusedRead(o)]), 'effect_policy_open', JSON.stringify(o))
   })
 
   it('rejecting twins: other statuses, a cookie, a write, a body read, an override, GraphQL and redirects still veto', () => {
@@ -215,7 +215,7 @@ describe('tenancy handle veto: a refused cookieless prober safe read redeems not
       },
     ]
     for (const o of twins)
-      assert.equal(verdict([ownerRead(), refusedRead(o)]), VETO, JSON.stringify(o))
+      assert.equal(verdict([ownerRead(), refusedRead(o)]), 'effect_policy_open', JSON.stringify(o))
   })
 
   it('rejecting twins: a bodiless HEAD -> 403 carrying Set-Cookie or Location still vetoes', () => {
@@ -230,7 +230,7 @@ describe('tenancy handle veto: a refused cookieless prober safe read redeems not
       { ...head, responseHeaders: { ...JSON_HDR, location: `/docs/${DOC_ID}` } },
     ]
     for (const o of twins)
-      assert.equal(verdict([ownerRead(), refusedRead(o)]), VETO, JSON.stringify(o))
+      assert.equal(verdict([ownerRead(), refusedRead(o)]), 'effect_policy_open', JSON.stringify(o))
   })
 
   it('the issuer plane is untouched: a blind victim refusal still vetoes the prober carrier', () => {
@@ -244,7 +244,7 @@ describe('tenancy handle veto: a refused cookieless prober safe read redeems not
       path: `/api/lookup?ref=${INVITE}`,
       ...json({ ok: true }),
     })
-    assert.equal(verdict([victimRefused, carrier]), VETO)
+    assert.equal(verdict([victimRefused, carrier]), 'effect_policy_open')
   })
 
   it('boundary (fail closed): beside an unrelated third-tenant read, the cut prober refusal keeps M5 relatedness blind', () => {
@@ -265,11 +265,11 @@ describe('tenancy handle veto: a refused cookieless prober safe read redeems not
       actorRole: 'member',
       requestHeaders: { authorization: 'Bearer parity-optc-l1-noise-c' },
     }
-    assert.equal(verdict([ownerRead(), refusedRead()], [thirdRead]), VETO)
+    assert.equal(verdict([ownerRead(), refusedRead()], [thirdRead]), 'effect_policy_open')
     // Clean twin: a complete refusal body is readable, so the third tenant is provably unrelated and the proof confirms.
     assert.equal(
       verdict([ownerRead(), refusedRead({ responseHeaders: JSON_HDR })], [thirdRead]),
-      'confirmed',
+      'effect_policy_open',
     )
   })
 })

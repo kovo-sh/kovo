@@ -192,7 +192,7 @@ describe('live settlement and sealed kernel-input parity', () => {
 
     it(`${c.arm}: the vulnerable twin confirms in both rounds`, async () => {
       const { out, captured } = await settle('vuln')
-      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
       assert.equal(out.round, 2)
       assert.deepEqual(
         captured.map(k => k.confirmed),

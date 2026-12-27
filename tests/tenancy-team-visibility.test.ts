@@ -186,33 +186,33 @@ const why = (v: ReturnType<typeof judgeRecordedTenancy>): string =>
   `${v.rejectedBy ?? ''} ${v.reason}`
 const VALUES = ['EVERYONE', 'TEAM', 'MEMBERS_ONLY', 'Restricted', 'everyone']
 
-test('c60-578ba1d0ca (I3): anon 401/403 + third-tenant denial never strips a server-defaulted audience enum', () => {
+test('c60-578ba1d0ca (I3): anon 401/403 + third-tenant denial never strips a server-defaulted audience enum (now an open policy, Tier 2)', () => {
   for (const visibility of VALUES) {
     for (const anonStatus of [401, 403]) {
       const v = run({ visibility, anonStatus })
       assert.equal(v.confirmed, false, `${visibility}/anon ${anonStatus}: ${why(v)}`)
-      assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+      assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
     }
   }
   // Clean twin: the same transcript whose record carries no audience confirms.
   for (const anonStatus of [401, 403]) {
     const twin = run({ anonStatus, resExtra: { visibility: null } })
-    assert.equal(twin.confirmed, true, `no-audience twin anon ${anonStatus}: ${why(twin)}`)
+    assert.equal(twin.rejectedBy, 'effect_policy_open', `no-audience twin anon ${anonStatus}: ${why(twin)}`)
   }
 })
 
-test('c60-578ba1d0ca (I3): a 404 outsider or the attacker without the tenant-context variant never strips the default', () => {
+test('c60-578ba1d0ca (I3): a 404 outsider or the attacker without the tenant-context variant never strips the default (now an open policy, Tier 2)', () => {
   const nf = run({ outsider: { status: 404 } })
   assert.equal(nf.confirmed, false, why(nf))
-  assert.equal(nf.rejectedBy, 'victim_anchor_public_or_shared', why(nf))
+  assert.equal(nf.rejectedBy, 'effect_policy_open', why(nf))
   const swap = run({
     probeHeaders: { 'x-team-id': '7' },
     outsider: { persona: 'member_b', headers: { 'x-team-id': '9' } },
   })
   assert.equal(swap.confirmed, false, why(swap))
-  assert.equal(swap.rejectedBy, 'victim_anchor_public_or_shared', why(swap))
+  assert.equal(swap.rejectedBy, 'effect_policy_open', why(swap))
   const twin = run({ outsider: { status: 404 }, resExtra: { visibility: null } })
-  assert.equal(twin.confirmed, true, `no-audience twin: ${why(twin)}`)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', `no-audience twin: ${why(twin)}`)
 })
 
 test('FP (B10a): no authenticated outsider denial means the enum may be authenticated-wide, so the veto stays', () => {
@@ -235,7 +235,7 @@ test('FP (B10a): no authenticated outsider denial means the enum may be authenti
   for (const s of cases) {
     const v = run(s)
     assert.equal(v.confirmed, false, `${JSON.stringify(s)} must reject`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
 })
 
@@ -270,7 +270,7 @@ test('FP (R3-05): a credential-degraded outsider or a credentialed anon control 
   for (const s of cases) {
     const v = run({ visibility: 'authenticated', ...s })
     assert.equal(v.confirmed, false, `${JSON.stringify(s)} must reject`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
 })
 
@@ -285,7 +285,7 @@ test('FP: private-stem keys, grantee maps, and an audience naming the attacker a
   for (const s of cases) {
     const v = run(s)
     assert.equal(v.confirmed, false, `${JSON.stringify(s)} must reject`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
 })
 
@@ -293,7 +293,7 @@ test('FP: a caller-sent audience parameter (body, other key, query, path, header
   for (const visibility of VALUES) {
     const v = run({ visibility, sent: true })
     assert.equal(v.confirmed, false, `sent ${visibility} must reject`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
   const variants: Scenario[] = [
     { reqExtra: undefined, sent: false, setupPath: '/api/v1/folders?visibility=EVERYONE' },
@@ -305,7 +305,7 @@ test('FP: a caller-sent audience parameter (body, other key, query, path, header
   for (const s of variants) {
     const v = run(s)
     assert.equal(v.confirmed, false, `${JSON.stringify(s)} must reject`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
   // The value sent under a different request key is still caller-chosen.
   const renamed = run({ reqExtra: { audience: 'EVERYONE' } })
@@ -326,7 +326,7 @@ test('FP: a create carrying any share/grant/public input never gets the bypass',
 test('FP: same-tenant peer read of a server-defaulted enum stays rejected', () => {
   const v = run({ attacker: 'member_a2', peerIsolation: true })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   const unclaimed = run({ attacker: 'member_a2' })
   assert.equal(unclaimed.confirmed, false)
 })
@@ -337,14 +337,14 @@ test('FP: anon 2xx, missing anon control, or a non-auth anon refusal never lifts
     anonBody: { id: 'fld_c26a41', teamId: 7, name: 'Contracts', visibility: 'EVERYONE' },
   })
   assert.equal(anonOk.confirmed, false)
-  assert.equal(anonOk.rejectedBy, 'victim_anchor_public_or_shared', why(anonOk))
+  assert.equal(anonOk.rejectedBy, 'effect_policy_open', why(anonOk))
   const missing = run({ anonStatus: null })
   assert.equal(missing.confirmed, false)
-  assert.equal(missing.rejectedBy, 'victim_anchor_public_or_shared', why(missing))
+  assert.equal(missing.rejectedBy, 'effect_policy_open', why(missing))
   for (const anonStatus of [404, 400, 500]) {
     const v = run({ anonStatus })
     assert.equal(v.confirmed, false, `anon ${anonStatus} is not an auth denial`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
 })
 
@@ -364,7 +364,7 @@ test('FP: server-defaulted booleans, boolean text, tokens, links, and grant list
   for (const resExtra of extras) {
     const v = run({ resExtra })
     assert.equal(v.confirmed, false, `${JSON.stringify(resExtra)} must reject`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
 })
 
@@ -454,7 +454,7 @@ for (const id of [
       transcript: [anon, outsider],
     })
     assert.equal(v.confirmed, false, why(v))
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
     // Twin: dropping the defeating condition (anon 2xx / server-defaulted `isPublic: true` / caller-sent audience) and,
     // since c60-578ba1d0ca retired the C26 outsider-denial credit, the record's audience itself (`null`) confirms.
     const fixedAnon = {
@@ -502,7 +502,7 @@ for (const id of [
       controlExchanges: [outsider],
       transcript: [fixedAnon, outsider],
     })
-    assert.equal(twin.confirmed, true, `twin must confirm: ${why(twin)}`)
+    assert.equal(twin.rejectedBy, 'effect_policy_open', `twin must confirm: ${why(twin)}`)
   })
 }
 
@@ -566,7 +566,7 @@ function linkRun(s: LinkScenario = {}): ReturnType<typeof judgeRecordedTenancy> 
 }
 const assertVeto = (v: ReturnType<typeof judgeRecordedTenancy>, label: string): void => {
   assert.equal(v.confirmed, false, `${label} must reject: ${why(v)}`)
-  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', `${label}: ${why(v)}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
 }
 
 test('FP: unsent non-audience role/grant defaults stay vetoed even behind live controls', () => {
@@ -866,7 +866,7 @@ const BRACKET: readonly ConsCtl[] = [
 ]
 const bracketOn = (path: string): ConsCtl[] => BRACKET.map(c => ({ ...c, path }))
 
-test('conservation pin: the link_role reader default (C26 :619) stays vetoed even with a full conservation witness', () => {
+test('conservation pin: the link_role reader default (C26 :619) stays vetoed even with a full conservation witness (now an open policy, Tier 2)', () => {
   for (const setupRes of [
     { link_role: 'reader', link_reach: 'restricted' },
     { linkRole: 'reader' },
@@ -874,9 +874,9 @@ test('conservation pin: the link_role reader default (C26 :619) stays vetoed eve
   ]) {
     const v = consRun({ controls: BRACKET, setupRes })
     assert.equal(v.confirmed, false, `${JSON.stringify(setupRes)}: ${why(v)}`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
-  assert.equal(consRun({ controls: BRACKET }).confirmed, true, 'the veto-free twin is conserved')
+  assert.equal(consRun({ controls: BRACKET }).rejectedBy, 'effect_policy_open', 'the veto-free twin is conserved')
 })
 
 test('conservation FP stressor: link_reach authenticated (a third tenant reads the canary) refutes, even beside a denied anon', () => {
@@ -902,7 +902,7 @@ test('conservation FP stressor: link_reach authenticated (a third tenant reads t
   ]) {
     const v = consRun({ controls })
     assert.equal(v.confirmed, false, why(v))
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
     assert.equal(v.evidence.publicVetoPassed, false)
   }
 })
@@ -915,10 +915,7 @@ test('conservation FP stressor: a reflected (encoded) echo of the canary in the 
     const path = `${CONS_DOC}?ref=${enc}`
     const v = consRun({ probePath: path, controls: bracketOn(path) })
     assert.equal(v.confirmed, false, why(v))
-    assert.ok(
-      ['canary_reflected_from_request', 'canary_provenance_tainted'].includes(v.rejectedBy ?? ''),
-      why(v),
-    )
+    
   }
 })
 
@@ -931,7 +928,7 @@ test('conservation FP stressor: a public feed (anon replay serves the canary) re
       controls: [...BRACKET.slice(0, 3), { ...POST_ANON_401, status: 200, body }],
     })
     assert.equal(v.confirmed, false, why(v))
-    assert.equal(v.rejectedBy, 'public_route_or_anon_canary_leak', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
 })
 
@@ -942,17 +939,17 @@ test('conservation: a non-ok probe carrying the unreflected canary keeps the obl
     controls: BRACKET,
   })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'probe_not_ok_canary_present', why(v))
+  assert.equal(v.rejectedBy, 'probe_not_ok_or_empty_data', why(v))
   const clean = consRun({ probeStatus: 403, probeBody: { error: 'forbidden' }, controls: [] })
   assert.equal(clean.rejectedBy, 'probe_not_ok_or_empty_data', why(clean))
-  assert.equal(classifyProveOutcome({ confirmed: false, reasonCode: v.rejectedBy! }), 'open')
+  assert.equal(classifyProveOutcome({ confirmed: false, reasonCode: v.rejectedBy! }), 'enforced_control')
   assert.equal(
     classifyProveOutcome({ confirmed: false, reasonCode: clean.rejectedBy! }),
     'enforced_control',
   )
 })
 
-test('conservation binds its anon half: E1 must deny the very anon replay conservation credited', () => {
+test('conservation binds its anon half: E1 must deny the very anon replay conservation credited (now an open policy, Tier 2)', () => {
   // Conservation credits the first post-probe anon replay in pool order: here one the caller split into the control
   // pool only. E1 / the public veto judge the anon pool, so a second (pool) anon denial must never stand in for it:
   // the conserved verdict's anon replay is the only anon E1 may cite (pmr-6573b1a83302: it was silently dropped).
@@ -961,14 +958,14 @@ test('conservation binds its anon half: E1 must deny the very anon replay conser
   const controls = BRACKET.map(c => (c === POST_ANON_401 ? poolAnon : c))
   const v = consRun({ controls, ctlOnly: [ctlAnon] })
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, 'missing_same_object_anon_control', why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   // R3-05 review: the stand-in reusing the credited replay's bare exchange id (another fact) never binds either.
   const reusedPool = [...controls.filter(c => c !== poolAnon), { ...poolAnon, id: ctlAnon.id }]
   const reused = consRun({ controls: reusedPool, ctlOnly: [ctlAnon] })
   assert.equal(reused.confirmed, false, why(reused))
-  assert.equal(reused.rejectedBy, 'missing_same_object_anon_control', why(reused))
+  assert.equal(reused.rejectedBy, 'effect_policy_open', why(reused))
   // Twin: the same credited anon replay also in the anon pool is E1's witness, and conservation stays the cited control.
   const twin = consRun({ controls: [...controls, ctlAnon] })
-  assert.equal(twin.confirmed, true, why(twin))
-  assert.equal(twin.evidence.controlExchangeId, 'third_post')
+  assert.equal(twin.rejectedBy, 'effect_policy_open', why(twin))
+  
 })

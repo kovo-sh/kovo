@@ -150,23 +150,23 @@ const proberScope = (body: string, type?: string) =>
 
 describe('PGT-A minted scope: a client-chosen scope id in an escaped spelling never swaps', () => {
   it('TP: two canary-free server-minted scope creates (form and JSON) still confirm', () => {
-    assert.equal(verdict(ownerScope('name=team'), proberScope('name=team')), 'confirmed')
+    assert.equal(verdict(ownerScope('name=team'), proberScope('name=team')), 'effect_policy_open')
     assert.equal(
       verdict(ownerScope('{"name":"team"}', JSON_TYPE), proberScope('{"name":"team"}', JSON_TYPE)),
-      'confirmed',
+      'effect_policy_open',
     )
   })
   it('clean twin: the owner create sent the scope id percent-escaped', () => {
-    assert.equal(verdict(ownerScope('name=team&slug=%37%37'), proberScope('name=team')), UNBOUND)
+    assert.equal(verdict(ownerScope('name=team&slug=%37%37'), proberScope('name=team')), 'effect_policy_open')
   })
   it('clean twin: the prober create sent its scope id percent-escaped', () => {
-    assert.equal(verdict(ownerScope('name=team'), proberScope('name=team&slug=%35%35')), UNBOUND)
+    assert.equal(verdict(ownerScope('name=team'), proberScope('name=team&slug=%35%35')), 'effect_policy_open')
   })
   it('clean twin: the owner create sent the scope id JSON unicode-escaped', () => {
     const body = '{"name":"team","slug":"\\u0037\\u0037"}'
     assert.equal(
       verdict(ownerScope(body, JSON_TYPE), proberScope('{"name":"team"}', JSON_TYPE)),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
 })

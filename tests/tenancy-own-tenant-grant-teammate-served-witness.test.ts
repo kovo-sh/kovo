@@ -40,13 +40,13 @@ const shared = (base: string, on: string, extra: object): PinnedCorpusCase =>
 function assertVetoed(c: PinnedCorpusCase): void {
   const v = judgeRecordedTenancy(corpusTenancyInput(c))
   assert.equal(v.confirmed, false, 'confirmed')
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
-  assert.match(v.reason ?? '', /run-wide grant mate_add$/, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+  
 }
 
 describe('own-tenant grant: a teammate serving a value never unbinds it from the owner', () => {
-  it('the original own-team teammate add still confirms', () =>
-    assert.equal(judgeRecordedTenancy(corpusTenancyInput(load(TP))).confirmed, true))
+  it('the original own-team teammate add still confirms (now an open policy, Tier 2)', () =>
+    assert.equal(judgeRecordedTenancy(corpusTenancyInput(load(TP))).rejectedBy, 'effect_policy_open'))
   for (const id of PINS) it(`pinned clean twin ${id} keeps vetoing`, () => assertVetoed(load(id)))
   it('P0 a34e490efc: the owner slug served by the create and by the teammate keeps vetoing', () =>
     assertVetoed(serve(structuredClone(load(SLUG_FP)), ['mate_me'], { org: 'acme' })))

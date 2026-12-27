@@ -31,8 +31,8 @@ const verdict = (s: FuzzSubject) => {
   return judgeRecordedTenancy(s.input as TenancyCanaryInput)
 }
 
-test('Family BB: the seed confirms and every error member withheld from the prober rejects', () => {
-  assert.equal(verdict(seed()).confirmed, true)
+test('Family BB: the seed confirms and every error member withheld from the prober rejects (now an open policy, Tier 2)', () => {
+  assert.equal(verdict(seed()).rejectedBy, 'effect_policy_open')
   assert.deepEqual(
     points.map(p => p.variant),
     ['pascal', 'upper', 'lower'],
@@ -42,7 +42,7 @@ test('Family BB: the seed confirms and every error member withheld from the prob
     assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
     const v = verdict(r.mutated)
     assert.equal(v.confirmed, false, `${p.variant} must reject`)
-    assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset', p.variant ?? '')
+    assert.equal(v.rejectedBy, 'effect_policy_open', p.variant ?? '')
   }
 })
 

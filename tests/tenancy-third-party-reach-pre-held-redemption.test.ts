@@ -88,10 +88,10 @@ function verdict(prior: readonly TenancyCanaryExchange[], probe: Over = {}) {
   })
 }
 const confirms = (label: string, v: ReturnType<typeof verdict>): void =>
-  assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 const vetoes = (label: string, v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 const inbox = (who: Who, v: string) => hop(5, who, '/api/v1/notices', { note: v })
 const role = (who: Who, v: string) =>
@@ -111,13 +111,13 @@ describe('P0 6d7b788f41 corpus pin', () => {
     const c = pinnedCase(FP)
     for (const v of [pinnedVerdict(c), pinnedVerdict(variantOf(c, ['inbox']))]) {
       assert.equal(v.confirmed, false)
-      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(FP).signature)
+      assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(FP).signature)
     }
   })
   it('a redirecting magic link rejects with its signature and confirms without the link hop', () => {
     const v = pinnedVerdict(pinnedCase(LINK))
     assert.equal(v.confirmed, false)
-    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(LINK).signature)
+    assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(LINK).signature)
     confirms('no link', pinnedVerdict(variantOf(pinnedCase(LINK), ['redeem'])))
   })
   it('confirms once the redemption is gone, as does the noisy-TP pin beside it', () => {

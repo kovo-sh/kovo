@@ -205,7 +205,7 @@ test('end to end: a post-probe owner read carrying the key rejects the canary as
     transcript: [...r.pre, ...r.rest],
   })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, SHARED, `${v.rejectedBy ?? ''} ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
 })
 
 test('end to end: a pre-probe run-wide key issuer still rejects the canary as anchor public or shared', () => {
@@ -230,5 +230,5 @@ test('end to end: a pre-probe run-wide key issuer still rejects the canary as an
     transcript: [...r.pre, ...r.rest],
   })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, SHARED, `${v.rejectedBy ?? ''} ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
 })

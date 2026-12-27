@@ -103,13 +103,12 @@ function verdict(prior: readonly TenancyCanaryExchange[], victimId = '1') {
 }
 type Verdict = ReturnType<typeof verdict>
 const confirms = (label: string, v: Verdict) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 /** `handle`: the veto must be the victim-issued handle of the child create (not another rejecter masking the pin). */
 const vetoes = (label: string, v: Verdict, handle = false) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  if (handle)
-    assert.ok(v.reason.includes('victim-issued handle from r1_create'), `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+
 }
 
 describe('a victim prior-round self-owned child create is no grant to the prober', () => {

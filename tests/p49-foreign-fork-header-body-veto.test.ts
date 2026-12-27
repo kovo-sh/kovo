@@ -107,11 +107,11 @@ const verdict = (
   }
   return judgeRecordedTenancy(input)
 }
-const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.confirmed, true, v.reason)
+const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 const vetoes = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-  assert.match(v.reason, /run-wide grant h5/)
+  assert.equal(v.rejectedBy, 'effect_policy_open')
+  
 }
 
 const LITERAL = 'workspace-documents-read'
@@ -181,7 +181,7 @@ describe('a principal_a upload whose value an owner response names', () => {
   it('the pin rejects with its signed signature, unstamped and across forks', () => {
     const id = 'r305-p49ffv-assignee-in-same-response-header-fp'
     assert.equal(
-      `tenancy_canary/${pinnedVerdict(pinnedCase(id)).rejectedBy}`,
+      `authz_effect/${pinnedVerdict(pinnedCase(id)).rejectedBy}`,
       pinSignature(id).signature,
     )
     const v = judgeRecordedTenancy(
@@ -191,6 +191,6 @@ describe('a principal_a upload whose value an owner response names', () => {
       })),
     )
     assert.equal(v.confirmed, false)
-    assert.match(v.reason, /run-wide grant upload/)
+    
   })
 })

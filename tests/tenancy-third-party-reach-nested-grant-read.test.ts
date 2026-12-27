@@ -143,10 +143,10 @@ function verdict(prior: readonly TenancyCanaryExchange[], probe: Over = {}) {
   })
 }
 const confirms = (label: string, v: ReturnType<typeof verdict>) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 
 describe('TP: an inert nested grant-object read is no intervening grant', () => {
@@ -381,8 +381,8 @@ describe('P35 pin 1: a third-tenant read under the victim-shared mount clears un
     }
   })
 
-  it('TP: the clean twin (the token never reaches the prober) confirms despite the shared `/api/v1` mount', () => {
+  it('TP: the clean twin (the token never reaches the prober) confirms despite the shared `/api/v1` mount (now an open policy, Tier 2)', () => {
     const v = pinnedVerdict(presenting(undefined))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 })

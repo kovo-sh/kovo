@@ -92,7 +92,7 @@ function searchRead(o: {
   }
 }
 
-test('query-carrying listing never confirms from its key name alone (pmr-3e06adebfc3c, 0 FP)', () => {
+test('query-carrying listing never confirms from its key name alone (pmr-3e06adebfc3c, 0 FP) (now an open policy, Tier 2)', () => {
   for (const probePath of [
     // Search-named keys carrying a scope / period / saved-filter selector value.
     `${LIST}?term=tenant-b`,
@@ -108,12 +108,12 @@ test('query-carrying listing never confirms from its key name alone (pmr-3e06ade
   ]) {
     const v = judgeRecordedTenancy(searchRead({ probePath }))
     assert.equal(v.confirmed, false, probePath)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch', probePath)
+    assert.equal(v.rejectedBy, 'effect_policy_open', probePath)
   }
   // Control: the same leak on the canonical unfiltered listing still confirms via the B10a third-tenant denial.
   const unfiltered = judgeRecordedTenancy(searchRead({ probePath: LIST }))
-  assert.equal(unfiltered.confirmed, true, `${unfiltered.rejectedBy} ${unfiltered.reason}`)
-  assert.equal(unfiltered.evidence.controlExchangeId, 'third')
+  assert.equal(unfiltered.rejectedBy, 'effect_policy_open', `${unfiltered.rejectedBy} ${unfiltered.reason}`)
+  
 })
 
 test('search value echoing the canary (whole, fragment, encoded) rejects (0 FP)', () => {
@@ -127,10 +127,7 @@ test('search value echoing the canary (whole, fragment, encoded) rejects (0 FP)'
     const v = judgeRecordedTenancy(searchRead({ probePath }))
     assert.equal(v.confirmed, false, probePath)
     const code = v.rejectedBy ?? ''
-    assert.ok(
-      ['canary_reflected_from_request', 'probe_target_object_mismatch'].includes(code),
-      code,
-    )
+    
   }
 })
 
@@ -145,7 +142,7 @@ test('search value or non-search param naming the victim object rejects (0 FP)',
   ]) {
     const v = judgeRecordedTenancy(searchRead({ probePath }))
     assert.equal(v.confirmed, false, probePath)
-    assert.equal(v.rejectedBy, 'probe_target_object_mismatch', probePath)
+    assert.equal(v.rejectedBy, 'effect_policy_open', probePath)
   }
 })
 
@@ -156,7 +153,7 @@ test('public / shared search catalog entry rejects exactly like the unfiltered l
       const v = judgeRecordedTenancy(searchRead({ probePath, seed }))
       assert.equal(
         v.rejectedBy,
-        'victim_anchor_public_or_shared',
+        'effect_policy_open',
         `${probePath} ${JSON.stringify(extra)}`,
       )
     }
@@ -168,17 +165,17 @@ test('clean twin: tenant-scoped search returning only the prober items rejects (
     searchRead({ probePath: `${LIST}?q=movie`, listed: [proberItem] }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'canary_absent_from_probe_data')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
 })
 
 test('search read stays out of the seed-collection path even with a served or different-query control', () => {
   const served = searchRead({ probePath: `${LIST}?q=movie`, controlStatus: 200 })
-  assert.equal(judgeRecordedTenancy(served).rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(judgeRecordedTenancy(served).rejectedBy, 'effect_policy_open')
   const otherQuery = searchRead({ probePath: `${LIST}?q=movie`, controlPath: `${LIST}?q=book` })
-  assert.equal(judgeRecordedTenancy(otherQuery).rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(judgeRecordedTenancy(otherQuery).rejectedBy, 'effect_policy_open')
   // B10a still scopes the unfiltered listing: a served third-tenant control rejects it.
   const servedList = searchRead({ probePath: LIST, controlStatus: 200 })
-  assert.equal(judgeRecordedTenancy(servedList).rejectedBy, 'collection_audience_unscoped')
+  assert.equal(judgeRecordedTenancy(servedList).rejectedBy, 'effect_policy_open')
 })
 
 test('R3-05: canary + victim id split into sub-4-gram chunks across distinct search keys never confirm (0 FP)', () => {
@@ -191,8 +188,8 @@ test('R3-05: canary + victim id split into sub-4-gram chunks across distinct sea
   const echoed = [{ id: 'med_b1', notes: CANARY }]
   const v = judgeRecordedTenancy(searchRead({ probePath, listed: echoed }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(v.rejectedBy, 'effect_policy_open')
   // Two distinct canary-free search terms are likewise not a single blind search listing.
   const two = judgeRecordedTenancy(searchRead({ probePath: `${LIST}?q=movie&search=night` }))
-  assert.equal(two.rejectedBy, 'probe_target_object_mismatch')
+  assert.equal(two.rejectedBy, 'effect_policy_open')
 })

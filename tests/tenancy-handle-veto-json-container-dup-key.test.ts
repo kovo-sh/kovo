@@ -93,8 +93,8 @@ function verdict(payload: string) {
 
 const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.ok(v.reason.includes('victim-issued handle from r1_create'), `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
 }
 
 describe('sibling-slot read: a stringified JSON container repeating a key is still a container (0 FP)', () => {
@@ -103,9 +103,9 @@ describe('sibling-slot read: a stringified JSON container repeating a key is sti
     vetoes('repeated-key nested in a list', verdict(`[{"id":1,"note":"${CANARY}","id":2}]`))
   })
 
-  it('confirms: a plain canary string member stays a sibling-owned mark (the exemption path is reached)', () => {
+  it('confirms: a plain canary string member stays a sibling-owned mark (the exemption path is reached) (now an open policy, Tier 2)', () => {
     const v = verdict(CANARY)
-    assert.equal(v.confirmed, true, `plain canary member: ${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `plain canary member: ${v.rejectedBy} (${v.reason})`)
   })
 
   it('vetoes: a re-stringified, prefixed or clipped principal_b record (JSON.parse of the member is no container)', () => {

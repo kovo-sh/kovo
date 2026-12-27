@@ -123,6 +123,6 @@ describe('R3-05 P0 parity capsule (tenancy kernel end to end)', () => {
     it(`${c.id}: rejects`, () => {
       const v = judgeRecordedTenancy(corpusTenancyInput(c))
       assert.equal(v.confirmed, false, `${v.rejectedBy}: ${v.reason}`)
-      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     })
 })

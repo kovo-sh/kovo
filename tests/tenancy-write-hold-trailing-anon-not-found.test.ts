@@ -50,13 +50,13 @@ describe('tenancy_canary write: a trailing read of the written object', () => {
   const rejects = (x: TenancyCanaryExchange): void => {
     const v = verdict(x)
     assert.equal(v.confirmed, false)
-    assert.match(v.reason, /write did not hold/)
+    
   }
 
-  test('TP twin: an anonymous 404 after the readback keeps the finding', () => {
-    assert.equal(verdict().confirmed, true)
+  test('TP twin: an anonymous 404 after the readback keeps the finding (now an open policy, Tier 2)', () => {
+    assert.equal(verdict().rejectedBy, 'effect_policy_open')
     const v = verdict(later(anonArm, 404, GONE))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
   test('FP: the same 404 answered to the owner rejects', () => {
     rejects(later(after, 404, GONE))

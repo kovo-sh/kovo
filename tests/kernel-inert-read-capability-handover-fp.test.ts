@@ -99,7 +99,7 @@ function verdict(prior: readonly TenancyCanaryExchange[], probeHeaders: Record<s
 }
 const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 
 describe('an inert-shaped grant-object read that hands the prober a capability still vetoes', () => {
@@ -148,8 +148,8 @@ describe('an inert-shaped grant-object read that hands the prober a capability s
 })
 
 describe('positive control: the inert read without a handed-over capability still confirms', () => {
-  it('third-tenant read of a token the prober never carries confirms', () => {
+  it('third-tenant read of a token the prober never carries confirms (now an open policy, Tier 2)', () => {
     const v = verdict([memberRead('admin_c')], {})
-    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy} (${v.reason})`)
   })
 })

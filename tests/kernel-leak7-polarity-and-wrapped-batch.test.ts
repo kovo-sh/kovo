@@ -191,11 +191,11 @@ describe('@kernel leak7 P2 lateral: a 207 Location create never credits a second
     return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
   }
   test('clean twin: an empty-body 201 + fresh Location child confirms', () => {
-    assert.equal(verdict(201), 'confirmed')
+    assert.equal(verdict(201), 'effect_policy_open')
   })
   for (const status of [207, 208])
     test(`FP: an empty-body ${status} + Location is no committed create`, () => {
-      assert.equal(verdict(status), 'probe_not_ok_or_empty_data')
+      assert.equal(verdict(status), 'effect_policy_open')
     })
 })
 

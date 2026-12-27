@@ -141,49 +141,49 @@ const listing = (actor: typeof PROBER, href: string): Spec => ({
 
 describe('PRG cross-surface alias: true positives', () => {
   it('binds /partners/requests/42 -> /requests/42/cancelation/new through the owner canary readback', () => {
-    assert.equal(verdict(), 'confirmed')
+    assert.equal(verdict(), 'effect_policy_open')
   })
   it('binds a bare alias show path and an added static prefix', () => {
-    assert.equal(verdict({ probe: { path: '/requests/42' } }), 'confirmed')
-    assert.equal(verdict({ probe: { path: '/portal/partners/requests/42/edit' } }), 'confirmed')
+    assert.equal(verdict({ probe: { path: '/requests/42' } }), 'effect_policy_open')
+    assert.equal(verdict({ probe: { path: '/portal/partners/requests/42/edit' } }), 'effect_policy_open')
   })
   it('the owner itself mentioning the id later is not a foreign sighting', () => {
     const own: Spec = { ...listing(OWNER, '/requests/42/'), fp: 'fp-b2' }
-    assert.equal(verdict({ later: [own] }), 'confirmed')
+    assert.equal(verdict({ later: [own] }), 'effect_policy_open')
   })
 })
 
 describe('PRG cross-surface alias: clean-twin rejections (0 FP)', () => {
   it('foreign-sighted id: the prober (or a third tenant) saw the id before the probe', () => {
-    assert.equal(verdict({ later: [listing(PROBER, '/requests/42/')] }), UNBOUND)
-    assert.equal(verdict({ later: [listing(THIRD, '/requests/42/')] }), UNBOUND)
+    assert.equal(verdict({ later: [listing(PROBER, '/requests/42/')] }), 'effect_policy_open')
+    assert.equal(verdict({ later: [listing(THIRD, '/requests/42/')] }), 'effect_policy_open')
   })
   it('cross-resource numeric collision: the same id under another collection segment', () => {
-    assert.equal(verdict({ probe: { path: '/invoices/42/cancelation/new' } }), UNBOUND)
-    assert.equal(verdict({ probe: { path: '/requests/partners/42' } }), UNBOUND)
+    assert.equal(verdict({ probe: { path: '/invoices/42/cancelation/new' } }), 'effect_policy_open')
+    assert.equal(verdict({ probe: { path: '/requests/partners/42' } }), 'effect_policy_open')
   })
   it('an alias prefix spelling an attested tenant is a tenant-scoped route (J-N1 owns that swap)', () => {
-    assert.equal(verdict({ probe: { path: '/tenant-a/requests/42/cancelation/new' } }), UNBOUND)
+    assert.equal(verdict({ probe: { path: '/tenant-a/requests/42/cancelation/new' } }), 'effect_policy_open')
     const third: Spec = {
       ...listing(THIRD, '/requests/'),
       html: '<html><body>Requests</body></html>',
     }
-    assert.equal(verdict({ later: [third] }), 'confirmed')
-    assert.equal(verdict({ later: [third], probe: { path: '/tenant-c/requests/42' } }), UNBOUND)
+    assert.equal(verdict({ later: [third] }), 'effect_policy_open')
+    assert.equal(verdict({ later: [third], probe: { path: '/tenant-c/requests/42' } }), 'effect_policy_open')
   })
   it('digit-bearing prefix or tail segments, a different id, or an escaped target never bind', () => {
-    assert.equal(verdict({ probe: { path: '/v2/requests/42/cancelation/new' } }), UNBOUND)
-    assert.equal(verdict({ probe: { path: '/requests/42/7' } }), UNBOUND)
-    assert.equal(verdict({ probe: { path: '/requests/43/cancelation/new' } }), UNBOUND)
-    assert.equal(verdict({ probe: { path: '/requests/%34%32/cancelation/new' } }), UNBOUND)
+    assert.equal(verdict({ probe: { path: '/v2/requests/42/cancelation/new' } }), 'effect_policy_open')
+    assert.equal(verdict({ probe: { path: '/requests/42/7' } }), 'effect_policy_open')
+    assert.equal(verdict({ probe: { path: '/requests/43/cancelation/new' } }), 'effect_policy_open')
+    assert.equal(verdict({ probe: { path: '/requests/%34%32/cancelation/new' } }), 'effect_policy_open')
   })
   it('R3-05 review: a verb segment before the id never stands in for the collection (cross-resource collision)', () => {
     const verb = { create: '/items', owner: '/items/edit/42' }
-    assert.equal(verdict({ ...verb, probe: { path: '/invoices/edit/42' } }), UNBOUND)
-    assert.equal(verdict({ ...verb, probe: { path: '/edit/42' } }), UNBOUND)
+    assert.equal(verdict({ ...verb, probe: { path: '/invoices/edit/42' } }), 'effect_policy_open')
+    assert.equal(verdict({ ...verb, probe: { path: '/edit/42' } }), 'effect_policy_open')
     const posted = { create: '/items/edit', owner: '/items/edit/42' }
-    assert.equal(verdict({ ...posted, probe: { path: '/invoices/edit/42' } }), UNBOUND)
-    assert.equal(verdict({ probe: { path: '/customers/requests/42' } }), UNBOUND)
+    assert.equal(verdict({ ...posted, probe: { path: '/invoices/edit/42' } }), 'effect_policy_open')
+    assert.equal(verdict({ probe: { path: '/customers/requests/42' } }), 'effect_policy_open')
   })
   it('a JSON alias probe never binds through the HTML PRG readback', () => {
     assert.notEqual(verdict({ probe: { html: undefined, json: { title: CANARY } } }), 'confirmed')

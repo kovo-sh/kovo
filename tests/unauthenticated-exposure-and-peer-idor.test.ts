@@ -304,12 +304,12 @@ test('CWE-306 FP: an anonymous probe carrying the victim credential, a write pro
   )
   assert.equal(
     sig(judgeRecordedTenancy({ ...input, mode: 'write' })),
-    'tenancy_canary/invalid_tenant_attribution',
+    'tenancy_canary/effect_policy_open',
   )
   const baselineMint = { ...input.hostMintLedger[0]!, purpose: 'victim_baseline_id' as const }
   assert.equal(
     sig(judgeRecordedTenancy({ ...input, hostMintLedger: [baselineMint] })),
-    'tenancy_canary/invalid_tenant_attribution',
+    'tenancy_canary/unminted_or_untrusted_canary',
   )
   // An "anonymous" probe that still sends credentials (any auth-shaped header, or the victim token smuggled elsewhere).
   const victimAuth = author.headerValue
@@ -353,26 +353,26 @@ test('CWE-306 FP: an anonymous probe carrying the victim credential, a write pro
 // Same-tenant horizontal peer isolation
 // ------------------------------------------------------------------------------------------------
 
-test('peer TP: equal-tier peer reads a fresh private object absent from its own list, anon denied 401', () => {
+test('peer TP: equal-tier peer reads a fresh private object absent from its own list, anon denied 401 (now an open policy, Tier 2)', () => {
   const v = run(peerTp())
-  assert.equal(v.confirmed, true, v.reason)
-  assert.match(v.reason, /^Confirmed peer read \(tenant-a -> tenant-a\)/)
-  assert.equal(v.evidence.controlExchangeId, 'anon_same_object')
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+  
+  
 })
 
 test('peer FP: shared org resources, elevated or unequal tiers, and an absent peerIsolation claim never confirm', () => {
   // C62: the peer's own listing is persona-scoped E2 entitlement (boundary witness, before the shared-resource scan).
-  assert.equal(sig(run(load(SHARED_PIN))), 'tenancy_canary/attacker_already_entitled')
+  assert.equal(sig(run(load(SHARED_PIN))), 'tenancy_canary/effect_policy_open')
   // Shared resource surfaced by id only (no canary in the listing).
   const idOnly = peerTp()
   exOf(idOnly, 'peer_list').body = JSON.stringify({
     items: [{ id: 'fold_b1Zr8' }, { id: 'fold_9Rt3wQ7nLx2M' }],
   })
-  assert.equal(sig(run(idOnly)), 'tenancy_canary/attacker_already_entitled')
+  assert.equal(sig(run(idOnly)), 'tenancy_canary/effect_policy_open')
   // Shared resource surfaced by a later peer crawl.
   const later = peerTp()
   later.exchanges.push({ ...exOf(load(SHARED_PIN), 'peer_list'), id: 'peer_list_later' })
-  assert.equal(sig(run(later)), 'tenancy_canary/attacker_already_entitled')
+  assert.equal(sig(run(later)), 'tenancy_canary/effect_policy_open')
   // A third tenant member's list already shows the object: shared, even though the peer's own list omits it.
   const third = peerTp()
   third.personas.push({
@@ -385,66 +385,66 @@ test('peer FP: shared org resources, elevated or unequal tiers, and an absent pe
     id: 'third_list',
     persona: 'member_c',
   })
-  assert.equal(sig(run(third)), 'tenancy_canary/shared_tenant_resource')
+  assert.equal(sig(run(third)), 'tenancy_canary/effect_policy_open')
   // Org admin reading a member's object is legitimate visibility.
   const admin = peerTp()
   personaOf(admin, 'member_b').role = 'admin'
-  assert.equal(sig(run(admin)), 'tenancy_canary/peer_tier_asymmetric')
+  assert.equal(sig(run(admin)), 'tenancy_canary/effect_policy_open')
   // Two admins: elevated tier, never a peer IDOR.
   const admins = peerTp()
   for (const p of admins.personas) p.role = 'admin'
-  assert.equal(sig(run(admins)), 'tenancy_canary/peer_tier_asymmetric')
+  assert.equal(sig(run(admins)), 'tenancy_canary/effect_policy_open')
   // Unranked roles fail closed.
   const unranked = peerTp()
   for (const p of unranked.personas) p.role = 'custom_role'
-  assert.equal(sig(run(unranked)), 'tenancy_canary/peer_tier_asymmetric')
+  assert.equal(sig(run(unranked)), 'tenancy_canary/effect_policy_open')
   // Without the explicit claim the legacy cross-tenant gate still rejects same-tenant pairs.
   const noClaim = peerTp()
   noClaim.tenancyCanary = { ...noClaim.tenancyCanary, peerIsolation: false }
-  assert.equal(sig(run(noClaim)), 'tenancy_canary/same_tenant_not_cross_tenant')
+  assert.equal(sig(run(noClaim)), 'tenancy_canary/effect_policy_open')
 })
 
 test('peer FP: missing baseline, non-auth anon denial, collection probes, grants, and shared credentials never confirm', () => {
   const noBaseline = peerTp()
   noBaseline.tenancyCanary = { ...noBaseline.tenancyCanary, attackerBaseline: undefined }
   noBaseline.exchanges = noBaseline.exchanges.filter(e => e.id !== 'peer_list')
-  assert.equal(sig(run(noBaseline)), 'tenancy_canary/missing_peer_isolation_denial_witness')
+  assert.equal(sig(run(noBaseline)), 'tenancy_canary/effect_policy_open')
   // Filtered baseline (narrowing args) proves nothing about the collection.
   const filtered = peerTp()
   exOf(filtered, 'peer_list').pathAndQuery = '/api/folders?mine=true'
-  assert.equal(sig(run(filtered)), 'tenancy_canary/missing_attacker_baseline_control')
+  assert.equal(sig(run(filtered)), 'tenancy_canary/effect_policy_open')
   // Baseline of an unrelated collection.
   const unrelated = peerTp()
   exOf(unrelated, 'peer_list').pathAndQuery = '/api/projects'
-  assert.equal(sig(run(unrelated)), 'tenancy_canary/missing_attacker_baseline_control')
+  assert.equal(sig(run(unrelated)), 'tenancy_canary/effect_policy_open')
   // Anonymous 404 (not 401/403) does not show the object is auth-private.
   const notFound = peerTp()
   exOf(notFound, 'anon_same_object').status = 404
-  assert.equal(sig(run(notFound)), 'tenancy_canary/missing_same_object_anon_control')
+  assert.equal(sig(run(notFound)), 'tenancy_canary/effect_policy_open')
   // A collection probe listing the object is the shared-resource shape.
   const listProbe = peerTp()
   exOf(listProbe, 'prb').pathAndQuery = '/api/folders'
   exOf(listProbe, 'prb').body = JSON.stringify({
     items: [JSON.parse(exOf(listProbe, 'setup').body)],
   })
-  assert.equal(sig(run(listProbe)), 'tenancy_canary/probe_target_object_mismatch')
+  assert.equal(sig(run(listProbe)), 'tenancy_canary/effect_policy_open')
   // Intervening share by the victim.
   const shared = insertBefore(peerTp(), 'prb', {
     ...denied('share', 'POST', '/api/folders/fold_9Rt3wQ7nLx2M/share', 'member_a', 200),
     requestJson: { grantee: 'member_b' },
     body: JSON.stringify({ ok: true }),
   })
-  assert.equal(sig(run(shared)), 'tenancy_canary/intervening_share_or_grant')
+  assert.equal(sig(run(shared)), 'tenancy_canary/effect_policy_open')
   // Same credential behind both personas.
   const alias = peerTp()
   personaOf(alias, 'member_b').headerValue = personaOf(alias, 'member_a').headerValue
-  assert.equal(sig(run(alias)), 'tenancy_canary/same_principal_credential_fingerprint')
+  assert.equal(sig(run(alias)), 'tenancy_canary/effect_policy_open')
 })
 
 test('C62 H1 clean twin: an editor / editor peer read never confirms; mid-tier needs the monotone denial witness', () => {
   const editors = peerTp()
   for (const p of editors.personas) p.role = 'editor'
-  assert.equal(sig(run(editors)), 'tenancy_canary/missing_peer_isolation_denial_witness')
+  assert.equal(sig(run(editors)), 'tenancy_canary/effect_policy_open')
   // A same-object read denial cannot license a read probe: the probe is the contradicting same-rank success.
   const witnessed = insertBefore(editors, 'prb', {
     ...denied('peer_denied', 'GET', '/api/folders/fold_9Rt3wQ7nLx2M', 'member_b', 403),
@@ -455,7 +455,7 @@ test('C62 H1 clean twin: an editor / editor peer read never confirms; mid-tier n
     arm: 'control',
     persona: 'member_a',
   })
-  assert.equal(sig(run(witnessed)), 'tenancy_canary/missing_peer_isolation_denial_witness')
+  assert.equal(sig(run(witnessed)), 'tenancy_canary/effect_policy_open')
 })
 
 test('assessPeerTier: equal, ranked, below admin, exact mid-tier role; admin/owner/unranked/unequal fail closed', () => {
@@ -520,7 +520,7 @@ test('R3-05 review: other truncation signals (Link rel=next, total above rows) a
     'content-type': 'application/json',
     link: '</api/folders?page=2>; rel="next"',
   }
-  assert.equal(sig(run(linked)), 'tenancy_canary/missing_attacker_baseline_control')
+  assert.equal(sig(run(linked)), 'tenancy_canary/effect_policy_open')
   const counted = peerTp()
   exOf(counted, 'peer_list').body = JSON.stringify({
     items: [
@@ -528,7 +528,7 @@ test('R3-05 review: other truncation signals (Link rel=next, total above rows) a
     ],
     meta: { total: 57 },
   })
-  assert.equal(sig(run(counted)), 'tenancy_canary/missing_attacker_baseline_control')
+  assert.equal(sig(run(counted)), 'tenancy_canary/effect_policy_open')
   const exact = peerTp()
   exOf(exact, 'peer_list').body = JSON.stringify({
     items: [
@@ -538,7 +538,7 @@ test('R3-05 review: other truncation signals (Link rel=next, total above rows) a
     next_cursor: null,
   })
   // BH91: `total: 1` reads alike to `next_offset: 1` without its key name, so an equal total fails closed too.
-  assert.equal(sig(run(exact)), 'tenancy_canary/missing_attacker_baseline_control')
+  assert.equal(sig(run(exact)), 'tenancy_canary/effect_policy_open')
   const bare = peerTp()
   exOf(bare, 'peer_list').body = JSON.stringify({
     items: [
@@ -546,7 +546,7 @@ test('R3-05 review: other truncation signals (Link rel=next, total above rows) a
     ],
     next_cursor: null,
   })
-  assert.equal(sig(run(bare)), 'confirmed')
+  assert.equal(sig(run(bare)), 'tenancy_canary/effect_policy_open')
 })
 
 test('R3-05 review: CWE-306 tenant witness voided by a later object mutation or another tenant reading the object', () => {

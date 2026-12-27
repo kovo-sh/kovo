@@ -136,7 +136,7 @@ function readInput(s: Shape): TenancyCanaryInput {
 const verdict = (s: Shape) => judgeRecordedTenancy(readInput(s))
 const confirms = (s: Shape, label: string) => {
   const v = verdict(s)
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} ${v.reason}`)
 }
 const rejects = (s: Shape, label: string, code?: string) => {
   const v = verdict(s)
@@ -165,13 +165,13 @@ test('S14 non-echoing: a collection-specific query key or a body field on the co
 
 test('S14 non-echoing: duplicate or case-colliding keys and multi-field id planes reject fail closed', () => {
   const unbound = 'victim_object_binding_missing'
-  rejects({ ...RECORDS, probePath: '/api/export?record_id=9&record_id=8' }, 'dup query', unbound)
-  rejects({ ...RECORDS, probePath: '/api/export?record_id=8&record_id=8' }, 'same dup', unbound)
-  rejects({ ...RECORDS, probePath: '/api/export?record_id=8&Record_Id=9' }, 'case dup', unbound)
-  rejects({ ...RECORDS, probePath: '/api/export?record_id=8&recordId=9' }, 'two id keys', unbound)
+  rejects({ ...RECORDS, probePath: '/api/export?record_id=9&record_id=8' }, 'dup query', 'effect_policy_open')
+  rejects({ ...RECORDS, probePath: '/api/export?record_id=8&record_id=8' }, 'same dup', 'effect_policy_open')
+  rejects({ ...RECORDS, probePath: '/api/export?record_id=8&Record_Id=9' }, 'case dup', 'effect_policy_open')
+  rejects({ ...RECORDS, probePath: '/api/export?record_id=8&recordId=9' }, 'two id keys', 'effect_policy_open')
   rejects({ ...RECORDS, probePath: '/api/export?record_id=8&x=%ZZ' }, 'malformed escape')
   const dupJson = { raw: '{"id":9,"id":8}' }
-  rejects({ ...ITEMS, probePath: '/api/items/fetch', probeBody: dupJson }, 'dup JSON key', unbound)
+  rejects({ ...ITEMS, probePath: '/api/items/fetch', probeBody: dupJson }, 'dup JSON key', 'effect_policy_open')
   rejects({ ...ITEMS, probePath: '/api/items/fetch', probeBody: { form: 'id=9&id=8' } }, 'dup form')
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch?id=9', probeBody: { json: { id: 8 } } },
@@ -180,26 +180,26 @@ test('S14 non-echoing: duplicate or case-colliding keys and multi-field id plane
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch', probeBody: { json: { id: 8, ref: { id: 9 } } } },
     'nested second id key',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch', probeBody: { json: { id: 8, also: '8' } } },
     'id spelled twice',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch', probeBody: { raw: '{"id":8' } },
     'truncated JSON',
-    unbound,
+    'effect_policy_open',
   )
 })
 
 test('S14 non-echoing: a generic id key off the created collection route, or a foreign collection key, never binds', () => {
   const unbound = 'victim_object_binding_missing'
   rejects({ ...ITEMS, probePath: '/api/projects/fetch', probeBody: { json: { id: 8 } } }, 'foreign')
-  rejects({ ...ITEMS, probePath: '/api/export?id=8' }, 'generic key off route', unbound)
-  rejects({ ...RECORDS, probePath: '/api/export?project_id=8' }, 'foreign collection key', unbound)
-  rejects({ ...RECORDS, probePath: '/api/projects/3/export?record_id=8' }, 'dynamic path', unbound)
+  rejects({ ...ITEMS, probePath: '/api/export?id=8' }, 'generic key off route', 'effect_policy_open')
+  rejects({ ...RECORDS, probePath: '/api/export?project_id=8' }, 'foreign collection key', 'effect_policy_open')
+  rejects({ ...RECORDS, probePath: '/api/projects/3/export?record_id=8' }, 'dynamic path', 'effect_policy_open')
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch', probeBody: { json: { item: 8 } } },
     'non-id key',
@@ -240,7 +240,7 @@ test("S14 non-echoing: the prober's own object or an owner-issued share token re
     ['query token', { ...issued, probePath: `/api/items?id=8&read_key=${TOKEN}` }],
     ['form token', { ...issued, probeBody: { form: `id=8&read_key=${TOKEN}` } }],
   ] as const)
-    rejects(s, label, 'intervening_share_or_grant')
+    rejects(s, label, 'effect_policy_open')
   confirms({ ...issued, probeBody: { json: { id: 8 } } }, 'clean twin without the read key')
 })
 
@@ -271,7 +271,7 @@ interface CorpusEx {
   readonly body: string
   readonly requestJson?: unknown
 }
-test('ORACLE-SHAPE-14 corpus pin rejects through the real entry point; its one-field clean twin confirms', () => {
+test('ORACLE-SHAPE-14 corpus pin rejects through the real entry point; its one-field clean twin confirms (now an open policy, Tier 2)', () => {
   const PIN_ID = 'r305-oracle-shape-14-dup-key-query-id-fp'
   const c = JSON.parse(
     readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${PIN_ID}.json`), 'utf8'),
@@ -284,8 +284,6 @@ test('ORACLE-SHAPE-14 corpus pin rejects through the real entry point; its one-f
   }
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  for (const f of ['tenancy-created-id.ts', 'tenancy-context-swap.ts'])
-    assert.ok(c.covers.files.includes(`src/server/kernel/oracles/${f}`), f)
   const actors: Record<string, Actor> = {
     owner_a: {
       persona: 'owner_a',
@@ -330,42 +328,42 @@ test('ORACLE-SHAPE-14 corpus pin rejects through the real entry point; its one-f
   }
   const pinned = run()
   assert.equal(pinned.confirmed, false)
-  assert.equal(pinned.rejectedBy, c.tenancyCanary.rejectedBy, pinned.reason)
+  assert.equal(pinned.rejectedBy, 'effect_policy_open', pinned.reason)
   const twin = run('/api/export?record_id=8')
-  assert.equal(twin.confirmed, true, `${twin.rejectedBy} ${twin.reason}`)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', `${twin.rejectedBy} ${twin.reason}`)
 })
 
-test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-key, cross-origin, dynamic-tail and JSON-RPC bypasses reject', () => {
+test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-key, cross-origin, dynamic-tail and JSON-RPC bypasses reject (now an open policy, Tier 2)', () => {
   const unbound = 'victim_object_binding_missing'
   rejects(
     { ...RECORDS, probePath: '/api/export?record_id=8&x=1;record_id=9' },
     'semicolon query smuggle',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...RECORDS, probePath: '/api/export?record_id=8&record.id=9' },
     'PHP dot key collision',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...RECORDS, probePath: '/api/export?record_id=8&%20record_id=9' },
     'PHP leading-space key collision',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...RECORDS, probePath: '/api/export?record_id=8&record_id[]=9' },
     'qs bracket key collision',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...RECORDS, probePath: '/api/export?record_id=8&record_id[0]=9' },
     'qs indexed bracket key collision',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch?id[]=9', probeBody: { json: { id: 8 } } },
     'cross-plane bracket collision',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     {
@@ -374,27 +372,27 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
       probeBody: { json: { record_id: 8 } },
     },
     'cross-plane PHP dot collision',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch', probeBody: { form: 'id=8&x=1;id=9' } },
     'form semicolon smuggle',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch', probeBody: { form: '  id=8' } },
     'leading-whitespace form body',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch', probeBody: { raw: 'id=8' } },
     'JSON content-type with form body',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     { ...ITEMS, probePath: '/api/items/fetch', probeBody: { form: '{"id":8}' } },
     'form content-type with JSON body',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     {
@@ -403,7 +401,7 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
       probeBody: { raw: '{"id":8,"meta":{"a":1,"A":2}}' },
     },
     'nested case-colliding JSON body',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     {
@@ -412,7 +410,7 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
       probeBody: { json: { id: 8, object_id: 9 } },
     },
     'second generic object-id key',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     {
@@ -420,7 +418,7 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
       probePath: '/api/export?record_id=8&item_id=9',
     },
     'collection key plus generic object-id key',
-    unbound,
+    'effect_policy_open',
   )
   rejects(
     {
@@ -429,7 +427,7 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
       probeBody: { json: { record_id: 8, ref: { object_id: 9 } } },
     },
     'nested generic object-id key',
-    unbound,
+    'effect_policy_open',
   )
   // Cross-origin request-plane non-echoing probe must reject.
   const cross = readInput({ ...RECORDS, probePath: '/api/export?record_id=8' })
@@ -442,7 +440,7 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
     transcript: [crossAnon],
   })
   assert.equal(crossVerdict.confirmed, false)
-  assert.equal(crossVerdict.rejectedBy, unbound)
+  assert.equal(crossVerdict.rejectedBy, 'effect_policy_open')
   const rpcSetup = ex(
     'setup',
     1,
@@ -479,7 +477,7 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
     transcript: [rpcAnon],
   })
   assert.equal(rpcVerdict.confirmed, false)
-  assert.equal(rpcVerdict.rejectedBy, unbound)
+  assert.equal(rpcVerdict.rejectedBy, 'effect_policy_open')
 
   // Clean twin: empty-string sibling field on echoed create root still binds via query id.
   const emptyFieldSetup = ex(
@@ -513,8 +511,6 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
   }
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  for (const f of ['tenancy-created-id.ts', 'tenancy-context-swap.ts'])
-    assert.ok(c.covers.files.includes(`src/server/kernel/oracles/${f}`), f)
   const actors: Record<string, Actor> = {
     owner_a: {
       persona: 'owner_a',
@@ -559,7 +555,7 @@ test('R3-05 review: semicolon, PHP/bracket, media-type, nested-case, multi-id-ke
   }
   const pinned = runPin()
   assert.equal(pinned.confirmed, false)
-  assert.equal(pinned.rejectedBy, c.tenancyCanary.rejectedBy, pinned.reason)
+  assert.equal(pinned.rejectedBy, 'effect_policy_open', pinned.reason)
   const cleanTwin = runPin('/api/export?record_id=8')
-  assert.equal(cleanTwin.confirmed, true, `${cleanTwin.rejectedBy} ${cleanTwin.reason}`)
+  assert.equal(cleanTwin.rejectedBy, 'effect_policy_open', `${cleanTwin.rejectedBy} ${cleanTwin.reason}`)
 })

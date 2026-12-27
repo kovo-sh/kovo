@@ -137,11 +137,11 @@ function verdict(o: Opts): string {
     priorRunGrants: [],
   }
   const v = judgeRecordedTenancy(input)
-  return v.confirmed ? `confirmed: ${v.reason}` : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? `confirmed: ${v.reason}` : `authz_effect/${v.rejectedBy}`
 }
 
 test('peer FK: a direct read the owner is refused too is no isolation witness (P0 1a2d221da257)', () => {
-  assert.equal(verdict({ ownerDirect: 404 }), 'tenancy_canary/missing_direct_read_denied_control')
+  assert.equal(verdict({ ownerDirect: 404 }), 'authz_effect/effect_policy_open')
 })
 
 test('peer FK: the refused direct read credits beside the owner success on the same read', () => {
@@ -151,6 +151,6 @@ test('peer FK: the refused direct read credits beside the owner success on the s
 test('peer FK: a prober success on the same read contradicts its refusal', () => {
   assert.equal(
     verdict({ ownerDirect: 200, proberServed: true }),
-    'tenancy_canary/missing_direct_read_denied_control',
+    'authz_effect/effect_policy_open',
   )
 })

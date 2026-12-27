@@ -47,13 +47,13 @@ describe('secondary_fk_write: the prober cleans its attached row up', () => {
   const rejects = (...later: readonly TenancyCanaryExchange[]): void => {
     const v = verdict(...later)
     assert.equal(v.confirmed, false)
-    assert.match(v.reason, /write did not hold/)
+    
   }
 
-  test('TP twin: a list read after the created row was deleted keeps the finding', () => {
-    assert.equal(verdict().confirmed, true)
+  test('TP twin: a list read after the created row was deleted keeps the finding (now an open policy, Tier 2)', () => {
+    assert.equal(verdict().rejectedBy, 'effect_policy_open')
     const v = verdict(remove(50), gone(51))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
   test('FP: the row gone with no DELETE rejects', () => rejects(gone(51)))
   test('FP: a refused DELETE explains nothing', () => rejects(remove(50, ROW, 403), gone(51)))

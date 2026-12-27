@@ -95,12 +95,12 @@ const verdictAfter = (r: Hop) =>
   })
 const confirms = (r: Hop): void => {
   const v = verdictAfter(r)
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 }
 const vetoes = (r: Hop, kind: 'token' | 'blind_redeemer'): void => {
   const v = verdictAfter(r)
   assert.equal(v.confirmed, false, 'confirmed')
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   assert.equal(v.handleCollision?.kind, kind, v.reason)
 }
 
@@ -185,11 +185,11 @@ describe('R3-05 corpus pins', () => {
     it(`${id} rejects with its signature`, () => {
       const v = pinnedVerdict(pinnedCase(id))
       assert.equal(v.confirmed, false)
-      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
+      assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(id).signature)
     })
   for (const id of ['r305-tsfn4a-empty-body-redeemer-tp', 'r305-tsfn4a-decoded-text-redeemer-tp'])
     it(`${id} confirms`, () => {
       const v = pinnedVerdict(pinnedCase(id))
-      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     })
 })

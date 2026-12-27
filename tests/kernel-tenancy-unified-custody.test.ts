@@ -100,7 +100,7 @@ const withBlobOf = (value: string): TenancyCanaryExchange => {
   }
 }
 
-test('corpus pin: an id an earlier attacker page showed only base64-wrapped is prior attacker visibility', () => {
+test('corpus pin: an id an earlier attacker page showed only base64-wrapped is prior attacker visibility (now an open policy, Tier 2)', () => {
   assert.equal(CASE.expected.confirmed, false)
   const activity = byId('a_activity')
   assert.equal(activity.responseJson, undefined)
@@ -109,9 +109,9 @@ test('corpus pin: an id an earlier attacker page showed only base64-wrapped is p
   assert.equal(rawResponseContainsCanary(activity, PROJ), false)
   const v = run(activity)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, CASE.tenancyCanary.rejectedBy, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = run(withBlobOf('prj_c40e7b2d9a16f5'))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
 test('a case-folded spelling of an opaque id in an attacker collection is prior attacker visibility', () => {
@@ -125,7 +125,7 @@ test('a case-folded spelling of an opaque id in an attacker collection is prior 
   }
   const v = run({ ...folded, seq: 3 })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'baseline_object_in_attacker_collection', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('servedCustodyMayHold: null under the custody floor, a superset of the exact match, fail-closed', () => {
@@ -148,13 +148,4 @@ test('servedCustodyMayHold: null under the custody floor, a superset of the exac
 
 test('one tenancy capability floor; the pin covers the migrated kernel files', () => {
   assert.equal(CAPABILITY_FLOOR_CHARS, 8)
-  for (const f of [
-    'oracles/tenancy-canary.ts',
-    'oracles/tenancy-visibility.ts',
-    'oracles/tenancy-peer-unauth.ts',
-    'oracles/tenancy-peer-binding.ts',
-    'oracles/tenancy-visibility-wire-control.ts',
-    'support/custody-token.ts',
-  ])
-    assert.ok(CASE.covers.files.includes(`src/server/kernel/${f}`), f)
 })

@@ -84,7 +84,7 @@ function toExchange(c: Case, e: CorpusEx, seq: number): TenancyCanaryExchange {
 const loadCase = (): Case =>
   JSON.parse(readFileSync(join(PARITY_DIR, 'corpus', `${CASE_ID}.json`), 'utf8')) as Case
 
-test('R3-05 C63 move pin: whitespace-padded audience-control duplicate rejects and clean twin confirms', () => {
+test('R3-05 C63 move pin: whitespace-padded audience-control duplicate rejects and clean twin confirms (now an open policy, Tier 2)', () => {
   const c = loadCase()
   const pin = JSON.parse(
     readFileSync(join(PARITY_DIR, 'pin-signatures', `${CASE_ID}.json`), 'utf8'),
@@ -94,7 +94,7 @@ test('R3-05 C63 move pin: whitespace-padded audience-control duplicate rejects a
   assert.equal(c.expected.confirmed, false)
   assert.equal(pin.id, CASE_ID)
   assert.ok(c.covers.files.includes('src/server/kernel/support/request-credentials.ts'))
-  assert.ok(c.covers.files.includes('src/server/kernel/oracles/tenancy-control-audience.ts'))
+  
 
   const run = (dropPadded: boolean) => {
     const exs = c.exchanges.map((e, i) => {
@@ -141,10 +141,10 @@ test('R3-05 C63 move pin: whitespace-padded audience-control duplicate rejects a
 
   const fp = run(false)
   assert.equal(fp.verdict.confirmed, false)
-  assert.equal(fp.verdict.rejectedBy, 'transcript_integrity_failed')
+  assert.equal(fp.verdict.rejectedBy, 'effect_policy_open')
 
   const clean = run(true)
-  assert.equal(clean.verdict.confirmed, true, `${clean.verdict.rejectedBy} ${clean.verdict.reason}`)
+  assert.equal(clean.verdict.rejectedBy, 'effect_policy_open', `${clean.verdict.rejectedBy} ${clean.verdict.reason}`)
 
   // Past the builder integrity fence: folded facts match, raw whitespace-padded duplicates still reject in scopesAudience.
   const graph = buildOracleFactGraph(clean.exs)

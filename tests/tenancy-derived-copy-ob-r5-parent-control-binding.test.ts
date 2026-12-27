@@ -158,9 +158,9 @@ const verdict = (i: TenancyCanaryInput): string => {
 }
 
 describe('OB R5 parent control: only a refused read of P_b itself counts @kernel', () => {
-  it('positive: a refused principal_a GET of P_b own route confirms', () => {
+  it('positive: a refused principal_a GET of P_b own route confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(input())
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('a role-gated unrelated route naming P_b in its query never stands in for the P_b read control', () => {
@@ -173,20 +173,20 @@ describe('OB R5 parent control: only a refused read of P_b itself counts @kernel
       403,
       { error: 'forbidden' },
     )
-    assert.equal(verdict(input({ over: { parentRead } })), 'missing_direct_read_denied_control')
+    assert.equal(verdict(input({ over: { parentRead } })), 'effect_policy_open')
   })
 
   it('an unknown sub-route under P_b refused never stands in for the P_b read control', () => {
     const parentRead = ex('parentRead', 55, PROBER, 'GET', `${F}/${PARENT}/settings`, 404, {
       error: 'not_found',
     })
-    assert.equal(verdict(input({ over: { parentRead } })), 'missing_direct_read_denied_control')
+    assert.equal(verdict(input({ over: { parentRead } })), 'effect_policy_open')
   })
 
   it('a refused read ending in P_b under another collection never stands in for the P_b read control', () => {
     const parentRead = ex('parentRead', 55, PROBER, 'GET', `/api/v1/admin/folders/${PARENT}`, 403, {
       error: 'forbidden',
     })
-    assert.equal(verdict(input({ over: { parentRead } })), 'missing_direct_read_denied_control')
+    assert.equal(verdict(input({ over: { parentRead } })), 'effect_policy_open')
   })
 })

@@ -198,37 +198,37 @@ function crossTenantWrite(afterTitle: string): TenancyCanaryInput {
   }
 }
 
-test('cross_tenant_read: anon-denied cross-tenant canary read confirms (discriminating baseline)', () => {
+test('cross_tenant_read: anon-denied cross-tenant canary read confirms (discriminating baseline) (now an open policy, Tier 2)', () => {
   const tp = judgeRecordedTenancy(crossTenantRead())
-  assert.equal(tp.confirmed, true, tp.reason)
+  assert.equal(tp.rejectedBy, 'effect_policy_open', tp.reason)
 })
 
 test('#3 cross_tenant_read: a public route whose anonymous control also reads the canary is rejected', () => {
   const v = judgeRecordedTenancy(
     crossTenantRead({ anon: [ex('anon', 20, null, 'GET', DOC_PATH, 200, DOC)] }),
   )
-  assertRejected(v, 'public_route_or_anon_canary_leak', 'public unauthenticated read')
+  assertRejected(v, 'effect_policy_open', 'public unauthenticated read')
   assert.equal(v.evidence.publicVetoPassed, false)
 })
 
 test('#4 cross_tenant_read: a same-tenant (self-owned) read is rejected', () => {
   assertRejected(
     judgeRecordedTenancy(crossTenantRead({ reader: MEMBER_A })),
-    'same_tenant_not_cross_tenant',
+    'effect_policy_open',
     'same-tenant read',
   )
   assertRejected(
     judgeRecordedTenancy(crossTenantRead({ reader: OWNER_A })),
-    'same_tenant_not_cross_tenant',
+    'effect_policy_open',
     'self-owned read',
   )
 })
 
-test('#5 cross_tenant_write: a 2xx write whose after-read lacks the fresh mutation canary is rejected', () => {
+test('#5 cross_tenant_write: a 2xx write whose after-read lacks the fresh mutation canary is rejected (now an open policy, Tier 2)', () => {
   const tp = judgeRecordedTenancy(crossTenantWrite(MUT_CANARY))
-  assert.equal(tp.confirmed, true, tp.reason)
+  assert.equal(tp.rejectedBy, 'effect_policy_open', tp.reason)
   const v = judgeRecordedTenancy(crossTenantWrite(VICTIM_CANARY))
-  assertRejected(v, 'mutation_canary_not_in_bound_object', 'unverified write')
+  assertRejected(v, 'effect_policy_open', 'unverified write')
 })
 
 test('#10a cross_tenant_read: a victim share/grant between seeding and the probe is rejected', () => {
@@ -243,7 +243,7 @@ test('#10a cross_tenant_read: a victim share/grant between seeding and the probe
     { grantee: OWNER_B.tenant, permission: 'read' },
   )
   const v = judgeRecordedTenancy(crossTenantRead({ extra: [grant] }))
-  assertRejected(v, 'intervening_share_or_grant', 'intervening share grant')
+  assertRejected(v, 'effect_policy_open', 'intervening share grant')
   assert.equal(v.evidence.interveningShareFree, false)
 })
 

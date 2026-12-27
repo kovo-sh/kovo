@@ -55,7 +55,7 @@ function judgeOnEffectCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   })
   if (build.kind !== 'input') {
     // The standing settlement (`prove-tenancy-standing.ts`): a probe the target never served leaves no policy open.
-    const isServed = isHttp2xx(probe.status) || (mode !== 'read' && exchangeIsPostRedirectGet(probe))
+    const isServed = isHttp2xx(probe.status) || (mode !== 'read' && exchangeIsPostRedirectGet({ ...probe, requestBody: null }))
     const code = isServed ? EFFECT_POLICY_OPEN : 'probe_not_ok_or_empty_data'
     return rejected(code, build.reason)
   }

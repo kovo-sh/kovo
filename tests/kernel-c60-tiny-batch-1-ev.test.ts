@@ -114,15 +114,15 @@ test('collection audience: an outsider listing cut inside the canary record veto
   assert.ok(Number(outsider.responseHeaders['content-length']) > Buffer.byteLength(outsider.body))
   const v = verdict(c)
   assert.equal(v.confirmed, false, v.reason)
-  assert.equal(v.rejectedBy, 'collection_audience_unscoped', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('collection audience clean twin: the complete outsider listing without the victim row lets the 403 scope it', () => {
+test('collection audience clean twin: the complete outsider listing without the victim row lets the 403 scope it (now an open policy, Tier 2)', () => {
   const c = pin()
   const outsider = c.exchanges.find(ex => ex.id === 'outsider')!
   const ownRows = outsider.body.slice(0, outsider.body.indexOf(',{"id":"usr_a1"')) + ']'
   const v = verdict(withOutsiderBody(c, ownRows))
-  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
 })
 
 test('collection audience: the complete outsider listing WITH the canary still vetoes (B10a)', () => {
@@ -130,7 +130,7 @@ test('collection audience: the complete outsider listing WITH the canary still v
   const full = c.exchanges.find(ex => ex.id === 'prb')!.body
   const v = verdict(withOutsiderBody(c, full))
   assert.equal(v.confirmed, false, v.reason)
-  assert.equal(v.rejectedBy, 'collection_audience_unscoped', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 const parseNone = () => null

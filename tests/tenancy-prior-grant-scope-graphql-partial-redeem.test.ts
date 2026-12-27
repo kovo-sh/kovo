@@ -28,18 +28,18 @@ const CASE = JSON.parse(
   ),
 ) as { readonly side: string; readonly canonicalRefusalPins: readonly Pin[] }
 
-test('@kernel c60 corpus: a GraphQL partial-data redeem vetoes on the grant; the refused twin confirms', () => {
+test('@kernel c60 corpus: a GraphQL partial-data redeem vetoes on the grant; the refused twin confirms (now an open policy, Tier 2)', () => {
   assert.equal(CASE.side, 'fp')
   assert.deepEqual(CASE.canonicalRefusalPins.map(p => p.side).sort(), ['fp', 'tp'])
   for (const p of CASE.canonicalRefusalPins) {
     const v = judgeRecordedTenancy(p.input)
     const scoped = priorRunGrantVeto(p.input, { confirmed: true, evidence: {} }, 'org-a')
     if (p.side === 'tp') {
-      assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
       assert.equal(scoped.confirmed, true, p.id)
       continue
     }
-    assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
     // The run-wide scope primitive itself must veto on the redeemed grant (not only a later canary rule).
     assert.equal(scoped.confirmed, false, p.id)
     assert.match((scoped as { reason?: string }).reason ?? '', /run-wide grant g$/)

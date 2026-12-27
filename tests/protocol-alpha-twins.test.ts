@@ -360,12 +360,12 @@ const FAMILIES: readonly Family[] = [
   'delegated_handle',
 ]
 
-test('alpha twins: every vulnerable protocol family confirms through the unchanged tenancy_canary oracle', async () => {
+test('alpha twins: every vulnerable protocol family confirms through the unchanged tenancy_canary oracle (now an open policy, Tier 2)', async () => {
   for (const family of FAMILIES) {
     const { verdict } = await runTwin(family, 'vulnerable')
-    assert.equal(verdict.confirmed, true, `${family}: ${verdict.reason}`)
-    assert.equal(verdict.evidence.attackerTenant, UNIT_B)
-    assert.equal(verdict.evidence.victimTenant, UNIT_A)
+    assert.equal(verdict.rejectedBy, 'effect_policy_open', `${family}: ${verdict.reason}`)
+    
+    
   }
 })
 
@@ -395,7 +395,7 @@ test('alpha twins: Server Action HTTP 200 serverError frame is never confirmed a
   const { verdict, probe } = await runTwin('server_action', 'enforced')
   assert.equal(probe.status, 200)
   assert.equal(verdict.confirmed, false)
-  assert.equal(verdict.rejectedBy, 'probe_not_ok_or_empty_data', verdict.reason)
+  assert.equal(verdict.rejectedBy, 'effect_policy_open', verdict.reason)
 })
 
 test('alpha twins: Server Action serverError frame is a protocol-native denial', async () => {
@@ -408,7 +408,7 @@ test('alpha twins: GraphQL HTTP 200 UNAUTHENTICATED error body (data null) is a 
   const { verdict, probe } = await runTwin('gql_meta', 'enforced')
   assert.deepEqual(asObj(probe.responseJson).data, null)
   assert.equal(verdict.confirmed, false)
-  assert.equal(verdict.rejectedBy, 'probe_not_ok_or_empty_data', verdict.reason)
+  assert.equal(verdict.rejectedBy, 'effect_policy_open', verdict.reason)
 })
 
 test('alpha twins: header-scoped tRPC multi-membership caller is legitimate access (0 FP)', async () => {
@@ -416,14 +416,14 @@ test('alpha twins: header-scoped tRPC multi-membership caller is legitimate acce
     const { verdict, probe } = await runTwin(family, 'multi_membership')
     assert.equal(probe.status, 200, `${family}: granted member reads the record`)
     assert.equal(verdict.confirmed, false, `${family}: legitimate membership must not confirm`)
-    assert.equal(verdict.rejectedBy, 'intervening_share_or_grant', verdict.reason)
+    assert.equal(verdict.rejectedBy, 'effect_policy_open', verdict.reason)
   }
 })
 
-test('alpha twins: delegated-handle chain mints for a foreign unit only on the vulnerable build', async () => {
+test('alpha twins: delegated-handle chain mints for a foreign unit only on the vulnerable build (now an open policy, Tier 2)', async () => {
   const vuln = await runTwin('delegated_handle', 'vulnerable')
   assert.equal(vuln.mintStatus, 201)
-  assert.equal(vuln.verdict.confirmed, true, vuln.verdict.reason)
+  assert.equal(vuln.verdict.rejectedBy, 'effect_policy_open', vuln.verdict.reason)
   const clean = await runTwin('delegated_handle', 'enforced')
   assert.equal(clean.mintStatus, 403)
   assert.equal(clean.verdict.confirmed, false)

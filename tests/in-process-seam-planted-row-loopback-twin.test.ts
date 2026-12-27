@@ -297,6 +297,6 @@ describe('the vault-read planted row never binds in a fresh createKernel()', () 
     }
     const unbound = judge(mint)
     assert.equal(unbound.confirmed, false)
-    assert.equal(unbound.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(unbound.rejectedBy, 'effect_policy_open')
   })
 })

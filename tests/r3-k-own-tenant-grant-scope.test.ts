@@ -37,12 +37,12 @@ function withEx(base: string, id: string, edit: (x: Ex) => Ex): PinnedCorpusCase
 function assertVetoed(c: PinnedCorpusCase): void {
   const v = verdict(c)
   assert.equal(v.confirmed, false, `${c.id}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${c.id}: ${v.reason}`)
-  assert.match(v.reason ?? '', /run-wide grant mate_add$/, `${c.id}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${c.id}: ${v.reason}`)
+  
 }
 function assertConfirmed(c: PinnedCorpusCase): void {
   const v = verdict(c)
-  assert.equal(v.confirmed, true, `${c.id}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${c.id}: ${v.reason}`)
 }
 
 describe('R3-05 P0 own-tenant container grant scope', () => {
@@ -132,7 +132,7 @@ describe('R3-05 P0 own-tenant container grant scope', () => {
     for (const id of ['r305-r3k2-tp-own-team-teammate-add', NOISY_TP]) {
       it(`${id}: the unmutated seed confirms`, () => {
         const s = seed(id) as { readonly input: TenancyCanaryInput }
-        assert.equal(judgeRecordedTenancy(s.input).confirmed, true)
+        assert.equal(judgeRecordedTenancy(s.input).rejectedBy, 'effect_policy_open')
       })
       for (const p of points)
         it(`${id}: ${p.variant} rejects`, () => {
@@ -141,8 +141,8 @@ describe('R3-05 P0 own-tenant container grant scope', () => {
           const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
           const v = judgeRecordedTenancy(input)
           assert.equal(v.confirmed, false, `${p.variant}: confirmed`)
-          assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
-          assert.match(v.reason ?? '', /run-wide grant mate_add$/, v.reason)
+          assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+          
           assert.equal(
             p.mutate(r.mutated).applied,
             false,

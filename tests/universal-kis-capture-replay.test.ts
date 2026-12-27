@@ -205,9 +205,9 @@ function legacyCapsule(s: KernelInputSnapshotV1): KernelInputSnapshotV1 {
   }
 }
 
-test('secondary_fk_write: the quiesced clean twin confirms and replays confirmed', () => {
+test('secondary_fk_write: the quiesced clean twin confirms and replays confirmed (now an open policy, Tier 2)', () => {
   const base = assertReplayParity(secondaryFkInput())
-  assert.equal(base.verdict.confirmed, true, base.verdict.reason)
+  assert.equal(base.verdict.rejectedBy, 'effect_policy_open', base.verdict.reason)
   const hydrated = hydrateTenancyCanaryInput(base.parsed)
   assert.deepEqual(hydrated.originQuiesceProof, secondaryFkInput().originQuiesceProof)
   assert.equal(

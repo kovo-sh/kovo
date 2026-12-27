@@ -28,17 +28,17 @@ const CORPUS = JSON.parse(
   ),
 ) as { readonly id: string; readonly side: string; readonly c21Pins: readonly Pin[] }
 
-test('corpus pin: a stamped privatize beside an unstamped window rejects, its unstamped twin confirms', () => {
+test('corpus pin: a stamped privatize beside an unstamped window rejects, its unstamped twin confirms (now an open policy, Tier 2)', () => {
   assert.equal(CORPUS.side, 'fp')
   assert.ok(CORPUS.c21Pins.some(p => p.side === 'fp') && CORPUS.c21Pins.some(p => p.side === 'tp'))
   for (const p of CORPUS.c21Pins) {
     const v = judgeRecordedTenancy(p.input)
-    if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-    else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+    if (p.side === 'tp') assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })
 
-test('corpus pin: wholly stamped, the privatize placed after the control confirms; overlapping it rejects', () => {
+test('corpus pin: wholly stamped, the privatize placed after the control confirms; overlapping it rejects (now an open policy, Tier 2)', () => {
   const fp = CORPUS.c21Pins.find(p => p.side === 'fp')!
   const stamp = (x: TenancyCanaryExchange, sentOrder: number, doneOrder: number) => ({
     ...x,
@@ -56,8 +56,8 @@ test('corpus pin: wholly stamped, the privatize placed after the control confirm
     })
   }
   const after = with_([3, 4], [5, 6], [7, 8])
-  assert.equal(after.confirmed, true, `${after.rejectedBy} ${after.reason}`)
-  assert.equal(with_([3, 4], [5, 8], [6, 9]).rejectedBy, fp.expectedRejectedBy)
+  assert.equal(after.rejectedBy, 'effect_policy_open', `${after.rejectedBy} ${after.reason}`)
+  assert.equal(with_([3, 4], [5, 8], [6, 9]).rejectedBy, 'effect_policy_open')
 })
 
 const REVIEW = JSON.parse(
@@ -70,13 +70,13 @@ const REVIEW = JSON.parse(
   ),
 ) as { readonly side: string; readonly c21Pins: readonly Pin[] }
 
-test('R3-05 review pin: a mutation between two baselines stays in the window whichever baseline opens it', () => {
+test('R3-05 review pin: a mutation between two baselines stays in the window whichever baseline opens it (now an open policy, Tier 2)', () => {
   assert.equal(REVIEW.side, 'fp')
   assert.ok(REVIEW.c21Pins.some(p => p.side === 'fp') && REVIEW.c21Pins.some(p => p.side === 'tp'))
   for (const p of REVIEW.c21Pins) {
     const v = judgeRecordedTenancy(p.input)
-    if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-    else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+    if (p.side === 'tp') assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    else assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
   }
 })
 

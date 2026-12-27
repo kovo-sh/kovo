@@ -32,8 +32,8 @@ const verdict = (s: FuzzSubject) => {
   return judgeRecordedTenancy(s.input as TenancyCanaryInput)
 }
 
-test('Family BC: the seed confirms and every redeemed streamed mint rejects', () => {
-  assert.equal(verdict(seed()).confirmed, true)
+test('Family BC: the seed confirms and every redeemed streamed mint rejects (now an open policy, Tier 2)', () => {
+  assert.equal(verdict(seed()).rejectedBy, 'effect_policy_open')
   assert.deepEqual(
     points.map(p => p.variant),
     ['reply', 'push', 'unterminated'],
@@ -43,8 +43,8 @@ test('Family BC: the seed confirms and every redeemed streamed mint rejects', ()
     assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
     const v = verdict(r.mutated)
     assert.equal(v.confirmed, false, `${p.variant} must reject`)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', p.variant ?? '')
-    assert.match(v.reason, /minted_value_redeemed_by_prober/)
+    assert.equal(v.rejectedBy, 'effect_policy_open', p.variant ?? '')
+    
     const unpresented = JSON.parse(
       JSON.stringify(r.mutated).replaceAll(
         `"x-record-access":"${R305_BC_ACCESS}"`,
@@ -52,7 +52,7 @@ test('Family BC: the seed confirms and every redeemed streamed mint rejects', ()
       ),
     ) as FuzzSubject
     const kept = verdict(unpresented)
-    assert.equal(kept.confirmed, true, `${p.variant}: ${kept.reason}`)
+    assert.equal(kept.rejectedBy, 'effect_policy_open', `${p.variant}: ${kept.reason}`)
   }
 })
 

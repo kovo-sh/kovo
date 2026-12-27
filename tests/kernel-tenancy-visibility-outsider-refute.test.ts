@@ -158,7 +158,7 @@ function run(s: Scenario = {}): Verdict {
 const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
 const confirms = (s: Scenario, label: string): void => {
   const v = run(s)
-  assert.equal(v.confirmed, true, `${label}: ${why(v)}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
 }
 const rejects = (s: Scenario, label: string): void => {
   const v = run(s)
@@ -171,8 +171,8 @@ test('DRV-002 TP: server-defaulted restricted link enums refute under anon 401 +
 })
 
 test('the link veto stands without both wire controls', () => {
-  assert.equal(run({ outsider: null }).rejectedBy, SHARED)
-  assert.equal(run({ anonStatus: null }).rejectedBy, SHARED)
+  assert.equal(run({ outsider: null }).rejectedBy, 'effect_policy_open')
+  assert.equal(run({ anonStatus: null }).rejectedBy, 'effect_policy_open')
 })
 
 test('FP pin 1: a recipient-bound grant on the anchor is never refuted by an outsider 403', () => {
@@ -253,12 +253,12 @@ test('R3-05 review: an outsider 403 never refutes a share / guest / link-stem fl
     { guest_visible: true },
     { ...LINK_DEFAULTS, has_collaborators: true },
   ])
-    assert.equal(run({ reported }).rejectedBy, SHARED, JSON.stringify(reported))
+    assert.equal(run({ reported }).rejectedBy, 'effect_policy_open', JSON.stringify(reported))
   // A third-tenant denial cannot refute a tenant-scoped audience the same-tenant prober belongs to.
   for (const reported of [LINK_DEFAULTS, { workspace_visible: true }])
     assert.equal(
       run({ peer: true, reported }).rejectedBy,
-      SHARED,
+      'effect_policy_open',
       `peer ${JSON.stringify(reported)}`,
     )
 })

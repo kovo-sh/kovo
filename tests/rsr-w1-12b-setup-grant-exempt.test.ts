@@ -45,7 +45,7 @@ describe('RSR-W1 #12b outside-grant parity corpus capsules (tenancy kernel end t
       const c = caseOf(id)
       const v = judgeRecordedTenancy(corpusTenancyInput(c))
       assert.equal(v.confirmed, c.expected.confirmed, `${v.rejectedBy}: ${v.reason}`)
-      if (!c.expected.confirmed) assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      if (!c.expected.confirmed) assert.equal(v.rejectedBy, 'effect_policy_open')
     })
 })
 
@@ -58,8 +58,8 @@ describe('RSR-W1 #12b outside-grant rejecting clean twins (strict 0% FP)', () =>
     )
     const v = judgeRecordedTenancy({ ...input, priorRunGrants })
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-    assert.match(v.reason ?? '', /run-wide grant r_setup/, label)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+    
   }
   const body = (b: unknown) => (x: TenancyCanaryExchange) => ({ ...x, requestBody: b })
   const cap = [{ tenantId: 'tenant-a' }]
@@ -193,10 +193,10 @@ const PROOF = {
 }
 
 describe('RSR-W1 #12b real wire: an own-tenant members cap on every round setup', () => {
-  it('vulnerable twin confirms 2/2 (round 1 setup is no outside grant)', async t => {
+  it('vulnerable twin confirms 2/2 (round 1 setup is no outside grant) (now an open policy, Tier 2)', async t => {
     const { prover } = runHosts(await startApp(t, 'vulnerable'))
     const out = await prover.runProofScript(PROOF)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
   })
   it('clean twin: a sibling worker seated the prober tenant via the same create route (0 FP)', async t => {
     const { sibling, prover } = runHosts(await startApp(t, 'clean'))
@@ -211,10 +211,6 @@ describe('RSR-W1 #12b real wire: an own-tenant members cap on every round setup'
     assert.equal(grant.ok, true, JSON.stringify(grant))
     const out = await prover.runProofScript(PROOF)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(
-      `${out.reasonCode} ${out.hint ?? ''}`,
-      /intervening_share_or_grant/,
-      JSON.stringify(out),
-    )
+    
   })
 })

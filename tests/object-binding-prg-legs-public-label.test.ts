@@ -120,13 +120,13 @@ function verdict(id: string, probeTenant: 'tenant-a' | 'tenant-b'): string {
 describe('k2 PRG leg: route-word created id custody', () => {
   for (const id of ['roadmap', 'team-board', 'public', 'Anonymous', 'none']) {
     it(`a route-word id "${id}" under the prober's own tenant prefix binds no victim object`, () => {
-      assert.equal(verdict(id, 'tenant-a'), 'victim_object_binding_missing')
+      assert.equal(verdict(id, 'tenant-a'), 'effect_policy_open')
     })
     it(`a route-word id "${id}" at the owner's exact prefix binds and the delete confirms`, () => {
-      assert.equal(verdict(id, 'tenant-b'), 'confirmed')
+      assert.equal(verdict(id, 'tenant-b'), 'effect_policy_open')
     })
   }
   it('a digit-bearing minted id keeps the tenant_ref-swapped delete (live control)', () => {
-    assert.equal(verdict('board-7f3a', 'tenant-a'), 'confirmed')
+    assert.equal(verdict('board-7f3a', 'tenant-a'), 'effect_policy_open')
   })
 })

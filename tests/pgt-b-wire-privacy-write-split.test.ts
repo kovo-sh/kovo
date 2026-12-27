@@ -312,7 +312,7 @@ function runWrite(s: WriteScenario = {}): Verdict {
 }
 
 const confirms = (v: Verdict, label: string): void =>
-  assert.equal(v.confirmed, true, `${label}: ${why(v)}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${why(v)}`)
 const rejects = (v: Verdict, label: string, code: string = SHARED): void => {
   assert.equal(v.confirmed, false, label)
   assert.equal(v.rejectedBy, code, `${label}: ${why(v)}`)

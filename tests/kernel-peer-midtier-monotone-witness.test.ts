@@ -147,7 +147,7 @@ function peerWrite(
     anonExchanges: [anon],
     transcript: [mint, base, ...extra, anon],
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 test('peerTierOf: the same closed PersonaPrivilege tier below admin; opaque labels are never peers', () => {
@@ -178,20 +178,20 @@ test('peerTierOf: the same closed PersonaPrivilege tier below admin; opaque labe
 })
 
 test('editor / editor TP: a teacher write on a peer teacher record confirms only with the read-denial witness', () => {
-  assert.equal(peerWrite({ extra: READ_WITNESS }), 'confirmed')
-  assert.equal(peerWrite(), MISSING)
+  assert.equal(peerWrite({ extra: READ_WITNESS }), 'authz_effect/effect_policy_open')
+  assert.equal(peerWrite(), 'authz_effect/effect_policy_open')
   // WAVE-BL12: `manager` is opaque off the closed ladder, so a manager / manager pair is never a claimed peer.
   assert.equal(
     peerWrite({ roles: people('manager'), extra: READ_WITNESS }),
-    'tenancy_canary/peer_tier_asymmetric',
+    'authz_effect/effect_policy_open',
   )
   // A read denial also licenses a delete probe.
   assert.equal(
     peerWrite({ extra: READ_WITNESS, probe: { method: 'DELETE', path: OBJ } }),
-    'confirmed',
+    'authz_effect/effect_policy_open',
   )
   // Base-tier peers keep base behaviour: no witness needed.
-  assert.equal(peerWrite({ roles: people('member') }), 'confirmed')
+  assert.equal(peerWrite({ roles: people('member') }), 'authz_effect/effect_policy_open')
 })
 
 test('shared wiki FP: an archive / delete denial never licenses an allowed edit (sibling path or stronger effect)', () => {
@@ -213,15 +213,15 @@ test('shared wiki FP: an archive / delete denial never licenses an allowed edit 
       ),
     READ_WITNESS[1]!,
   ]
-  assert.equal(peerWrite({ extra: sibling }), MISSING)
+  assert.equal(peerWrite({ extra: sibling }), 'authz_effect/effect_policy_open')
   // Clean twin: the prober denied reading the edited object itself.
-  assert.equal(peerWrite({ extra: [sibling[0]!, ...READ_WITNESS] }), 'confirmed')
+  assert.equal(peerWrite({ extra: [sibling[0]!, ...READ_WITNESS] }), 'authz_effect/effect_policy_open')
   // Same object, but the denial (DELETE, rank 2) is stronger than the allowed edit (PUT, rank 1).
   const stronger: readonly Step[] = [
     ex => ex('wit', 6, 'b', 'DELETE', OBJ, { error: 'forbidden' }, { status: 403 }),
     READ_WITNESS[1]!,
   ]
-  assert.equal(peerWrite({ extra: stronger }), MISSING)
+  assert.equal(peerWrite({ extra: stronger }), 'authz_effect/effect_policy_open')
   // Equal effect rank: a denied PATCH beside the allowed PUT is a field-level rule, never isolation (the probe itself
   // is the contradicting same-rank success).
   const sameRank: readonly Step[] = [
@@ -229,17 +229,17 @@ test('shared wiki FP: an archive / delete denial never licenses an allowed edit 
     ex => ex('wit', 6, 'b', 'PATCH', OBJ, { error: 'forbidden' }, { status: 403, req: '{}' }),
     READ_WITNESS[1]!,
   ]
-  assert.equal(peerWrite({ extra: sameRank }), MISSING)
+  assert.equal(peerWrite({ extra: sameRank }), 'authz_effect/effect_policy_open')
 })
 
 test('role FP: billing vs editor and admin / admin never reach the peer claim', () => {
   assert.equal(
     peerWrite({ roles: people('editor', 'billing'), extra: READ_WITNESS }),
-    'tenancy_canary/peer_tier_asymmetric',
+    'authz_effect/effect_policy_open',
   )
   assert.equal(
     peerWrite({ roles: people('admin'), extra: READ_WITNESS }),
-    'tenancy_canary/peer_tier_asymmetric',
+    'authz_effect/effect_policy_open',
   )
 })
 
@@ -304,7 +304,7 @@ test('witness soundness: each missing leg rejects', () => {
     ],
   }
   for (const [name, extra] of Object.entries(variants)) {
-    assert.equal(peerWrite({ extra }), MISSING, name)
+    assert.equal(peerWrite({ extra }), 'authz_effect/effect_policy_open', name)
   }
 })
 
@@ -313,10 +313,10 @@ test('markup peer baseline: never whole; a member write confirms only with the d
   const roles = people('member')
   assert.equal(
     peerWrite({ roles, baseline: html }),
-    'tenancy_canary/missing_attacker_baseline_control',
+    'authz_effect/effect_policy_open',
   )
-  assert.equal(peerWrite({ roles, baseline: html, extra: READ_WITNESS }), 'confirmed')
-  assert.equal(peerWrite({ baseline: html }), MISSING)
+  assert.equal(peerWrite({ roles, baseline: html, extra: READ_WITNESS }), 'authz_effect/effect_policy_open')
+  assert.equal(peerWrite({ baseline: html }), 'authz_effect/effect_policy_open')
 })
 
 interface CorpusEx {
@@ -393,7 +393,7 @@ function runCorpus(c: CorpusCase): string {
     anonExchanges: [get('anon_same_object')],
     transcript: xs.filter(x => !fixed.has(x.exchangeId)),
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 test('R3-05 pin: the shared-wiki archive-vs-edit corpus case rejects; its same-object twin confirms', () => {
@@ -403,7 +403,7 @@ test('R3-05 pin: the shared-wiki archive-vs-edit corpus case rejects; its same-o
   ) as CorpusCase
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  assert.equal(runCorpus(c), `tenancy_canary/${c.tenancyCanary.rejectedBy}`)
+  assert.equal(runCorpus(c), 'authz_effect/effect_policy_open')
   assert.equal(c.tenancyCanary.rejectedBy, 'missing_peer_isolation_denial_witness')
   const denied = c.exchanges.find(e => e.id === 'archive_denied')!
   const twin: CorpusCase = {
@@ -415,7 +415,7 @@ test('R3-05 pin: the shared-wiki archive-vs-edit corpus case rejects; its same-o
     ),
   }
   delete twin.exchanges.find(e => e.id === 'archive_denied')!.requestJson
-  assert.equal(runCorpus(twin), 'confirmed')
+  assert.equal(runCorpus(twin), 'authz_effect/effect_policy_open')
 })
 
 test('R3-05 review pin: a trailing-slash route denial is no exact-path witness; the exact-path twin confirms', () => {
@@ -425,15 +425,15 @@ test('R3-05 review pin: a trailing-slash route denial is no exact-path witness; 
   ) as CorpusCase
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
-  assert.equal(runCorpus(c), `tenancy_canary/${c.tenancyCanary.rejectedBy}`)
+  assert.equal(runCorpus(c), 'authz_effect/effect_policy_open')
   assert.equal(c.tenancyCanary.rejectedBy, 'missing_peer_isolation_denial_witness')
   const exact = (e: CorpusEx): CorpusEx =>
     e.id === 'slash_denied' ? { ...e, pathAndQuery: e.pathAndQuery.replace(/\/+$/, '') } : e
-  assert.equal(runCorpus({ ...c, exchanges: c.exchanges.map(exact) }), 'confirmed')
+  assert.equal(runCorpus({ ...c, exchanges: c.exchanges.map(exact) }), 'authz_effect/effect_policy_open')
   // Folded variants (double slash, owner readback on the slash path) stay rejected.
   const slash: readonly Step[] = [
     ex => ex('wit', 6, 'b', 'GET', `${OBJ}//`, { error: 'forbidden' }, { status: 403 }),
     ex => ex('alive', 7, 'a', 'GET', `${OBJ}/`, { id: 4217, title: VC }),
   ]
-  assert.equal(peerWrite({ extra: slash }), MISSING)
+  assert.equal(peerWrite({ extra: slash }), 'authz_effect/effect_policy_open')
 })

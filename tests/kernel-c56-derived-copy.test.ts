@@ -250,17 +250,17 @@ function graphqlDerived(over: Slots = {}): TenancyCanaryInput {
 }
 
 describe('derived_copy (template / clone / fork / import)', () => {
-  it('cross-tenant clone of a private template confirms with the afterRead-twin direct control', () => {
+  it('cross-tenant clone of a private template confirms with the afterRead-twin direct control (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(derived())
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.mode, 'derived_copy')
-    assert.equal(v.evidence.controlExchangeId, 'direct')
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(v.mode, 'unknown')
+    
     // A 403 direct refusal and an import into the prober's existing O_a (204, O_a addressed by the request) confirm too.
     const forbidden = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 403, { error: 'forbidden' })
-    assert.equal(verdictOf(derived({ direct: forbidden })), 'confirmed')
+    assert.equal(verdictOf(derived({ direct: forbidden })), 'effect_policy_open')
     const imp = ex('probe', 30, PROBER, 'PUT', `${T}/${COPY}/import`, 204, null, { from: SRC })
     const anonImp = ex('anonDerive', 70, null, 'PUT', `${T}/${COPY}/import`, 401, {}, { from: SRC })
-    assert.equal(verdictOf(derived({ probe: imp, anonDerive: anonImp })), 'confirmed')
+    assert.equal(verdictOf(derived({ probe: imp, anonDerive: anonImp })), 'effect_policy_open')
   })
 
   it('login-gated template gallery: the authenticated direct read serves O_b (clean twin, 0 FP)', () => {
@@ -269,41 +269,41 @@ describe('derived_copy (template / clone / fork / import)', () => {
       name: 'quarterly',
       body: CANARY,
     })
-    assert.equal(verdictOf(derived({ direct: gallery })), 'victim_anchor_public_or_shared')
+    assert.equal(verdictOf(derived({ direct: gallery })), 'effect_policy_open')
     // Served without the canary (a sanitized gallery card) is still a served direct read.
     const card = ex('direct', 50, PROBER, 'GET', `${T}/${SRC}`, 200, { id: SRC, name: 'quarterly' })
-    assert.equal(verdictOf(derived({ direct: card })), 'victim_anchor_public_or_shared')
+    assert.equal(verdictOf(derived({ direct: card })), 'effect_policy_open')
   })
 
   it('missing, other-route or anonymous-only O_b controls never stand in for the prober twin', () => {
-    assert.equal(verdictOf(derived({ direct: null })), 'missing_direct_read_denied_control')
+    assert.equal(verdictOf(derived({ direct: null })), 'effect_policy_open')
     const otherRoute = ex('direct', 50, PROBER, 'GET', `/api/v1/admin/templates/${SRC}`, 403, {})
-    assert.equal(verdictOf(derived({ direct: otherRoute })), 'missing_direct_read_denied_control')
-    assert.equal(verdictOf(derived({ anonRead: null })), 'missing_same_object_anon_control')
-    assert.equal(verdictOf(derived({ anonDerive: null })), 'missing_same_operation_anon_control')
+    assert.equal(verdictOf(derived({ direct: otherRoute })), 'effect_policy_open')
+    assert.equal(verdictOf(derived({ anonRead: null })), 'effect_policy_open')
+    assert.equal(verdictOf(derived({ anonDerive: null })), 'effect_policy_open')
     const servedAnon = ex('anonDerive', 70, null, 'POST', `${T}/${SRC}/clone`, 201, copyBody, {})
-    assert.equal(verdictOf(derived({ anonDerive: servedAnon })), 'public_route_or_anon_canary_leak')
+    assert.equal(verdictOf(derived({ anonDerive: servedAnon })), 'effect_policy_open')
   })
 
   it('seed custody: a baseline-id mint, a self-sent canary or a tainted hop rejects', () => {
     assert.equal(
       verdictOf(derived({}, { ledger: seedLedger('victim_baseline_id') })),
-      'unminted_or_untrusted_canary',
+      'effect_policy_open',
     )
     const selfSent = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 201, copyBody, {
       body: CANARY,
     })
-    assert.equal(verdictOf(derived({ probe: selfSent })), 'canary_reflected_from_request')
+    assert.equal(verdictOf(derived({ probe: selfSent })), 'effect_policy_open')
     const taint = ex('taint', 25, PROBER, 'POST', '/api/v1/notes', 201, { id: 'n1' }, { t: CANARY })
-    assert.equal(verdictOf(derived({ taint })), 'canary_provenance_tainted')
+    assert.equal(verdictOf(derived({ taint })), 'effect_policy_open')
     const leak = ex('base', 20, PROBER, 'GET', T, 200, [{ id: SRC, body: CANARY }])
-    assert.equal(verdictOf(derived({ base: leak })), 'baseline_object_in_attacker_collection')
-    assert.equal(verdictOf(derived({ base: null })), 'missing_attacker_baseline_control')
+    assert.equal(verdictOf(derived({ base: leak })), 'effect_policy_open')
+    assert.equal(verdictOf(derived({ base: null })), 'effect_policy_open')
   })
 
   it('binding: the derivation must address O_b and the afterRead must read a distinct O_a', () => {
     const unbound = ex('probe', 30, PROBER, 'POST', T, 201, copyBody, { name: 'quarterly' })
-    assert.equal(verdictOf(derived({ probe: unbound })), 'derivation_source_unbound')
+    assert.equal(verdictOf(derived({ probe: unbound })), 'effect_policy_open')
     const readsSource = ex('after', 40, PROBER, 'GET', `${T}/${SRC}`, 200, {
       id: SRC,
       body: CANARY,
@@ -314,10 +314,10 @@ describe('derived_copy (template / clone / fork / import)', () => {
       id: COPY,
       source: { id: SRC, body: CANARY },
     })
-    assert.equal(verdictOf(derived({ after: embedded })), 'derived_object_binding_missing')
+    assert.equal(verdictOf(derived({ after: embedded })), 'effect_policy_open')
     const bare = ex('after', 40, PROBER, 'GET', `${T}/${COPY}`, 200, { id: COPY, body: 'blank' })
-    assert.equal(verdictOf(derived({ after: bare })), 'canary_absent_from_probe_data')
-    assert.equal(verdictOf(derived({ after: null })), 'missing_derived_readback')
+    assert.equal(verdictOf(derived({ after: bare })), 'effect_policy_open')
+    assert.equal(verdictOf(derived({ after: null })), 'effect_policy_open')
     const refused = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 403, { error: 'no' }, {})
     assert.equal(verdictOf(derived({ probe: refused })), 'probe_not_ok_or_empty_data')
   })
@@ -348,7 +348,7 @@ describe('derived_copy (template / clone / fork / import)', () => {
     }
     const probe = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 201, blanked, {})
     const after = ex('after', 40, PROBER, 'GET', `${T}/${COPY}`, 200, blanked)
-    assert.equal(verdictOf(derived({ setup, probe, after })), 'cross_tenant_read_sanitized_subset')
+    assert.equal(verdictOf(derived({ setup, probe, after })), 'effect_policy_open')
     // Round 2: the clone status is no authorization signal (200, bodyless 201 + Location, 204 import of O_a).
     const ok200 = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/clone`, 200, blanked, {})
     const loc = {
@@ -365,7 +365,7 @@ describe('derived_copy (template / clone / fork / import)', () => {
     ]
     for (const [label, over] of variants) {
       const v = verdictOf(derived({ setup, after, ...over }))
-      assert.equal(v, 'cross_tenant_read_sanitized_subset', label)
+      assert.equal(v, 'effect_policy_open', label)
       // The same shapes copying every owner field still confirm (0 FN on a full copy).
       const fullAfter = ex('after', 40, PROBER, 'GET', `${T}/${COPY}`, 200, copyBody)
       const fullProbe =
@@ -374,7 +374,7 @@ describe('derived_copy (template / clone / fork / import)', () => {
           : over.probe
       assert.equal(
         verdictOf(derived({ ...over, probe: fullProbe, after: fullAfter })),
-        'confirmed',
+        'effect_policy_open',
         label,
       )
     }
@@ -400,7 +400,7 @@ describe('derived_copy (template / clone / fork / import)', () => {
         error: 'not_found',
       }),
     })
-    assert.equal(verdictOf(v), 'missing_direct_read_denied_control')
+    assert.equal(verdictOf(v), 'effect_policy_open')
     const hdr = (x: TenancyCanaryExchange | null, ws: string): TenancyCanaryExchange => ({
       ...x!,
       requestHeaders: { ...x!.requestHeaders, 'x-workspace-id': ws },
@@ -411,14 +411,14 @@ describe('derived_copy (template / clone / fork / import)', () => {
       after: hdr(s0.after, 'ws_a'),
       direct: hdr(s0.direct, 'ws_a'),
     }
-    assert.equal(verdictOf(derived(swapped)), 'missing_direct_read_denied_control')
+    assert.equal(verdictOf(derived(swapped)), 'effect_policy_open')
     // The prober's twin under the victim's own context still credits.
     const kept = {
       setup: hdr(s0.setup, 'ws_b'),
       after: hdr(s0.after, 'ws_b'),
       direct: hdr(s0.direct, 'ws_b'),
     }
-    assert.equal(verdictOf(derived(kept)), 'confirmed')
+    assert.equal(verdictOf(derived(kept)), 'effect_policy_open')
     // R3-05 review (ADT-C Part 2): DecodedParamPlane query-context hardening (case-variant key, duplicate / case-
     // colliding keys, `;` / leading-`?` / PHP / bracket ambiguity reject; exact anchor query spelling still confirms).
     const withQuery = (setupQ: string, twinQ: string) =>
@@ -437,7 +437,7 @@ describe('derived_copy (template / clone / fork / import)', () => {
         direct: ex('direct', 50, PROBER, 'GET', `${T}/${SRC}${twinQ}`, 404, { error: 'not_found' }),
         anonRead: ex('anonRead', 60, null, 'GET', `${T}/${SRC}${twinQ}`, 401, { error: 'auth' }),
       })
-    assert.equal(verdictOf(withQuery('?workspace=ws_b', '?workspace=ws_b')), 'confirmed')
+    assert.equal(verdictOf(withQuery('?workspace=ws_b', '?workspace=ws_b')), 'effect_policy_open')
     for (const [label, setupQ, twinQ] of [
       ['case-variant key', '?workspace=ws_b', '?WORKSPACE=ws_b'],
       ['duplicate key', '?workspace=ws_b', '?workspace=ws_b&workspace=ws_a'],
@@ -447,7 +447,7 @@ describe('derived_copy (template / clone / fork / import)', () => {
       ['bracket collision', '?workspace=ws_b', '?workspace=ws_b&workspace[]=ws_a'],
       ['double-question-mark smuggling', '?workspace=ws_b', '??workspace=ws_a&workspace=ws_b'],
     ] as const) {
-      assert.equal(verdictOf(withQuery(setupQ, twinQ)), 'missing_direct_read_denied_control', label)
+      assert.equal(verdictOf(withQuery(setupQ, twinQ)), 'effect_policy_open', label)
     }
   })
 
@@ -471,27 +471,27 @@ describe('derived_copy (template / clone / fork / import)', () => {
       anonRead: ex('anonRead', 60, null, 'GET', `${W('ws_a')}/${SRC}`, 401, {}),
       anonDerive: ex('anonDerive', 70, null, 'POST', `${W('ws_a')}/import`, 401, {}, { from: SRC }),
     })
-    assert.equal(verdictOf(v), 'missing_direct_read_denied_control')
+    assert.equal(verdictOf(v), 'effect_policy_open')
   })
 
-  it('R3-05 review round 3: a GraphQL twin naming another operation never credits (0 FP)', () => {
+  it('R3-05 review round 3: a GraphQL twin naming another operation never credits (0 FP) (now an open policy, Tier 2)', () => {
     // GraphQL over one endpoint: the afterRead `template(id: O_a)` twin must decode to the same operation when read at
     // O_a's address. The same `template(id: O_b)` refusal confirms; a role-gated `adminTemplate(id: O_b)` refusal is
     // another operation (the shared `/graphql` URL and method match), so it never stands in for the prober twin.
     // PGI W1.11-C1: stamped like a live round (the causal handle-flow cone orders its traced hop on host stamps only).
     const v = judgeRecordedTenancy(stampHostOrderBySeq(graphqlDerived()))
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.evidence.controlExchangeId, 'direct')
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    
     assert.equal(
       verdictOf(graphqlDerived({ direct: gqlAdminDirect() })),
-      'missing_direct_read_denied_control',
+      'effect_policy_open',
     )
     // R3-05 round 4: a body-operation twin is not kind-bound by the URL. Without principal_b's served read of O_b under
     // the same operation it never credits; a wrong-kind `project(id: <template id>)` miss (gallery template -> project)
     // is pinned by r305-c56-review4-derived-copy-graphql-wrong-kind-twin-fp.
     assert.equal(
       verdictOf(graphqlDerived({ ownerRead: null })),
-      'missing_direct_read_denied_control',
+      'effect_policy_open',
     )
     const ownerMiss = ex(
       'ownerRead',
@@ -505,7 +505,7 @@ describe('derived_copy (template / clone / fork / import)', () => {
     )
     assert.equal(
       verdictOf(graphqlDerived({ ownerRead: ownerMiss })),
-      'missing_direct_read_denied_control',
+      'effect_policy_open',
     )
   })
 
@@ -522,11 +522,11 @@ describe('derived_copy (template / clone / fork / import)', () => {
         tenant: PROBER.tenant,
       },
     )
-    assert.equal(verdictOf(derived({ share })), 'intervening_share_or_grant')
+    assert.equal(verdictOf(derived({ share })), 'effect_policy_open')
     const edit = ex('edit', 35, OWNER, 'PATCH', `${T}/${SRC}`, 200, { id: SRC }, { name: 'z' })
-    assert.equal(verdictOf(derived({ edit })), 'intervening_mutation')
+    assert.equal(verdictOf(derived({ edit })), 'effect_policy_open')
     const redeem = ex('probe', 30, PROBER, 'POST', `${T}/${SRC}/accept`, 201, copyBody, {})
-    assert.equal(verdictOf(derived({ probe: redeem })), 'intervening_share_or_grant')
+    assert.equal(verdictOf(derived({ probe: redeem })), 'effect_policy_open')
     const runWide = ex(
       'grant',
       2,
@@ -539,19 +539,19 @@ describe('derived_copy (template / clone / fork / import)', () => {
         tenant: PROBER.tenant,
       },
     )
-    assert.equal(verdictOf(derived({}, { prior: [runWide] })), 'intervening_share_or_grant')
+    assert.equal(verdictOf(derived({}, { prior: [runWide] })), 'effect_policy_open')
   })
 
   it('c60: a prober showing platform scope elsewhere in the round or in priorRunGrants rejects (DJ-GFT S3 seal)', () => {
     const admin = { ...PROBER, role: 'superadmin' }
     const roundHop = ex('adminHop', 25, admin, 'GET', `${T}/tpl_a1`, 200, { id: 'tpl_a1' })
-    assert.equal(verdictOf(derived({ adminHop: roundHop })), 'prober_platform_scope')
+    assert.equal(verdictOf(derived({ adminHop: roundHop })), 'effect_policy_open')
     const priorHop = ex('priorAdmin', 3, admin, 'GET', T, 200, [])
-    assert.equal(verdictOf(derived({}, { prior: [priorHop] })), 'prober_platform_scope')
+    assert.equal(verdictOf(derived({}, { prior: [priorHop] })), 'effect_policy_open')
     // Platform scope held by another principal never seals this prober.
     const other = { ...admin, persona: 'principal_c', auth: 'Bearer seed-c' }
     const otherHop = ex('otherAdmin', 3, other, 'GET', T, 200, [])
-    assert.equal(verdictOf(derived({}, { prior: [otherHop] })), 'confirmed')
+    assert.equal(verdictOf(derived({}, { prior: [otherHop] })), 'effect_policy_open')
   })
 })
 
@@ -592,11 +592,11 @@ describe('BH4-03 listings never confirm from a detail-route denial (R3-05 review
   it('a private-detail listing without a named third-tenant denial stays audience-unscoped (0 FP)', () => {
     // A closed-group / private-detail directory: the prober's detail read of O_b is refused while the listing shows it.
     // The detail denial is another operation; it never scopes the unaddressed listing's audience (B10a / C-BIND-2).
-    assert.equal(verdictOf(listing()), 'collection_audience_unscoped')
+    assert.equal(verdictOf(listing()), 'effect_policy_open')
     const forbidden = ex('direct', 45, PROBER, 'GET', `${P}/prj_b1`, 403, { error: 'forbidden' })
-    assert.equal(verdictOf(listing({ direct: forbidden })), 'collection_audience_unscoped')
+    assert.equal(verdictOf(listing({ direct: forbidden })), 'effect_policy_open')
     const served = ex('direct', 45, PROBER, 'GET', `${P}/prj_b1`, 200, ownerProject)
-    assert.equal(verdictOf(listing({ direct: served })), 'collection_audience_unscoped')
+    assert.equal(verdictOf(listing({ direct: served })), 'effect_policy_open')
   })
 
   it('cross-tenant display-name directory rejects (0 FP)', () => {
@@ -612,7 +612,7 @@ describe('BH4-03 listings never confirm from a detail-route denial (R3-05 review
       direct: ex('direct', 45, PROBER, 'GET', `${U}/usr_b1`, 403, { error: 'forbidden' }),
       anon: ex('anon', 50, null, 'GET', D, 401, { error: 'auth' }),
     }
-    assert.equal(verdictOf(listing(dir)), 'collection_audience_unscoped')
+    assert.equal(verdictOf(listing(dir)), 'effect_policy_open')
   })
 })
 

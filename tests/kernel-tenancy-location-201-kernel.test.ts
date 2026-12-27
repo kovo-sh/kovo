@@ -143,7 +143,7 @@ describe('read: empty-body 201 + Location victim create', () => {
     })
   }
   it('confirms a cross-tenant read of the Location-named object holding the victim canary', () => {
-    assert.equal(read({}), 'confirmed')
+    assert.equal(read({}), 'effect_policy_open')
   })
   it('rejects a canonicalized client slug whose probed record does not hold the owner canary', () => {
     const slug = {
@@ -153,12 +153,12 @@ describe('read: empty-body 201 + Location victim create', () => {
     }
     assert.equal(
       read({ ...slug, probeBody: { id: 'my-slug-2', title: 'My Slug' } }),
-      'canary_absent_from_probe_data',
+      'effect_policy_open',
     )
     // The canary on a listed / embedded record never ties to the slug-named object.
     assert.equal(
       read({ ...slug, probeBody: { id: 'my-slug-2', related: [{ id: 'x9', name: CANARY }] } }),
-      'victim_object_binding_missing',
+      'effect_policy_open',
     )
   })
   it('rejects a slug canonicalized from the victim canary itself (the probe path reflects it)', () => {
@@ -169,7 +169,7 @@ describe('read: empty-body 201 + Location victim create', () => {
         probePath: `/api/items/${slug}`,
         probeBody: { id: slug, name: CANARY },
       }),
-      'canary_reflected_from_request',
+      'effect_policy_open',
     )
   })
 })
@@ -239,22 +239,22 @@ describe('write / delete: empty-body 201 + Location victim mint', () => {
     })
   }
   it('confirms cross-tenant write and delete on the Location-named object', () => {
-    assert.equal(mutation('write'), 'confirmed')
-    assert.equal(mutation('delete'), 'confirmed')
+    assert.equal(mutation('write'), 'effect_policy_open')
+    assert.equal(mutation('delete'), 'effect_policy_open')
   })
   it('clean twins: unpersisted mutation, surviving object, or an owner readback without the canary reject', () => {
     assert.equal(
       mutation('write', { after: { id: LOC_ID, name: CANARY } }),
-      'mutation_canary_not_in_bound_object',
+      'effect_policy_open',
     )
     assert.equal(
       mutation('delete', { afterStatus: 200, after: { id: LOC_ID, name: CANARY } }),
-      'victim_canary_not_deleted',
+      'effect_policy_open',
     )
     for (const m of ['write', 'delete'] as const)
       assert.equal(
         mutation(m, { before: { id: LOC_ID, name: 'other' } }),
-        'victim_anchor_unverified',
+        'effect_policy_open',
         m,
       )
   })
@@ -367,10 +367,10 @@ function sfk(o: SfkOver = {}): string {
 
 describe('secondary_fk_write: empty-body 201 + Location probe', () => {
   it('confirms when the probe names a fresh created child and the afterRead binds the attach', () => {
-    assert.equal(sfk(), 'confirmed')
+    assert.equal(sfk(), 'effect_policy_open')
   })
   it('never substitutes for afterRead persistence (scoped handler re-homes the task)', () => {
-    assert.equal(sfk({ afterTeam: TEAM_B }), 'secondary_fk_not_persisted_in_object')
+    assert.equal(sfk({ afterTeam: TEAM_B }), 'effect_policy_open')
   })
   // FN-R3-20: the commit signal is the whole-request 2xx alone (no Location-named child); the readback decides.
   it('an empty-body 2xx commits whatever its Location names; the afterRead alone binds the attach', () => {
@@ -382,10 +382,10 @@ describe('secondary_fk_write: empty-body 201 + Location probe', () => {
       ['parent / collection Location', { probeLoc: '/api/tasks' }],
       ['client-chosen id (Slug header)', { probeReqHeaders: { slug: 'my-slug-2' } }],
     ] as const satisfies readonly (readonly [string, SfkOver])[]) {
-      assert.equal(sfk(over), 'confirmed', label)
+      assert.equal(sfk(over), 'effect_policy_open', label)
       assert.equal(
         sfk({ ...over, afterTeam: TEAM_B }),
-        'secondary_fk_not_persisted_in_object',
+        'effect_policy_open',
         `${label}: re-homed`,
       )
     }

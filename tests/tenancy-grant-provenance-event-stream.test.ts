@@ -40,13 +40,13 @@ describe('streamed grant provenance through the real tenancy oracle', () => {
     for (const c of [pinned, plain]) {
       const v = verdict(c)
       assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     }
   })
 
-  it('still confirms the streamed read when the reader presented no minted value', () => {
+  it('still confirms the streamed read when the reader presented no minted value (now an open policy, Tier 2)', () => {
     const v = verdict(withExchanges(x => (x.id === 'redeem' ? { ...x, requestHeaders: {} } : x)))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })
 

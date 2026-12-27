@@ -241,11 +241,11 @@ const warmedGuestPosts = (wire: readonly WireLine[]) =>
   )
 
 describe('DJ-7 S2b tenancy write round: the CSRF-warmed guest POST control (real broker custody)', () => {
-  it('TP: the warmed guest POST bounces 302 -> /login and the cross-tenant POST write lands -> confirms', async () => {
+  it('TP: the warmed guest POST bounces 302 -> /login and the cross-tenant POST write lands -> confirms (now an open policy, Tier 2)', async () => {
     const { out, wire } = await startFixture('login_bounce')
     const guest = warmedGuestPosts(wire)
     assert.ok(guest.length > 0 && guest.every(w => w.status === 302), JSON.stringify(wire))
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
   it('clean twin: the warmed guest POST is served 200 (open endpoint) -> never confirms', async () => {
@@ -403,16 +403,16 @@ function assertCookieFreeControl(
 }
 
 describe('DJ-7 S2b unarmed warm-up: the anonymous control rides a cookie-free jar (credential_free)', () => {
-  it('TP: decoy + load-balancer cookies, no anti-forgery pair; the cookie-free control is a 404 mask -> confirms', async () => {
+  it('TP: decoy + load-balancer cookies, no anti-forgery pair; the cookie-free control is a 404 mask -> confirms (now an open policy, Tier 2)', async () => {
     const { out, wire, counters } = await startUnarmedFixture('not_found_mask')
     assertCookieFreeControl(wire, counters, 404)
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
-  it('TP: the cookie-free control bounces 302 -> /login -> confirms', async () => {
+  it('TP: the cookie-free control bounces 302 -> /login -> confirms (now an open policy, Tier 2)', async () => {
     const { out, wire, counters } = await startUnarmedFixture('login_bounce')
     assertCookieFreeControl(wire, counters, 302)
-    assert.equal(out.confirmed, true, brief(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', brief(out))
   })
 
   it('clean twin: the cookie-free anonymous write is served 200 (open endpoint) -> never confirms', async () => {

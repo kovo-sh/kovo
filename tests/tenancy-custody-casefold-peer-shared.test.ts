@@ -101,7 +101,7 @@ function run(third: TenancyCanaryExchange): TenancyCanaryVerdict {
   })
 }
 
-test('corpus pin: a verbatim id the case-folded carrier misses still marks a shared tenant resource', () => {
+test('corpus pin: a verbatim id the case-folded carrier misses still marks a shared tenant resource (now an open policy, Tier 2)', () => {
   assert.equal(CASE.expected.confirmed, false)
   const third = byId('third_list')
   // The folded carrier alone witnesses absence; the exact matcher sights the id.
@@ -110,11 +110,11 @@ test('corpus pin: a verbatim id the case-folded carrier misses still marks a sha
   assert.equal(servedCustodyMayHold(third, FOLDER), true)
   const v = run(third)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, CASE.tenancyCanary.rejectedBy, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   // Clean twin: the third member's listing names an unrelated folder.
   const body = third.responseBody!.replace(FOLDER, 'fold_Zx81Kq0LmW3nP4t')
   const twin = run({ ...third, responseBody: body, responseJson: JSON.parse(body) as unknown })
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
 test('servedCustodyMayHold holds every exact hit, whatever the case folding does', () => {

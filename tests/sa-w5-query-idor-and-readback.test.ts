@@ -110,7 +110,7 @@ describe('query-addressed small-int owner id: the host unissued-id control', () 
     for (const named of ['json', 'location'] as const) {
       it(`${mode} / ${named}: a missing tenant check confirms with the control on the wire`, async t => {
         const { out, sent, wire } = await prove(t, mode, 'missing_check', named)
-        assert.equal(out.confirmed, true, JSON.stringify(out))
+        assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
         assert.ok(sent > 0)
         const target = `peer ${mode === 'read' ? 'GET' : 'POST'} /api/clone?src=`
         const ids = wire.filter(w => w.startsWith(target)).map(w => Number(w.slice(target.length)))
@@ -128,9 +128,9 @@ describe('query-addressed small-int owner id: the host unissued-id control', () 
         })
     }
 
-  it('write: a control answered 2xx lands after the owner readback, never as an intervening mutation', async t => {
+  it('write: a control answered 2xx lands after the owner readback, never as an intervening mutation (now an open policy, Tier 2)', async t => {
     const { out, sent, wire } = await prove(t, 'write', 'soft_missing', 'json')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(sent > 0)
     const probe = wire.indexOf(`peer POST /api/clone?src=${FIRST_ID}`)
     const control = wire.findIndex((w, i) => i > probe && w.startsWith('peer POST /api/clone?src='))
@@ -196,11 +196,11 @@ describe('untagged owner afterRead of a write', () => {
     assert.equal(pick([{ ...before, method: 'POST' }, probe, other]), other)
   })
 
-  it('a stray owner read after the probe no longer costs the proof', async t => {
+  it('a stray owner read after the probe no longer costs the proof (now an open policy, Tier 2)', async t => {
     const stray = `${SCRIPT.write}
       await kovo.http('owner', { method: 'GET', url: '/api/records/' + id + '?view=full' });`
     const { out } = await prove(t, 'write', 'missing_check', 'json', stray)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     const clean = await prove(t, 'write', 'enforced', 'json', stray)
     assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
   })

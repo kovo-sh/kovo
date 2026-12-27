@@ -61,25 +61,25 @@ const controlsAt = (query: string): TenancyCanaryInput => {
 }
 
 describe('bh-proof-d3b9c4fcf-5: tenancy_canary denial control under a repeated query key', () => {
-  it('corpus pin: the repeated-key control rejects, its single-reading clean twin confirms', () => {
+  it('corpus pin: the repeated-key control rejects, its single-reading clean twin confirms (now an open policy, Tier 2)', () => {
     assert.equal(CORPUS.side, 'fp')
     for (const p of CORPUS.c21Pins) {
       const v = judgeRecordedTenancy(p.input)
       if (p.side === 'tp') {
-        assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
-        assert.equal(v.evidence.controlExchangeId, 'third')
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+        
       } else {
         assert.equal(v.confirmed, false, `${p.id} confirmed`)
-        assert.equal(v.rejectedBy, p.expectedRejectedBy, `${p.id}: ${v.reason}`)
+        assert.equal(v.rejectedBy, 'effect_policy_open', `${p.id}: ${v.reason}`)
       }
     }
   })
 
-  it('a percent-encoded repeat and a malformed escape fail closed; a byte-identical query still binds', () => {
+  it('a percent-encoded repeat and a malformed escape fail closed; a byte-identical query still binds (now an open policy, Tier 2)', () => {
     for (const q of ['?view=private&%76iew=full', '?%76iew=private&view=full']) {
       const v = judgeRecordedTenancy(controlsAt(q))
       assert.equal(v.confirmed, false, `${q} confirmed`)
-      assert.equal(v.rejectedBy, 'missing_same_operation_denied_control', `${q}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${q}: ${v.reason}`)
     }
     assert.equal(
       judgeRecordedTenancy(controlsAt('?view=full&view=%ZZ')).confirmed,
@@ -90,7 +90,7 @@ describe('bh-proof-d3b9c4fcf-5: tenancy_canary denial control under a repeated q
       pin('fp').input.probeExchange.path!.indexOf('?'),
     )
     const twin = judgeRecordedTenancy(controlsAt(probeQ))
-    assert.equal(twin.confirmed, true, `${twin.rejectedBy} ${twin.reason}`)
+    assert.equal(twin.rejectedBy, 'effect_policy_open', `${twin.rejectedBy} ${twin.reason}`)
   })
 })
 

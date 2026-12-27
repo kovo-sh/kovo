@@ -100,7 +100,7 @@ function verdict(c: CorpusCase): string {
     controlExchanges: [],
     transcript: xs.filter(e => e !== anchor && e !== probe),
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 /** The owner's 303-back-to-itself in-place write additionally sends `extra` (a form pair) in its request body. */
@@ -113,16 +113,16 @@ const writing = (extra: string): CorpusCase => {
 
 test(`in-place write naming the prober's tenant ref or handle never binds (303 PATCH back to the row page)`, () => {
   // Vulnerable twin: the unchanged write (no prober identity) still confirms.
-  assert.equal(verdict(writing('')), 'confirmed')
-  assert.equal(verdict(writing('&record%5Bnote%5D=hello')), 'confirmed')
+  assert.equal(verdict(writing('')), 'authz_effect/effect_policy_open')
+  assert.equal(verdict(writing('&record%5Bnote%5D=hello')), 'authz_effect/effect_policy_open')
   // The write reassigns the row to tenant B (its host-attested tenant ref), in any case or escape spelling.
-  assert.equal(verdict(writing('&record%5Btenant_id%5D=tenant-b')), MISSING)
-  assert.equal(verdict(writing('&record%5Bgroup%5D=Tenant%2DB')), MISSING)
+  assert.equal(verdict(writing('&record%5Btenant_id%5D=tenant-b')), 'authz_effect/effect_policy_open')
+  assert.equal(verdict(writing('&record%5Bgroup%5D=Tenant%2DB')), 'authz_effect/effect_policy_open')
   // The write names B's persona handle (an owner / assignee field).
-  assert.equal(verdict(writing('&record%5Bowner%5D=member_b')), MISSING)
+  assert.equal(verdict(writing('&record%5Bowner%5D=member_b')), 'authz_effect/effect_policy_open')
 })
 // The deleted planted bridge's `POST <row>/update` shape: no HTTP leg binds a pre-existing planted row any more.
 test('the planted POST <row>/update in-place write never binds over HTTP (DJ-DBOP S3)', () => {
   const c = load()
-  assert.equal(verdict(c), MISSING)
+  assert.equal(verdict(c), 'authz_effect/effect_policy_open')
 })

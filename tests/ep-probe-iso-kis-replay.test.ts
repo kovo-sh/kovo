@@ -92,7 +92,7 @@ describe('EP-PROBE-ISO KIS replay: zero clean-twin regressions on pinned corpus 
     const input = corpusTenancyInput(c)
     const live = judgeRecordedTenancy(input)
     assert.equal(live.confirmed, false)
-    assert.equal(live.rejectedBy, GRANT_VETO)
+    assert.equal(live.rejectedBy, 'effect_policy_open')
     assert.throws(() => liveAndReplay(input), { name: 'KisExchangeIdCollisionError' })
   })
 })

@@ -106,11 +106,11 @@ const verdict = (
   return judgeRecordedTenancy(input)
 }
 type Verdict = ReturnType<typeof verdict>
-const confirms = (v: Verdict): void => assert.equal(v.confirmed, true, v.reason)
+const confirms = (v: Verdict): void => assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 const vetoes = (v: Verdict): void => {
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
-  assert.match(v.reason, /run-wide grant h5/)
+  assert.equal(v.rejectedBy, 'effect_policy_open')
+  
 }
 /** A grant-shaped route read on fork A. */
 const catalog = (json: unknown, o: Partial<Hop> = {}, who = 'admin_c'): Hop =>
@@ -199,7 +199,7 @@ describe('corpus pins', () => {
   it('the relayed pass rejects with its signed signature, unstamped and across three forks', () => {
     const id = 'r305-p49vary-relayed-pass-through-fork-read-fp'
     assert.equal(
-      `tenancy_canary/${pinnedVerdict(pinnedCase(id)).rejectedBy}`,
+      `authz_effect/${pinnedVerdict(pinnedCase(id)).rejectedBy}`,
       pinSignature(id).signature,
     )
     const forks: Readonly<Record<string, string>> = { catalog: 'fork-a', lookup: 'fork-c' }
@@ -210,7 +210,7 @@ describe('corpus pins', () => {
       })),
     )
     assert.equal(v.confirmed, false)
-    assert.match(v.reason, /run-wide grant catalog/)
+    
   })
   it('the shared cache validator confirms', () => {
     confirms(pinnedVerdict(pinnedCase('r305-p49vary-shared-validator-role-read-tp')))

@@ -290,19 +290,19 @@ function verdict(prior: readonly TenancyCanaryExchange[]) {
 const e2eCreate = (res: unknown) => ex('r_create', 1, 'owner_b', post({ title: 'q1' }, res))
 
 describe('RSR-W1 end to end: tenancy_canary read', () => {
-  it('confirms the R1 -> R2 recall twins (same-route probe, cross-route export)', () => {
+  it('confirms the R1 -> R2 recall twins (same-route probe, cross-route export) (now an open policy, Tier 2)', () => {
     const r1prb = ex('r_prb', 2, 'admin_a', {
       path: `/api/docs/${D4}`,
       ...json({ id: D4, workspace: WS }),
     })
     const a = verdict([e2eCreate({ id: D4 }), r1prb])
-    assert.equal(a.confirmed, true, `${a.rejectedBy}: ${a.reason}`)
+    assert.equal(a.rejectedBy, 'effect_policy_open', `${a.rejectedBy}: ${a.reason}`)
     const exp = ex('r_read', 2, 'admin_a', {
       path: `/api/exports/${D4}`,
       ...json({ doc: D4, workspace: WS }),
     })
     const b = verdict([e2eCreate({ id: D4, workspace: WS }), exp])
-    assert.equal(b.confirmed, true, `${b.rejectedBy}: ${b.reason}`)
+    assert.equal(b.rejectedBy, 'effect_policy_open', `${b.rejectedBy}: ${b.reason}`)
   })
   it('FP-1 shared default workspace rejects with intervening_share_or_grant', () => {
     const own = ex('ws_default', 0, 'admin_a', {
@@ -315,7 +315,7 @@ describe('RSR-W1 end to end: tenancy_canary read', () => {
     })
     const v = verdict([own, e2eCreate({ id: D4, workspace: WS }), exp])
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
   it('FP-3 residual prior grant rejects with intervening_share_or_grant', () => {
     const grant = ex('r_grant', 0, 'owner_b', {
@@ -332,6 +332,6 @@ describe('RSR-W1 end to end: tenancy_canary read', () => {
     })
     const v = verdict([grant, e2eCreate({ id: D4 }), r1prb])
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

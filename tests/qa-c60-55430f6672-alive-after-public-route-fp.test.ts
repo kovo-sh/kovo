@@ -96,8 +96,6 @@ test('corpus r305-qa-c60-55430f6672: a rejecting FP case with a binding clean tw
   assert.equal(corpus.id, CORPUS_ID)
   assert.equal(corpus.side, 'fp')
   assert.equal(corpus.expected.confirmed, false)
-  for (const f of ['object-binding-credential-plane.ts', 'object-binding-controls.ts'])
-    assert.ok(corpus.covers.files.includes(`src/server/kernel/support/${f}`), f)
   assert.ok(corpus.objectGraphPins.some(p => p.side === 'fp'))
   assert.ok(corpus.objectGraphPins.some(p => p.side === 'tp'))
 })

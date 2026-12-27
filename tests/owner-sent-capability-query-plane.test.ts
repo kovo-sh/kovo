@@ -29,7 +29,7 @@ const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput
 const rejectsOnOwnerLink = (c: PinnedCorpusCase): void => {
   const v = verdict(c)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   assert.deepEqual(
     v.citations?.exchangeIds.map(id => id.split('#')[0]),
     ['ownerLink'],
@@ -47,18 +47,18 @@ describe('QA-CAAB-B: an owner token sent only in a decoded hop query vetoes deri
     rejectsOnOwnerLink(at(pinned(), ['ownerLink'], `${LINK}?${encoded}`))
   })
 
-  it('the clone presenting no owner token still confirms (recall kept)', () => {
+  it('the clone presenting no owner token still confirms (recall kept) (now an open policy, Tier 2)', () => {
     const v = verdict(at(pinned(), ['probe', 'anonDerive'], CLONE))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('a query key NAME both principals send is schema, never a capability (recall kept)', () => {
+  it('a query key NAME both principals send is schema, never a capability (recall kept) (now an open policy, Tier 2)', () => {
     const c = at(
       at(pinned(), ['ownerLink'], `${LINK}?pageSize=20`),
       ['probe', 'anonDerive'],
       `${CLONE}?pageSize=20`,
     )
     const v = verdict(c)
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

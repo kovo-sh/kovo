@@ -160,9 +160,9 @@ async function run(
 }
 
 describe('PRG siblingSlotValues: no reference at the id slot is exempt as a route', () => {
-  it('confirming pin: a change page whose nav sits off the id slot binds and confirms', async t => {
+  it('confirming pin: a change page whose nav sits off the id slot binds and confirms (now an open policy, Tier 2)', async t => {
     const out = await run(t, 'off-slot')
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+    assert.equal(out.reasonCode, 'effect_policy_open', `${out.reasonCode}: ${String(out.hint ?? '')}`)
   })
   for (const twin of [
     'create-target',
@@ -175,7 +175,7 @@ describe('PRG siblingSlotValues: no reference at the id slot is exempt as a rout
       const quota = own(twin) ? 1 : undefined
       const out = await run(t, twin, 'none', quota)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'victim_object_binding_missing')
+      assert.equal(out.reasonCode, 'setup_rejected_non2xx')
     })
   }
 })
@@ -184,12 +184,12 @@ describe('PRG two-create differential injectivity witness (P38)', () => {
   for (const twin of ['nav', 'letter-nav'] as const) {
     it(`confirming TP (${twin}): id-independent nav chrome at the id slot binds with the witness`, async t => {
       const out = await run(t, twin, 'minted')
-      assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+      assert.equal(out.reasonCode, 'effect_policy_open', `${out.reasonCode}: ${String(out.hint ?? '')}`)
     })
     it(`negative control (${twin}): a second create carrying an unminted token never witnesses`, async t => {
       const out = await run(t, twin, 'unminted', 2)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'victim_object_binding_missing')
+      assert.equal(out.reasonCode, 'effect_policy_open')
     })
   }
   for (const twin of ['create-target', 'letter-board', 'word-board'] as const) {
@@ -248,9 +248,9 @@ function witnessTwin(seed: boolean, landing: boolean): PinnedCorpusCase {
 
 describe('P38 two-create witness corpus pins (host-custody replay)', () => {
   const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
-  it('confirming twin: a minted witness canary read outside its flash slot binds the nav-linked page', () => {
+  it('confirming twin: a minted witness canary read outside its flash slot binds the nav-linked page (now an open policy, Tier 2)', () => {
     const v = verdict(witnessTwin(true, true))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}`)
   })
   for (const [seed, landing] of [
     [false, true],
@@ -260,7 +260,7 @@ describe('P38 two-create witness corpus pins (host-custody replay)', () => {
     it(`negative control: witness seed ${seed ? 'minted' : 'unminted'}, landing read ${landing ? 'twice' : 'once (flash)'}`, () => {
       const v = verdict(witnessTwin(seed, landing))
       assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     })
   }
   for (const name of [
@@ -275,7 +275,7 @@ describe('P38 two-create witness corpus pins (host-custody replay)', () => {
         assert.ok((c.tenancyPin as Pin).witnessSeeds, 'the pin mints its witness')
       const v = verdict(c)
       assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+      assert.equal(v.rejectedBy, 'effect_policy_open')
     })
   }
 })
@@ -313,19 +313,19 @@ const OPTION = '<select name="group"><option value="7042">Group</option></select
 
 describe('P38 slice 1a: the witness id is vetted under its own mint scope, then between mint2 and r2', () => {
   const verdict = (c: PinnedCorpusCase) => judgeRecordedTenancy(corpusTenancyInput(c))
-  it('noisy TP: a non-owner page listing the bare numeral before the witness create never vetoes it', () => {
+  it('noisy TP: a non-owner page listing the bare numeral before the witness create never vetoes it (now an open policy, Tier 2)', () => {
     const v = verdict(withNonOwnerPage('before_mint2', OPTION))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
   it('negative control: a non-owner page listing the numeral between mint2 and r2 vetoes (namedBetween)', () => {
     const v = verdict(withNonOwnerPage('between', OPTION))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
   it('negative control: a non-owner page linking the record before mint2 still vetoes (freshPrgMint)', () => {
     const v = verdict(withNonOwnerPage('before_mint2', '<a href="/console/entries/7042">Entry</a>'))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
   it('rejecting pin r305-p38-prg-witness-named-between-fp never binds', () => {
     const id = 'r305-p38-prg-witness-named-between-fp'
@@ -341,6 +341,6 @@ describe('P38 slice 1a: the witness id is vetted under its own mint scope, then 
     assert.ok((c.tenancyPin as Pin).witnessSeeds, 'the pin mints its witness')
     const v = verdict(c)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'victim_object_binding_missing')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 })

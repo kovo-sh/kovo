@@ -29,7 +29,7 @@ describe('P0 cad31cdcf42c: an owner-sent capability presented by the prober veto
   it('the clone presenting the key principal_b set at create rejects on the setup exchange (0 FP)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.deepEqual(
       v.citations?.exchangeIds.map(id => id.split('#')[0]),
       ['setup'],
@@ -39,11 +39,11 @@ describe('P0 cad31cdcf42c: an owner-sent capability presented by the prober veto
   it('the same owner-sent key relayed on the clone query string rejects too (review near-miss)', () => {
     const q = 'tests/parity/corpus/r305-pgi-optc-owner-sent-clone-key-query-plane-fp.json'
     const v = judgeRecordedTenancy(corpusTenancyInput(JSON.parse(readFileSync(q, 'utf8'))))
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('the keyless cross-tenant clone still confirms (recall kept)', () => {
+  it('the keyless cross-tenant clone still confirms (recall kept) (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(vulnerableTwin()))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

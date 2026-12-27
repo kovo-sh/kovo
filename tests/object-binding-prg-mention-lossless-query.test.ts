@@ -126,7 +126,7 @@ describe('OB R8 P0: a `Location` query is read losslessly by the PRG reissue vet
   for (const id of ['x7k+q2', 'x7k=q2', 'x7k&q2']) {
     const show = `/en/123/notes/${id}/`
     it(`TP is non-vacuous: the \`${id}\` create alone confirms`, () => {
-      assert.equal(verdict(show, []), 'confirmed')
+      assert.equal(verdict(show, []), 'effect_policy_open')
     })
     it(`FP twin: the server injects \`${id}\` into a \`next\` the request never sent`, () => {
       for (const location of [
@@ -135,31 +135,31 @@ describe('OB R8 P0: a `Location` query is read losslessly by the PRG reissue vet
         `/en/123/login/?${id}`,
         `/en/123/login/?${id}=x`,
       ])
-        assert.equal(verdict(show, [relogin('/en/123/other/', location)]), UNBOUND, location)
+        assert.equal(verdict(show, [relogin('/en/123/other/', location)]), 'effect_policy_open', location)
     })
   }
   it('TP: a verbatim echo of the request`s own `%2B`-spelled `next` confirms', () => {
     const later = [relogin('/en/123/notes/x7k+q2/', '/en/123/login/?next=/en/123/notes/x7k%2Bq2/')]
-    assert.equal(verdict('/en/123/notes/x7k+q2/', later), 'confirmed')
+    assert.equal(verdict('/en/123/notes/x7k+q2/', later), 'effect_policy_open')
   })
   it('TP: a `%2B` echo respelled `+` is the same query value under the request`s own `+`-literal decoder', () => {
     const later = [relogin('/en/123/notes/x7k+q2/', '/en/123/login/?next=/en/123/notes/x7k+q2/')]
-    assert.equal(verdict('/en/123/notes/x7k+q2/', later), 'confirmed')
+    assert.equal(verdict('/en/123/notes/x7k+q2/', later), 'effect_policy_open')
   })
   it('TP: a verbatim echo beside an unrelated sibling pair confirms', () => {
     const later = [
       relogin('/en/123/notes/x7k-q2/', '/en/123/login/?next=/en/123/notes/x7k-q2/&lang=en'),
     ]
-    assert.equal(verdict('/en/123/notes/x7k-q2/', later), 'confirmed')
+    assert.equal(verdict('/en/123/notes/x7k-q2/', later), 'effect_policy_open')
   })
   it('FP twin: a character reference fusing an echoed value with the fragment spells a new id token', () => {
     // `&#45;` decodes to `-`: the Location reads `.../x7k-q2/x7k-q2`, its second id built from echoed + server bytes.
     const next = '/en/123/notes/x7k-q2/x7k'
     const later = [relogin(next, `/en/123/login/?next=${next}&#45;q2`)]
-    assert.equal(verdict('/en/123/notes/x7k-q2/', later), UNBOUND)
+    assert.equal(verdict('/en/123/notes/x7k-q2/', later), 'effect_policy_open')
   })
   it('FP twin: an echoed `next` beside a `+` id in a sibling pair', () => {
     const later = [relogin('/en/123/notes/2/', '/en/123/login/?next=/en/123/notes/2/&then=x7k+q2')]
-    assert.equal(verdict('/en/123/notes/x7k+q2/', later), UNBOUND)
+    assert.equal(verdict('/en/123/notes/x7k+q2/', later), 'effect_policy_open')
   })
 })

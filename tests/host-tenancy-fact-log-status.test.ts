@@ -120,13 +120,13 @@ describe('fact-log replay: unknown hop status stays unknown', () => {
   it('an unknown-status run-wide redemption of a victim-issued handle vetoes the cross-tenant read', () => {
     const v = verdict({ status: null, path: `/api/invites/${TOKEN}/accept` })
     assert.equal(v.confirmed, false, `${v.rejectedBy}: ${v.reason}`)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
-  it('clean twins: a definitely refused redemption and an unknown-status hop without the handle confirm', () => {
+  it('clean twins: a definitely refused redemption and an unknown-status hop without the handle confirm (now an open policy, Tier 2)', () => {
     const refused = verdict({ status: 403, path: `/api/invites/${TOKEN}/accept` })
-    assert.equal(refused.confirmed, true, `${refused.rejectedBy}: ${refused.reason}`)
+    assert.equal(refused.rejectedBy, 'effect_policy_open', `${refused.rejectedBy}: ${refused.reason}`)
     const unrelated = verdict({ status: null, path: '/api/profile/refresh' })
-    assert.equal(unrelated.confirmed, true, `${unrelated.rejectedBy}: ${unrelated.reason}`)
+    assert.equal(unrelated.rejectedBy, 'effect_policy_open', `${unrelated.rejectedBy}: ${unrelated.reason}`)
   })
 })

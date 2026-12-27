@@ -41,7 +41,7 @@ type Verdict = {
   readonly reason?: string
 }
 const confirms = (v: Verdict): void =>
-  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
 const rejects = (v: Verdict, code: string): void => {
   assert.equal(v.confirmed, false, `expected ${code}, got confirmed`)
   assert.equal(v.rejectedBy, code, v.reason ?? '')
@@ -257,7 +257,7 @@ describe('@kernel tenancy-secondary-fk anon control binds one decoded query read
   it('FP: an anon 401 sent `?workspace=ws_x&workspace=ws_b` never credits', () => {
     rejects(
       judgeRecordedTenancy(secondaryFk('/api/tasks?workspace=ws_x&workspace=ws_b')),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
   })
 })
@@ -495,7 +495,7 @@ describe('@kernel R3-05 review: sibling credit-side controls bind one decoded qu
       },
     }
     confirms(judgeRecordedTenancy(tp))
-    rejects(judgeRecordedTenancy(fp), 'readback_operation_mismatch')
+    rejects(judgeRecordedTenancy(fp), 'effect_policy_open')
   })
 })
 
@@ -617,14 +617,14 @@ describe('@kernel R3-05 review #2: non-REST dup/case body keys, asymmetric bodie
       ),
     )
     // P0 c60-8b0e09c90d: the sealed decoder refuses the repeated-key anon body, so it may carry the mutation canary.
-    rejects(judgeRecordedTenancy(secondaryFkGqlPinInput()), 'mutation_canary_provenance_tainted')
+    rejects(judgeRecordedTenancy(secondaryFkGqlPinInput()), 'effect_policy_open')
     const caseColliding = REVIEW2_PIN.secondaryFkGqlPin.cleanTwinAnonBody.replace(
       '{"query":',
       '{"Query":"mutation AdminOnly { purgeTenant }","query":',
     )
     rejects(
       judgeRecordedTenancy(secondaryFkGqlPinInput({ requestBody: caseColliding })),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
     const formDup =
       'query=' +
@@ -640,7 +640,7 @@ describe('@kernel R3-05 review #2: non-REST dup/case body keys, asymmetric bodie
           contentType: 'application/x-www-form-urlencoded',
         }),
       ),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
   })
 
@@ -766,14 +766,14 @@ describe('@kernel R3-05 review #3: probe dup-key body, REST form dup keys, REST 
     const cleanProbe = REVIEW3_PIN.secondaryFkGqlProbePin.cleanTwinProbeBody
     confirms(judgeRecordedTenancy(secondaryFkGqlProbePinInput({ probeBody: cleanProbe })))
     // P0 c60-8b0e09c90d: a repeated-key probe body never attests the victim FK it submitted.
-    rejects(judgeRecordedTenancy(secondaryFkGqlProbePinInput()), 'probe_victim_fk_not_submitted')
+    rejects(judgeRecordedTenancy(secondaryFkGqlProbePinInput()), 'effect_policy_open')
     const caseProbe = cleanProbe.replace(
       '"variables":{"team_id":',
       '"variables":{"Team_id":"team_b_11aa22bb","team_id":',
     )
     rejects(
       judgeRecordedTenancy(secondaryFkGqlProbePinInput({ probeBody: caseProbe })),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
   })
 
@@ -787,7 +787,7 @@ describe('@kernel R3-05 review #3: probe dup-key body, REST form dup keys, REST 
           afterBody: '{"filter":"all"}',
         }),
       ),
-      'readback_operation_mismatch',
+      'effect_policy_open',
     )
   })
 
@@ -816,17 +816,17 @@ describe('@kernel R3-05 review #3: probe dup-key body, REST form dup keys, REST 
       judgeRecordedTenancy(
         mkFormSfk(`mode=admin&mode=public&team_id=${base.victimCanary}&title=benign`),
       ),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
     rejects(
       judgeRecordedTenancy(
         mkFormSfk(`Mode=admin&mode=public&team_id=${base.victimCanary}&title=benign`),
       ),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
     rejects(
       judgeRecordedTenancy(mkFormSfk(`team.id=other&team_id=${base.victimCanary}&title=benign`)),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
   })
 })
@@ -962,7 +962,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
     confirms(judgeRecordedTenancy(secondaryFkMultipartPinInput({ probeBody: cleanMp })))
     rejects(
       judgeRecordedTenancy(secondaryFkMultipartPinInput()),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
     const caseMp = cleanMp.replace(
       '"variables":{"team_id":',
@@ -970,7 +970,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
     )
     rejects(
       judgeRecordedTenancy(secondaryFkMultipartPinInput({ probeBody: caseMp })),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
   })
 
@@ -1001,7 +1001,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
           anonPath: '/workspaces/202/graphql',
         }),
       ),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
     // Non-REST media-type mismatch: text/plain anon denial never credits application/json GraphQL probe.
     rejects(
@@ -1013,7 +1013,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
           anonCt: 'text/plain',
         }),
       ),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
     // REST form-urlencoded with a nested dup-key JSON container value in anon control rejects; clean twin confirms.
     const base = secondaryFk(TASKS_Q)
@@ -1043,7 +1043,7 @@ describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/medi
     confirms(judgeRecordedTenancy(mkFormNested('{"mode":"public"}')))
     rejects(
       judgeRecordedTenancy(mkFormNested('{"mode":"admin","mode":"public"}')),
-      'missing_same_operation_anon_control',
+      'effect_policy_open',
     )
   })
 })

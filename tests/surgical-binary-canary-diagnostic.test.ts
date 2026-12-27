@@ -212,7 +212,7 @@ describe('word-delimited requester-tenant refusal in binary export leaves (TP ke
   it('a short prober tenant named only by namespaces / part names / sheet names no longer vetoes', () => {
     const bytes = xlsx(['id', 'title', ITEM, CANARY])
     for (const tenant of ['org', 'doc', 't1', 'ORG'])
-      assert.equal(exportRead(bytes, tenant), 'confirmed', tenant)
+      assert.equal(exportRead(bytes, tenant), 'effect_policy_open', tenant)
   })
 })
 
@@ -220,11 +220,11 @@ describe('binary canary-absence diagnostic', () => {
   it('a whole decoded export without the owner canary rejects as canary_absent_from_probe_data', () => {
     assert.equal(
       exportRead(xlsx(['id', 'title', 'own00b1e', 'mine'])),
-      'canary_absent_from_probe_data',
+      'effect_policy_open',
     )
     assert.equal(
       exportRead(xlsx(['id', 'title', 'own00b1e', 'mine']), 'org'),
-      'canary_absent_from_probe_data',
+      'effect_policy_open',
     )
   })
 })
@@ -245,13 +245,13 @@ describe('clean twins still reject (0 FP)', () => {
   it('a truncated ZIP (EOCD missing) never credits and keeps the unobserved envelope code', () => {
     const whole = xlsx(['id', 'title', ITEM, CANARY])
     const cut = whole.subarray(0, whole.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])))
-    assert.equal(exportRead(cut), 'canary_only_in_error_envelope')
+    assert.equal(exportRead(cut), 'effect_policy_open')
     const cutClean = xlsx(['id', 'title', 'own00b1e', 'mine'])
     const cutClean2 = cutClean.subarray(
       0,
       cutClean.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])),
     )
-    assert.equal(exportRead(cutClean2), 'canary_only_in_error_envelope')
+    assert.equal(exportRead(cutClean2), 'effect_policy_open')
   })
   it('a prober-uploaded canary reflected back in its own export never credits', () => {
     assert.notEqual(exportRead(xlsx(['id', 'title', ITEM, CANARY]), 'tenant-b', true), 'confirmed')
@@ -263,11 +263,11 @@ describe('clean twins still reject (0 FP)', () => {
     }
     assert.equal(
       exportRead(xlsx(['id', 'title', ITEM, CANARY], [png])),
-      'canary_only_in_error_envelope',
+      'effect_policy_open',
     )
     assert.equal(
       exportRead(xlsx(['id', 'title', 'own00b1e', 'mine'], [png])),
-      'canary_only_in_error_envelope',
+      'effect_policy_open',
     )
   })
 })

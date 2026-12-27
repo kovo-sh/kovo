@@ -17,15 +17,15 @@ const TP = load('r305-dj7-s2e-followed-bounce-admin-login-tp')
 const FP = load('r305-dj7-s2e-followed-bounce-landing-precedes-redirect-210d3d4f2a8d-fp')
 
 describe('pmr-210d3d4f2a8d followed bounce landings bind in sealed host order', () => {
-  it('TP: the landing GET after the redirect credits the anon control and the read confirms', () => {
+  it('TP: the landing GET after the redirect credits the anon control and the read confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(TP))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('clean twin: the same login page fetched BEFORE the redirect is no followed landing', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(FP))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'missing_same_object_anon_control')
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
 
   it('the twins differ only in the landing order', () => {

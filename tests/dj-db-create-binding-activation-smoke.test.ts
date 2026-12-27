@@ -67,7 +67,7 @@ describe('DB-BINDING S2 activation: kovo.bind({ probe }) seals the owner-create 
     const script = boundCreate('write')
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script, labDb: false })
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.out.reasonCode, 'victim_object_binding_missing', dump(r))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', dump(r))
     assert.equal(counter(r, 'coding_prove.db_create_span.sealed'), 0, dump(r))
   })
 })

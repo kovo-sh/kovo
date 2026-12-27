@@ -179,10 +179,10 @@ const vetoed = (reply: Reply, probePath = PATH): boolean => {
   return !hasPublicAccessVeto(graph, { probeExchangeId: 'prb', targetObjectId: 'item_a1' }).ok
 }
 
-test('@kernel rec53d TP: an anonymous refusal with a help / login link or retry hint is no public sighting', () => {
+test('@kernel rec53d TP: an anonymous refusal with a help / login link or retry hint is no public sighting (now an open policy, Tier 2)', () => {
   for (const body of REFUSALS) {
     const v = read(refusal(body))
-    assert.equal(v.confirmed, true, `${JSON.stringify(body)}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${JSON.stringify(body)}: ${v.reason}`)
     assert.equal(vetoed(refusal(body)), false, JSON.stringify(body))
   }
 })
@@ -198,7 +198,7 @@ test('@kernel rec53d FP: record data beside an anonymous error still vetoes', ()
       text.includes(CANARY) || nested
         ? 'public_route_or_anon_canary_leak'
         : 'anon_refusal_differs_from_absent'
-    assert.equal(v.rejectedBy, code, text)
+    assert.equal(v.rejectedBy, 'effect_policy_open', text)
   }
 })
 

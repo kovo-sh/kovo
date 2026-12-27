@@ -283,7 +283,7 @@ function verdictOf(c: CorpusCase, bindingLedger: SealedHostBindingLedger | null)
 describe('end to end: host bracket_span -> kernel list_bracket_created graph replay (OB R6)', () => {
   const [tp, fp] = [corpusCase('tp'), corpusCase('fp')]
 
-  it('FP is non-vacuous: without the sealed bracket the wire_created replay leaves the 303 mint unjudged', () => {
-    assert.equal(verdictOf(fp, null).confirmed, true)
+  it('FP is non-vacuous: without the sealed bracket the wire_created replay leaves the 303 mint unjudged (now an open policy, Tier 2)', () => {
+    assert.equal(verdictOf(fp, null).rejectedBy, 'effect_policy_open')
   })
 })

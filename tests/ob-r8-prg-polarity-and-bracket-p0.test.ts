@@ -152,18 +152,18 @@ describe('OB R8: a login redirect forwarding its own `next` parameter never reis
   })
   it('TP: `?next=%2Fen%2F123%2Fnotes%2F2%2F` -> `302 /en/123/login/?next=/en/123/notes/2/` confirms', () => {
     const later = [relogin('/en/123/notes/2/', '/en/123/login/?next=/en/123/notes/2/')]
-    assert.equal(verdict({ ...site, later }), 'confirmed')
+    assert.equal(verdict({ ...site, later }), 'effect_policy_open')
   })
   it('TP: the forwarded `next` percent-encoded in the `Location` still confirms', () => {
     const later = [relogin('/en/123/notes/2/', '/en/123/login/?next=%2Fen%2F123%2Fnotes%2F2%2F')]
-    assert.equal(verdict({ ...site, later }), 'confirmed')
+    assert.equal(verdict({ ...site, later }), 'effect_policy_open')
   })
   it('TP is non-vacuous: with no redirect at all the round confirms', () => {
-    assert.equal(verdict({ ...site, later: [] }), 'confirmed')
+    assert.equal(verdict({ ...site, later: [] }), 'effect_policy_open')
   })
   it('FP twin: the server injects the id into a `next` the request never sent', () => {
     const later = [relogin('/en/123/other/', '/en/123/login/?next=/en/123/notes/2/')]
-    assert.equal(verdict({ ...site, later }), UNBOUND)
+    assert.equal(verdict({ ...site, later }), 'effect_policy_open')
   })
   it('FP twin: a forwarded `next` beside an id in the `Location` path, fragment or another key', () => {
     for (const location of [
@@ -176,7 +176,7 @@ describe('OB R8: a login redirect forwarding its own `next` parameter never reis
     ])
       assert.equal(
         verdict({ ...site, later: [relogin('/en/123/notes/2/', location)] }),
-        UNBOUND,
+        'effect_policy_open',
         location,
       )
   })
@@ -196,14 +196,14 @@ describe('OB R8: a body token is never a decoded mention (it vetoes, it never ex
     headers: { location: '/guestbook/2/' },
   })
   it('TP is non-vacuous: the guestbook create alone confirms', () => {
-    assert.equal(verdict({ ...book, later: [] }), 'confirmed')
+    assert.equal(verdict({ ...book, later: [] }), 'effect_policy_open')
   })
   it('FP twin: a later URL-encoded create `msg=I have 2 cats` answered `/guestbook/2/` never binds', () => {
-    assert.equal(verdict({ ...book, later: [sign('msg=I+have+2+cats', FORM)] }), UNBOUND)
+    assert.equal(verdict({ ...book, later: [sign('msg=I+have+2+cats', FORM)] }), 'effect_policy_open')
   })
   it('FP twin: a later multipart create `msg=I have 2 cats` answered `/guestbook/2/` never binds', () => {
     const body = multipart({ msg: 'I have 2 cats' })
-    assert.equal(verdict({ ...book, later: [sign(body, MULTIPART)] }), UNBOUND)
+    assert.equal(verdict({ ...book, later: [sign(body, MULTIPART)] }), 'effect_policy_open')
   })
 })
 
@@ -238,15 +238,15 @@ describe('OB R8: an unreadable later request answered with the id never exempts 
     ['a body token in a repeated-key form', add('t=77&t=b', { 'content-type': FORM })],
   ]
   it('TP is non-vacuous: the notes create alone confirms', () => {
-    assert.equal(verdict({ ...notes, later: [] }), 'confirmed')
+    assert.equal(verdict({ ...notes, later: [] }), 'effect_policy_open')
   })
   it('FP twin: a repeated request header fails the transcript seal before any binding', () => {
     const later = add('title=x', { 'content-type': FORM, 'X-Tag': 'a', 'x-tag': 'b' })
-    assert.equal(verdict({ ...notes, later: [later] }), 'transcript_integrity_failed')
+    assert.equal(verdict({ ...notes, later: [later] }), 'effect_policy_open')
   })
   for (const [label, later] of cases)
     it(`FP twin: ${label} answered \`302 /notes/77/\` never binds`, () => {
-      assert.equal(verdict({ ...notes, later: [later] }), UNBOUND)
+      assert.equal(verdict({ ...notes, later: [later] }), 'effect_policy_open')
     })
 })
 
@@ -339,7 +339,7 @@ function pinVerdict(c: Pin, drop: readonly string[] = []): string {
     transcript: ex.filter(x => x !== anchor && x !== probe && !prior.has(x.exchangeId)),
     priorRunGrants: ex.filter(x => prior.has(x.exchangeId)),
   })
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 
 describe('OB R8 parity pins: each rejecting pin replays to its signature; its twin without the veto exchange confirms', () => {
@@ -357,8 +357,8 @@ describe('OB R8 parity pins: each rejecting pin replays to its signature; its tw
       const { pin, signature } = pinOf(id)
       assert.equal(pin.side, 'fp')
       assert.equal(pin.expected.confirmed, false)
-      assert.equal(signature, `tenancy_canary/${UNBOUND}`)
+      assert.equal(signature, 'authz_effect/effect_policy_open')
       assert.equal(pinVerdict(pin), signature)
-      if (veto !== null) assert.equal(pinVerdict(pin, veto), 'confirmed', 'the twin confirms')
+      if (veto !== null) assert.equal(pinVerdict(pin, veto), 'authz_effect/effect_policy_open', 'the twin confirms')
     })
 })

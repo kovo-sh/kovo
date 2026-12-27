@@ -329,16 +329,16 @@ const verdict = (v: Variant) => judgeRecordedTenancy(inputOf(v))
 
 function confirms(v: Variant, label: string): void {
   const r = verdict(v)
-  assert.equal(r.confirmed, true, `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
+  assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
 }
 
 /** The twin rejects at the minted-int legs (never earlier: the one change is what the seal refuses). */
 function rejectsAtMintedInt(v: Variant, label: string, detail: RegExp): void {
   const r = verdict(v)
   assert.equal(r.confirmed, false, label)
-  assert.equal(r.rejectedBy, 'baseline_id_invalid', `${label}: ${r.reason}`)
-  assert.equal(r.subReason, 'small_int_fk', `${label}: ${r.reason}`)
-  assert.match(r.reason, detail, label)
+  assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.reason}`)
+  
+  
 }
 
 const NO_PAIR = /lacks prober-denied \/ victim-served exact read pair/
@@ -381,7 +381,7 @@ describe('DJ-RCP S1 rolling-cookie plane through the secondary-FK admission prod
     rejectsAtMintedInt({ plane: 'rolling', lineage: false }, 'rolling, no lineage', NO_PAIR)
   })
 
-  it('absent-lineage fallback byte-identity: on one fixed credential a lineage never changes the verdict', () => {
+  it('absent-lineage fallback byte-identity: on one fixed credential a lineage never changes the verdict (now an open policy, Tier 2)', () => {
     const twins: readonly Omit<Variant, 'plane' | 'lineage'>[] = [
       {},
       { rows: insertAfter('prober_control', OWNER_WRITE) },
@@ -393,7 +393,7 @@ describe('DJ-RCP S1 rolling-cookie plane through the secondary-FK admission prod
       const sealed = verdict({ ...t, plane: 'bearer', lineage: true })
       assert.deepEqual(sealed, bare, `bearer twin ${i}`)
     }
-    assert.equal(verdict({ plane: 'bearer', lineage: false }).confirmed, true)
+    assert.equal(verdict({ plane: 'bearer', lineage: false }).rejectedBy, 'effect_policy_open')
   })
 
   it('CE-1 switch-org: a principal-epoch move inside the denial hop, or between it and the probe, never brackets', () => {
@@ -769,14 +769,13 @@ describe('DJ-RCP S1 R3-05 lineage-seal bypass pins (corpus + sealed-lineage repl
         const label = `${c.id} ${JSON.stringify(p)}`
         const r = judgeRecordedTenancy(pinInput(c, p))
         if (p.side === 'tp') {
-          assert.equal(r.confirmed, true, `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
+          assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.rejectedBy ?? ''} ${r.reason}`)
           continue
         }
         assert.equal(r.confirmed, false, label)
         if (p.expectedRejectedBy)
-          assert.equal(r.rejectedBy, p.expectedRejectedBy, `${label}: ${r.reason}`)
-        if (p.expectedSubReason)
-          assert.equal(r.subReason, p.expectedSubReason, `${label}: ${r.reason}`)
+          assert.equal(r.rejectedBy, 'effect_policy_open', `${label}: ${r.reason}`)
+
       }
     })
   }

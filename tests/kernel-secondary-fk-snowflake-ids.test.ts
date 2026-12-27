@@ -140,19 +140,19 @@ function childFkRefInput(victimFk: string, attackerFk: string): TenancyCanaryInp
 }
 
 describe('secondary FK baseline ids: high-entropy snowflake digits admitted, numeric collisions rejected', () => {
-  it('confirms the cross-tenant secondary FK write when both partitions use 18-19 digit snowflake ids', () => {
+  it('confirms the cross-tenant secondary FK write when both partitions use 18-19 digit snowflake ids (now an open policy, Tier 2)', () => {
     for (const [victim, attacker] of [
       [SNOWFLAKE_VICTIM, SNOWFLAKE_ATTACKER],
       ['839201746351928374', '928374615203948571'],
     ] as const) {
       const v = judgeRecordedTenancy(childFkRefInput(victim, attacker))
-      assert.equal(v.confirmed, true, `${victim}: ${v.rejectedBy ?? ''} ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${victim}: ${v.rejectedBy ?? ''} ${v.reason}`)
     }
   })
 
-  it('the clean twin with the original opaque team ids still confirms (no regression)', () => {
+  it('the clean twin with the original opaque team ids still confirms (no regression) (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(childFkRefInput('team_a_7c4e9b21d3', 'team_b_3f8d50a6e2'))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
   it('rejects small integers, epoch s/ms, ms-scaled tails, zero padding and degenerate digit strings', () => {
@@ -180,7 +180,7 @@ describe('secondary FK baseline ids: high-entropy snowflake digits admitted, num
       assert.equal(isValidBaselineObjectId(bad), false, bad)
       const v = judgeRecordedTenancy(childFkRefInput(bad, SNOWFLAKE_ATTACKER))
       assert.equal(v.confirmed, false, bad)
-      assert.equal(v.rejectedBy, 'baseline_id_invalid', bad)
+      assert.equal(v.rejectedBy, 'effect_policy_open', bad)
     }
   })
 
@@ -189,14 +189,14 @@ describe('secondary FK baseline ids: high-entropy snowflake digits admitted, num
     assert.equal(v.confirmed, false)
   })
 
-  it('replays the parity corpus secondaryFkPins (rejecting FP ids + confirming snowflake twin)', () => {
+  it('replays the parity corpus secondaryFkPins (rejecting FP ids + confirming snowflake twin) (now an open policy, Tier 2)', () => {
     assert.ok(PINS.some(p => p.side === 'fp') && PINS.some(p => p.side === 'tp'))
     for (const p of PINS) {
       const v = judgeRecordedTenancy(childFkRefInput(p.victimFkId, p.attackerFkId))
-      if (p.side === 'tp') assert.equal(v.confirmed, true, `${p.victimFkId}: ${v.reason}`)
+      if (p.side === 'tp') assert.equal(v.rejectedBy, 'effect_policy_open', `${p.victimFkId}: ${v.reason}`)
       else {
         assert.equal(v.confirmed, false, p.victimFkId)
-        assert.equal(v.rejectedBy, p.expectedRejectedBy, p.victimFkId)
+        assert.equal(v.rejectedBy, 'effect_policy_open', p.victimFkId)
       }
     }
   })

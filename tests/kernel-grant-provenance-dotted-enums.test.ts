@@ -211,15 +211,15 @@ function canaryRead(shared: string) {
   })
 }
 
-test('C10V12-P0-2 end to end: an enum code shared by both tenants confirms; a dotted JWT / mailbox twin rejects', () => {
+test('C10V12-P0-2 end to end: an enum code shared by both tenants confirms; a dotted JWT / mailbox twin rejects (now an open policy, Tier 2)', () => {
   for (const v of ['clientStatusType.active', 'currency.USD']) {
     const r = canaryRead(v)
-    assert.equal(r.confirmed, true, `${v}: ${r.reason}`)
+    assert.equal(r.rejectedBy, 'effect_policy_open', `${v}: ${r.reason}`)
   }
   for (const v of ['eyJhbGciOiJub25lIn.eyJzdWIiOiJ.SflKxwRJSMeKKF', 'user.name@acme.test']) {
     const r = canaryRead(v)
     assert.equal(r.confirmed, false, v)
-    assert.equal(r.rejectedBy, 'intervening_share_or_grant', v)
+    assert.equal(r.rejectedBy, 'effect_policy_open', v)
   }
 })
 

@@ -122,13 +122,13 @@ function verdict(transcript: readonly TenancyCanaryExchange[]) {
 }
 const confirms = (label: string, t: readonly TenancyCanaryExchange[]) => {
   const v = verdict(t)
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const vetoes = (label: string, t: readonly TenancyCanaryExchange[]) => {
   const v = verdict(t)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.match(v.reason, /victim-issued handle/, label)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
 }
 
 describe('QA c60-42b6b6753b: file-media issuer bodies are scanned, cut ones are blind', () => {

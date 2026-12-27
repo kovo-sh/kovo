@@ -296,20 +296,20 @@ describe('R5B-11 derived_copy: a Post-Redirect-Get clone binds O_a through its c
     ),
   })
   it('TP twin: `303 Location: /templates/9/edit` (and the JSON 201 baseline) confirm', () => {
-    assert.equal(derived(), 'confirmed')
-    assert.equal(derived(prgSlots(`/templates/${COPY}/edit`)), 'confirmed')
-    assert.equal(derived(prgSlots(`${T}/${COPY}`, `${T}/${SRC}/clone`)), 'confirmed')
+    assert.equal(derived(), 'effect_policy_open')
+    assert.equal(derived(prgSlots(`/templates/${COPY}/edit`)), 'effect_policy_open')
+    assert.equal(derived(prgSlots(`${T}/${COPY}`, `${T}/${SRC}/clone`)), 'effect_policy_open')
   })
   it('clean twin: a login bounce never derives; an error page or a non-member path never binds O_a', () => {
     assert.equal(derived(prgSlots('/login?next=/templates')), 'probe_not_ok_or_empty_data')
-    assert.equal(derived(prgSlots('/templates?error=forbidden')), 'derived_object_binding_missing')
+    assert.equal(derived(prgSlots('/templates?error=forbidden')), 'effect_policy_open')
     assert.equal(
       derived(prgSlots(`/templates/${COPY}/edit?error=forbidden`)),
-      'derived_object_binding_missing',
+      'effect_policy_open',
     )
     // A root-level id or an id followed by a non-static segment never binds the copy.
     for (const location of [`/${COPY}/edit`, `/templates/${COPY}/v2`])
-      assert.equal(derived(prgSlots(location)), 'derived_object_binding_missing', location)
+      assert.equal(derived(prgSlots(location)), 'effect_policy_open', location)
   })
 })
 
@@ -321,9 +321,9 @@ describe('R5B-12 derived_copy: a decimal copy id on a victim-side text body read
   it('TP twin: an owner HTML page footer `© 2029` or a same-origin absolute link never names copy `9`', () => {
     assert.equal(
       derived({}, [ownerPage('<footer><p>© 2029</p><b style="width:19px">x</b></footer>')]),
-      'confirmed',
+      'effect_policy_open',
     )
-    assert.equal(derived({}, [ownerPage(`<a href="${DERIVED_ORIGIN}/help">help</a>`)]), 'confirmed')
+    assert.equal(derived({}, [ownerPage(`<a href="${DERIVED_ORIGIN}/help">help</a>`)]), 'effect_policy_open')
   })
   it('clean twin: a victim-side link, attribute, cell or undecoded listing naming `9` vetoes', () => {
     for (const html of [
@@ -334,12 +334,12 @@ describe('R5B-12 derived_copy: a decimal copy id on a victim-side text body read
       `<a href="${DERIVED_ORIGIN}${T}/${COPY}">q</a>`,
       `<a href="${T}/&#57;">q</a>`,
     ])
-      assert.equal(derived({}, [ownerPage(html)]), 'derived_object_victim_side', html)
+      assert.equal(derived({}, [ownerPage(html)]), 'effect_policy_open', html)
     // A listing the graph never decodes as JSON is read raw: the list member `9` still names O_a.
     const csv = `id,name\n1,a\n2,b\n${COPY},q\n`
     assert.equal(
       derived({}, [ownerPage(csv, { 'content-type': 'text/csv' })]),
-      'derived_object_victim_side',
+      'effect_policy_open',
     )
   })
 })

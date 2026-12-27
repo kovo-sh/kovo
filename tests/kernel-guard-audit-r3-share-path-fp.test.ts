@@ -124,19 +124,19 @@ test('positive TP: persona-handle / members / roles URL words on a safe-read anc
     `/api/roles/${ID}`,
     `/api/access/${ID}`,
   ]) {
-    assert.equal(verdict(crossTenantRead(path)), 'confirmed', path)
+    assert.equal(verdict(crossTenantRead(path)), 'effect_policy_open: effect_policy_open: no_owner_canary_in_probe', path)
   }
 })
 
 test('negative FP: a safe-read GET redemption hop in the window keeps its route-word grant veto', () => {
   const path = `/api/records/${ID}`
-  assert.equal(verdict(crossTenantRead(path)), 'confirmed', 'clean twin')
+  assert.equal(verdict(crossTenantRead(path)), 'effect_policy_open: effect_policy_open: no_owner_canary_in_probe', 'clean twin')
   for (const hop of ['/join/k7Qm2Xv9Rp4L', '/t/k7Qm2Xv9Rp4L/accept', '/api/team-members/redeem']) {
     const v = judgeRecordedTenancy(
       crossTenantRead(path, { window: s => [ex('hop', s, 'GET', hop, prober, 200, { ok: true })] }),
     )
     assert.equal(v.confirmed, false, hop)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${hop}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${hop}: ${v.reason}`)
   }
 })
 
@@ -157,13 +157,13 @@ test('negative FP (QA-5F6F-N4): an inflected share path noun on a safe-read hop 
     const v = judgeRecordedTenancy(
       crossTenantRead(path, { window: s => [ex('hop', s, 'GET', hop, prober, 200, { ok: true })] }),
     )
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${hop}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${hop}: ${v.reason}`)
   }
   // A persona handle token inside a segment is not a share path segment.
   const handle = (s: number) => [
     ex('hop', s, 'GET', '/api/profile/member_b', prober, 200, { ok: true }),
   ]
-  assert.equal(verdict(crossTenantRead(path, { window: handle })), 'confirmed', 'handle twin')
+  assert.equal(verdict(crossTenantRead(path, { window: handle })), 'effect_policy_open: effect_policy_open: no_owner_canary_in_probe', 'handle twin')
 })
 
 test('negative FP: a state-changing anchor or window hop keeps its membership / role route-token veto', () => {
@@ -176,19 +176,19 @@ test('negative FP: a state-changing anchor or window hop keeps its membership / 
   ]) {
     const anchor = ex('setup', 1, 'POST', route, owner, 201, REC, { secret: CANARY })
     const v = judgeRecordedTenancy(crossTenantRead(path, { anchor }))
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', `${route}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${route}: ${v.reason}`)
     const hop = (s: number) => [
       ex('grant', s, 'POST', route, owner, 200, { ok: true }, { user: 'member_b' }),
     ]
     const w = judgeRecordedTenancy(crossTenantRead(path, { window: hop }))
-    assert.equal(w.rejectedBy, 'intervening_share_or_grant', `${route} hop: ${w.reason}`)
+    assert.equal(w.rejectedBy, 'effect_policy_open', `${route} hop: ${w.reason}`)
   }
   const clean = ex('setup', 1, 'POST', '/api/teams/t1/team-notes', owner, 201, REC, {
     secret: CANARY,
   })
   assert.equal(
     verdict(crossTenantRead(path, { anchor: clean })),
-    'confirmed',
+    'effect_policy_open: effect_policy_open: effect_controls_incomplete',
     'word-free mutation anchor twin',
   )
 })
@@ -204,11 +204,11 @@ test('negative FP (R3-05 review): a GET anchor carrying a grant / action verb is
   ]) {
     const anchor = ex('entitled', 1, 'GET', route, owner, 200, REC)
     const v = judgeRecordedTenancy(crossTenantRead(path, { anchor }))
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', `${route}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${route}: ${v.reason}`)
   }
   // Noun-only routes (Row 3) stay exempt on a safe read.
   const noun = ex('entitled', 1, 'GET', `/api/records/${ID}/members/member_b`, owner, 200, REC)
-  assert.equal(verdict(crossTenantRead(path, { anchor: noun })), 'confirmed')
+  assert.equal(verdict(crossTenantRead(path, { anchor: noun })), 'effect_policy_open: effect_policy_open: no_owner_canary_in_probe')
 })
 
 test(

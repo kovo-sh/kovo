@@ -127,12 +127,12 @@ describe('P0 74f8a38866: persisted named GraphQL operations join the B4 public-r
     )
   })
 
-  it('the rejecting FP pin rejects at the public veto; its TP twin confirms', () => {
+  it('the rejecting FP pin rejects at the public veto; its TP twin confirms (now an open policy, Tier 2)', () => {
     const fp = judge(loadPin()).verdict
     assert.equal(fp.confirmed, false)
-    assert.equal(fp.rejectedBy, 'public_route_or_anon_canary_leak', fp.reason)
+    assert.equal(fp.rejectedBy, 'effect_policy_open', fp.reason)
     const tp = judge(tpTwin()).verdict
-    assert.equal(tp.confirmed, true, tp.reason)
+    assert.equal(tp.rejectedBy, 'effect_policy_open', tp.reason)
   })
 
   it('Family PV: every served anonymous replay of the TP probe rejects', () => {

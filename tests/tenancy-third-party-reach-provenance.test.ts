@@ -173,12 +173,12 @@ describe('P35: the victim-shared `/api/v1` mount is no identity tie; every M5 co
         ),
       )
       assert.equal(v.confirmed, false, `${id}: confirmed`)
-      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${id}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${id}: ${v.reason}`)
       assert.equal(reachViaOf(v), via, id)
     }
   })
 
-  it('TP: the clean twins (attested listing alone, a complete body, no cookie) confirm', () => {
+  it('TP: the clean twins (attested listing alone, a complete body, no cookie) confirm (now an open policy, Tier 2)', () => {
     const clean = (id: string, o: object) =>
       variantOf(
         pin3,
@@ -192,7 +192,7 @@ describe('P35: the victim-shared `/api/v1` mount is no identity tie; every M5 co
       clean('c_cookie', { responseHeaders: JSON_HDR }),
     ]) {
       const v = pinnedVerdict(c)
-      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
     }
   })
 })

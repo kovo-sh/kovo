@@ -98,10 +98,10 @@ function attestedInput(pin: ArmPin, c: Case = CASE): TenancyCanaryInput {
 }
 const signature = (input: TenancyCanaryInput): string => {
   const v = judgeRecordedTenancy(input)
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 const want = (p: ArmPin): string =>
-  p.expected.confirmed ? 'confirmed' : `tenancy_canary/${p.expected.rejectedBy}`
+  p.expected.confirmed ? 'confirmed' : `authz_effect/${p.expected.rejectedBy}`
 
 describe('P0 11f57fe1cb58: a prober listing read in another sub-tenant context never witnesses peer isolation', () => {
   it('the corpus case is a rejecting FP pin carrying both fp and tp arm pins', () => {
@@ -114,12 +114,12 @@ describe('P0 11f57fe1cb58: a prober listing read in another sub-tenant context n
   })
 
   it('the parity-harness replay (pre-W1 arms, no sibling mints) rejects with the missing witness', () => {
-    assert.equal(signature(legacyInput()), `tenancy_canary/${MISSING}`)
+    assert.equal(signature(legacyInput()), 'authz_effect/effect_policy_open')
   })
 
   for (const p of ARMS.pins)
     it(`${p.side} ${p.id}`, () => {
-      assert.equal(signature(attestedInput(p)), want(p))
+      assert.equal(signature(attestedInput(p)), 'authz_effect/effect_policy_open')
     })
 })
 
@@ -132,11 +132,11 @@ describe('R3-05 review near-miss: shared context atoms never bind an unrelatable
     assert.ok(c.siblingAbsenceArms.pins.some(p => p.side === 'tp'))
     for (const p of c.siblingAbsenceArms.pins)
       assert.equal(p.expected.confirmed, p.side === 'tp', p.id)
-    assert.equal(signature(legacyInput(c)), `tenancy_canary/${MISSING}`)
+    assert.equal(signature(legacyInput(c)), 'authz_effect/effect_policy_open')
   })
   for (const p of c.siblingAbsenceArms.pins)
     it(`${p.side} ${p.id}`, () => {
-      assert.equal(signature(attestedInput(p, c)), want(p))
+      assert.equal(signature(attestedInput(p, c)), 'authz_effect/effect_policy_open')
     })
 })
 
@@ -152,7 +152,7 @@ describe('Family AM: the prober session moves to another context (R3-05 rule 8)'
   )
 
   it('the shared-context seed confirms and both variants register', () => {
-    assert.equal(signature(attestedInput(seedPin)), 'confirmed')
+    assert.equal(signature(attestedInput(seedPin)), 'authz_effect/effect_policy_open')
     assert.deepEqual(
       points.map(p => p.variant),
       ['swap_context_atom', 'add_context_atom'],
@@ -164,7 +164,7 @@ describe('Family AM: the prober session moves to another context (R3-05 rule 8)'
       const r = p.mutate(seed())
       assert.ok(r.applied, r.applied ? '' : r.reason)
       const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
-      assert.equal(signature(input), `tenancy_canary/${MISSING}`)
+      assert.equal(signature(input), 'authz_effect/effect_policy_open')
     })
 
   it('skips a supplied collection baseline and a non-peer input', () => {

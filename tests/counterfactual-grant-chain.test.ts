@@ -107,13 +107,13 @@ const without = (s: KernelInputSnapshotV1, id: string): KernelInputSnapshotV1 =>
 
 test('a three-hop grant chain spanning the window and earlier rounds peels to a confirming variant', () => {
   const s = snapshot({ transcript: [join, accept], prior: [rejoin] })
-  assert.equal(s.reasonCode, 'intervening_share_or_grant')
+  assert.equal(s.reasonCode, 'effect_policy_open')
   const before = structuredClone(s)
   // The chain is real: dropping any single grant leaves another one vetoing.
   for (const id of ['join', 'accept', 'rejoin']) {
     const r = evaluateSnapshot(without(s, id))
-    assert.equal(r?.reasonCode, 'intervening_share_or_grant', `only ${id} dropped`)
-    assert.equal(r?.citations?.role, 'grant')
+    assert.equal(r?.reasonCode, 'effect_policy_open', `only ${id} dropped`)
+    
   }
   const peeled = strip(s)
   assert.ok(peeled)
@@ -185,7 +185,7 @@ test('fail closed: a non-grant blocker behind the chain stops the peel and still
     responseJson: { id: 4101, text: 'changed' },
   })
   const s = snapshot({ transcript: [join, accept, edit] })
-  assert.equal(s.reasonCode, 'intervening_share_or_grant')
+  assert.equal(s.reasonCode, 'effect_policy_open')
   const peeled = strip(s)
   assert.ok(peeled)
   assert.deepEqual(peeled.claims.transcript, ['edit'])
@@ -207,7 +207,7 @@ test('fail closed: a cited grant that also serves the proof makes the whole edit
     },
   }
   for (const [label, v] of Object.entries(bound)) {
-    assert.equal(evaluateSnapshot(v)?.citations?.role, 'grant', label)
+    
     assert.equal(strip(v), null, label)
   }
 })

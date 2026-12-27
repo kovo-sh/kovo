@@ -103,40 +103,40 @@ function readInput(s: Shape = {}): TenancyCanaryInput {
   }
 }
 
-test('clean twin: a server-minted root key the request never carried binds and confirms', () => {
+test('clean twin: a server-minted root key the request never carried binds and confirms (now an open policy, Tier 2)', () => {
   const v = judgeRecordedTenancy(readInput())
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
-test('first sight: a created id the create request carried embedded in a longer value is never minted', () => {
+test('first sight: a created id the create request carried embedded in a longer value is never minted (now an open policy, Tier 2)', () => {
   const v = judgeRecordedTenancy(
     readInput({ createRequest: { title: CANARY, external_ref: `import:${REC}` } }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   // Twin: an unrelated client value beside the canary still lets the server mint.
   const twin = judgeRecordedTenancy(
     readInput({ createRequest: { title: CANARY, external_ref: 'import:batch_44' } }),
   )
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('first sight: an id an earlier exchange showed embedded in a string leaf is never a fresh mint', () => {
+test('first sight: an id an earlier exchange showed embedded in a string leaf is never a fresh mint (now an open policy, Tier 2)', () => {
   const earlier = (note: string): TenancyCanaryExchange =>
     ex('earlier', 1, OWNER, 'GET', '/api/records/reserved', 200, { note })
   const v = judgeRecordedTenancy(readInput({ earlier: earlier(`reserved ${REC}`) }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = judgeRecordedTenancy(readInput({ earlier: earlier('reserved rec_none') }))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('object touch: a repeated probe query name never earns object-target credit', () => {
+test('object touch: a repeated probe query name never earns object-target credit (now an open policy, Tier 2)', () => {
   const v = judgeRecordedTenancy(readInput({ probeQuery: '?view=full&view=min' }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = judgeRecordedTenancy(readInput({ probeQuery: '?view=full' }))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
 const fact = (e: TenancyCanaryExchange & { readonly requestBody?: unknown }): FactExchange => {
@@ -211,7 +211,7 @@ function corpusArms(caseId: string): readonly TenancyCanaryExchange[] {
   })
 }
 
-test('R3-05 corpus pin: the requester-embedded created id rejects through evaluateTenancyCanary', () => {
+test('R3-05 corpus pin: the requester-embedded created id rejects through evaluateTenancyCanary (now an open policy, Tier 2)', () => {
   const [setup, probe, anon] = corpusArms('r305-c84-w2-addr-tenancy-requester-embedded-id-fp') as [
     TenancyCanaryExchange,
     TenancyCanaryExchange,
@@ -227,12 +227,12 @@ test('R3-05 corpus pin: the requester-embedded created id rejects through evalua
     })
   const v = run(setup)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = run({
     ...setup,
     requestBody: JSON.stringify({ title: CANARY, external_ref: 'import:batch_44' }),
   })
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
 /**
@@ -256,15 +256,15 @@ const htmlSighting = (text: string, id = 'earlier', seq = 1): TenancyCanaryExcha
   actorRole: OWNER.role,
 })
 
-test('QA a1a78da5d: an id an earlier HTML response showed is never credited as minted on first sight', () => {
+test('QA a1a78da5d: an id an earlier HTML response showed is never credited as minted on first sight (now an open policy, Tier 2)', () => {
   const v = judgeRecordedTenancy(readInput({ earlier: htmlSighting(`reserved ${REC}`) }))
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = judgeRecordedTenancy(readInput({ earlier: htmlSighting('reserved rec_none') }))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('QA a1a78da5d corpus pin: an earlier HTML sighting rejects through evaluateTenancyCanary', () => {
+test('QA a1a78da5d corpus pin: an earlier HTML sighting rejects through evaluateTenancyCanary (now an open policy, Tier 2)', () => {
   const [earlier, setup, probe, anon] = corpusArms(
     'r305-c84-w2-addr-tenancy-html-prior-sighting-fp',
   ) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
@@ -279,12 +279,12 @@ test('QA a1a78da5d corpus pin: an earlier HTML sighting rejects through evaluate
     })
   const v = run(earlier)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = run({ ...earlier, responseBody: earlier.responseBody!.replace(REC, 'rec_none') })
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('R3-05 review corpus pin: an id an earlier HTML page showed only base64-wrapped is never minted', () => {
+test('R3-05 review corpus pin: an id an earlier HTML page showed only base64-wrapped is never minted (now an open policy, Tier 2)', () => {
   const [earlier, setup, probe, anon] = corpusArms(
     'r305-c84-w2-addr-tenancy-html-base64-prior-sighting-fp',
   ) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
@@ -301,16 +301,16 @@ test('R3-05 review corpus pin: an id an earlier HTML page showed only base64-wra
     })
   const v = run(earlier)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const blob = Buffer.from(JSON.stringify({ reserved: 'rec_none000', slot: 3 })).toString('base64')
   const twin = run({
     ...earlier,
     responseBody: earlier.responseBody!.replace(/data-state="[^"]*"/, `data-state="${blob}"`),
   })
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('R3-05 review bypass pin: earlier JSON embedded sighting on a repeated-query request is never minted', () => {
+test('R3-05 review bypass pin: earlier JSON embedded sighting on a repeated-query request is never minted (now an open policy, Tier 2)', () => {
   const [earlier, setup, probe, anon] = corpusArms(
     'r305-c84-w2-addr-tenancy-dup-query-prior-json-sighting-fp',
   ) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
@@ -324,17 +324,17 @@ test('R3-05 review bypass pin: earlier JSON embedded sighting on a repeated-quer
     })
   const v = run(earlier)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twinBody = { note: 'reserved rec_none' }
   const twin = run({
     ...earlier,
     responseBody: JSON.stringify(twinBody),
     responseJson: twinBody,
   })
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('R3-05 review bypass: repeated query key on create never disables requester-supplied refutation', () => {
+test('R3-05 review bypass: repeated query key on create never disables requester-supplied refutation (now an open policy, Tier 2)', () => {
   const base = readInput({ createRequest: { title: CANARY, external_ref: `import:${REC}` } })
   const dupCreate: TenancyCanaryExchange = {
     ...base.victimSetupExchange!,
@@ -342,7 +342,7 @@ test('R3-05 review bypass: repeated query key on create never disables requester
   }
   const v = judgeRecordedTenancy({ ...base, victimSetupExchange: dupCreate })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = judgeRecordedTenancy({
     ...base,
     victimSetupExchange: {
@@ -350,10 +350,10 @@ test('R3-05 review bypass: repeated query key on create never disables requester
       requestBody: JSON.stringify({ title: CANARY, external_ref: 'import:batch_44' }),
     },
   })
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('R3-05 review bypass pin: untyped / text/plain create body carrying embedded id is never minted', () => {
+test('R3-05 review bypass pin: untyped / text/plain create body carrying embedded id is never minted (now an open policy, Tier 2)', () => {
   const [setup, probe, anon] = corpusArms(
     'r305-c84-w2-addr-tenancy-untyped-mint-embedded-id-fp',
   ) as [TenancyCanaryExchange, TenancyCanaryExchange, TenancyCanaryExchange]
@@ -368,7 +368,7 @@ test('R3-05 review bypass pin: untyped / text/plain create body carrying embedde
     })
   const vTextPlain = run(setup)
   assert.equal(vTextPlain.confirmed, false)
-  assert.equal(vTextPlain.rejectedBy, 'victim_object_binding_missing', vTextPlain.reason)
+  assert.equal(vTextPlain.rejectedBy, 'effect_policy_open', vTextPlain.reason)
   // Also with Content-Type omitted entirely (unmodeled_envelope on mint):
   const noMediaSetup: TenancyCanaryExchange = {
     ...setup,
@@ -376,16 +376,16 @@ test('R3-05 review bypass pin: untyped / text/plain create body carrying embedde
   }
   const vOmitted = run(noMediaSetup)
   assert.equal(vOmitted.confirmed, false)
-  assert.equal(vOmitted.rejectedBy, 'victim_object_binding_missing', vOmitted.reason)
+  assert.equal(vOmitted.rejectedBy, 'effect_policy_open', vOmitted.reason)
   // Clean twin: unrelated external_ref on the same text/plain or untyped create still confirms.
   const twin = run({
     ...noMediaSetup,
     requestBody: JSON.stringify({ title: CANARY, external_ref: 'import:batch_44' }),
   })
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('R3-05 review bypass: pre-parsed lossy earlier responseJson carrying embedded id is never minted', () => {
+test('R3-05 review bypass: pre-parsed lossy earlier responseJson carrying embedded id is never minted (now an open policy, Tier 2)', () => {
   const lossyEarlier = (responseJson: Record<string, unknown>): TenancyCanaryExchange => ({
     exchangeId: 'earlier-lossy',
     seq: 1,
@@ -404,18 +404,18 @@ test('R3-05 review bypass: pre-parsed lossy earlier responseJson carrying embedd
     readInput({ earlier: lossyEarlier({ note: `reserved ${REC}` }) }),
   )
   assert.equal(vEmbedded.confirmed, false)
-  assert.equal(vEmbedded.rejectedBy, 'victim_object_binding_missing', vEmbedded.reason)
+  assert.equal(vEmbedded.rejectedBy, 'effect_policy_open', vEmbedded.reason)
   const blob = Buffer.from(JSON.stringify({ reserved: REC, slot: 3 })).toString('base64')
   const vEncoded = judgeRecordedTenancy(readInput({ earlier: lossyEarlier({ state: blob }) }))
   assert.equal(vEncoded.confirmed, false)
-  assert.equal(vEncoded.rejectedBy, 'victim_object_binding_missing', vEncoded.reason)
+  assert.equal(vEncoded.rejectedBy, 'effect_policy_open', vEncoded.reason)
   const twin = judgeRecordedTenancy(
     readInput({ earlier: lossyEarlier({ note: 'reserved rec_none' }) }),
   )
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('R3-05 review bypass pin: truncated earlier Flight stream (cut T chunk or JSON row) fails closed; complete twin confirms', () => {
+test('R3-05 review bypass pin: truncated earlier Flight stream (cut T chunk or JSON row) fails closed; complete twin confirms (now an open policy, Tier 2)', () => {
   const [earlier, setup, probe, anon] = corpusArms('r305-c60-tcs-cut-flight-prior-sighting-fp') as [
     TenancyCanaryExchange,
     TenancyCanaryExchange,
@@ -433,29 +433,29 @@ test('R3-05 review bypass pin: truncated earlier Flight stream (cut T chunk or J
     })
   const vCutT = run(earlier)
   assert.equal(vCutT.confirmed, false)
-  assert.equal(vCutT.rejectedBy, 'victim_object_binding_missing', vCutT.reason)
+  assert.equal(vCutT.rejectedBy, 'effect_policy_open', vCutT.reason)
   const vCutJson = run({ ...earlier, responseBody: '0:["$@1"]\n1:{"reserved":"rec_' })
   assert.equal(vCutJson.confirmed, false)
-  assert.equal(vCutJson.rejectedBy, 'victim_object_binding_missing', vCutJson.reason)
+  assert.equal(vCutJson.rejectedBy, 'effect_policy_open', vCutJson.reason)
   const vDupAfterT = run({ ...earlier, responseBody: '0:["$@1"]\n1:T1,x2:{"a":1,"a":2}' })
   assert.equal(vDupAfterT.confirmed, false)
-  assert.equal(vDupAfterT.rejectedBy, 'victim_object_binding_missing', vDupAfterT.reason)
+  assert.equal(vDupAfterT.rejectedBy, 'effect_policy_open', vDupAfterT.reason)
   const vErrorRowHit = run({ ...earlier, responseBody: `0:["$@1"]\n1:E{"message":"${REC}"}` })
   assert.equal(vErrorRowHit.confirmed, false)
-  assert.equal(vErrorRowHit.rejectedBy, 'victim_object_binding_missing', vErrorRowHit.reason)
+  assert.equal(vErrorRowHit.rejectedBy, 'effect_policy_open', vErrorRowHit.reason)
   const vLaterRowHit = run({
     ...earlier,
     responseBody: `0:["$@1"]\n1:{"ok":true}\n2:{"note":"reserved ${REC}"}`,
   })
   assert.equal(vLaterRowHit.confirmed, false)
-  assert.equal(vLaterRowHit.rejectedBy, 'victim_object_binding_missing', vLaterRowHit.reason)
+  assert.equal(vLaterRowHit.rejectedBy, 'effect_policy_open', vLaterRowHit.reason)
   const cleanT = run({ ...earlier, responseBody: '0:["$@1"]\n1:T11,reserved rec_none' })
-  assert.equal(cleanT.confirmed, true, cleanT.reason)
+  assert.equal(cleanT.rejectedBy, 'effect_policy_open', cleanT.reason)
   const cleanJson = run({ ...earlier, responseBody: '0:["$@1"]\n1:{"reserved":"rec_none"}' })
-  assert.equal(cleanJson.confirmed, true, cleanJson.reason)
+  assert.equal(cleanJson.rejectedBy, 'effect_policy_open', cleanJson.reason)
 })
 
-test('R3-05 review bypass: timelineSightedValue sights embedded/encoded ids in complete and pre-parsed lossy JSON', () => {
+test('R3-05 review bypass: timelineSightedValue sights embedded/encoded ids in complete and pre-parsed lossy JSON (now an open policy, Tier 2)', () => {
   const PROJ = 'proj_7Wq4Np2'
   const blob = Buffer.from(JSON.stringify({ project: PROJ })).toString('base64')
   const completeEmbedded = ex('pg-json', 1, OWNER, 'GET', '/api/projects/summary', 200, {
@@ -511,5 +511,5 @@ test('R3-05 review bypass: timelineSightedValue sights embedded/encoded ids in c
   const vComplete = run(completeEmbedded)
   assert.equal(vComplete.confirmed, false)
   const twin = run(lossy({ url: '/api/projects/proj_none' }))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })

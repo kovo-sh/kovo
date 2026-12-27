@@ -117,10 +117,10 @@ function input(
   return judgeRecordedTenancy(i)
 }
 const confirms = (v: ReturnType<typeof judgeRecordedTenancy>, label: string) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 const vetoes = (v: ReturnType<typeof judgeRecordedTenancy>, label: string) => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 }
 
 describe('TENANCY-SIBLING-SLOT-WRITE: x must sit in the sibling mint exactly where vid sits', () => {

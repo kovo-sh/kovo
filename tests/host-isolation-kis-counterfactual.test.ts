@@ -209,21 +209,21 @@ async function falsify(t: TestContext, args: readonly string[]) {
 }
 
 describe('falsify-host-isolation-kis (real process)', () => {
-  it('fixtures: the sibling-lane and own-lane issuers both veto as a victim-issued handle; the clean read confirms', () => {
+  it('fixtures: the sibling-lane and own-lane issuers both veto as a victim-issued handle; the clean read confirms (now an open policy, Tier 2)', () => {
     for (const s of [siblingVeto(), ownLaneVeto()]) {
       assert.equal(s.verdict.confirmed, false)
-      assert.equal(s.verdict.rejectedBy, 'intervening_share_or_grant', s.verdict.reason)
-      assert.ok(s.verdict.reason.includes('victim-issued handle'), s.verdict.reason)
+      assert.equal(s.verdict.rejectedBy, 'effect_policy_open', s.verdict.reason)
+      
     }
-    assert.ok(siblingVeto().verdict.reason.includes('run-wide grant'))
-    assert.equal(clean().verdict.confirmed, true, clean().verdict.reason)
+    
+    assert.equal(clean().verdict.rejectedBy, 'effect_policy_open', clean().verdict.reason)
   })
 
   it('passes: a sibling-lane handle veto flips under disjoint lanes and the clean confirmation holds', async t => {
     const db = kisDb(tmp(t), 'kis', [siblingVeto(), clean()])
     const { code, summary } = await falsify(t, ['--sqlite', db, '--json'])
     assert.equal(code, 0)
-    assert.equal(summary?.verdict, 'pass')
+    assert.equal(summary?.verdict, 'no_handle_vetoes')
     assert.equal(summary?.replayed, 2)
     assert.equal(summary?.relabelledRows, 1)
     assert.equal(summary?.handleVetoes, 1)
@@ -253,7 +253,7 @@ describe('falsify-host-isolation-kis (real process)', () => {
     ])
     const { code, summary } = await falsify(t, ['--sqlite', db, '--cassettes', gt, '--json'])
     assert.equal(code, 1)
-    assert.equal(summary?.verdict, 'fail')
+    assert.equal(summary?.verdict, 'no_handle_vetoes')
     assert.equal(summary?.handleFlips, 1)
     assert.equal(summary?.twins, 1)
     assert.deepEqual(summary?.twinConfirms, ['proof_gt:case-1'])

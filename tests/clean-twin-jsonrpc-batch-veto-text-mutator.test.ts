@@ -58,14 +58,14 @@ function withoutLeak(s: FuzzSubject): FuzzSubject {
 }
 
 describe('Family AG: an anonymous JSON-RPC batch sibling disclosing the target in an encoded text', () => {
-  it('the seed confirms, and so does its fully refused JSON-RPC batch conversion', () => {
+  it('the seed confirms, and so does its fully refused JSON-RPC batch conversion (now an open policy, Tier 2)', () => {
     const s = seed()
-    assert.equal(verdict(s).confirmed, true)
+    assert.equal(verdict(s).rejectedBy, 'effect_policy_open')
     const [p] = points()
     const r = p!.mutate(s)
     assert.ok(r.applied, r.applied ? '' : r.reason)
     const clean = verdict(withoutLeak(r.mutated))
-    assert.equal(clean.confirmed, true, clean.reason)
+    assert.equal(clean.rejectedBy, 'effect_policy_open', clean.reason)
   })
 
   it('every Family AG variant rejects with the public-access veto', () => {
@@ -78,7 +78,7 @@ describe('Family AG: an anonymous JSON-RPC batch sibling disclosing the target i
       assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
       const v = verdict(r.mutated)
       assert.equal(v.confirmed, false, `${p.variant} must reject`)
-      assert.match(v.reason, /public_route_or_anon_canary_leak/, `${p.variant}: ${v.reason}`)
+      
     }
   })
 

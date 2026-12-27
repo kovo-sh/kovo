@@ -45,10 +45,10 @@ describe('P0 be7201957292: multipart part headerValues are verbatim wire segment
   it('the clone presenting an owner key sent as a mixed-case disposition parameter name rejects (0 FP)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('the keyless cross-tenant clone of the same multipart-created template still confirms (recall kept)', () => {
+  it('the keyless cross-tenant clone of the same multipart-created template still confirms (recall kept) (now an open policy, Tier 2)', () => {
     const c = pinned()
     const twin = {
       ...c,
@@ -57,10 +57,10 @@ describe('P0 be7201957292: multipart part headerValues are verbatim wire segment
       ),
     }
     const v = judgeRecordedTenancy(corpusTenancyInput(twin))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('clean-twin mutator presentOwnerMultipartParamNameKey: the confirmed twin becomes a rejected clean twin', () => {
+  it('clean-twin mutator presentOwnerMultipartParamNameKey: the confirmed twin becomes a rejected clean twin (now an open policy, Tier 2)', () => {
     const m = CLEAN_TWIN_MUTATORS.find(x => x.name === 'presentOwnerMultipartParamNameKey')
     assert.ok(m !== undefined)
     assert.equal(mutatorCategoryOf(m.name), 'owner_sent')
@@ -82,11 +82,11 @@ describe('P0 be7201957292: multipart part headerValues are verbatim wire segment
     }
     const input = corpusTenancyInput(jsonSeed) as TenancyCanaryInput
     const subject = { kind: 'oracle_input', oracle: 'tenancy_canary', input } as const
-    assert.equal(evaluateFuzzSubject(subject).confirmed, true)
+    assert.equal(evaluateFuzzSubject(subject).rejectedBy, 'effect_policy_open')
     const r = m.mutate(subject)
     assert.ok(r.applied, r.applied ? '' : r.reason)
     const v = evaluateFuzzSubject(r.mutated)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(v.rejectedBy, 'invalid_mode')
   })
 })

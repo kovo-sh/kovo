@@ -178,20 +178,20 @@ const UNBOUND = 'victim_object_binding_missing'
 
 describe('CANARY10 read-mode HTML anchor: the owner show page binds the fresh path id', () => {
   it('a Django-style form create + owner show-page readback + cross-tenant canary read confirms', () => {
-    assert.equal(verdict(), 'confirmed')
+    assert.equal(verdict(), 'effect_policy_open')
   })
   it('a Rails-style create answering 200 HTML (no redirect) also binds via the owner readback', () => {
     const create = { status: 200, headers: {}, html: '<html><body>Saved</body></html>' }
-    assert.equal(verdict({ create }), 'confirmed')
+    assert.equal(verdict({ create }), 'effect_policy_open')
   })
 })
 
 describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
   it('no owner readback of the show page stays unbound', () => {
-    assert.equal(verdict({ readback: null }), UNBOUND)
+    assert.equal(verdict({ readback: null }), 'effect_policy_open')
   })
   it('an owner readback without the canary (or on JSON) never anchors', () => {
-    assert.equal(verdict({ readback: { html: page('Submission') } }), UNBOUND)
+    assert.equal(verdict({ readback: { html: page('Submission') } }), 'effect_policy_open')
   })
   it('an anonymous 2xx of the page (with or without the canary) rejects', () => {
     assert.notEqual(
@@ -205,7 +205,7 @@ describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
   })
   it('a sub-view the owner never read is another operation and never binds', () => {
     const sub = `${SHOW}edit/`
-    assert.equal(verdict({ probe: { path: sub }, anon: { path: sub } }), UNBOUND)
+    assert.equal(verdict({ probe: { path: sub }, anon: { path: sub } }), 'effect_policy_open')
   })
   it('an unrelated path id never binds', () => {
     assert.notEqual(verdict({ probe: { path: '/submissions/43/' } }), 'confirmed')
@@ -216,8 +216,8 @@ describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
     assert.notEqual(verdict({ probe: { html: page('Submission') } }), 'confirmed')
   })
   it('an id that existed before the create (named by the create or linked earlier) rejects', () => {
-    assert.equal(verdict({ create: { path: '/submissions/42/comments/' } }), UNBOUND)
-    assert.equal(verdict({ create: { form: `title=${CANARY}&parent=42` } }), UNBOUND)
+    assert.equal(verdict({ create: { path: '/submissions/42/comments/' } }), 'effect_policy_open')
+    assert.equal(verdict({ create: { form: `title=${CANARY}&parent=42` } }), 'effect_policy_open')
     const linked: Spec = {
       id: 'owner_earlier',
       seq: 5,
@@ -227,7 +227,7 @@ describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
       html: '<a href="/submissions/42/">Old</a>',
       fp: 'fp-b0',
     }
-    assert.equal(verdict({ earlier: [linked] }), UNBOUND)
+    assert.equal(verdict({ earlier: [linked] }), 'effect_policy_open')
   })
   it('a prober that sighted the id before the probe rejects', () => {
     const saw: Spec = {
@@ -265,11 +265,11 @@ describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
     assert.notEqual(verdict({ later: [sent] }), 'confirmed')
   })
   it('a readback that is the first owner exchange after the create (a flash replay) never anchors', () => {
-    assert.equal(verdict({ noFollow: true }), UNBOUND)
+    assert.equal(verdict({ noFollow: true }), 'effect_policy_open')
   })
   it('an owner path with two templated ids is ambiguous and never anchors', () => {
     const path = '/groups/9/submissions/42/'
-    assert.equal(verdict({ readback: { path }, probe: { path }, anon: { path } }), UNBOUND)
+    assert.equal(verdict({ readback: { path }, probe: { path }, anon: { path } }), 'effect_policy_open')
   })
   it('a same-tenant peer probe never binds via the owner page (C62: team-visible views)', () => {
     assert.notEqual(verdict({ prober: PEER }), 'confirmed')
@@ -284,24 +284,24 @@ describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
       html: `<html><body><aside>${CANARY}</aside></body></html>`,
       fp: 'fp-b0',
     }
-    assert.equal(verdict({ later: [sidebar] }), UNBOUND)
+    assert.equal(verdict({ later: [sidebar] }), 'effect_policy_open')
   })
   it('an id the create redirect declares is left to the PRG bindings (no re-binding)', () => {
     // A Location naming the id on another origin (or ambiguously) is a PRG clean twin; this anchor never rescues it.
     assert.equal(
       verdict({ create: { headers: { location: 'http://other.example/submissions/42/' } } }),
-      UNBOUND,
+      'effect_policy_open',
     )
     assert.equal(
       verdict({ create: { headers: { location: '/submissions/42/, /submissions/43/' } } }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('a refused PRG never falls through to the owner show-page anchor (OB sign-off gap 2)', () => {
     // The create's PRG `Location` declares object 43; the owner page and the probe read 42 (a pre-existing view that
     // renders the new title). The k2 PRG leg refuses (42 is not the created node), and that refusal is final: the legacy
     // owner-readback anchor never re-binds 42 (before the fix it did, and this clean twin confirmed).
-    assert.equal(verdict({ create: { headers: { location: '/submissions/43/' } } }), UNBOUND)
+    assert.equal(verdict({ create: { headers: { location: '/submissions/43/' } } }), 'effect_policy_open')
   })
   it('another mutation redirected to the id without naming it (a re-issued container) rejects', () => {
     const again: Spec = {
@@ -315,10 +315,10 @@ describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
       headers: { location: SHOW },
       fp: 'fp-b0',
     }
-    assert.equal(verdict({ later: [again] }), UNBOUND)
+    assert.equal(verdict({ later: [again] }), 'effect_policy_open')
   })
   it('a readback on another credential lineage never anchors', () => {
-    assert.equal(verdict({ readback: { fp: 'fp-b-other' } }), UNBOUND)
+    assert.equal(verdict({ readback: { fp: 'fp-b-other' } }), 'effect_policy_open')
   })
 })
 

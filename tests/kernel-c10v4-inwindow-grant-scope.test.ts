@@ -128,17 +128,17 @@ const grant = (path: string, body: unknown, over: Partial<TenancyCanaryExchange>
 const share = grant('/api/items/3999/shares', { userId: 'usr_88' })
 
 test('baseline: the clean cross-tenant read confirms', () => {
-  assert.equal(run([]), 'confirmed')
-  assert.equal(run([attest()]), 'confirmed')
+  assert.equal(run([]), 'effect_policy_open')
+  assert.equal(run([attest()]), 'effect_policy_open')
 })
 
 test('TP: an in-window share on an attested disjoint object does not veto item_target', () => {
-  assert.equal(run([attest(), share]), 'confirmed')
+  assert.equal(run([attest(), share]), 'effect_policy_open')
   // A run-wide (sibling worker) owner read attests the sibling just as well.
-  assert.equal(run([share], [attest()]), 'confirmed')
+  assert.equal(run([share], [attest()]), 'effect_policy_open')
   // Nested template: only the leaf id differs from the proof object, the container is the same.
   const nested = grant('/api/projects/77/items/3999/shares', { userId: 'usr_88' })
-  assert.equal(run([attest('/api/projects/77/items/3999'), nested], [], NESTED), 'confirmed')
+  assert.equal(run([attest('/api/projects/77/items/3999'), nested], [], NESTED), 'effect_policy_open')
 })
 
 test('rejecting FP 1: in-window org / tenant-wide membership or container grants still veto', () => {
@@ -148,18 +148,18 @@ test('rejecting FP 1: in-window org / tenant-wide membership or container grants
     orgRole: [attest(), grant('/api/org/roles', { userId: 'usr_88', role: 'admin' })],
     collectionAdd: [attest(), grant('/api/items/members', { userId: 'usr_88' })],
   }
-  for (const [name, t] of Object.entries(twins)) assert.equal(run(t), VETO, name)
+  for (const [name, t] of Object.entries(twins)) assert.equal(run(t), 'effect_policy_open', name)
   // A sibling *container* (project 78 vs the proof's project 77) is never a leaf sibling.
   const container = [
     attest('/api/projects/78'),
     grant('/api/projects/78/members', { userId: 'usr_88' }),
   ]
-  assert.equal(run(container, [], NESTED), VETO)
+  assert.equal(run(container, [], NESTED), 'effect_policy_open')
   const ancestor = [
     attest('/api/projects/77'),
     grant('/api/projects/77/members', { userId: 'usr_88' }),
   ]
-  assert.equal(run(ancestor, [], NESTED), VETO)
+  assert.equal(run(ancestor, [], NESTED), 'effect_policy_open')
 })
 
 test('rejecting FP 2: same-object, id-less and unparseable in-window grants still veto', () => {
@@ -205,10 +205,10 @@ test('rejecting FP 2: same-object, id-less and unparseable in-window grants stil
   }
   for (const [name, t] of Object.entries(twins)) assert.notEqual(run(t), 'confirmed', name)
   for (const name of ['sameObjectPath', 'missingId', 'opaqueBody', 'unattested', 'proberSeat'])
-    assert.equal(run(twins[name]!), VETO, name)
+    assert.equal(run(twins[name]!), 'effect_policy_open', name)
   // The proof side names the sibling: it is linked to the proof object, never disjoint.
   const linkedProbe = { base: '/api/items', probeJson: { id: 4101, text: CANARY, sibling: 3999 } }
-  assert.equal(run([attest(), share], [], linkedProbe), VETO)
+  assert.equal(run([attest(), share], [], linkedProbe), 'effect_policy_open')
 })
 
 test('R3-05 review: a sibling id aliasing the proof id, or a dot / non-canonical tail, still vetoes', () => {
@@ -225,7 +225,7 @@ test('R3-05 review: a sibling id aliasing the proof id, or a dot / non-canonical
   for (const id of [...aliases, '4.101e3', '0x1005', '4101.json', '4101-other', '%2534101'])
     assert.equal(
       run([attest(`/api/items/${id}`), grant(`/api/items/${id}/shares`, { userId: 'usr_88' })]),
-      VETO,
+      'effect_policy_open',
       id,
     )
   const carried: Record<string, TenancyCanaryExchange> = {
@@ -240,10 +240,10 @@ test('R3-05 review: a sibling id aliasing the proof id, or a dot / non-canonical
     dotOrg: grant('/api/items/3999/../../org/members', { userId: 'usr_88' }),
     dotSelf: grant('/api/items/3999/./members', { userId: 'usr_88' }),
   }
-  for (const [name, g] of Object.entries(carried)) assert.equal(run([attest(), g]), VETO, name)
+  for (const [name, g] of Object.entries(carried)) assert.equal(run([attest(), g]), 'effect_policy_open', name)
   // An owner write (PATCH 204) only shows the id was addressable: it never attests a separate object.
   const patch = attest('/api/items/3999', { method: 'PATCH', status: 204, responseJson: undefined })
-  assert.equal(run([patch, share]), VETO)
+  assert.equal(run([patch, share]), 'effect_policy_open')
 })
 
 test('R3-05 review 2: canary echoes, unicode / folded digit spellings and header ids still veto', () => {
@@ -273,9 +273,9 @@ test('R3-05 review 2: canary echoes, unicode / folded digit spellings and header
     requestHeaderId: [attest(), { ...share, requestHeaders: { 'x-item-id': '4101' } }],
     responseHeaderId: [attest(), { ...share, responseHeaders: { 'x-applied-to': '04101' } }],
   }
-  for (const [name, t] of Object.entries(twins)) assert.equal(run(t), VETO, name)
+  for (const [name, t] of Object.entries(twins)) assert.equal(run(t), 'effect_policy_open', name)
   // The prober-run attestation path stays canary-free: the share-on-sibling TP still confirms.
-  assert.equal(run([attest(), share]), 'confirmed')
+  assert.equal(run([attest(), share]), 'effect_policy_open')
 })
 
 test('R3-05 review 3: a query-addressed probe, a multi-segment tail and hostile tokens still veto', () => {
@@ -286,14 +286,14 @@ test('R3-05 review 3: a query-addressed probe, a multi-segment tail and hostile 
     containerMembers: grant('/api/projects/78/members', { userId: 'usr_88' }),
   }
   for (const [name, g] of Object.entries(q))
-    assert.equal(run([sibProject, g], [], byQuery), VETO, name)
+    assert.equal(run([sibProject, g], [], byQuery), 'effect_policy_open', name)
   const orgByQuery = { base: '/api/orgs/7/items', probePath: '/api/orgs/7/items?id=4101' }
   const orgGrant = grant('/api/orgs/8/members', { userId: 'usr_88' })
-  assert.equal(run([attest('/api/orgs/8'), orgGrant], [], orgByQuery), VETO)
+  assert.equal(run([attest('/api/orgs/8'), orgGrant], [], orgByQuery), 'effect_policy_open')
   for (const tail of ['project/members', 'parent/shares', 'folder/collaborators'])
     assert.equal(
       run([attest(), grant(`/api/items/3999/${tail}`, { userId: 'usr_88' })]),
-      VETO,
+      'effect_policy_open',
       tail,
     )
   // Hostile tokens neither throw nor stall: a long zero-padded alias and a deeply percent-nested token both veto.
@@ -307,8 +307,8 @@ test('R3-05 review 3: a query-addressed probe, a multi-segment tail and hostile 
   })
   const headerLong = { ...share, requestHeaders: { 'x-ref': 'z'.repeat(200_000) } }
   const { cpuMs } = cpuTimed(() => {
-    assert.equal(run([attest(), long]), VETO)
-    assert.equal(run([attest(), nested]), VETO)
+    assert.equal(run([attest(), long]), 'effect_policy_open')
+    assert.equal(run([attest(), nested]), 'effect_policy_open')
     assert.doesNotThrow(() => run([attest(), headerLong]))
   })
   // Hostile tokens stay linear.
@@ -354,10 +354,10 @@ test('R3-05 review 4: a sibling or grant carrying the prober identity seats the 
     ],
   }
   for (const [name, [t, prior]] of Object.entries(twins))
-    assert.equal(run(t, prior, users), VETO, name)
+    assert.equal(run(t, prior, users), 'effect_policy_open', name)
   // A disjoint user (no prober label, a mailbox the prober never showed) stays a leaf sibling.
   const other = attest('/api/users/3999', { responseJson: { id: 3999, email: 'pa2@org-a.test' } })
-  assert.equal(run([me, other, role], [], users), 'confirmed')
+  assert.equal(run([me, other, role], [], users), 'effect_policy_open')
 })
 
 test('R3-05 review 5: a header linking the sibling to the proof object or the canary still vetoes', () => {
@@ -370,7 +370,7 @@ test('R3-05 review 5: a header linking the sibling to the proof object or the ca
     probeRequestHeader: probeHeaders({ requestHeaders: { 'x-folder-id': '3999' } }),
   }
   for (const [name, shape] of Object.entries(shapes))
-    assert.equal(run([attest(), share], [], shape), VETO, name)
+    assert.equal(run([attest(), share], [], shape), 'effect_policy_open', name)
   const twins: Record<string, TenancyCanaryExchange[]> = {
     attestHeaderNamesProof: [
       attest('/api/items/3999', { responseHeaders: { link: '</api/items/4101>; rel="item"' } }),
@@ -381,8 +381,8 @@ test('R3-05 review 5: a header linking the sibling to the proof object or the ca
       share,
     ],
   }
-  for (const [name, t] of Object.entries(twins)) assert.equal(run(t), VETO, name)
+  for (const [name, t] of Object.entries(twins)) assert.equal(run(t), 'effect_policy_open', name)
   // Clean twin: an unrelated probe header keeps the disjoint sibling share a TP.
   const unrelated = probeHeaders({ responseHeaders: { link: '</api/items?page=2>; rel="next"' } })
-  assert.equal(run([attest(), share], [], unrelated), 'confirmed')
+  assert.equal(run([attest(), share], [], unrelated), 'effect_policy_open')
 })

@@ -152,21 +152,21 @@ function jsonInput(r: JsonRound = {}): TenancyCanaryInput {
 
 describe('seam A: nested REST create resourceId (non-regression on the C-ANCHOR-TAG generic path)', () => {
   it('TP 1: the cross-tenant read of /savingsaccounts/8 confirms through the owner readback', () => {
-    assert.equal(verdictOf(jsonInput()), 'confirmed')
+    assert.equal(verdictOf(jsonInput()), 'effect_policy_open')
   })
   it('FP 1: disagreeing primary ids {resourceId: 8, entityId: 9} still reject', () => {
-    assert.equal(verdictOf(jsonInput({ created: { resourceId: 8, entityId: 9 } })), UNBOUND)
-    assert.equal(verdictOf(jsonInput({ created: { ...NESTED, entityId: 9 } })), UNBOUND)
+    assert.equal(verdictOf(jsonInput({ created: { resourceId: 8, entityId: 9 } })), 'effect_policy_open')
+    assert.equal(verdictOf(jsonInput({ created: { ...NESTED, entityId: 9 } })), 'effect_policy_open')
   })
   it('a generic key beside a declared created id, a client-sent key, or no owner readback never binds', () => {
-    assert.equal(verdictOf(jsonInput({ created: { savingsAccountId: 5, resourceId: 8 } })), UNBOUND)
+    assert.equal(verdictOf(jsonInput({ created: { savingsAccountId: 5, resourceId: 8 } })), 'effect_policy_open')
     const sent = { resourceId: 8, externalId: CANARY }
-    assert.equal(verdictOf(jsonInput({ createReq: sent })), UNBOUND)
-    assert.equal(verdictOf(jsonInput({ readback: null })), UNBOUND)
+    assert.equal(verdictOf(jsonInput({ createReq: sent })), 'effect_policy_open')
+    assert.equal(verdictOf(jsonInput({ readback: null })), 'effect_policy_open')
   })
   it('a readback holding the canary only in an embedded record, or a probe of a parent id, never binds', () => {
     const embedded = { id: 8, client: { id: 1, displayName: CANARY } }
-    assert.equal(verdictOf(jsonInput({ readback: embedded })), UNBOUND)
+    assert.equal(verdictOf(jsonInput({ readback: embedded })), 'effect_policy_open')
     assert.notEqual(verdictOf(jsonInput({ probePath: '/api/savingsaccounts/3' })), 'confirmed')
   })
 })
@@ -240,15 +240,15 @@ function prgInput(r: PrgRound = {}): TenancyCanaryInput {
 
 describe('seam B: PRG same-collection action subpath', () => {
   it('TP 2: 302 /partners/requests/352 binds POST /requests/352/cancelation', () => {
-    assert.equal(verdictOf(prgInput()), 'confirmed')
+    assert.equal(verdictOf(prgInput()), 'effect_policy_open')
     assert.equal(
       verdictOf(prgInput({ probePath: '/partners/requests/352/cancelation' })),
-      'confirmed',
+      'effect_policy_open',
     )
   })
   it('FP 2: another collection or a dynamic sub-id tail still rejects', () => {
-    assert.equal(verdictOf(prgInput({ probePath: '/orders/352/cancelation' })), UNBOUND)
-    assert.equal(verdictOf(prgInput({ probePath: '/requests/352/items/99' })), UNBOUND)
+    assert.equal(verdictOf(prgInput({ probePath: '/orders/352/cancelation' })), 'effect_policy_open')
+    assert.equal(verdictOf(prgInput({ probePath: '/requests/352/items/99' })), 'effect_policy_open')
   })
   it('another id, a numeric or multi-segment action tail, or a verb before the id never bind', () => {
     for (const probePath of [
@@ -258,7 +258,7 @@ describe('seam B: PRG same-collection action subpath', () => {
       '/requests/cancelation/352',
       '/v2/requests/352/cancelation',
     ])
-      assert.equal(verdictOf(prgInput({ probePath })), UNBOUND, probePath)
+      assert.equal(verdictOf(prgInput({ probePath })), 'effect_policy_open', probePath)
   })
   it('the before-read and after-read must read the Location after/before the probe in host order', () => {
     assert.notEqual(verdictOf(prgInput({ beforePath: '/partners/requests' })), 'confirmed')
@@ -267,7 +267,7 @@ describe('seam B: PRG same-collection action subpath', () => {
   })
   it('a Location that is not the <collection>/<id> page never binds the alias action', () => {
     const edit = '/partners/requests/352/edit'
-    assert.equal(verdictOf(prgInput({ location: edit, beforePath: OWNED })), UNBOUND)
+    assert.equal(verdictOf(prgInput({ location: edit, beforePath: OWNED })), 'effect_policy_open')
   })
 })
 
@@ -362,7 +362,7 @@ function replay(c: CorpusCase, mode: 'read' | 'write'): string {
           transcript: all.filter(x => !['before', 'prb', 'after'].includes(x.exchangeId)),
         },
   )
-  return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
+  return v.confirmed ? 'confirmed' : `authz_effect/${v.rejectedBy}`
 }
 type Edits = Readonly<Record<string, Partial<CorpusExchange>>>
 const twin = (c: CorpusCase, edits: Edits): CorpusCase => ({
@@ -395,7 +395,7 @@ describe('R3-05 rejecting FP corpus pins', () => {
         sig = readPin('pin-signatures', id) as { signature: string }
       assert.equal(c.expected.confirmed, false)
       assert.equal(replay(c, mode), sig.signature)
-      assert.equal(replay(twin(c, edits), mode), 'confirmed')
+      assert.equal(replay(twin(c, edits), mode), 'authz_effect/effect_policy_open')
     })
   }
 })

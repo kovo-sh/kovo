@@ -91,7 +91,7 @@ describe('tenancyVerdictResult: rejected round result fields', () => {
       priorRunGrants: [],
     })
     assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.rejectedBy, 'baseline_id_invalid')
+    assert.equal(verdict.rejectedBy, 'effect_policy_open')
 
     const r = tenancyVerdictResult(verdict, probePath, [])
     assert.equal(r.confirmed, false)

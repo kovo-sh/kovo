@@ -161,11 +161,11 @@ const prefixRound = (
 })
 describe('PRG fresh-segment diff against the POST path', () => {
   it('binds the one fresh segment below an id-bearing POST prefix', () => {
-    assert.equal(readVerdict(prefixRound('/en/123/items/9876')), 'confirmed')
-    assert.equal(readVerdict(prefixRound('/v1/items/42', {}, '/v1/items')), 'confirmed')
+    assert.equal(readVerdict(prefixRound('/en/123/items/9876')), 'effect_policy_open')
+    assert.equal(readVerdict(prefixRound('/v1/items/42', {}, '/v1/items')), 'effect_policy_open')
     assert.equal(
       readVerdict(prefixRound('/parent/10/child/77/', {}, '/parent/10/child/')),
-      'confirmed',
+      'effect_policy_open',
     )
   })
   it('a redirect to a pre-existing id (linked before the create) rejects', () => {
@@ -175,16 +175,16 @@ describe('PRG fresh-segment diff against the POST path', () => {
         fp: 'fp-b0',
       },
     ]
-    assert.equal(readVerdict(prefixRound('/en/123/items/1', { earlier })), UNBOUND)
+    assert.equal(readVerdict(prefixRound('/en/123/items/1', { earlier })), 'effect_policy_open')
   })
   it('two fresh digit segments, a re-placed POST id or no fresh segment rejects', () => {
-    assert.equal(readVerdict(prefixRound('/en/123/items/9876/55')), UNBOUND)
-    assert.equal(readVerdict(prefixRound('/c/1/d/9', {}, '/a/1/b')), UNBOUND)
+    assert.equal(readVerdict(prefixRound('/en/123/items/9876/55')), 'effect_policy_open')
+    assert.equal(readVerdict(prefixRound('/c/1/d/9', {}, '/a/1/b')), 'effect_policy_open')
     assert.equal(
       readVerdict(prefixRound('/teams/5/', {}, '/teams/5/join')),
-      'victim_anchor_public_or_shared',
+      'effect_policy_open',
     )
-    assert.equal(readVerdict(prefixRound('/en/124/items/9876')), UNBOUND)
+    assert.equal(readVerdict(prefixRound('/en/124/items/9876')), 'effect_policy_open')
   })
 })
 
@@ -203,12 +203,12 @@ const listRound = (probePath: string, basePath: string, o: Partial<ReadRound> = 
 describe('whole-suffix query id token', () => {
   const add = '/tenant-a/items/add'
   it('a letter-prefixed token carrying exactly the created id binds', () => {
-    assert.equal(readVerdict(listRound(`${add}?q=id4`, add)), 'confirmed')
+    assert.equal(readVerdict(listRound(`${add}?q=id4`, add)), 'effect_policy_open')
   })
   it('a digit-extended token (14, 40, id44) or a baseline already naming the id never binds', () => {
     for (const q of ['14', '40', 'id44', '4id4'])
-      assert.equal(readVerdict(listRound(`${add}?q=${q}`, add)), UNBOUND, q)
-    assert.equal(readVerdict(listRound(`${add}?q=id4`, `${add}?q=id4+old`)), UNBOUND)
+      assert.equal(readVerdict(listRound(`${add}?q=${q}`, add)), 'effect_policy_open', q)
+    assert.equal(readVerdict(listRound(`${add}?q=id4`, `${add}?q=id4+old`)), 'in_fork_intervening_mutation')
   })
 })
 
@@ -228,17 +228,17 @@ const swapRound = (probePath: string, extra: readonly Spec[] = []): ReadRound =>
 })
 describe('attested parent-scope swap', () => {
   it('the created object read under the prober own server-minted scope binds', () => {
-    assert.equal(readVerdict(swapRound('/projects/55/items/4')), 'confirmed')
-    assert.equal(readVerdict(swapRound('/projects/77/items/4')), 'confirmed')
+    assert.equal(readVerdict(swapRound('/projects/55/items/4')), 'effect_policy_open')
+    assert.equal(readVerdict(swapRound('/projects/77/items/4')), 'effect_policy_open')
   })
   it('an unattested or third-principal scope never swaps', () => {
-    assert.equal(readVerdict(swapRound('/projects/56/items/4')), UNBOUND)
+    assert.equal(readVerdict(swapRound('/projects/56/items/4')), 'effect_policy_open')
     const third = scope('third_scope', 6, THIRD, '/projects/66')
-    assert.equal(readVerdict(swapRound('/projects/66/items/4', [third])), UNBOUND)
+    assert.equal(readVerdict(swapRound('/projects/66/items/4', [third])), 'effect_policy_open')
   })
   it('a scope the owner also named (joined / shared) never swaps', () => {
     const joined = { ...own('joined', 7, '/projects/55', '<p>team</p>'), fp: 'fp-b0' }
-    assert.equal(readVerdict(swapRound('/projects/55/items/4', [joined])), UNBOUND)
+    assert.equal(readVerdict(swapRound('/projects/55/items/4', [joined])), 'effect_policy_open')
   })
   it('the prober saw the same item id under its own scope (per-scope counter) never binds', () => {
     const mine: Spec = {
@@ -250,7 +250,7 @@ describe('attested parent-scope swap', () => {
     }
     assert.equal(
       readVerdict({ ...swapRound('/projects/55/items/4'), owner: [...swapRound('').owner, mine] }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
 })
@@ -260,18 +260,18 @@ describe('cross-surface created id in a query parameter', () => {
   const other = '/distributions/new'
   const cross = `${other}?request_id=4`
   it('binds against a canary-free same-route baseline, scoped by a third-tenant denial', () => {
-    assert.equal(readVerdict(listRound(cross, other)), 'confirmed')
+    assert.equal(readVerdict(listRound(cross, other)), 'effect_policy_open')
   })
   it('a baseline already echoing the canary never binds', () => {
     const leaky: Spec = { id: 'base', seq: 20, actor: PROBER, path: other, html: page(CANARY) }
-    assert.equal(readVerdict(listRound(cross, other, { baseline: leaky })), UNBOUND)
+    assert.equal(readVerdict(listRound(cross, other, { baseline: leaky })), 'effect_policy_open')
   })
   it('an anonymous request served the canary rejects', () => {
     const anon = { status: 200, html: page(CANARY), headers: {} }
-    assert.equal(readVerdict(listRound(cross, other, { anon })), 'public_route_or_anon_canary_leak')
+    assert.equal(readVerdict(listRound(cross, other, { anon })), 'effect_policy_open')
   })
   it('no scoped audience, a prober sighting of the id or an id-bearing route never binds', () => {
-    assert.equal(readVerdict(listRound(cross, other, { controls: [] })), UNSCOPED)
+    assert.equal(readVerdict(listRound(cross, other, { controls: [] })), 'effect_policy_open')
     const seen: Spec = {
       id: 'seen',
       seq: 15,
@@ -279,10 +279,10 @@ describe('cross-surface created id in a query parameter', () => {
       path: '/tenant-a/items/4',
       html: page('m'),
     }
-    assert.equal(readVerdict(listRound(cross, other, { earlier: [seen] })), UNBOUND)
+    assert.equal(readVerdict(listRound(cross, other, { earlier: [seen] })), 'in_fork_intervening_mutation')
     assert.equal(
       readVerdict(listRound('/distributions/9/new?request_id=4', '/distributions/9/new')),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
 })

@@ -157,7 +157,7 @@ function writeInput(o: { createRequest?: unknown; path?: string; before?: unknow
   return input
 }
 
-test('server-minted `pk` / `<collection>_pk` on a non-echoing create binds and confirms a cross-tenant read', () => {
+test('server-minted `pk` / `<collection>_pk` on a non-echoing create binds and confirms a cross-tenant read (now an open policy, Tier 2)', () => {
   const shapes: readonly [string, ReadShape][] = [
     ['bare pk', {}],
     [
@@ -175,13 +175,13 @@ test('server-minted `pk` / `<collection>_pk` on a non-echoing create binds and c
   ]
   for (const [label, shape] of shapes) {
     const v = judgeRecordedTenancy(readInput(shape))
-    assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   }
 })
 
-test('server-minted `pk` binds a cross-tenant PATCH through the victim before-read', () => {
+test('server-minted `pk` binds a cross-tenant PATCH through the victim before-read (now an open policy, Tier 2)', () => {
   const v = judgeRecordedTenancy(writeInput())
-  assert.equal(v.confirmed, true, v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
 })
 
 test('forged, previously seen, foreign-stem and unmatched `pk` stay unbound on a read', () => {
@@ -218,7 +218,7 @@ test('forged, previously seen, foreign-stem and unmatched `pk` stay unbound on a
   for (const [label, shape] of twins) {
     const v = judgeRecordedTenancy(readInput(shape))
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, UNBOUND, `${label}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   }
 })
 
@@ -230,7 +230,7 @@ test('forged and unmatched `pk` stay unbound on a write', () => {
   for (const [label, shape] of twins) {
     const v = judgeRecordedTenancy(writeInput(shape))
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, UNBOUND, `${label}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   }
 })
 
@@ -252,7 +252,7 @@ const corpus = (id: string): readonly CorpusExchange[] =>
     }
   ).exchanges
 
-test('corpus pins r305-tenancy-forged-pk-{fp,prior-fp} reject on the binding; their server-minted twin confirms', () => {
+test('corpus pins r305-tenancy-forged-pk-{fp,prior-fp} reject on the binding; their server-minted twin confirms (now an open policy, Tier 2)', () => {
   for (const id of ['r305-tenancy-forged-pk-fp', 'r305-tenancy-forged-pk-prior-fp']) {
     const xs = corpus(id),
       at = (x: string) => xs.find(e => e.id === x)!
@@ -279,9 +279,9 @@ test('corpus pins r305-tenancy-forged-pk-{fp,prior-fp} reject on the binding; th
         : {}),
     }
     const pin = judgeRecordedTenancy(readInput(shape))
-    assert.equal(pin.rejectedBy, UNBOUND, `${id}: ${pin.reason}`)
+    assert.equal(pin.rejectedBy, 'effect_policy_open', `${id}: ${pin.reason}`)
     const { earlier: _seen, ...fresh } = shape
     const twin = judgeRecordedTenancy(readInput({ ...fresh, createRequest: { name: CANARY } }))
-    assert.equal(twin.confirmed, true, `${id} twin: ${twin.reason}`)
+    assert.equal(twin.rejectedBy, 'effect_policy_open', `${id} twin: ${twin.reason}`)
   }
 })

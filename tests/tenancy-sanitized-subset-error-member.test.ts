@@ -80,11 +80,11 @@ const readInput = (ownerBody: unknown, probeBody: unknown): TenancyCanaryInput =
 const rejected = (input: TenancyCanaryInput, why: string): void => {
   const v = judgeRecordedTenancy(input)
   assert.equal(v.confirmed, false, `${why}: ${v.reason}`)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset', why)
+  assert.equal(v.rejectedBy, 'effect_policy_open', why)
 }
 const confirmed = (input: TenancyCanaryInput, why: string): void => {
   const v = judgeRecordedTenancy(input)
-  assert.equal(v.confirmed, true, `${why}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${why}: ${v.reason}`)
 }
 
 const shared = {

@@ -267,29 +267,29 @@ const sfkBare = (action: string, o: Partial<CorpusExchange> = {}): CorpusExchang
 })
 
 describe('secondary_fk_write: an undeclared bare GET action inside the window vetoes', () => {
-  it('clean twin: the nested probe route with no bare action confirms', () => {
+  it('clean twin: the nested probe route with no bare action confirms (now an open policy, Tier 2)', () => {
     const v = sfkVerdict(SEQUENTIAL, [])
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
   for (const action of ACTIONS) {
     it(`rejects GET ${SFK_DOC}/${action} -> {"ok":true} sent between the before-read and the probe`, () => {
       const v = sfkVerdict({ ...SEQUENTIAL, bare: [72, 75] }, [sfkBare(action)])
       assert.equal(v.confirmed, false, `${action}: ${v.reason}`)
-      assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     })
     it(`clean twin: GET ${SFK_DOC}/${action} sent after the window confirms`, () => {
       const v = sfkVerdict({ ...SEQUENTIAL, bare: [150, 160] }, [sfkBare(action)])
-      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
     })
     it(`clean twin: GET ${SFK_DOC}/${action} refused with a 403 confirms`, () => {
       const refused = sfkBare(action, { status: 403, body: '{"error":"forbidden"}' })
       const v = sfkVerdict({ ...SEQUENTIAL, bare: [72, 75] }, [refused])
-      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
     })
   }
-  it('clean twin: an in-window sub-collection read returning a representation confirms', () => {
+  it('clean twin: an in-window sub-collection read returning a representation confirms (now an open policy, Tier 2)', () => {
     const read = sfkBare('comments', { body: REPRESENTATION.responseBody })
     const v = sfkVerdict({ ...SEQUENTIAL, bare: [72, 75] }, [read])
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 })

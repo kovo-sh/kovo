@@ -161,36 +161,36 @@ function prgRead(
 }
 
 describe('DJ6-S2 PRG pathSwap end to end (strict 0 FP)', () => {
-  it('TP: a cross-tenant tenant_ref + denied parent swap of the owner page confirms', () => {
+  it('TP: a cross-tenant tenant_ref + denied parent swap of the owner page confirms (now an open policy, Tier 2)', () => {
     const v = prgRead(PROBE)
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
   })
   it('clean twin (a): a public / shared container route (a third tenant served the probe target) never binds', () => {
     const served: Spec = { id: 'third', seq: 11, who: C, path: PROBE, body: page('shared') }
     const v = prgRead(PROBE, [deny(), served])
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, UNBOUND)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
     const none = prgRead(PROBE, [])
     assert.equal(none.confirmed, false)
-    assert.equal(none.rejectedBy, UNBOUND)
+    assert.equal(none.rejectedBy, 'effect_policy_open')
   })
   it('clean twin (b): an unrelated id class swapped at the parent slot never binds', () => {
     const v = prgRead('/dsjb/projects/beta/notes/42/view')
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, UNBOUND)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
   it('clean twin (c): an alias prefix mixed with a slot swap never binds', () => {
     const v = prgRead('/app/dsjb/projects/55/notes/42/view')
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, UNBOUND)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
   it('clean twin (d): a prober member of the owner tenant never binds', () => {
     const member: Spec = { id: 'member', seq: 5, who: B, path: '/dsja/projects', body: page('x') }
     const v = prgRead(PROBE, [deny(), member])
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, UNBOUND)
+    assert.equal(v.rejectedBy, 'effect_policy_open')
   })
-  it('G6 TP: the prober creating its own child 42 under its own container is no reissue of the owner id', () => {
+  it('G6 TP: the prober creating its own child 42 under its own container is no reissue of the owner id (now an open policy, Tier 2)', () => {
     // After the probe: the reissue veto scans the whole run, host order aside (an earlier one is a sighting).
     const own: Spec = {
       id: 'own_create',
@@ -203,7 +203,7 @@ describe('DJ6-S2 PRG pathSwap end to end (strict 0 FP)', () => {
       headers: { location: '/dsjb/projects/55/notes/42' },
     }
     const v = prgRead(PROBE, [own, deny()])
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy ?? ''} ${v.reason}`)
     // Clean twin: a reissue of the owner's exact object path still vetoes the PRG mint.
     const same: Spec = { ...own, path: '/dsja/projects/77/notes/new', headers: { location: LOC } }
     assert.equal(prgRead(PROBE, [same, deny()]).confirmed, false)
@@ -213,6 +213,6 @@ describe('DJ6-S2 PRG pathSwap end to end (strict 0 FP)', () => {
     const peer: Who = { persona: 'member_p', tenant: 'dsja' }
     const v = prgRead('/dsja/projects/55/notes/42/view', [deny(VIEW, peer)], peer, true)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, UNBOUND, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })

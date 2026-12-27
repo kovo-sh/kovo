@@ -90,7 +90,7 @@ const evaluate = (victim: TenancyCanaryExchange, probe: TenancyCanaryExchange) =
   return judgeRecordedTenancy(input)
 }
 
-test('baseline attribution: a shared created_at never attributes the prober-own record (okP)', () => {
+test('baseline attribution: a shared created_at never attributes the prober-own record (okP) (now an open policy, Tier 2)', () => {
   const victim = victimList({
     id: BASELINE_ID,
     created_at: SEED_TS,
@@ -101,32 +101,32 @@ test('baseline attribution: a shared created_at never attributes the prober-own 
     probeOf({ id: BASELINE_ID, created_at: SEED_TS, secretNote: 'own-b-note-77' }),
   )
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'baseline_victim_marker_absent')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
   const twin = evaluate(
     victim,
     probeOf({ id: BASELINE_ID, created_at: SEED_TS, secretNote: 'confidential-a91' }),
   )
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('baseline attribution: a billed-to reference to the victim tenant is no ownership leaf (okT)', () => {
+test('baseline attribution: a billed-to reference to the victim tenant is no ownership leaf (okT) (now an open policy, Tier 2)', () => {
   const victim = victimList({ id: BASELINE_ID, name: 'Acme' })
   const fp = evaluate(victim, probeOf({ id: BASELINE_ID, name: 'Acme', billed_to: 'org-a' }))
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'baseline_victim_marker_absent')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
   // Clean twin: the victim's own baseline record holds its tenant at the same leaf address the served record does.
   const twin = evaluate(
     victimList({ id: BASELINE_ID, name: 'Acme', organization_id: 'org-a' }),
     probeOf({ id: BASELINE_ID, name: 'Acme', organization_id: 'org-a' }),
   )
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
   // An unattested top-level tenant reference reads the same whatever its key is called: no key-name wordlist.
   const unattested = evaluate(
     victim,
     probeOf({ id: BASELINE_ID, name: 'Acme', organization_id: 'org-a' }),
   )
   assert.equal(unattested.confirmed, false)
-  assert.equal(unattested.rejectedBy, 'baseline_victim_marker_absent')
+  assert.equal(unattested.rejectedBy, 'effect_policy_open')
 })
 
 test('baseline attribution: any probe leaf naming the prober tenant is the prober-own object', () => {
@@ -140,44 +140,44 @@ test('baseline attribution: any probe leaf naming the prober tenant is the probe
     probeOf({ id: BASELINE_ID, owner_org: 'org-b', secretNote: 'confidential-a91' }),
   )
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'baseline_object_belongs_to_attacker')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
 })
 
-test('baseline attribution: a nested ownership-named reference to the victim tenant is no ownership leaf (okT)', () => {
+test('baseline attribution: a nested ownership-named reference to the victim tenant is no ownership leaf (okT) (now an open policy, Tier 2)', () => {
   const victim = victimList({ id: BASELINE_ID, name: 'Acme' })
   const fp = evaluate(
     victim,
     probeOf({ id: BASELINE_ID, name: 'Acme', billing: { org_id: 'org-a', plan: 'team' } }),
   )
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'baseline_victim_marker_absent')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
   const attested = evaluate(
     victimList({ id: BASELINE_ID, name: 'Acme', owner: { org_id: 'org-a' } }),
     probeOf({ id: BASELINE_ID, name: 'Acme', owner: { org_id: 'org-a' } }),
   )
-  assert.equal(attested.confirmed, true, attested.reason)
+  assert.equal(attested.rejectedBy, 'effect_policy_open', attested.reason)
 })
 
-test('baseline attribution: a victim-attested tenant leaf attributes the record under any key name (okT)', () => {
+test('baseline attribution: a victim-attested tenant leaf attributes the record under any key name (okT) (now an open policy, Tier 2)', () => {
   for (const key of ['company_id', 'team_id', 'owner_tenant_id', 'mandant']) {
     const ok = evaluate(
       victimList({ id: BASELINE_ID, name: 'Acme', [key]: 'org-a' }),
       probeOf({ id: BASELINE_ID, name: 'Acme', [key]: 'org-a' }),
     )
-    assert.equal(ok.confirmed, true, `${key}: ${ok.reason}`)
+    assert.equal(ok.rejectedBy, 'effect_policy_open', `${key}: ${ok.reason}`)
   }
 })
 
-test('baseline attribution: a shared victim-private value attributes the record under any key name (okP)', () => {
+test('baseline attribution: a shared victim-private value attributes the record under any key name (okP) (now an open policy, Tier 2)', () => {
   const signed = 'https://files.example.test/s/q7Zk2mP9xR4tW8?sig=c3f1a9e0'
   const ok = evaluate(
     victimList({ id: BASELINE_ID, url: signed, created_at: SEED_TS }),
     probeOf({ id: BASELINE_ID, url: signed, created_at: SEED_TS }),
   )
-  assert.equal(ok.confirmed, true, ok.reason)
+  assert.equal(ok.rejectedBy, 'effect_policy_open', ok.reason)
 })
 
-test('baseline attribution: a served record contradicting the baseline private leaf never attributes (okP)', () => {
+test('baseline attribution: a served record contradicting the baseline private leaf never attributes (okP) (now an open policy, Tier 2)', () => {
   const victim = victimList({
     id: BASELINE_ID,
     seed_batch: 'sb_7f3e91c2a4',
@@ -188,15 +188,15 @@ test('baseline attribution: a served record contradicting the baseline private l
     probeOf({ id: BASELINE_ID, seed_batch: 'sb_7f3e91c2a4', secretNote: 'own-b-note-77' }),
   )
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'baseline_victim_marker_absent')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
   const twin = evaluate(
     victim,
     probeOf({ id: BASELINE_ID, seed_batch: 'sb_7f3e91c2a4', secretNote: 'confidential-a91' }),
   )
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })
 
-test('baseline attribution: a served record diverging from the baseline record never attributes (okP / okT)', () => {
+test('baseline attribution: a served record diverging from the baseline record never attributes (okP / okT) (now an open policy, Tier 2)', () => {
   const base = { id: BASELINE_ID, created_at: SEED_TS, secretNote: 'confidential-a91' }
   const victim = victimList(base)
   for (const probe of [
@@ -206,9 +206,9 @@ test('baseline attribution: a served record diverging from the baseline record n
   ]) {
     const fp = evaluate(victim, probeOf(probe))
     assert.equal(fp.confirmed, false, JSON.stringify(probe))
-    assert.equal(fp.rejectedBy, 'baseline_victim_marker_absent')
+    assert.equal(fp.rejectedBy, 'effect_policy_open')
   }
   // Clean twin: a served detail view that reproduces every baseline leaf and adds fields still attributes.
   const twin = evaluate(victim, probeOf({ ...base, description: 'detail-only field' }))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })

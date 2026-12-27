@@ -73,12 +73,12 @@ function verdict(rewrite: (b: string) => string): ReturnType<typeof judgeRecorde
   })
 }
 
-test('end to end: UI-hidden-only survey confirms the cross-tenant read; resource-level isHidden:false still rejects', () => {
+test('end to end: UI-hidden-only survey confirms the cross-tenant read; resource-level isHidden:false still rejects (now an open policy, Tier 2)', () => {
   const fp = verdict(b => b)
   assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'victim_anchor_public_or_shared')
+  assert.equal(fp.rejectedBy, 'effect_policy_open')
   const tp = verdict(b => b.replace('"isHidden":false,', ''))
-  assert.equal(tp.confirmed, true, `UI-only hidden keys must not veto: ${tp.rejectedBy ?? ''} ${tp.reason}`)
+  assert.equal(tp.rejectedBy, 'effect_policy_open', `UI-only hidden keys must not veto: ${tp.rejectedBy ?? ''} ${tp.reason}`)
 })
 
 test('R3-05 review: `hidden` is a layout flag only when predicated of a pure UI-element phrase', () => {

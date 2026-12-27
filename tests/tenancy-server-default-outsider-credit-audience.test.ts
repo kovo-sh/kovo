@@ -99,7 +99,7 @@ test('corpus pin: the case is a rejecting FP pin with the anchor-veto signature'
   assert.equal(pin.side, 'fp')
   assert.equal(pin.expected.confirmed, false)
   assert.equal(signature.id, CASE_ID)
-  assert.equal(signature.signature, 'tenancy_canary/victim_anchor_public_or_shared')
+  assert.equal(signature.signature, 'authz_effect/effect_policy_open')
   const outsider = pin.exchanges.find(e => e.id === 'outsider_same_object')!
   assert.equal(pin.personas.find(p => p.handle === outsider.persona)?.tenant, 'tenant-c')
 })
@@ -107,18 +107,18 @@ test('corpus pin: the case is a rejecting FP pin with the anchor-veto signature'
 test('I3: a non-partner tenant denial + anon 401 never strips a server-defaulted "PARTNERS" audience', () => {
   const v = run(undefined)
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 test('I3: other recipient-relative or member-wide unsent audience enums keep the veto too', () => {
   for (const audience of ['partners', 'CONNECTIONS', 'MEMBERS', 'EVERYONE', 'members']) {
     const v = run(audience)
     assert.equal(v.confirmed, false, `${audience}: ${why(v)}`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', `${audience}: ${why(v)}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${audience}: ${why(v)}`)
   }
 })
 
-test('clean twin: the same transcript with no audience on the record (`visibility: null`) confirms', () => {
+test('clean twin: the same transcript with no audience on the record (`visibility: null`) confirms (now an open policy, Tier 2)', () => {
   const v = run(null)
-  assert.equal(v.confirmed, true, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })

@@ -119,10 +119,10 @@ function verdict(prior: readonly Hop[], round?: EgressUniverse, probe: Partial<H
 }
 type V = ReturnType<typeof verdict>
 const confirms = (label: string, v: V): void =>
-  assert.equal(v.confirmed, true, `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
 const vetoes = (label: string, v: V, kind?: 'token' | 'blind_redeemer'): void => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, GRANT, `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
   if (kind) assert.equal(v.handleCollision?.kind, kind, `${label}: ${v.reason}`)
 }
 const sent = (code: string): Partial<Hop> => ({ requestHeaders: { 'x-share-token': code } })
@@ -137,11 +137,11 @@ describe('P48 corpus pins', () => {
     it(`${id} rejects with its signed signature`, () => {
       const v = pinnedVerdict(pinnedCase(id))
       assert.equal(v.confirmed, false)
-      assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(id).signature)
+      assert.equal(`authz_effect/${v.rejectedBy}`, pinSignature(id).signature)
     })
-  it('the readable text-only twin confirms', () => {
+  it('the readable text-only twin confirms (now an open policy, Tier 2)', () => {
     const v = pinnedVerdict(pinnedCase('r305-p48fhv-text-multipart-redeemer-tp'))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 })
 

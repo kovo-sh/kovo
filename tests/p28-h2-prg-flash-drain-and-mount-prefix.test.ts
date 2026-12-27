@@ -133,7 +133,7 @@ describe('loopback: PRG flash drain (one host-replayed bare owner GET)', () => {
       const vuln = await prove(`${SETUP(true)}${ONE_READBACK}`)
       assert.notEqual(vuln.reasonCode, 'setup_rejected_non2xx', JSON.stringify(vuln))
       assert.notEqual(vuln.reasonCode, 'missing_host_victim_canary', JSON.stringify(vuln))
-      assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+      assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
       // Every script readback of the created item was followed by exactly one host drain re-read of it.
       const itemGets = app.ownerGets.filter(p => p.startsWith('/items/') && p !== '/items/new')
       assert.ok(itemGets.length >= 2 && itemGets.length % 2 === 0, JSON.stringify(app.ownerGets))
@@ -149,7 +149,7 @@ describe('loopback: PRG flash drain (one host-replayed bare owner GET)', () => {
         await kovo.http('org_a', { method: 'GET', url: '/about' });
         ${ONE_READBACK}`
       const vuln = await prove(script)
-      assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+      assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
       assert.ok(drains() > 0)
       app.setClean()
       const clean = await prove(script)

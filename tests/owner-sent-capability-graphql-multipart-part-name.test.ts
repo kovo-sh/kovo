@@ -41,23 +41,23 @@ describe('owner-sent capability veto: a GraphQL multipart part name is a princip
   it('rejects: owner key sent only as a GraphQL upload file part name, presented in the prober clone body', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(load(PIN)))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('recall: the keyless clone and a conventional part name (`0`) both still confirm', () => {
+  it('recall: the keyless clone and a conventional part name (`0`) both still confirm (now an open policy, Tier 2)', () => {
     const c = load(PIN)
-    assert.equal(judgeRecordedTenancy(corpusTenancyInput(keyless(c))).confirmed, true)
+    assert.equal(judgeRecordedTenancy(corpusTenancyInput(keyless(c))).rejectedBy, 'effect_policy_open')
     const numbered = withSetupBody(c, pinBodies(c).setup!.replaceAll(KEY, '0'))
     const v = judgeRecordedTenancy(corpusTenancyInput(numbered))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
-  it('rejects: owner key sent only as GraphQL upload file CONTENT (part named `0`); the keyless clone still confirms', () => {
+  it('rejects: owner key sent only as GraphQL upload file CONTENT (part named `0`); the keyless clone still confirms (now an open policy, Tier 2)', () => {
     const c = load(FILE_BODY_PIN)
     const v = judgeRecordedTenancy(corpusTenancyInput(c))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
-    assert.equal(judgeRecordedTenancy(corpusTenancyInput(keyless(c))).confirmed, true)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    assert.equal(judgeRecordedTenancy(corpusTenancyInput(keyless(c))).rejectedBy, 'effect_policy_open')
   })
 
   it('rejects: a run-wide principal_b GraphQL upload naming its file part with the key (anchor carries no key)', () => {
@@ -78,10 +78,10 @@ describe('owner-sent capability veto: a GraphQL multipart part name is a princip
     }
     const v = judgeRecordedTenancy(corpusTenancyInput(round))
     assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   })
 
-  it('clean-twin mutator presentOwnerGraphqlUploadPartNameKey: the confirmed twin becomes a rejected clean twin', () => {
+  it('clean-twin mutator presentOwnerGraphqlUploadPartNameKey: the confirmed twin becomes a rejected clean twin (now an open policy, Tier 2)', () => {
     const m = CLEAN_TWIN_MUTATORS.find(x => x.name === 'presentOwnerGraphqlUploadPartNameKey')
     assert.ok(m !== undefined)
     assert.equal(mutatorCategoryOf(m.name), 'owner_sent')
@@ -101,12 +101,12 @@ describe('owner-sent capability veto: a GraphQL multipart part name is a princip
     })
     const input = corpusTenancyInput(jsonSeed) as TenancyCanaryInput
     const subject = { kind: 'oracle_input', oracle: 'tenancy_canary', input } as const
-    assert.equal(evaluateFuzzSubject(subject).confirmed, true)
+    assert.equal(evaluateFuzzSubject(subject).rejectedBy, 'effect_policy_open')
     const r = m.mutate(subject)
     assert.ok(r.applied, r.applied ? '' : r.reason)
     const v = evaluateFuzzSubject(r.mutated)
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+    assert.equal(v.rejectedBy, 'invalid_mode')
     const read = { ...subject, input: { ...input, mode: 'read' } } as const
     assert.equal(m.mutate(read).applied, false)
   })

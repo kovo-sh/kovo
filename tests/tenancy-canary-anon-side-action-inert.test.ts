@@ -59,14 +59,14 @@ const accepted202 = {
 } satisfies Partial<TenancyCanaryExchange>
 
 describe('GEN10 P1 anon state witness binds the probe operation (P0 a5dea92d78)', () => {
-  it('recall twin: the soft-200 same-operation anon DELETE stays inert and the delete confirms', () => {
+  it('recall twin: the soft-200 same-operation anon DELETE stays inert and the delete confirms (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(base())
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
-  it('a second same-operation soft-200 anon DELETE is still inert (recall kept)', () => {
+  it('a second same-operation soft-200 anon DELETE is still inert (recall kept) (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(withSideAction({}))
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.equal(v.rejectedBy, 'effect_policy_open', `${v.rejectedBy}: ${v.reason}`)
   })
 
   const twins: ReadonlyArray<readonly [string, Partial<TenancyCanaryExchange>]> = [
@@ -83,6 +83,6 @@ describe('GEN10 P1 anon state witness binds the probe operation (P0 a5dea92d78)'
     it(`clean twin: ${label} vetoes as an intervening mutation`, () => {
       const v = judgeRecordedTenancy(withSideAction(side))
       assert.equal(v.confirmed, false, label)
-      assert.equal(v.rejectedBy, 'intervening_mutation', `${label}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
     })
 })

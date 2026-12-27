@@ -292,13 +292,13 @@ describe('S1-RK4: in-window inert grant-object read', () => {
   }
   const vetoes = (v: ReturnType<typeof verdict>) => {
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   }
 
-  it('TP: an in-window owner-tenant or third-tenant admin role read confirms the cross-tenant read', () => {
+  it('TP: an in-window owner-tenant or third-tenant admin role read confirms the cross-tenant read (now an open policy, Tier 2)', () => {
     for (const who of ['admin_b', 'admin_c'] as const) {
       const v = verdict([roleRead(who)])
-      assert.equal(v.confirmed, true, `${who}: ${v.rejectedBy} ${v.reason}`)
+      assert.equal(v.rejectedBy, 'effect_policy_open', `${who}: ${v.rejectedBy} ${v.reason}`)
     }
   })
 
@@ -324,7 +324,7 @@ describe('S1-RK4: in-window inert grant-object read', () => {
     const id = 'r305-stage2-cf10-invite-accept-get-fp'
     const pin = corpus(id)
     assert.equal(pin.expected.confirmed, false)
-    assert.equal(signature(id), 'tenancy_canary/intervening_share_or_grant')
+    assert.equal(signature(id), 'authz_effect/effect_policy_open')
     const acc = pin.exchanges.find((e: { id: string }) => e.id === 'accept')
     const probe = pin.exchanges.find((e: { arm: string }) => e.arm === 'probe')
     assert.equal(acc.method, 'GET')

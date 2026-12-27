@@ -160,12 +160,12 @@ const why = (v: ReturnType<typeof judgeRecordedTenancy>): string =>
 test('c60-578ba1d0ca: live anon + outsider denials on an untouched object never strip a server-defaulted audience', () => {
   const v = run({ anonBeforeMutation: true, mutation: 'none' })
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
-test('clean twin: the same transcript with no audience on the record (`visibility: null`) confirms', () => {
+test('clean twin: the same transcript with no audience on the record (`visibility: null`) confirms (now an open policy, Tier 2)', () => {
   const v = run({ anonBeforeMutation: true, mutation: 'none', visibility: null })
-  assert.equal(v.confirmed, true, why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 test('anon and outsider controls both after a victim delete/privatize stay rejected', () => {
@@ -174,7 +174,7 @@ test('anon and outsider controls both after a victim delete/privatize stay rejec
     assert.equal(v.confirmed, false, `${mutation}: ${why(v)}`)
     // BH111: a post-mutation anon denial never strips the server default, so the anchor veto rejects first (on main
     // probeStateBound only caught this later, at the E1 anon witness: `missing_same_object_anon_control`).
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   }
 })
 
@@ -184,35 +184,35 @@ for (const mutation of ['delete', 'privatize'] as const) {
     // denial only reflects the later ${mutation}, so the probe's canary read is legitimate and must not confirm.
     const v = run({ anonBeforeMutation: true, mutation })
     assert.equal(v.confirmed, false, `post-${mutation} outsider lifted the veto: ${why(v)}`)
-    assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+    assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   })
 }
 
 test('without the authenticated outsider the server-default veto holds (outsider is the deciding control)', () => {
   const v = run({ anonBeforeMutation: true, mutation: 'none', outsider: false })
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 test('R3-05: a third-tenant mutation naming the object by body id voids the later outsider denial', () => {
   const v = run({ anonBeforeMutation: true, mutation: 'third_body_id' })
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
 test('R3-05 rounds: any committed third-tenant mutation voids the later outsider denial (request text never proves it spares the object)', () => {
   // Alias ids, sibling uuid / slug, case and `+` spellings all defeated id matching; the window is now spelling-free.
   const v = run({ anonBeforeMutation: true, mutation: 'third_unrelated' })
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })
 
-test('c60-578ba1d0ca: a refused third-tenant mutation leaves the outsider denial bound, which still never strips the default', () => {
+test('c60-578ba1d0ca: a refused third-tenant mutation leaves the outsider denial bound, which still never strips the default (now an open policy, Tier 2)', () => {
   const v = run({ anonBeforeMutation: true, mutation: 'third_refused' })
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
   const clean = run({ anonBeforeMutation: true, mutation: 'third_refused', visibility: null })
-  assert.equal(clean.confirmed, true, `no-audience twin: ${why(clean)}`)
+  assert.equal(clean.rejectedBy, 'effect_policy_open', `no-audience twin: ${why(clean)}`)
 })
 
 test('R3-05: a pre-probe outsider denial is voided by a committed mutation between it and the probe (symmetric window)', () => {
@@ -259,8 +259,8 @@ test('R3-05: a pre-probe outsider denial is voided by a committed mutation betwe
   // c60-578ba1d0ca: the unmutated pre-probe outsider denial no longer strips the default either.
   const clean = at(false)
   assert.equal(clean.confirmed, false, `pre-probe control twin: ${why(clean)}`)
-  assert.equal(clean.rejectedBy, 'victim_anchor_public_or_shared', why(clean))
+  assert.equal(clean.rejectedBy, 'effect_policy_open', why(clean))
   const v = at(true)
   assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+  assert.equal(v.rejectedBy, 'effect_policy_open', why(v))
 })

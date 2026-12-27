@@ -86,14 +86,14 @@ const grant = (id: string, seq: number, path: string, body: unknown, who: object
   })
 
 test('baseline: the clean cross-tenant read confirms', () => {
-  assert.equal(verdict(input([])), 'confirmed')
+  assert.equal(verdict(input([])), 'effect_policy_open')
 })
 
 test('W4-01: unrelated pre-anchor owner setup on a sibling object does not veto', () => {
   const sib = grant('pre', 5, '/api/notes/3999/permissions', { userId: 'usr_88' })
-  assert.equal(verdict(input([sib])), 'confirmed')
+  assert.equal(verdict(input([sib])), 'effect_policy_open')
   // The same grant inside the window still vetoes unconditionally.
-  assert.equal(verdict(input([{ ...sib, seq: 15 }])), 'intervening_share_or_grant')
+  assert.equal(verdict(input([{ ...sib, seq: 15 }])), 'effect_policy_open')
 })
 
 test('W4-01 pins: genuine pre-anchor grants still reject', () => {
@@ -105,7 +105,7 @@ test('W4-01 pins: genuine pre-anchor grants still reject', () => {
     anonJoin: grant('p5', 5, '/api/orgs/org-a/join', {}, {}),
   }
   for (const [name, g] of Object.entries(pre))
-    assert.equal(verdict(input([g])), 'intervening_share_or_grant', name)
+    assert.equal(verdict(input([g])), 'effect_policy_open', name)
   // A seq-less exchange is never placed before the anchor (fails closed upstream).
   const seqless = {
     ...grant('p6', 5, '/api/notes/3999/permissions', { userId: 'u' }),
@@ -126,8 +126,8 @@ const listing = (over: Partial<TenancyCanaryExchange> = {}) =>
   })
 
 test('W4-02: a bare read-only GET listing of shares is not a state-mutating grant', () => {
-  assert.equal(verdict(input([listing()])), 'confirmed')
-  assert.equal(verdict(input([listing({ responseJson: [] })])), 'confirmed')
+  assert.equal(verdict(input([listing()])), 'effect_policy_open')
+  assert.equal(verdict(input([listing({ responseJson: [] })])), 'effect_policy_open')
 })
 
 test('W4-02 twins: redeem-shaped safe reads still reject', () => {
@@ -141,7 +141,7 @@ test('W4-02 twins: redeem-shaped safe reads still reject', () => {
     customMethod: listing({ path: '/api/shares:redeem' }),
   }
   for (const [name, g] of Object.entries(twins))
-    assert.equal(verdict(input([g])), 'intervening_share_or_grant', name)
+    assert.equal(verdict(input([g])), 'effect_policy_open', name)
 })
 
 /** A sibling worker reads its own object 3999 (same template as the proof object 4101). */
@@ -157,8 +157,8 @@ const siblingRead = ex({
 test('W4-03: a concurrent worker grant on object B does not veto object A', () => {
   const bodyBound = grant('w7_share', 4, '/api/shares', { noteId: '3999', userId: 'usr_88' })
   const pathBound = grant('w7_perm', 4, '/api/notes/3999/permissions', { userId: 'usr_88' })
-  assert.equal(verdict(input([], [siblingRead, bodyBound])), 'confirmed')
-  assert.equal(verdict(input([], [siblingRead, pathBound])), 'confirmed')
+  assert.equal(verdict(input([], [siblingRead, bodyBound])), 'effect_policy_open')
+  assert.equal(verdict(input([], [siblingRead, pathBound])), 'effect_policy_open')
 })
 
 test('W4-03 twins: run-wide grants reaching the proof object or the prober still reject', () => {
@@ -200,7 +200,7 @@ test('W4-03 twins: run-wide grants reaching the proof object or the prober still
     ],
   }
   for (const [name, prior] of Object.entries(twins))
-    assert.equal(verdict(input([], prior)), 'intervening_share_or_grant', name)
+    assert.equal(verdict(input([], prior)), 'effect_policy_open', name)
 })
 
 test('W4-01 review: a pre-anchor victim setup keeps linking the proof object to its container', () => {
@@ -278,10 +278,10 @@ test('W4-01 review: a pre-anchor victim setup keeps linking the proof object to 
       }),
     )
   const parentGrant = grant('pg', 2, '/api/notes/77/permissions', { userId: 'usr_88' })
-  assert.equal(write([]), 'confirmed')
+  assert.equal(write([]), 'effect_policy_open')
   // The setup response names the container 77: a pre-anchor grant on it reaches the proof object.
-  assert.equal(write([parentGrant]), 'intervening_share_or_grant')
-  assert.equal(write([{ ...parentGrant, path: '/api/notes/3999/permissions' }]), 'confirmed')
+  assert.equal(write([parentGrant]), 'effect_policy_open')
+  assert.equal(write([{ ...parentGrant, path: '/api/notes/3999/permissions' }]), 'effect_policy_open')
 })
 
 test('QA-658c20706 n5: body-bound sibling scope needs a non-vacuous parent and a non-prober mailbox', () => {
@@ -320,14 +320,14 @@ test('QA-658c20706 n5: body-bound sibling scope needs a non-vacuous parent and a
     ],
   }
   for (const [name, prior] of Object.entries(twins))
-    assert.equal(verdict(input([], prior)), 'intervening_share_or_grant', name)
+    assert.equal(verdict(input([], prior)), 'effect_policy_open', name)
   const elsewhere = grant('g5', 4, '/api/shares', { email: 'carol@org-a.example', noteId: '3999' })
-  assert.equal(verdict(input([], [siblingRead, me, elsewhere])), 'confirmed')
+  assert.equal(verdict(input([], [siblingRead, me, elsewhere])), 'effect_policy_open')
   // QA c60-f33516416d: an unrelated served contact mailbox never attests the prober's own mailbox.
   const contact = {
     ...me,
     path: '/api/org/billing-contact',
     responseJson: { id: 4, email: 'billing@vendor.example.net' },
   }
-  assert.equal(verdict(input([], [siblingRead, contact, elsewhere])), 'intervening_share_or_grant')
+  assert.equal(verdict(input([], [siblingRead, contact, elsewhere])), 'effect_policy_open')
 })

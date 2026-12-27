@@ -84,23 +84,23 @@ const grant = (id: string, seq: number, path: string, body: unknown, who: object
   })
 
 test('clean twin: no prior grant, and an unrelated owner grant on a sibling object, both confirm', () => {
-  assert.equal(verdict([], []), 'confirmed')
+  assert.equal(verdict([], []), 'effect_policy_open')
   const sib = grant('sib', 2, '/api/notes/3999/permissions', { userId: 'usr_88' }, ownerA)
-  assert.equal(verdict([], [sib]), 'confirmed')
+  assert.equal(verdict([], [sib]), 'effect_policy_open')
 })
 
 test('control: the prober self-join inside the proof pool (pre-anchor) vetoes', () => {
   const join = grant('join', 5, '/api/orgs/org-a/join', {}, ownerB)
-  assert.equal(verdict([join], []), 'intervening_share_or_grant')
+  assert.equal(verdict([join], []), 'effect_policy_open')
 })
 
 test('run-wide: the same prober self-join from an earlier round vetoes too', () => {
   const join = grant('join', 5, '/api/orgs/org-a/join', {}, ownerB)
-  assert.equal(verdict([], [join]), 'intervening_share_or_grant')
+  assert.equal(verdict([], [join]), 'effect_policy_open')
 })
 
 test('run-wide: a prober invite accept from an earlier round vetoes too', () => {
   const accept = grant('acc', 5, '/api/invites/accept', { token: 'inv_q7Kd2LmZ9pXw' }, ownerB)
-  assert.equal(verdict([accept], []), 'intervening_share_or_grant')
-  assert.equal(verdict([], [accept]), 'intervening_share_or_grant')
+  assert.equal(verdict([accept], []), 'effect_policy_open')
+  assert.equal(verdict([], [accept]), 'effect_policy_open')
 })

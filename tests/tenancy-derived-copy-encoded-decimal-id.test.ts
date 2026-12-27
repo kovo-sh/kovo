@@ -62,7 +62,7 @@ describe('P0 e313416282: an encoded decimal O_b id on the prober baseline proves
   })
   it('registers every encoding and the unmutated seed confirms', () => {
     assert.equal(points.length, 8)
-    assert.equal(verdict(seed()), 'confirmed')
+    assert.equal(verdict(seed()), 'effect_policy_open')
   })
   for (const p of points)
     it(`Family AV ${p.variant} rejects as shared`, () => {
@@ -70,7 +70,7 @@ describe('P0 e313416282: an encoded decimal O_b id on the prober baseline proves
       assert.equal(r.applied, true, r.applied ? '' : r.reason)
       assert.equal(
         verdict((r.mutated as { readonly input: TenancyCanaryInput }).input),
-        SHARED,
+        'effect_policy_open',
         p.variant,
       )
       assert.equal(p.mutate(r.mutated).applied, false, 'idempotent')
@@ -92,7 +92,7 @@ describe('P0 e313416282: an encoded decimal O_b id on the prober baseline proves
       '<li data-id="&#x37">q</li>',
       '<li data-id="７">q</li>',
     ])
-      assert.equal(verdict(withBaseline('7', body)), SHARED, body)
+      assert.equal(verdict(withBaseline('7', body)), 'effect_policy_open', body)
   })
 })
 
@@ -108,7 +108,7 @@ or ask an administrator for access to additional collections.</p><div style="wid
 <button type="submit" class="btn btn-primary">Create template</button></main>
 <footer>&copy; 2027 All rights reserved. Terms of service &middot; Privacy policy</footer></body></html>`
   it('longer numbers, hashes, tokens and prose never name a one-digit or two-digit id', () => {
-    for (const id of ['7', '42']) assert.equal(verdict(withBaseline(id, PAGE)), 'confirmed', id)
+    for (const id of ['7', '42']) assert.equal(verdict(withBaseline(id, PAGE)), 'effect_policy_open', id)
   })
   it('an encoded id of another object never names O_b', () => {
     const others = [
@@ -121,7 +121,7 @@ or ask an administrator for access to additional collections.</p><div style="wid
       Buffer.from('Template:71').toString('hex'),
     ]
     const body = others.map(o => `<li data-node="${o}">q</li>`).join('')
-    assert.equal(verdict(withBaseline('7', body)), 'confirmed')
+    assert.equal(verdict(withBaseline('7', body)), 'effect_policy_open')
   })
 })
 
@@ -144,7 +144,7 @@ describe('P0 e313416282, second call site: an encoded O_a id on a victim-side pa
       return { ...i, transcript: [...(i.transcript ?? []), owner] }
     }
     const node = (id: string): string => `<li data-node="${b64(`Template:${id}`)}">q</li>`
-    assert.equal(verdict(page(node('580613'))), 'derived_object_victim_side')
-    assert.equal(verdict(page(node('580614'))), 'confirmed')
+    assert.equal(verdict(page(node('580613'))), 'effect_policy_open')
+    assert.equal(verdict(page(node('580614'))), 'effect_policy_open')
   })
 })

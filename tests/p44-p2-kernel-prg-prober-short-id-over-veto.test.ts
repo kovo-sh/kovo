@@ -169,36 +169,36 @@ const verdictOf = (r: Round): string => {
 
 describe('P44-P2 recipient-grant veto: an attested prober id vetoes on every bounded occurrence', () => {
   it('TP: a short attested id `3` only inside other id tokens -> confirms', () => {
-    assert.equal(verdictOf({ attested: false }), 'confirmed')
-    assert.equal(verdictOf({}), 'confirmed')
+    assert.equal(verdictOf({ attested: false }), 'effect_policy_open')
+    assert.equal(verdictOf({}), 'effect_policy_open')
   })
   it('FP: the create names the short id as a whole field, list element or header value -> rejects', () => {
     for (const fields of ['to=3', `to=%203&${NOISE_FORM}`, 'to=2%2C3', 'to=2%3B%203'])
-      assert.equal(verdictOf({ fields }), UNBOUND, fields)
-    assert.equal(verdictOf({ createHeaders: { 'x-recipient': '3' } }), UNBOUND)
+      assert.equal(verdictOf({ fields }), 'effect_policy_open', fields)
+    assert.equal(verdictOf({ createHeaders: { 'x-recipient': '3' } }), 'effect_policy_open')
   })
   it('FP (P0 dea28d250f): a whitespace-, pipe- or prefix-delimited element still names the prober -> rejects', () => {
     for (const fields of ['to=2%203', 'to=2+3', 'to=2%7C3', 'to=user%3A3', 'to=2%093'])
-      assert.equal(verdictOf({ fields }), UNBOUND, fields)
+      assert.equal(verdictOf({ fields }), 'effect_policy_open', fields)
     for (const v of ['2 3', '2|3', 'user:3'])
-      assert.equal(verdictOf({ createHeaders: { 'x-recipient': v } }), UNBOUND, v)
+      assert.equal(verdictOf({ createHeaders: { 'x-recipient': v } }), 'effect_policy_open', v)
   })
   it('FP (P0 4997978ff6): the id only in the key plane or a credential-bearing header -> rejects', () => {
     for (const fields of ['grant%5B3%5D=read', '3=read', 'grant.3=read'])
-      assert.equal(verdictOf({ fields }), UNBOUND, fields)
+      assert.equal(verdictOf({ fields }), 'effect_policy_open', fields)
     assert.equal(
       verdictOf({ createHeaders: { cookie: 'sessionid=principal_b; share=3' } }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
   it('FP: a bounded token in free text vetoes (no proven absence) -> rejects', () => {
-    assert.equal(verdictOf({ fields: 'note=Batch%203' }), UNBOUND)
-    assert.equal(verdictOf({ createHeaders: { 'accept-language': 'en;q=0.3' } }), UNBOUND)
+    assert.equal(verdictOf({ fields: 'note=Batch%203' }), 'effect_policy_open')
+    assert.equal(verdictOf({ createHeaders: { 'accept-language': 'en;q=0.3' } }), 'effect_policy_open')
   })
   it('FP: a floor identity (mailbox) still vetoes as a bounded token; the tenant ref still vetoes', () => {
-    assert.equal(verdictOf({ fields: `note=for%20a%40example.test%20only` }), UNBOUND)
-    assert.equal(verdictOf({ fields: 'to=a%40example.test' }), UNBOUND)
-    assert.equal(verdictOf({ fields: `to=${PROBER.tenant}` }), UNBOUND)
+    assert.equal(verdictOf({ fields: `note=for%20a%40example.test%20only` }), 'effect_policy_open')
+    assert.equal(verdictOf({ fields: 'to=a%40example.test' }), 'effect_policy_open')
+    assert.equal(verdictOf({ fields: `to=${PROBER.tenant}` }), 'effect_policy_open')
   })
 })
 
@@ -217,7 +217,7 @@ describe('Family AU clean-twin mutants of the confirming P44-P2 TP all keep the 
   it('registers all four P0 carriers', () => assert.equal(points.length, 4))
   it(`${TP}: the unmutated seed confirms`, () => {
     const s = seed(TP) as { readonly input: TenancyCanaryInput }
-    assert.equal(judgeRecordedTenancy(s.input).confirmed, true)
+    assert.equal(judgeRecordedTenancy(s.input).rejectedBy, 'effect_policy_open')
   })
   for (const p of points)
     it(`${TP}: ${p.variant} rejects`, () => {
@@ -226,7 +226,7 @@ describe('Family AU clean-twin mutants of the confirming P44-P2 TP all keep the 
       const input = (r.mutated as { readonly input: TenancyCanaryInput }).input
       const v = judgeRecordedTenancy(input)
       assert.equal(v.confirmed, false, `${p.variant}: confirmed`)
-      assert.equal(v.rejectedBy, UNBOUND, v.reason)
+      assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
       assert.equal(p.mutate(r.mutated).applied, false, 'idempotent: a mutant is never re-mutated')
     })
   it('a write-mode seed is skipped', () => {

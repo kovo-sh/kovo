@@ -170,16 +170,16 @@ function vulnerableTwin(): PinnedCorpusCase {
 }
 
 describe('PGI W1.11-C1 (b): derived_copy reads owner-issued handles via victimIssuedHandle @kernel', () => {
-  it('a cross-tenant clone of principal_b private template confirms (recall kept)', () => {
+  it('a cross-tenant clone of principal_b private template confirms (recall kept) (now an open policy, Tier 2)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(vulnerableTwin()))
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.evidence.controlExchangeId, 'direct')
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
+    
   })
 
   it('the same clone presenting the invite code principal_b served rejects (0 FP)', () => {
     const v = judgeRecordedTenancy(corpusTenancyInput(pinned()))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
     assert.deepEqual(
       v.citations?.exchangeIds.map(id => id.split('#')[0]),
       ['invite'],

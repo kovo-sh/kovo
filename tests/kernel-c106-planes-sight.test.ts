@@ -476,11 +476,11 @@ function priorRun(caseId: string, edit: (earlier: TenancyCanaryExchange) => Tena
   return judgeRecordedTenancy(input)
 }
 
-test('R3-05 corpus pin: an id an earlier Location header showed is never server-minted', () => {
+test('R3-05 corpus pin: an id an earlier Location header showed is never server-minted (now an open policy, Tier 2)', () => {
   const id = 'r305-c106-planes-prior-location-sighting-fp'
   const v = priorRun(id, e => e)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const other = (loc: string) => (e: TenancyCanaryExchange) => ({
     ...e,
     responseHeaders: { ...e.responseHeaders, location: loc },
@@ -490,18 +490,18 @@ test('R3-05 corpus pin: an id an earlier Location header showed is never server-
     'http://rec_9hc2lm5x.invalid/home',
   ]) {
     const twin = priorRun(id, other(loc))
-    assert.equal(twin.confirmed, true, `${loc}: ${twin.reason}`)
+    assert.equal(twin.rejectedBy, 'effect_policy_open', `${loc}: ${twin.reason}`)
   }
 })
 
-test('R3-05 corpus pin: an id an earlier HTML attribute showed is never server-minted', () => {
+test('R3-05 corpus pin: an id an earlier HTML attribute showed is never server-minted (now an open policy, Tier 2)', () => {
   const id = 'r305-c106-planes-prior-html-attr-sighting-fp'
   const v = priorRun(id, e => e)
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'victim_object_binding_missing', v.reason)
+  assert.equal(v.rejectedBy, 'effect_policy_open', v.reason)
   const twin = priorRun(id, e => ({
     ...e,
     responseBody: e.responseBody!.replace('rec_4Tp8Zq1', 'rec_other'),
   }))
-  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
 })

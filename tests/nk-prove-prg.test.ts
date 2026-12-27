@@ -332,7 +332,7 @@ describe('R5A-NA-04: probe-addressed formatted canary created through a PRG', ()
     it(`${format}: vulnerable confirms, clean rejects (0 FP)`, async t => {
       const round = { oracle: 'tenancy_canary', mode: 'read' } as const
       const vuln = await prove(t, 'vulnerable', round, script(format))
-      assert.equal(vuln.confirmed, true, JSON.stringify(vuln))
+      assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
       const clean = await prove(t, 'clean', round, script(format))
       assert.equal(clean.confirmed, false, JSON.stringify(clean))
     })

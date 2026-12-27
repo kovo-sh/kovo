@@ -177,9 +177,9 @@ const SENT = 'coding_prove.anon_control.absent_object.sent'
 const DIFFERS = 'anon_refusal_differs_from_absent'
 
 describe('absent-object controls of an anonymous soft error (loopback twin)', () => {
-  it('confirms when absent notes get the same refusal, and the tapped input replays', async t => {
+  it('confirms when absent notes get the same refusal, and the tapped input replays (now an open policy, Tier 2)', async t => {
     const { out, tapped, counters } = await prove(t, 'vulnerable')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.ok(counters.includes(SENT))
     for (const { input } of tapped) {
       const soft = input.transcript!.filter(e => e.absentAnonControls !== undefined)

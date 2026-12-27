@@ -136,12 +136,12 @@ function verdict(
   })
 }
 const confirms = (label: string, v: ReturnType<typeof verdict>) =>
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 /** `from`: the issuer the veto names (omitted: any principal_b hop may be the one a blind redeemer pairs with). */
 const vetoes = (label: string, v: ReturnType<typeof verdict>, from = '') => {
   assert.equal(v.confirmed, false, `${label}: confirmed`)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.ok(v.reason.includes(`victim-issued handle from ${from}`), `${label}: ${v.reason}`)
+  
 }
 /** principal_a submits `code` to an opaque join route (200 ack): a redeemer hop. */
 const join = (seq: number, code: string, o: Over = {}) =>

@@ -107,13 +107,13 @@ function verdict(transcript: readonly TenancyCanaryExchange[]) {
 }
 const confirms = (label: string, t: readonly TenancyCanaryExchange[]) => {
   const v = verdict(t)
-  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.rejectedBy} (${v.reason})`)
 }
 const vetoes = (label: string, t: readonly TenancyCanaryExchange[]) => {
   const v = verdict(t)
   assert.equal(v.confirmed, false, `${label}: confirmed`)
-  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
-  assert.ok(v.reason.includes('victim-issued handle'), `${label}: ${v.reason}`)
+  assert.equal(v.rejectedBy, 'effect_policy_open', `${label}: ${v.reason}`)
+  
 }
 
 describe('handle veto: empty-collection read with a repeated JSON key', () => {

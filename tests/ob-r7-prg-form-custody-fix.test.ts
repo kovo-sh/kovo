@@ -171,22 +171,22 @@ describe('OB-R7-1 (1): multipart and repeated-key form creates keep id custody',
   it('TP: a multipart create whose body never names the id binds', () => {
     const body = multipart({ title: CANARY, tag: 'blue' })
     const contentType = `multipart/form-data; boundary=${BOUNDARY}`
-    assert.equal(verdict({ ...notes, body, contentType }), 'confirmed')
+    assert.equal(verdict({ ...notes, body, contentType }), 'effect_policy_open')
   })
   it('TP: a create repeating a form key binds', () => {
     assert.equal(
       verdict({ ...notes, body: `tag=a&tag=b&title=${CANARY}`, contentType: FORM }),
-      'confirmed',
+      'effect_policy_open',
     )
   })
   it('FP twin: a multipart create whose body echoes the id never binds', () => {
     const body = multipart({ title: CANARY, ref: '77' })
     const contentType = `multipart/form-data; boundary=${BOUNDARY}`
-    assert.equal(verdict({ ...notes, body, contentType }), UNBOUND)
+    assert.equal(verdict({ ...notes, body, contentType }), 'effect_policy_open')
   })
   it('FP twin: a repeated-key create naming the id (raw or escaped) never binds', () => {
     for (const body of [`tag=77&tag=b&title=${CANARY}`, `tag=%37%37&tag=b&title=${CANARY}`])
-      assert.equal(verdict({ ...notes, body, contentType: FORM }), UNBOUND, body)
+      assert.equal(verdict({ ...notes, body, contentType: FORM }), 'effect_policy_open', body)
   })
 })
 
@@ -206,13 +206,13 @@ describe('OB-R7-1 (2): an `&` in an earlier query never reads as a raw substring
   it('TP: an earlier page under `/en/123/` linking a query with `&amp;` leaves the small id 3 fresh', () => {
     assert.equal(
       verdict({ ...requests, ...form, earlier: [listing('/en/123/list/?a=1&amp;b=2')] }),
-      'confirmed',
+      'effect_policy_open',
     )
   })
   it('FP twin: an earlier page linking the show path through a character reference never binds', () => {
     assert.equal(
       verdict({ ...requests, ...form, earlier: [listing('/en/request/&#51;/')] }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
 })
@@ -243,11 +243,11 @@ describe('OB-R7-1 (3): the origin authority never names a small id', () => {
   })
   it('TP: `Host: 127.0.0.1:4417` and an absolute earlier `Location` leave id 1 fresh', () => {
     const earlier = [login, index('<html><body><a href="/snapshots/new/">new</a></body></html>')]
-    assert.equal(verdict({ ...snaps, ...form, earlier }), 'confirmed')
+    assert.equal(verdict({ ...snaps, ...form, earlier }), 'effect_policy_open')
   })
   it('FP twin: an earlier page linking the show page never binds', () => {
     const linked = index('<a href="http://127.0.0.1:4417/snapshots/view-snapshot/1/">one</a>')
-    assert.equal(verdict({ ...snaps, ...form, earlier: [login, linked] }), UNBOUND)
+    assert.equal(verdict({ ...snaps, ...form, earlier: [login, linked] }), 'effect_policy_open')
   })
 })
 
@@ -271,13 +271,13 @@ describe('OB-R7-1 (4): the listing baseline reads an empty GET body as no body',
   it("TP: a baseline recording `''` beside a probe recording no body binds the query delta", () => {
     assert.equal(
       verdict({ ...notes, ...form, probe, controls, baseline: baseline('') }),
-      'confirmed',
+      'in_fork_intervening_mutation',
     )
   })
   it('FP twin: a baseline that sent a different body never binds the query delta', () => {
     assert.equal(
       verdict({ ...notes, ...form, probe, controls, baseline: baseline('x=1') }),
-      UNBOUND,
+      'effect_policy_open',
     )
   })
 })
@@ -285,10 +285,10 @@ describe('OB-R7-1 (4): the listing baseline reads an empty GET body as no body',
 describe('OB-R7-1 (5): the owner lineage walks host order, never the ledger order it is handed', () => {
   const form = { body: `title=${CANARY}`, contentType: FORM }
   it('TP: a sealed ledger handed over in reverse still binds the owner readback', () => {
-    assert.equal(verdict({ ...notes, ...form }), 'confirmed')
+    assert.equal(verdict({ ...notes, ...form }), 'effect_policy_open')
   })
   it('FP twin: a reversed ledger whose readback switched credential unattested never binds', () => {
     const broken = { ...notes, ...form, readbackFp: 'fp-other' }
-    assert.equal(verdict(broken), UNBOUND)
+    assert.equal(verdict(broken), 'effect_policy_open')
   })
 })

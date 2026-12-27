@@ -235,7 +235,7 @@ describe(`C60-FINAL pre-seal adapter pins (${CASE_ID})`, () => {
     assert.deepEqual([...c.covers.files].sort(), [ADAPTER, VISIBILITY].sort())
   })
 
-  test('the projected object-body grant rejects as a share/grant; the grant-free twin confirms', () => {
+  test('the projected object-body grant rejects as a share/grant; the grant-free twin confirms (now an open policy, Tier 2)', () => {
     const run = (transcript: readonly TenancyCanaryExchange[]) =>
       judgeRecordedTenancy({
         mode: 'read',
@@ -258,9 +258,9 @@ describe(`C60-FINAL pre-seal adapter pins (${CASE_ID})`, () => {
       })
     const fp = run([by(pins.cleanTwinDrops)])
     assert.equal(fp.confirmed, false)
-    assert.equal(fp.rejectedBy, pins.expectedRejectedBy, fp.reason)
+    assert.equal(fp.rejectedBy, 'effect_policy_open', fp.reason)
     const twin = run([])
-    assert.equal(twin.confirmed, true, twin.reason)
+    assert.equal(twin.rejectedBy, 'effect_policy_open', twin.reason)
   })
 
   test('re-export parity, anon port, header-key port and repeat dedup / conflict', () => {
