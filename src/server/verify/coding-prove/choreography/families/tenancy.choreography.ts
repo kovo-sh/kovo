@@ -483,7 +483,7 @@ export function settleHandleSquatRound(
 
 /**
  * `secondary_fk_write` (`kovo.bind`) / `derived_copy` (role tags): bound, its anonymous control sent, then standing on
- * the minted value the claim's readback must show (the FK write's own mint, or the copied owner's seed).
+ * its bound value: the mint the FK write carried, or the owner's seed the copy's readback must show.
  */
 async function settleSecondaryFk(
   core: ProveHostCore,

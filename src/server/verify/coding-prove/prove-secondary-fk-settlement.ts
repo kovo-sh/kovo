@@ -65,7 +65,7 @@ export interface SecondaryFkSettlementPlan {
   /** The owner anchor: the exchange that returned the foreign object's id. */
   readonly owner: RecordedProveExchange
   readonly afterRead: RecordedProveExchange | undefined
-  /** The planted owner value a derived copy's readback must show (`null`: an FK write shows its probe's own mint). */
+  /** The planted owner value a derived copy's readback must show (`null`: an FK write copies none). */
   readonly victimCanary: string | null
 }
 

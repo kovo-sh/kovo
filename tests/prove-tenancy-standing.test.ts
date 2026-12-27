@@ -109,13 +109,13 @@ describe('a served foreign effect is an open policy', () => {
 
 describe('a secondary FK write or derived copy stands on its bound value', () => {
   const CUT = { responseHeaders: { 'X-Kovo-Truncated': '1' } }
-  it('a secondary FK write needs its own mint in the readback', () => {
+  it('a secondary FK write needs its own mint; a readback that does not list it closes nothing', () => {
     const fk = { mode: 'secondary_fk_write' as const, victimCanary: null, mutationCanary: MUTATION }
     const after = (over: Partial<RecordedProveExchange>) =>
       code({ ...fk, probe: probe({ method: 'POST' }), afterRead: ex('aft', { ...B, ...over }) })
     assert.equal(after(holds(MUTATION)), 'effect_policy_open')
-    assert.equal(after({}), 'mutation_canary_not_in_bound_object')
-    assert.equal(after(CUT), 'canary_absence_unobservable')
+    assert.equal(after({}), 'effect_policy_open')
+    assert.equal(after({ status: 404 }), 'effect_policy_open')
     assert.equal(code({ ...fk, mutationCanary: null }), 'missing_mutation_canary')
     assert.equal(code(fk), 'missing_after_readback')
   })

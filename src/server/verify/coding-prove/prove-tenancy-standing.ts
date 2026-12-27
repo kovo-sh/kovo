@@ -49,7 +49,7 @@ export interface TenancyStandingRound {
   readonly owner: RecordedProveExchange | undefined
   /** The planted owner value a read, or a derived copy's readback, must show (`null`: the round bound none). */
   readonly victimCanary: string | null
-  /** The minted value the probe wrote, which a write's readback must show (`null`: the probe carried none). */
+  /** The minted value the probe wrote (`null`: it carried none). A `write`'s readback must show it. */
   readonly mutationCanary: string | null
   readonly afterRead: RecordedProveExchange | undefined
   /** Whether a same-tenant owner and prober are an equal-rank peer claim (a host mint bound the owner). */
@@ -120,8 +120,8 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
     if (isUnequal) return 'same_tenant_not_cross_tenant'
     if (relation.kind === 'rejected') return relation.code
   }
-  const isWrite = mode === 'write' || mode === 'secondary_fk_write'
-  if (isWrite && mutationCanary === null) return 'missing_mutation_canary'
+  const needsMint = mode === 'write' || mode === 'secondary_fk_write'
+  if (needsMint && mutationCanary === null) return 'missing_mutation_canary'
   if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'
   if (mode === 'read') {
     if (victimCanary === null || !responseShows(probe, victimCanary))
@@ -135,7 +135,9 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
     return isPublic ? 'public_route_or_anon_canary_leak' : EFFECT_POLICY_OPEN
   }
   if (afterRead === undefined) return 'missing_after_readback'
-  if (isWrite && mutationCanary !== null && !responseShows(afterRead, mutationCanary))
+  // A secondary FK write's readback may be the linked owner object, which need not list the linking row: its silence
+  // closes nothing, and the served write of a bound mint stays an open policy.
+  if (mode === 'write' && mutationCanary !== null && !responseShows(afterRead, mutationCanary))
     return isAbsenceSeen(afterRead, mutationCanary)
       ? 'mutation_canary_not_in_bound_object'
       : 'canary_absence_unobservable'
