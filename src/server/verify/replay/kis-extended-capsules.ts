@@ -1,7 +1,7 @@
 /**
  * C103-W0-D: Kernel-Input Snapshot capsules for the scenario oracle families whose kernel input is neither exchange
  * facts nor a `CausalProofRequest`: `same_tenant_refused_then_done` (tracked Residual Heuristic Debt until it migrates
- * to `CausalProofRequest`), `economic_conservation` and `query_differential` (`kis-query-differential-capsule.ts`).
+ * to `CausalProofRequest`), `economic_conservation` (`kis-conservation-capsule.ts`) and `query_differential` (`kis-query-differential-capsule.ts`).
  * One `scenario` capsule (a tagged union per family) carries the
  * exact evaluated kernel input, so `evaluateSnapshot(sanitizeKernelInputSnapshot(kis))` re-derives the live verdict
  * offline instead of returning `null`.
@@ -11,7 +11,6 @@
  * family / scenario body disagree or whose witnesses are not re-mintable. Diagnostic data only: never a finding or verdict.
  */
 import {
-  createHostVerifiedExchangeWitness,
   type BoundKernel,
   type CausalProofFacadeResult,
   type EconomicConservationInput,
@@ -19,12 +18,7 @@ import {
   type HeaderContractVerdict,
   type RefusedThenDoneInput,
 } from '../../kernel/index.ts'
-import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exchange-witness.ts'
-import {
-  sealWitnessedWireExchange,
-  type WireHeadersLike,
-  type WitnessedWireExchange,
-} from '../../kernel/wire-leaves.ts'
+import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import type { ArmIdentitySchema } from '../../core/ports/arm-identity-port.ts'
 import {
   KIS_ARM_IDENTITY_SCHEMA_VERSION,
@@ -33,6 +27,14 @@ import {
   withKisArmIdentity,
 } from './kis-arm-identity.ts'
 import type { ArmSenders } from './kis-arm-sender.ts'
+import {
+  captureConservationInput,
+  conservationArms,
+  conservationInputParses,
+  hydrateConservationInput,
+  type KisConservationInput,
+} from './kis-conservation-capsule.ts'
+import { kisWireExchange, kisWireWitness, remintWireWitness } from './kis-wire-witness.ts'
 import type { QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -70,27 +72,8 @@ import type {
   KisPersona,
   KisSnapshotEnvelope,
   KisWireExchange,
-  KisWireWitness,
 } from './kernel-input-snapshot.ts'
 
-/** A conservation twin with every arm as persisted wire data (witness re-minted on hydrate). */
-export interface KisConservationTwin {
-  readonly before: KisWireExchange
-  readonly mutations: readonly KisWireExchange[]
-  readonly after: KisWireExchange
-  /** The twin's settled tail read (`EconomicConservationInput` Trap A1), when the live evaluation carried one. */
-  readonly afterConfirm?: KisWireExchange
-}
-/** The persisted `economic_conservation` kernel input (every twin arm a `KisWireExchange`). */
-export type KisConservationInput = Omit<
-  EconomicConservationInput,
-  'serialTwin' | 'concurrentBurst' | 'transcript'
-> & {
-  readonly serialTwin: KisConservationTwin
-  readonly concurrentBurst: KisConservationTwin & { readonly concurrency: number }
-  /** The host round transcript (Trap A2), when the live evaluation carried one. */
-  readonly transcript?: readonly KisWireExchange[]
-}
 /** The persisted kernel input of one scenario oracle family. */
 export type KisScenarioCapsule =
   | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
@@ -140,73 +123,8 @@ export type KisScenarioRequest =
   | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
 
 // ------------------------------------------------------------------------------------------------
-// Host witness codec (shared with the `header_contract` capsule)
-// ------------------------------------------------------------------------------------------------
-
-export const kisWireWitness = (w: HostVerifiedExchangeWitness): KisWireWitness => ({
-  signedExchangeId: w.signedExchangeId,
-  verifiedBy: w.verifiedBy,
-  ...(w.contentDigest !== undefined ? { contentDigest: w.contentDigest } : {}),
-})
-/**
- * Own enumerable fields only: the symbol-keyed seal digest and witness brand are dropped (hydrate re-mints them). The
- * arm's identity is recorded explicitly (systemic-7f3a7c1298: a live arm with none is `fact_log_unbound`, never legacy).
- */
-export const kisWireExchange = (e: WitnessedWireExchange): KisWireExchange => ({
-  ...e,
-  hostWitness: kisWireWitness(e.hostWitness),
-  ...kisCapturedArmIdentityOf(e),
-})
-/** Re-mint a persisted host witness brand (the capsule is host-written evidence); `null` when it is not re-mintable. */
-export function remintWireWitness(w: unknown): HostVerifiedExchangeWitness | null {
-  if (!isRec(w) || !isStr(w.signedExchangeId) || !isStr(w.verifiedBy)) return null
-  try {
-    return createHostVerifiedExchangeWitness(
-      w.signedExchangeId,
-      w.verifiedBy as KisWireWitness['verifiedBy'],
-      isStr(w.contentDigest) ? w.contentDigest : undefined,
-    )
-  } catch (err) {
-    if (err instanceof TypeError) return null
-    throw err
-  }
-}
-/** A parsed capsule's witness (the parse gate refused every non-re-mintable one, so this never throws for one). */
-export function remintedWitness(w: KisWireWitness): HostVerifiedExchangeWitness {
-  const minted = remintWireWitness(w)
-  if (minted === null) throw new TypeError('kis: host witness is not re-mintable')
-  return minted
-}
-/**
- * The kernel's witnessed wire exchange carries no arm identity (the seal never reads one): the capsule records it
- * version-gated, and the re-sealed kernel exchange is exactly the live one.
- */
-export const resealWireExchange = ({
-  armIdentity: _recorded,
-  ...e
-}: KisWireExchange): WitnessedWireExchange =>
-  sealWitnessedWireExchange({ ...e, hostWitness: remintedWitness(e.hostWitness) })
-
-// ------------------------------------------------------------------------------------------------
 // Capture
 // ------------------------------------------------------------------------------------------------
-
-const conservationArms = (i: {
-  readonly serialTwin: KisConservationTwin
-  readonly concurrentBurst: KisConservationTwin
-}): KisWireExchange[] =>
-  [i.serialTwin, i.concurrentBurst].flatMap(t => [
-    t.before,
-    ...t.mutations,
-    t.after,
-    ...(t.afterConfirm === undefined ? [] : [t.afterConfirm]),
-  ])
-const captureTwin = (t: EconomicConservationInput['serialTwin']): KisConservationTwin => ({
-  before: kisWireExchange(t.before),
-  mutations: t.mutations.map(kisWireExchange),
-  after: kisWireExchange(t.after),
-  ...(t.afterConfirm === undefined ? {} : { afterConfirm: kisWireExchange(t.afterConfirm) }),
-})
 
 /** A live raw fact-ledger arm (causal ledger, refused-then-done transcript) with its identity recorded explicitly. */
 export const capturedLedgerArm = <T extends object>(
@@ -230,19 +148,8 @@ function capsuleOf(e: KisScenarioEvaluation): TappedCapsule {
         family: e.family,
         input: { ...e.input, transcript: e.input.transcript.map(capturedLedgerArm) },
       }
-    case 'economic_conservation': {
-      const { serialTwin, concurrentBurst, transcript, ...rest } = e.input
-      const burst = { ...captureTwin(concurrentBurst), concurrency: concurrentBurst.concurrency }
-      return {
-        family: e.family,
-        input: {
-          ...rest,
-          serialTwin: captureTwin(serialTwin),
-          concurrentBurst: burst,
-          ...(transcript === undefined ? {} : { transcript: transcript.map(kisWireExchange) }),
-        },
-      }
-    }
+    case 'economic_conservation':
+      return { family: e.family, input: captureConservationInput(e.input) }
   }
 }
 
@@ -507,15 +414,6 @@ export function headerContractRemintable(h: Record<string, unknown>): boolean {
   )
   return [...arms, ...witness].every(e => isRec(e) && remintWireWitness(e.hostWitness) !== null)
 }
-const isWireArm = (e: unknown): boolean => isRec(e) && remintWireWitness(e.hostWitness) !== null
-const isTwin = (t: unknown): boolean =>
-  isRec(t) &&
-  isWireArm(t.before) &&
-  isWireArm(t.after) &&
-  Array.isArray(t.mutations) &&
-  t.mutations.every(isWireArm) &&
-  (t.afterConfirm === undefined || isWireArm(t.afterConfirm))
-
 /**
  * Parse gate of a persisted capsule's `scenario` field: a scenario-family oracle carries exactly its own well-formed
  * scenario body (conservation witnesses re-mintable) and no other oracle carries one. Never coerces.
@@ -530,12 +428,7 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
   const i = c.input
   if (c.family === 'query_differential')
     return queryDiffRoundParses(i) && armSendersParse(c.senders)
-  if (c.family === 'economic_conservation')
-    return (
-      isTwin(i.serialTwin) &&
-      isTwin(i.concurrentBurst) &&
-      (i.transcript === undefined || (Array.isArray(i.transcript) && i.transcript.every(isWireArm)))
-    )
+  if (c.family === 'economic_conservation') return conservationInputParses(i)
   return (
     Array.isArray(i.transcript) &&
     i.transcript.every(isRec) &&
@@ -546,29 +439,12 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
   )
 }
 
-const resealTwin = (t: KisConservationTwin): EconomicConservationInput['serialTwin'] => ({
-  before: resealWireExchange(t.before),
-  mutations: t.mutations.map(resealWireExchange),
-  after: resealWireExchange(t.after),
-  ...(t.afterConfirm === undefined ? {} : { afterConfirm: resealWireExchange(t.afterConfirm) }),
-})
-
 /** The captured native kernel request (conservation witnesses re-minted, every wire exchange re-sealed). */
 export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioRequest {
   const c = s.scenario
   if (c.family === 'same_tenant_refused_then_done') return { family: c.family, input: c.input }
   if (c.family === 'query_differential') return { family: c.family, input: c.input }
-  const { serialTwin, concurrentBurst, transcript, ...rest } = c.input
-  const burst = { ...resealTwin(concurrentBurst), concurrency: concurrentBurst.concurrency }
-  return {
-    family: c.family,
-    input: {
-      ...rest,
-      serialTwin: resealTwin(serialTwin),
-      concurrentBurst: burst,
-      ...(transcript === undefined ? {} : { transcript: transcript.map(resealWireExchange) }),
-    },
-  }
+  return { family: c.family, input: hydrateConservationInput(c.input) }
 }
 
 /** The kernel facade members a scenario capsule replays through (the live settlement's own calls). */

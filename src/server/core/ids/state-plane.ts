@@ -44,3 +44,12 @@ export const attestedForkIds = (fork: {
   forkId: fork.forkId as ForkId,
   s0Epoch: fork.s0Epoch as S0EpochId,
 })
+
+/** The ids of the two lab forks a race's burst and serial twins ran on, as the conservation kernel's custody names them. */
+export const attestedTwinForkIds = (
+  burst: { readonly forkId: string },
+  serial: { readonly forkId: string },
+): { readonly burstForkId: ForkId; readonly serialForkId: ForkId } => ({
+  burstForkId: burst.forkId as ForkId,
+  serialForkId: serial.forkId as ForkId,
+})

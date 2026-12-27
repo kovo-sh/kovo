@@ -35,6 +35,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import { decodeProtocolRequest, type ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { readSpelledLeaf, spelledJsonReading } from '../../core/json/wire-json.ts'
+import { FRESH_STATE, freshTokenAbstraction } from '../../kernel/support/twin-state-binding.ts'
 import type { VerifyTranscriptRequest, VerifyTranscriptResponse } from '../../verify-claims.ts'
 import { foldWirePairs } from '../wire-key-fold.ts'
 
@@ -60,8 +61,6 @@ export interface RaceTranscript {
 }
 
 const FORM_MEDIA_TYPE = 'application/x-www-form-urlencoded'
-/** Placeholder for the twin's own fresh-state token (the NUL prefix never occurs in a decoded HTTP value). */
-const FRESH_STATE = '\u0000fresh-state'
 
 /** The `Content-Type` media type of a request (lowercase, parameters dropped; `''` when absent). */
 export function requestMediaTypeOf(headers: HeaderBag): string {
@@ -92,38 +91,6 @@ export interface RaceArmRequestIdentity {
 }
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
-
-/** ASCII letter or digit (`c` is one UTF-16 unit, or `undefined` past either end of the string). */
-const isAlnum = (c: string | undefined): boolean =>
-  c !== undefined && ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
-
-/** `value` with every token-boundary occurrence of `token` replaced by the fresh-state placeholder. */
-function abstractOccurrences(value: string, token: string): string {
-  const leftEdge = isAlnum(token[0]),
-    rightEdge = isAlnum(token.at(-1))
-  let out = ''
-  let from = 0
-  let at = value.indexOf(token)
-  while (at >= 0) {
-    const end = at + token.length
-    if ((!leftEdge || !isAlnum(value[at - 1])) && (!rightEdge || !isAlnum(value[end]))) {
-      out += value.slice(from, at) + FRESH_STATE
-      from = end
-      at = value.indexOf(token, end)
-    } else at = value.indexOf(token, at + 1)
-  }
-  return out + value.slice(from)
-}
-
-/**
- * The twin's own fresh-state token abstracted in one decoded string value (plain and percent-encoded spellings); the
- * identity function when the twins share one state (`freshToken` `null` / empty).
- */
-function freshTokenAbstraction(freshToken: string | null): (v: string) => string {
-  if (!freshToken) return v => v
-  const spellings = [...new Set([freshToken, encodeURIComponent(freshToken)])]
-  return v => spellings.reduce(abstractOccurrences, v)
-}
 
 /** A spelled wire-JSON leaf (`readSpelledLeaf`) with the fresh-state token abstracted in string leaves only. */
 function abstractSpelled(v: unknown, abstract: (v: string) => string): unknown {

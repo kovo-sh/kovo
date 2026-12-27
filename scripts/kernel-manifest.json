@@ -501,6 +501,7 @@
     "src/server/kernel/support/tenant-nouns.ts",
     "src/server/kernel/support/text-export-evidence.ts",
     "src/server/kernel/support/transcript-host-view.ts",
+    "src/server/kernel/support/twin-state-binding.ts",
     "src/server/kernel/support/typed-baseline.ts",
     "src/server/kernel/support/typed-envelope-denial.ts",
     "src/server/kernel/support/typed-outcome.ts",
@@ -7343,6 +7344,16 @@
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/twin-state-binding.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {

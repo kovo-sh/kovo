@@ -4,7 +4,7 @@
  * Synchronous, deterministic, zero-I/O, fail-closed. NEVER accepts caller-supplied balances or deltas: every number is
  * read from Plane-1 host-witnessed read responses via `extractWireLeafSet` at ONE declared canonical leaf path (exactly
  * one numeric leaf per read, else reject). Requires:
- *   - host-asserted `zeroInterveningMutations === true` and host event order (`before < every mutation < after` per
+ *   - host-excluded intervening writes (`zeroInterveningMutations`) and host event order (`before < every mutation < after` per
  *     twin, serial mutations strictly sequential, the two twins' windows never interleave). `seq` is completion-ordered,
  *     so once any arm carries prove-host stamps every compared pair needs `done < sent` (BH94 `host-window.ts`); a
  *     completion-order straddle or a one-sided stamp rejects (C60-S5). C60-BATCH-6-ECON-CONSERVATION: every arm is
@@ -23,6 +23,8 @@
  *     every uncited exchange strictly outside both `[before, afterConfirm ?? after]` windows through the sealed `quiet`
  *     obligation unless it is a bodiless, query-free read (`intervening_mutations_not_excluded`); an unsettled one
  *     (`202` / unanswered, c60-907f3cacc0) must be sent after the window, since its effect may land after its response;
+ *   - twins on their own fresh objects (`binding`) compare with each twin's own server-minted id read as one placeholder,
+ *     only on their own forks and only when both setups re-prove it (`support/twin-state-binding.ts`);
  *   - a burst with `concurrency >= 2` and `>= 2` successful (200/201/204) mutations whose observed delta is a whole
  *     multiple `k·d` with `k ≠ min(burstSuccesses, serialSuccesses)` and `0 <= k <= burstSuccesses`:
  *     `k < min` is a lost update, `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
@@ -62,9 +64,17 @@ import {
   type TypedOutcome,
 } from '../support/typed-outcome.ts'
 import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
+import {
+  actorOf,
+  excludesInterveningWrites,
+  resolveTwinStates,
+  type InterveningWriteExclusion,
+  type RaceIsolationCustody,
+  type TwinStateBinding,
+  type TwinStates,
+} from '../support/twin-state-binding.ts'
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
-  exchangeSurface,
   isReadMethod,
   requestHeaderValues,
   responseWireLeaves,
@@ -95,7 +105,9 @@ export type ConservationRejectCode =
   | 'serial_twin_no_success'
   | 'serial_twin_no_unit_effect'
   | 'serial_twin_unreconciled'
+  | 'setup_request_mismatch'
   | 'twin_size_out_of_bounds'
+  | 'twin_state_unbound'
   | 'twin_windows_interleave'
   | 'twin_workload_mismatch'
   | 'twins_start_state_mismatch'
@@ -110,6 +122,8 @@ export interface ConservationTwin {
    * present, its leaf must equal `after`'s, so a lagging replica or an unsettled write never reads as a lost update.
    */
   readonly afterConfirm?: WitnessedWireExchange
+  /** The state this twin's requests address (absent on a frozen pre-binding capsule: `shared_surface`, byte-identical). */
+  readonly binding?: TwinStateBinding
 }
 export interface ConcurrentBurstTwin extends ConservationTwin {
   /** Host barrier width the burst was released with. */
@@ -125,8 +139,8 @@ export interface EconomicConservationInput {
    * path on a partial-fill ledger can mislabel a partial fill as lost value.
    */
   readonly committedAmountLeafPath?: string
-  /** Host assertion: no mutation outside the twins touched the leaf during either window. */
-  readonly zeroInterveningMutations: boolean
+  /** Host custody: no mutation outside the twins touched the leaf during either window (`unisolated` always rejects). */
+  readonly zeroInterveningMutations: InterveningWriteExclusion
   readonly serialTwin: ConservationTwin
   readonly concurrentBurst: ConcurrentBurstTwin
   /**
@@ -136,11 +150,12 @@ export interface EconomicConservationInput {
    */
   readonly transcript?: readonly WitnessedWireExchange[]
 }
-/** The live prove-host input: a complete round transcript and a settled tail read on both twins (Traps A1 / A2). */
+/** The live prove-host input: a whole transcript, fork custody, and both twins' settled tail read and state binding. */
 export type LiveEconomicConservationInput = EconomicConservationInput & {
   readonly transcript: readonly WitnessedWireExchange[]
-  readonly serialTwin: ConservationTwin & { readonly afterConfirm: WitnessedWireExchange }
-  readonly concurrentBurst: ConcurrentBurstTwin & { readonly afterConfirm: WitnessedWireExchange }
+  readonly zeroInterveningMutations: RaceIsolationCustody
+  readonly serialTwin: Required<ConservationTwin>
+  readonly concurrentBurst: Required<ConcurrentBurstTwin>
 }
 export type EconomicConservationVerdict = UniversalImpactVerdict & {
   readonly oracleId: 'economic_conservation'
@@ -198,18 +213,10 @@ const reject = (
 
 const isTwin = (t: unknown): t is ConservationTwin =>
   Boolean(t && typeof t === 'object' && Array.isArray((t as ConservationTwin).mutations))
-/**
- * Full request identity of one mutation: surface + acting binding + request headers + body. Comparing surfaces alone let
- * a burst split across personas (per-principal quotas), resend different amounts, or share one idempotency key while the
- * serial twin used distinct ones, any of which fakes a lost update / over-admission (R3-05 review, r305-c23-*).
- */
-const fpOf = (m: WitnessedWireExchange): string =>
-  typeof m.credentialFingerprint === 'string' ? m.credentialFingerprint.trim() : ''
-const actor = (m: WitnessedWireExchange): string => JSON.stringify([m.principal.trim(), fpOf(m)])
 /** Acting binding + credential headers of a read: all four reads must be the SAME persona's view (BH6-C23). */
 const readBinding = (r: WitnessedWireExchange): string =>
   JSON.stringify([
-    actor(r),
+    actorOf(r),
     requestHeaderValues(r, 'authorization').sort(),
     requestHeaderValues(r, 'cookie').sort(),
   ])
@@ -218,7 +225,9 @@ interface ConservationCustody {
   readonly view: EvidenceView
   /** The sealed ref of an arm (`null`: the seal left it out, e.g. no response status: never ordered). */
   readonly ref: (x: WitnessedWireExchange) => AttestedExchangeRef | null
-  /** Full request identity of each mutation (`null`: the raw request body is unobservable, so nothing binds). */
+  /** Request surface under the arm's twin state binding (`null`: unobservable). */
+  readonly surface: (x: WitnessedWireExchange) => string | null
+  /** Surface + actor + headers + body likewise: a surface alone hides another persona, amount or idempotency key. */
   readonly identity: (m: WitnessedWireExchange) => string | null
   /** Settled 200/201/204 mutation whose response body is observable and not contradicted by its protocol envelope. */
   readonly settled: (m: WitnessedWireExchange) => boolean
@@ -235,7 +244,10 @@ interface ConservationCustody {
 const CUSTODY_EPOCH = Object.freeze({ id: 'economic-conservation' })
 
 /** Seals the arms under legacy host-window custody (`null` when the seal refuses an id or sequence: fail closed). */
-function conservationCustody(arms: readonly WitnessedWireExchange[]): ConservationCustody | null {
+function conservationCustody(
+  arms: readonly WitnessedWireExchange[],
+  states: Extract<TwinStates, { kind: 'bound' }>,
+): ConservationCustody | null {
   let view: EvidenceView
   try {
     view = sealLiveEvidenceView({
@@ -322,21 +334,8 @@ function conservationCustody(arms: readonly WitnessedWireExchange[]): Conservati
       const env = classifyErrorEnvelope(it)
       return env?.outcome === 'denied' && env.denial.kind === 'unauthenticated'
     })
-  const identity = (m: WitnessedWireExchange): string | null => {
-    const body = bodyText(m, 'request')
-    return body === null
-      ? null
-      : JSON.stringify([
-          exchangeSurface(m),
-          m.principal.trim(),
-          fpOf(m),
-          [...wireHeaderValues(m.requestHeaders).values].map(([k, v]) => [
-            k,
-            [...v].map(x => x.trim()).sort(),
-          ]),
-          body,
-        ])
-  }
+  const surface = (x: WitnessedWireExchange) => states.read(x, bodyText(x, 'request')).surface
+  const identity = (m: WitnessedWireExchange) => states.read(m, bodyText(m, 'request')).identity
   const settled = (m: WitnessedWireExchange): boolean =>
     isSettledOutcome(outcome(m)) && !hasResponseErrors(m)
   const settlement = (
@@ -362,6 +361,7 @@ function conservationCustody(arms: readonly WitnessedWireExchange[]): Conservati
   return Object.freeze({
     view,
     ref,
+    surface,
     identity,
     settled,
     settlement,
@@ -419,6 +419,13 @@ const isStamped = (x: WitnessedWireExchange): boolean =>
   (x.doneOrder !== undefined && x.doneOrder !== null)
 /** The twin's closing read: its settled tail read when present, else `after`. */
 const closeOf = (t: ConservationTwin): WitnessedWireExchange => t.afterConfirm ?? t.after
+/** Every arm one twin cites. */
+const armsOf = (t: ConservationTwin): readonly WitnessedWireExchange[] => [
+  t.before,
+  t.after,
+  ...t.mutations,
+  ...(t.afterConfirm === undefined ? [] : [t.afterConfirm]),
+]
 const mutationMultiset = (c: ConservationCustody, t: ConservationTwin): string =>
   t.mutations
     .map(m => c.identity(m))
@@ -551,7 +558,7 @@ export function evaluateEconomicConservation(
   if (input === null || typeof input !== 'object') return reject('missing_input', 'no input')
   if (typeof input.leafPath !== 'string' || !LEAF_PATH_RE.test(input.leafPath))
     return reject('invalid_leaf_path', 'no canonical leaf path declared')
-  if (input.zeroInterveningMutations !== true)
+  if (!excludesInterveningWrites(input.zeroInterveningMutations ?? false))
     return reject(
       'intervening_mutations_not_excluded',
       'the host could not exclude intervening mutations',
@@ -567,12 +574,9 @@ export function evaluateEconomicConservation(
   ) {
     return reject('twin_size_out_of_bounds', 'twin mutation counts are out of bounds')
   }
-  const confirms = [
+  const exErr = witnessedExchangesError([
     ...(s.afterConfirm === undefined ? [] : [[s.afterConfirm, 'serial_after_confirm'] as const]),
     ...(b.afterConfirm === undefined ? [] : [[b.afterConfirm, 'burst_after_confirm'] as const]),
-  ]
-  const exErr = witnessedExchangesError([
-    ...confirms,
     [s.before, 'serial_before'],
     [s.after, 'serial_after'],
     [b.before, 'burst_before'],
@@ -590,11 +594,7 @@ export function evaluateEconomicConservation(
       witnessedExchangesError(transcript.map((x, i) => [x, `transcript_${i}`] as const)) !== null
     )
       return reject('intervening_mutations_not_excluded', 'the host round transcript is malformed')
-    const citedIds = new Set(
-      [s.before, s.after, b.before, b.after, ...s.mutations, ...b.mutations]
-        .concat(confirms.map(([x]) => x))
-        .map(exchangeIdOf),
-    )
+    const citedIds = new Set([...armsOf(s), ...armsOf(b)].map(exchangeIdOf))
     uncited = transcript.filter(x => !citedIds.has(exchangeIdOf(x)))
   }
   if (
@@ -607,19 +607,20 @@ export function evaluateEconomicConservation(
       'the burst needs concurrency >= 2 within its mutation count',
     )
   }
-  const c = conservationCustody([
-    s.before,
-    s.after,
-    b.before,
-    b.after,
-    ...s.mutations,
-    ...b.mutations,
-    ...confirms.map(([x]) => x),
-    ...uncited,
-  ])
+  const states = resolveTwinStates(
+    { binding: s.binding, arms: armsOf(s) },
+    { binding: b.binding, arms: armsOf(b) },
+    input.zeroInterveningMutations,
+    uncited,
+  )
+  if (states.kind === 'unbound') return reject(states.code, states.reason)
+  const c = conservationCustody([...armsOf(s), ...armsOf(b), ...uncited], states)
   if (c === null) return reject('twin_windows_interleave', 'the host arms could not be sealed')
   const orderErr = twinOrderError(c, s, 'serial') ?? twinOrderError(c, b, 'burst')
   if (orderErr) return twinOrderReject(orderErr)
+  // The setup may be another persona's (an admin issues the card), but it must have settled before its twin opened.
+  if (states.setups.some((x, i) => !c.settled(x) || !precedesIn(c, x, [s, b][i]!.before)))
+    return reject('twin_state_unbound', 'a twin setup did not settle before its before read')
   if ([s, b].some(t => t.afterConfirm !== undefined && !precedesIn(c, t.after, t.afterConfirm)))
     return reject('after_read_unsettled', 'a settled tail read does not follow its after read')
   // Trap: a "burst" of sequential requests is a serial twin; on the live contract (a host round transcript) stamped
@@ -650,9 +651,10 @@ export function evaluateEconomicConservation(
         'an uncited transcript exchange lies, or may still commit, inside a twin window',
       )
   }
-  const readSurface = exchangeSurface(s.before)
+  const readSurface = c.surface(s.before)
   if (
-    [s.after, b.before, b.after].some(r => exchangeSurface(r) !== readSurface) ||
+    readSurface === null ||
+    [s.after, b.before, b.after].some(r => c.surface(r) !== readSurface) ||
     ![s.before, s.after, b.before, b.after].every(c.settled)
   ) {
     return reject('read_surface_mismatch', 'all four reads must be successful reads of one surface')
@@ -672,14 +674,14 @@ export function evaluateEconomicConservation(
     bind = readBinding(s.before)
   if (
     !reads.every(r => c.reads(r) && readBinding(r) === bind) ||
-    ![...s.mutations, ...b.mutations].every(m => actor(m) === actor(s.before))
+    ![...s.mutations, ...b.mutations].every(m => actorOf(m) === actorOf(s.before))
   ) {
     return reject(
       'read_binding_mismatch',
       'all four reads and every mutation must use one principal / credential binding',
     )
   }
-  if (s.mutations.some(m => exchangeSurface(m) === readSurface))
+  if (s.mutations.some(m => c.surface(m) === readSurface))
     return reject('mutation_is_read_surface', 'a mutation hit the read surface')
   const vals = [s.before, s.after, b.before, b.after].map(r => {
     const set = responseWireLeaves(r)
@@ -702,7 +704,7 @@ export function evaluateEconomicConservation(
     if (
       leaf !== settledValue ||
       !c.reads(tail) ||
-      exchangeSurface(tail) !== readSurface ||
+      c.surface(tail) !== readSurface ||
       readBinding(tail) !== bind ||
       !c.settled(tail)
     )
