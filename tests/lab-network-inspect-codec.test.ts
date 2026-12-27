@@ -41,7 +41,7 @@ const RELAY: Host = {
 /** {@link RELAY} as an attestation bridges it. */
 const RELAY_PEER = {
   ...{ container: RELAY.id, name: RELAY.name, aliases: ['kovo-egress'] },
-  attestedBy: 'run_relay_role',
+  attestedBy: 'run_egress_sink',
 }
 const SIBLING: Host = {
   id: 'c'.repeat(64),

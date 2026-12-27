@@ -22,8 +22,32 @@
  * exactly: ids are case-sensitive, and a sibling that differs only in letter case is another object.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { writeAccepted } from '../../protocol/wire-outcome.ts'
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
-import { mayRelate, OWNER_AXIS, TARGET_AXIS, wholeOkRead } from './delete-held.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { isRefusedExchange } from './canonical-refusal.ts'
+import {
+  credentialFreeDenial,
+  mayRelate,
+  OWNER_AXIS,
+  TARGET_AXIS,
+  wholeOkRead,
+} from './delete-held.ts'
+import { foldIdentityText } from './entity-handle.ts'
+import { bindEvidence, operationBindingSuffix, operationRequirement } from './evidence-binding.ts'
+import { sealedResponseJsonReadings } from './principal-planes.ts'
+import { credentialHeaderEntries } from './request-credentials.ts'
+import { isRecordIdKey } from './tenancy-record-id-keys.ts'
+import { sameBasePath } from './tenancy-visibility-helpers.ts'
+import {
+  foldStatus,
+  outcomeIsNotFound,
+  projectFactEvidence,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from './typed-outcome.ts'
 
 interface SealedArm {
   readonly ref: AttestedExchangeRef
@@ -68,5 +92,241 @@ export function writeHeld<A extends SealedArm>(c: WriteHeldClaim<A>): boolean {
     if (!mayRelate(c, OWNER_AXIS, readback, later) || c.neverOwnerRead(later)) return true
     if (ends.some(w => view.order(w.ref, later.ref) === 'before')) return true
     return wholeOkRead(c, later) && c.stillShown(later)
+  })
+}
+
+/**
+ * `f` is decidedly no read-back of a cited `reads` request, off facts no header plane can change: a request of another
+ * path, or a write whose decoded operation is another one. The decoder may class an opaque call endpoint as a write
+ * (`POST /metadata`), so a write of a cited read's own operation stays a read.
+ */
+const isOtherRequest = (f: FactExchange, reads: readonly FactExchange[]): boolean =>
+  reads.every(r => {
+    if (!sameBasePath(f.pathAndQuery, r.pathAndQuery)) return true
+    const operation = bindEvidence([operationRequirement(r, f)])
+    return !f.isReadOperation && operationBindingSuffix(operation) === 'operation_unbound'
+  })
+
+const segmentsOf = (f: FactExchange): readonly string[] =>
+  (f.pathAndQuery.split('?', 1)[0] ?? '').split('/').filter(Boolean)
+
+const isPrefix = (prefix: readonly string[], path: readonly string[]): boolean =>
+  prefix.every((segment, i) => path[i] === segment)
+
+/** Every raw spelling under which a scalar leaf of `root` is `id` by the identity fold (`null`: the walk was cut). */
+function leafSpellings(root: unknown, id: string): ReadonlySet<string> | null {
+  const want = foldIdentityText(id)
+  if (want === null) return null
+  const found = new Set<string>()
+  const walked = walkJsonBounded(
+    root,
+    leafVisitor(v => {
+      if (foldIdentityText(String(v)) === want) found.add(String(v))
+    }),
+  )
+  return walked.kind === 'complete' ? found : null
+}
+
+/**
+ * The target's id as the wire spells it: the sole spelling of `hint` among the probe's path segments and decoded
+ * arguments, else among the readback request's. `null` (no later write provably names it) when neither carries it, when
+ * one carries several, or when its arguments are unreadable.
+ */
+function wireTargetId(
+  hint: string | null,
+  probe: FactExchange,
+  readback: FactExchange,
+): string | null {
+  if (hint === null) return null
+  for (const f of [probe, readback]) {
+    const spellings = leafSpellings([segmentsOf(f), f.args], hint)
+    if (spellings === null || spellings.size > 1) return null
+    for (const only of spellings) return only
+  }
+  return null
+}
+
+/** Every sealed JSON reading of `f`'s response (both of a repeated key); `null` when cut, or when `f` served no JSON. */
+function jsonReadingsOf(f: FactExchange): readonly unknown[] | null {
+  const sealed = sealedResponseJsonReadings(f)
+  if (sealed.kind === 'cut' || sealed.readings.length === 0) return null
+  return sealed.readings.every(r => r !== null && typeof r === 'object') ? sealed.readings : null
+}
+
+/**
+ * The one row the probe created, as the wire names it: the sole own id of the outermost records of the probe's response
+ * (an object nested in a record, such as its parent, never counts) that the readback shows and the read before the probe
+ * does not hold anywhere, in any letter case. `null` when any of the three is unreadable, or when no id or several qualify.
+ */
+function createdRowId(
+  probe: FactExchange,
+  before: FactExchange,
+  readback: FactExchange,
+): string | null {
+  const [made, was, now] = [probe, before, readback].map(jsonReadingsOf)
+  if (!made || !was || !now) return null
+  const ids = new Set<string>()
+  const ownIds = leafVisitor(() => undefined, {
+    skipObject: record => {
+      const own = Object.entries(record).filter(
+        ([k, v]) => isRecordIdKey(k) && (typeof v === 'string' || typeof v === 'number'),
+      )
+      for (const [, v] of own) ids.add(String(v))
+      return own.length > 0
+    },
+  })
+  if (!made.every(r => walkJsonBounded(r, ownIds).kind === 'complete')) return null
+  const fresh = [...ids].filter(
+    id =>
+      was.every(r => leafSpellings(r, id)?.size === 0) &&
+      now.every(r => leafSpellings(r, id)?.has(id) === true),
+  )
+  return fresh.length === 1 ? fresh[0]! : null
+}
+
+/** `w` deletes the row the probe created: its item path directly below the readback's or the probe's own path. */
+function deletesCreatedRow(
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+  before: FactExchange,
+): boolean {
+  if (w.method !== 'DELETE') return false
+  const at = segmentsOf(w)
+  const item = at.at(-1)
+  const directlyBelow = [readback, probe].some(f => {
+    const base = segmentsOf(f)
+    return at.length === base.length + 1 && isPrefix(base, at)
+  })
+  return directlyBelow && item !== undefined && createdRowId(probe, before, readback) === item
+}
+
+/**
+ * The path prefix, strictly below the readback's own path, that names the item `target`: where the probe's path carries
+ * the id, else directly below the readback. The same id deeper down (`/clients/7/notes/12` beside `/clients/12`) is
+ * another record's. `null`: the readback's own path already names the target, so nothing below it is the target.
+ */
+function itemPathOf(
+  target: string,
+  readback: FactExchange,
+  probe: FactExchange,
+): readonly string[] | null {
+  const [base, own] = [segmentsOf(readback), segmentsOf(probe)]
+  if (base.includes(target)) return null
+  const at = own.lastIndexOf(target)
+  return at >= base.length && isPrefix(base, own) ? own.slice(0, at + 1) : [...base, target]
+}
+
+/**
+ * `w` is an accepted write naming `readback`'s object: the readback's own REST path, an item path below it that the
+ * probe wrote or that names the target's id there ({@link itemPathOf}; never a sub-resource of the object itself), a
+ * `DELETE` of the row the probe created, or that id as an argument of the probe's own operation or of a non-REST call
+ * (one endpoint names every object). The id is `targetId` as the wire spells it ({@link wireTargetId}). A write that adds
+ * another row beside the target never names it: the create the probe ran, run again, or a `POST` to the item's collection.
+ */
+function writesReadbackTarget(
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+  before: FactExchange,
+  targetId: string | null,
+): boolean {
+  if (w.isReadOperation || w.origin !== readback.origin || w.transport !== readback.transport)
+    return false
+  if (writeAccepted(w).kind === 'not_accepted' || w.hasTypedDenialError) return false
+  const probesOperation = bindEvidence([operationRequirement(probe, w)]).bound
+  if (probesOperation && createdRowId(probe, before, readback) !== null) return false
+  const target = wireTargetId(targetId, probe, readback)
+  if (w.transport === 'rest') {
+    const [at, base] = [segmentsOf(w), segmentsOf(readback)]
+    const item = target === null ? null : itemPathOf(target, readback, probe)
+    if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) {
+      const listsItem = item?.length === base.length + 1 && isPrefix(item, segmentsOf(probe))
+      return !(w.method === 'POST' && listsItem)
+    }
+    if (isPrefix(base, at) && sameBasePath(w.pathAndQuery, probe.pathAndQuery)) return true
+    if (item !== null && isPrefix(item, at)) return true
+    if (deletesCreatedRow(w, readback, probe, before)) return true
+  }
+  const byArgument = w.transport !== 'rest' || probesOperation
+  if (!byArgument || target === null || !w.decodeSucceeded) return false
+  return leafSpellings(w.args, target)?.has(target) === true
+}
+
+/**
+ * `later` is a request attested credential-free beside a credentialed `owner` that was answered not found, or refused in
+ * a GraphQL envelope that served no data: never the owner's read, so it says nothing of the write. Attested means both
+ * header planes read once, no credential on the header plane, and a sealed broker custody that is empty and unbound (or
+ * no custody sealed in the whole window: a null seal beside sealed custody may hide a vault credential).
+ */
+function credentialFreeRefusal(
+  p: FactEvidenceProjection,
+  owner: CustodyArm,
+  later: CustodyArm,
+): boolean {
+  const planes = p.view.bind(owner.ref, later.ref, ['requestPlane'], { baseline: null })
+  if ('kind' in planes && planes.fact.kind !== 'contradicted') return false
+  const [f, own] = [later.fact, owner.fact]
+  const ownerCredentialed =
+    credentialHeaderEntries(own).length > 0 ||
+    (own.wireAuthCustody?.wireCredentialAtoms.length ?? 0) > 0
+  if (!ownerCredentialed || !f.isAnonymous || f.hasAuthHeaders) return false
+  if (f.attestedAuthHeaders.length > 0 || credentialHeaderEntries(f).length > 0) return false
+  const custody = f.wireAuthCustody
+  const attested =
+    custody === null
+      ? p.facts.every(x => x.wireAuthCustody === null)
+      : custody.wireCredentialAtoms.length === 0 &&
+        custody.livenessAblatedAtomHmac === null &&
+        custody.hostPersonaBinding.kind === 'unbound' &&
+        (custody.guestAtomHmacs?.length ?? 0) === 0
+  if (!attested) return false
+  return (
+    outcomeIsNotFound(foldStatus(f.status)) || (f.transport === 'graphql' && isRefusedExchange(f))
+  )
+}
+
+/** The fact-graph oracles' claim over one whole transcript. */
+export interface TranscriptWriteHeldClaim {
+  readonly exchanges: readonly FactExchange[]
+  readonly probe: FactExchange
+  readonly before: FactExchange
+  readonly readback: FactExchange
+  /** The credited object's id, when the claim binds one. */
+  readonly targetId: string | null
+  /** The anonymous and witness control arms. */
+  readonly controls: readonly (FactExchange | undefined)[]
+  readonly stillShown: (
+    later: FactExchange,
+    view: EvidenceView,
+    ref: AttestedExchangeRef,
+  ) => boolean
+}
+
+/** {@link writeHeld} over a sealed transcript (`false` when the seal refuses it, or any fact of it: fail closed). */
+export function transcriptWriteHeld(c: TranscriptWriteHeldClaim): boolean {
+  const p = projectFactEvidence(c.exchanges, sealLiveEvidenceView)
+  if (p === null) return false
+  const window: CustodyArm[] = []
+  for (const fact of p.facts) {
+    const arm = p.arm(fact)
+    if (arm === null) return false
+    window.push(arm)
+  }
+  const [probe, before, readback] = [p.arm(c.probe), p.arm(c.before), p.arm(c.readback)]
+  if (probe === null || before === null || readback === null) return false
+  return writeHeld({
+    view: p.view,
+    window,
+    probe,
+    before,
+    readback,
+    controls: window.filter(x => c.controls.includes(x.fact)).map(x => x.ref),
+    neverOwnerRead: later =>
+      credentialFreeDenial(p, readback, later) ||
+      credentialFreeRefusal(p, readback, later) ||
+      isOtherRequest(later.fact, [c.readback, c.before]),
+    stillShown: later => c.stillShown(later.fact, p.view, later.ref),
+    writesTarget: x => writesReadbackTarget(x.fact, c.readback, c.probe, c.before, c.targetId),
   })
 }
