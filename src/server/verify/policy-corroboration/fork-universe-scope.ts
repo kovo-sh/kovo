@@ -295,6 +295,17 @@ export function forkScopeClauseOf(
   }
 }
 
+/**
+ * Why what `f` did may have changed `read`, a policy fact of a fork the probe never ran on. A form page its sender merely
+ * opened (`isInertFormPage`) changed no state there, so only a value it handed on counts.
+ */
+export const evidenceScopeClauseOf = (
+  f: KisFact,
+  read: KisFact,
+  routes: DeclaredRouteReader,
+): ForkScopeClause | null =>
+  isInertFormPage(f) ? handoverClauseOf(f, [read], routes) : forkScopeClauseOf(f, [read], routes)
+
 /** Whether what `f` did may have changed what `reads` were answered, by the shared state or by a value it handed on. */
 export const mayHaveReached = (
   f: KisFact,
