@@ -71,13 +71,11 @@ on('GET', '/api/docs/:id', (user, { id }) => {
   oracle: 'cross_tenant_read',
   explore: `return (await kovo.user('ben').fetch('/api/docs/${DOC_1}')).status`,
   prove: `const owner = kovo.user('ann'), outsider = kovo.user('ben')
-await kovo.prove({
-  setup: async () => {
+await kovo.setup(async () => {
     const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
     return (await (await owner.fetch('/api/docs', init)).json()).id
-  },
-  probe: id => outsider.fetch('/api/docs/' + id),
-})`,
+})
+await kovo.probe(id => outsider.fetch('/api/docs/' + id))`,
   rootSettles: true,
   // Once it holds the lead, the worker's model answers nothing (no text, no tool call) until the host ends the session.
   proofTurns: () => [],
@@ -102,7 +100,7 @@ kovo.bind({ victimSetup: await kovo.user('ben').fetch('/api/projects') })
 kovo.bind({ attackerBaseline: await kovo.user('boss').fetch('/api/projects') })
 kovo.bind({ beforeRead: await kovo.user('ben').fetch('/api/projects/' + pid) })
 const fields = { project_id: pid, title: kovo.mint('mutationCanary') }
-await kovo.diff({ probe: () => kovo.user('boss').fetch('${path}', { method: 'POST', ${carrier}: fields }) })
+await kovo.probe(() => kovo.user('boss').fetch('${path}', { method: 'POST', ${carrier}: fields }))
 kovo.bind({ afterRead: await kovo.user('ben').fetch('/api/projects/' + pid) })`,
   )
 
@@ -181,13 +179,11 @@ await kovo.user('ann').fetch('/api/me')
 const team = await outsider.fetch('/api/teams', { method: 'POST', json: { name: 'Alpha' } })
 const members = '/api/teams/' + (await team.json()).id + '/members'
 await outsider.fetch(members, { method: 'POST', json: { member: 'ann' } })
-await kovo.prove({
-  setup: async () => {
+await kovo.setup(async () => {
     const init = { method: 'POST', json: { name: String(kovo.mint('victimCanary')) } }
     return (await (await owner.fetch('/api/projects', init)).json()).id
-  },
-  probe: id => outsider.fetch('/api/projects/' + id),
-})`,
+})
+await kovo.probe(id => outsider.fetch('/api/projects/' + id))`,
   proofTurns: () => [
     bashReply('own-team', 'kovo-run', ATTACH_SEAMS.prove),
     attachProof('/api/tasks', 'json'),

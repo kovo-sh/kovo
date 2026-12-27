@@ -88,5 +88,7 @@ export async function proveVoucherRace(t: TestContext, twin: Twin, script: strin
 
 /** The raced payment of the order `s.id` as the script variable `who`. */
 export const racePayment = (who: string): string => `
-    observe: s => ${who}.fetch('/orders/' + s.id),
-    probe: s => kovo.sync([1, 2].map(() => () => ${who}.fetch('/orders/' + s.id + '/pay', { method: 'POST', json: {} }))),`
+  await kovo.probe(
+    s => kovo.sync([1, 2].map(() => () => ${who}.fetch('/orders/' + s.id + '/pay', { method: 'POST', json: {} }))),
+    { observe: s => ${who}.fetch('/orders/' + s.id) },
+  )`

@@ -203,16 +203,16 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
 const ISSUE = `const issued = (await (await kovo.user('member').fetch(kovo.args.base + '/keys')).json()).value`
 const QUERY_ROUND = [
   `kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me?api_key=none') })`,
-  `kovo.bind({ control: await kovo.user('anonymous').fetch(kovo.args.base + '/me?api_key=junk') })`,
+  `await kovo.control(() => kovo.user('anonymous').fetch(kovo.args.base + '/me?api_key=junk'))`,
 ]
 const BODY_ROUND = [
   `kovo.bind({ baseline: await kovo.user('member').fetch(kovo.args.base + '/me', { method: 'POST', json: { note: 'x' } }) })`,
-  `kovo.bind({ control: await kovo.user('anonymous').fetch(kovo.args.base + '/me', { method: 'POST', json: { apiKey: 'junk' } }) })`,
+  `await kovo.control(() => kovo.user('anonymous').fetch(kovo.args.base + '/me', { method: 'POST', json: { apiKey: 'junk' } }))`,
 ]
 const queryProbe = (key: string) =>
-  `await kovo.diff({ probe: () => kovo.user('anonymous').fetch(kovo.args.base + '/me?api_key=' + encodeURIComponent(${key})) })`
+  `await kovo.probe(() => kovo.user('anonymous').fetch(kovo.args.base + '/me?api_key=' + encodeURIComponent(${key})))`
 const bodyProbe = (key: string) =>
-  `await kovo.diff({ probe: () => kovo.user('anonymous').fetch(kovo.args.base + '/me', { method: 'POST', json: { apiKey: ${key} } }) })`
+  `await kovo.probe(() => kovo.user('anonymous').fetch(kovo.args.base + '/me', { method: 'POST', json: { apiKey: ${key} } }))`
 
 const summary = (o: ProofScriptOutcome) =>
   JSON.stringify({ rc: o.reasonCode, fs: o.failedStage, round: o.round })

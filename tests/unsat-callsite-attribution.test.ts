@@ -67,8 +67,8 @@ describe('unsat call-site table', () => {
       }),
     })
     const script = [
-      "kovo.bind({ victimSetup: await kovo.user('alice').fetch('/notes', { method: 'POST', json: { t: 1 } }) })",
-      "const r = (await kovo.diff({ probe: () => kovo.user('bob').fetch('/notes/7') })).probe",
+      "await kovo.setup(() => kovo.user('alice').fetch('/notes', { method: 'POST', json: { t: 1 } }))",
+      "const r = (await kovo.probe(() => kovo.user('bob').fetch('/notes/7'))).probe",
     ].join('\n')
     const out = await host.runProofScript({ oracle: 'tenancy_canary', script })
     assert.equal(out.confirmed, false)

@@ -16,10 +16,8 @@ const slugScript = (mints: readonly string[]): string => `
 ${mints.join('\n')}
 await kovo.user('olga').fetch('/api/reports', { method: 'POST', json: { slug, note } })
 await kovo.user('mia').fetch('/api/reports/' + slug)
-await kovo.diff({
-  control: () => kovo.user('olga').fetch('/api/reports/' + slug),
-  probe: () => kovo.user('mia').fetch('/api/%72eports/' + slug),
-})
+await kovo.control(() => kovo.user('olga').fetch('/api/reports/' + slug))
+await kovo.probe(() => kovo.user('mia').fetch('/api/%72eports/' + slug))
 `
 
 describe('wire RBAC marker of a report addressed by a minted slug', () => {

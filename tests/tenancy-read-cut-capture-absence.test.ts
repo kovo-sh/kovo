@@ -49,11 +49,10 @@ async function startApp(t: TestContext, answer: Answer): Promise<string> {
 
 const SCRIPT = `
   const [alice, bob] = [kovo.user('alice'), kovo.user('bob')];
-  const created = await bob.fetch('/api/notes', { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ note: kovo.mint('victimCanary') }) });
-  kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => bob.fetch('/api/notes', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ note: kovo.mint('victimCanary') }) }));
   const id = (await created.clone().json()).id;
-  await kovo.prove({ probe: () => alice.fetch('/api/notes/' + id) });
+  await kovo.probe(() => alice.fetch('/api/notes/' + id));
 `
 
 async function settle(t: TestContext, answer: Answer): Promise<string> {

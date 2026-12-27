@@ -99,8 +99,7 @@ async function startRooms(t: TestContext, twin: Twin): Promise<string> {
 }
 
 const SCRIPT = `
-  const created = await kovo.user('alice').fetch('/api/rooms', { method: 'POST', json: { title: kovo.mint('victimCanary') } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => kovo.user('alice').fetch('/api/rooms', { method: 'POST', json: { title: kovo.mint('victimCanary') } }))
   const id = (await created.json()).id
   const url = '/api/rooms/' + id
   await kovo.user('bob').fetch(url)

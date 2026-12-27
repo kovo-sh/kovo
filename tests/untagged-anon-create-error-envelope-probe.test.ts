@@ -16,7 +16,7 @@ const upload = who => kovo.user(who).fetch('/api/w/w1/media/upload', { method: '
 await upload('owner')
 await kovo.user('anonymous').fetch('/api/w/w1/media/folders', { method: 'POST', json: { name: 'inbox' } })
 await kovo.user('owner').fetch('/api/w/w1/media')
-${arm === 'tagged' ? "await kovo.diff({ probe: () => upload('anonymous') })" : "await upload('anonymous')"}
+${arm === 'tagged' ? "await kovo.probe(() => upload('anonymous'))" : "await upload('anonymous')"}
 `
 
 async function run(t: TestContext, variant: MediaUploadVariant, arm: 'untagged' | 'tagged') {

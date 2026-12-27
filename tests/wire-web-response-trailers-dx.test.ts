@@ -276,7 +276,7 @@ describe('Fetch BodyInit byte carriers and the binary substitution guard', () =>
         const body = new Uint8Array(head.length + tail.length)
         body.set(head, 0)
         body.set(tail, head.length)
-        await kovo.diff({ probe: () => kovo.user('alice').fetch('/up', { method: 'POST', body }) })
+        await kovo.probe(() => kovo.user('alice').fetch('/up', { method: 'POST', body }))
       `,
     })
     assert.notEqual(out.reasonCode, 'binary_substitution_length_mismatch', out.hint ?? '')

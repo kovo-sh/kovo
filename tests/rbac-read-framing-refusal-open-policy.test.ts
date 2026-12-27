@@ -80,7 +80,8 @@ const full = who => kovo.user(who).fetch(${full})
 await plain('olga', id)
 ${refused ? "await plain('mia', id)" : ''}
 await plain('mia', open)
-await kovo.diff({ control: () => full('olga'), probe: () => full('mia') })
+await kovo.control(() => full('olga'))
+await kovo.probe(() => full('mia'))
 ${refused ? "await plain('mia', id)" : ''}
 `
 

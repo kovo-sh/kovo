@@ -106,12 +106,12 @@ async function prove(t: T, twin: Twin, oracle: string, mode: string, script: str
 }
 
 const SETUP = `
-  const created = (await (await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
+  const created = (await (await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))).json());
   const at = '/api/notes/' + created.id;
   kovo.bind({ beforeRead: await kovo.user('org_a').fetch(at) });
 `
 const writeProbe = (body: string): string =>
-  `await kovo.diff({ probe: () => kovo.user('org_b').fetch(at, { method: 'PUT', json: { body: ${body} } }) });`
+  `await kovo.probe(() => kovo.user('org_b').fetch(at, { method: 'PUT', json: { body: ${body} } }));`
 const AFTER_READ = `kovo.bind({ afterRead: await kovo.user('org_a').fetch(at) });`
 
 /** The settlement never judged the claim: a registered, non-refuting host gap (never poisons the lead escrow). */
@@ -136,7 +136,7 @@ describe('host-missing settlement evidence is inconclusive, never refuted (n9 / 
     assertHostMissing(out, 'missing_mutation_canary')
   })
 
-  const DELETE_PROBE = `await kovo.diff({ probe: () => kovo.user('org_b').fetch(at, { method: 'DELETE' }) });`
+  const DELETE_PROBE = `await kovo.probe(() => kovo.user('org_b').fetch(at, { method: 'DELETE' }));`
   const SCRIPTS_WITHOUT_AFTER_READ = {
     write: `${SETUP}
       ${writeProbe("kovo.mint('mutationCanary')")}`,

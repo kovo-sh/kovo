@@ -27,12 +27,10 @@ interface App {
 const PEER_WRITE = `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.user('owner').fetch('/api/docs', { method: 'POST', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
   const url = '/api/docs/' + (await created.json()).id;
   await kovo.user('peer').fetch(url);
-  kovo.bind({ beforeRead: await kovo.user('owner').fetch(url) });
-  await kovo.diff({ probe: () => kovo.user('peer').fetch(url, { method: 'POST', json: { title: mc } }) });
-  kovo.bind({ afterRead: await kovo.user('owner').fetch(url) });
+  await kovo.probe(() => kovo.user('peer').fetch(url, { method: 'POST', json: { title: mc } }), { observe: () => kovo.user('owner').fetch(url) });
 `
 
 async function provePeerWrite(t: TestContext, app: App) {

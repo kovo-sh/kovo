@@ -407,7 +407,7 @@ describe('RSR-W0 real-wire loopback twin: a fresh sign-in keeps the firstSight b
     const b = await kovo.users.anon.loginAs(kovo.users.all.find(u => u.id === 'org_b'));
     await b.fetch('/api/notes', { method: 'POST', json: { body: 'b' } });
     kovo.bind({ attackerBaseline: await b.fetch('/api/notes') });
-    await kovo.diff({ probe: () => b.fetch('/api/notes/' + created.id) });
+    await kovo.probe(() => b.fetch('/api/notes/' + created.id));
   `
   const read = { oracle: 'tenancy_canary', mode: 'read', script } as const
 

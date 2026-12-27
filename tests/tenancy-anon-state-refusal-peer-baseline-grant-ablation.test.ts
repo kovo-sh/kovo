@@ -493,10 +493,10 @@ function brokeredDeleteProveHost(t: TestContext, origin: string) {
 const SEEDED_DELETE = `
   const list = await kovo.user('victim').fetch('/api/records');
   const url = '/api/records/' + (await list.json()).ids[0];
-  kovo.bind({ beforeRead: await kovo.user('victim').fetch(url) });
   kovo.bind({ anonControl: await kovo.user('anonymous').fetch(url, { method: 'DELETE' }) });
-  await kovo.diff({ probe: () => kovo.user('peer').fetch(url, { method: 'DELETE' }) });
-  kovo.bind({ afterRead: await kovo.user('victim').fetch(url) });
+  await kovo.probe(() => kovo.user('peer').fetch(url, { method: 'DELETE' }), {
+    observe: () => kovo.user('victim').fetch(url),
+  });
 `
 
 test('loopback twin: a delete round settles on the DbPlant grant seed; clean twin rejects (0 FP) (now an open policy, Tier 2)', async t => {

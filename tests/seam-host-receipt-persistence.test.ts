@@ -377,7 +377,7 @@ const GRAPHQL_SCRIPT = `
   const read = who => gql(who, 'GetNote', 'query GetNote($id: ID!) { note(id: $id) { id note } }', { id })
   await gql('anonymous', 'CreateNote', 'mutation CreateNote($note: String!) { createNote(note: $note) { id } }', { note: 'draft' })
   await read('bob')
-  await kovo.diff({ probe: () => read('anonymous') })
+  await kovo.probe(() => read('anonymous'))
 `
 
 test('a host-confirmed multiplexed operation carries its host-stamped protocol opId to the sink; REST omits it', async t => {

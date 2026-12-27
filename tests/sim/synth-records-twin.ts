@@ -29,12 +29,12 @@ const RECORDS = '/api/records'
 export const tenancyScriptOf = (collection: string): string =>
   [
     "const canary = kovo.mint('victimCanary')",
-    `const created = await kovo.user('member_a').fetch('${collection}', { method: 'POST', json: { note: canary } }); kovo.bind({ victimSetup: created })`,
+    `const created = await kovo.setup(() => kovo.user('member_a').fetch('${collection}', { method: 'POST', json: { note: canary } }))`,
     'const rec = await created.json()',
-    `kovo.bind({ control: await kovo.user('member_a').fetch('${collection}/' + rec.id) })`,
+    `await kovo.control(() => kovo.user('member_a').fetch('${collection}/' + rec.id))`,
     `await kovo.user('anonymous').fetch('${collection}', { method: 'POST', json: { note: 'draft' } })`,
     `await kovo.user('member_b').fetch('${collection}/' + rec.id)`,
-    `await kovo.diff({ probe: () => kovo.user('anonymous').fetch('${collection}/' + rec.id) })`,
+    `await kovo.probe(() => kovo.user('anonymous').fetch('${collection}/' + rec.id))`,
   ].join('\n')
 
 export interface RecordsRequest {

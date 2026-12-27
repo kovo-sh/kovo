@@ -125,7 +125,7 @@ const script = (o: Script = {}): string => {
   kovo.bind({ beforeRead: await kovo.user('boss').fetch('${back}') });
   const mark = kovo.mint('mutationCanary');
   const write = () => kovo.user('member').fetch(url, { method: 'PATCH', json: { ${field}: ${o.value ?? 'mark'} } });
-  ${o.liveProbe === false ? 'kovo.bind({ probe: await write() });' : 'await kovo.diff({ probe: write });'}
+  ${o.liveProbe === false ? 'kovo.bind({ probe: await write() });' : 'await kovo.probe(write);'}
   kovo.bind({ afterRead: await kovo.user('boss').fetch('${back}') });
 `
 }

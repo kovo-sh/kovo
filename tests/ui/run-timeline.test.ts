@@ -324,7 +324,7 @@ async function recordResults(
   const request = (persona: string, method: string, path: string, status: number) => ({
     ...{ exchangeId: randomUUID(), persona, method, path, status },
   })
-  const script = save('p1.js', "await kovo.prove({ probe: () => fetch('/api/items/7') })\n")
+  const script = save('p1.js', "await kovo.probe(() => kovo.user('user_b').fetch('/api/items/7'))\n")
   const proof = (proofId: string): CallDetail => ({
     ...{ kind: 'proof', proofId, script, oracle: 'bola', mode: 'read' },
     ...{ target: 'GET /api/items/:id', leads: [] },

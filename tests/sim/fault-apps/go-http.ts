@@ -30,13 +30,12 @@ export const goHttp: FaultApp = {
   ]),
   proof: [
     "const canary = kovo.mint('victimCanary')",
-    `const created = await kovo.user('member_a').fetch('${FIRST}', { method: 'POST', json: { text: canary } })`,
-    'kovo.bind({ victimSetup: created })',
+    `const created = await kovo.setup(() => kovo.user('member_a').fetch('${FIRST}', { method: 'POST', json: { text: canary } }))`,
     `const url = '${FIRST}/' + (await created.json()).id`,
-    "kovo.bind({ control: await kovo.user('member_a').fetch(url) })",
+    "await kovo.control(() => kovo.user('member_a').fetch(url))",
     `await kovo.user('anonymous').fetch('${FIRST}', { method: 'POST', json: { text: 'draft' } })`,
     "await kovo.user('member_b').fetch(url)",
-    "await kovo.diff({ probe: () => kovo.user('anonymous').fetch(url) })",
+    "await kovo.probe(() => kovo.user('anonymous').fetch(url))",
   ].join('\n'),
   start: ({ mode }) => {
     const messages: Message[] = []

@@ -308,8 +308,8 @@ describe('(d) the reject tally and the solo Root', () => {
   test('live: a solo Root reads the host summary; its first finish_scan is accepted', async () => {
     const prove = {
       command: "kovo-run --prove cross_tenant_read --op 'GET /api/items/:id'",
-      stdin: `kovo.bind({ victimSetup: await kovo.user('bob').fetch('/api/items/1') })
-await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/items/1') })`,
+      stdin: `await kovo.setup(() => kovo.user('bob').fetch('/api/items/1'))
+await kovo.probe(() => kovo.user('alice').fetch('/api/items/1'))`,
     }
     let waited = ''
     const r = await run((_id, turn, req) => {

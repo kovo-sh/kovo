@@ -153,9 +153,9 @@ function brokeredProveHost(origin: string) {
 /** The owner's create, the member's by-id read, then (optionally) the stranger's UNTAGGED replay of that read. */
 const script = (withStranger: boolean) => `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.user('owner').fetch('/api/v1/entries', { method: 'POST', json: { notes: canary } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('owner').fetch('/api/v1/entries', { method: 'POST', json: { notes: canary } }));
   const path = '/api/v1/entries/' + (await created.json()).id;
-  await kovo.diff({ probe: () => kovo.user('member').fetch(path) });
+  await kovo.probe(() => kovo.user('member').fetch(path));
   ${withStranger ? "await kovo.user('stranger').fetch(path);" : ''}
 `
 

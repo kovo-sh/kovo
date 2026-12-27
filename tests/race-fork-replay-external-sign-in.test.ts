@@ -20,9 +20,9 @@ const ORDER = `(await (await user.fetch('/orders', { method: 'POST', json: {} })
 
 const before = (login: string): string => `
   const user = ${login}
-  await kovo.prove({ setup: async () => ({ id: ${ORDER} }),${racePayment('user')} })`
+  await kovo.setup(async () => ({ id: ${ORDER} }))${racePayment('user')}`
 const inSetup = (login: string): string => `
-  await kovo.prove({ setup: async () => { const user = ${login}; return { user, id: ${ORDER} } },${racePayment('s.user')} })`
+  await kovo.setup(async () => { const user = ${login}; return { user, id: ${ORDER} } })${racePayment('s.user')}`
 
 describe('an external sign-in is replayed on each race fork', () => {
   for (const [name, script] of [

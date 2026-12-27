@@ -239,7 +239,8 @@ async function proveRead(t: TestContext, guarded: boolean, to: number) {
   const script = `await kovo.user('viewer').fetch('/api/me')
 const memo = kovo.mint('mutationCanary', { format: 'slug' })
 const made = await kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { memo, to: ${to} } })
-kovo.bind({ probe: await kovo.user('viewer').fetch('/api/notes/' + (await made.json()).id) })
+const { id } = await made.json()
+await kovo.probe(() => kovo.user('viewer').fetch('/api/notes/' + id))
 `
   return live.host.runProofScript({ oracle: 'cross_tenant_read', script })
 }

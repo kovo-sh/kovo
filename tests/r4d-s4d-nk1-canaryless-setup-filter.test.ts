@@ -28,9 +28,7 @@ const round = (bodies: readonly string[], prelude = ''): string => `${prelude}
     kovo.bind({ victimSetup: created });
   }
   const url = '/api/records/' + ((await created.json()).id ?? 'none');
-  kovo.bind({ beforeRead: await kovo.user('bob').fetch(url) });
-  await kovo.diff({ probe: () => kovo.user('alice').fetch(url, { method: 'PATCH', json: { archived: true } }) });
-  kovo.bind({ afterRead: await kovo.user('bob').fetch(url) });`
+  await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: { archived: true } }), { observe: () => kovo.user('bob').fetch(url) });`
 
 const RETRIED = round([REFUSED, SERVED])
 const MINT = "kovo.mint('victimCanary');"

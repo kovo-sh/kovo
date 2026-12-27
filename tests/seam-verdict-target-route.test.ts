@@ -149,11 +149,11 @@ const proofOf = (query: string): ProofScriptInput => ({
   targetPath: '/model/claimed/route',
   script: `
     const canary = kovo.mint('victimCanary')
-    kovo.bind({ victimSetup: await kovo.user('alice').fetch('/files/7${query}', { method: 'PUT', json: { note: canary } }) })
-    kovo.bind({ control: await kovo.user('alice').fetch('/files/7${query}') })
+    await kovo.setup(() => kovo.user('alice').fetch('/files/7${query}', { method: 'PUT', json: { note: canary } }))
+    await kovo.control(() => kovo.user('alice').fetch('/files/7${query}'))
     await kovo.user('anonymous').fetch('/files/7${query}', { method: 'PUT', json: { note: 'draft' } })
     await kovo.user('bob').fetch('/files/7${query}')
-    await kovo.diff({ probe: () => kovo.user('anonymous').fetch('/files/7${query}') })
+    await kovo.probe(() => kovo.user('anonymous').fetch('/files/7${query}'))
   `,
 })
 const proof = proofOf('?token=abc')

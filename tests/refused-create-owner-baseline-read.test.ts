@@ -25,7 +25,7 @@ const round = (bodies: readonly string[]): string => `
     kovo.bind({ victimSetup: created });
   }
   const url = '/api/records/' + ((await created.json()).id ?? 'none');
-  await kovo.diff({ probe: () => kovo.user('alice').fetch(url, { method: 'PATCH', json: { archived: true } }) });
+  await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: { archived: true } }));
   kovo.bind({ afterRead: await kovo.user('bob').fetch(url) });`
 
 const armedSet = (r: Outcome) => ({

@@ -209,9 +209,7 @@ async function runtimeFor(t: TestContext) {
         await kovo.user('anonymous').fetch(kovo.args.base + '/reset', { method: 'POST', json: {} })
         kovo.bind({ wrongFactor: await kovo.user('member').fetch(url, { method: 'DELETE', json: { reason: 'cleanup' }, headers: { 'x-otp': '000000' } }) })
         kovo.bind({ unauthControl: await kovo.user('anonymous').fetch(url, { method: 'DELETE', json: { reason: 'cleanup' } }) })
-        kovo.bind({ beforeRead: await kovo.user('member').fetch(url) })
-        await kovo.diff({ probe: () => kovo.user('member').fetch(url, { method: 'DELETE', json: { reason: 'cleanup' } }) })
-        kovo.bind({ afterRead: await kovo.user('member').fetch(url) })`,
+        await kovo.probe(() => kovo.user('member').fetch(url, { method: 'DELETE', json: { reason: 'cleanup' } }), { observe: () => kovo.user('member').fetch(url) })`,
       args: { base: `/${variant}`, effect: 'resource_deletion', statePath: ['item', 'id'] },
     }) as Promise<ProofScriptOutcome>
 }

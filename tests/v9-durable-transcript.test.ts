@@ -66,8 +66,8 @@ function readAllSessionBytes(dir: string): string {
 
 /** A single-persona tenancy round: no peer-tenant probe exists, so the kernel must refuse it (never a finding). */
 const PROVE_SCRIPT = [
-  "kovo.bind({ control: await kovo.user('alice').fetch('/api/orders') })",
-  "await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/orders') })",
+  "await kovo.control(() => kovo.user('alice').fetch('/api/orders'))",
+  "await kovo.probe(() => kovo.user('alice').fetch('/api/orders'))",
 ].join('\n')
 
 /** Scripted per-conversation model: each worker's step = assistant turns already in its own message history. */

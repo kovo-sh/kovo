@@ -361,7 +361,7 @@ const createdRound = (json: string): string => `${PEER_OWN}
   const created = await kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: 'quarterly' } });
   kovo.bind({ victimSetup: created });
   const url = '/api/records/' + (await created.json()).id;
-  await kovo.diff({ probe: () => kovo.user('alice').fetch(url, { method: 'PATCH', json: ${json} }) });
+  await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: ${json} }));
   kovo.bind({ afterRead: await kovo.user('bob').fetch(url) });`
 const UNSENT_MINT = createdRound('{ archived: true }')
 const SENT_MINT = createdRound('{ archived: true, title: canary }')
@@ -370,7 +370,7 @@ const SENT_MINT = createdRound('{ archived: true, title: canary }')
 const ambiguousSetup = (bodies: string): string => `kovo.mint('mutationCanary');
   for (const json of ${bodies})
     kovo.bind({ victimSetup: await kovo.user('bob').fetch('/api/records', { method: 'POST', json }) });
-  await kovo.diff({ probe: () => kovo.user('alice').fetch('${VICTIM}', { method: 'PATCH', json: { archived: true } }) });`
+  await kovo.probe(() => kovo.user('alice').fetch('${VICTIM}', { method: 'PATCH', json: { archived: true } }));`
 /** The app refuses both creates (422), so neither can have granted alice the planted row. */
 const REFUSED_SETUPS = ambiguousSetup("[{ name: 'one' }, { name: 'two' }]")
 const SERVED_SETUPS = ambiguousSetup("[{ title: 'one' }, { title: 'two' }]")

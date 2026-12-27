@@ -54,7 +54,7 @@ const serveApp = (leaky: boolean) => async (): Promise<AppCopy> => {
 const script = (write: boolean): string => `
 const seen = String(kovo.mint('victimCanary'))
 await kovo.user('olga').fetch('/api/notice', { method: 'PUT', json: { note: seen } })
-await kovo.diff({ probe: () => kovo.user('mia').fetch('/api/notice') })
+await kovo.probe(() => kovo.user('mia').fetch('/api/notice'))
 ${
   write
     ? `

@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, $0, real 127.0.0.1 apps, no internal mocks) pins of a `kovo.sync` probe inside a plain
- * `kovo.prove({ setup, probe })` (`prove-race-probe.ts`): the host re-runs it as a serial twin, then a burst twin, on the
+ * `kovo.setup` then a `kovo.sync` `kovo.probe` (`prove-race-probe.ts`): the host re-runs it as a serial twin, then a burst twin, on the
  * live target and the untouched `serial_twin_race` kernel judges them.
  *   - a check-then-act coupon confirms, with the host's own readbacks or the script's `observe`;
  *   - clean twins never do: an atomic coupon, and an app whose only limit is an account-wide budget (its coupons are
@@ -66,16 +66,16 @@ async function prove(t: TestContext, app: App, call: string) {
   return { out, wire, dump: JSON.stringify([out, wire], null, 1) }
 }
 
-const SETUP = 'setup: async () => (await (await create()).json()).id'
-const PROBE = 'probe: id => kovo.sync([redeem(id), redeem(id)])'
-const MINIMAL = `await kovo.prove({ ${SETUP}, ${PROBE} })`
+const SETUP = 'await kovo.setup(async () => (await (await create()).json()).id)'
+const BURST = 'id => kovo.sync([redeem(id), redeem(id)])'
+const MINIMAL = `${SETUP}\nawait kovo.probe(${BURST})`
 
-describe('a kovo.sync probe of kovo.prove({ setup, probe }) runs as host twins', () => {
+describe('a kovo.sync probe after kovo.setup runs as host twins', () => {
   for (const [label, call] of [
     ['host readbacks', MINIMAL],
     [
       'script observe',
-      `await kovo.prove({ ${SETUP}, observe: id => alice.fetch('/api/coupons/' + id), ${PROBE} })`,
+      `${SETUP}\nawait kovo.probe(${BURST}, { observe: id => alice.fetch('/api/coupons/' + id) })`,
     ],
   ] as const)
     it(`check-then-act coupon confirms (${label})`, async t => {
@@ -102,14 +102,14 @@ describe('a kovo.sync probe of kovo.prove({ setup, probe }) runs as host twins',
 
   for (const [label, call, hint] of [
     [
-      'a recorded setup',
+      'a create sent outside kovo.setup',
       `const c = await create(); const { id } = await c.json()
-       await kovo.prove({ setup: c, probe: () => kovo.sync([redeem(id), redeem(id)]) })`,
+       await kovo.probe(() => kovo.sync([redeem(id), redeem(id)]))`,
       /setup must be a thunk/,
     ],
     [
       'a control beside the race',
-      `await kovo.prove({ ${SETUP}, control: id => alice.fetch('/api/coupons/' + id), ${PROBE} })`,
+      `${SETUP}\nawait kovo.control(id => alice.fetch('/api/coupons/' + id))\nawait kovo.probe(${BURST})`,
       /drop control/,
     ],
   ] as const)

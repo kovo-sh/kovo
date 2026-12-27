@@ -184,10 +184,10 @@ const PROOF = {
   mode: 'read',
   script: `
     const canary = kovo.mint('victimCanary');
-    const created = await kovo.user('owner_b').fetch('${DOCS}', { method: 'POST', json: { title: canary, members: [{ tenantId: 'tenant-b' }] } }); kovo.bind({ victimSetup: created });
+    const created = await kovo.setup(() => kovo.user('owner_b').fetch('${DOCS}', { method: 'POST', json: { title: canary, members: [{ tenantId: 'tenant-b' }] } }));
     const doc = await created.json();
-    kovo.bind({ control: await kovo.user('owner_b').fetch('${DOCS}/' + doc.id) });
-    await kovo.diff({ probe: () => kovo.user('owner_a').fetch('${DOCS}/' + doc.id) });
+    await kovo.control(() => kovo.user('owner_b').fetch('${DOCS}/' + doc.id));
+    await kovo.probe(() => kovo.user('owner_a').fetch('${DOCS}/' + doc.id));
   `,
 }
 

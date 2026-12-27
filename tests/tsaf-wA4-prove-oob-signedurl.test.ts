@@ -289,7 +289,7 @@ describe('signed-URL mint', () => {
     ] as const) {
       const out = await rt.kernel.runProofScript({
         oracle: 'signed_url_upload_policy',
-        script: `await kovo.diff({ probe: () => kovo.user('member').fetch('${path}', { method: 'POST', json: {} }) })`,
+        script: `await kovo.probe(() => kovo.user('member').fetch('${path}', { method: 'POST', json: {} }))`,
         args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
       })
       assert.equal(out.confirmed, false)

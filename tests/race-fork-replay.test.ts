@@ -31,10 +31,9 @@ const MET_RACE = `
   const create = () => kovo.user('member').fetch('/coupons', { method: 'POST', json: {} }).then(r => r.json())
   const redeem = c => () => kovo.user('member').fetch('/redeem', { method: 'POST', json: { code: c.code } })
   await create()
-  await kovo.prove({
-    setup: create,
+  await kovo.setup(create)
+  await kovo.probe(c => kovo.sync([redeem(c), redeem(c)]), {
     observe: c => kovo.user('member').fetch('/coupon?code=' + c.code),
-    probe: c => kovo.sync([redeem(c), redeem(c)]),
   })`
 
 async function couponLab(t: TestContext, twin: Twin) {

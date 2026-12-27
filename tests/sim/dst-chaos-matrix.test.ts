@@ -38,14 +38,13 @@ import { tenancyScriptOf } from './synth-records-twin.ts'
 
 const [RECORDS, NOTES, FILES] = COLLECTIONS
 
-/** An unsafe probe inside `kovo.diff`: the host warms the anti-forgery surface before it opens the window. */
+/** An unsafe `kovo.probe`: the host warms the anti-forgery surface before it opens the window. */
 const UNSAFE_PROBE = [
   "const canary = kovo.mint('victimCanary')",
-  `const created = await kovo.user('member_a').fetch('${FILES}', { method: 'POST', json: { note: canary } })`,
-  'kovo.bind({ victimSetup: created })',
+  `const created = await kovo.setup(() => kovo.user('member_a').fetch('${FILES}', { method: 'POST', json: { note: canary } }))`,
   'const rec = await created.json()',
-  `kovo.bind({ control: await kovo.user('member_a').fetch('${FILES}/' + rec.id) })`,
-  `await kovo.diff({ probe: () => kovo.user('member_b').fetch('${FILES}/' + rec.id, { method: 'POST', json: { note: 'x' } }) })`,
+  `await kovo.control(() => kovo.user('member_a').fetch('${FILES}/' + rec.id))`,
+  `await kovo.probe(() => kovo.user('member_b').fetch('${FILES}/' + rec.id, { method: 'POST', json: { note: 'x' } }))`,
 ].join('\n')
 
 /** Two overlapping claims of one seat against two sequential ones, each twin on its own fork. */
@@ -53,9 +52,11 @@ const RACE_TWINS = [
   `const read = () => kovo.user('member_a').fetch('${NOTES}')`,
   "const note = () => kovo.mint('mutationCanary', { format: 'slug' })",
   "const write = path => () => kovo.user('member_a').fetch(path, { method: 'POST', json: { note: note() } })",
-  "kovo.bind({ params: { invariant: 'count_exceeds_serial', allowedLimit: 1 } })",
   `const claim = write('${NOTES}')`,
-  `await kovo.prove({ twins: 'race', setup: write('${RECORDS}'), before: read, probe: () => kovo.sync([claim, claim]), after: read })`,
+  `await kovo.setup(write('${RECORDS}'))`,
+  'await kovo.probe(() => kovo.sync([claim, claim]), {',
+  "  observe: read, params: { invariant: 'count_exceeds_serial', allowedLimit: 1 },",
+  '})',
 ].join('\n')
 
 /** Per worker: explore then prove without an anonymous hop; prove then race; prove with an unsafe probe. */

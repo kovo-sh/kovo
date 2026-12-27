@@ -135,7 +135,7 @@ const CASES: readonly Case[] = [
     args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
     script: `
       const mint = { method: 'POST', json: { filename: 'report.bin' } }
-      await kovo.diff({ probe: () => kovo.user('member').fetch(kovo.args.base + '/presign', mint) })
+      await kovo.probe(() => kovo.user('member').fetch(kovo.args.base + '/presign', mint))
     `,
   },
 ]

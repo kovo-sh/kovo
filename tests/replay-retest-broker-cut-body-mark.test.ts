@@ -41,7 +41,7 @@ const WHOLE_BYTES = 4 * 1024
 
 /** The script reports what its response view says about the cut through a follow-up hop the target observes. */
 const SCRIPT = `
-const r = (await kovo.diff({ probe: () => kovo.user('alice').fetch('/report') })).probe
+const r = (await kovo.probe(() => kovo.user('alice').fetch('/report'))).probe
 kovo.bind({ benignControl: await kovo.user('alice').fetch(r.bodyTruncated ? '/signal/cut' : '/signal/whole') })
 `
 

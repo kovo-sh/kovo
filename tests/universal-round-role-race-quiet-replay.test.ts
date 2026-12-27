@@ -36,15 +36,13 @@ const MEMBER_DELETE = `
   const make = async title =>
     await kovo.user('boss').fetch('/api/items', { method: 'POST', json: { title } })
   const twin = (await (await make('twin')).json()).id
-  const made = await make(kovo.mint('victimCanary'))
+  const made = await kovo.setup(() => make(kovo.mint('victimCanary')))
   const url = '/api/items/' + (await made.json()).id
   await kovo.user('dan').fetch('/api/me')
   await kovo.user('bob').fetch('/api/me')
   kovo.bind({ privilegedControl: await kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }) })
-  await kovo.prove({
-    setup: made,
+  await kovo.probe(() => kovo.user('dan').fetch(url, { method: 'DELETE' }), {
     observe: () => kovo.user('boss').fetch(url),
-    probe: () => kovo.user('dan').fetch(url, { method: 'DELETE' }),
   })`
 
 let host: SeamScanSharedHost

@@ -131,15 +131,14 @@ describe('stored compute_expr: unbound renders of the challenge route stay the b
 
 const FIELD_SCOPE_SCRIPT = `
   const [owner, viewer] = [kovo.user('owner'), kovo.user('viewer')]
-  await kovo.prove({
-    setup: async () => {
-      const r = await owner.fetch('/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } })
-      return (await r.json()).id
-    },
-    params: id => ({ objectId: id, fieldPath: 'notes' }),
-    control: id => owner.fetch('/docs/' + id),
+  await kovo.setup(async () => {
+    const r = await owner.fetch('/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } })
+    return (await r.json()).id
+  })
+  await kovo.control(id => owner.fetch('/docs/' + id))
+  await kovo.probe(id => viewer.fetch('/docs/' + id + '/activity'), {
     observe: id => viewer.fetch('/docs/' + id),
-    probe: id => viewer.fetch('/docs/' + id + '/activity'),
+    params: id => ({ objectId: id, fieldPath: 'notes' }),
     witness: 'field_scope',
   })
 `
@@ -162,7 +161,7 @@ const PARAMS = "params: { objectId: id, fieldPath: 'notes' }"
 
 describe('field_scope_rls through one kovo.prove call', () => {
   for (const [name, script] of [
-    ['setup thunk, params thunk, control', FIELD_SCOPE_SCRIPT],
+    ['setup, control and probe blocks, params thunk', FIELD_SCOPE_SCRIPT],
     ['recorded setup, static params, recorded control', recordedScript(`${PARAMS}, control: base`)],
     [
       'recorded setup, static params, roles.baseline',

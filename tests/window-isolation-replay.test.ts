@@ -248,10 +248,10 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
   return { events, prove, startSibling }
 }
 
-const OWNER_READBACK = `kovo.bind({ victimSetup: await kovo.user('alice').fetch('${RECORD}') })`
+const OWNER_READBACK = `await kovo.setup(() => kovo.user('alice').fetch('${RECORD}'))`
 /** The agent-authored cross-tenant read proof the sibling traffic races. */
 const CROSS_TENANT_READ = `${OWNER_READBACK}
-await kovo.diff({ probe: () => kovo.user('bob').fetch('${RECORD}') })`
+await kovo.probe(() => kovo.user('bob').fetch('${RECORD}'))`
 
 /**
  * Every proof round's exclusive hold (granted .. released) and the sibling `PATCH`es around it: none served inside a
@@ -314,7 +314,7 @@ describe('window isolation: a concurrent sibling PATCH never lands inside the pr
     const out = await prove(`
       ${OWNER_READBACK}
       await kovo.user('alice').fetch('${RECORD}/shares', { method: 'POST', json: { grantee: 'bob' } })
-      await kovo.diff({ probe: () => kovo.user('bob').fetch('${RECORD}') })
+      await kovo.probe(() => kovo.user('bob').fetch('${RECORD}'))
     `)
     await sibling.stop()
     assert.equal(out.confirmed, false)

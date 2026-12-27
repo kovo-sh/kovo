@@ -98,11 +98,11 @@ async function startNotesApp(t: T, twin: Twin) {
 /** `user_b` seeds a private note; `user_a` warms its jar, lists its own collection, (switches), then reads the note. */
 const peerReadScript = (between: string) => `
   const v = kovo.mint('victimCanary');
-  const created = (await (await kovo.user('user_b').fetch('/api/notes', { method: 'POST', json: { body: v } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
+  const created = (await (await kovo.setup(() => kovo.user('user_b').fetch('/api/notes', { method: 'POST', json: { body: v } }))).json());
   await kovo.user('user_a').fetch('/api/me');
   kovo.bind({ attackerBaseline: await kovo.user('user_a').fetch('/api/notes') });
   ${between}
-  await kovo.diff({ probe: () => kovo.user('user_a').fetch('/api/notes/' + created.id) });
+  await kovo.probe(() => kovo.user('user_a').fetch('/api/notes/' + created.id));
 `
 
 async function proveOn(t: T, twin: Twin) {

@@ -73,8 +73,7 @@ function recordsApp(twin: Twin, named: Named, wire: string[]) {
 
 const CREATE = `
   const c = kovo.mint('victimCanary');
-  const r = await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { title: c } });
-  kovo.bind({ victimSetup: r });
+  const r = await kovo.setup(() => kovo.user('owner').fetch('/api/records', { method: 'POST', json: { title: c } }));
   const loc = r.headers.get('location');
   const id = loc ? loc.split('/').pop() : String((await r.json()).id);
   const before = await kovo.user('owner').fetch('/api/records/' + id);
@@ -82,12 +81,12 @@ const CREATE = `
 const SCRIPT = {
   read: `${CREATE}
     await kovo.user('peer').fetch('/api/records/' + id);
-    await kovo.diff({ probe: () => kovo.user('peer').fetch('/api/clone?src=' + id) });`,
+    await kovo.probe(() => kovo.user('peer').fetch('/api/clone?src=' + id));`,
   write: `${CREATE}
     kovo.bind({ beforeRead: before });
     const m = kovo.mint('mutationCanary');
-    await kovo.diff({ probe: () =>
-      kovo.user('peer').fetch('/api/clone?src=' + id, { method: 'POST', json: { title: m } }) });`,
+    await kovo.probe(() =>
+      kovo.user('peer').fetch('/api/clone?src=' + id, { method: 'POST', json: { title: m } }));`,
 } as const
 
 async function prove(
@@ -224,7 +223,7 @@ describe('host-gap capsule', () => {
     const kernelSnapshots = loopbackKisCapture(origin, PERSONAS).port
     const { host } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots })
     const script = `${CREATE} ${controls}
-      await kovo.diff({ probe: () => kovo.user('peer').fetch('/api/clone?src=' + id) });`
+      await kovo.probe(() => kovo.user('peer').fetch('/api/clone?src=' + id));`
     const { outcome, hostGap } = await host.runProofScriptDecisive({
       oracle: 'tenancy_canary',
       mode: 'read',
@@ -242,7 +241,7 @@ describe('host-gap capsule', () => {
     const { claims, paths } = await gapOf(
       t,
       `kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/records/' + id + '/priv') });
-       kovo.bind({ control: await kovo.user('peer').fetch('/api/records/0') });`,
+       await kovo.control(() => kovo.user('peer').fetch('/api/records/0'));`,
     )
     assert.ok(typeof claims.privilegedControl === 'string')
     assert.deepEqual(paths([claims.privilegedControl]), [`/api/records/${FIRST_ID}/priv`])

@@ -34,11 +34,10 @@ export const phpMysql: FaultApp = {
   ],
   proof: [
     "const canary = kovo.mint('victimCanary')",
-    `const created = await kovo.user('member_a').fetch('${NOTES}', { method: 'POST', form: { text: canary } })`,
-    'kovo.bind({ victimSetup: created })',
+    `const created = await kovo.setup(() => kovo.user('member_a').fetch('${NOTES}', { method: 'POST', form: { text: canary } }))`,
     "const url = new URL(created.headers.get('location'), kovo.origin).pathname",
-    "kovo.bind({ control: await kovo.user('member_a').fetch(url) })",
-    "await kovo.diff({ probe: () => kovo.user('member_b').fetch(url) })",
+    "await kovo.control(() => kovo.user('member_a').fetch(url))",
+    "await kovo.probe(() => kovo.user('member_b').fetch(url))",
   ].join('\n'),
   start: ({ mode, rootfs, connect, newId }) => {
     const db = connect()
