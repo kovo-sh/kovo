@@ -2174,6 +2174,7 @@ const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite', 'jar'],
   ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
   ...['personas', 'prove', 'settle', 'state', 'targetLogs', 'ws'],
+  ...['setup', 'control', 'probe'], // the phase blocks (`prove-fork-blocks.ts`)
   ...['fork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`); race twins are `kovo.prove({ twins })`
 ].sort()
 

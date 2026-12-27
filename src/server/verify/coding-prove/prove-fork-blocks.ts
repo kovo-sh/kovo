@@ -61,7 +61,9 @@ export interface KovoPhaseBlocksApi {
 }
 
 type BlockPhase = 'setup' | 'control' | 'probe'
-const PHASE_ORDER: Readonly<Record<BlockPhase, number>> = { setup: 0, control: 1, probe: 2 }
+/** Whether `block` belongs before the already run `last` (`setup < control < probe`). */
+const runsBefore = (block: BlockPhase, last: BlockPhase): boolean =>
+  block !== last && (block === 'setup' || last === 'probe')
 
 /** What the blocks recorded in one run of the script (a race replay runs the script once per twin). */
 interface ScriptPass {
@@ -112,7 +114,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
     if (p.refused !== null) throw p.refused
     if (p.running !== null) refuse(misuse(block, `kovo.${p.running} is still running: await it`))
     const last = p.last
-    if (last !== null && PHASE_ORDER[block] < PHASE_ORDER[last])
+    if (last !== null && runsBefore(block, last))
       refuse(misuse(block, `ran after kovo.${last}: the order is setup, control, probe`))
     if (last === block && block !== 'control')
       refuse(misuse(block, `a script proves one probe: call kovo.${block} once`))

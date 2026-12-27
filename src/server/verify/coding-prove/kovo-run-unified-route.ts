@@ -29,7 +29,7 @@ interface KovoRunRouteArgs {
 
 const KOVO_GLOBAL = 'kovo'
 /** The `kovo` members that mark a probe: the one-call `kovo.prove({ probe })` and the `kovo.probe(fn)` block. */
-const PROOF_MEMBERS: ReadonlySet<string> = new Set(['prove', 'probe'])
+const isProofMember = (name: string): boolean => name === 'prove' || name === 'probe'
 
 /** `kovo.prove` / `kovo?.probe` / `kovo['prove']`: the callee names a `kovo` probe-marking member. */
 function isKovoProveCallee(callee: ts.Expression): boolean {
@@ -39,14 +39,14 @@ function isKovoProveCallee(callee: ts.Expression): boolean {
     return (
       ts.isIdentifier(target.expression) &&
       target.expression.text === KOVO_GLOBAL &&
-      PROOF_MEMBERS.has(target.name.text)
+      isProofMember(target.name.text)
     )
   if (ts.isElementAccessExpression(target))
     return (
       ts.isIdentifier(target.expression) &&
       target.expression.text === KOVO_GLOBAL &&
       ts.isStringLiteralLike(target.argumentExpression) &&
-      PROOF_MEMBERS.has(target.argumentExpression.text)
+      isProofMember(target.argumentExpression.text)
     )
   return false
 }
