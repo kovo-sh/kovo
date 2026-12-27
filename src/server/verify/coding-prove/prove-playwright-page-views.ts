@@ -33,7 +33,7 @@ import {
   type ActionSite,
 } from './prove-playwright-page-call.ts'
 import { stringArg, type PageIo } from './prove-playwright-page-io.ts'
-import type { KovoPageRequest, KovoPageResponse } from './prove-playwright-page-wrap.ts'
+import type { KovoPageRequest, KovoPageResponse } from './prove-playwright-page.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 export const ROUTE_USAGE =

@@ -171,7 +171,7 @@ interface SdkMisuse {
   readonly note: string
 }
 
-/** The name a call's callee resolves through (`kovo.http` -> `http`). */
+/** The name a call's callee resolves through (`kovo.mint` -> `mint`). */
 const calleeNameOf = (call: ts.CallExpression | ts.NewExpression): ts.Expression | ts.MemberName =>
   compiler().isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression
 
@@ -275,9 +275,8 @@ function sdkUnknownMember(
   return { note: `${memberHint(sdk, parts, read.name.text)}members: ${membersOf(parts)}` }
 }
 
-/** The `kovo.prove` / `kovo.probe` input types and the key workers borrow from the CLI flag of the same name. */
-const isProofInput = (t: ts.Type): boolean =>
-  sdkNameOf(t) === 'KovoProveInput' || sdkNameOf(t) === 'KovoProbeOptions'
+/** The `kovo.probe` options type and the key workers borrow from the CLI flag of the same name. */
+const isProofInput = (t: ts.Type): boolean => sdkNameOf(t) === 'KovoProbeOptions'
 const HYPOTHESIS_KEY = 'hypothesis'
 const HYPOTHESIS_HINT =
   "the hypothesis is a CLI flag, not a script key: kovo-run --prove --hypothesis '<claimed impact>' <<'EOF' ... EOF; "
@@ -516,7 +515,7 @@ function sdkCallTaking(checker: ts.TypeChecker, arg: ts.Node): ts.CallExpression
  * Where a throw in the body of nested function `f` surfaces in its caller: the call of a sync IIFE, or the `await` of
  * an async IIFE / of a `new Promise(executor)` (the standard constructor runs its executor synchronously and turns a
  * throw into a rejection), or the `await` of a `kovo.*` call handed `f` as an argument or an object-literal argument's
- * property (`kovo.prove({ probe: () => ... })`: the host runs it and the call rejects with its throw). `null`: nothing
+ * property (`kovo.probe(fn, { observe: () => ... })`: the host runs it and the call rejects with its throw). `null`: nothing
  * proves `f` runs or its throw escapes (a non-SDK callback, a declared function, a promise left to `.then` / `.catch`).
  */
 function surfaceOf(checker: ts.TypeChecker, f: ts.SignatureDeclaration): ts.Expression | null {

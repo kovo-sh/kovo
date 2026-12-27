@@ -4,8 +4,8 @@
  *
  *   - `premise`: `--premise '<METHOD> <path>'` (the zero-send RBAC premise query);
  *   - `prove_oracle`: a named oracle (`--oracle <o>`, or the legacy `--prove <o>` alias) settles two isolated rounds;
- *   - `prove_inline`: a bare `--prove`, or a script that calls `kovo.prove(...)` or `kovo.probe(...)`, settles through the universal witness-gated set settlement (no CLI mode switch
- *     needed: the script's own proof mark selects it);
+ *   - `prove_inline`: a bare `--prove`, or a script that calls `kovo.probe(...)`, settles through the universal
+ *     witness-gated set settlement (no CLI mode switch needed: the script's own proof mark selects it);
  *   - `explore`: everything else runs one zero-custody recon round that never settles.
  *
  * `scriptCallsKovoProve` reads the TypeScript AST (`typescript-v6`, the parser every script preflight shares), so a
@@ -28,10 +28,10 @@ interface KovoRunRouteArgs {
 }
 
 const KOVO_GLOBAL = 'kovo'
-/** The `kovo` members that mark a probe: the one-call `kovo.prove({ probe })` and the `kovo.probe(fn)` block. */
-const isProofMember = (name: string): boolean => name === 'prove' || name === 'probe'
+/** The `kovo` member that marks a probe: the `kovo.probe(fn)` block. */
+const isProofMember = (name: string): boolean => name === 'probe'
 
-/** `kovo.prove` / `kovo?.probe` / `kovo['prove']`: the callee names a `kovo` probe-marking member. */
+/** `kovo.probe` / `kovo?.probe` / `kovo['probe']`: the callee names the `kovo` probe-marking member. */
 function isKovoProveCallee(callee: ts.Expression): boolean {
   const ts = compiler()
   const target = ts.isParenthesizedExpression(callee) ? callee.expression : callee
@@ -51,12 +51,12 @@ function isKovoProveCallee(callee: ts.Expression): boolean {
   return false
 }
 
-/** True when the script's syntax tree holds a `kovo.prove(...)` or `kovo.probe(...)` call (never in comments / strings). */
+/** True when the script's syntax tree holds a `kovo.probe(...)` call (never in comments / strings). */
 export function scriptCallsKovoProve(scriptSource: string): boolean {
   const ts = compiler()
   if (scriptSource.length === 0) return false
   // A script is the BODY of an async function (the round realm's compile shape): parse it as one, so a top-level
-  // `await (kovo.prove)(...)` or `return` reads exactly as the host runs it (never `await` as an identifier).
+  // `await (kovo.probe)(...)` or `return` reads exactly as the host runs it (never `await` as an identifier).
   const sf = ts.createSourceFile(
     '/kovo-run-script.ts',
     `(async () => {\n${scriptSource}\n})`,

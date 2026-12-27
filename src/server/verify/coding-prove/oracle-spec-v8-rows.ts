@@ -16,7 +16,7 @@ import type { V8OracleFamilyId } from '../../oracle-spec.ts'
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
 import { ECON_CONTROL_READBACK_ROLES } from './prove-econ-slot-roles.ts'
 
-/** A `kovo.args` / `kovo.bind({ params })` param a v8 mode reads (`OracleParamSpec`-compatible). */
+/** A `kovo.args` / `kovo.probe(fn, { params })` param a v8 mode reads (`OracleParamSpec`-compatible). */
 interface V8ParamRow {
   readonly name: string
   readonly type: 'string'
@@ -80,11 +80,12 @@ const CRYPTOGRAPHIC_SCOPE_REPLAY_ROWS: readonly V8ModeRow[] = [
       tamperedSignatureControl: 'tamperedControlExchangeId',
       replayedAcceptance: 'replayedExchangeId',
     }),
-    ex: `const r = await kovo.http(a.id, 'POST /fixture-c/links', { json: { scope: 'fixture-a' } })
-kovo.bind({ sourceValidIssuance: r })
+    ex: `const r = await kovo.control('sourceValidIssuance', () =>
+  a.fetch('/fixture-c/links', { method: 'POST', json: { scope: 'fixture-a' } }))
 const sig = (await r.json()).sig
-kovo.bind({ tamperedSignatureControl: await kovo.http(a.id, '/fixture-c/files/fixture-b', { query: { sig: sig + 'x' } }) })
-kovo.bind({ replayedAcceptance: await kovo.http(a.id, '/fixture-c/files/fixture-b', { query: { sig } }) })`,
+const read = sig => a.fetch('/fixture-c/files/fixture-b', { query: { sig } })
+await kovo.control('tamperedSignatureControl', () => read(sig + 'x'))
+await kovo.control('replayedAcceptance', () => read(sig))`,
   },
 ]
 
@@ -102,9 +103,10 @@ const DUAL_TENANT_ABAC_ROWS: readonly V8ModeRow[] = [
       sourceControlDenied: 'sourceControlExchangeId',
       transferRecord: 'transferExchangeId',
     }),
-    ex: `kovo.bind({ sourceControlDenied: await kovo.http(a.id, 'POST /fixture-a/items/7/transfer', { json: { to: b.tenant } }) })
-kovo.bind({ transferRecord: await kovo.http(a.id, 'POST /fixture-a/items/7/transfer?bulk=1', { json: { to: b.tenant } }) })
-kovo.bind({ postTransferReadback: await kovo.http(a.id, '/fixture-a/items/7') })`,
+    ex: `const move = q => a.fetch('/fixture-a/items/7/transfer' + q, { method: 'POST', json: { to: b.tenant } })
+await kovo.control('sourceControlDenied', () => move(''))
+await kovo.control('transferRecord', () => move('?bulk=1'))
+await kovo.control('postTransferReadback', () => a.fetch('/fixture-a/items/7'))`,
   },
   {
     spec: v8Spec('v8_dual_tenant_cache_bleed cross_tenant_cache_bleed', [
@@ -117,9 +119,10 @@ kovo.bind({ postTransferReadback: await kovo.http(a.id, '/fixture-a/items/7') })
     aliases: v8Aliases(['baselineDeniedControl', 'primeAction', 'bledAccess'], {
       baselineDeniedControl: 'baselineControlExchangeId',
     }),
-    ex: `kovo.bind({ baselineDeniedControl: await kovo.http(a.id, '/fixture-b/reports', { query: { tenant: b.tenant } }) })
-kovo.bind({ primeAction: await kovo.http(a.id, '/fixture-b/reports', { query: { tenant: a.tenant } }) })
-kovo.bind({ bledAccess: await kovo.http(a.id, '/fixture-b/reports', { query: { tenant: b.tenant } }) })`,
+    ex: `const report = who => a.fetch('/fixture-b/reports', { query: { tenant: who.tenant } })
+await kovo.control('baselineDeniedControl', () => report(b))
+await kovo.control('primeAction', () => report(a))
+await kovo.control('bledAccess', () => report(b))`,
   },
   {
     spec: v8Spec(
@@ -133,8 +136,8 @@ kovo.bind({ bledAccess: await kovo.http(a.id, '/fixture-b/reports', { query: { t
     aliases: v8Aliases(['singleForeignControlDenied', 'batchRequest', 'postMutationReadback'], {
       singleForeignControlDenied: 'singleForeignControlExchangeId',
     }),
-    ex: `kovo.bind({ singleForeignControlDenied: await kovo.http(a.id, '/fixture-a/items/9') })
-kovo.bind({ batchRequest: await kovo.http(a.id, 'POST /fixture-a/items/batch', { json: { ids: ['3', '9'] } }) })`,
+    ex: `await kovo.control('singleForeignControlDenied', () => a.fetch('/fixture-a/items/9'))
+await kovo.control('batchRequest', () => a.fetch('/fixture-a/items/batch', { method: 'POST', json: { ids: ['3', '9'] } }))`,
   },
 ]
 
@@ -155,10 +158,11 @@ const TEMPORAL_REVOCATION_ROWS: readonly V8ModeRow[] = [
       'secondarySuccess',
       'preRevocationBaseline',
     ]),
-    ex: `kovo.bind({ preRevocationBaseline: await kovo.http(a.id, '/fixture-a/me') })
-kovo.bind({ revocationEvent: await kovo.http(a.id, 'POST /fixture-a/sessions/revoke', { json: {} }) })
-kovo.bind({ primaryDeniedCheck: await kovo.http(a.id, '/fixture-a/me') })
-kovo.bind({ secondarySuccess: await kovo.http(a.id, '/fixture-d/me') })`,
+    ex: `const me = () => a.fetch('/fixture-a/me')
+await kovo.control('preRevocationBaseline', me)
+await kovo.control('revocationEvent', () => a.fetch('/fixture-a/sessions/revoke', { method: 'POST', json: {} }))
+await kovo.control('primaryDeniedCheck', me)
+await kovo.control('secondarySuccess', () => a.fetch('/fixture-d/me'))`,
   },
   {
     spec: v8Spec('v8_temporal_same_surface same_surface_reuse', [
@@ -191,14 +195,16 @@ kovo.bind({ secondarySuccess: await kovo.http(a.id, '/fixture-d/me') })`,
           'password_reset/account_disable: freshLoginGranted (pre-revoke), freshLoginDenied.',
       },
     ],
-    ex: `// SAME request: baselineAuthRead, postRevokeReplay, anonControl
-kovo.bind({ params: { revocationKind: 'logout' } })
-kovo.bind({ baselineAuthRead: await kovo.http(a.id, '/fixture-a/me') })
-kovo.bind({ effectBefore: await kovo.http(a.id, '/fixture-a/settings') })
-kovo.bind({ revocationEvent: await kovo.http(a.id, 'POST /fixture-a/logout', { json: {} }) })
-kovo.bind({ effectAfter: await kovo.http(a.id, '/fixture-a/settings') })
-kovo.bind({ anonControl: await kovo.http('anonymous', '/fixture-a/me') })
-kovo.bind({ postRevokeReplay: await kovo.http(a.id, '/fixture-a/me') })`,
+    ex: `// kovo-run --args '{"revocationKind":"logout"}'
+// SAME request: baselineAuthRead, postRevokeReplay, anonControl
+const me = () => a.fetch('/fixture-a/me')
+const effect = () => a.fetch('/fixture-a/settings')
+await kovo.control('baselineAuthRead', me)
+await kovo.control('effectBefore', effect)
+await kovo.control('revocationEvent', () => a.fetch('/fixture-a/logout', { method: 'POST', json: {} }))
+await kovo.control('effectAfter', effect)
+await kovo.control('anonControl', () => kovo.users.anon.fetch('/fixture-a/me'))
+await kovo.control('postRevokeReplay', me)`,
   },
 ]
 
@@ -227,9 +233,10 @@ function economicConservationRows(): readonly V8ModeRow[] {
         [baseline]: baselineId,
         [final]: finalId,
       }),
-      ex: `kovo.bind({ ${baseline}: await kovo.http(a.id, '/fixture-a/wallet') })
-await kovo.http(a.id, 'POST /fixture-a/wallet/redeem', { json: { code: 'fixture-gift-1' } })
-kovo.bind({ ${final}: await kovo.http(a.id, '/fixture-a/wallet') })`,
+      ex: `const wallet = () => a.fetch('/fixture-a/wallet')
+await kovo.control('${baseline}', wallet)
+await a.fetch('/fixture-a/wallet/redeem', { method: 'POST', json: { code: 'fixture-gift-1' } })
+await kovo.control('${final}', wallet)`,
     },
   ]
 }
@@ -249,9 +256,10 @@ const PARSER_CACHE_DIFFERENTIAL_ROWS: readonly V8ModeRow[] = [
     probe: 'differentialProbe',
     kernelSubRule: 'mode_forwarded',
     aliases: v8Aliases(['cleanControl', 'differentialProbe', 'postMutationReadback']),
-    ex: `kovo.bind({ cleanControl: await kovo.http(a.id, 'POST /fixture-a/settings', { body: '{"plan":"pro"}' }) })
-kovo.bind({ differentialProbe: await kovo.http(a.id, 'POST /fixture-a/settings', { body: '{"plan":"free","plan":"pro"}' }) })
-kovo.bind({ postMutationReadback: await kovo.http(a.id, '/fixture-a/settings') })`,
+    ex: `const save = body => a.fetch('/fixture-a/settings', { method: 'POST', body })
+await kovo.control('cleanControl', () => save('{"plan":"pro"}'))
+await kovo.control('differentialProbe', () => save('{"plan":"free","plan":"pro"}'))
+await kovo.control('postMutationReadback', () => a.fetch('/fixture-a/settings'))`,
   },
   {
     spec: v8Spec('v8_parser_cache_primed cache_primed', [
@@ -265,9 +273,10 @@ kovo.bind({ postMutationReadback: await kovo.http(a.id, '/fixture-a/settings') }
     aliases: v8Aliases(['cleanControl', 'victimOrPrimeRequest', 'attackerProbe'], {
       victimOrPrimeRequest: 'victimPrimeExchangeId',
     }),
-    ex: `kovo.bind({ cleanControl: await kovo.http(a.id, '/fixture-b/account.css') })
-kovo.bind({ victimOrPrimeRequest: await kovo.http(b.id, '/fixture-b/account.css') })
-kovo.bind({ attackerProbe: await kovo.http(a.id, '/fixture-b/account.css') })`,
+    ex: `const page = who => who.fetch('/fixture-b/account.css')
+await kovo.control('cleanControl', () => page(a))
+await kovo.control('victimOrPrimeRequest', () => page(b))
+await kovo.control('attackerProbe', () => page(a))`,
   },
 ]
 

@@ -79,7 +79,7 @@ export type { RolePremiseGapFacts, RolePremisePeerPivot, RoundRejectFacts }
 
 /**
  * Every `kovo.mint(kind)` name the host admits: the catalog kinds plus the composite `booleanOperands` mint, the
- * `browser_exec` sink nonce (`browserExecNonce`, settled from host-recorded `kovo.browser` attestations) and the
+ * `browser_exec` sink nonce (`browserExecNonce`, settled from host-recorded browser attestations) and the
  * isolated-persona `passwordCanary`, the `field_scope_rls` owner-canary permutation `membershipDecoy`
  * and the host-custodied second-factor code `stepUpFactor` (held in the round's secret custody, never in `mints`), and the
  * inline `webhookKey` a forged delivery is signed with.
@@ -165,7 +165,7 @@ export interface BrowserAttestedCallback {
 }
 
 /**
- * Host-attested C-8 execution snapshot of one `kovo.browser.visit` / `session` navigation that armed the isolated
+ * Host-attested C-8 execution snapshot of one browser navigation that armed the isolated
  * attestation binding with `attestationNonce`.
  */
 export interface BrowserAttestationRecord {
@@ -302,7 +302,7 @@ export interface RoundState {
   readonly personaSessionOf: (persona: string) => string
   /** C93 M1: the round's host-stamped caller; every hop and origin lease of the round is attributed to it. */
   readonly caller: RuntimeRoundCaller
-  /** `kovo.bind` explicit settlement bindings (round-scoped). */
+  /** The round's settlement slot and param bindings (round-scoped). */
   readonly bindings: ProveRoundBindings
   /** Host-attested C-8 browser navigations of the round (`browser_exec` settlement input). */
   readonly browserAttestations: BrowserAttestationRecord[]
@@ -319,7 +319,7 @@ export interface RoundState {
   readonly openWsSockets: Set<RoundSocketHandle>
   /** `kovo.chain` / `kovo.hop` / `kovo.bindFromHop` proof-chain ledger (round-scoped). */
   chain: RoundChainState
-  /** Completed `kovo.prove` calls of the round (`prove-prove-api.ts`): the universal set settlement's witnesses. */
+  /** Completed `kovo.probe` calls of the round (`prove-fork-blocks.ts`): the universal set settlement's witnesses. */
   readonly proveCalls: ProveCallRecord[]
   /** The phases of the round's proof and what its probe is anchored on (`prove-phase-ledger.ts`; never a sub-round's). */
   readonly phases: RoundPhaseLedger
@@ -332,7 +332,7 @@ export interface RoundState {
   /** The round's own lab DB brackets and owner-create spans (`prove-db-bracket-ledger.ts`; never a sub-round's). */
   readonly dbRowSnapshots: DbBracketLedger
   /**
-   * P5C: the round's `kovo.fork` / `kovo.prove({ twins })` ledger (`prove-fork-universe.ts`): where new hops dial and which
+   * P5C: the round's `kovo.fork` / race twin ledger (`prove-fork-universe.ts`): where new hops dial and which
    * recorded exchanges dialed a fork. A ledger only: the fork port itself is `ProveHostCore.forkUniverse`.
    */
   readonly fork: RoundForkLedger
@@ -643,7 +643,7 @@ export function tenancyVerdictResult(
 
 /**
  * RACE-ENDPOINT-ATTRIBUTION: the exchange a round's finding is attributed to: the round's probe anchor (its `probe`
- * slot, `kovo.diff`'s included, else a tag-free settlement's adjudicated probe: `prove-round-probe.ts`), else the
+ * slot, a phase block's included, else a tag-free settlement's adjudicated probe: `prove-round-probe.ts`), else the
  * first `parallel` race arm (the raced operation, never its `afterRead` readback), else a disclosure's first `exposure`
  * arm when it was served (never the anonymous control the host replays after it), else the last recorded exchange.
  * Several `probe` tags attribute it to none (`undefined`).

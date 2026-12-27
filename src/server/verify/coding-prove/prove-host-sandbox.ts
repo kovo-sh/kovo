@@ -22,9 +22,11 @@ import { HostMintedOracle } from '../../kernel/support/host-mint-oracle.ts'
 import { registerRoundRedeemedTokens } from './prove-redeemed-token-custody.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
-  applyProveBindCall,
+  bindRoundParams,
+  bindSlotArms,
   effectiveProveArgs,
   newProveRoundBindings,
+  type SlotArm,
 } from './prove-explicit-bindings.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -42,7 +44,7 @@ import { roundBrowserOf } from './prove-round-browser.ts'
 import { scriptCleanupOf } from './prove-race-pass-sign-ins.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
-import { roundBrowserApi, roundStateApi, type ExploreRoundIo } from './prove-explore.ts'
+import { roundStateApi, type ExploreRoundIo } from './prove-explore.ts'
 import {
   openVmRejectionScope,
   realmCallValue,
@@ -92,7 +94,7 @@ import {
 } from './prove-temporal-subject-custody.ts'
 
 const SHARED_SUBJECT_USAGE =
-  "kovo.users.disposableUser as the revoked subject, then kovo.bind({ params: { revocationKind: '<kind>' } })"
+  "kovo.users.disposableUser as the revoked subject, then kovo.probe(fn, { params: { revocationKind: '<kind>' } })"
 import { roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { runProveWebsocket } from './prove-ws-dispatch.ts'
@@ -106,16 +108,8 @@ import {
 import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { createProveLogsApi } from './prove-logs.ts'
-import { divertRaceProbe } from './prove-race-probe.ts'
-import {
-  bindDiffPageResponse,
-  kovoDiffApi,
-  type DiffCallRecord,
-  type KovoDiffDeps,
-} from './prove-diff.ts'
-import { resolveBindSetup } from './prove-bind-setup.ts'
-import { createKovoPhaseBlocks } from './prove-fork-blocks.ts'
-import { kovoProveApi, type KovoProveDeps, NO_REGISTERED_SETUP } from './prove-prove-api.ts'
+import { bindDiffPageResponse, type DiffCallRecord, type KovoDiffDeps } from './prove-diff.ts'
+import { createKovoPhaseBlocks, divertRaceProbe } from './prove-fork-blocks.ts'
 import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
 import { armPostProbeReadControl, observesBeforeProbe } from './prove-read-observe.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
@@ -252,7 +246,7 @@ export function openRoundSandbox(
   readonly scope: VmRejectionScope
   /** The round's `afterEach` cleanup failures (filled during the cleanup phase, after the verdict settled). */
   readonly cleanupWarnings: readonly ProofCleanupWarning[]
-  /** Every completed `kovo.diff` call of the round, in call order (explore auto-settlement reads them). */
+  /** Every completed differential of the round, in call order (explore auto-settlement reads them). */
   readonly diffCalls: readonly DiffCallRecord[]
 } {
   const roundAbort = new AbortController()
@@ -322,14 +316,14 @@ export function openRoundSandbox(
   const view = (recorded: RecordedRoundExchange) =>
     frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub)
   // Redeemed-bearer custody: one idempotent registration at every commit the script sees (a cleanup request rides a
-  // post-verdict sub-round, never `state.exchanges`) and at every `kovo.bind`.
+  // post-verdict sub-round, never `state.exchanges`) and at every slot or param bind.
   const registerRedeemed = () =>
     registerRoundRedeemedTokens(core.wire.redeemedTokens, state, (n, d) => core.onCounter?.(n, d))
   const frame = (recorded: RecordedRoundExchange) => {
     recordScopedExchange(recorded)
     registerRedeemed()
     const framed = view(recorded)
-    // Tier-1 `kovo.diff` attribution: a phase returning this `user.fetch()` response names its own exchange.
+    // Tier-1 phase attribution: a phase returning this `user.fetch()` response names its own exchange.
     bindDiffPageResponse(framed, recorded.exchangeId)
     return framed
   }
@@ -416,7 +410,7 @@ export function openRoundSandbox(
     const cleanup = inAfterEachCleanup()
     return callGate(async () => {
       divertRaceProbe()
-      // An `afterEach` barrier rides the post-verdict sub-round (never the settled transcript), like `kovo.http`.
+      // An `afterEach` barrier rides the post-verdict sub-round (never the settled transcript), like `user.fetch`.
       const on = cleanup
         ? (afterEachRound ??= postVerdictSubRound(state, armerCounterSinkOf(core)))
         : state
@@ -431,7 +425,7 @@ export function openRoundSandbox(
       })
     })
   }
-  // The `kovo.diff` choreography primitive: every hop rides this round's own `kovo.http`.
+  // The phase blocks' choreography: every hop rides this round's own `user.fetch` send.
   const choreography: ChoreographyDeps = {
     gate: op => callGate(op),
     callScript,
@@ -549,15 +543,19 @@ export function openRoundSandbox(
       )
       .map(p => p.id),
   )
-  // `kovo.bind` (direct or via `kovo.diff`); a bound `credential_redemption` redeem arm registers its minted bearer.
-  const bindRound = (raw: unknown): void => {
-    applyProveBindCall(state.bindings, state.exchanges, raw)
+  // Every slot and param bind of the round; a bound `credential_redemption` redeem arm registers its minted bearer.
+  const bindArms = (arms: readonly SlotArm[]): void => {
+    bindSlotArms(state.bindings, state.exchanges, arms)
     registerRedeemed()
   }
-  // `kovo.diff` and `kovo.prove` (a probe thunk runs through one `kovo.diff` call) share the round's diff ports.
+  const bindParams = (params: unknown): void => {
+    bindRoundParams(state.bindings, params)
+    registerRedeemed()
+  }
   const diffDeps: KovoDiffDeps = {
     ...choreography,
-    bind: ({ single, controls }) => bindRound({ ...single, controls }),
+    bind: ({ single, controls }) =>
+      bindArms([...Object.entries(single), ...controls.map((id): SlotArm => ['control', id])]),
     view,
     isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
     record: c => diffCalls.push(c),
@@ -580,24 +578,31 @@ export function openRoundSandbox(
       enrol: pages => enrolCrossSitePageExchanges(core, state, pages),
     },
   }
-  const proveDeps = {
-    diff: diffDeps,
-    exchanges: () => state.exchanges,
-    canaries: () => state.canaries.map(c => c.plaintext),
-    record: call => state.proveCalls.push(call),
-    twins: {
-      ...choreography,
-      core,
-      state,
-      bind: bindRound,
-      read: (persona, url) => dispatchExchange(sendCore, state, persona, { method: 'GET', url }),
+  // `kovo.setup` / `kovo.control` / `kovo.probe`: the ordered phases of the round's one proof.
+  const blocks = createKovoPhaseBlocks({
+    prove: {
+      diff: diffDeps,
+      exchanges: () => state.exchanges,
+      canaries: () => state.canaries.map(c => c.plaintext),
+      record: call => state.proveCalls.push(call),
+      twins: {
+        ...choreography,
+        core,
+        state,
+        bindArms,
+        bindParams,
+        read: (persona, url) => dispatchExchange(sendCore, state, persona, { method: 'GET', url }),
+      },
     },
-  } satisfies Omit<KovoProveDeps, 'registeredSetup'>
-  const prove = kovoProveApi({ ...proveDeps, registeredSetup: () => NO_REGISTERED_SETUP })
-  // `kovo.setup` / `kovo.control` / `kovo.probe`: ordered phases of the same proof, on the same engine and fork.
-  const blocks = createKovoPhaseBlocks({ prove: proveDeps })
-  const bind = (raw: unknown) =>
-    bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary))
+  })
+  /** One `kovo.ws` conversation: a recorded exchange of the round, so a phase block attributes it like any request. */
+  const ws = async (args: unknown[]) => {
+    const outcome = await runProveWebsocket(core, args, state)
+    const recorded = state.exchanges.find(e => e.exchangeId === outcome.exchangeId)
+    if (recorded === undefined) throw new Error('kovo.ws: the conversation has no round exchange')
+    recordScopedExchange(recorded)
+    return outcome
+  }
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
@@ -605,9 +610,8 @@ export function openRoundSandbox(
     origins: Object.freeze([...core.allowedOrigins]),
     // One roster: `kovo.personas === kovo.users.all` (an entry's methods stay out of its keys and JSON).
     personas: users.all,
-    http,
     jar,
-    // Live page + same-origin script assets over the round's brokered `kovo.http` GET: the method is pinned, so a
+    // Live page + same-origin script assets over the round's brokered GET: the method is pinned, so a
     // `'METHOD /path'` pagePath (or asset url) naming any other method fails closed as `method given twice`.
     fetchPageBundles: kovoFetchPageBundles(
       (persona, url) => http(persona, url, { method: 'GET' }),
@@ -616,8 +620,6 @@ export function openRoundSandbox(
     sync,
     users,
     user: kovoUserApi(users, reservedIds, name => core.onCounter?.(name)),
-    diff: kovoDiffApi(diffDeps),
-    prove,
     setup: blocks.setup,
     control: blocks.control,
     probe: blocks.probe,
@@ -643,8 +645,7 @@ export function openRoundSandbox(
     }),
     targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,
-    ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
-    bind,
+    ws: (...args: unknown[]) => callGate(() => ws(args)),
     chain: (...args: unknown[]) =>
       declareRoundChain(state, args, (name, delta) => core.onCounter?.(name, delta)),
     hop: (ex: unknown) => appendChainHop(state, ex),
@@ -658,14 +659,6 @@ export function openRoundSandbox(
       callGate(async () =>
         unboxRealmValue(await runInFork(core, state, fn, f => callScript(f, []))),
       ),
-    browser: roundBrowserApi(browser, op => callGate(op), io, {
-      origin: core.targetOrigin,
-      origins: core.allowedOrigins,
-      personas: sendablePersonasOf(core, state, 'round_dial').map(p => p.id),
-      signal: state.signal,
-      emitCounter: (name, delta) => core.onCounter?.(name, delta),
-      custody: browserCustody,
-    }),
     settle: roundSettleApi({
       core,
       state,

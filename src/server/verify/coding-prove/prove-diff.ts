@@ -1,20 +1,20 @@
 /**
- * `kovo.diff({ setup?, observe?, control?, probe })` (`layer: verify`): the SDK v2 differential primitive.
+ * The differential engine under `kovo.control` / `kovo.probe` (`layer: verify`, host-internal): what one phase IS, which
+ * exchange it is attributed to and which slot that exchange fills. `prove-phase-runner.ts` owns the order.
  *
- *   setup() > control(s)? > observe(s) > probe(s) > observe(s)
+ *   setup(s) > control(s)? > before(s)? > probe(s) > after(s)?
  *
- * where `s` is what `setup` returned (`undefined` without one). Each phase runs in its own async context: an
- * {@link ExchangeScope} (`prove-exchange-scope.ts`) records every `kovo.http` / `user.fetch` exchange it sends, and the arm
- * store below carries the active phase across nested `fetch()` / browser calls, so a `user.newPage()` opened inside
- * an arm is that arm's own blank browser context and is closed when the arm ends (no cookie / storage bleed between
- * `control` and `probe`). Its broker jar is a fork of the round's ({@link diffArmJarForkRole}): a `control` / `probe`
- * page starts from the round jar's cookies and anti-forgery tokens, and its `Set-Cookie` rotations never reach a sibling
- * phase or the round itself.
+ * where `s` is what the setup returned. Each phase runs in its own async context: an {@link ExchangeScope}
+ * (`prove-exchange-scope.ts`) records every `user.fetch` / `kovo.ws` exchange it sends, and the arm store below carries the
+ * active phase across nested `fetch()` / page calls, so a `user.newPage()` opened inside an arm is that arm's own blank
+ * browser context and is closed when the arm ends (no cookie / storage bleed between `control` and `probe`). Its broker
+ * jar is a fork of the round's ({@link diffArmJarForkRole}): a `control` / `probe` page starts from the round jar's
+ * cookies and anti-forgery tokens, and its `Set-Cookie` rotations never reach a sibling phase or the round itself.
  *
- * Attribution: an arm (and each `observe`) is attributed to ONE recorded exchange: its `kovo.http` / `user.fetch` hops
- * plus the committed hops of every live page the phase opened (a page's hops belong to the phase that opened it; the
- * round ledger commits them in that phase's async context), in host commit order (`seq`). Every refusal fails closed
- * as `sandbox_api_misuse` before settlement:
+ * Attribution: an arm (and each readback) is attributed to ONE recorded exchange: its `user.fetch` hops plus the
+ * committed hops of every live page the phase opened (a page's hops belong to the phase that opened it; the round ledger
+ * commits them in that phase's async context), in host commit order (`seq`). Every refusal fails closed as
+ * `sandbox_api_misuse` before settlement:
  *
  *   - Redirect chains collapse first: a replay-safe read Chromium followed from an earlier hop of the phase continues
  *     that hop (a Post-Redirect-Get form submit is ONE write; a 307 / 308 write continuation stays its own write).
@@ -31,54 +31,49 @@
  * (an unrecorded write may have reached the wire).
  *
  * Probe hop: the host arms its pre-probe negative controls on the `probe` phase's FIRST claimable hop
- * ({@link claimDiffProbeHop}): its first `kovo.http` / `user.fetch` hop, or its first state-changing page hop (the
- * WireTap's pre-send hook; a page's navigation reads are never the armed hop). The probe's attributed request must be
- * that first claimable hop, so preparation inside `probe` fails closed (it belongs in `setup`).
+ * ({@link claimDiffProbeHop}): its first `user.fetch` hop, or its first state-changing page hop (the WireTap's pre-send
+ * hook; a page's navigation reads are never the armed hop). The probe's attributed request must be that first claimable
+ * hop, so preparation inside `probe` fails closed (it belongs in `setup`).
  *
- * Binding: each attributed exchange is bound through the round's `kovo.bind` path (`victimSetup`, `control`,
- * `beforeRead`, `probe`, `afterRead`, the one authoritative slot assignment settlement reads). The slots resolved
- * before the probe are staged and bound on the probe phase's claimed hop, so its pre-probe host arms
+ * Binding: each attributed exchange fills its settlement slot (`victimSetup`, `control`, `beforeRead`, `probe`,
+ * `afterRead`) through {@link KovoDiffDeps.bind}, the one authoritative slot assignment settlement reads. The slots
+ * resolved before the probe are staged and bound on the probe phase's claimed hop, so its pre-probe host arms
  * (`choreography/pre-probe-spine.ts`) read the owner's bound `victimSetup` / `beforeRead` before
  * the probe reaches the wire; a probe arm that never claims a hop binds them with its own slot once it resolves. A
  * refused arm's own slot never binds, and an arm refused before the probe's claimed hop binds nothing. A preparation
  * request inside an arm never carries the arm's slot. Never a forged, replayed or re-sent exchange: the untouched
  * kernel still judges.
  *
- * Hook 1: once the `control` phase resolved its attributed exchange, the host's {@link KovoDiffDeps.afterControl} legs
- * run before the first `observe` (a `step_up_bypass` round's anonymous control, `prove-protocol-state-diff-synthesis.ts`).
+ * Hook 1: once the control resolved its attributed exchange, the host's {@link KovoDiffDeps.afterControl} legs
+ * run before the first readback (a `step_up_bypass` round's anonymous control, `prove-protocol-state-diff-synthesis.ts`).
  *
  * Hook 1b: once the probe is attributed and bound, {@link KovoDiffDeps.afterProbe} sends a tenancy read's anonymous
- * control BEFORE the post-probe `observe`, so a `POST` readback never lies between the probe and its control. A proof
- * the kernel rejected over a non-read pre-probe `observe` is replayed without that one phase (`prove-read-observe.ts`).
+ * control BEFORE the post-probe readback, so a `POST` readback never lies between the probe and its control. A proof
+ * the kernel rejected over a non-read pre-probe readback is replayed without that one phase (`prove-read-observe.ts`).
  *
- * `control` is optional: without one, the round's negative controls are the host-synthesized ones alone (anonymous /
- * third-tenant controls armed before the probe, the post-probe anonymous control) and the call returns
- * `control: null`; its `DiffCallRecord.control` is `null`, which auto-settlement never promotes.
+ * The control is optional: without one, the round's negative controls are the host-synthesized ones alone (anonymous /
+ * third-tenant controls armed before the probe, the post-probe anonymous control) and `DiffCallRecord.control` is `null`,
+ * which auto-settlement never promotes. A `kovo.control` block ran before the probe's own call: {@link runControlAlone}
+ * hands its outcome over as a {@link RanControl}.
  *
  * Cross-site pages: a `kovo.crossSite` page opened inside a phase belongs to it like a `user.newPage()` page (closed
  * when the phase ends); once closed, its target-origin CDP exchanges are committed to the round ledger
  * (`DiffCrossSitePort.enrol`, `prove-cross-site-enrol.ts`) under their own browser-context actor and the `crossSiteCdp`
- * tag: never a phase's attributed exchange, never a bound slot. Each cross-site arm's `observe` bracket must hold nothing
+ * tag: never a phase's attributed exchange, never a bound slot. Each cross-site arm's readback bracket must hold nothing
  * but those tagged hops and its readbacks (`prove-cross-site-window.ts`): a script request sent from a cross-site arm
- * (or any other round exchange overlapping its window) fails its record closed.
+ * (or any other round exchange overlapping its window) fails its record closed. Both arms open cross-site pages, or
+ * neither does.
  *
  * Owner canary setup: when exactly one `setup` exchange carries a `victimCanary` handle
  * (`kovo.mint('victimCanary')`) and the owner sent it (the control's own persona; without a control, the planting persona itself),
  * that exchange is bound as `victimSetup` (the owner's planting write a tenancy settlement anchors on); any other
- * setup stays unbound preparation. Every completed call is recorded (`DiffCallRecord`) for the host's post-round
+ * setup stays unbound preparation. Every completed differential is recorded (`DiffCallRecord`) for the host's post-round
  * auto-settlement reading (`prove-auto-settle.ts`).
- *
- * Cleanup is the one global `afterEach(fn)`: a script registers its restore inside `setup` right after the write it
- * undoes, so it runs after settlement on every round, also when a later phase throws (no per-diff cleanup option).
- * Returns `{ setup, control, probe }`: what `setup` returned (`undefined` without one) and the response view of each
- * arm's attributed exchange (`control: null` without a `control` arm).
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
-  countPrimitiveCall,
-  primitiveOptions,
   runExchangeScope,
   type ChoreographyDeps,
   type ScriptCallback,
@@ -92,7 +87,6 @@ import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import type { ProveSlotMap } from './prove-explicit-binding-keys.ts'
 import {
   differentialOf,
-  newRoundPhaseLedger,
   ownerPlantOf,
   type DiffCallRecord,
   type RoundPhaseLedger,
@@ -101,18 +95,18 @@ import {
   beforeReadbackOf,
   hasAfterReadback,
   NO_CONTROL,
-  NO_READBACKS,
   runControlPhase,
   runProbePhase,
   runSetupPhase,
   withoutBeforeReadback,
   type AttributedPhase,
+  type ControlOutcome,
   type PhaseLabel,
   type PhaseReadbacks,
   type PhaseRun,
   type PhaseSpine,
 } from './prove-phase-runner.ts'
-import type { KovoPage } from './prove-playwright-page-wrap.ts'
+import type { KovoPage } from './prove-playwright-page.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -120,14 +114,12 @@ import { unboxRealmValue } from './vm-rejection-scope.ts'
 
 export type { DiffCallRecord }
 
-const DIFF_USAGE =
-  'const { control, probe } = await kovo.diff({ setup?: () => s, observe?: s => owner.fetch(readUrl), ' +
-  'control?: s => owner.fetch(url, init), probe: s => outsider.fetch(url, init) }); ' +
-  "cleanup: afterEach(() => owner.fetch(url, { method: 'DELETE' })) inside setup"
+const PHASE_USAGE =
+  'const s = await kovo.setup(() => owner.fetch(url, init)); await kovo.control(() => owner.fetch(url, init)); ' +
+  'await kovo.probe(() => outsider.fetch(url, init), { observe?: () => owner.fetch(readUrl) }); ' +
+  "cleanup: afterEach(() => owner.fetch(url, { method: 'DELETE' })) inside kovo.setup"
 
-const DIFF_KEYS = ['setup', 'observe', 'control', 'probe'] as const
-
-/** Every slot a `kovo.diff` call binds: exactly the keys of its {@link DiffCallRecord} (a tsc error otherwise). */
+/** Every slot a differential binds: exactly the keys of its {@link DiffCallRecord} (a tsc error otherwise). */
 const DIFF_BOUND_SLOT_KEYS: { readonly [K in keyof DiffCallRecord]: true } = {
   victimSetup: true,
   control: true,
@@ -137,8 +129,8 @@ const DIFF_BOUND_SLOT_KEYS: { readonly [K in keyof DiffCallRecord]: true } = {
 }
 
 /**
- * A slot a `kovo.diff` call binds (its attributed phases plus the owner's canary-planting `victimSetup`): an oracle
- * whose own roles are other names reads these as the call's causal anchors, never as its own role tags.
+ * A slot a differential binds (its attributed phases plus the owner's canary-planting `victimSetup`): an oracle
+ * whose own roles are other names reads these as its causal anchors, never as its own role tags.
  */
 export const isDiffBoundSlot = (tag: string): tag is keyof DiffCallRecord =>
   Object.hasOwn(DIFF_BOUND_SLOT_KEYS, tag)
@@ -150,7 +142,7 @@ interface DiffPageHop {
   readonly redirectedFrom: string | null
 }
 
-/** The active `kovo.diff` phase of the calling async context: its pages, claimable hop count and page ledger hops. */
+/** The active phase of the calling async context: its pages, claimable hop count and page ledger hops. */
 interface DiffArm {
   readonly phase: PhaseLabel
   readonly pages: KovoPage[]
@@ -169,7 +161,7 @@ interface DiffArm {
 const diffArmStore = new AsyncLocalStorage<DiffArm>()
 
 /**
- * True exactly once per `kovo.diff` `probe` phase: for the FIRST claimable hop prepared in it (a dispatcher hop,
+ * True exactly once per `probe` phase: for the FIRST claimable hop prepared in it (a dispatcher hop,
  * `prove-host-dispatch.ts`, or a state-changing page hop at the WireTap's pre-send hook,
  * `prove-playwright-round-recorder.ts`), the probe hop the host arms its pre-probe negative controls on. Every later
  * hop of the phase (the host's own arm sends included) and every hop outside a probe phase reads `false`.
@@ -183,28 +175,28 @@ export function claimDiffProbeHop(): boolean {
   return true
 }
 
-/** The `kovo.diff` phases whose pages ride a fork of the round jar (the broker's `sessionGroupRole`). */
+/** The phases whose pages ride a fork of the round jar (the broker's `sessionGroupRole`). */
 export type DiffJarForkRole = 'control' | 'probe'
 
 /**
- * The jar fork of a page opened in the calling async context: a `kovo.diff` `control` / `probe` phase's pages ride their
- * own fork of the round jar (`null`: any other phase, or outside every `kovo.diff`: the round jar itself).
+ * The jar fork of a page opened in the calling async context: a `control` / `probe` phase's pages ride their
+ * own fork of the round jar (`null`: any other phase, or outside every phase: the round jar itself).
  */
 export function diffArmJarForkRole(): DiffJarForkRole | null {
   const phase = diffArmStore.getStore()?.phase
   return phase === 'control' || phase === 'probe' ? phase : null
 }
 
-/** Whether the calling async context runs a differential's `probe` phase (`prove-race-probe.ts` diverts a race there). */
+/** Whether the calling async context runs a differential's `probe` phase (`prove-fork-blocks.ts` diverts a race there). */
 export const inDiffProbePhase = (): boolean => diffArmStore.getStore()?.phase === 'probe'
 
-/** A page opened inside a `kovo.diff` phase belongs to that phase and closes when it ends (returned unchanged). */
+/** A page opened inside a phase belongs to that phase and closes when it ends (returned unchanged). */
 export function enrolDiffArmPage(page: KovoPage): KovoPage {
   diffArmStore.getStore()?.pages.push(page)
   return page
 }
 
-/** A cross-site page opened inside a `kovo.diff` phase belongs to that phase and drains/closes when it ends. */
+/** A cross-site page opened inside a phase belongs to that phase and drains/closes when it ends. */
 export function enrolDiffArmCrossSitePage(page: KovoPage, record: CrossSitePageRecord): KovoPage {
   const arm = diffArmStore.getStore()
   if (arm !== undefined) {
@@ -237,7 +229,7 @@ const DIFF_RETURNED_RESPONSES = new WeakMap<object, string | null>()
 
 /**
  * Register a script-facing response and its request's round exchange id (`null`: no ledger row): a live page response
- * (`prove-playwright-page.ts`), or the host response view a `user.fetch()` / `kovo.http` resolves with (the round
+ * (`prove-playwright-page.ts`), or the host response view a `user.fetch()` resolves with (the round
  * sandbox's `frame`).
  */
 export function bindDiffPageResponse(response: object, roundExchangeId: string | null): void {
@@ -271,7 +263,7 @@ export type DiffCrossSitePort =
     }
 
 export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'> {
-  /** Bind recorded exchanges to settlement slots (the round's `kovo.bind`). */
+  /** Bind recorded exchanges to settlement slots (`bindSlotArms`). */
   readonly bind: (slots: ProveSlotMap) => void
   /** The script-visible response view of a recorded exchange of this round. */
   readonly view: (recorded: RecordedProveExchange) => unknown
@@ -298,7 +290,7 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
 const NO_SLOTS: ProveSlotMap = Object.freeze({ single: {}, controls: [] })
 
 const misuse = (problem: string): ProveSandboxApiMisuseError =>
-  new ProveSandboxApiMisuseError(`kovo.diff: ${problem}`, DIFF_USAGE)
+  new ProveSandboxApiMisuseError(`proof phase: ${problem}`, PHASE_USAGE)
 
 /** One finished phase of a differential, with the facts its attribution reads. */
 interface DiffPhaseRun extends PhaseRun {
@@ -321,7 +313,7 @@ export type BrowserArmReceiptOf = (
 ) => BrowserArmReceipt
 
 export const NO_BROWSER_RECEIPT: BrowserArmReceipt = Object.freeze({ kind: 'none' })
-/** A `kovo.diff` arm is always one attributed request. */
+/** A phase outside a browser execution is always one attributed request. */
 const NO_BROWSER_ARM: BrowserArmReceiptOf = () => NO_BROWSER_RECEIPT
 
 /** The one exchange a phase is attributed to (module doc); every refusal fails closed before any bind. */
@@ -441,45 +433,21 @@ async function runDiffPhase(
   }
 }
 
-/**
- * What `kovo.diff` returns: what `setup` returned (`undefined` without one) and each arm's attributed response
- * (`control: null` without a `control` arm).
- */
+/** What a differential returns: what `setup` returned and each arm's attributed response (`control: null` without one). */
 export interface DiffResult {
   readonly setup: unknown
   readonly control: unknown
   readonly probe: unknown
 }
 
-/** `kovo.diff(opts)`: see the module doc. */
-export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffResult> {
-  return raw => {
-    const opts = primitiveOptions(raw, 'diff', DIFF_KEYS, DIFF_USAGE)
-    const optional = (k: (typeof DIFF_KEYS)[number]): ScriptCallback | null => {
-      const fn = opts[k]
-      if (fn === undefined) return null
-      if (typeof fn !== 'function') throw misuse(`${k} must be a function`)
-      return fn as ScriptCallback
-    }
-    const probe = optional('probe')
-    if (probe === null) throw misuse('probe is required')
-    const [setup, control, observe] = [optional('setup'), optional('control'), optional('observe')]
-    countPrimitiveCall(deps, 'diff')
-    // A `kovo.diff` marks no claim, so its phases never reach the round's own ledger.
-    return runDiffArms(deps, newRoundPhaseLedger(), {
-      setup,
-      control,
-      readbacks: observe === null ? NO_READBACKS : { kind: 'observe', observe },
-      probe,
-      browserReceipt: NO_BROWSER_ARM,
-    })
-  }
-}
+/** What an already run `kovo.control` block recorded: its one exchange, or its cross-site pages and their readbacks. */
+export type RanControl = Exclude<ControlOutcome, { readonly kind: 'none' }>
 
 /** The script callbacks of one host-ordered differential: `setup > control? > before? > probe > after?`. */
 export interface DiffArmCallbacks {
   readonly setup: ScriptCallback | null
-  readonly control: ScriptCallback | null
+  /** A thunk to run now, or what an earlier `kovo.control` block recorded (its exchange is already bound). */
+  readonly control: ScriptCallback | RanControl | null
   /** The owner readbacks right around the probe (bound `beforeRead` / `afterRead`). */
   readonly readbacks: PhaseReadbacks
   readonly probe: ScriptCallback
@@ -500,10 +468,23 @@ async function runEnrolledPhase(
   return run
 }
 
+/** One gated phase run on its own, with no hook: every single-phase entry below runs through it. */
+const runPhaseAlone = (
+  deps: KovoDiffDeps,
+  label: 'control' | 'afterRead',
+  fn: ScriptCallback,
+): Promise<DiffPhaseRun> =>
+  runEnrolledPhase(
+    deps,
+    label,
+    () => deps.callScript(fn, [undefined]),
+    () => {},
+    null,
+  )
+
 /**
- * One gated phase run on its own: `kovo.prove`'s `after` thunk behind an already recorded probe, or a `kovo.control`
- * block ahead of the probe. Attributed to its ONE exchange exactly like a `kovo.diff` arm, never bound here (the caller
- * binds it with the probe's slots).
+ * One gated phase run on its own and attributed to its ONE exchange exactly like a differential's arm: a readback around a
+ * `kovo.control` block, or a named control. Never bound here (the caller binds it).
  */
 export function runDiffPhaseAlone(
   deps: KovoDiffDeps,
@@ -512,18 +493,25 @@ export function runDiffPhaseAlone(
   browserReceipt: BrowserArmReceiptOf = NO_BROWSER_ARM,
 ): Promise<RecordedProveExchange> {
   return deps.gate(async () =>
-    attributedExchange(
-      label,
-      await runEnrolledPhase(
-        deps,
-        label,
-        () => deps.callScript(fn, [undefined]),
-        () => {},
-        null,
-      ),
-      browserReceipt,
-    ),
+    attributedExchange(label, await runPhaseAlone(deps, label, fn), browserReceipt),
   )
+}
+
+/** One gated `kovo.control` block: its attributed exchange, or the cross-site pages it opened (closed and enrolled). */
+export function runControlAlone(
+  deps: KovoDiffDeps,
+  fn: ScriptCallback,
+  browserReceipt: BrowserArmReceiptOf,
+): Promise<
+  | Extract<RanControl, { readonly kind: 'exchange' }>
+  | { readonly kind: 'cross_site'; readonly pages: readonly CrossSitePageRecord[] }
+> {
+  return deps.gate(async () => {
+    const run = await runPhaseAlone(deps, 'control', fn)
+    return run.crossSitePages.length > 0
+      ? { kind: 'cross_site', pages: run.crossSitePages }
+      : { kind: 'exchange', exchange: attributedExchange('control', run, browserReceipt) }
+  })
 }
 
 /** Run one differential's phases in host order (module doc), binding each attributed exchange. */
@@ -577,8 +565,10 @@ export function runDiffArms(
     const controlled =
       control === null
         ? NO_CONTROL
-        : await runControlPhase(spine, control, readbacks, crossSiteOpen)
-    if (controlled.kind === 'exchange') {
+        : typeof control === 'function'
+          ? await runControlPhase(spine, control, readbacks, crossSiteOpen)
+          : control
+    if (typeof control === 'function' && controlled.kind === 'exchange') {
       staged = { ...staged, controls: [controlled.exchange.exchangeId] }
       await deps.afterControl(controlled.exchange)
     }

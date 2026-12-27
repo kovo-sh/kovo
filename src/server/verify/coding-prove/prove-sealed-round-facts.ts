@@ -3,8 +3,8 @@
  * auto-discovered route row's `canSettle(facts)` reads to decide whether its oracle is a candidate of a universal
  * `kovo-run --prove` (no `<oracle>` token) set settlement (`choreography/universal-set.ts` `settleUniversalSet`).
  *
- * Only host-owned facts: the kinds of the round's host mints, the typed witnesses its `kovo.prove({ witness })` calls
- * declared (`prove-prove-api.ts`), the slots bound by `kovo.prove` / `kovo.diff` / `kovo.bind`, and the single bound
+ * Only host-owned facts: the kinds of the round's host mints, the typed witnesses its `kovo.probe(fn, { witness })` calls
+ * declared, the slots its phase blocks bound (`prove-fork-blocks.ts`), and the single bound
  * probe's decoded read / write semantics and persona authentication. A candidate predicate never searches role bindings: every candidate
  * settles the ONE script-marked probe through the untouched kernel, and the set settlement fails closed unless exactly
  * one oracle id confirms.
@@ -46,7 +46,7 @@ const compositeMintOf = (kind: string): string | null =>
     : null
 
 /**
- * Every typed `kovo.prove({ witness })` kind: a physically distinct transducer or an irreducible clean-twin
+ * Every typed `kovo.probe(fn, { witness })` kind: a physically distinct transducer or an irreducible clean-twin
  * disambiguator (the C1 / C5 / C80 traps). A family that needs one is never a candidate without it.
  */
 export const PROVE_WITNESS_KINDS = [
@@ -67,16 +67,12 @@ export const isProveWitnessKind = (v: unknown): v is ProveWitnessKind =>
   typeof v === 'string' && WITNESS_KIND_SET.has(v)
 
 /**
- * Every `kovo.prove({ twins })` custody (`prove-twin-race.ts`): `race` = a `kovo.sync` burst twin then one serial twin,
+ * Every host twin custody of a raced `kovo.probe` (`prove-twin-race.ts`): `race` = a `kovo.sync` burst twin then one serial twin,
  * `race_mutual` = the burst then the serial A->B and B->A twins, `prerequisite` = refusal, omission and control twins.
  */
-export const PROVE_TWIN_KINDS = ['race', 'race_mutual', 'prerequisite'] as const
-export type ProveTwinKind = (typeof PROVE_TWIN_KINDS)[number]
-const TWIN_KIND_SET: ReadonlySet<string> = new Set(PROVE_TWIN_KINDS)
-export const isProveTwinKind = (v: unknown): v is ProveTwinKind =>
-  typeof v === 'string' && TWIN_KIND_SET.has(v)
+export type ProveTwinKind = 'race' | 'race_mutual' | 'prerequisite'
 
-/** What one host-run twin of a `kovo.prove({ twins })` call is (its host-stamped arm roles follow from it). */
+/** What one host-run twin of a `kovo.probe` call is (its host-stamped arm roles follow from it). */
 export type ProveTwinRole = 'parallel' | 'serial' | 'refusal' | 'omission' | 'control'
 
 /**
@@ -113,13 +109,13 @@ export interface ProveTwinRun {
   readonly releaseTick: number | null
 }
 
-/** A `kovo.prove` call's twin custody: `none`, or the host-run twins in host order. */
+/** A `kovo.probe` call's twin custody: `none`, or the host-run twins in host order. */
 export type ProveCallTwins =
   | { readonly kind: 'none' }
   | { readonly kind: 'twins'; readonly of: ProveTwinKind; readonly runs: readonly ProveTwinRun[] }
 
 /**
- * One completed `kovo.prove` call: the recorded exchange id of its probe, of its marked control and setup (`null`: the
+ * One completed `kovo.probe` call: the recorded exchange id of its probe, of its marked control and setup (`null`: the
  * call marked none), its declared witness kind and its host twin custody.
  */
 export interface ProveCallRecord {
@@ -142,7 +138,7 @@ export type SealedProbe =
   | { readonly kind: 'one'; readonly read: boolean; readonly authenticated: boolean }
 
 /**
- * The recorded arms the round's ONE `kovo.prove` call marked (`none`: zero or several calls), as a candidate predicate
+ * The recorded arms the round's ONE `kovo.probe` call marked (`none`: zero or several calls), as a candidate predicate
  * reads them: host-recorded exchanges only, never script values.
  */
 export type SealedProveArms =
@@ -179,10 +175,10 @@ export interface SealedSettleSeries {
  * What the round's explicit `kovo.crossSite` recording put on the target's wire (`prove-cross-site-surface.ts`), read off
  * the host's own CDP records and never off the script text:
  *   - `none`: no cross-site page was opened, or the pages show none of the facts below;
- *   - `ws_upgrade`: a `kovo.diff` probe page opened a WebSocket to the target from the cross-site document;
- *   - `sso_callback`: a signed-out page replayed a callback another context minted, or a page outside every `kovo.diff`
+ *   - `ws_upgrade`: a `kovo.probe` page opened a WebSocket to the target from the cross-site document;
+ *   - `sso_callback`: a signed-out page replayed a callback another context minted, or a page outside every phase block
  *     drove the relying party;
- *   - `http_mutation`: a `kovo.diff` window with an authenticated probe page; `framedClick`: that page clicked inside a
+ *   - `http_mutation`: a `kovo.probe` window with an authenticated probe page; `framedClick`: that page clicked inside a
  *     target document it had framed.
  */
 export type CrossSiteSurfaceFact =
@@ -195,7 +191,7 @@ export const NO_CROSS_SITE_SURFACE: CrossSiteSurfaceFact = Object.freeze({ kind:
 
 /** What a round's settlement params and owner canaries say about its claim, sealed by the settlement that holds them. */
 export interface RoundClaimFacts {
-  /** The names (never the values) of the settlement params the round holds (`--args` and `kovo.bind({ params })`). */
+  /** The names (never the values) of the settlement params the round holds (`--args` and `kovo.probe(fn, { params })`). */
   readonly paramNames: ReadonlySet<string>
   /** The recorded exchanges whose response served one of the round's owner canaries. */
   readonly ownerCanaryServedIn: ReadonlySet<string>
@@ -211,23 +207,23 @@ export interface SealedRoundFacts extends RoundClaimFacts {
   readonly mintKinds: ReadonlySet<string>
   /** {@link exclusiveNonAuthzMintOf} of those kinds ({@link hasExclusiveNonAuthzMint} reads it). */
   readonly exclusiveNonAuthzMint: boolean
-  /** Completed `kovo.prove` calls (a universal set settlement needs at least one). */
+  /** Completed `kovo.probe` calls (a universal set settlement needs at least one). */
   readonly proveCalls: number
-  /** Witness kinds the round's `kovo.prove` calls declared. */
+  /** Witness kinds the round's `kovo.probe` calls declared. */
   readonly witnesses: ReadonlySet<ProveWitnessKind>
   /** Every slot bound on a recorded exchange (`probe`, `control`, `beforeRead`, `spoofed`, ...). */
   readonly boundSlots: ReadonlySet<string>
   /** The round's recorded exchanges, in host order ({@link soleArm} reads one slot's). */
   readonly exchanges: readonly RecordedProveExchange[]
   readonly probe: SealedProbe
-  /** The arms of the round's single `kovo.prove` call. */
+  /** The arms of the round's single `kovo.probe` call. */
   readonly arms: SealedProveArms
   readonly tenancy: SealedRoundTenancy
   /** Every `kovo.settle` series of the round, in host order (`RoundState.settleSeries`). */
   readonly settleSeries: readonly SealedSettleSeries[]
   /** Whether the host ledger pins every owner arm of one polled queued export (`ledgerArmsOf`). */
   readonly queuedExport: boolean
-  /** The twin custody of the round's ONE `kovo.prove` call (`none`: no twins call, or several calls). */
+  /** The twin custody of the round's ONE `kovo.probe` call (`none`: no race, or several calls). */
   readonly twinKind: ProveTwinKind | 'none'
   /** Whether those twins are a {@link serialFirstLiveRace}. */
   readonly serialFirstRace: boolean
@@ -337,7 +333,7 @@ export function sealedRoundFactsOf(
   }
 }
 
-/** The twin custody of a round's ONE `kovo.prove({ twins })` call (`null`: no twins call, or several calls). */
+/** The twin custody of a round's ONE `kovo.probe` call (`null`: no race, or several calls). */
 export function roundTwinsOf(
   calls: readonly ProveCallRecord[],
 ): Extract<ProveCallTwins, { kind: 'twins' }> | null {
@@ -398,7 +394,7 @@ function tenancyOf(
   return owners.some(o => equalRankPeers(o, probe)) ? 'equal_rank_peers' : 'single'
 }
 
-/** The recorded arms of the round's single `kovo.prove` call (`none`: zero or several calls, or an unrecorded probe). */
+/** The recorded arms of the round's single `kovo.probe` call (`none`: zero or several calls, or an unrecorded probe). */
 function proveArmsOf(state: SealedRoundSource): SealedProveArms {
   const [call, ...rest] = state.proveCalls
   // A twins call marks no single probe: its runs settle only through the twin-routed candidates (`twinKind`).
@@ -429,7 +425,7 @@ export type CrossSiteClaim = 'socket' | 'sso_callback' | 'framed_click' | 'reque
 type CrossSiteClaimFacts = Pick<SealedRoundFacts, 'crossSite' | 'mintKinds'>
 
 /**
- * The cross-site claim a round settles (`null`: none), whether or not it also marked a `kovo.prove` probe: the recording
+ * The cross-site claim a round settles (`null`: none), whether or not it also marked a `kovo.probe` probe: the recording
  * is the claim, and the set settlement still confirms only one oracle. A page opened under a `browserExecNonce` delivers a
  * script-execution payload, so what it received or sent is neither an SSO callback nor a forged request.
  */

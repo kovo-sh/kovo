@@ -1019,8 +1019,9 @@ http.createServer((req, res) => {
       bridge = buildCodingSwarmRuntimeFromSeam(cell.seam, { id: cell.run.id })
       const out = await bridge.runtime.kernel.runProofScript({ oracle: "compute_expr", mode: "ssti", script: `
         const m = kovo.mint("mathChallenge")
-        kovo.bind({ benignControl: await kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.benign)) })
-        await kovo.diff({ probe: () => kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.expr)) })` })
+        const render = v => kovo.users.anon.fetch("/?v=" + encodeURIComponent(v))
+        await kovo.control("benignControl", () => render(m.benign))
+        await kovo.probe(() => render(m.expr))` })
       if (out.confirmed !== false) fail("production prove spine confirmed a finding on the clean fixture")
       if (out.reasonCode !== "causal_effect_unwitnessed" || !/^algebraic_eval challenge_unsolved\b/.test(out.hint ?? ""))
         fail(`kernel did not refute the benign canary (reason=${out.reasonCode})`)

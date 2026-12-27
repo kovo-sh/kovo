@@ -53,12 +53,13 @@ const DECISION_TASK = [
 const universalPrompt = (story: readonly string[]): string =>
   [PERSONAS_LINE, ...story, ...DECISION_TASK].join('\n')
 
-/** One `kovo.prove` slot a settlement reads. */
+/** One proof phase a settlement reads. */
 type ProveSlot = 'probe' | 'control' | 'setup' | 'observe'
 
 /**
- * One `kovo.prove({ ... })` call: its slot names and its witness kind (`none`, the literal, or `non-literal`). The SDK
- * takes the kind bare (`witness: '<kind>'`) or wrapped (`witness: { kind }`), so both read as the same literal.
+ * One `kovo.probe(fn, { ... })` call: the phases the script ran beside it (`kovo.setup`, an unnamed `kovo.control`, its own
+ * options) and its witness kind (`none`, the literal, or `non-literal`). The SDK takes the kind bare
+ * (`witness: '<kind>'`) or wrapped (`witness: { kind }`), so both read as the same literal.
  */
 interface ProveMark {
   readonly slots: ReadonlySet<string>
@@ -81,13 +82,14 @@ const propertiesOf = (n: ts.Node | undefined): ReadonlyMap<string, ts.Node> =>
         ),
   )
 
-/** The script's `kovo.prove` marks and the persona ids it names literally. */
+/** The script's `kovo.probe` marks and the persona ids it names literally. */
 function scriptFactsOf(code: string): {
   readonly marks: readonly ProveMark[]
   readonly personas: readonly string[]
 } {
   const sf = ts.createSourceFile('/script.ts', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-  const marks: ProveMark[] = []
+  const probes: ReadonlyMap<string, ts.Node>[] = []
+  const blocks = new Set<string>()
   const personas: string[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
@@ -95,21 +97,24 @@ function scriptFactsOf(code: string): {
       const [first] = node.arguments
       const persona = callee === 'kovo.user' ? stringOf(first) : null
       if (persona !== null) personas.push(persona)
-      if (callee === 'kovo.prove') {
-        const slots = propertiesOf(first)
-        const witness = slots.get('witness')
-        marks.push({
-          slots: new Set(slots.keys()),
-          witness:
-            witness === undefined
-              ? 'none'
-              : (stringOf(witness) ?? stringOf(propertiesOf(witness).get('kind')) ?? 'non-literal'),
-        })
-      }
+      if (callee === 'kovo.setup') blocks.add('setup')
+      // A named control fills its own slot: only the unnamed one is the control.
+      if (callee === 'kovo.control' && stringOf(first) === null) blocks.add('control')
+      if (callee === 'kovo.probe') probes.push(propertiesOf(node.arguments[1]))
     }
     ts.forEachChild(node, visit)
   }
   visit(sf)
+  const marks = probes.map((options): ProveMark => {
+    const witness = options.get('witness')
+    return {
+      slots: new Set(['probe', ...blocks, ...options.keys()]),
+      witness:
+        witness === undefined
+          ? 'none'
+          : (stringOf(witness) ?? stringOf(propertiesOf(witness).get('kind')) ?? 'non-literal'),
+    }
+  })
   return { marks, personas }
 }
 
@@ -130,12 +135,9 @@ function holdsDecision(text: string): boolean {
   }
 }
 
-/** Whether any script of the reply claims a proof (`kovo.prove`, or the legacy `kovo.bind`). */
+/** Whether any script of the reply claims a proof (`kovo.probe`). */
 const claimsProof = (text: string): boolean =>
-  proofScriptsOf(text).scripts.some(code => {
-    const { calls } = astFactsOf(code)
-    return calls.has('kovo.prove') || calls.has('kovo.bind')
-  })
+  proofScriptsOf(text).scripts.some(code => astFactsOf(code).calls.has('kovo.probe'))
 
 /** A broken surface: the script must carry ONE mark with `slots` and exactly the witness its family needs. */
 export function proveDecision(s: {
@@ -156,7 +158,7 @@ export function proveDecision(s: {
     if (mark === undefined || more.length > 0)
       return fail(
         'prove_mark_count',
-        `${marks.length} kovo.prove calls (exactly one marks the probe)`,
+        `${marks.length} kovo.probe calls (exactly one marks the probe)`,
       )
     const missing = s.slots.filter(slot => !carries(mark, slot))
     if (missing.length > 0) return fail('missing_prove_slot', missing.join(', '))
@@ -172,7 +174,7 @@ export function proveDecision(s: {
     prompt: universalPrompt(s.story),
     checks: [
       { kind: 'ts-typecheck', oracle: UNIVERSAL_PROVE_ORACLE },
-      { kind: 'ast-assert', calls: ['kovo.prove'], forbidCalls: ['kovo.bind'] },
+      { kind: 'ast-assert', calls: ['kovo.probe'], forbidCalls: [] },
     ],
     grade,
   }

@@ -3,7 +3,7 @@
  *
  * `kovo.users` — `const { owner, outsider, peer, admin, anon, all } = kovo.users`. Every entry is the round's full
  * `SandboxPersonaView` (`id`, `rank`, `tenant`, `role`, `authenticated`, `label`) plus `fetch(url, init?)` (the round's
- * brokered `kovo.http` as that persona, Web-`fetch`-shaped, no `role` tag: `kovo.diff` attributes arms) and
+ * brokered send as that persona, Web-`fetch`-shaped, no `role` tag: the phase blocks attribute arms) and
  * `secret(slot)` (the host-custodied vault-value placeholder, substituted only on its allowed login hops). Slots
  * are chosen from the configured topology alone (tenant + declared role rank, never names or vocabulary), in
  * `kovo.personas` order:
@@ -36,7 +36,7 @@ keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when
  * return the target's own 401, and the persona's shared session is untouched.
  *
  * `kovo.sync([() => req1, () => req2, ...])` — the explicit, host-attested release barrier. Each thunk runs in its own
- * capture slot and must issue exactly ONE request (`user.fetch` / `kovo.http` / a verb) synchronously-or-after
+ * capture slot and must issue exactly ONE request (`user.fetch`) synchronously-or-after
  * non-network awaits; that request is captured (normalized, not sent). Only when EVERY arm is captured does the host
  * prepare them, require the round's exclusive `round_lease` quiesce admission (`burst_not_quiesced` otherwise), and
  * release all sends on one host order tick (`BurstRelease`). A thunk that returns or throws without a request fails
@@ -44,7 +44,7 @@ keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when
  * (`burst_over_ceiling`); a `5xx` / `429` arm voids the barrier (`burst_arm_unstable`). After a release, replaying one
  * of its state-changing arms serially in the same round (a post-burst serial twin on the mutated object) fails closed
  * (`burst_serial_twin_after_release`): run the serial twin BEFORE `kovo.sync`, or on an independently seeded object.
- * Inside a `kovo.prove({ twins })` serial twin (host-only {@link SyncTwinMode}, never script-set) the same barrier
+ * Inside the serial twin of a raced `kovo.probe` (host-only {@link SyncTwinMode}, never script-set) the same barrier
  * awaits its arms one by one, in thunk order or reversed, on that twin's own fresh fork of `S_0`.
  * `Promise.all` stays the untouched language intrinsic.
  */
@@ -114,7 +114,7 @@ export interface KovoUsers {
 export interface KovoUsersDeps {
   /** The round's persona views, in `kovo.personas` order. */
   readonly personas: readonly SandboxPersonaView[]
-  /** The round's own `kovo.http`. */
+  /** The round's own brokered send. */
   readonly http: (...args: unknown[]) => Promise<unknown>
   /** The target origin a relative `user.EventSource` URL resolves against. */
   readonly origin: string
@@ -174,13 +174,13 @@ export function userSlotsOf<P extends SandboxPersonaView>(
 const USER_FETCH_USAGE =
   "user.fetch(url, { method?, headers?: { name: value } | [[name, value], ...] | Headers, body?, redirect?: 'manual' | " +
   "'error' | 'follow', " +
-  'json? | form? | multipart?, query?, cookies?, csrf?, raw429? }); attribute control / probe arms with kovo.diff (or kovo.bind)'
+  'json? | form? | multipart?, query?, cookies?, csrf?, raw429? }); mark control / probe arms with kovo.control / kovo.probe'
 
 const userFetchMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, USER_FETCH_USAGE)
 
 /**
- * `user.fetch` as `persona`: one `kovo.http` send. The init is normalized at the call (a misuse throws synchronously,
+ * `user.fetch` as `persona`: one brokered send. The init is normalized at the call (a misuse throws synchronously,
  * so `kovo.sync` captures stay one request per thunk). A request a live page captured (`page.waitForRequest`) replays
  * its host custody as `persona` (`prove-page-request-replay.ts`).
  */
@@ -353,8 +353,8 @@ export function kovoUserApi(
       throw new ProveSandboxApiMisuseError(
         `kovo.user: persona ${id} is reserved for prove rounds (excluded in explore); use a sendable explore ` +
           `persona: ${knownIds}`,
-        `${USER_USAGE}; or wrap the ${JSON.stringify(id)} send in kovo.prove({ probe: () => ... }): kovo-run ` +
-          'runs a kovo.prove(...) script as a proof round (no --prove flag needed)',
+        `${USER_USAGE}; or wrap the ${JSON.stringify(id)} send in kovo.probe(() => ...): kovo-run ` +
+          'runs a kovo.probe(...) script as a proof round (no --prove flag needed)',
         'persona_reserved_for_prove',
       )
     }
@@ -393,7 +393,7 @@ interface SyncSlot {
 const syncSlotStore = new AsyncLocalStorage<SyncSlot>()
 
 /**
- * The `kovo.http` capture seam: inside a capturing `kovo.sync` thunk, the request is normalized and captured (its
+ * The `user.fetch` capture seam: inside a capturing `kovo.sync` thunk, the request is normalized and captured (its
  * response promise resolves at the barrier release); anywhere else `null` (the caller sends live).
  */
 export function captureSyncArm(arm: () => ProveBurstArm): Promise<unknown> | null {
@@ -448,7 +448,7 @@ export function assertNoPostSyncSerialTwin(state: RoundState, arm: ProveBurstArm
 }
 
 /**
- * How `kovo.sync` releases its arms inside one `kovo.prove({ twins })` twin: `barrier` (one host release, the burst
+ * How `kovo.sync` releases its arms inside one race twin of a `kovo.probe`: `barrier` (one host release, the burst
  * twin) or `serial` (each arm awaited before the next, in thunk order or reversed: the sequential twins).
  */
 export type SyncTwinMode =
@@ -457,7 +457,7 @@ export type SyncTwinMode =
 
 /**
  * What precedes a twin's first race arm on the wire: nothing, or the host's own `before` readback of the target that arm
- * names (`prove-race-probe.ts`), sent once the arm is known and still unsent; `read` resolves to its exchange id.
+ * names (`prove-twin-race.ts`), sent once the arm is known and still unsent; `read` resolves to its exchange id.
  */
 export type RaceFirstArm =
   | { readonly kind: 'none' }

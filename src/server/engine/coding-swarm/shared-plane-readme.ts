@@ -56,7 +56,8 @@ const B = S(SHARED_BUNDLES_SUBDIR)
 const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   {
     path: S(WIRE_INDEX_FILE),
-    writer: 'every kovo.browser visit (WireTap), one line per captured XHR / fetch frame',
+    writer:
+      'every explore page a user.newPage() opened (WireTap), one line per captured XHR / fetch frame',
     schema:
       '{ts, persona, method, url, status, operationKey, transport, requestHeaders, requestBody?, visit, line}',
     oneLiner: `jq -c 'select(.status < 300) | [.method, .url, .persona]' ${S(WIRE_INDEX_FILE)}`,

@@ -56,7 +56,7 @@ const ARCHIVE_DECLARATIONS = [
   '  readonly data: string | ArrayBuffer | ArrayBufferView | Blob',
   '}',
   docComment([
-    'Archive bytes for a `kovo.http` upload (e.g. `new Blob([archive.zip(entries)])` in a `FormData`). An archive',
+    'Archive bytes for a `user.fetch` upload (e.g. `new Blob([archive.zip(entries)])` in a `FormData`). An archive',
     'over the request body bound throws `request_body_too_large`.',
   ]),
   'interface KovoArchive {',
@@ -111,7 +111,7 @@ function sdkDts(personaIds: string): string {
       'A script calling `kovo.probe(...)` is a proof (two fresh isolated rounds, no flag needed); `--oracle <o>`',
       '(o = `KovoOracleName`, `--mode` = `KovoProveMode`) names one oracle family; any other script explores once.',
       'Write a proof as `kovo.setup` / `kovo.control` / `kovo.probe` blocks over `user.fetch` and `user.newPage()`;',
-      '`kovo.bind` and the `@deprecated` members serve the oracle modes whose example names them.',
+      "`kovo.control('<slot>', fn)` fills the settlement slots an oracle mode names.",
       'Runnable proof scripts per OWASP Top 10 class / oracle: /kovo-sdk/examples/index.md.',
     ]),
     'export {}',
@@ -148,7 +148,7 @@ function sdkDts(personaIds: string): string {
     '}',
     '',
     docComment([
-      "Settlement slots the host reads (`kovo.diff` arms, `kovo.bind({ <slot>: res })`). Each oracle mode's slots and docs:",
+      "Settlement slots the host reads (`kovo.control('<slot>', fn)`; `kovo.probe` fills `probe`). Each oracle mode's slots and docs:",
       `the "Slots" section of /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md. Tags no oracle mode reads:`,
       ...Object.entries(SDK_SURFACE_SPEC.exchangeRoles)
         .filter(([role]) => !REGISTRY_ROLES.has(role))

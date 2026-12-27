@@ -16,8 +16,9 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'auth_bypass_client_identity client_supplied_identity | +anon | control probe',
-      ex: `kovo.bind({ control: await kovo.http('anonymous', '/fixture-a/admin') })
-await kovo.diff({ probe: () => kovo.http('anonymous', '/fixture-a/admin', { headers: { 'X-User-Id': '1' } }) })`,
+      ex: `const { anon } = kovo.users
+await kovo.control(() => anon.fetch('/fixture-a/admin'))
+await kovo.probe(() => anon.fetch('/fixture-a/admin', { headers: { 'X-User-Id': '1' } }))`,
     },
   ],
   menuRank: 230,

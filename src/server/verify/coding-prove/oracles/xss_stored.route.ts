@@ -17,7 +17,7 @@ export const spec: RouteRow = {
   summary:
     'A planted host-minted sink nonce executes in an attested browser navigation; its clean twin does not.',
   note:
-    'The oracle name (or kovo.bind({ params: { vulnClass } })) is the xss class. ' +
+    'The oracle name (or the vulnClass param) is the xss class. ' +
     'Only markup that EXECUTES __kovoAttestExecution(<handle>) when it renders attests; reflected text never ' +
     "does. Visit several views; fit the sanitizer's parse context; a 500 = a length ceiling. " +
     'xss_reflected / xss_dom plant nothing: the probe URL / fragment carries the payload, else it is ' +

@@ -1,33 +1,52 @@
 /**
  * Phase blocks of one proof round (`layer: verify`): `kovo.setup(fn)`, `kovo.control([slot,] fn, opts?)` and
- * `kovo.probe(fn, opts?)`.
+ * `kovo.probe(fn, opts?)`, the one way a script marks a proof.
  *
  *   const id = await kovo.setup(async () => (await (await owner.fetch('/notes', init)).json()).id)
  *   await kovo.control(() => owner.fetch('/notes/' + id))
  *   await kovo.probe(() => outsider.fetch('/notes/' + id), { observe: () => owner.fetch('/notes/' + id) })
  *
  * Each block runs when the script calls it, in order `setup* < control < probe`, on the round's ONE fork: every exchange
- * stays in one state universe. The blocks only remember what they recorded and lower into the engine `kovo.prove` runs on:
+ * stays in one state universe. The host settles the round through the one oracle its sealed facts admit
+ * (`prove-host-settlement.ts`). Never a verdict, never a forged or re-sent exchange: every arm is a recorded round
+ * exchange the untouched kernel judges.
  *
  *   - `setup` runs its thunk now and registers it, so a race can re-run it on each twin's own fork. Its value is
  *     returned, and handed to every later thunk. It may repeat: the LAST value is the one handed on, a race re-runs every
  *     setup in order, and the one owner-canary write of all of them (else the last one's one request) is the marked setup.
- *   - `control` runs as a `kovo.diff` control phase (`runDiffPhaseAlone`): one attributed request, or page visits alone in
- *     a round holding a sink nonce. The unnamed one is THE control. A named one, `kovo.control('recheck', fn)`, fills that
- *     one `kovo.bind` slot instead and has no place in the order above: an attacker's `commit` precedes the setup, a
- *     `recheck` follows the probe, and the kernel judges the host order of the bound slots. `observe` is read right
- *     before and after the control; those two reads are recorded and fill no slot.
- *   - `probe` is one `kovo.prove` call over the recorded setup and control. A probe that calls `kovo.sync([...])` runs as
- *     a burst twin and its serial twins (`runMetRace`), each on the fresh state its own run of the setup created.
- *     `raw429: true` sends every request of the phase, its owner reads included, as a rate-limit probe hop.
+ *     Only an owner-canary write binds `victimSetup`; any other setup stays unbound preparation the call record keeps.
+ *   - `control` runs as one phase of the differential engine (`prove-diff.ts`): one attributed request, page visits alone
+ *     in a round holding a sink nonce, or `kovo.crossSite` pages. The unnamed one is THE control. A named one,
+ *     `kovo.control('recheck', fn)`, fills that one settlement slot instead and has no place in the order above: an
+ *     attacker's `commit` precedes the setup, a `recheck` follows the probe, and the kernel judges the host order of the
+ *     bound slots. `observe` is read right before and after the control; those two reads fill no slot (a cross-site
+ *     control's are its window's own bracket).
+ *   - `probe` marks the ONE judged request. Its thunk runs as `before? < probe < after?`: `observe` marks both readbacks at
+ *     once, so it never combines with `before` / `after`; a recorded `before` must already be sent. `params` are the
+ *     settlement params (an object, or a thunk of the setup value). `witness` names a physically distinct transducer or an
+ *     irreducible clean-twin disambiguator (`PROVE_WITNESS_KINDS`): a witness-gated family is never a universal candidate
+ *     without it. `raw429: true` sends every request of the phase, its owner reads included, as a rate-limit probe hop.
+ *   - A probe that opens `kovo.crossSite` pages needs a control that did too: the host records both windows, and their
+ *     claim is read off the CDP facts alone (`prove-cross-site-surface.ts`), so the call marks no exchange.
+ *   - A probe that calls `kovo.sync([...])` is a race, never one attributed request. The host learns that only when the
+ *     thunk runs ({@link watchRaceProbe}): the barrier is refused BEFORE any arm is prepared or sent, and the same thunks
+ *     run as a burst twin and its serial twins (`runMetRace`), each on the fresh state its own run of the setup created.
  *
  * Refused as `sandbox_api_misuse`, and the refusal stands for the rest of the script even when the script caught it: a
  * block out of order or not awaited, a `browserExecNonce` sent inside `setup` / `control` (the clean twin would run the
  * probe's payload), a control name that is no slot, and `kovo.control` beside a `kovo.sync` probe, on either side of it
  * (its serial twin is the control).
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { browserExecArmReceiptOf } from './prove-causal-browser-exec-producer.ts'
-import { runDiffPhaseAlone } from './prove-diff.ts'
+import {
+  inDiffProbePhase,
+  type KovoDiffDeps,
+  type RanControl,
+  runControlAlone,
+  runDiffArms,
+  runDiffPhaseAlone,
+} from './prove-diff.ts'
 import {
   countPrimitiveCall,
   primitiveOptions,
@@ -35,18 +54,26 @@ import {
   type ScriptCallback,
 } from './prove-exchange-scope.ts'
 import { isNamedControlSlot } from './prove-explicit-binding-keys.ts'
-import {
-  kovoProveApi,
-  type KovoProveDeps,
-  NO_REGISTERED_SETUP,
-  type ProveResult,
-  type RegisteredSetup,
-} from './prove-prove-api.ts'
-import { scriptRunMarkOf } from './prove-race-pass-sign-ins.ts'
+import { exchangeIdOf, indexOfRecorded } from './prove-explicit-bindings.ts'
+import { differentialOf } from './prove-phase-ledger.ts'
+import { NO_READBACKS, type PhaseReadbacks } from './prove-phase-runner.ts'
+import { type ScriptRunMark, scriptRunMarkOf } from './prove-race-pass-sign-ins.ts'
 import { withRaw429Hops } from './prove-rate-limit-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import { runPassSetup } from './prove-twin-race.ts'
+import {
+  isProveWitnessKind,
+  PROVE_WITNESS_KINDS,
+  type ProveCallRecord,
+} from './prove-sealed-round-facts.ts'
+import {
+  raceMisuse,
+  runMetRace,
+  runPassSetup,
+  type TwinProveDeps,
+  type TwinProveOutcome,
+  type TwinReadbacks,
+} from './prove-twin-race.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
 const BLOCKS_USAGE =
@@ -63,12 +90,40 @@ const PROBE_KEYS = ['observe', 'before', 'after', 'witness', 'params', 'raw429']
 const DEFAULT_CONTROL = 'control'
 
 const BESIDE_RACE =
-  '`kovo.sync` runs a serial replay fork as control automatically — omit `kovo.control`'
+  '`kovo.sync` runs a serial replay fork as control automatically — omit `kovo.control` (drop control)'
+
+/** The round ports the blocks run on. */
+export interface KovoProveDeps {
+  /** The round's differential engine. */
+  readonly diff: KovoDiffDeps
+  /** The round's recorded exchanges (host order), read to resolve a recorded arm. */
+  readonly exchanges: () => readonly RecordedProveExchange[]
+  /** Plaintexts of the round's host-minted canaries. */
+  readonly canaries: () => readonly string[]
+  /** Receives every completed probe (after its slots are bound). */
+  readonly record: (call: ProveCallRecord) => void
+  /** The round's host twin custody ports (`runMetRace`). */
+  readonly twins: TwinProveDeps
+}
 
 export interface KovoPhaseBlocksDeps {
-  /** The round's `kovo.prove` dependencies: the blocks run on that one engine. */
-  readonly prove: Omit<KovoProveDeps, 'registeredSetup'>
+  readonly prove: KovoProveDeps
 }
+
+/** What `kovo.probe` returns: the response view of each marked arm (`null`: arm not marked). */
+interface ProveResult {
+  readonly probe: unknown
+  readonly control: unknown
+  readonly before: unknown
+  readonly after: unknown
+}
+
+/** A setup block that already ran, and the round as it stood before it ran (each race twin starts from there). */
+type RegisteredSetup =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'block'; readonly fn: ScriptCallback; readonly mark: ScriptRunMark }
+
+const NO_REGISTERED_SETUP: RegisteredSetup = Object.freeze({ kind: 'none' })
 
 export interface KovoPhaseBlocksApi {
   readonly setup: (fn: unknown) => Promise<unknown>
@@ -97,7 +152,7 @@ interface ScriptPass {
   setupValue: unknown
   planted: readonly RecordedProveExchange[]
   sole: RecordedProveExchange | null
-  readonly controls: Map<string, RecordedProveExchange>
+  readonly controls: Map<string, RanControl>
   /** Whether the probe ran as race twins. */
   isRace: boolean
 }
@@ -114,6 +169,257 @@ const misuse = (block: BlockPhase, problem: string): ProveSandboxApiMisuseError 
 function thunkOf(block: BlockPhase, fn: unknown): ScriptCallback {
   if (typeof fn !== 'function') throw misuse(block, 'expected a function')
   return fn as ScriptCallback
+}
+
+interface RaceWatch {
+  diverted: boolean
+}
+const raceWatchStore = new AsyncLocalStorage<RaceWatch>()
+
+/** What a watched probe was: its own result, or a race the host has yet to run as twins. */
+type WatchedProbe<T> = { readonly kind: 'settled'; readonly value: T } | { readonly kind: 'race' }
+
+/** Run one probe; a `kovo.sync` in its probe phase turns the call into a `race` (nothing sent). */
+async function watchRaceProbe<T>(body: () => Promise<T>): Promise<WatchedProbe<T>> {
+  const watch: RaceWatch = { diverted: false }
+  try {
+    const value = await raceWatchStore.run(watch, body)
+    // A script that swallowed the diversion still raced: its probe thunk is re-run as twins, never read as settled.
+    return watch.diverted ? { kind: 'race' } : { kind: 'settled', value }
+  } catch (err) {
+    if (watch.diverted) return { kind: 'race' }
+    throw err
+  }
+}
+
+/** The `kovo.sync` seam: inside a watched probe phase the barrier is diverted to the host's twins (it never sends). */
+export function divertRaceProbe(): void {
+  const watch = raceWatchStore.getStore()
+  if (watch === undefined || !inDiffProbePhase()) return
+  watch.diverted = true
+  throw raceMisuse('the host re-runs this kovo.sync probe as a burst twin and a serial twin')
+}
+
+function witnessOf(raw: unknown): ProveCallRecord['witness'] {
+  if (raw === undefined) return { kind: 'none' }
+  // The bare kind string is the `{ kind }` shorthand: no witness kind carries a structured field.
+  if (typeof raw === 'string') {
+    if (!isProveWitnessKind(raw))
+      throw misuse(
+        'probe',
+        `witness '${raw}' is not a witness kind: one of ${PROVE_WITNESS_KINDS.join(', ')}`,
+      )
+    return { kind: 'declared', of: raw }
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+    throw misuse('probe', "witness must be { kind } or the bare kind string (e.g. 'secondary_fk')")
+  const keys = Object.keys(raw)
+  const kind = (raw as Record<string, unknown>)['kind']
+  if (!isProveWitnessKind(kind))
+    throw misuse('probe', `witness.kind must be one of ${PROVE_WITNESS_KINDS.join(', ')}`)
+  const extra = keys.find(k => k !== 'kind')
+  if (extra !== undefined)
+    throw misuse(
+      'probe',
+      `witness.${extra} is not a witness field (oracle params ride --args '<json>')`,
+    )
+  return { kind: 'declared', of: kind }
+}
+
+/** The settlement params of a probe: an object, or a thunk of the setup value the host calls before the probe. */
+type ProbeParams =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'static'; readonly value: unknown }
+  | { readonly kind: 'thunk'; readonly fn: ScriptCallback }
+
+function probeParamsOf(raw: unknown): ProbeParams {
+  if (raw === undefined) return { kind: 'none' }
+  return typeof raw === 'function'
+    ? { kind: 'thunk', fn: raw as ScriptCallback }
+    : { kind: 'static', value: raw }
+}
+
+/** The owner readbacks a probe marked: thunks the host runs, beside a `before` read the script already sent. */
+interface ProbeReadbacks {
+  readonly thunks: PhaseReadbacks
+  readonly recordedBefore: RecordedProveExchange | null
+}
+
+function probeReadbacksOf(
+  opts: Readonly<Record<string, unknown>>,
+  exchanges: () => readonly RecordedProveExchange[],
+): ProbeReadbacks {
+  const { observe, before, after } = opts
+  if (observe !== undefined && typeof observe !== 'function')
+    throw misuse('probe', 'observe must be a function (the host runs it before and after)')
+  if (observe !== undefined && (before !== undefined || after !== undefined))
+    throw misuse(
+      'probe',
+      'observe and before / after both mark the owner readbacks: pass one of them',
+    )
+  if (after !== undefined && typeof after !== 'function')
+    throw misuse('probe', 'after was recorded before the probe thunk runs: pass after as a thunk')
+  if (observe !== undefined)
+    return {
+      thunks: { kind: 'observe', observe: observe as ScriptCallback },
+      recordedBefore: null,
+    }
+  const isThunk = typeof before === 'function'
+  const recordedOf = (raw: unknown): RecordedProveExchange => {
+    const where = 'kovo.probe before'
+    const all = exchanges()
+    const id = exchangeIdOf(raw, where, BLOCKS_USAGE)
+    return all[indexOfRecorded(all, id, where, BLOCKS_USAGE)]!
+  }
+  const [beforeFn, afterFn] = [
+    isThunk ? (before as ScriptCallback) : null,
+    after === undefined ? null : (after as ScriptCallback),
+  ]
+  return {
+    thunks:
+      beforeFn === null && afterFn === null
+        ? NO_READBACKS
+        : { kind: 'split', before: beforeFn, after: afterFn },
+    recordedBefore: before === undefined || isThunk ? null : recordedOf(before),
+  }
+}
+
+/** The readbacks of each race twin: every twin re-runs them, so a script marks both as thunks or neither. */
+function raceReadbacksOf({ thunks, recordedBefore }: ProbeReadbacks): TwinReadbacks {
+  if (thunks.kind === 'observe')
+    return { kind: 'script', before: thunks.observe, after: thunks.observe }
+  if (thunks.kind === 'none' && recordedBefore === null) return { kind: 'host' }
+  if (thunks.kind === 'none' || thunks.before === null || thunks.after === null)
+    throw raceMisuse('pass observe, or before and after both as functions, or none of them')
+  return { kind: 'script', before: thunks.before, after: thunks.after }
+}
+
+const NO_TWINS: ProveCallRecord['twins'] = Object.freeze({ kind: 'none' })
+
+/** Record one race once all its twins ran (its slots are bound by the twin custody itself). */
+function recordRace(
+  { diff, record, twins }: KovoProveDeps,
+  ran: TwinProveOutcome,
+  witness: ProveCallRecord['witness'],
+): ProveResult {
+  if (ran.twins.kind === 'twins') {
+    const burst = ran.twins.runs.find(r => r.role === 'parallel')
+    twins.state.phases.records.push({
+      phase: 'probe',
+      anchor:
+        burst === undefined
+          ? { kind: 'exchange', exchangeId: ran.probe.exchangeId }
+          : { kind: 'barrier', armIds: burst.arms },
+      beforeRead: ran.before.exchangeId,
+      afterRead: ran.after.exchangeId,
+    })
+    record({
+      probe: ran.probe.exchangeId,
+      control: null,
+      setup: ran.setup.exchangeId,
+      witness,
+      twins: ran.twins,
+    })
+  }
+  return Object.freeze({
+    probe: diff.view(ran.probe),
+    control: null,
+    before: diff.view(ran.before),
+    after: diff.view(ran.after),
+  })
+}
+
+/** One `kovo.probe` call over what the earlier blocks recorded. */
+interface MarkedProbe {
+  readonly fn: ScriptCallback
+  readonly opts: Readonly<Record<string, unknown>>
+  readonly setup: RecordedProveExchange | null
+  readonly control: RanControl | null
+  readonly registered: RegisteredSetup
+  /** The probe turned out to be a race: refuses it beside a control, else marks the pass. */
+  readonly onRace: () => void
+}
+
+async function runMarkedProbe(deps: KovoProveDeps, marked: MarkedProbe): Promise<ProveResult> {
+  const { diff, twins } = deps
+  const { opts, setup, control, registered } = marked
+  const witness = witnessOf(opts['witness'])
+  const params = probeParamsOf(opts['params'])
+  const readbacks = probeReadbacksOf(opts, deps.exchanges)
+  const { recordedBefore } = readbacks
+  if (params.kind === 'static') twins.bindParams(params.value)
+  // Arms sent before the probe bind first, so its pre-probe host arms read them. Only an owner-canary setup binds a slot.
+  const single = {
+    ...(setup?.usedHandles.some(diff.isOwnerCanary) ? { victimSetup: setup.exchangeId } : {}),
+    ...(recordedBefore === null ? {} : { beforeRead: recordedBefore.exchangeId }),
+  }
+  const controls = control?.kind === 'exchange' ? [control.exchange.exchangeId] : []
+  if (Object.keys(single).length + controls.length > 0) diff.bind({ single, controls })
+  if (params.kind === 'thunk')
+    twins.bindParams(unboxRealmValue(await diff.callScript(params.fn, [])))
+  const { phases } = twins.state
+  const from = phases.records.length
+  const here = scriptRunMarkOf(twins.core, twins.state)
+  // A twin re-running the setup starts before it ran: its own params go, the call's static ones stay.
+  const kept = params.kind === 'static' ? Object.keys(Object(params.value)) : []
+  const mark: ScriptRunMark =
+    registered.kind === 'none'
+      ? here
+      : {
+          signIns: registered.mark.signIns,
+          cleanups: registered.mark.cleanups,
+          params: new Map([
+            ...registered.mark.params,
+            ...[...here.params].filter(([key]) => kept.includes(key)),
+          ]),
+        }
+  const watched = await watchRaceProbe(() =>
+    runDiffArms(diff, phases, {
+      setup: null,
+      control,
+      readbacks: readbacks.thunks,
+      probe: marked.fn,
+      browserReceipt: browserExecArmReceiptOf(twins.state),
+    }),
+  )
+  if (watched.kind === 'race') {
+    marked.onRace()
+    if (params.kind === 'thunk')
+      throw raceMisuse('a params thunk names one setup value, and each twin has its own')
+    if (registered.kind === 'none')
+      throw raceMisuse(
+        'setup must be a thunk: create the raced record in kovo.setup, so the host re-runs it and the burst twin and the ' +
+          'serial twin each start from their own fresh state',
+      )
+    const race = {
+      setup: registered.fn,
+      readbacks: raceReadbacksOf(readbacks),
+      probe: marked.fn,
+    }
+    return recordRace(deps, await runMetRace(twins, race, mark), witness)
+  }
+  const ran = watched.value
+  const call = differentialOf(phases.records.slice(from))
+  // A cross-site window: the host recorded both arms' pages, and no exchange of the round stands for them.
+  if (call === null)
+    return Object.freeze({ probe: ran.probe, control: ran.control, before: null, after: null })
+  deps.record({
+    probe: call.probe,
+    control: controls[0] ?? null,
+    setup: setup?.exchangeId ?? null,
+    witness,
+    twins: NO_TWINS,
+  })
+  const viewOf = (id: string | null): unknown => {
+    const ex = id === null ? undefined : deps.exchanges().find(e => e.exchangeId === id)
+    return ex === undefined ? null : diff.view(ex)
+  }
+  return Object.freeze({
+    probe: ran.probe,
+    control: ran.control,
+    before: viewOf(call.beforeRead ?? recordedBefore?.exchangeId ?? null),
+    after: viewOf(call.afterRead),
+  })
 }
 
 /** The round's phase blocks (see the module doc). */
@@ -200,32 +506,41 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
     // Host code runs the setups one by one, so their boxed values never cross a realm call as one callback's result.
     callScript: (fn, args) =>
       fn === rerunSetups ? rerunSetups() : prove.twins.callScript(fn, args),
-    // A `kovo.probe` reaches this gate only to run its race twins (`runMetRace`).
-    gate: async op => {
-      const p = passNow()
-      if (p.controls.size > 0) throw misuse('control', BESIDE_RACE)
-      p.isRace = true
-      return prove.twins.gate(op)
-    },
   }
-  const runProve = kovoProveApi({
-    ...prove,
-    diff,
-    twins,
-    registeredSetup: () => passNow().registered,
-  })
+  const deps: KovoProveDeps = { ...prove, diff, twins }
 
   /** One readback around a control: exactly one recorded request, bound to no slot. */
-  const readAround = async (observe: ScriptCallback | null): Promise<void> => {
-    if (observe !== null) await runDiffPhaseAlone(diff, 'afterRead', observe)
+  const readAround = (observe: ScriptCallback | null): Promise<RecordedProveExchange | null> =>
+    observe === null ? Promise.resolve(null) : runDiffPhaseAlone(diff, 'afterRead', observe)
+
+  /** Run a control thunk between its readbacks. A named one fills a slot, so it is always one exchange. */
+  const runControl = async (
+    slot: string | null,
+    fn: ScriptCallback,
+    observe: ScriptCallback | null,
+  ): Promise<RanControl> => {
+    const receipt = browserExecArmReceiptOf(state)
+    const before = await readAround(observe)
+    const ran =
+      slot === null
+        ? await runControlAlone(diff, fn, receipt)
+        : ({
+            kind: 'exchange',
+            exchange: await runDiffPhaseAlone(diff, 'control', fn, receipt),
+          } as const)
+    const after = await readAround(observe)
+    return ran.kind === 'exchange' ? ran : { ...ran, before, after }
   }
 
-  /** The marked setup: the owner's one canary-planting write (`kovo.diff`'s rule), else the block's one request. */
-  const markedSetupOf = (p: ScriptPass, control: RecordedProveExchange | null): string | null => {
+  /** The marked setup: the owner's one canary-planting write, else the block's one request. */
+  const markedSetupOf = (
+    p: ScriptPass,
+    control: RanControl | null,
+  ): RecordedProveExchange | null => {
     const [plant, ...more] = p.planted
-    if (plant === undefined) return p.sole?.exchangeId ?? null
-    const owner = control?.actorPersona ?? plant.actorPersona
-    return more.length === 0 && plant.actorPersona === owner ? plant.exchangeId : null
+    if (plant === undefined) return p.sole
+    const owner = control?.kind === 'exchange' ? control.exchange.actorPersona : plant.actorPersona
+    return more.length === 0 && plant.actorPersona === owner ? plant : null
   }
 
   return Object.freeze({
@@ -274,25 +589,22 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
           throw misuse('control', `${name} already ran: each control fills its own slot, once`)
         if (p.isRace) throw misuse('control', BESIDE_RACE)
         countPrimitiveCall(prove.diff, 'control')
-        const ex = await withoutSinkNonce('control', async () => {
-          await readAround(read)
-          const ran = await runDiffPhaseAlone(diff, 'control', fn, browserExecArmReceiptOf(state))
-          await readAround(read)
-          return ran
-        })
+        const ran = await withoutSinkNonce('control', () => runControl(slot, fn, read))
+        p.controls.set(name, ran)
+        // A cross-site control has no exchange of its own: the probe's result carries its response.
+        if (ran.kind === 'cross_site') return null
+        const { exchange } = ran
         // The probe binds THE control beside its own slots; a named control binds its slot now.
-        if (slot === null) await prove.diff.gate(() => prove.diff.afterControl(ex))
-        else prove.diff.bind({ single: { [slot]: ex.exchangeId }, controls: [] })
-        p.controls.set(name, ex)
-        return prove.diff.view(ex)
+        if (slot === null) await prove.diff.gate(() => prove.diff.afterControl(exchange))
+        else prove.diff.bind({ single: { [slot]: exchange.exchangeId }, controls: [] })
+        return prove.diff.view(exchange)
       })
     },
 
     probe: (raw: unknown, rawOpts?: unknown) =>
       inBlock('probe', 'phase', async p => {
         const fn = thunkOf('probe', raw)
-        // The call itself is counted by the `kovo.prove` it lowers into.
-        prove.diff.onCounter?.('coding_prove.sdk.primitive_calls.probe')
+        countPrimitiveCall(prove.diff, 'probe')
         const { raw429, ...opts } = primitiveOptions(
           rawOpts ?? {},
           'probe',
@@ -302,15 +614,15 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         if (raw429 !== undefined && typeof raw429 !== 'boolean')
           throw misuse('probe', 'raw429 must be a boolean')
         const control = p.controls.get(DEFAULT_CONTROL) ?? null
-        const setup = markedSetupOf(p, control)
-        const proveBlock = () =>
-          runProve({
-            ...opts,
-            probe: fn,
-            ...(control === null ? {} : { control: control.exchangeId }),
-            ...(setup === null ? {} : { setup }),
-          })
-        return raw429 === true ? withRaw429Hops(proveBlock) : proveBlock()
+        const marked: MarkedProbe = {
+          ...{ fn, opts, control, setup: markedSetupOf(p, control), registered: p.registered },
+          onRace: () => {
+            if (p.controls.size > 0) throw misuse('control', BESIDE_RACE)
+            p.isRace = true
+          },
+        }
+        const run = () => runMarkedProbe(deps, marked)
+        return raw429 === true ? withRaw429Hops(run) : run()
       }),
   })
 }

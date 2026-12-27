@@ -6,8 +6,8 @@
  *   | ------------------ | ----------------------------------------------- | ---------------------------------------------- |
  *   | `mint-namespace`   | `kovo.mint.canary({ ... })`, `kovo.mint.*`      | `kovo.mint('victimCanary', { ... })`           |
  *   | `follow-redirects` | `{ followRedirects: true }`                     | Fetch `redirect: 'manual' | 'error' | 'follow'` |
- *   | `http-method-arg`  | `kovo.http(user, 'POST', url, opts)`            | `kovo.http(user, url, { method: 'POST' })`     |
- *   | `http-path-alias`  | `kovo.http(user, { path: '/x' })`               | `kovo.http(user, '/x')`                        |
+ *   | `http-method-arg`  | `kovo.http(user, 'POST', url, opts)`            | `user.fetch(url, { method: 'POST' })`          |
+ *   | `http-path-alias`  | `kovo.http(user, { path: '/x' })`               | `user.fetch('/x')`                             |
  *
  * Only string and template literals are read (the bytes a renderer can emit), with `+` chains and `${}` holes folded; a
  * literal that is exactly `followRedirects` is an option key the runtime reads, not a doc. Comments and code are free.
@@ -36,11 +36,11 @@ const DIALECTS = {
   'http-method-arg': {
     pattern:
       /\bkovo\.http\(\s*[^,(){}]+,\s*(?:METHOD|(['"`])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\1)\s*,/g,
-    fix: "use kovo.http(user, url, { method: 'POST' })",
+    fix: "use user.fetch(url, { method: 'POST' })",
   },
   'http-path-alias': {
     pattern: /\bkovo\.http\([^(){}]*\{(?:[^{}]*[\s,(])?path\??\s*[:,})]/g,
-    fix: 'pass the url once: kovo.http(user, url, init)',
+    fix: 'pass the url once: user.fetch(url, init)',
   },
 } as const
 type LegacyDialect = keyof typeof DIALECTS
@@ -115,7 +115,7 @@ const CLEAN = {
     '// kovo.mint.canary() in a comment renders nothing\nexport const LINE = "kovo.mint(\'victimCanary\')"\n',
   [`${SCOPES[1]}/runtime.ts`]:
     "export const follows = (init: object) => Object.hasOwn(init, 'followRedirects')\n" +
-    "export const USAGE = \"kovo.http(user, '/x', { redirect: 'manual', json: { path: '/y' } })\"\n",
+    "export const USAGE = \"user.fetch('/x', { redirect: 'manual', json: { path: '/y' } })\"\n",
 }
 
 export const invariant: RepoInvariant = {

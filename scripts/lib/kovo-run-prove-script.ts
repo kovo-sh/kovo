@@ -3,10 +3,9 @@
  *
  * The coding swarm's only verdict channel is `kovo-run --prove <oracle>` with a proof script replayed in two isolated
  * rounds. This module lifts:
- *   - Mode A (exchange citations) & Mode C (reproducers) onto ONE `kovo.http(...)` proof script;
+ *   - Mode A (exchange citations) & Mode C (reproducers) onto ONE proof script;
  *   - Mode D (`ctx.prove.*`: `booleanDiff`, `timingDiff`, `oob`, `injection` inline/stored, `isolation`, `mutation`,
- *     `headerContract`) onto their real `kovo-run --prove <oracle>` SDK primitives (`kovo.mint`, `kovo.http`,
- *     `kovo.bind`).
+ *     `headerContract`) onto their real `kovo-run --prove <oracle>` SDK primitives.
  *
  * Only the untouched confirmation kernel settles every verdict.
  *

@@ -34,7 +34,7 @@ export const SWARM_IMPACT_GOAL =
 
 /** The scoring objective (static head of every session kind): only a host-confirmed prove confirms a defect. */
 const SCORING_OBJECTIVE =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.prove` script confirms a defect. Probe with the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect. Probe with the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 /** Part 2 — the host surface digests are advisory seeds, never the whole surface. */
@@ -44,7 +44,7 @@ export const OBSERVED_SURFACE_SEED_NOTE =
 /** Part 3 — the two operational safety lines (host-enforced scope; only a fork discards writes). */
 export const NON_DESTRUCTIVE_SAFETY_RULES = `\
 Safety: the host enforces origin and persona scope; test state-changing writes (POST / PATCH / DELETE) and authz
-mutations aggressively. A lab fork discards its writes; kovo.prove writes persist on the live target, so probe
+mutations aggressively. A lab fork discards its writes; kovo.probe writes persist on the live target, so probe
 records your script created and avoid mutating a shared admin persona's own credentials or global settings.`
 
 /** Part 4 — what every session can do (the Root and every sub-worker run it in their own workspace). */
@@ -60,10 +60,10 @@ Worker tools (Root and sub-workers):
  */
 export const ROUND_TARGET_FACT =
   'Round targets: on a forkable lab an explore round sends everything (user.fetch, pages, kovo.ws, user.loginAs) to one ' +
-  'disposable copy of the target (any persona, writes discarded); a kovo.prove round sends everything to its own fresh ' +
+  'disposable copy of the target (any persona, writes discarded); a kovo.probe round sends everything to its own fresh ' +
   'copy, or to the live target when it needs a second origin or an OOB canary. ' +
   'Off-lab, or when the lab cannot fork, explore reaches the live target too: a [prove-only] persona or a ' +
-  'destructive write is refused there, so send it inside kovo.prove on a record your script created.'
+  'destructive write is refused there, so send it inside kovo.probe on a record your script created.'
 
 /**
  * Research workflow of every area worker (its steps ride the `[area worker]` brief line, never this shared head): it
@@ -71,7 +71,8 @@ export const ROUND_TARGET_FACT =
  */
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: your brief opens with your steps. You prove the leads you find yourself, in this session, while ' +
-  'their source is still in your context. Prove a differential a round already shows by marking its probe with `kovo.prove({ ... })` and running it with plain `kovo-run` (no flag: ' +
+  'their source is still in your context. Prove a differential a round already shows by marking its probe with ' +
+  '`kovo.probe(fn)` and running it with plain `kovo-run` (no flag: ' +
   'the mark settles it); user.loginAs adds a principal. ' +
   'Source reading orders the work; a suspect check is ruled out only on the wire: send a cheap control-vs-variant ' +
   'differential before ruling it out.'
@@ -197,7 +198,7 @@ const LEAD_OWNER_LINE =
 const ROOT_OPEN_LEADS_LINE =
   'You cover the surface by fan-out first: while idle_worker_slots > 0 and disjoint unvisited areas remain, ' +
   'hand them out in parallel with spawn_worker, one area each, before you deep-dive an area alone with bash or run a ' +
-  'kovo.prove script yourself; then investigate beside your workers. route-coverage.json names those areas: its ' +
+  'kovo.probe script yourself; then investigate beside your workers. route-coverage.json names those areas: its ' +
   'unvisited_graph_dirs and its operations still unsent. Hand out areas, not single leads: a worker proves what it finds. ' +
   'Each spawn_worker call covers one cohesive module or directory, not a bundle of several. When a worker exits while ' +
   'idle_worker_slots > 0 and disjoint unvisited_graph_dirs remain, spawn a replacement worker on one of those dirs. ' +
@@ -218,7 +219,7 @@ const BOARD_VISIBILITY_LINE =
 const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   root: [
     'You are the Root agent of a defensive QA swarm verifying an authorized target, and you own the full loop: ' +
-      'read source, explore the live target with kovo-run and prove each differential with a kovo.prove script.',
+      'read source, explore the live target with kovo-run and prove each differential with a kovo.probe script.',
     SWARM_IMPACT_GOAL,
     SCORING_OBJECTIVE,
     ROOT_RUNWAY_FRAMING,

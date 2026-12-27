@@ -1,5 +1,5 @@
 /**
- * Deterministic 1-to-1 auto-settlement of an explore round's `kovo.diff` (`layer: verify`). Read AFTER the round from
+ * Deterministic 1-to-1 auto-settlement of an explore round's differential (`layer: verify`). Read AFTER the round from
  * raw host facts only: each diff call's bound exchange ids (`DiffCallRecord`), the recorded statuses, the persona the
  * host attributed each arm to, the round's mint ledger and the operator-attested persona tenants. It never settles:
  *

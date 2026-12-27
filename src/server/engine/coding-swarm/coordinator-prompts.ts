@@ -35,7 +35,7 @@ function targetModeLine(mode: TargetMode): string {
     case 'blackbox':
       return (
         `Target mode: blackbox (no source; workers resolve the live surface of ${mode.liveBaseUrl} with ` +
-        'user.fetch / kovo.fetchPageBundles / kovo.browser; browser frames land in /kovo-shared/wire-index.jsonl and ' +
+        'user.fetch / kovo.fetchPageBundles / user.newPage(); browser frames land in /kovo-shared/wire-index.jsonl and ' +
         'fetched page bundles in /kovo-shared/bundles/).'
       )
     default:
@@ -64,7 +64,7 @@ function focusEndpointLines(endpoints: RootBriefFacts['focusEndpoints']): string
     `Focus endpoints (operator --focus-endpoint): ${endpoints.map(e => JSON.stringify(e)).join(', ')}. Explore and ` +
       'verify these endpoints first: resolve each against the source and live surface, and trace its routing, ' +
       'authorization guards, controller, service and policy code paths before any unrelated route; a finding still ' +
-      'counts only once the kernel confirms its kovo.prove script.',
+      'counts only once the kernel confirms its kovo.probe script.',
   ]
 }
 
@@ -74,7 +74,7 @@ function focusReportLines(focus: RootBriefFacts['focusReport']): string[] {
   return [
     `Focus report: /kovo-shared/${focus.sharedDoc} holds the operator's seeded leads (unverified hypotheses; ` +
       'rg / jq it; prove one yourself or post it with kovo-board lead).',
-    'A lead counts only once the kernel confirms its kovo.prove script.',
+    'A lead counts only once the kernel confirms its kovo.probe script.',
   ]
 }
 
@@ -97,7 +97,7 @@ function planePointersLine(mode: TargetMode): string {
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
     `[root brief] You are the Root on ${f.target} and own the full loop: read source, explore the live ` +
-      'target with kovo-run, and prove each differential with a kovo.prove script. Fan-out over disjoint ' +
+      'target with kovo-run, and prove each differential with a kovo.probe script. Fan-out over disjoint ' +
       'unvisited areas comes before your own deep-dives: spawn_worker delegates an independent source area, route ' +
       'family or role to a parallel sub-worker while you investigate another, ' +
       'wait_for_workers joins its report, message_worker steers it, stop_worker cancels it.',
@@ -112,7 +112,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
     'Split (same tools): each area worker reads one disjoint area, posts kovo-board leads and settles each one ' +
-      'itself, in the same session, with a kovo.prove script run with `kovo-run`, ' +
+      'itself, in the same session, with a kovo.probe script run with `kovo-run`, ' +
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
       'The host starts no worker on a lead: prove a hypothesis of your own yourself, or pass its lead to spawn_worker; ' +
       'to add facts for a running worker, message_worker it.',

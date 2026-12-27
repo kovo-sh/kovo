@@ -28,7 +28,7 @@ import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import { TARGET_LOGS_MEMBER } from './sdk-logs-spec.ts'
 import { FORK_MEMBER } from './sdk-fork-spec.ts'
-import { PHASE_BLOCK_MEMBERS, PROVE_MEMBER } from './sdk-prove-spec.ts'
+import { PHASE_BLOCK_MEMBERS } from './sdk-prove-spec.ts'
 import { renderSupportDeclarations } from './sdk-support-declarations.ts'
 import {
   unionOf,
@@ -250,7 +250,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
   },
 }
 
-/** Slot tags the host settlements read off `kovo.diff` arms and `kovo.bind` slots (plus host-sent tags). */
+/** Slot tags the host settlements read off the phase blocks (plus host-sent tags). */
 const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
   probe: 'The attack request the oracle judges.',
   control: 'Paired twin of the probe the target must deny or answer benignly.',
@@ -297,19 +297,14 @@ const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
 
 const member = (type: string, ...doc: string[]): SdkMemberSpec => ({ type, doc, optional: false })
 
-/** A v1 member the phase blocks and `user.*` replace: still served and typed for the oracle modes that name it. */
-const superseded = (use: string, m: SdkMemberSpec): SdkMemberSpec => ({
-  ...m,
-  doc: [...m.doc, `@deprecated ${use}`],
-})
-
 /** `kovo.ws` doc: the runtime's own call signature (`KOVO_WS_USAGE`) plus a worked graphql-ws recipe. */
 const KOVO_WS_RECIPE: readonly string[] = [
   `Signature: ${KOVO_WS_USAGE}.`,
   "Recipe: `const out = await kovo.ws(a.id, { url: '/graphql', protocol: 'graphql-transport-ws', initMessage: " +
     "{ type: 'connection_init' }, subscribeMessage: { id: '1', type: 'subscribe', payload: { query } }, " +
-    'untilFirstNext: true }); kovo.bind({ probe: out })`',
+    'untilFirstNext: true })`',
   'then read `out.connected`, `out.graphqlWs?.nextCount` and `out.frames` (plain sockets: `messages: [...]`).',
+  'Return the call from a `kovo.probe` / `kovo.control` thunk to mark the conversation as that arm.',
   'Connect params ride `query: { k: v }` (appended to the same-origin upgrade URL); a `{ binaryBase64 }` message is ' +
     "one binary frame, and binary `out.frames` (`opcode: 'binary'`) carry base64 `data`.",
 ]
@@ -335,11 +330,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "`kovo.users` entry by `kovo.personas` id (`'anonymous'` included) or slot name (`'owner'`, `'anon'`, ...); an unknown",
     'id or an unfilled slot throws.',
     'In explore (`kovo.round === 0`) an `exploreSendable: false` id throws `persona_reserved_for_prove`: wrap the send in',
-    '`kovo.prove(...)` (kovo-run then runs the script as a proof round).',
-  ),
-  http: superseded(
-    'Use `user.fetch(url, init)`.',
-    member('KovoHttp', 'Brokered HTTP as a persona named by argument.'),
+    '`kovo.probe(...)` (kovo-run then runs the script as a proof round).',
   ),
   jar: member(
     '() => KovoAuthJar',
@@ -348,7 +339,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   ),
   sync: member(
     'KovoSync',
-    'Explicit release barrier: each thunk issues exactly one request (`user.fetch` / `kovo.http`), captured unsent;',
+    'Explicit release barrier: each thunk issues exactly one request (`user.fetch`), captured unsent;',
     'all arms are released together on one host order tick under the round lease (`burst_not_quiesced` otherwise).',
     'Partial (`burst_partial_arms`), over-ceiling (`burst_over_ceiling`) or 5xx/429 (`burst_arm_unstable`) barriers fail',
     'closed; replaying a released write serially afterwards fails `burst_serial_twin_after_release` (twin BEFORE sync).',
@@ -356,7 +347,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   users: member(
     'KovoUsers',
     '`const { owner, outsider, peer, admin, anon, all } = kovo.users`: `kovo.personas` views + `fetch(url, init?)`',
-    '(brokered `kovo.http` as that persona, no `role`: see `kovo.diff`) + `newPage()` (a Playwright page on its session,',
+    '(brokered as that persona) + `newPage()` (a Playwright page on its session,',
     'on the same copy of the target, closed at round end) + `secret(slot)`. Slots come from tenant +',
     'declared rank alone; `anon` is always present, any other slot the topology cannot fill is `undefined`',
     '(`kovo.users.admin ?? owner`). A fixed slot map, NOT an array and NOT keyed by persona id (`kovo.users.find` /',
@@ -364,7 +355,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Pass users into helpers as parameters (`(user: KovoUser) => ...`) or loop',
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
     "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",
-    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`kovo.http`',
+    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`user.fetch`',
     'refuses a placeholder). A rate-limit proof (`anti_abuse_parity`, `app_stated_limits`, `xff_ratelimit_bypass`) keeps',
     'ONE account for both rounds and never rotates it on a `429`.',
     "`kovo.users.disposableUser`: closed registration (no sign-up)? This round's vault-custodied pool `KovoUser`",
@@ -373,7 +364,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
       'contextChars?: number }) => Promise<KovoFetchPageBundlesResult>',
-    'Live page + same-origin script assets fetched via a brokered `kovo.http` GET, searched for `match`.',
+    'Live page + same-origin script assets fetched via a brokered GET, searched for `match`.',
   ),
   mint: member(
     'KovoMint',
@@ -381,10 +372,6 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Kinds are the `KovoMintCatalog` keys; an unknown kind or option key fails closed as `sandbox_api_misuse`.',
   ),
   ws: member('KovoWs', 'Host-brokered WebSocket conversation.', ...KOVO_WS_RECIPE),
-  bind: member(
-    '(slots: KovoBindSlots) => void',
-    'Bind recorded exchanges (exchangeId or response) to kernel slots (an owner read binds `beforeRead`, no canary).',
-  ),
   chain: member(
     '() => void',
     'Declare the round proof chain (once, before its first `kovo.hop`): hops whose later requests carry values',
@@ -404,39 +391,13 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "`from: 'smtp' | 'webhook'` reads the ONE mail / `/sink/<canary>` request the hop caused to an address it sent",
     "from `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
   ),
-  browser: superseded(
-    'Use `user.newPage()`, a Playwright page.',
-    member(
-      'KovoBrowser',
-      'Rendered browser over the broker; rejects with `browser_unavailable` when the run has none.',
-    ),
-  ),
   fork: FORK_MEMBER,
   crossSite: CROSS_SITE_MEMBER,
   targetLogs: TARGET_LOGS_MEMBER,
-  diff: superseded(
-    'Use `kovo.setup` / `kovo.control` / `kovo.probe` with `observe`.',
-    member(
-      '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
-        '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
-      'Arms: `setup()` > `control(s)?` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
-      'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws);',
-      '`fn({ mutatedUsers })` lists every user that wrote in the round (a host-synthesized self-grant twin included).',
-      "Each arm binds one jar's last-sent write, else one request (`control`/`beforeRead`/`probe`/`afterRead`); two",
-      'jars, two writes or a request after the write fail closed (re-read in `observe`); `probe` sends ONE request',
-      '(no preparation: it goes in `setup`), after host controls.',
-      "Owner `observe` reads bracket a write probe. Setup with `kovo.mint('victimCanary')` binds `victimSetup`.",
-      'Explore reads one diff: a cross-principal 2xx prints its copy-paste proof command; 401/403/404 bails.',
-    ),
-  ),
-  prove: superseded(
-    "Use `kovo.setup` / `kovo.control` / `kovo.probe`; `twins: 'race_mutual' | 'prerequisite'` still needs this call.",
-    PROVE_MEMBER,
-  ),
   ...PHASE_BLOCK_MEMBERS,
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: KovoSettleOptions<Awaited<R>>) => Promise<KovoSettleResult<Awaited<R>>>',
-    'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `kovo.http`) every registered',
+    'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `user.fetch`) every registered',
     `interval (${PROVE_SETTLE_POLL_INTERVAL_MS}ms) until two consecutive reads' last responses match (status + ` +
       'normalized body) or, with `until`, `until(value)` returns true (a queued job reads `queued` twice; ' +
       '`res.json()` / `res.text()` / `res.clone()` stay repeatable there), the window (default ' +
@@ -451,7 +412,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
 }
 
 const EXCHANGE_ROLE_CATALOG = exchangeRoleCatalog(EXCHANGE_ROLES)
-/** `KovoExchangeRole` tags that are no single `kovo.bind` slot (control / array / host tags): `KovoBindSlot` drops them. */
+/** `KovoExchangeRole` tags that are no single settlement slot (control / array / host tags): `KovoBindSlot` drops them. */
 const NON_SLOT_ROLES = Object.keys(EXCHANGE_ROLE_CATALOG).filter(r => !SINGLE_SLOTS.has(r))
 
 /** The authoritative `kovo.*` proof-script surface (rendered by `renderKovoSdkDts`). */

@@ -1,8 +1,8 @@
 /**
- * Live `economic_conservation` host producer (`layer: verify`): a `kovo.prove({ twins: 'race' })` round's two host-run
+ * Live `economic_conservation` host producer (`layer: verify`): a raced `kovo.probe` round's two host-run
  * twins (`prove-twin-race.ts`) as the untouched kernel's `LiveEconomicConservationInput`, settled by
  * `kernel.evaluateUniversalImpact` and tapped into the run's KIS store. The v8 family's `terminal` settlement hands it
- * every `economic_conservation` round whose `kovo.prove` call the host ran as race twins ({@link settlesLiveConservation}).
+ * every `economic_conservation` round whose `kovo.probe` call the host ran as race twins ({@link settlesLiveConservation}).
  *
  *   - `concurrentBurst`: the burst twin's `before` readback, its ONE `kovo.sync` barrier's arms (`concurrency` = the
  *     barrier width), its `after` readback and its settled tail re-read (`afterConfirm`, Trap A1: a lagging replica or
@@ -50,8 +50,9 @@ import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-te
 import { sealRoundExchange } from './support/seal-round-exchange.ts'
 
 const TWINS_FIX =
-  "await kovo.prove({ twins: 'race', setup: () => owner.fetch(createUrl, init), before: s => owner.fetch(balanceUrl), " +
-  'probe: s => kovo.sync([() => owner.fetch(spendUrl, init), ...]), after: s => owner.fetch(balanceUrl) })'
+  'await kovo.setup(async () => (await (await owner.fetch(createUrl, init)).json()).id); ' +
+  'await kovo.probe(id => kovo.sync([() => owner.fetch(spendUrl, init), () => owner.fetch(spendUrl, init)]), ' +
+  '{ observe: id => owner.fetch(balanceUrl) })'
 
 /** Why the host could not build the conservation input (each a typed reject before the kernel). */
 export type ConservationGap =
@@ -112,7 +113,7 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
   const noTwins = { missingSync: true, missingObserve: !bracketed(state) }
   if (twins === null || twins.of === 'prerequisite')
     return missing(
-      "economic_conservation reads ONE kovo.prove({ twins: 'race' }) call's twins",
+      'economic_conservation reads the twins of ONE kovo.probe that calls kovo.sync',
       noTwins,
     )
   const pair = raceTwinPairOf(twins)
@@ -260,7 +261,7 @@ export function settlesLiveConservation(
 
 /**
  * A declared race-twins oracle whose marked probe ran no `kovo.sync` twins, as its fallback settlement reports it
- * (`null`: another oracle, no `kovo.prove` call, or a readback-window round, whose bound window role is its own claim).
+ * (`null`: another oracle, no `kovo.probe` call, or a readback-window round, whose bound window role is its own claim).
  */
 export function raceTwinsGapOf(
   input: Pick<ProofScriptInput, 'oracle'>,

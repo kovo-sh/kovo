@@ -33,7 +33,7 @@ import type {
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import type { StoredTwinParityDrift, TwinRequestFingerprint } from './prove-reject-facts-types.ts'
 
-/** Role tag of the clean-twin navigation (the documented `kovo.http` role vocabulary). */
+/** Role tag of the clean-twin navigation (the settlement slot of the plain `kovo.control`). */
 export const CLEAN_TWIN_TAG = 'control'
 
 /** `null` for an unparsable URL: the kernel then rejects the navigation as malformed. */

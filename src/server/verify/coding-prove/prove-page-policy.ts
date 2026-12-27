@@ -1,6 +1,6 @@
 /**
  * The ONE default-deny method table of the script-facing live page (`layer: verify`): `KovoPage`, its locators, frames,
- * responses, requests and routes. `prove-playwright-page-wrap.ts` builds the runtime objects from it and
+ * responses, requests and routes. `prove-playwright-page.ts` builds the runtime objects from it and
  * {@link renderKovoPagePolicyDts} renders the `kovo.d.ts` declarations from it, so a method exists at run time exactly
  * when the types say so. A Playwright method absent from the table does not exist on the page; one listed with `deny`
  * exists only to say why it is refused and what to run instead.

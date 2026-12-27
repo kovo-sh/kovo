@@ -7,7 +7,7 @@
  *     conservation producer (`prove-conservation-producer.ts`), or
  *   - judges a bound readback window. A universal round marks one with `setup` and `probe` the same replay-safe read
  *     (origin, method, URL) by ONE principal, beside a replay-safe `control` read; `roleSlots` then retags the three arms
- *     to the kernel readback role fields (exactly what `kovo.bind` writes).
+ *     to the kernel readback role fields (exactly what a named `kovo.control` writes).
  */
 import type { RouteCanSettle, UniversalRoleSlots } from '../oracle-module-contract.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'

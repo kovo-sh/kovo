@@ -34,7 +34,7 @@ import {
   pageOf,
   type KovoPage,
   type PageRegistry,
-} from './prove-playwright-page-wrap.ts'
+} from './prove-playwright-page.ts'
 import { timeoutOf } from './prove-playwright-page-call.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
@@ -239,7 +239,7 @@ function maskCapturedRequest(
   })
 }
 
-/** Synthesize a read-only `KovoResponse`-shaped view for a `kovo.diff` cross-site arm return value. */
+/** Synthesize a read-only `KovoResponse`-shaped view of a cross-site `kovo.control` / `kovo.probe` arm. */
 export function crossSiteDiffResponseView(
   ex: CrossSiteWireExchange | null,
   mask: (t: string) => string,

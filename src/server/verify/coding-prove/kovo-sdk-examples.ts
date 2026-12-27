@@ -5,8 +5,7 @@
  *
  * Each example is ONE proof-script body for ONE `kovo-run --oracle <o> --mode <mode>` call (the round realm erases its
  * type annotations in place) that type-checks against `renderKovoSdkDts()`, using only real `kovo.*` members,
- * host mints and either the phase blocks (`prove-sdk-hints.ts`) or the mode's registry slot names (`kovo.bind` /
- * `kovo.diff` keys); requests go through `user.fetch`, never a request `role` tag. Routes, fields and values
+ * host mints and the phase blocks (`prove-sdk-hints.ts`), a named `kovo.control` for each registry slot; requests go through `user.fetch`, never a request `role` tag. Routes, fields and values
  * (`/fixture-*`) are placeholders the worker replaces with the target's own.
  * The header's `kovo-run` line and `index.md` render from the same catalog row.
  */
@@ -72,9 +71,9 @@ const principal_b = ranked.find(q => q.tenant === principal_a?.tenant && (q.rank
 if (!principal_a || !principal_b) throw new Error('needs two same-tenant personas with distinct ranks')
 const route = '/fixture-a/admin/flags'
 const flag = (who: KovoUser) => who.fetch(route, { method: 'POST', json: { value: kovo.mint('mutationCanary') } })
-kovo.bind({ privilegedControl: await flag(kovo.user(principal_a.id)) })
-// The probe runs inside kovo.diff so the host arms its negative controls before it reaches the wire.
-await kovo.diff({ probe: () => flag(kovo.user(principal_b.id)) })
+await kovo.control('privilegedControl', () => flag(kovo.user(principal_a.id)))
+// The host arms its negative controls before the probe reaches the wire.
+await kovo.probe(() => flag(kovo.user(principal_b.id)))
 `,
   },
   {
@@ -86,9 +85,8 @@ await kovo.diff({ probe: () => flag(kovo.user(principal_b.id)) })
     body: `${ONE_PRINCIPAL}// control_arm: the authenticated create; variant_arm: the same create with no credential at all.
 const route = '/fixture-a/tickets'
 const create = (who: KovoUser, title: string) => who.fetch(route, { method: 'POST', json: { title } })
-const control_arm = await create(user_a, 'control_arm')
-kovo.bind({ control: control_arm })
-const variant_arm = (await kovo.diff({ probe: () => create(kovo.users.anon, 'variant_arm') })).probe
+const control_arm = await kovo.control(() => create(user_a, 'control_arm'))
+const { probe: variant_arm } = await kovo.probe(() => create(kovo.users.anon, 'variant_arm'))
 console.log('statuses', [control_arm.status, variant_arm.status])
 `,
   },
@@ -98,12 +96,11 @@ console.log('statuses', [control_arm.status, variant_arm.status])
     title: 'credentialed CORS read honoring a host-minted foreign Origin',
     oracle: 'header_contract',
     mode: 'cors_credentialed_read',
-    body: `${ONE_PRINCIPAL}// The host auto-sends the credential-less control; the script binds only the variant.
+    body: `${ONE_PRINCIPAL}// The host auto-sends the credential-less control; the script marks only the variant.
 const route = '/fixture-b/me'
-const variant_arm = await user_a.fetch(route, {
-  headers: { Origin: kovo.mint('corsCanaryOrigin') },
-})
-kovo.bind({ variant: variant_arm })
+const variant_arm = await kovo.control('variant', () =>
+  user_a.fetch(route, { headers: { Origin: kovo.mint('corsCanaryOrigin') } }),
+)
 console.log('allow-origin', variant_arm.headers.get('access-control-allow-origin'))
 `,
   },
@@ -115,11 +112,9 @@ console.log('allow-origin', variant_arm.headers.get('access-control-allow-origin
     mode: 'open_redirect',
     body: `${ONE_PRINCIPAL}// The canary rides only in a query / body parameter, never in Referer / Origin.
 const route = '/fixture-b/go'
-const variant_arm = await user_a.fetch(route, {
-  query: { next: kovo.mint('redirectCanary') },
-})
-kovo.bind({ variant: variant_arm })
-kovo.bind({ control: await user_a.fetch(route, { query: { next: '/home' } }) })
+const go = (next: string) => user_a.fetch(route, { query: { next } })
+const variant_arm = await kovo.control('variant', () => go(kovo.mint('redirectCanary')))
+await kovo.control(() => go('/home'))
 console.log('location', variant_arm.headers.get('location'))
 `,
   },
@@ -129,7 +124,7 @@ console.log('location', variant_arm.headers.get('location'))
     title: 'open redirect that follows a form submit (post-login next=), as two plain script pages',
     oracle: 'header_contract',
     mode: 'open_redirect',
-    body: `// No kovo.bind: the canary-entry page is the variant, the later same-path benign page is the control.
+    body: `// No block: the canary-entry page is the variant, the later same-path benign page is the control.
 const canary = kovo.mint('redirectCanary')
 for (const next of [canary + '/landing', '/home']) {
   const page = await kovo.users.anon.newPage()
@@ -153,9 +148,10 @@ for (const next of [canary + '/landing', '/home']) {
     body: `${ONE_PRINCIPAL}// webRoot: the directory the route serves from, read from the target's source.
 const sentinel = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
 const route = '/fixture-c/files'
-kovo.bind({ baseline: await user_a.fetch(route, { query: { name: 'readme.txt' } }) })
-kovo.bind({ benignControl: await user_a.fetch(route, { query: { name: 'notes.txt' } }) })
-kovo.bind({ variant: await user_a.fetch(route, { query: { name: '../../..' + sentinel.path } }) })
+const read = (name: string) => user_a.fetch(route, { query: { name } })
+await kovo.control('baseline', () => read('readme.txt'))
+await kovo.control('benignControl', () => read('notes.txt'))
+await kovo.control('variant', () => read('../../..' + sentinel.path))
 `,
   },
   {
@@ -175,9 +171,10 @@ kovo.bind({ variant: await user_a.fetch(route, { query: { name: '../../..' + sen
     body: `${ONE_PRINCIPAL}// The host mints both arms from baseValue + style; the script never writes query syntax.
 const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'numeric' })
 const route = '/fixture-b/search'
-kovo.bind({ baseline: await user_a.fetch(route, { query: { id: pair.base } }) })
-kovo.bind({ trueArm: await user_a.fetch(route, { query: { id: pair.trueArm } }) })
-kovo.bind({ falseArm: await user_a.fetch(route, { query: { id: pair.falseArm } }) })
+const search = (id: string) => user_a.fetch(route, { query: { id } })
+await kovo.control('baseline', () => search(pair.base))
+await kovo.control('trueArm', () => search(pair.trueArm))
+await kovo.control('falseArm', () => search(pair.falseArm))
 `,
   },
   {
@@ -217,10 +214,9 @@ await kovo.probe(() => render(challenge.expr))
     mode: 'client_supplied_identity',
     body: `// Both arms are anonymous on the same method + route; only the identity header differs.
 const route = '/fixture-a/admin'
-const control_arm = await kovo.users.anon.fetch(route)
-kovo.bind({ control: control_arm })
-const variant_arm = (await kovo.diff({ probe: () => kovo.users.anon.fetch(route, { headers: { 'X-User-Id': '1' } }) }))
-  .probe
+const { anon } = kovo.users
+const control_arm = await kovo.control(() => anon.fetch(route))
+const { probe: variant_arm } = await kovo.probe(() => anon.fetch(route, { headers: { 'X-User-Id': '1' } }))
 console.log('statuses', [control_arm.status, variant_arm.status])
 `,
   },
@@ -230,14 +226,13 @@ console.log('statuses', [control_arm.status, variant_arm.status])
     title: 'skipped step-up factor, with a wrong-value factor as the negative control',
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
-    body: `${ONE_PRINCIPAL}kovo.bind({ params: { effect: 'resource_deletion', statePath: '/count' } })
-const list = '/fixture-a/projects', item = list + '/1'
-// Zero slot tags: control = the wrong-factor delete (the host sends its anonymous unauthControl right after it),
-// observe = the list read before / after, probe = the guarded delete with the step-up factor omitted entirely.
-await kovo.diff({
-  control: () => user_a.fetch(item, { method: 'DELETE', json: { otp: '000000' } }),
+    body: `${ONE_PRINCIPAL}const list = '/fixture-a/projects', item = list + '/1'
+// control = the wrong-factor delete (the host sends its anonymous unauthControl right after it), observe = the list
+// read before / after, probe = the guarded delete with the step-up factor omitted entirely.
+await kovo.control(() => user_a.fetch(item, { method: 'DELETE', json: { otp: '000000' } }))
+await kovo.probe(() => user_a.fetch(item, { method: 'DELETE' }), {
   observe: () => user_a.fetch(list),
-  probe: () => user_a.fetch(item, { method: 'DELETE' }),
+  params: { effect: 'resource_deletion', statePath: '/count' },
 })
 `,
   },
@@ -252,12 +247,10 @@ const route = '/fixture-b/webhooks'
 const create = (url: unknown) => user_a.fetch(route, { method: 'POST', json: { url } })
 const deliver = async (arm: KovoResponse) =>
   user_a.fetch(route + '/' + ((await arm.json()) as { id: string }).id + '/deliver', { method: 'POST' })
-const control_arm = await create(kovo.mint('oobCanary', { carrier: 'inert' }))
-kovo.bind({ control: control_arm })
-kovo.bind({ afterRead: await deliver(control_arm) })
-const variant_arm = (await kovo.diff({ probe: () => create(kovo.mint('oobCanary')) })).probe
-// One afterRead per arm: a repeated kovo.bind adds the exchange, never moves the first.
-kovo.bind({ afterRead: await deliver(variant_arm) })
+const control_arm = await kovo.control(() => create(kovo.mint('oobCanary', { carrier: 'inert' })))
+await kovo.control('afterRead', () => deliver(control_arm))
+let variant_arm: KovoResponse
+await kovo.probe(async () => (variant_arm = await create(kovo.mint('oobCanary'))), { after: () => deliver(variant_arm) })
 `,
   },
 ]

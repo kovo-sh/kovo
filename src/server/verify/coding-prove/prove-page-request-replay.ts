@@ -5,7 +5,8 @@
  *
  *   await page.route('**\/api/**', r => (r.request().method() === 'POST' ? r.abort() : r.continue()))
  *   const [req] = await Promise.all([page.waitForRequest(r => r.method() === 'POST'), button.click({ noWaitAfter: true })])
- *   await kovo.diff({ control: () => owner.fetch(req), probe: () => outsider.fetch(req) })
+ *   await kovo.control(() => owner.fetch(req))
+ *   await kovo.probe(() => outsider.fetch(req))
  *
  * The script only ever holds the masked `KovoPageRequest` view; the host resolves it (by identity, never by its
  * script-visible fields) to the page's pre-redaction custody (`capturedLiveRequestOf`): the exact method, url, header
@@ -38,7 +39,7 @@ import {
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { decodeMultipartEnvelope, multipartBoundaryOf } from '../../protocol/multipart-envelope.ts'
 import type { ProveMultipartPart } from './prove-http-body.ts'
-import type { KovoPageRequest } from './prove-playwright-page-wrap.ts'
+import type { KovoPageRequest } from './prove-playwright-page.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
 import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandbox-api.ts'
@@ -93,7 +94,7 @@ export function registerPageRequestHandle(
 /**
  * True when a `user.fetch` input is Request-shaped (an own `url` METHOD, never a getter read): it takes the replay path
  * and either resolves to a captured request or fails closed. A url string, `URL` or `{ url: string }` request object
- * keeps the ordinary `kovo.http` path.
+ * keeps the ordinary `user.fetch` path.
  */
 export function isPageRequestReplayInput(input: unknown): boolean {
   if (input === null || typeof input !== 'object') return false
@@ -270,7 +271,7 @@ type ReplayBodyCarrier = Pick<ProveHttpRequest, 'body' | 'bodyBase64'> & {
   readonly multipart?: readonly ProveMultipartPart[]
 }
 
-/** The `user.fetch(req)` replay request: a `kovo.http` request object (`multipart` = the structured form carrier). */
+/** The `user.fetch(req)` replay request: a brokered request object (`multipart` = the structured form carrier). */
 export type PageRequestReplay = ProveHttpRequest & {
   readonly multipart?: readonly ProveMultipartPart[]
 }

@@ -172,10 +172,10 @@ const BASH_TOOL: SwarmLlmToolDef = {
       'Run a command line.',
       // The `runToolCallBatch` scheduling contract (`codingSwarmCallScheduling`), stated once.
       'Several bash calls in one turn run concurrently; results return in call order. A kovo-run proof call ' +
-        '(a kovo.prove script, --oracle) or a compound command invoking a host builtin runs alone, in call order.',
+        '(a kovo.probe script, --oracle) or a compound command invoking a host builtin runs alone, in call order.',
       'Host builtins:',
       `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF   run a kovo.* script:`,
-      '    a script calling kovo.prove(...) is a verdict (two kernel-settled rounds; the host picks the oracle: no',
+      '    a script calling kovo.probe(...) is a verdict (two kernel-settled rounds; the host picks the oracle: no',
       '    flag); any other script explores once (never settles; output tagged [r<N>]). --oracle <o> names one',
       '    family of the oracle catalog (discovery line below). Legacy alias: kovo-run --prove [<oracle>]',
       `  kovo-run ${renderKovoRunPremiseArgs()}   0-request RBAC premise query (JSON)`,
@@ -362,7 +362,7 @@ export function codingSwarmCallScheduling(call: SwarmLlmToolCall): ToolCallSched
 }
 
 /**
- * A plain `kovo-run` whose script (heredoc / stdin, else `-e <code>`) calls `kovo.prove(...)`, direct or as a relayed
+ * A plain `kovo-run` whose script (heredoc / stdin, else `-e <code>`) calls `kovo.probe(...)`, direct or as a relayed
  * step: the worker routes it to the proof rounds (`classifyUnifiedKovoRun`) either way, so the scheduler runs it alone
  * exactly like `--oracle` / `--prove`. Exhaustive over parse variants.
  */
