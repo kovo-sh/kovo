@@ -484,15 +484,30 @@ describe('clean-twin negative controls', () => {
   })
 
   describe('an earlier request that may have registered the minted key', () => {
-    const input = pair()
-    const probe = input.entries[1]!
-    /** A setup request to another route, `at` ms from the control. */
+    const MINTED_AT = BASE_TS - 50
+    const mintedAt = (mintedAtMs?: number): WebhookCausalInput => ({
+      ...pair(),
+      keyMintOf: () => ({
+        kind: 'host_minted',
+        key: KEY,
+        ...(mintedAtMs === undefined ? {} : { mintedAtMs }),
+      }),
+    })
+    const AFTER_MINT = MINTED_AT + 10 - BASE_TS
+    const BEFORE_MINT = MINTED_AT - 50 - BASE_TS
+    /** A 20 ms setup request to another route, sent `at` ms from the control. */
     const withSetup = (
       sent: Partial<WebhookTranscriptEntry['step']>,
-      at = -100,
+      at = AFTER_MINT,
+      input = mintedAt(MINTED_AT),
+      clock: { startedAt?: number; endedAt?: number } = {
+        startedAt: BASE_TS + at,
+        endedAt: BASE_TS + at + 20,
+      },
     ): WebhookCausalInput => {
-      const clock = { startedAt: BASE_TS + at, endedAt: BASE_TS + at + 20 }
-      const { requestJson: _r, ...bare } = probe.step
+      const probe = input.entries[1]!
+      const { requestJson: _r, startedAt: _ss, endedAt: _se, ...bare } = probe.step
+      const { startedAt: _s, endedAt: _e, ...entry } = probe
       const step = {
         ...bare,
         ...{ route: '/api/integrations', pathAndQuery: '/api/integrations', status: 201 },
@@ -500,31 +515,63 @@ describe('clean-twin negative controls', () => {
         ...clock,
         ...{ id: 'reg', arm: 'setup' as const },
       }
-      const setup = { ...probe, ...clock, exchangeId: 'reg', seq: at < 0 ? 0 : 3, step }
+      const setup = { ...entry, ...clock, exchangeId: 'reg', seq: at < 0 ? 0 : 3, step }
       return { ...input, entries: [...input.entries, setup] }
     }
     const escaped = [...KEY]
       .map(c => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`)
       .join('')
+    const UNRELATED = { requestJson: { name: 'billing' } }
 
-    test('vetoes on every request plane, unless it was refused outright', () => {
+    test('a write after the mint vetoes on every request plane, unless it was refused outright', () => {
       const plants: Partial<WebhookTranscriptEntry['step']>[] = [
         { requestJson: { name: 'billing', secret: KEY } },
         { requestBody: `{"secret":"${escaped}"}` },
         { requestBody: `secret=${KEY.replaceAll('-', '%2D')}` },
         { requestBody: '', pathAndQuery: `/api/integrations?secret=${KEY}` },
         { requestBody: '', requestHeaders: { 'x-webhook-secret': KEY } },
+        { requestJson: { secret: Buffer.from(KEY).toString('base64') } },
+        UNRELATED,
       ]
       for (const plant of plants) {
         for (const status of [201, 302, 409, 500, null])
           assertRejected(withSetup({ ...plant, status }), 'webhook_key_registration_possible')
-        assertConfirmed(withSetup({ ...plant, status: 403 }), 'ctl', 'prb')
+        for (const status of [400, 403])
+          assertConfirmed(withSetup({ ...plant, status }), 'ctl', 'prb')
       }
     })
 
-    test('TP twin: a setup without the key, or one sent after the probe, never vetoes', () => {
-      assertConfirmed(withSetup({ requestJson: { name: 'billing' } }), 'ctl', 'prb')
+    test('TP twin: a write finished before the mint, or sent after the probe, never vetoes', () => {
+      for (const status of [201, 302, 409, 500, null])
+        assertConfirmed(withSetup({ ...UNRELATED, status }, BEFORE_MINT), 'ctl', 'prb')
       assertConfirmed(withSetup({ requestJson: { secret: KEY } }, 300), 'ctl', 'prb')
+    })
+
+    test('TP twin: a safe read after the mint never vetoes; an unsafe method does', () => {
+      for (const method of ['GET', 'HEAD', 'OPTIONS', 'get'])
+        assertConfirmed(withSetup({ method, requestBody: '', status: 200 }), 'ctl', 'prb')
+      for (const method of ['PUT', 'PATCH', 'DELETE'])
+        assertRejected(withSetup({ ...UNRELATED, method }), 'webhook_key_registration_possible')
+    })
+
+    test('a write in flight at the mint or at the probe vetoes', () => {
+      // Ends exactly at the mint, straddles the mint, straddles the probe's send.
+      for (const at of [-70, -60, 90])
+        assertRejected(withSetup(UNRELATED, at), 'webhook_key_registration_possible')
+    })
+
+    test('an unstamped mint, or a write without one whole span, orders nothing before the mint', () => {
+      for (const at of [undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+        assertRejected(
+          withSetup(UNRELATED, BEFORE_MINT, mintedAt(at)),
+          'webhook_key_registration_possible',
+        )
+      const start = BASE_TS + BEFORE_MINT
+      for (const clock of [{}, { startedAt: start }, { startedAt: start, endedAt: start - 1 }])
+        assertRejected(
+          withSetup(UNRELATED, BEFORE_MINT, mintedAt(MINTED_AT), clock),
+          'webhook_key_registration_possible',
+        )
     })
   })
 

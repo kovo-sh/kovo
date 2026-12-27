@@ -13,7 +13,7 @@
  *
  * That differential alone also describes a correct receiver checking the inline key against the secret it issued, and an
  * issuance the transcript never saw cannot be ruled out from it. So the accepted key must be one the host itself drew
- * ({@link WebhookKeyMint}) and no earlier recorded request may have registered ({@link mayHaveRegisteredKey}).
+ * ({@link WebhookKeyMint}), with no recorded write between that draw and the probe ({@link mayHaveRegisteredKey}).
  *
  * The one implementation of the inline-key webhook rule: `receipts/proof-receipt-10.ts` (`verifyWebhookRule`) routes the
  * receipt here, and the receipt modules re-export the readings below. The arms bind the exact request path beside the
@@ -25,6 +25,7 @@ import {
   parseDecodedFormUrlEncodedPlane,
   parseDecodedQueryPlane,
 } from '../../../core/http/decoded-param-plane.ts'
+import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import { stepRequestBody } from '../../../core/receipts/recorded-request-body.ts'
 import {
   foldStatus,
@@ -65,7 +66,12 @@ export interface WebhookTranscriptEntry extends HostClockedEntry {
 
 /** Whether the host drew the inline key one exchange sent (the caller verifies the stamp; an unverified one is unminted). */
 export type WebhookKeyMint =
-  | { readonly kind: 'host_minted'; readonly key: string }
+  | {
+      readonly kind: 'host_minted'
+      readonly key: string
+      /** Host clock of the draw. Absent or `<= 0` is unstamped: no write is then ordered before the mint. */
+      readonly mintedAtMs?: number
+    }
   | { readonly kind: 'unminted' }
 
 export interface WebhookCausalInput {
@@ -451,30 +457,36 @@ function sameRequest(
   )
 }
 
+/** `entry` completed strictly before the host drew the key. An unstamped mint or span, or an equal instant, is no order. */
+function finishedBeforeMint(
+  entry: WebhookTranscriptEntry,
+  mintedAtMs: number | undefined,
+): boolean {
+  if (mintedAtMs === undefined || !Number.isFinite(mintedAtMs) || mintedAtMs <= 0) return false
+  const span = clockSpanOf(entry)
+  return typeof span === 'object' && 'done' in span && span.done < mintedAtMs
+}
+
 /**
- * Whether a recorded request may have registered `key` as a secret of the receiver: a customer-supplied secret is a
- * correct design, and a receiver checking it then accepts the key it was given. A typed `4xx` refusal stored nothing; a
- * conflict or any other answer may have. Another delivery to the probed operation is judged by the signature gates.
+ * Whether a recorded request may have registered the minted key as a secret of the receiver: a customer-supplied secret
+ * is a correct design, and a receiver checking it then accepts the key it was given. Host order decides, never the
+ * request's spelling: a write can carry the key in any encoding, so every write that may have run between the mint and
+ * the probe counts (a safe read stores nothing). One finished before the mint cannot hold the key, and one sent after
+ * the probe explains nothing. A typed `4xx` refusal stored nothing; a conflict or any other answer may have. Another
+ * inline-key delivery to the probed operation is judged by the signature gates.
  */
 function mayHaveRegisteredKey(
   entry: WebhookTranscriptEntry,
   probe: WebhookTranscriptEntry,
-  key: string,
+  mintedAtMs: number | undefined,
 ): boolean {
+  if (entry === probe || isReplaySafeReadMethod(entry.step.method)) return false
+  if (operationKey(entry) === operationKey(probe) && inlineWebhookSignature(entry.step) !== null)
+    return false
   const outcome = foldStatus(entry.step.status)
   const conflict = outcome.kind === 'refused' && outcome.refusal === 'conflict'
   if (outcomeIsClientRejection(outcome) && outcome.kind !== 'ambiguous' && !conflict) return false
-  if (operationKey(entry) === operationKey(probe) && inlineWebhookSignature(entry.step) !== null)
-    return false
-  const text = SC.stepBodyText(entry.step)
-  if (text === null) return true
-  const target = entry.step.pathAndQuery ?? ''
-  const planes = [target.slice(target.indexOf('?') + 1), text].flatMap(sentParamValues)
-  const json = JSON.stringify(SC.stepBodyFields(entry.step) ?? null) // decodes JSON `\u` escapes
-  const headers = JSON.stringify(entry.step.requestHeaders ?? null)
-  return [entry.carrierText ?? '', target, text, json, headers, ...planes].some(p =>
-    p.includes(key),
-  )
+  return !finishedBeforeMint(entry, mintedAtMs) && !strictlyBefore(probe, entry)
 }
 
 const reject = (rejectedBy: WebhookCausalRejectCode, reason: string): WebhookCausalVerdict => ({
@@ -628,14 +640,10 @@ export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVer
       'webhook_key_not_host_minted',
       "The accepted inline key is not one the host minted, so it may be the receiver's own registered secret: send kovo.mint('webhookKey') as the inline key and sign the delivery with it.",
     )
-  if (
-    input.entries.some(
-      e => e !== probe && !strictlyBefore(probe, e) && mayHaveRegisteredKey(e, probe, keyMint.key),
-    )
-  )
+  if (input.entries.some(e => mayHaveRegisteredKey(e, probe, keyMint.mintedAtMs)))
     return reject(
       'webhook_key_registration_possible',
-      'An earlier recorded request may have registered the inline key with the receiver, so accepting it proves nothing: use a newly minted key and send it only in the deliveries.',
+      "A write recorded after the inline key was minted and not after the probe may have registered it with the receiver, so accepting it proves nothing: finish every setup write first, then call kovo.mint('webhookKey') and send only the control and probe deliveries.",
     )
   return {
     confirmed: true,

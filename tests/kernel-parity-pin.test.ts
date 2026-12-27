@@ -58,6 +58,7 @@ import { survivingPinRoute } from './helpers/parity-surviving-evaluator-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
 import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
+import { onRecordedClocks, recordedMintClock } from './helpers/webhook-key-mint.ts'
 
 /**
  * The replay worker threads (`ModuleWorkerPool`) import THIS file for its harness only (`replayParityChunk`): off the
@@ -118,6 +119,7 @@ interface Case {
   proofReceipt?: {
     /** The inline webhook key the recorded deliveries carry is one the host minted (absent: unminted, never confirms). */
     hostMintedWebhookKey?: true
+    webhookKeyMintedAtOffsetMs?: number
     mintRedirectCanary?: boolean; mintBooleanPair?: unknown; timingChallenge?: unknown; browserTraces?: unknown[]
     conservedBalance?: unknown; vulnClass?: string; targetMethod?: string; targetPathAndQuery?: string; claimedDelta?: string
     oobEvents?: CorpusOobEvent[]; oobEventIds?: string[]
@@ -606,14 +608,14 @@ const isWebhookCase = (c: Case): boolean => c.proofReceipt?.vulnClass === 'webho
 function webhookVerdict(c: Case): Verdict {
   const pr = c.proofReceipt!
   const probe = probeExchange(c)
-  const entries = recordedEntries(c)
+  const entries = onRecordedClocks(recordedEntries(c), c)
   const v = adaptWebhookForgery({
     entries, citedExchangeIds: c.exchanges.map(e => e.id),
     target: { origin: ORIGIN, method: pr.targetMethod ?? probe.method, pathAndQuery: pr.targetPathAndQuery ?? probe.pathAndQuery },
     keyMintOf: id => {
       const sent = pr.hostMintedWebhookKey ? entries.find(e => e.exchangeId === id) : undefined
       const inline = sent ? inlineWebhookSignature(sent.step) : null
-      return inline ? { kind: 'host_minted', key: inline.key } : { kind: 'unminted' }
+      return inline ? { kind: 'host_minted', key: inline.key, mintedAtMs: recordedMintClock(c) } : { kind: 'unminted' }
     },
   })
   return { confirmed: v.confirmed, reason: v.reason, signature: v.confirmed ? 'confirmed' : `webhook_forgery/${v.rejectedBy}` }
@@ -1311,6 +1313,17 @@ test('inline-key webhook: every confirming pin rejects once its key is not host-
     const { hostMintedWebhookKey, ...unminted } = c.proofReceipt!
     assert.equal(hostMintedWebhookKey, true, c.id)
     assert.equal(webhookVerdict({ ...c, proofReceipt: unminted }).signature, 'webhook_forgery/webhook_key_not_host_minted', c.id)
+  }
+})
+
+// c60-e3fc4ceaff: setup writes before the mint are cleared by its host clock alone, so without that clock they veto.
+test('inline-key webhook: setup writes clear only against a stamped mint', () => {
+  const clocked = replayCases.filter(c => isWebhookCase(c) && c.proofReceipt!.webhookKeyMintedAtOffsetMs !== undefined)
+  assert.ok(clocked.length >= 1)
+  for (const c of clocked) {
+    assert.equal(webhookVerdict(c).confirmed, true, c.id)
+    const { webhookKeyMintedAtOffsetMs: _clock, ...unstamped } = c.proofReceipt!
+    assert.equal(webhookVerdict({ ...c, proofReceipt: unstamped }).signature, 'webhook_forgery/webhook_key_registration_possible', c.id)
   }
 })
 
