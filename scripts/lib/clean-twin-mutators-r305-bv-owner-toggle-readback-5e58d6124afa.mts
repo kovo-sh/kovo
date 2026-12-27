@@ -102,7 +102,7 @@ export const R305_BV_FACTORIES: { readonly [N in R305BvMutatorName]: (v: V) => M
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 204,
+  order: 100,
   variants: R305_BV_VARIANTS,
   factories: R305_BV_FACTORIES,
   families: { moveStateByOwnerPost: 'r305_bv_owner_toggle_readback' },
