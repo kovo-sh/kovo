@@ -603,7 +603,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   async function settleFail(res, retries, split = soloFanout) {
     if (!res.group.length) return // test()'s empty result (conflicts / setup fault / NOOP): no outcome, members settled
     const unavailable = res.outcome.kind === 'infra_fault'
-    const red = unavailable ? null : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath })
+    // A lone ticket's type errors that no changed line explains may be main's own: ask it before the ticket is blamed.
+    const typecheck = res.group.length === 1 && lineOwnership(git, repo, redGateOf(res)).kind === 'unnamed' ? 'rerun' : 'not_asked'
+    const red = unavailable ? null : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath, typecheck })
     if (red?.flaky.length) flaky.note(red.flaky)
     if (red?.flakyOnly && !res.landingFault && !res.flakyRegate) { // FLAKY noise: lands ONLY on a passing re-gate
       say(`merge-batch: ${red.note}; re-gating once`)
@@ -613,7 +615,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
         : settleFail({ ...again, flakyRegate: true }, retries, split) // red again: normal blame / split
     }
     if (red?.mainRed) { for (const b of res.group) set(b.name, 'MAIN_RED', b.sha, red.note, res.logPath); return }
-    if (red?.inconclusive) return void fault(res.group, 'gate', 'no_verdict', red.note, { logPath: res.logPath, mainRed: MAIN_RED_UNKNOWN })
+    if (red?.unknown) return void fault(res.group, 'gate', red.unknown, red.note, { logPath: res.logPath, mainRed: MAIN_RED_UNKNOWN })
     const unreachable = !unavailable && !res.landingFault && flaky.attributeUnreachable(res) // FLAKY_UNREACHABLE: lands
     if (unreachable) return land({ ...res, flakyNote: unreachable }, retries)
     // An unreachable gate host is nobody's fault (no split); a transient landing fault still isolates per member.

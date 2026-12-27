@@ -166,6 +166,7 @@ export function createStaticAttribution<B extends OwnedBranch>(io: StaticAttribu
         )
         return { kind: 'line', own, note }
       }
+      case 'all_own':
       case 'unnamed': {
         const found = await rerunCulprits(red, line.phases, io)
         if (found.kind === 'none') return kept(`${line.reason}; check re-run: ${found.reason}`)
