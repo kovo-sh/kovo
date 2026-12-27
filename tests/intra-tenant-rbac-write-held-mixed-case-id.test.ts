@@ -2,8 +2,10 @@
  * @kernel
  * `recall-6ec41630fd`: the RBAC caller passes `extractTargetHint`, a lowercased id, and `transcriptWriteHeld` compared
  * it byte for byte with the raw wire, so a recorded later write to a mixed-case id (a ULID, a global id) never ended
- * the window. Ids now compare case-folded, in a path segment and in a decoded argument alike. A refused write, a write
- * to another id and a value dropped with no recorded write still reject. Synthetic apps only.
+ * the window. The id is now the raw spelling the probe carries, compared exactly in a path segment and in a decoded
+ * argument alike: a write to a sibling whose id differs only in letter case ends nothing
+ * (`kernel-r305-qa-complete-writ-2e15d51798d3-p0-d2d553ceb9`). A refused write, a write to another id and a value
+ * dropped with no recorded write still reject. Synthetic apps only.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -20,6 +22,8 @@ import { resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 
 const ULID = '01HXAbCdEfGhJkMnPqRsTvWxYz'
 const OTHER = '01HXZzCdEfGhJkMnPqRsTvWxYz'
+/** Other records whose case-sensitive ids equal the target's under a case fold. */
+const SIBLINGS = [ULID.toLowerCase(), ULID.toUpperCase(), ULID.replace('Ab', 'aB')]
 
 interface Capsule {
   readonly id: string
@@ -119,6 +123,9 @@ describe('intra_tenant_rbac: a member write to a mixed-case id', () => {
     rejects(reset(50, ULID, 403), reverted(51))
     rejects(reset(50, OTHER), reverted(51))
   })
+  test('FP: a write to a sibling whose id differs only in letter case explains nothing', () => {
+    for (const id of SIBLINGS) rejects(reset(50, id), reverted(51))
+  })
   test('FP: a refused member write never confirms', () => {
     const probe = at('probe')
     const refused = { ...probe, status: 403, responseBody: '{}', responseJson: {} }
@@ -187,5 +194,9 @@ describe('transcriptWriteHeld: a lowercased hint against decoded arguments', () 
     assert.equal(held(dropped), false)
     assert.equal(held(gql('owner', RESET, OTHER, 'old'), dropped), false)
     assert.equal(held({ ...gql('owner', RESET, ULID, 'old'), status: 403 }, dropped), false)
+  })
+  test('FP: a mutation naming a sibling id that differs only in letter case rejects', () => {
+    for (const id of SIBLINGS)
+      assert.equal(held(gql('owner', RESET, id, 'old'), dropped), false, id)
   })
 })
