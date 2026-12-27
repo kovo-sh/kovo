@@ -1,6 +1,6 @@
 /**
  * Rung 1 (hermetic, `$0`, < 5s): the review pass paces its open conversations off the provider's live health.
- *   1. the pacer alone: healthy ends widen it, a drop or a stall narrows it (never below one), waiting cases keep order;
+ *   1. the pacer alone: healthy ends widen it, a drop or a stall narrows it once per episode (never below one), waiting cases keep order;
  *   2. the real pass: a fault holds later cases back, the pass recovers, one broken case costs no sibling, and a source
  *      case still waits for the sealed review on its question;
  *   3. the real run close: a stream the model server cuts reaches the pass through the run's provider circuit even though
@@ -84,21 +84,24 @@ describe('the pacer', () => {
   })
 
   for (const kind of ['stream_drop', 'stall_timeout'] as const)
-    test(`${kind} halves the width down to one, and healthy ends win it back`, async () => {
+    test(`${kind} episodes halve the width down to one, and healthy ends win it back`, async () => {
       const { pacer, strain, admitted } = pacerOf(8, 40)
       await turns(1)
       assert.equal(admitted.length, 8)
-      const targets = Array.from({ length: 5 }, () => {
+      // A lasting outage: every review open in an episode ends unhealthy, then the next ones are struck too.
+      const targets: number[] = []
+      for (const open of [8, 4, 2, 1, 1]) {
         strain.emit(kind)
-        return pacer.target()
-      })
+        targets.push(pacer.target())
+        const before: number = admitted.length
+        for (let i = 1; i < open; i += 1) pacer.release('neutral')
+        strain.emit(kind)
+        assert.equal(pacer.target(), targets.at(-1), 'one review of the episode is still open')
+        pacer.release('neutral')
+        await turns(1)
+        assert.equal(admitted.length, before + pacer.target(), 'refilled to the new width only')
+      }
       assert.deepEqual(targets, [4, 2, 1, 1, 1])
-      for (let i = 0; i < 7; i += 1) pacer.release('neutral')
-      await turns(1)
-      assert.equal(admitted.length, 8, 'one is still open, and the width is one')
-      pacer.release('neutral')
-      await turns(1)
-      assert.equal(admitted.length, 9, 'an idle pass always opens the next case')
       const widths: number[] = []
       for (let i = 0; i < 9; i += 1) {
         pacer.release('healthy')
@@ -111,6 +114,35 @@ describe('the pacer', () => {
       const backoffs = { [kind]: 5, [other]: 0 }
       assert.deepEqual(pacer.telemetry(), { peakInFlight: 8, ramps: 7, backoffs, lowestTarget: 1 })
     })
+
+  test('a burst of drops and stalls in one episode halves once', async () => {
+    for (const width of [21, 29]) {
+      const { pacer, strain } = pacerOf(width, 60)
+      for (let i = 0; i < width; i += 1) strain.emit(i % 2 === 0 ? 'stream_drop' : 'stall_timeout')
+      const half = Math.floor(width / 2)
+      assert.equal(pacer.target(), half)
+      const { backoffs, lowestTarget } = pacer.telemetry()
+      assert.deepEqual([backoffs, lowestTarget], [{ stream_drop: 1, stall_timeout: 0 }, half])
+    }
+  })
+
+  test('a failover that serves cleanly ends the episode and wins the full width back, never more', async () => {
+    const { pacer, strain, admitted } = pacerOf(21, 200)
+    for (let i = 0; i < 21; i += 1) strain.emit('stream_drop')
+    const widths = Array.from({ length: 13 }, () => {
+      pacer.release('healthy')
+      return pacer.target()
+    })
+    assert.deepEqual(widths, [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 21, 21])
+    await turns(1)
+    assert.equal(
+      admitted.length,
+      21 + 13,
+      'every ended review was replaced: the pass is full again',
+    )
+    strain.emit('stream_drop')
+    assert.equal(pacer.target(), 10, 'a fault after the recovery is a new episode')
+  })
 
   test('backs off from the real load, not from a width it never filled', async () => {
     const { pacer, strain } = pacerOf(100, 6)
