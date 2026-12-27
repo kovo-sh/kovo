@@ -398,7 +398,7 @@ describe('a live peer the sensors descriptor attests', () => {
       )
       return { out, asked }
     }
-    return { ask, doc }
+    return { ask, doc, networkName }
   }
 
   it('is relayed to its own exposed TCP ports on the live bridge, where a guest is routed to them', async t => {
@@ -420,31 +420,39 @@ describe('a live peer the sensors descriptor attests', () => {
   })
 
   it('keeps the run on cold Docker in every other case', async t => {
-    const { ask, doc } = await eligibility(t)
+    const { ask, doc, networkName } = await eligibility(t)
     const tcp = { '9000/tcp': {} }
-    const lost = 'bridged_peer: app-1-lab-idp is not reachable from a guest'
+    const at = (ip: string) => () => doc(ip, tcp)
+    const noIp = `no IP on network ${networkName}`
+    const offNetwork = () => ({ ...doc('', tcp), NetworkSettings: { Networks: {} } })
+    const stranger = () => doc('10.89.0.7', tcp, 'd'.repeat(64))
+    const notPrivate = (ip: string) => `peer IP ${ip} is not a private address`
     const cases: readonly (readonly [string, () => object, GuestPeerRoute, 'run_ext_sidecar'?])[] =
       [
-        ['no route in the guest', () => doc('10.89.0.7', tcp), { kind: 'none' }],
-        ['a sidecar of the run', () => doc('10.89.0.7', tcp), RELAYED, 'run_ext_sidecar'],
-        ['no address', () => doc('', tcp), RELAYED],
-        ['loopback', () => doc('127.0.0.1', tcp), RELAYED],
-        ['the wildcard', () => doc('0.0.0.0', tcp), RELAYED],
-        ['a public address', () => doc('203.0.113.7', tcp), RELAYED],
-        ['no exposed port', () => doc('10.89.0.7', null), RELAYED],
-        ['UDP alone', () => doc('10.89.0.7', { '53/udp': {} }), RELAYED],
-        ['another container', () => doc('10.89.0.7', tcp, 'd'.repeat(64)), RELAYED],
+        ['no bridge route to guest', at('10.89.0.7'), { kind: 'none' }],
         [
-          'another network',
-          () => ({ ...doc('', tcp), NetworkSettings: { Networks: {} } }),
+          "a sidecar of the run's own that no clone has",
+          at('10.89.0.7'),
           RELAYED,
+          'run_ext_sidecar',
         ],
-        ['no document', () => [], RELAYED],
-        ['an engine fault', () => assert.fail('scripted'), RELAYED],
+        [noIp, at(''), RELAYED],
+        [notPrivate('127.0.0.1'), at('127.0.0.1'), RELAYED],
+        [notPrivate('0.0.0.0'), at('0.0.0.0'), RELAYED],
+        [notPrivate('203.0.113.7'), at('203.0.113.7'), RELAYED],
+        ['declares no TCP port', () => doc('10.89.0.7', null), RELAYED],
+        ['declares no TCP port', () => doc('10.89.0.7', { '53/udp': {} }), RELAYED],
+        ['unattested peer: the engine answered another id', stranger, RELAYED],
+        [noIp, offNetwork, RELAYED],
+        ['unresolved: scripted', () => assert.fail('scripted'), RELAYED],
       ]
-    for (const [what, answer, route, attestedBy] of cases) {
+    for (const [why, answer, route, attestedBy] of cases) {
       const { out } = await ask(answer, route, attestedBy)
-      assert.deepEqual(out, { kind: 'cold_docker_only', detail: lost }, what)
+      const detail = `bridged_peer: app-1-lab-idp (${why})`
+      assert.deepEqual(out, { kind: 'cold_docker_only', detail })
     }
+    const { out } = await ask(() => [], RELAYED)
+    assert.ok(out.kind === 'cold_docker_only', 'no document')
+    assert.match(out.detail, /^bridged_peer: app-1-lab-idp \(unresolved: [^\n]+\)$/)
   })
 })

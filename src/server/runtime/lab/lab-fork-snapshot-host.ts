@@ -207,8 +207,15 @@ type PeerReach =
   | { readonly kind: 'own_services'; readonly ports: GuestPeer['ports'] }
   /** Nothing answers behind it in this run, so a clone without it loses nothing. */
   | { readonly kind: 'idle' }
-  /** The app of a cold fork reaches a service through it that no container of a guest can. */
-  | { readonly kind: 'lost' }
+  /** The app of a cold fork reaches a service through it that no container of a guest can, and `why`. */
+  | LostPeer
+
+interface LostPeer {
+  readonly kind: 'lost'
+  readonly why: string
+}
+
+const lost = (why: string): LostPeer => ({ kind: 'lost', why })
 
 const peerDoc = z.looseObject({
   Id: z.string(),
@@ -270,45 +277,62 @@ function ownServicesOf(
   const fronts = (Mounts ?? []).filter(m => m.Destination === LAB_EXT_DIR)
   const [mount, ...others] = fronts
   if (mount === undefined) return null
-  if (others.length > 0 || mount.Type !== 'bind') return { kind: 'lost' }
+  if (others.length > 0 || mount.Type !== 'bind')
+    return lost(`${LAB_EXT_DIR} is not one bind mount`)
   // Another process serves this front: what a cold fork sends it, no scope of this run would hold.
-  if (!extServices.servesSocketsIn(runId, mount.Source)) return { kind: 'lost' }
+  if (!extServices.servesSocketsIn(runId, mount.Source))
+    return lost(`this run does not serve the sockets in its ${LAB_EXT_DIR}`)
   const ports = LAB_EXT_PIPES.flatMap(({ socket, port }) => {
     const relayPort = EXT_RELAY_PORTS[socket]
     return relayPort === undefined ? [] : [{ port, relayPort }]
   })
-  return ports.length === LAB_EXT_PIPES.length ? { kind: 'own_services', ports } : { kind: 'lost' }
+  return ports.length === LAB_EXT_PIPES.length
+    ? { kind: 'own_services', ports }
+    : lost('a clone has no stream for one of its sockets')
 }
 
-/** Whether `route` leads to `ip` and to nothing else that may have it. */
-function leadsTo(route: RelayedPeerRoute, ip: string): boolean {
+/** Why `route` does not lead to `ip`, or may lead to something else that has it; null when it leads to the peer. */
+function addressLossOf(route: RelayedPeerRoute, ip: string): string | null {
   switch (route.kind) {
     case 'live_bridge_relay':
-      return isRfc1918Ipv4(ip)
+      return isRfc1918Ipv4(ip) ? null : `peer IP ${ip} is not a private address`
     case 'podman_rootless_netns_relay':
       return isPeerAddressOn(route, ip)
+        ? null
+        : `peer IP outside bridge subnet: ${ip} is no container address of ${route.subnet}`
     default:
       return assertNever(route)
   }
 }
 
-/** `peer`'s exposed TCP endpoints on the live bridge; empty when the engine attests no address on `route` or port of it. */
-function liveBridgeTargets(
-  doc: PeerDoc,
-  networkName: string,
-  { name }: PgForkBridgePeer,
-  route: RelayedPeerRoute,
-): readonly ClonePeerTarget[] {
-  const endpoint = networkEndpoint(doc, networkName)
-  const ip = endpoint.kind === 'endpoint' ? endpoint.ep.IPAddress : null
-  if (typeof ip !== 'string' || !leadsTo(route, ip)) return []
-  const exposed = { ...doc.Config.ExposedPorts, ...doc.NetworkSettings.Ports }
+/** The TCP ports the engine attests that `doc` exposes, in order. */
+function exposedTcpPorts({ Config, NetworkSettings }: PeerDoc): readonly number[] {
+  const exposed = { ...Config.ExposedPorts, ...NetworkSettings.Ports }
   const ports = Object.keys(exposed).flatMap(key => {
     const [text, protocol] = key.split('/')
     const port = Number(text)
     return protocol === 'tcp' && isTcpPort(port) ? [port] : []
   })
-  return ports.sort((a, b) => a - b).map(port => ({ name, ip, port }))
+  return ports.sort((a, b) => a - b)
+}
+
+/** `peer`'s exposed TCP endpoints on the live bridge, or what it lacks. Its own lack of a port comes before the route's. */
+function liveBridgeReachOf(
+  doc: PeerDoc,
+  networkName: string,
+  { name }: PgForkBridgePeer,
+  route: GuestPeerRoute,
+): PeerReach {
+  const ports = exposedTcpPorts(doc)
+  if (ports.length === 0) return lost('declares no TCP port')
+  if (route.kind === 'none') return lost('no bridge route to guest')
+  const endpoint = networkEndpoint(doc, networkName)
+  const ip = endpoint.kind === 'endpoint' ? endpoint.ep.IPAddress : null
+  if (typeof ip !== 'string' || ip === '') return lost(`no IP on network ${networkName}`)
+  const why = addressLossOf(route, ip)
+  return why === null
+    ? { kind: 'relayed', targets: ports.map(port => ({ name, ip, port })) }
+    : lost(why)
 }
 
 /** What becomes of a peer that the operator's sensors descriptor attests, as the engine describes it now. */
@@ -318,27 +342,14 @@ async function descriptorPeerReachOf(
   relays: RunRelayLookup,
 ): Promise<PeerReach> {
   const { io, target, signal } = candidate
-  const { peerRoute: route } = relays
   const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', peer.container]
   assertSandboxRuleArgv(argv, 'lab')
   const doc = peerDoc.parse(JSON.parse(await io.live.exec.run(argv, signal)))
-  if (doc.Id !== peer.container) return { kind: 'lost' }
+  if (doc.Id !== peer.container) return lost('unattested peer: the engine answered another id')
   if (await isIdleSocketRelay(doc, candidate, relays)) return { kind: 'idle' }
   // A clone has its own streams of these: no route to the live bridge is needed.
   const own = ownServicesOf(doc, candidate, relays)
-  if (own !== null) return own
-  switch (route.kind) {
-    case 'none':
-      return { kind: 'lost' }
-    case 'live_bridge_relay':
-    case 'podman_rootless_netns_relay': {
-      const targets = liveBridgeTargets(doc, target.networkName, peer, route)
-      return targets.length === 0 ? { kind: 'lost' } : { kind: 'relayed', targets }
-    }
-    default:
-      route satisfies never
-      return { kind: 'lost' }
-  }
+  return own ?? liveBridgeReachOf(doc, target.networkName, peer, relays.peerRoute)
 }
 
 async function peerReachOf(
@@ -349,19 +360,22 @@ async function peerReachOf(
   const { attestedBy } = peer
   switch (attestedBy) {
     case 'run_ext_sidecar':
-      return { kind: 'lost' }
+      return lost("a sidecar of the run's own that no clone has")
     case 'sensors_descriptor':
       return descriptorPeerReachOf(candidate, peer, relays).catch((err: unknown) => {
         candidate.signal.throwIfAborted()
-        peerUnresolved.publish({ by: 1, peer: peer.name, detail: errorText(err) })
-        return { kind: 'lost' }
+        const detail = errorText(err)
+        peerUnresolved.publish({ by: 1, peer: peer.name, detail })
+        return lost(`unresolved: ${detail.replace(/\s+/g, ' ')}`)
       })
     case 'run_egress_sink':
       // Without a canary relay no sink is bound behind it: its listener drops every connection.
-      return { kind: canaryRelayServed(candidate) ? 'lost' : 'idle' }
+      return canaryRelayServed(candidate)
+        ? lost('an egress sink with a canary relay that no clone has')
+        : { kind: 'idle' }
     default:
       attestedBy satisfies never
-      return { kind: 'lost' }
+      return lost('unattested peer')
   }
 }
 
@@ -372,18 +386,23 @@ interface ReachedPeers {
   readonly standIns: readonly GuestPeer[]
 }
 
-/** What stands in for `peers`, or the first peer that has nothing and needs it. */
+/** What stands in for `peers`, or every peer that has nothing and needs it, as `name (why)`. */
 async function peerTargetsOf(
   candidate: SnapshotCandidate,
   peers: readonly PgForkBridgePeer[],
   relays: RunRelayLookup,
-): Promise<ReachedPeers | { readonly kind: 'lost'; readonly peer: string }> {
-  const reached: { readonly peer: PgForkBridgePeer; readonly reach: PeerReach }[] = []
+): Promise<ReachedPeers | { readonly kind: 'lost'; readonly unreachable: string }> {
+  const reached: {
+    readonly peer: PgForkBridgePeer
+    readonly reach: Exclude<PeerReach, LostPeer>
+  }[] = []
+  const unreachable: string[] = []
   for (const peer of peers) {
     const reach = await peerReachOf(candidate, peer, relays)
-    if (reach.kind === 'lost') return { kind: 'lost', peer: peer.name }
-    reached.push({ peer, reach })
+    if (reach.kind === 'lost') unreachable.push(`${peer.name} (${reach.why})`)
+    else reached.push({ peer, reach })
   }
+  if (unreachable.length > 0) return { kind: 'lost', unreachable: unreachable.join(', ') }
   const targets = reached.flatMap(({ reach }) => (reach.kind === 'relayed' ? reach.targets : []))
   // The rows `openCloneRelays` binds for the same targets.
   const rows = peerRelayPorts(targets)
@@ -397,7 +416,6 @@ async function peerTargetsOf(
       case 'own_services':
         return [{ name, aliases, ports: reach.ports }]
       case 'idle':
-      case 'lost':
         return []
       default:
         return assertNever(reach)
@@ -420,9 +438,7 @@ async function lossOrPeersOf(
   const admission = await admit()
   if (admission.kind === 'unavailable') return `${admission.reason}: ${admission.detail}`
   const reached = await peerTargetsOf(candidate, admission.peers, relays)
-  return reached.kind === 'lost'
-    ? `bridged_peer: ${reached.peer} is not reachable from a guest`
-    : reached
+  return reached.kind === 'lost' ? `bridged_peer: ${reached.unreachable}` : reached
 }
 
 /** How a clone's relays reach the peers that `route` leads to. */

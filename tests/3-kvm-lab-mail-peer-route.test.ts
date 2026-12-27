@@ -134,7 +134,7 @@ describe('three attested sidecars beside the target', () => {
     assert.equal(unresolved.length, 3, 'each says why')
     assert.deepEqual(await eligibleOn(HOST, candidateOf(bridge), NO_RUN_RELAYS), {
       kind: 'cold_docker_only',
-      detail: `bridged_peer: ${names[MAIL]} is not reachable from a guest`,
+      detail: `bridged_peer: ${names[MAIL]} (no bridge route to guest)`,
     })
   })
 
@@ -142,21 +142,29 @@ describe('three attested sidecars beside the target', () => {
     const { candidateOf, front, doc, bind } = await lab(t)
     const ours = services(dir => dir === front)
     const volume = { ...bind(front, LAB_EXT_DIR), Type: 'volume' }
-    const cases: readonly (readonly [string, string, Record<string, object>, typeof ours])[] = [
-      ['a public address', MAIL, { [MAIL]: doc(MAIL, '203.0.113.7', '1025/tcp', []) }, ours],
-      ['UDP alone', MAIL, { [MAIL]: doc(MAIL, '10.89.0.7', '53/udp', []) }, ours],
-      ['a front another process serves', FRONT, {}, services(() => false)],
-      ['a volume', FRONT, { [FRONT]: doc(FRONT, '10.89.0.9', '2525/tcp', [volume]) }, ours],
+    const [far, udp] = [
+      doc(MAIL, '203.0.113.7', '1025/tcp', []),
+      doc(MAIL, '10.89.0.7', '53/udp', []),
     ]
-    for (const [what, lost, changed, extServices] of cases) {
+    const [notOurs, noBind] = [
+      `this run does not serve the sockets in its ${LAB_EXT_DIR}`,
+      `${LAB_EXT_DIR} is not one bind mount`,
+    ]
+    const cases: readonly (readonly [string, Record<string, object>, typeof ours, string])[] = [
+      [MAIL, { [MAIL]: far }, ours, 'peer IP 203.0.113.7 is not a private address'],
+      [MAIL, { [MAIL]: udp }, ours, 'declares no TCP port'],
+      [FRONT, {}, services(() => false), notOurs],
+      [FRONT, { [FRONT]: doc(FRONT, '10.89.0.9', '2525/tcp', [volume]) }, ours, noBind],
+    ]
+    for (const [lost, changed, extServices, why] of cases) {
       const relays = {
         ...NO_RUN_RELAYS,
         peerRoute: { kind: 'live_bridge_relay' },
         extServices,
       } as const
       const out = await eligibleOn(HOST, candidateOf(bridge, changed), relays)
-      const detail = `bridged_peer: ${names[lost]} is not reachable from a guest`
-      assert.deepEqual(out, { kind: 'cold_docker_only', detail }, what)
+      const detail = `bridged_peer: ${names[lost]} (${why})`
+      assert.deepEqual(out, { kind: 'cold_docker_only', detail })
     }
   })
 

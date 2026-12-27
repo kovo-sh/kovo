@@ -5,7 +5,7 @@
  *   (1) `$0`, no Podman, no KVM: what admits the route, what each peer needs of it, and what a VM's teardown does to a
  *       relay process. The relay itself: `lab-vm-clone-relays.test.ts`.
  *   (2) with `KOVO_REQUIRE_KVM_TESTS=1`, the real thing on the host's own rootless Podman. A missing `/dev/kvm`, `podman`
- *       or image FAILS it.
+ *       or image FAILS it. Its canary relay is idle once, and once has a canary broker of this process behind it.
  *
  * @landing-docker-images python:3.12-alpine node:24-bookworm-slim
  * @landing-requires-kvm
@@ -13,7 +13,15 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -21,7 +29,10 @@ import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { LAB_EXT_DIR } from '../packages/cli/src/lab-ext.mjs'
+import { FARM_OOB_RELAY_SOCKET } from '../scripts/lib/upper-bound-oob-relay.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
+import { hasActiveCanaryRelayBinding } from '../src/server/core/ports/canary-relay-binding.ts'
 import { spawnDisposable as spawnOnHost } from '../src/server/runtime/disposable-handles.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
@@ -41,6 +52,8 @@ import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snaps
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { awaitVmExit, launchVm } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
+// Registers the OOB relay module a broker is built with, as the composition root does.
+import '../src/server/store.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
@@ -240,11 +253,87 @@ describe('the route to a rootless Podman bridge', () => {
       ...{ kind: 'podman_rootless_netns', podmanBinary: '/usr/bin/podman', bridgeIf: 'podman7' },
       ...{ bridgeMac: BRIDGE_MAC, gatewayIp: '10.89.6.1' },
     })
-    const detail = 'bridged_peer: sidecar-mail is not reachable from a guest'
-    const cold = { kind: 'cold_docker_only', detail }
-    for (const ip of ['10.89.7.7', '10.89.6.1', '10.89.6.0', '10.89.6.255', '203.0.113.7', ''])
-      assert.deepEqual(await at(ip), cold, ip)
-    assert.deepEqual(await at('10.89.6.7', {}), cold, 'no exposed port')
+    const cold = (why: string) => ({
+      kind: 'cold_docker_only',
+      detail: `bridged_peer: sidecar-mail (${why})`,
+    })
+    for (const ip of ['10.89.7.7', '10.89.6.1', '10.89.6.0', '10.89.6.255', '203.0.113.7']) {
+      const outside = `peer IP outside bridge subnet: ${ip} is no container address of 10.89.6.0/24`
+      assert.deepEqual(await at(ip), cold(outside))
+    }
+    assert.deepEqual(await at(''), cold(`no IP on network ${candidate.target.networkName}`))
+    assert.deepEqual(await at('10.89.6.7', {}), cold('declares no TCP port'))
+  })
+
+  it('keeps the run cold with every peer it does not lead to, and what each one lacks', async t => {
+    const candidate = await candidateOf(t)
+    const ids = { mail: MAIL, idp: 'b'.repeat(64), oob: FRONT }
+    const peers = Object.entries(ids).map(([name, container]) => ({
+      ...{ container, name: `sidecar-${name}`, aliases: [] },
+      attestedBy: 'sensors_descriptor' as const,
+    }))
+    /** The eligibility of `app-a` whose sidecars are at these addresses, exposing these ports. */
+    const withAll = (
+      at: Record<keyof typeof ids, readonly [string, object]>,
+      peerRoute: GuestPeerRoute = ROUTE,
+    ) => {
+      const docs = Object.entries(at).map(([name, [ip, ports]]) => ({
+        ...docOf(candidate, ip, ports),
+        Id: ids[name as keyof typeof ids],
+      }))
+      const run = async (argv: readonly string[]): Promise<string> =>
+        JSON.stringify(docs.find(({ Id }) => Id === argv.at(-1)))
+      const { io } = candidate
+      return eligibleOn(
+        HOST,
+        {
+          ...{ ...candidate, env: {} },
+          io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
+          admit: async () => ({ kind: 'admitted' as const, peers }),
+        },
+        { ...NO_RUN_RELAYS, peerRoute },
+      )
+    }
+    const cold = (...why: string[]) => ({
+      kind: 'cold_docker_only',
+      detail: `bridged_peer: ${why.join(', ')}`,
+    })
+    const [tcp, none] = [{ '8080/tcp': {} }, {}]
+    const NO_PORT = 'declares no TCP port'
+    assert.deepEqual(
+      await withAll({
+        mail: ['10.89.6.7', none],
+        idp: ['10.89.6.8', none],
+        oob: ['10.89.6.9', none],
+      }),
+      cold(`sidecar-mail (${NO_PORT})`, `sidecar-idp (${NO_PORT})`, `sidecar-oob (${NO_PORT})`),
+    )
+    const outside =
+      'peer IP outside bridge subnet: 10.89.7.9 is no container address of 10.89.6.0/24'
+    assert.deepEqual(
+      await withAll({
+        mail: ['10.89.6.7', tcp],
+        idp: ['10.89.6.8', none],
+        oob: ['10.89.7.9', tcp],
+      }),
+      cold(`sidecar-idp (${NO_PORT})`, `sidecar-oob (${outside})`),
+      'a peer it leads to is not named',
+    )
+    assert.deepEqual(
+      await withAll(
+        { mail: ['10.89.6.7', tcp], idp: ['10.89.6.8', none], oob: ['10.89.6.9', tcp] },
+        NONE,
+      ),
+      cold(
+        'sidecar-mail (no bridge route to guest)',
+        `sidecar-idp (${NO_PORT})`,
+        'sidecar-oob (no bridge route to guest)',
+      ),
+    )
+    const all = await withAll({
+      ...{ mail: ['10.89.6.7', tcp], idp: ['10.89.6.8', tcp], oob: ['10.89.6.9', tcp] },
+    })
+    assert.equal(all.kind, 'eligible')
   })
 
   it("is not needed by a front of the run's own external services", async t => {
@@ -332,7 +421,7 @@ describe('a relay process that names the socket directory of its VM', () => {
   })
 })
 
-/** Counts its notes; `/mail/<host>/<port>/<to>` sends one mail there, `/get/<host>/<port>` reads a page there. */
+/** Counts its notes; `/mail/<host>/<port>/<to>` sends one mail there, `/get/<host>/<port>/<path>` reads a page there. */
 const APP = `
 import http.server, smtplib, sqlite3, urllib.request
 def notes():
@@ -345,7 +434,7 @@ class App(http.server.BaseHTTPRequestHandler):
                 with smtplib.SMTP(words[1], int(words[2]), timeout=10) as s: s.sendmail("app@example.test", [words[3]], "Subject: reset\\n\\nhi")
                 body = "sent"
             if words[0] == "get":
-                body = urllib.request.urlopen(f"http://{words[1]}:{words[2]}/", timeout=10).read().decode()
+                body = urllib.request.urlopen(f"http://{words[1]}:{words[2]}/" + "/".join(words[3:]), timeout=10).read().decode()
         except Exception as e: body = "failed: " + repr(e)
         raw = body.encode()
         self.send_response(200); self.send_header("content-length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
@@ -378,11 +467,38 @@ class Idp(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.end_headers(); self.wfile.write(b"sidecar-idp for " + self.client_address[0].encode())
 http.server.ThreadingHTTPServer(("0.0.0.0", 9000), Idp).serve_forever()
 `
+/** Sends every connection to the host socket in its bind mount, as a farm's canary relay does. */
+const OOB_RELAY = `
+import socket, socketserver, threading
+class Relay(socketserver.BaseRequestHandler):
+    def handle(self):
+        with socket.socket(socket.AF_UNIX) as host:
+            host.connect("/run/oob/${FARM_OOB_RELAY_SOCKET}")
+            def pump(src, dst):
+                while (data := src.recv(65536)): dst.sendall(data)
+                dst.shutdown(socket.SHUT_WR)
+            up = threading.Thread(target=pump, args=(self.request, host), daemon=True)
+            up.start(); pump(host, self.request)
+socketserver.ThreadingTCPServer(("0.0.0.0", 8080), Relay).serve_forever()
+`
 
-it(
-  'clones of an app on a rootless Podman bridge reach its attested sidecars, and nothing else there',
-  { skip: REQUIRE_KVM ? false : 'KOVO_REQUIRE_KVM_TESTS is not set' },
-  async t => {
+/** A canary broker of this process on the relay's host socket, for as long as `scope` lasts. */
+async function boundBroker(scope: RunScope, relaySocketPath: string): Promise<CanaryBroker> {
+  const broker = new CanaryBroker()
+  scope.defer(async () => {
+    await broker.stopListener()
+    broker.closeOob()
+  })
+  await broker.startListener({ host: '127.0.0.1', port: 0, relaySocketPath })
+  return broker
+}
+
+const KVM = { skip: REQUIRE_KVM ? false : 'KOVO_REQUIRE_KVM_TESTS is not set' }
+const REACHED =
+  'clones of an app on a rootless Podman bridge reach its attested sidecars, and nothing else there'
+
+for (const oobState of ['idle', 'active'] as const)
+  it(`${REACHED}: ${oobState} sidecar-oob`, KVM, async t => {
     await provisionedCloningHost(t.signal)
     const podman = async (...args: string[]) => (await exec('podman', args)).stdout.trim()
     const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
@@ -424,7 +540,10 @@ it(
     const { env } = process
     const [context, oobDir] = [join(dir, 'context'), join(sockets, 'o')]
     for (const path of [context, oobDir]) mkdirSync(path)
-    for (const [file, text] of Object.entries({ 'app.py': APP, 'mail.py': CATCHER, 'idp.py': IDP }))
+    chmodSync(oobDir, 0o711) // whatever the umask: the relay's user looks its socket up in there
+    for (const [file, text] of Object.entries({
+      ...{ 'app.py': APP, 'mail.py': CATCHER, 'idp.py': IDP, 'oob.py': OOB_RELAY },
+    }))
       writeFileSync(join(context, file), text)
     const own = 'RUN mkdir /data && chown 1000:1000 /data'
     const from = `FROM docker.io/library/python:3.12-alpine\n${own}\nCOPY --chmod=644 *.py /\n`
@@ -438,6 +557,15 @@ it(
     )
     await podman('build', '--quiet', '--network=none', '--tag', image, context)
     await podman('network', 'create', net)
+    const broker =
+      oobState === 'active'
+        ? await boundBroker(teardown, join(oobDir, FARM_OOB_RELAY_SOCKET))
+        : null
+    assert.equal(hasActiveCanaryRelayBinding(), oobState === 'active')
+    const oobRuns =
+      oobState === 'active'
+        ? ['--expose', '8080', image, 'python3', '/oob.py']
+        : [image, 'sleep', 'infinity']
     const hardened = [
       ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
       ...['--memory', '256m', '--network', net],
@@ -447,7 +575,7 @@ it(
     const peers = await Promise.all([
       sidecar(mail, 'sidecar-mail', '--expose', '1025', image, 'python3', '/mail.py'),
       sidecar(idp, 'sidecar-idp', '--expose', '9000', image, 'python3', '/idp.py'),
-      sidecar(oob, 'sidecar-oob', '--volume', `${oobDir}:/run/oob`, image, 'sleep', 'infinity'),
+      sidecar(oob, 'sidecar-oob', '--volume', `${oobDir}:/run/oob`, ...oobRuns),
     ])
     await podman(
       ...['run', '--detach', '--name', runId, ...hardened, '--volume', `${data}:/data`],
@@ -469,6 +597,18 @@ it(
         out.split('\n').sort(),
       )
     const before = await onNetwork()
+    /** A canary of its own for `who`: the path that calls it back through the relay, and the callbacks it had. */
+    const canaryOf = (who: string) => {
+      if (broker === null) return null
+      const { httpUrl, token } = broker.mintCanary(runId, who)
+      const path = `/get/sidecar-oob/8080${new URL(httpUrl).pathname}`
+      return { path, hits: () => broker.checkCanary(token, { runId }).hits.length }
+    }
+    const live = canaryOf('live')
+    while (live !== null && live.hits() === 0) {
+      await ask(origin, live.path)
+      await delay(100, undefined, { signal: healthy })
+    }
 
     const engine: DockerRunner = (argv, signal, role) =>
       runEngineArgv(argv, signal, role ?? 'lab', env)
@@ -536,9 +676,14 @@ it(
         assert.equal(entropy.kind, 'template_clone')
         assert.equal(await ask(at, `/mail/sidecar-mail/1025/f${n}@example.test`), 'sent')
         assert.match(await ask(at, '/get/sidecar-idp/9000'), /^sidecar-idp for /)
+        const canary = canaryOf(`f${n}`)
+        if (canary !== null) {
+          assert.doesNotMatch(await ask(at, canary.path), /^failed: /)
+          assert.equal(canary.hits(), 1, 'its callback reached the broker of the run')
+        }
         for (const refused of [
           `/mail/sidecar-mail/1026/f${n}@example.test`,
-          '/get/sidecar-oob/8080',
+          ...(oobState === 'idle' ? ['/get/sidecar-oob/8080'] : []),
           '/get/sidecar-late/9000',
           `/get/${lateIp[net].IPAddress}/9000`,
         ])
@@ -553,5 +698,5 @@ it(
     await router.disposeRun(runId)
     assert.deepEqual(relays(), [], 'no relay process outlives the run')
     assert.deepEqual(await onNetwork(), [...before, late].sort(), 'no container was added')
-  },
-)
+    assert.deepEqual([cold, unresolved], [[], []], 'nothing went cold on the way')
+  })

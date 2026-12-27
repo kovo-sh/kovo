@@ -44,10 +44,12 @@ const host: Parameters<typeof eligibleOn>[0] = {
 const UNROUTED: GuestPeerRoute = { kind: 'none' }
 const ROUTED: GuestPeerRoute = { kind: 'live_bridge_relay' }
 const NAME = 'app-a-relay-1'
-const COLD = {
+/** Cold Docker, for the one reason `NAME` has no stand-in. */
+const coldFor = (why: string) => ({
   kind: 'cold_docker_only',
-  detail: `bridged_peer: ${NAME} is not reachable from a guest`,
-}
+  detail: `bridged_peer: ${NAME} (${why})`,
+})
+const COLD = coldFor('no bridge route to guest')
 const RELAY_ID = 'c'.repeat(64)
 
 /** A real candidate of `app-a`, and a relay whose bind-mounted host directory is `dir`. */
@@ -117,7 +119,8 @@ async function relayLab(t: TestContext) {
     t.after(release)
     return { listener: await listen(), release }
   }
-  return { ask, bind, dir, listen, listenBound, relay, socketPath }
+  const { networkName } = candidate.target
+  return { ask, bind, dir, listen, listenBound, networkName, relay, socketPath }
 }
 
 describe('a canary relay beside the target', () => {
@@ -175,7 +178,8 @@ describe('a canary relay beside the target', () => {
     await broker.startListener(listener)
     const sink = { attestedBy: 'run_egress_sink' } as const
     assert.deepEqual(await ask(UNROUTED), COLD)
-    assert.deepEqual(await ask(UNROUTED, sink), COLD, 'the egress sink too')
+    const noSink = coldFor('an egress sink with a canary relay that no clone has')
+    assert.deepEqual(await ask(UNROUTED, sink), noSink, 'the egress sink too')
 
     const second = new CanaryBroker()
     t.after(async () => {
@@ -214,10 +218,10 @@ describe('a canary relay beside the target', () => {
   })
 
   it('keeps the run cold when the active relay has no endpoint to relay to', async t => {
-    const { ask, listenBound, relay } = await relayLab(t)
+    const { ask, listenBound, networkName, relay } = await relayLab(t)
     await listenBound()
     const doc = { ...relay, NetworkSettings: { Ports: {}, Networks: {} } }
-    assert.deepEqual(await ask(ROUTED, { doc }), COLD)
+    assert.deepEqual(await ask(ROUTED, { doc }), coldFor(`no IP on network ${networkName}`))
   })
 
   it('takes nothing but its one bind for an idle relay', async t => {
@@ -228,19 +232,26 @@ describe('a canary relay beside the target', () => {
       'a volume': { ...relay, Mounts: [{ ...bind, Type: 'volume' }] },
       'a relative source': { ...relay, Mounts: [{ ...bind, Source: 'oob' }] },
       'two mounts there': { ...relay, Mounts: [bind, bind] },
-      'another container': { ...relay, Id: 'd'.repeat(64) },
     }
     for (const [what, doc] of Object.entries(cases))
       assert.deepEqual(await ask(UNROUTED, { doc }), COLD, what)
+    const other = { ...relay, Id: 'd'.repeat(64) }
+    const unattested = coldFor('unattested peer: the engine answered another id')
+    assert.deepEqual(await ask(UNROUTED, { doc: other }), unattested, 'another container')
 
     const unresolved = published(t, 'lab.fork.snapshot_peer_unresolved')
     const foreign = { ...relay, Mounts: [{ ...bind, Source: join(dir, 'not-on-this-host') }] }
-    assert.deepEqual(await ask(UNROUTED, { doc: foreign }), COLD, 'a directory of another host')
+    const outs = [await ask(UNROUTED, { doc: foreign })] // a directory of another host
     const odd = join(dir, 'odd')
     mkdirSync(odd)
     writeFileSync(join(odd, FARM_OOB_RELAY_SOCKET), '')
     const doc = { ...relay, Mounts: [{ ...bind, Source: odd }] }
-    assert.deepEqual(await ask(UNROUTED, { doc }), COLD, 'a file where the socket belongs')
+    outs.push(await ask(UNROUTED, { doc })) // a file where the socket belongs
+    assert.deepEqual(
+      outs,
+      unresolved.map(({ detail }) => coldFor(`unresolved: ${String(detail)}`)),
+      'the run says why too',
+    )
     assert.deepEqual(
       unresolved.map(({ peer }) => peer),
       [NAME, NAME],

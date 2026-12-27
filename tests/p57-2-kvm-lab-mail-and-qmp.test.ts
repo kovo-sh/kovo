@@ -43,10 +43,12 @@ import { NO_RUN_RELAYS, published } from './helpers/vm-host-artifacts.ts'
 describe('the mail catcher beside the target', () => {
   const NAME = 'app-a-mail-1'
   const ID = 'c'.repeat(64)
-  const COLD = {
+  /** Cold Docker, for the one reason `NAME` has no stand-in. */
+  const coldFor = (why: string) => ({
     kind: 'cold_docker_only',
-    detail: `bridged_peer: ${NAME} is not reachable from a guest`,
-  }
+    detail: `bridged_peer: ${NAME} (${why})`,
+  })
+  const COLD = coldFor('no bridge route to guest')
   const ROUTED: RunRelayLookup = { ...NO_RUN_RELAYS, peerRoute: { kind: 'live_bridge_relay' } }
 
   /** A real candidate of `app-a`, and a mail front whose sockets are in the host directory `dir`. */
@@ -126,7 +128,8 @@ describe('the mail catcher beside the target', () => {
       [2525, 8080].map(port => ({ name: NAME, ip: '10.89.0.9', port })),
     )
     const nowhere = { ...front, NetworkSettings: { Ports: {}, Networks: {} } }
-    assert.deepEqual(await ask(ROUTED, nowhere), COLD, 'no endpoint to relay to')
+    const [network] = Object.keys(front.NetworkSettings.Networks)
+    assert.deepEqual(await ask(ROUTED, nowhere), coldFor(`no IP on network ${network}`))
   })
 
   it("is the clone's own when the run serves it, routed or not, and cold when another process does", async t => {
@@ -141,7 +144,8 @@ describe('the mail catcher beside the target', () => {
       assert.ok(out.kind === 'eligible' && out.plan.relayed.kind === 'run_services')
       assert.ok(out.plan.relayed.ext !== null, 'each clone has its own scope of them')
       assert.deepEqual(out.plan.relayed.peers, [], 'the live front is never dialed')
-      assert.deepEqual(await ask({ ...relays, extServices: servedIn('/srv/other') }), COLD)
+      const notOurs = coldFor(`this run does not serve the sockets in its ${LAB_EXT_DIR}`)
+      assert.deepEqual(await ask({ ...relays, extServices: servedIn('/srv/other') }), notOurs)
     }
   })
 
@@ -154,16 +158,20 @@ describe('the mail catcher beside the target', () => {
       'a volume': { ...front, Mounts: [{ ...bind, Type: 'volume' }] },
       'a bind elsewhere': { ...front, Mounts: [{ ...bind, Destination: '/data' }] },
       'two relays in one': { ...front, Mounts: [bind, { ...bind, Destination: '/run/oob' }] },
-      'another container': { ...front, Id: 'd'.repeat(64) },
     }
     for (const [what, doc] of Object.entries(cases))
       assert.deepEqual(await ask(NO_RUN_RELAYS, doc), COLD, what)
+    const other = { ...front, Id: 'd'.repeat(64) }
+    const unattested = coldFor('unattested peer: the engine answered another id')
+    assert.deepEqual(await ask(NO_RUN_RELAYS, other), unattested, 'another container')
     assert.equal(unresolved.length, 0)
     const foreign = { ...front, Mounts: [{ ...bind, Source: join(dir, 'not-here') }] }
-    assert.deepEqual(await ask(NO_RUN_RELAYS, foreign), COLD, 'a directory of another host')
+    const outs = [await ask(NO_RUN_RELAYS, foreign)] // a directory of another host
     writeFileSync(join(dir, 'smtp.sock'), '')
-    assert.deepEqual(await ask(NO_RUN_RELAYS), COLD, 'a file where a socket belongs')
+    outs.push(await ask(NO_RUN_RELAYS)) // a file where a socket belongs
     assert.equal(unresolved.length, 2, 'both say why')
+    const said = unresolved.map(({ detail }) => coldFor(`unresolved: ${String(detail)}`))
+    assert.deepEqual(outs, said, 'and so does the run')
   })
 })
 
