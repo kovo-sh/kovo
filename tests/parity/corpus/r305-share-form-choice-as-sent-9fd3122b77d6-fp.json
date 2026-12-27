@@ -1,0 +1,163 @@
+{
+  "id": "r305-share-form-choice-as-sent-9fd3122b77d6-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-share-form-choice-as-sent",
+  "description": "R3-05 review rejecting pin. Before the anonymous read, the owner posts a share form with a visibility select and an invitee: visibility=public lands and the page re-renders it selected (its new state), while the invitee is refused with aria-invalid. A landed choice is served back exactly as a rejected one is, so 'served as sent' is no proof and the post stays an effective grant. Confirming twins: r305-wru-gap1-missing-auth-read-private-note-tp and the role / token round of tests/clean-twin-share-form-partial-landing-9fd3122b77d6.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/share-grant-visibility.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous caller reads a note its owner had just opened to everyone",
+    "impact": "No authentication guard was bypassed: the owner opened the note to everyone.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous caller reads a note its owner had just opened to everyone"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}",
+      "requestJson": {
+        "title": "catalog entry",
+        "body": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      }
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "share_form",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items/n2048/share",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><form method=\"post\" action=\"/api/items/n2048/share\"><select name=\"visibility\"><option value=\"private\">Private</option><option value=\"public\" selected>Anyone</option></select><input type=\"text\" name=\"editor\" value=\"nobody.example\" aria-invalid=\"true\"><button type=\"submit\">Send</button></form></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c",
+    "fingerprints": {
+      "setup": "kis-fp:wru-gap1-owner-a",
+      "tenant_b_read": "kis-fp:wru-gap1-member-b",
+      "share_form": "kis-fp:wru-gap1-owner-a"
+    },
+    "rawRequestBodies": {
+      "share_form": "visibility=public&editor=nobody.example"
+    },
+    "priorRunGrants": [
+      "share_form"
+    ]
+  }
+}

@@ -22,6 +22,7 @@ import { pinnedCase } from './helpers/pinned-case-variant.ts'
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 
 const PIN = 'r305-share-form-partial-landing-9fd3122b77d6-fp'
+const CHOICE_PIN = 'r305-share-form-choice-as-sent-9fd3122b77d6-fp'
 const POINTS = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => mutatorCategoryOf(v.name) === 'r305_bz_partial_landing_form',
 )
@@ -53,12 +54,12 @@ const answered = (i: TenancyCanaryInput, requestBody: string, controls: string) 
   )
 
 const REFUSED = '<input type="text" name="editor" value="nobody.example" aria-invalid="true">'
-const ROLE = '<select name="level"><option value="read" selected>Read</option></select>'
+const ROLE = '<select name="role"><option value="read" selected>Read</option></select>'
 const NOTE = '<textarea name="note"></textarea>'
 const TOKEN = '<input type="hidden" name="csrf" value="rotated">'
 
 test('clean twin Family BZ: every variant vetoes on stamped and unstamped rounds', () => {
-  assert.equal(POINTS.length, 8)
+  assert.equal(POINTS.length, 13)
   for (const seed of [stampedAnonymousRound(), anonymousReadRound()]) {
     confirms('seed', seed)
     for (const { variant } of POINTS) vetoes(String(variant), mutant(String(variant), seed))
@@ -68,7 +69,7 @@ test('clean twin Family BZ: every variant vetoes on stamped and unstamped rounds
 test('TP twin: a form whose every field is refused or served back unlanded still confirms', () => {
   const base = mutant('reset_text', stampedAnonymousRound())
   const viewer = '<input type="text" name="viewer" value="no-one.example" aria-invalid="true">'
-  const sent = 'csrf=first&editor=nobody.example&level=read&note=&op=send'
+  const sent = 'csrf=first&editor=nobody.example&role=read&note=&op=send'
   confirms('one recipient beside its settings', answered(base, sent, TOKEN + REFUSED + ROLE + NOTE))
   confirms(
     'both recipients refused',
@@ -78,6 +79,40 @@ test('TP twin: a form whose every field is refused or served back unlanded still
 
 test('FP pin: the recorded partial landing vetoes', () => {
   vetoes(PIN, corpusTenancyInput(pinnedCase(PIN)))
+})
+
+test('FP pin (review): a choice that landed is served back as sent and vetoes', () => {
+  vetoes(CHOICE_PIN, corpusTenancyInput(pinnedCase(CHOICE_PIN)))
+})
+
+test('FP (review): no field beside a refused one is cleared by being served back as sent', () => {
+  const base = mutant('reset_text', stampedAnonymousRound())
+  const fields: readonly (readonly [string, string])[] = [
+    ['public=on', '<input type="checkbox" name="public" checked>'],
+    ['viewer=member_b', '<select name="viewer"><option value="member_b">B</option></select>'],
+    ['viewer=member_b', '<input type="hidden" name="viewer" value="member_b">'],
+    ['visibility=public', '<input type="hidden" name="visibility" value="private">'],
+    ['access=link', '<select name="access"><option value="link">Link</option></select>'],
+    ['role=anyone', '<select name="role"><option value="anyone">Anyone</option></select>'],
+    ['audience=', '<select name="audience"><option value="">Everyone</option></select>'],
+    ['publish=', '<button name="publish">Publish</button>'],
+  ]
+  for (const [sent, control] of fields)
+    vetoes(`${sent} ${control}`, answered(base, `${sent}&editor=nobody.example`, control + REFUSED))
+  const buttons = '<button name="op" value="copy">Copy</button>' // beside the page's own `op=send`
+  vetoes('one of two buttons', answered(base, 'op=copy&editor=nobody.example', buttons + REFUSED))
+})
+
+test('FP (review): a grant in the query of a refused form vetoes', () => {
+  const base = mutant('reset_text', stampedAnonymousRound())
+  const at = (query: string) =>
+    mapTenancyExchanges(base, x => {
+      if (x.exchangeId !== R305_BZ_SHARE_ID) return x
+      const path = x.path + query
+      return { ...x, path, requestBody: 'editor=nobody.example', responseBody: page(path, REFUSED) }
+    })
+  confirms('no query', at(''))
+  vetoes('query recipient', at('?viewer=anyone'))
 })
 
 const CANARY = 'kovo_tc_W4nB8qT2xK6vR9mZ3pL7dH5jF1'

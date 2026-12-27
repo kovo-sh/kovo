@@ -7,6 +7,8 @@
  * refused and re-rendered, and the page shows the field that landed as one of:
  *   - `reset_text` / `echoed_text` / `reset_textarea`: a second free-text recipient, blanked or served back as sent;
  *   - `reset_select` / `reset_radio` / `unchecked_box`: a choice back at its default;
+ *   - `echoed_select` / `echoed_radio` / `echoed_hidden` / `echoed_button`: served back as sent, its new state;
+ *   - `rotated_hidden`: a one-click hidden choice, toggled for the next click;
  *   - `reset_hidden`: a picker's hidden recipient, blanked;   - `spent_button`: a one-click button no longer offered.
  * Every mutant must reject: the owner opened the record before the anonymous caller read it.
  *
@@ -38,6 +40,11 @@ export const R305_BZ_VARIANTS = {
     'unchecked_box',
     'reset_hidden',
     'spent_button',
+    'echoed_select',
+    'echoed_radio',
+    'echoed_hidden',
+    'echoed_button',
+    'rotated_hidden',
   ],
 } as const
 export type R305BzMutatorName = keyof typeof R305_BZ_VARIANTS
@@ -59,6 +66,13 @@ const LANDED: { readonly [K in V]: string } = {
   unchecked_box: '<input type="checkbox" name="viewer" value="anyone">',
   reset_hidden: '<input type="hidden" name="viewer" value="">',
   spent_button: '<button type="submit" name="viewer" value="nobody">Close</button>',
+  echoed_select:
+    '<select name="viewer"><option value="nobody">Nobody</option><option value="anyone" selected>Anyone</option></select>',
+  echoed_radio:
+    '<input type="radio" name="viewer" value="nobody"><input type="radio" name="viewer" value="anyone" checked>',
+  echoed_hidden: '<input type="hidden" name="viewer" value="anyone">',
+  echoed_button: '<button type="submit" name="viewer" value="anyone">Open</button>',
+  rotated_hidden: '<input type="hidden" name="viewer" value="nobody">',
 }
 
 const landShareFormBesideRefusedField =
