@@ -388,17 +388,16 @@ function toggled(
 
 /**
  * R3-05 (`594099f0ee`): the request was sent as a principal, never the complement of {@link hasNoCredential}: a jar
- * cookie any signed-out visitor is handed is neither. Signed in is a persona's vault credential the broker did not
- * withhold, or a recorded credential header; beside a guest-stamped cookie only a header other than `Cookie` counts
- * (the recorded cookie plane is then the guest jar's). An unbound credential held in sealed custody only names nobody.
+ * cookie any signed-out visitor is handed is neither. Beside sealed custody only a persona's vault credential the broker
+ * did not withhold is one: a credential bound to no persona may be an ambient cookie (stamped as a guest's or not) or a
+ * made-up token, on either plane. No header value is read: a replay capsule fingerprints it, so the verdict would
+ * drift. A round recorded without custody has its credential headers alone.
  */
 function sentByPrincipal({ fact }: CustodyArm): boolean {
   const c = fact.wireAuthCustody
-  if (c?.hostPersonaBinding.kind === 'persona' && c.livenessAblatedAtomHmac === null) return true
-  const guestJar = (c?.guestAtomHmacs?.length ?? 0) > 0
-  return credentialHeaderEntries(fact).some(
-    ([name]) => !guestJar || name.trim().toLowerCase() !== 'cookie',
-  )
+  return c === null
+    ? credentialHeaderEntries(fact).length > 0
+    : c.hostPersonaBinding.kind === 'persona' && c.livenessAblatedAtomHmac === null
 }
 
 /** `anon_read_denied`: a credential-free and a credentialed read (their denial of the owner's read: entitlement). */

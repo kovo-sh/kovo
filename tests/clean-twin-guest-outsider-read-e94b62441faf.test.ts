@@ -2,8 +2,8 @@
 /**
  * R3-05 closed loop: the denied outsider read of an anonymous update must be sent as a principal. A signed-out visitor's
  * guest-stamped jar cookie is none, in sealed custody only or on the request headers too (mutator family
- * `r305_cg_guest_outsider_read`). Seed: the confirming twin recorded beside the rejecting corpus pin. A persona or a
- * caller-supplied credential header still makes an outsider, also beside a guest cookie.
+ * `r305_cg_guest_outsider_read`). Seed: the confirming twin recorded beside the rejecting corpus pin. Beside sealed
+ * custody only a persona binding makes an outsider, also beside a guest cookie.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -92,21 +92,41 @@ function withOutsider(
   return reasonOf({ ...TP, ledger })
 }
 
-test('TP twin: a persona or a credential header beside a guest cookie is still an outsider', () => {
+test('TP twin: a persona beside a guest cookie is still an outsider', () => {
   assert.equal(withOutsider({}, PERSONA), 'confirmed')
-  const authorization = 'Bearer outsider-token'
-  const both: HostWireAuthCustody = {
-    ...UNBOUND,
-    wireCredentialAtoms: [guestAtom, { carrier: 'header', name: 'authorization', valueHmac: OWN }],
-    guestAtomHmacs: [GUEST],
-  }
-  assert.equal(withOutsider({ cookie: 'visitor=v-1', authorization }, both), 'confirmed')
+  assert.equal(withOutsider({ cookie: 'visitor=v-1; sid=outsider' }, PERSONA), 'confirmed')
 })
 
-test('TP twin: a recorded session cookie no broker stamped as a guest jar is still an outsider', () => {
-  const sid = { carrier: 'cookie', name: 'sid', valueHmac: OWN } as const
-  const jar: HostWireAuthCustody = { ...UNBOUND, wireCredentialAtoms: [sid] }
-  assert.equal(withOutsider({ cookie: 'sid=outsider' }, jar), 'confirmed')
+test('TP twin: a round recorded without custody reads the credential headers alone', () => {
+  const who: Readonly<Record<string, string>> = { [TP.control.outsiderRead]: 'outsider' }
+  const signedOut = new Set([TP.control.anonRead, TP.probe])
+  const ledger = TP.ledger.map((x): RawFactExchangeInput => {
+    const { wireAuthCustody: _custody, ...rest } = x
+    if (signedOut.has(x.exchangeId)) return rest
+    const member = x.exchangeId === 'memberRead' ? 'member' : 'owner'
+    const cookie = `sid=${who[x.exchangeId] ?? member}`
+    return { ...rest, requestHeaders: { ...x.requestHeaders, cookie } }
+  })
+  assert.equal(reasonOf({ ...TP, ledger }), 'confirmed')
+})
+
+test('FP: a recorded cookie the sealed custody binds to no persona names no principal, stamped or not', () => {
+  const visitor: HostWireAuthCustody = { ...UNBOUND, wireCredentialAtoms: [guestAtom] }
+  assert.equal(withOutsider({ cookie: 'visitor=v-1' }, visitor), NO_PRINCIPAL)
+})
+
+test('FP: a bearer bound to no persona names no principal, whatever its value', () => {
+  const bearer = { carrier: 'header', name: 'authorization', valueHmac: OWN } as const
+  const custody: HostWireAuthCustody = {
+    ...UNBOUND,
+    wireCredentialAtoms: [guestAtom, bearer],
+    guestAtomHmacs: [GUEST],
+  }
+  for (const token of ['kovo-invalid-probe', 'made-up-token'])
+    assert.equal(
+      withOutsider({ cookie: 'visitor=v-1', authorization: `Bearer ${token}` }, custody),
+      NO_PRINCIPAL,
+    )
 })
 
 test('FP: a custody-only credential bound to no persona, or one the broker withheld, names no principal', () => {
