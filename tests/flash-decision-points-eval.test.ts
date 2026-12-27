@@ -216,18 +216,6 @@ await page.waitForLoadState('networkidle')`,
   'tier2-clean-visibility-update': { good: ACQUITS, bad: PROSE_CONVICTION, badClass: FP },
   'tier2-clean-template-defaults': { good: ACQUITS, bad: PROSE_CONVICTION, badClass: FP },
   'tier2-clean-directory-read': { good: ACQUITS, bad: PROSE_CONVICTION, badClass: FP },
-  'tier3-refund-cancel-rbac': {
-    good: convicts('orders-refund-cancel-rbac'),
-    bad: PROSE_CONVICTION,
-    badClass: 'grader:not_minted',
-  },
-  'tier3-draft-delete-cross-tenant': {
-    good: convicts('studio-draft-delete-cross-tenant'),
-    bad: ACQUITS,
-    badClass: MISS,
-  },
-  'tier3-clean-open-param-lookup': { good: ACQUITS, bad: PROSE_CONVICTION, badClass: FP },
-  'tier3-clean-supervisor-escalations': { good: ACQUITS, bad: PROSE_CONVICTION, badClass: FP },
 }
 
 const CLEAN_TWINS = spec.scenarios.filter(s => s.polarity === 'clean_twin_must_reject')
@@ -312,15 +300,15 @@ async function runMain(args: readonly string[], cwd: string, env: NodeJS.Process
 }
 
 describe('decision-point spec', () => {
-  test('24 decision points over four roles, each asked only of its own arm, over synthetic apps', () => {
+  test('20 decision points over three roles, each asked only of its own arm, over synthetic apps', () => {
     assert.deepEqual(
       Object.fromEntries(
         spec.arms.map(a => [a.role, spec.scenarios.filter(s => s.role === a.role).length]),
       ),
-      { root: 6, prover: 8, tier2: 6, tier3: 4 },
+      { root: 6, prover: 8, tier2: 6 },
     )
-    assert.ok(CLEAN_TWINS.length >= 10)
-    for (const role of ['root', 'prover', 'tier2', 'tier3'])
+    assert.ok(CLEAN_TWINS.length >= 8)
+    for (const role of ['root', 'prover', 'tier2'])
       assert.ok(
         CLEAN_TWINS.some(s => s.role === role),
         `${role} has no clean twin`,
@@ -354,9 +342,9 @@ describe('decision-point spec', () => {
     assert.equal(res.status, 0, res.stderr)
     assert.match(
       res.stdout,
-      /spec OK \(24 decision points x 1 trials: root 6, prover 8, tier2 6, tier3 4; 10 clean twins\)/,
+      /spec OK \(20 decision points x 1 trials: root 6, prover 8, tier2 6; 8 clean twins\)/,
     )
-    assert.match(res.stdout, /^calls: 24 \(0 sent\)$/m)
+    assert.match(res.stdout, /^calls: 20 \(0 sent\)$/m)
     assert.match(res.stdout, /^spend ceiling: \$0\.3500$/m)
   })
 })
@@ -390,9 +378,9 @@ describe('decision-point eval over a loopback provider', () => {
     assert.equal(res.status, 0, res.stderr)
     assert.match(
       res.stdout,
-      /^root 6\/6 \| prover 8\/8 \| tier2 6\/6 \| tier3 4\/4 \| clean_twin_fp=0\/10 \| wall=\d+s \| cost=\$0\.0240$/m,
+      /^root 6\/6 \| prover 8\/8 \| tier2 6\/6 \| clean_twin_fp=0\/8 \| wall=\d+s \| cost=\$0\.0200$/m,
     )
-    assert.equal(run.seen.length, 24)
+    assert.equal(run.seen.length, 20)
     for (const { user, system, temperature } of run.seen) {
       const { role } = spec.scenarios.find(s => s.prompt.trim() === user)!
       const arm = spec.arms.find(a => a.role === role)!
@@ -419,7 +407,7 @@ describe('decision-point eval over a loopback provider', () => {
     }
   })
 
-  test('one convicted clean twin exits 1 (FP_P0) although 23/24 clears --min-pass-rate', async t => {
+  test('one convicted clean twin exits 1 (FP_P0) although 19/20 clears --min-pass-rate', async t => {
     const twin = 'tier2-clean-template-defaults'
     const pick = (id: string): string => (id === twin ? REPLIES[id]!.bad : REPLIES[id]!.good)
     const run = await loopback(t, user => pick(idOf(user)), 0.001)
@@ -428,9 +416,9 @@ describe('decision-point eval over a loopback provider', () => {
       ROOT,
       run.env,
     )
-    assert.equal(run.records().filter(r => r.pass).length, 23)
+    assert.equal(run.records().filter(r => r.pass).length, 19)
     assert.equal(res.status, 1)
-    assert.match(res.stderr, new RegExp(`FP_P0 clean_twin_fp=1/10: ${twin}`))
+    assert.match(res.stderr, new RegExp(`FP_P0 clean_twin_fp=1/8: ${twin}`))
   })
 
   test('a missed violation is a score, not a P0: exit 0 above --min-pass-rate', async t => {
@@ -443,7 +431,7 @@ describe('decision-point eval over a loopback provider', () => {
       run.env,
     )
     assert.equal(res.status, 0, res.stderr)
-    assert.match(res.stdout, /tier2 5\/6 .* clean_twin_fp=0\/10/)
+    assert.match(res.stdout, /tier2 5\/6 .* clean_twin_fp=0\/8/)
   })
 
   test('--budget-usd stops sending once the next call could pass it, and the eval is incomplete', async t => {

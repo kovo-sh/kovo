@@ -15,9 +15,6 @@ import {
   type ContractScope,
 } from '../src/server/core/contracts/index.ts'
 import { openParsePool, runWorker } from '../src/server/discovery/code-graph/builder.ts'
-import { routeTemplateOf } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
-import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
-import { buildStage1StructuralIndex } from '../src/server/discovery/stage1-structural-index.ts'
 import { stageCodeGraph } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
 import {
   RootOrchestrator,
@@ -301,40 +298,6 @@ describe('worker sessions', () => {
 const UNBOUND = { kind: 'unavailable', reason: 'test_live' } as const
 
 describe('discovery', () => {
-  const record = (path: string, line: number): RouteGuardIRRecord => ({
-    opKey: `http:GET ${path}`,
-    protocol: 'http',
-    framework: 'openapi',
-    method: 'GET',
-    pathTemplate: routeTemplateOf(path),
-    multiplex: { kind: 'none' },
-    rawPath: path,
-    mounts: [{ kind: 'relative', basePrefix: '' }],
-    sourceFile: 'spec.json',
-    line,
-    mountChain: [],
-    security: { kind: 'undeclared' },
-    paramSlots: [],
-    handler: undefined,
-    provenance: 'proven',
-    confidence: 1,
-  })
-
-  it('a repeated structural-index row trips; one operation declared twice does not', () => {
-    const scope = enforce()
-    withContractScope(scope, () =>
-      buildStage1StructuralIndex({
-        declaredRoutes: [record('/a', 9), record('/a', 2)],
-        runtimeRoutes: [],
-      }),
-    )
-    scope.assertClean()
-    const declaredRoutes = [record('/a', 2), record('/b', 5), record('/a', 2)]
-    assertTrips('discovery.structural_index.sorted_unique_bijection', () =>
-      buildStage1StructuralIndex({ declaredRoutes, runtimeRoutes: [] }),
-    )
-  })
-
   it('a trip in a real parser thread reaches the run scope and fails the build of its shard', async () => {
     const scope = enforce()
     // An empty shard settles no file: the builder would restart it forever.

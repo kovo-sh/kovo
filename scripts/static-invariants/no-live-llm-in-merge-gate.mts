@@ -3,7 +3,7 @@
  * live target-model eval: `flash-dx-eval.mts` (any mode), `flash-gauntlet.mts` / `flash-gauntlet-bisect.mts` other than
  * `--mode smoke`, or `eval-tier2-stratified-live.mts` other than `--dry-run`; all are Design Jam Gate A/B tools. The `$0` graders stay allowed: `flash-gauntlet.mts --mode
  * smoke` and `eval-tier2-judged-replay.mts` (the pre-enqueue recall ratchet, scripts/lib/pre-enqueue-recall-ratchet.mts,
- * runs exactly those) and `eval-tier3-source-evidence-replay.mts` (run by its fast test). The argv rule is the
+ * runs exactly those). The argv rule is the
  * one shared with the Deliverable Check `exit_commands` lint (scripts/lib/live-llm-eval-fence.mts).
  *
  * Merge-gate scripts are auto-discovered: `scripts/worker-gate.sh`, `scripts/run-fast-tests.sh`, and every
@@ -110,9 +110,8 @@ const CLEAN_TS = [
   `  entry: ${script('flash-gauntlet')},`,
   "  args: ['--mode', 'smoke', '--json'],",
   '}',
-  `const TIER3 = { entry: ${script('eval-tier3-source-evidence-replay')}, args: ['--json'] }`,
   `const SCREEN = { entry: ${script('eval-tier2-stratified-live')}, args: ['--dry-run'] }`,
-  'export const graders = [TIER2, SMOKE, TIER3, SCREEN]',
+  'export const graders = [TIER2, SMOKE, SCREEN]',
   '',
 ].join('\n')
 const CLEAN_SH = [
@@ -120,7 +119,6 @@ const CLEAN_SH = [
   '# flash-dx-eval.mts is a Design Jam tool, never run here',
   'node scripts/flash-gauntlet.mts --mode smoke --json',
   'node scripts/eval-tier2-judged-replay.mts --json',
-  'node scripts/eval-tier3-source-evidence-replay.mts --json',
   'node scripts/eval-tier2-stratified-live.mts --dry-run --json',
   'node scripts/flash-gauntlet.mts --mode live --mode smoke && node scripts/eval-tier2-judged-replay.mts',
   '',

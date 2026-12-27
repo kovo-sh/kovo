@@ -175,7 +175,6 @@ test('a whole Turn-0 records every step, real sign-in requests, and no credentia
     'api_specs_scanned',
     'repo_tree_and_routes_written',
     'spec_routes_added',
-    'structural_index_written',
     'type_index_published',
     'manual_pages_published',
     'readme_published',

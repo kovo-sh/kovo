@@ -22,7 +22,6 @@
  */
 import { assertNever, type TargetMode } from './seam-contracts.ts'
 import { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
-import { STRUCTURAL_INDEX_DOC } from '../../discovery/stage1-structural-index.ts'
 
 function targetModeLine(mode: TargetMode): string {
   switch (mode.kind) {
@@ -84,8 +83,7 @@ function planePointersLine(mode: TargetMode): string {
     mode.kind === 'blackbox'
       ? ''
       : '/kovo-shared/repo-tree.md, /kovo-shared/repo-files.txt, ' +
-        `/kovo-shared/${STRUCTURAL_INDEX_DOC}, /kovo-shared/code-graph.md (kovo-graph ` +
-        'overview|callers|decorated|subclasses), '
+        '/kovo-shared/code-graph.md (kovo-graph overview|callers|decorated|subclasses), '
   return (
     `Shared plane pointers: ${docs}/kovo-shared/${OPENAPI_ROUTES_DOC} (declared-spec operations; empty or absent ` +
     'until a spec declares or serves one), /kovo-shared/observed-surface.jsonl — rg / jq them yourself; a spawned worker ' +

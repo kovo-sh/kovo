@@ -1,7 +1,8 @@
 /**
  * Declared operations multiplexed on one path (`/index.php?action=approve`, `/index.php?action=export`) and declared
  * security (optional auth, explicit anonymous, AND / OR, scopes) reach the worker's `openapi-routes.jsonl` rows and the
- * persisted Phase-0 surface without collapsing.
+ * persisted Phase-0 surface without collapsing. A repo operation reaches `openapi-routes.jsonl` on every server that
+ * deploys it, once per location, and wins over a served copy.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,8 +22,15 @@ import {
   extractDeclaredRouteIR,
   routeTemplateOf,
 } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
-import { buildStage1StructuralIndex } from '../src/server/discovery/stage1-structural-index.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import {
+  createSeamSurface,
+  type OpenapiRouteRow,
+  planeOpenapiRoutesOf,
+  repoSpecRows,
+} from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { servedSpecRoutesOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const ARTIFACT = '/kovo-scratch/exchanges/r1-e1.body'
@@ -68,10 +76,7 @@ describe('declared multiplex keys', () => {
         ['http:POST /rpc#listUsers', '/rpc', ['page']],
       ],
     )
-    assert.equal(
-      buildStage1StructuralIndex({ declaredRoutes: records, runtimeRoutes: [] }).routes,
-      4,
-    )
+    assert.equal(repoSpecRows(records, [TARGET]).length, 4)
   })
 
   it('serves each sibling to workers under the path to send', () => {
@@ -180,6 +185,81 @@ describe('declared security', () => {
     assert.deepEqual(
       rows[0]?.row.security,
       required([[{ scheme: 'oauth', scopes: ['admin'] }]], true),
+    )
+  })
+})
+
+describe('openapi-routes.jsonl over placed repo routes', () => {
+  /** The plane rows of a repo committing `spec` (`null`: none) on a target serving `served`, through the live seam. */
+  async function planeRowsOf(
+    spec: string | null,
+    served: readonly OpenapiRouteRow[],
+  ): Promise<OpenapiRouteRow[]> {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-placed-routes-'))
+    try {
+      const [repoRoot, plane] = [join(root, 'repo'), join(root, 'plane')]
+      for (const dir of [repoRoot, plane]) mkdirSync(dir)
+      writeFileSync(join(repoRoot, 'server.ts'), "export const handler = () => 'ok'\n")
+      if (spec !== null) writeFileSync(join(repoRoot, 'openapi.json'), spec)
+      const surface = createSeamSurface({
+        timeline: UNRECORDED_TURN0,
+        runtime: liveHostRuntime,
+        repoRoot,
+        origins: [TARGET],
+        externalReport: null,
+        runtimeSpecRows: served,
+        listTemplates: () => [],
+        rolePairs: () => [],
+        bump: () => {},
+      })
+      await surface.seedSharedPlane(plane, new AbortController().signal)
+      await surface.drainCodeGraph()
+      return planeOpenapiRoutesOf(plane)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+  const onServers = (servers: readonly string[], paths: Record<string, unknown>): string =>
+    JSON.stringify({ openapi: '3.0.3', servers: servers.map(url => ({ url })), paths })
+  const servedRows = (spec: string, url = `${TARGET}/openapi.json`): OpenapiRouteRow[] =>
+    servedSpecRoutesOf(spec, url, { served: TARGET, target: TARGET }).rows.map(r => r.row)
+  const locations = (rows: readonly OpenapiRouteRow[]): string[] =>
+    rows.map(r => `${r.opKey} ${r.sourceFile}:${r.line}`).sort()
+
+  it('lists a repo operation on every server, and a served copy of a placed route adds no row', async () => {
+    const rows = await planeRowsOf(
+      onServers(['/v1', '/v2'], { '/items': { get: {} } }),
+      servedRows(onServers(['/v2'], { '/items': { get: {} } })),
+    )
+    assert.deepEqual(locations(rows), [
+      'http:GET /v1/items openapi.json:1',
+      'http:GET /v2/items openapi.json:1',
+    ])
+  })
+
+  it('two minified keys placed on one route are one row holding both parameter sets', async () => {
+    const paths = { '/items': { get: query('page') }, '/v2/items': { get: query('owner') } }
+    const rows = await planeRowsOf(onServers(['/v1', '/v2'], paths), [])
+    assert.deepEqual(
+      rows
+        .filter(r => r.opKey === 'http:GET /v2/items')
+        .map(r => r.paramSlots.map(p => p.name).sort()),
+      [['owner', 'page']],
+    )
+  })
+
+  it('a served operation the repo does not declare is added, other mounts included', async () => {
+    const served = servedRows(onServers(['/v2'], { '/items': { get: {} } }))
+    const rows = await planeRowsOf(onServers(['/v1'], { '/items': { get: {} } }), served)
+    assert.deepEqual(rows.map(r => r.opKey).sort(), ['http:GET /v1/items', 'http:GET /v2/items'])
+  })
+
+  it('a spec-less repo lists one operation served by two documents once', async () => {
+    const spec = onServers(['/'], { '/items': { get: {} } })
+    const served = [...servedRows(spec), ...servedRows(spec, `${TARGET}/v2/openapi.json`)]
+    assert.deepEqual(
+      (await planeRowsOf(null, served)).map(r => r.opKey),
+      ['http:GET /items'],
     )
   })
 })

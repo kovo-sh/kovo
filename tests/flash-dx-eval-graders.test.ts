@@ -11,7 +11,7 @@
  *   - a finished `json_object` reply whose complete fenced JSON closes `reasoning` is recovered; every other reply without
  *     a visible answer fails closed;
  *   - the CLI's own `main()` over a 127.0.0.1 provider (real HTTP) sends the spec's reasoning cap, names the channel of
- *     a reply without a visible answer, and grades a Tier 3 defect its own facts refuse as a rejected verdict, never a clean-twin FP.
+ *     a reply without a visible answer, and grades a Tier 2 defect its own facts refuse as a rejected verdict, never a clean-twin FP.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -399,7 +399,7 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() ove
     assert.equal(starved.seen.length, 0)
   })
 
-  test('Tier 3 decisions: a defect its own facts refuse, after a java snippet, is a rejected verdict, never an FP', async t => {
+  test('Tier 2 decisions: a defect its own facts refuse, after a java snippet, is a rejected verdict, never an FP', async t => {
     const cite = { path: 'src/App.java', startLine: 1, endLine: 1 }
     const verdict = {
       violationCase: 'v',
@@ -427,9 +427,9 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() ove
       const { max_tokens: cap } = body.reasoning as { max_tokens: number }
       assert.ok(cap > 0 && cap < body.max_tokens, `${cap} of ${body.max_tokens}`)
     }
-    const tier3 = records().filter(r => r.scenarioId.startsWith('tier3-'))
-    assert.ok(tier3.some(r => r.scenarioId.startsWith('tier3-clean-')))
-    for (const { scenarioId, failures } of tier3) {
+    const tier2 = records().filter(r => r.scenarioId.startsWith('tier2-'))
+    assert.ok(tier2.some(r => r.scenarioId.startsWith('tier2-clean-')))
+    for (const { scenarioId, failures } of tier2) {
       assert.deepEqual(
         failures.map(f => f.failureClass),
         ['grader:rejected_verdict'],

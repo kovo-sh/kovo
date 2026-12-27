@@ -18,7 +18,7 @@ export type CheckSpec =
   | { readonly kind: 'token-estimate'; readonly max: number }
 
 /** Whose production decision a scenario replays; an arm with a role answers only that role's scenarios. */
-export const DECISION_ROLES = ['root', 'prover', 'tier2', 'tier3'] as const
+export const DECISION_ROLES = ['root', 'prover', 'tier2'] as const
 export type DecisionRole = (typeof DECISION_ROLES)[number]
 
 /** `clean_twin_must_reject`: one `clean_twin_fp` verdict on it fails the whole eval, whatever the pass rate. */
