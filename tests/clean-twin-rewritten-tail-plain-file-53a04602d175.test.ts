@@ -48,7 +48,7 @@ const SEEDS = [
   'bh55-signed-url-sibling-prefix-real-escape-twin-tp',
   'bh59-signed-url-per-request-folder-escape-twin-tp',
 ]
-const VARIANTS = ['tail_above_probe', 'tail_nested_root', 'tail_same_depth']
+const VARIANTS = ['head_rewritten', 'tail_above_probe', 'tail_nested_root', 'tail_same_depth']
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   p => mutatorCategoryOf(p.name) === 'r305_cj_rewritten_tail_plain_file',
 )
@@ -76,8 +76,9 @@ test('TP twin: the same answers confirm when the repeated key is an asset outsid
     const text = JSON.stringify(r.mutated)
     const asset = JSON.parse(
       text
-        .replaceAll('files/shared/documents/', 'public/img/')
-        .replaceAll('shared/documents/', 'public/img/'),
+        .replaceAll('files/shared/documents/file.bin', 'public/img/logo.png')
+        .replaceAll('shared/documents/file.bin', 'public/img/logo.png')
+        .replaceAll('library/documents/file.bin', 'public/img/logo.png'),
     ) as FuzzSubject
     const v = evaluateFuzzSubject(asset)
     assert.equal(v.confirmed, true, `${p.variant}: ${v.rejectedBy}`)

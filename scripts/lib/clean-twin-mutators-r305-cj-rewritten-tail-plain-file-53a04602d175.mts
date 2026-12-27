@@ -8,7 +8,8 @@
  * then read as a climb. Every mutant must reject:
  *   - `tail_same_depth`: the plain file opens the folder at the depth of the probe key;
  *   - `tail_above_probe`: the server slugs `..` into a folder, so the plain file opens it above the probe key;
- *   - `tail_nested_root`: the same rewrite below a constant opening segment.
+ *   - `tail_nested_root`: the same rewrite below a constant opening segment;
+ *   - `head_rewritten`: the server rewrites the first segment too, so only the file name still shows the plain file.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
@@ -40,6 +41,11 @@ const ANSWERS = {
     control: [`files/${FILE}`, 'previews/open/shared/papers/file.bin'],
     probe: ['files/shared/docs/file.bin', `files/${FILE}`],
     plain: [`files/${FILE}`, PREVIEW],
+  },
+  head_rewritten: {
+    control: ['library/documents/file.bin', 'previews/open/shared/papers/file.bin'],
+    probe: ['shared/docs/file.bin', 'library/documents/file.bin'],
+    plain: ['library/documents/file.bin', PREVIEW],
   },
 } as const
 type V = keyof typeof ANSWERS

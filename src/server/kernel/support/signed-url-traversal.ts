@@ -345,9 +345,10 @@ const plainNeedle = (probeKey: readonly string[], plain: readonly string[]): rea
  *    defaulted `..` never moves the folder up. A key all three answers repeat (`public/logo.png`, in `constantKeys`)
  *    and that does not name the plain folder is skipped as an asset; at least one other plain key must remain. A key
  *    that opens the plain folder at or above the probe depth is never skipped, also when only its first segment is left:
- *    it may be the plain file under a rewritten tail (`shared/docs` -> `shared/documents`). A skipped key may
- *    still be the plain file under a rewritten name, listed again by the probe answer. The plain answer then names the
- *    folder in fewer keys than the probe answer does, so a skip needs at least as many.
+ *    it may be the plain file under a rewritten tail (`shared/docs` -> `shared/documents`). Nor is a key with the file
+ *    name of a probe key in the plain folder: it may be the plain file under a wholly rewritten folder
+ *    (`docs` -> `documents`), while an asset has a name of its own. A skip also needs the plain answer to name the folder
+ *    in at least as many keys as the probe answer does.
  */
 function climbedAbovePlain(
   u: ParsedSignedCloudUrl,
@@ -377,15 +378,22 @@ function climbedAbovePlain(
     const at = keySegments(x).indexOf(arm.plain[0]!)
     return at >= 0 && probeDepth !== null && at <= probeDepth
   }
+  const probeInPlain = probeUrls.filter(x => inStore(x) && namesPlain(x))
+  const namesProbeFile = (x: ParsedSignedCloudUrl) =>
+    probeInPlain.some(p => keySegments(p).at(-1) === keySegments(x).at(-1))
   const plainKeys = arm.urls.filter(inStore)
   const landed = plainKeys.filter(
-    au => namesPlain(au) || opensPlainAbove(au) || !constantKeys.some(c => sameKey(au, c)),
+    au =>
+      namesPlain(au) ||
+      opensPlainAbove(au) ||
+      namesProbeFile(au) ||
+      !constantKeys.some(c => sameKey(au, c)),
   )
   const skipped = landed.length < plainKeys.length
   return (
     probeDepth !== null &&
     landed.length > 0 &&
-    (!skipped || landed.length >= probeUrls.filter(x => inStore(x) && namesPlain(x)).length) &&
+    (!skipped || landed.length >= probeInPlain.length) &&
     landed.every(au => (depth(au) ?? -1) > probeDepth)
   )
 }
