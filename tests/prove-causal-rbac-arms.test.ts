@@ -95,12 +95,12 @@ describe('C93 M4 fresh-proof peer tenancy retarget', () => {
     }
     const called = {
       oracle: 'intra_tenant_rbac',
-      script: 'kovo.http(...)',
+      script: 'user.fetch(...)',
       mode: 'write',
       rolePremise: { kind: 'x' },
     }
     const fresh = freshPeerTenancyProofOf(called, r1, count)
-    assert.deepEqual(fresh, { oracle: 'cross_tenant_read', script: 'kovo.http(...)', mode: 'read' })
+    assert.deepEqual(fresh, { oracle: 'cross_tenant_read', script: 'user.fetch(...)', mode: 'read' })
     assert.ok(names.includes('coding_prove.rbac.peer_tenancy_retargeted'))
     // A tenancy proof never retargets again; a confirmed / un-pivoted round never retargets.
     assert.equal(

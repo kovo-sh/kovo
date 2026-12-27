@@ -116,17 +116,20 @@ const action = (name: string, args: string, role: string | null, persona: string
     `kovo.user('${persona}').fetch('/actions', { method: 'POST', ` +
     `headers: { 'Next-Action': '${name}', 'Content-Type': 'application/json' }, body: JSON.stringify(${args}) })`
   if (role === null) return `await ${http}`
-  return role === 'probe'
-    ? `(await kovo.probe(() => ${http})).probe`
-    : `await ${http}.then(res => (kovo.bind({ ${role}: res }), res))`
+  if (role === 'probe') return `(await kovo.probe(() => ${http})).probe`
+  return role === 'victimSetup'
+    ? `await kovo.setup(() => ${http})`
+    : `await kovo.control('${role}', () => ${http})`
 }
 
 /** `res.json()` is `JSON.parse`: a line-framed Flight body (`<id>:<json>` rows) is read via `res.text()`, row 1. */
 const flightData = (call: string): string =>
   `JSON.parse((await (${call}).text()).split('\\n')[1].slice(2))`
 
-const restGet = (url: string, role: string, persona: string): string =>
-  `await kovo.control('${role}', () => kovo.user('${persona}').fetch(${url}))`
+const restGet = (url: string, role: string, persona: string): string => {
+  const read = `() => kovo.user('${persona}').fetch(${url})`
+  return role === 'probe' ? `await kovo.probe(${read})` : `await kovo.control('${role}', ${read})`
+}
 
 test('Server Action read: Flight-decoded owner object, cross-tenant Next-Action read stays open; clean twin rejects', async () => {
   const h = await harness()

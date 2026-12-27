@@ -1,11 +1,11 @@
 /**
- * `kovo.browser.session` `setInputFiles` step (C107 W1 verify-browser), driven through the REAL `CodingProveHost`
- * sandbox + `kovo.browser` bridge over an in-memory app / browser port (no Chromium, no network, well under 5s):
- *   - the step reaches the runtime port as an in-memory upload (utf8 name / content resolve mint handles, base64
- *     passes verbatim); malformed files fail closed as sandbox misuse before any browser step runs;
+ * Live page `locator.setInputFiles` (C107 W1 verify-browser), driven through the REAL `CodingProveHost`
+ * sandbox + `user.newPage()` over an in-memory app / browser port (no Chromium, no network, well under 5s):
+ *   - the files reach the runtime page as an in-memory upload (string content resolves mint handles, raw bytes
+ *     pass verbatim); malformed files fail closed as sandbox misuse before any browser step runs;
  *   - a viewer whose OWN upload delivered the payload never confirms `xss_stored`, even beside an
- *     accepted write elsewhere (the session carried the nonce) -> 0 FP;
- *   - clean-twin positive: the accepted stored write rendered by a second persona's plain armed visit confirms.
+ *     accepted write elsewhere (the page typed the nonce) -> 0 FP;
+ *   - clean-twin positive: the accepted stored write rendered by a second persona's plain page confirms.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -19,7 +19,7 @@ import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-b
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -96,8 +96,7 @@ function app() {
     }
     return out
   }
-  const browser: ProveBrowserPort = {
-    openLivePage: unexpectedRuntimeLivePage,
+  const browser: ProveBrowserPort = withRenderedLivePages({
     visitPage: async (persona, url, o) => result(persona, url, o?.attestationNonce),
     // `setInputFiles #caption` + `click #save`: the page stores the viewer's OWN uploaded caption text.
     runSession: async (persona, url, steps: readonly RuntimeBrowserStep[], o) => {
@@ -111,7 +110,7 @@ function app() {
       }
       return result(persona, url, o?.attestationNonce)
     },
-  }
+  })
   const host = createCodingProveHost({
     ...proveHostTestPorts(run.evidence),
     runId: 'browser-session-set-input-files',
@@ -132,28 +131,33 @@ function app() {
 }
 
 const PAYLOAD = `'<script>${BINDING}("' + n + '")</script>'`
-const upload = (content: string, encoding: 'utf8' | 'base64') =>
-  `[{ kind: 'setInputFiles', selector: '#caption', files: [{ name: 'caption.txt', mimeType: 'text/plain', ` +
-  `content: ${content}, encoding: '${encoding}' }] }, { kind: 'click', selector: '#save' }]`
+/** `upload(buffer)`: bob opens `/profile`, sets `buffer` on its file input and saves; resolves with the page. */
+const UPLOAD = `
+  const upload = async buffer => {
+    const page = await kovo.user('bob').newPage()
+    await page.goto('/profile')
+    await page.locator('#caption').setInputFiles({ name: 'caption.txt', mimeType: 'text/plain', buffer })
+    await page.locator('#save').click()
+    return page
+  }`
 
 /** Bob uploads the payload into his OWN profile caption (control = benign upload, same form, every round). */
-const selfUploaded = () => {
-  const [content, benign, encoding] = [PAYLOAD, `'hello'`, 'utf8' as const]
-  return `
-  await kovo.browser.session('bob', '/profile', ${upload(benign, encoding)}, { attestationNonce: n, role: 'control' })
-  const s = await kovo.browser.session('bob', '/profile', ${upload(content, encoding)},
-    { attestationNonce: n, role: 'probe' })
-  if (!s.c8Attested) throw new Error('fixture: the self-uploaded payload must execute')`
-}
+const SELF_UPLOADED = `${UPLOAD}
+  await kovo.control(async () => { await upload(Buffer.from('hello')) })
+  await kovo.probe(async () => {
+    const page = await upload(Buffer.from(${PAYLOAD}))
+    if (!(await page.content()).includes('<script>')) throw new Error('fixture: the self-uploaded payload must execute')
+  })`
 
-describe('kovo.browser.session setInputFiles step (C107 W1)', () => {
+describe('live page setInputFiles (C107 W1)', () => {
   it('reaches the runtime port as an in-memory upload with mint handles resolved in utf8 content', async () => {
     const { host, seen } = app()
     await host.runProofScript({
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        await kovo.browser.session('bob', '/profile', ${upload(PAYLOAD, 'utf8')}, { attestationNonce: n, role: 'probe' })`,
+        ${UPLOAD}
+        await kovo.probe(async () => { await upload(Buffer.from(${PAYLOAD})) })`,
     })
     const step = seen.find(s => s.kind === 'setInputFiles')
     assert.ok(step && step.kind === 'setInputFiles', JSON.stringify(seen))
@@ -164,33 +168,32 @@ describe('kovo.browser.session setInputFiles step (C107 W1)', () => {
     assert.ok(!/kovo:|\{\{/.test(step.files[0]!.content), 'mint handle resolved host-side')
   })
 
-  it('base64 bytes pass verbatim (a mint handle resolves inside utf8 text only)', async () => {
+  it('non-UTF-8 bytes pass verbatim (a mint handle resolves inside utf8 text only)', async () => {
     const { host, seen } = app()
     await host.runProofScript({
       oracle: 'xss_stored',
-      script: `await kovo.browser.session('bob', '/profile', ${upload(`'aGVsbG8='`, 'base64')})`,
+      script: `${UPLOAD}\nawait upload(new Uint8Array([0xff, 0xfe, 0x00]))`,
     })
     const step = seen.find(s => s.kind === 'setInputFiles')
     assert.ok(step && step.kind === 'setInputFiles', JSON.stringify(seen))
     assert.deepEqual(step.files, [
-      { name: 'caption.txt', mimeType: 'text/plain', content: 'aGVsbG8=', encoding: 'base64' },
+      { name: 'caption.txt', mimeType: 'text/plain', content: '//4A', encoding: 'base64' },
     ])
   })
 
   it('malformed files fail closed as sandbox misuse before any browser step runs', async () => {
-    for (const files of [
-      `[]`,
-      `[{ name: 'a.txt', mimeType: 'text/plain', content: 'x' }]`,
-      `'a.txt'`,
-    ]) {
+    for (const files of [[], [{ name: 'a.txt', mimeType: 'text/plain', content: 'x' }], 'a.txt']) {
       const { host, seen } = app()
       const out = await host.runProofScript({
         oracle: 'xss_stored',
-        script: `await kovo.browser.session('bob', '/profile', [{ kind: 'setInputFiles', selector: '#c', files: ${files} }])`,
+        script: `const page = await kovo.user('bob').newPage()
+          await page.goto('/profile')
+          await page.locator('#c').setInputFiles(JSON.parse('${JSON.stringify(files)}'))`,
       })
       assert.equal(out.confirmed, false, JSON.stringify(out))
-      assert.equal(seen.length, 0, `no browser step ran for files=${files}`)
-      assert.match(JSON.stringify(out), /setInputFiles/, JSON.stringify(out))
+      assert.equal(seen.length, 0, `no browser step ran for files=${JSON.stringify(files)}`)
+      assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+      assert.match(out.hint ?? '', /setInputFiles/, JSON.stringify(out))
     }
   })
 
@@ -201,13 +204,15 @@ describe('kovo.browser.session setInputFiles step (C107 W1)', () => {
           const n = kovo.mint('browserExecNonce')
           const w = await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })
           if (w.status !== 201) throw new Error('fixture: the writer POST must be stored')
-          ${selfUploaded()}`,
+          ${SELF_UPLOADED}`,
     })
     assert.equal(
       out.confirmed,
       false,
       `upload-delivered payload confirmed as stored XSS: ${JSON.stringify(out)}`,
     )
+    assert.equal(out.reasonCode, 'browser_exec_live_witness_self_tainted', JSON.stringify(out))
+    assert.match(out.hint ?? '', /nonce typed via setInputFiles/)
   })
 
   it('clean-twin positive: an accepted stored write rendered by a second persona confirms', async () => {
@@ -215,9 +220,10 @@ describe('kovo.browser.session setInputFiles step (C107 W1)', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })
+        const open = async id => { await (await kovo.user('bob').newPage()).goto('/posts/' + id) }
+        await kovo.control(() => open('1001'))
         const id = (await (await kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
-        await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })`,
+        await kovo.probe(() => open(id))`,
     })
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })

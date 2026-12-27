@@ -148,7 +148,7 @@ async function proveDelete(t: Pick<TestContext, 'after'>) {
   const script = `
     const own = await kovo.user('carol').fetch('/api/items', { method: 'POST', json: {} });
     await kovo.user('carol').fetch('/api/items/' + (await own.json()).id, { method: 'DELETE' });
-    const created = await kovo.user('bob').fetch('/api/items', { method: 'POST', json: {} }); kovo.bind({ victimSetup: created });
+    const created = await kovo.control('victimSetup', () => kovo.user('bob').fetch('/api/items', { method: 'POST', json: {} }));
     const id = (await created.json()).id;
     await kovo.probe(() => kovo.user('alice').fetch('/api/items/' + id, {
       method: 'DELETE',

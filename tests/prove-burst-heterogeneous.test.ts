@@ -134,9 +134,9 @@ describe('kovo.sync: host-synchronized heterogeneous and homogeneous barriers', 
       script: `
         const [a, b] = await kovo.sync([
           () => kovo.user('alice').fetch('/het/redeem',
-            { method: 'POST', json: { op: 'redeem' } }).then(x => (kovo.bind({ parallel: [x] }), x)),
+            { method: 'POST', json: { op: 'redeem' } }),
           () => kovo.user('alice').fetch('/het/limit',
-            { method: 'PATCH', json: { op: 'limit' } }).then(x => (kovo.bind({ parallel: [x] }), x)),
+            { method: 'PATCH', json: { op: 'limit' } }),
         ])
         const ja = (await a.json()), jb = (await b.json())
         return [a.status, b.status, ja.path, jb.path, ja.body, jb.together]`,
@@ -210,12 +210,13 @@ describe('kovo.sync: host-synchronized heterogeneous and homogeneous barriers', 
       oracle: 'protocol_state',
       mode: 'serial_twin_race',
       script: `
-        await kovo.sync(Array.from({ length: 3 }, () => () => kovo.user('alice').fetch('/clone/r',
-          { method: 'POST', json: {} }).then(x => (kovo.bind({ parallel: [x] }), x))))
-        for (let i = 0; i < 3; i++) kovo.bind({ serial: [await kovo.user('alice').fetch('/serial/r', { method: 'POST', json: {} })] })`,
+        await kovo.setup(() => kovo.user('alice').fetch('/fresh/r', { method: 'POST', json: {} }))
+        const redeem = () => kovo.user('alice').fetch('/race/r', { method: 'POST', json: {} })
+        await kovo.probe(() => kovo.sync([redeem, redeem, redeem]), { observe: () => kovo.user('alice').fetch('/fresh/r') })`,
     })
     const tokens = new Set(seen.map(s => s.leaseToken))
-    assert.equal(seen.length, 6, JSON.stringify(seen))
+    const arms = seen.filter(s => s.path === '/race/r')
+    assert.equal(arms.length, 6, JSON.stringify(seen))
     assert.equal(tokens.size, 1, 'one exclusive round lease spans the parallel and the serial twin')
     assert.ok(seen.every(s => s.leaseHeld))
     assert.deepEqual(events, ['acquire', 'release'])

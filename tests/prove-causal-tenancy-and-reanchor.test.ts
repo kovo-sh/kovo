@@ -216,10 +216,10 @@ test('afterRead arm: a create-anchored write claim gets no stand-in read (kernel
   const h = await harness(t, 'vulnerable')
   const script = `
     const canary = kovo.mint('victimCanary');
-    const created = await kovo.user('owner').fetch('/notes', {
+    const created = await kovo.control('beforeRead', () => kovo.user('owner').fetch('/notes', {
       method: 'POST',
       json: { content: canary },
-    }); kovo.bind({ beforeRead: created });
+    }));
     const id = (await created.json()).id;
     const mutation = kovo.mint('mutationCanary');
     await kovo.probe(() => kovo.user('other').fetch('/notes/' + id, { method: 'PATCH', json: { content: mutation } }));

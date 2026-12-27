@@ -48,7 +48,7 @@ import {
   resolvePageRequestReplay,
   type PageRequestReplay,
 } from '../src/server/verify/coding-prove/prove-page-request-replay.ts'
-import type { KovoPageRequest } from '../src/server/verify/coding-prove/prove-playwright-page-wrap.ts'
+import type { KovoPage } from '../src/server/verify/coding-prove/prove-playwright-page.ts'
 import {
   ProveSandboxApiMisuseError,
   type ProveHttpRequest,
@@ -107,7 +107,7 @@ async function capturedRequest(
     latch: new LiveFailureLatch(),
   }
   const live = await liveWaitForRequest(page, () => true, undefined, g)
-  const view: KovoPageRequest = Object.freeze({ ...live, postDataJSON: () => null })
+  const view: Awaited<ReturnType<KovoPage['waitForRequest']>> = Object.freeze({ ...live, postDataJSON: () => null })
   registerPageRequestHandle(view, live, roundId)
   return view
 }
@@ -385,7 +385,7 @@ const PERSONA_VIEWS = [
 ] as const
 
 /**
- * `kovo.users` over a loopback server: the round's `kovo.http` sends every resolved replay as one real request (a
+ * `kovo.users` over a loopback server: the round's send makes every resolved replay as one real request (a
  * `multipart` carrier framed by the shared prove body builder), so a refusal's hop count is read off the wire.
  */
 async function wireUsers(t: TestContext, roundId: string) {

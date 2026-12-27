@@ -1,8 +1,8 @@
 /**
  * Rejection diagnostics read the role slots `browser_exec` settles on (Rung 1, pure, < 5s): an attestation-armed
- * `kovo.browser.visit` carries its own slot tag, so a rejected `browser_exec` round whose probe + control are
- * attested navigations (zero `kovo.diff({ probe: () => kovo.http(...) }).then(d => d.probe)` exchanges) must never be told the roles are missing
- * nor to tag a `kovo.http` step: the minted `browserExecNonce` and both navigations leave no contract gap.
+ * navigation carries its own slot tag, so a rejected `browser_exec` round whose probe + control are
+ * attested navigations (zero `user.fetch` exchanges) must never be told the roles are missing
+ * nor to tag a `user.fetch` step: the minted `browserExecNonce` and both navigations leave no contract gap.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -62,7 +62,7 @@ function rejectBrowserRound(browserRoleTags: readonly (string | null)[]) {
 }
 
 describe('browser_exec rejection diagnostics read attested navigation slots', () => {
-  it('probe + control browser visits satisfy the contract roles; no kovo.http role-tag hint', () => {
+  it('probe + control browser visits satisfy the contract roles; no request role-tag hint', () => {
     const { out, hint } = rejectBrowserRound(['probe', 'control'])
     assert.equal(out.expectedRoles?.settlement, 'browser_exec')
     assert.deepEqual(out.expectedRoles?.missing, [])
@@ -72,10 +72,10 @@ describe('browser_exec rejection diagnostics read attested navigation slots', ()
       [],
       'every slot (navigations included) is filled',
     )
-    assert.doesNotMatch(hint, /kovo\.http\(/)
+    assert.doesNotMatch(hint, /kovo\.http\(|\.fetch\(/)
   })
 
-  it('a missing control visit is reported as a browser navigation to arm, never a kovo.http tag', () => {
+  it('a missing control visit is reported as a browser navigation to arm, never a request tag', () => {
     const { out, hint } = rejectBrowserRound(['probe', null])
     assert.deepEqual(out.expectedRoles?.missing, ['control'])
     assert.deepEqual(out.expectedRoles?.present, ['probe'])
@@ -83,6 +83,6 @@ describe('browser_exec rejection diagnostics read attested navigation slots', ()
       out.rejectionFacts?.contractGaps.some(g => JSON.stringify(g).includes('control')),
       JSON.stringify(out.rejectionFacts?.contractGaps),
     )
-    assert.doesNotMatch(hint, /kovo\.http\(/)
+    assert.doesNotMatch(hint, /kovo\.http\(|\.fetch\(/)
   })
 })

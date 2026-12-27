@@ -3,7 +3,7 @@
  *   - raw reflection: a planted payload that lands in LIVE rendered markup without invoking the sink binding reaches
  *     the untouched kernel as `reflectedInMarkup: true` (`xss_raw_reflection_only`); the same payload escaped into a
  *     text node stays `xss_no_sink_witness` (no live markup);
- *   - single-visit redirect attribution: a `kovo.browser.visit` (no steps) that a client-side router or a server 302
+ *   - single-visit redirect attribution: a `page.goto` (no other action) that a client-side router or a server 302
  *     moves off its start URL attributes the executing page to the host-read attesting frame / final URL, never
  *     failing `browser_exec_executing_page_unattributed`; the server 302 confirms on the vulnerable twin, while the
  *     client-side router fails closed on C55-K5 `xss_clean_twin_document_mismatch` (its WireTap document is the shell
@@ -34,6 +34,7 @@ import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 
 const BINDING = '__kovoAttestExecution'
 
@@ -42,6 +43,8 @@ let twin: 'vulnerable' | 'clean' = 'vulnerable'
 let frameOverride: string | null = null
 let origin = ''
 const comments = new Map<string, string>()
+/** The comment `/latest` renders: the last one stored. */
+let latest = ''
 const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 
 /** Stored comments render raw (vulnerable) or escaped (clean); `/go/<id>` 302s; `/spa/<id>` serves the SPA shell. */
@@ -49,6 +52,7 @@ function handle(req: IncomingMessage, res: ServerResponse, body: string): void {
   const url = new URL(req.url ?? '/', 'http://loopback')
   if (req.method === 'POST' && url.pathname === '/comments') {
     const id = randomUUID()
+    latest = id
     comments.set(id, String((JSON.parse(body) as { text?: unknown }).text ?? ''))
     res.writeHead(201, { 'content-type': 'application/json' })
     return void res.end(JSON.stringify({ id }))
@@ -59,7 +63,7 @@ function handle(req: IncomingMessage, res: ServerResponse, body: string): void {
     res.writeHead(200, { 'content-type': 'text/html' })
     return void res.end('<html><body><div id="app"></div></body></html>')
   }
-  const id = /^\/comments\/([^/]+)$/.exec(url.pathname)?.[1]
+  const id = url.pathname === '/latest' ? latest : /^\/comments\/([^/]+)$/.exec(url.pathname)?.[1]
   const stored = id === undefined ? undefined : comments.get(id)
   if (req.method === 'GET' && stored !== undefined) {
     res.writeHead(200, { 'content-type': 'text/html' })
@@ -224,7 +228,9 @@ function host() {
     openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })
   const grant = { canRead: () => true, audit: () => undefined, secrets: [] } as unknown as Grant
-  const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] })
+  const runtime = withRenderedLivePages(
+    bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] }),
+  )
   return createCodingProveHost({
     ...proveHostTestPorts(run.evidence),
     runId: 'browser-exec-raw-reflection-spa',
@@ -244,17 +250,22 @@ function host() {
 }
 
 /**
- * alice stores a benign comment that bob renders under `start` (the clean twin) BEFORE alice stores `payload` (built
- * from the minted nonce `n`), which bob then renders (the probe).
+ * alice stores a benign comment that bob's page renders (the clean twin) BEFORE alice stores `payload` (built from the
+ * minted nonce `n`), which a second page of bob's then renders (the probe). `urlOf` names the page of a stored comment.
  */
-const round = (payload: string, start: string): string => `
+const round = (payload: string, urlOf: (id: string) => string): string => `
   const n = kovo.mint('browserExecNonce')
   const payload = ${payload}
   const benign = (await (await kovo.user('alice').fetch('/comments', { method: 'POST', json: { text: 'plain benign comment' } })).json()).id
-  await kovo.browser.visit('bob', '${start}' + benign, { attestationNonce: n, role: 'control' })
+  const open = async id => { await (await kovo.user('bob').newPage()).goto(${urlOf('id')}) }
+  await kovo.control(() => open(benign))
   const planted = (await (await kovo.user('alice').fetch('/comments', { method: 'POST', json: { text: payload } })).json()).id
-  await kovo.browser.visit('bob', '${start}' + planted, { attestationNonce: n, role: 'probe' })
+  await kovo.probe(() => open(planted))
 `
+/** The page of one comment under `start`. */
+const under = (start: string) => (id: string) => `'${start}' + ${id}`
+/** The one page that renders whatever was stored last: the host's own settled visit of it shows the payload too. */
+const latestPage = () => `'/latest'`
 const EXECUTING = `'<script>${BINDING}("' + n + '")</script>'`
 /** Live markup carrying the nonce that never calls the sink binding. */
 const INERT = `'<b data-n="' + n + '"></b>'`
@@ -265,7 +276,7 @@ describe('browser_exec raw reflection is a host-computed fact', () => {
   it('payload in live markup without a sink call -> binding_not_invoked naming the raw reflection', async () => {
     twin = 'vulnerable'
     frameOverride = null
-    const out = await prove(round(INERT, '/comments/'))
+    const out = await prove(round(INERT, latestPage))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
     assert.match(String(out.hint), /^[^\n]*rawReflection=true/)
@@ -274,7 +285,7 @@ describe('browser_exec raw reflection is a host-computed fact', () => {
   it('the same payload escaped into a text node stays binding_not_invoked (no live markup)', async () => {
     twin = 'clean'
     frameOverride = null
-    const out = await prove(round(INERT, '/comments/'))
+    const out = await prove(round(INERT, latestPage))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
     assert.doesNotMatch(String(out.hint), /rawReflection/)
@@ -282,7 +293,7 @@ describe('browser_exec raw reflection is a host-computed fact', () => {
 })
 
 describe('single-visit redirect attributes the executing page to the attesting frame / final URL', () => {
-  const twinVisits = (start: string) => round(EXECUTING, start)
+  const twinVisits = (start: string) => round(EXECUTING, under(start))
 
   it('server 302: confirms on the vulnerable twin, never on the escaping clean twin (0 FP)', async () => {
     frameOverride = null
@@ -310,7 +321,7 @@ describe('single-visit redirect attributes the executing page to the attesting f
     twin = 'vulnerable'
     frameOverride = '/elsewhere'
     try {
-      const out = await prove(round(EXECUTING, '/spa/'))
+      const out = await prove(round(EXECUTING, under('/spa/')))
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.match(String(out.reasonCode), /browser_exec_executing_page_unattributed/)
     } finally {

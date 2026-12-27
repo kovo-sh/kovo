@@ -1,7 +1,7 @@
 /**
- * `kovo.browser` result relay: every `RuntimeBrowserVisitResult` field the bound port returns reaches the prove script
+ * Host browser bridge result relay: every `RuntimeBrowserVisitResult` field the bound port returns is relayed
  * deep-frozen (pmr-9e6039a475d8: `documentLoad` and `c8Attestation.callbacks` were dropped / left mutable by the
- * per-field copy before the sandbox ever saw them). Absent optional fields stay absent.
+ * per-field copy by the bridge). Absent optional fields stay absent.
  *
  * Hermetic: an in-memory browser port; no Chromium, no network, well under 5s.
  */
@@ -13,9 +13,7 @@ import {
   createProveBrowserApi,
   type ProveBrowserPort,
 } from '../src/server/verify/coding-prove/prove-browser.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
@@ -72,7 +70,7 @@ const port = (result: (url: string) => RuntimeBrowserVisitResult): ProveBrowserP
   runSession: async (_persona, url) => result(url),
 })
 
-describe('kovo.browser visit result relay', () => {
+describe('browser bridge visit result relay', () => {
   test('documentLoad and attestation callbacks are relayed deep-frozen', async () => {
     const b = createProveBrowserApi({
       browserPort: port(fullResult),
@@ -91,30 +89,5 @@ describe('kovo.browser visit result relay', () => {
     assert.ok(!('exchangeId' in (r.documentLoad?.hops[0] ?? {})), 'an unrecorded hop gains no id')
     assert.ok(Object.isFrozen(r.c8Attestation?.callbacks[0]))
     assert.ok(!('har' in r), 'absent optional fields stay absent')
-  })
-
-  test('a prove script reads documentLoad hops through the sandbox', async () => {
-    const browser = port(fullResult)
-    const host = createCodingProveHost({
-      ...proveHostTestPorts(),
-      runId: 'prove-browser-visit-result-fields',
-      targetOrigin: ORIGIN,
-      personas: [
-        { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true, routingHeaders: {} },
-      ],
-      send: async () => ({ status: 200, headers: {}, body: '{}' }),
-      browserPort: {
-        kind: 'bound',
-        forRound: () => browser,
-        crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
-        crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
-      },
-    })
-    const ok = await host.runExploreScript({
-      script: `const v = await kovo.browser.visit('alice', '/start')
-        return [v.documentLoad.hops.map(h => h.status), v.c8Attestation.callbacks[0].runtimeOrigin]`,
-    })
-    assert.equal(ok.ok, true, JSON.stringify(ok.error))
-    assert.deepEqual(ok.returnValue, [[302, 200], ORIGIN])
   })
 })

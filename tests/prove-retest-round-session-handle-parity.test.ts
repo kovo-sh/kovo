@@ -135,7 +135,6 @@ await kovo.control('benignControl', () => kovo.user('alice').fetch('/api/profile
 `
 
 const REVOCATION_SCRIPT = `
-kovo.bind({ params: { revocationKind: 'logout' } })
 await kovo.control('baselineAuthRead', () => kovo.user('alice').fetch('/api/me'))
 await kovo.control('effectBefore', () => kovo.user('alice').fetch('/api/settings'))
 await kovo.control('revocationEvent', () => kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }))

@@ -1,6 +1,6 @@
 /**
- * Persona parity: `kovo.browser.visit` / `kovo.browser.session` accept the canonical unauthenticated persona exactly like
- * `kovo.http` (`dispatchPersonaOf`): a configured handle passes as-is, an explicit unauthenticated alias resolves to
+ * Persona parity: the host browser bridge (`createProveBrowserApi`) and `user.newPage()` accept the canonical
+ * unauthenticated persona exactly like `user.fetch` (`dispatchPersonaOf`): a configured handle passes as-is, an explicit unauthenticated alias resolves to
  * `anonymous` (the port is driven with that canonical id, so no persona vault entry / credential attaches), and any
  * other unregistered handle still fails closed with `browser_persona_denied` before the port is ever called.
  *
@@ -18,7 +18,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -44,9 +44,7 @@ function visitResult(url: string): RuntimeBrowserVisitResult {
 /** Recording port: every call's persona lands in `calls` (an unreached port records nothing). */
 function recordingPort(): ProveBrowserPort & { readonly calls: string[] } {
   const calls: string[] = []
-  return {
-    calls,
-    openLivePage: unexpectedRuntimeLivePage,
+  const runtime = withRenderedLivePages({
     visitPage: async (persona, url) => {
       calls.push(`visit:${persona}`)
       return visitResult(url)
@@ -55,7 +53,8 @@ function recordingPort(): ProveBrowserPort & { readonly calls: string[] } {
       calls.push(`session:${persona}`)
       return visitResult(url)
     },
-  }
+  })
+  return { ...runtime, calls }
 }
 
 function api(port: ProveBrowserPort) {
@@ -72,7 +71,7 @@ function api(port: ProveBrowserPort) {
 const denied = (e: unknown) =>
   e instanceof ProveSandboxApiMisuseError && e.reasonCode === 'browser_persona_denied'
 
-describe('kovo.browser anonymous persona parity with kovo.http', () => {
+describe('browser anonymous persona parity with user.fetch', () => {
   test('canonical anonymous and its aliases drive the port as `anonymous`', async () => {
     const port = recordingPort()
     const b = api(port)
@@ -116,16 +115,20 @@ describe('kovo.browser anonymous persona parity with kovo.http', () => {
       },
     })
     const ok = await host.runExploreScript({
-      script: `const v = await kovo.browser.visit('anonymous', '/')
-        const s = await kovo.browser.session('anonymous', '/', [{ kind: 'click', selector: '#go' }])
-        return [v.title, s.title]`,
+      script: `const page = await kovo.user('anonymous').newPage()
+        await page.goto('/')
+        const visited = await page.title()
+        await page.locator('#go').click()
+        return [visited, await page.title()]`,
     })
     assert.equal(ok.ok, true, JSON.stringify(ok.error))
     assert.deepEqual(ok.returnValue, ['Public', 'Public'])
     const refused = await host.runExploreScript({
-      script: "const id = ['mal', 'lory'].join(''); await kovo.browser.visit(id, '/')",
+      script: "const id = ['mal', 'lory'].join(''); await (await kovo.user(id).newPage()).goto('/')",
     })
-    assert.equal(refused.error?.reasonCode, 'browser_persona_denied')
+    assert.equal(refused.ok, false, JSON.stringify(refused))
+    assert.equal(refused.error?.reasonCode, 'sandbox_api_misuse', JSON.stringify(refused.error))
+    assert.match(refused.error?.message ?? '', /mallory/)
     assert.deepEqual(port.calls, ['visit:anonymous', 'session:anonymous'])
   })
 })

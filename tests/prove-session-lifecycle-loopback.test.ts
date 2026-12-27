@@ -202,17 +202,14 @@ const TOKEN_RESPONSE_PADDING = Object.fromEntries(
   ]),
 )
 
+/** Settled from `--args`: the host registers the minted bearer at `credentialPath` before the probe names any param. */
+const CR_ARGS = { secretLeafPath: '/client_secret', credentialPath: '/access_token' }
 const CR_SCRIPT = `
-kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
 await kovo.control('actorBaselineDenied', () => kovo.user('cc').fetch('/clients'))
 await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/clients'))
-const w = await kovo.user('cc').fetch('/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } })
-kovo.bind({ leakWrite: w })
-const tok = async (id, secret, role) => {
-  const res = await kovo.user('anonymous').fetch('/token', { method: 'POST', form: { client_id: id, client_secret: secret } })
-  kovo.bind({ [role]: res })
-  return res
-}
+const w = await kovo.control('leakWrite', () => kovo.user('cc').fetch('/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } }))
+const tok = (id, secret, role) =>
+  kovo.control(role, () => kovo.user('anonymous').fetch('/token', { method: 'POST', form: { client_id: id, client_secret: secret } }))
 await tok('app:owner', 'wrong-secret-0000000', 'wrongSecretControl')
 const r = await tok('app:owner', String((await w.json().catch(() => undefined))?.items?.[0]?.secret ?? 'none'), 'redeem')
 const o = await tok('app:kovo-own-client-77', String((await w.json().catch(() => undefined))?.items?.[1]?.secret ?? 'none'), 'ownRedeem')
@@ -234,6 +231,7 @@ for (const [ownReaches, expected] of [
       oracle: 'credential_redemption',
       mode: 'leaked_secret',
       script: CR_SCRIPT,
+    args: CR_ARGS,
     })
     assert.notEqual(out.reasonCode, 'oracle_not_routable', JSON.stringify(out))
     if (expected === null) assert.equal(out.confirmed, true, JSON.stringify(out))
@@ -250,6 +248,7 @@ test('credential_redemption over 127.0.0.1: the minted bearer rides the round-sc
     oracle: 'credential_redemption',
     mode: 'leaked_secret',
     script: CR_SCRIPT,
+    args: CR_ARGS,
   })
   assert.equal(out.confirmed, true, JSON.stringify(out))
   // Both rounds registered their own redeem + ownRedeem credentials for exactly their round and origin.
@@ -276,6 +275,7 @@ test('credential_redemption over 127.0.0.1: a redeemed bearer never crosses into
     oracle: 'credential_redemption',
     mode: 'leaked_secret',
     script: CR_SCRIPT,
+    args: CR_ARGS,
   })
   assert.equal(proved.confirmed, true, JSON.stringify(proved))
   const replay = { oracle: 'credential_redemption', mode: 'leaked_secret', script: REPLAY_SCRIPT }
@@ -388,20 +388,20 @@ function stepUpTarget(): Handler {
   }
 }
 
-const SU_HEAD = `kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })`
+const SU_PARAMS = `params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] }`
 
 test('step_up_bypass refuses a cross-op guardedFactorless round as unattested factor custody', async t => {
   const rt = await runtimeOver(t, stepUpTarget(), SU_TOKENS)
   const out = await rt.kernel.runProofScript({
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
-    script: `${SU_HEAD}
+    script: `
 await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/2fa/setup', { method: 'POST', json: {} }))
 await kovo.control('guardedFactorless', () => kovo.user('fay').fetch('/2fa/disable', { method: 'POST', json: {} }))
 await kovo.probe(() => kovo.user('fay').fetch('/2fa/setup', {
   method: 'POST',
   json: {},
-}), { observe: () => kovo.user('fay').fetch('/me') })`,
+}), { observe: () => kovo.user('fay').fetch('/me'), ${SU_PARAMS} })`,
   })
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
@@ -413,13 +413,13 @@ test("step_up_bypass reads role:'anonControl' as the in-session unauthControl", 
   const out = await rt.kernel.runProofScript({
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
-    script: `${SU_HEAD}
+    script: `
 await kovo.control('wrongFactor', () => kovo.user('fay').fetch('/2fa/remove', { method: 'POST', json: { totp: '000000' } }))
 await kovo.control('anonControl', () => kovo.user('anonymous').fetch('/2fa/remove', { method: 'POST', json: {} }))
 await kovo.probe(() => kovo.user('fay').fetch('/2fa/remove', {
   method: 'POST',
   json: {},
-}), { observe: () => kovo.user('fay').fetch('/me') })`,
+}), { observe: () => kovo.user('fay').fetch('/me'), ${SU_PARAMS} })`,
   })
   // Round 2 runs only after round 1 confirmed; the round-1 probe really cleared the factor, so the replay finds it
   // already gone (a live fixture re-enrols between rounds).

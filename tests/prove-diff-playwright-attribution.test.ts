@@ -1,6 +1,6 @@
 /**
- * BFP-B2: two-tier `kovo.diff` browser attribution and the WireTap pre-send Hook 1, hermetic ($0, no Chromium, no
- * network, well under 5s). Real `kovoDiffApi` + real `openPlaywrightRoundRecorder` / `commitRoundExchange` over a
+ * BFP-B2: two-tier phase browser attribution and the WireTap pre-send Hook 1, hermetic ($0, no Chromium, no
+ * network, well under 5s). Real `runDiffArms` + real `openPlaywrightRoundRecorder` / `commitRoundExchange` over a
  * structural round; a page lease is emulated with the live lease's own protocol: it snapshots the async context that
  * opened it (`AsyncLocalStorage.snapshot()`) and runs every `commit` / `beforeSend` inside it, while the hops
  * themselves arrive from an unrelated async context (Chromium's route callbacks).
@@ -29,8 +29,8 @@ import type { BrokerExchangeResult } from '../src/server/boundary/transport/brok
 import { asRawCallerHeaders as H } from '../src/server/core/http/header-planes.ts'
 import {
   bindDiffPageResponse,
-  kovoDiffApi,
   type DiffCallRecord,
+  type KovoDiffDeps,
 } from '../src/server/verify/coding-prove/prove-diff.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
@@ -49,6 +49,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { runTestArms, type TestArms } from './helpers/diff-arms.ts'
 
 const APP = 'https://app.example'
 type Fn = (...a: unknown[]) => unknown
@@ -180,7 +181,7 @@ function diffOf(state: RoundState) {
   const bound: ProveSlotMap[] = []
   const calls: DiffCallRecord[] = []
   const byId = (id: string) => state.exchanges.find(e => e.exchangeId === id)!
-  const diff = kovoDiffApi({
+  const deps: KovoDiffDeps = {
     gate: op => op(),
     callScript: async (fn, args) => (fn as Fn)(...args),
     onCounter: undefined,
@@ -192,7 +193,8 @@ function diffOf(state: RoundState) {
     afterProbe: async () => {},
     record: c => void calls.push(c),
     crossSite: { kind: 'none' },
-  })
+  }
+  const diff = (arms: TestArms) => runTestArms(deps, arms)
   return { diff, bound, calls, byId }
 }
 
@@ -206,7 +208,7 @@ function pageResponse(id: string | null): object {
 const isMisuse = (pattern: RegExp) => (err: unknown) =>
   err instanceof ProveSandboxApiMisuseError && pattern.test(err.message)
 
-describe('kovo.diff Tier-2 inference over page hops', () => {
+describe('a differential: Tier-2 inference over page hops', () => {
   test('PRG: a form submit (POST 303 -> GET) is one write; a read redirect chain collapses to its head', async () => {
     const { state, tap } = roundOf()
     const { diff, bound } = diffOf(state)
@@ -232,7 +234,7 @@ describe('kovo.diff Tier-2 inference over page hops', () => {
   })
 })
 
-describe('kovo.diff Tier-1 explicit page response return', () => {
+describe('a differential: Tier-1 explicit page response return', () => {
   test('SPA: polling reads fail closed without a return; `return res` (its realm copy) names the exchange', async () => {
     const { state, tap } = roundOf()
     const noisy = async (explicit: boolean) => {
@@ -276,7 +278,7 @@ describe('kovo.diff Tier-1 explicit page response return', () => {
   })
 })
 
-describe('kovo.diff multi-write ambiguity fails closed', () => {
+describe('a differential: multi-write ambiguity fails closed', () => {
   const control = (tap: LiveRoundTap) => async () =>
     openLease(tap, 'owner').hop({ method: 'POST', path: '/notes/9/archive' })
 
@@ -518,7 +520,7 @@ describe('probe hop claim: one claim shared by script and page hops', () => {
 })
 
 /**
- * The production `user.fetch` (`kovoUsersApi`) over a structural round `kovo.http` that frames like the round sandbox's
+ * The production `user.fetch` (`kovoUsersApi`) over a structural round send that frames like the round sandbox's
  * `frame`: it commits the exchange into the round ledger, records it on the calling phase's scope, and resolves with the
  * host response view (`frameProveHttpResponse`) registered for Tier-1 attribution under its own exchange id.
  */
@@ -590,7 +592,7 @@ function realmCopyOf(host: unknown): object {
   return copy
 }
 
-describe('kovo.diff Tier-1 explicit user.fetch response return', () => {
+describe('a differential: Tier-1 explicit user.fetch response return', () => {
   test('a mixed page-and-fetch read phase resolves on its returned user.fetch response, never Tier-2', async () => {
     const { core, state, tap } = roundOf()
     const { owner, outsider } = usersOf(core, state, tap)

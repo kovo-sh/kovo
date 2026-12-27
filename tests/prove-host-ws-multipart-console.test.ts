@@ -456,13 +456,13 @@ test('broker refusals are catchable script errors and surface a structured reaso
         const codes = []
         try { await kovo.user('anonymous').fetch('http://203.0.113.9/api') } catch (e) { codes.push(e.reasonCode) }
         const stranger = ['mal', 'lory'].join('')
-        try { await kovo.http(stranger, '/api/health') } catch (e) { codes.push(e.reasonCode) }
+        try { await kovo.user(stranger).fetch('/api/health') } catch (e) { codes.push(e.reasonCode) }
         try { await kovo.ws({ url: '/ws' }) } catch (e) { codes.push(e.code) }
         return codes
       `,
     })
     assert.equal(caught.ok, true)
-    assert.deepEqual(caught.returnValue, ['off_scope_origin', 'unknown_persona', 'unavailable'])
+    assert.deepEqual(caught.returnValue, ['off_scope_origin', 'sandbox_api_misuse', 'unavailable'])
     assert.equal(caught.exchanges.length, 0, 'refusals never reach the wire')
 
     const uncaught = await host.runExploreScript({
@@ -472,9 +472,10 @@ test('broker refusals are catchable script errors and surface a structured reaso
     assert.equal(uncaught.error?.reasonCode, 'off_scope_origin')
 
     const persona = await host.runExploreScript({
-      script: `const id = ['mal', 'lory'].join(''); await kovo.http(id, '/x')`,
+      script: `const id = ['mal', 'lory'].join(''); await kovo.user(id).fetch('/x')`,
     })
-    assert.equal(persona.error?.reasonCode, 'unknown_persona')
+    assert.equal(persona.error?.reasonCode, 'sandbox_api_misuse')
+    assert.match(persona.error?.message ?? '', /mallory/)
   } finally {
     await lb.close()
   }

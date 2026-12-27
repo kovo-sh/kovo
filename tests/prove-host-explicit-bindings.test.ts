@@ -1,8 +1,8 @@
 /**
- * Explicit settlement bindings for `CodingProveHost` (`kovo.bind`, `fkLeafPath`) and the behavioral
+ * Explicit settlement bindings for `CodingProveHost` (named phases, `fkLeafPath`) and the behavioral
  * RBAC privilege order, against a 127.0.0.1 projects/tasks app with vulnerable and clean twins:
  *   - secondary_fk_write settles ONLY from script bindings: vulnerable confirms, both clean twins reject (0 FP);
- *   - kovo.bind fails closed on unknown keys, unrecorded ids and slot conflicts, and rewrites the round's slot tags
+ *   - phases fail closed on unknown slot names, no recorded request and a slot filled twice, and tag the round's slots
  *     (trace and setup_rejected_non2xx diagnostics read the bound slots);
  *   - RBAC privilege is relative (declared order or a non-contradicted denial witness), never a role-name cutoff.
  */
@@ -128,14 +128,14 @@ async function harness() {
 
 const SECONDARY_FK_SCRIPT = `
   const m = kovo.mint('mutationCanary');
-  const victim = await kovo.user('org_a').fetch('/api/projects');
+  const victim = await kovo.control('victimSetup', () => kovo.user('org_a').fetch('/api/projects'));
   const projectId = (await victim.json()).projects[0].id;
-  const base = await kovo.user('org_b').fetch('/api/projects');
-  const before = await kovo.user('org_b').fetch('/api/tasks');
-  const probe = await kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } });
-  const after = await kovo.user('org_b').fetch('/api/tasks');
+  await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/projects'));
+  const { probe } = await kovo.probe(
+    () => kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } }),
+    { observe: () => kovo.user('org_b').fetch('/api/tasks'), params: { fkLeafPath: '/project_id' } },
+  );
   afterEach(async () => kovo.user('org_b').fetch('/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }));
-  kovo.bind({ victimSetup: victim, attackerBaseline: base, beforeRead: before, probe, afterRead: after, fkLeafPath: '/project_id' });
 `
 
 describe('secondary_fk_write settles from explicit bindings only', () => {
@@ -169,7 +169,7 @@ describe('secondary_fk_write settles from explicit bindings only', () => {
 
   it('without fkLeafPath the host never guesses between two leaves carrying the owner id', async () => {
     const { prove } = await harness()
-    const omitted = SECONDARY_FK_SCRIPT.replace(", fkLeafPath: '/project_id'", '')
+    const omitted = SECONDARY_FK_SCRIPT.replace(", params: { fkLeafPath: '/project_id' }", '')
     const out = await prove(
       omitted.replace('project_id: projectId', 'project_id: projectId, parent_id: projectId'),
     )
@@ -179,7 +179,7 @@ describe('secondary_fk_write settles from explicit bindings only', () => {
 
   it('without fkLeafPath the sole leaf carrying the owner id settles as the explicit path does', async () => {
     const { app, prove } = await harness()
-    const omitted = SECONDARY_FK_SCRIPT.replace(", fkLeafPath: '/project_id'", '')
+    const omitted = SECONDARY_FK_SCRIPT.replace(", params: { fkLeafPath: '/project_id' }", '')
     const vuln = await prove(omitted)
     assert.equal(vuln.confirmed, false)
     assert.equal(vuln.reasonCode, 'effect_policy_open', JSON.stringify(vuln))
@@ -196,30 +196,30 @@ describe('secondary_fk_write settles from explicit bindings only', () => {
   })
 })
 
-describe('kovo.bind fails closed and drive the diagnostics', () => {
-  it('refuses unknown keys, unrecorded ids and slot conflicts', async () => {
+describe('named slots fail closed and drive the diagnostics', () => {
+  it('refuses unknown slot names, a phase with no recorded request and a slot filled twice', async () => {
     const { prove } = await harness()
-    // A non-literal slot object reaches the host's bind check (a literal one is refused by the kovo.d.ts preflight).
-    const unknown = await prove(`const slots = { victim: 'x' }; kovo.bind(slots)`, 'read')
+    const read = "() => kovo.user('org_a').fetch('/api/projects')"
+    // A computed name reaches the host's slot check (a literal one is refused by the kovo.d.ts preflight).
+    const unknown = await prove(`await kovo.control(['vic', 'tim'].join(''), ${read})`, 'read')
     assert.equal(unknown.reasonCode, 'sandbox_api_misuse')
-    assert.match(unknown.hint ?? '', /unknown key\(s\): victim/)
-    const unrecorded = await prove(`kovo.bind({ probe: 'not-an-exchange' })`, 'read')
-    assert.match(unrecorded.hint ?? '', /not a recorded exchange of this round/)
+    assert.match(unknown.hint ?? '', /"victim" is not a slot a control fills/)
+    const unrecorded = await prove(`await kovo.probe(async () => 'not-an-exchange')`, 'read')
+    assert.equal(unrecorded.reasonCode, 'sandbox_api_misuse')
+    assert.match(unrecorded.hint ?? '', /probe must await at least one request/)
     const conflict = await prove(
-      `const r = await kovo.user('org_a').fetch('/api/projects'); kovo.bind({ victimSetup: r });
-       kovo.bind({ probe: r })`,
+      `for (const _ of [1, 2]) await kovo.control('victimSetup', ${read})`,
       'read',
     )
-    assert.match(conflict.hint ?? '', /already holds slot "victimSetup"/)
+    assert.match(conflict.hint ?? '', /victimSetup already ran: each control fills its own slot, once/)
   })
 
   it('a bound victimSetup keeps the R11 setup_rejected_non2xx signal', async () => {
     const { prove } = await harness()
     const out = await prove(
       `const c = kovo.mint('victimCanary');
-       const setup = await kovo.user('org_a').fetch('/api/tasks', { method: 'POST', json: { title: c } });
-       const probe = await kovo.user('anonymous').fetch('/api/tasks');
-       kovo.bind({ victimSetup: setup, probe });`,
+       await kovo.setup(() => kovo.user('org_a').fetch('/api/tasks', { method: 'POST', json: { title: c } }));
+       await kovo.probe(() => kovo.user('anonymous').fetch('/api/tasks'));`,
       'read',
     )
     assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
@@ -230,13 +230,12 @@ describe('kovo.bind fails closed and drive the diagnostics', () => {
     )
   })
 
-  it('a singular control binding is the alias of controls (never a misuse)', async () => {
+  it('an unnamed control alone is never a misuse', async () => {
     const { prove } = await harness()
     const control = await prove(
-      `const r = await kovo.user('org_a').fetch('/api/projects'); kovo.bind({ control: r })`,
+      `await kovo.control(() => kovo.user('org_a').fetch('/api/projects'))`,
       'read',
     )
-    // C46: `control: res` is the single-exchange alias of `controls: [res]` (never a misuse).
     assert.notEqual(control.reasonCode, 'sandbox_api_misuse', JSON.stringify(control))
   })
 

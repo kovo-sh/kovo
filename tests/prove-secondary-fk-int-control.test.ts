@@ -168,16 +168,20 @@ const script = (tail = '') => `
   const team = await kovo.user('org_a').fetch('/api/teams', { method: 'POST', json: { name: 'Platform' } });
   const teamId = (await team.json()).id;
   await kovo.user('org_a').fetch('/api/tasks', { method: 'POST', json: { title: 'Quarterly review', team_id: teamId } });
-  const victim = await kovo.user('org_a').fetch('/api/tasks');
+  await kovo.control('victimSetup', () => kovo.user('org_a').fetch('/api/tasks'));
   await kovo.user('org_a').fetch('/api/teams/' + teamId);
   await kovo.user('org_b').fetch('/api/teams/' + teamId);
   ${tail}
-  const base = await kovo.user('org_b').fetch('/api/tasks');
-  const before = await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');
-  const probe = await kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: m, team_id: teamId } });
+  await kovo.control('attackerBaseline', () => kovo.user('org_b').fetch('/api/tasks'));
+  const { probe } = await kovo.probe(
+    () => kovo.user('org_b').fetch('/api/tasks', { method: 'POST', json: { title: m, team_id: teamId } }),
+    {
+      before: () => kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks'),
+      after: () => kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks'),
+      params: { fkLeafPath: '/team_id' },
+    },
+  );
   afterEach(async () => kovo.user('org_b').fetch('/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }));
-  const after = await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');
-  kovo.bind({ victimSetup: victim, attackerBaseline: base, beforeRead: before, probe, afterRead: after, fkLeafPath: '/team_id' });
 `
 
 describe('secondary_fk_write on a small-int FK: a served attach is an open policy at most', () => {
@@ -207,16 +211,15 @@ describe('secondary_fk_write on a small-int FK: a served attach is an open polic
 })
 
 /** The script tags the PROBER's denied read of the afterRead route as beforeRead; the owner's served read stays untagged. */
-const VICTIM_BEFORE =
-  "const before = await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');"
+const VICTIM_BEFORE = "before: () => kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks'),"
+const PROBE_PHASE = '  const { probe } = await kovo.probe('
 const proberBeforeScript = (victimServed = true) => {
   const s = script()
-  assert.ok(s.includes(VICTIM_BEFORE))
-  return s.replace(
-    VICTIM_BEFORE,
-    (victimServed ? "await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');\n" : '') +
-      "const before = await kovo.user('org_b').fetch('/api/teams/' + teamId + '/tasks');",
-  )
+  assert.ok(s.includes(VICTIM_BEFORE) && s.includes(PROBE_PHASE))
+  const served = "  await kovo.user('org_a').fetch('/api/teams/' + teamId + '/tasks');\n"
+  return s
+    .replace(VICTIM_BEFORE, VICTIM_BEFORE.replace('org_a', 'org_b'))
+    .replace(PROBE_PHASE, `${victimServed ? served : ''}${PROBE_PHASE}`)
 }
 
 describe('secondary_fk_write small-int FK: a prober read tagged as the owner before-read', () => {

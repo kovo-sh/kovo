@@ -66,18 +66,18 @@ const exchange = (i: number, status: number): RecordedProveExchange => ({
   usedHandles: [],
 })
 
-/** Run `script` in a realm whose `kovo.http()` records one stamped exchange per call. */
+/** Run `script` in a realm whose `user.fetch()` records one stamped exchange per call. */
 function recordScript(script: string): RecordedProveExchange[] {
   const out: RecordedProveExchange[] = []
   const file = proveScriptFilenameOf(1)
-  function http(): void {
+  function send(): void {
     const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
     const ex = withHostHop(exchange(out.length + 1, 403), hop)
-    stampScriptCall(ex, captureScriptCall(http, file, 'kovo.http'))
+    stampScriptCall(ex, captureScriptCall(send, file, 'user.fetch'))
     out.push(ex)
   }
   new Script(`"use strict";\n${script}`, { filename: file }).runInContext(
-    createContext({ kovo: { http } }),
+    createContext({ user: { fetch: send } }),
   )
   return out
 }
@@ -100,22 +100,22 @@ const id = (s: string): string => s
 describe('(1) untrimmed, token-wide caret code frame', () => {
   for (const indent of ['    ', '\t\t', ' \t ']) {
     it(`aligns the caret under the call token of a ${JSON.stringify(indent)}-indented line`, () => {
-      const script = `const a = 1\n${indent}kovo.http()`
+      const script = `const a = 1\n${indent}user.fetch()`
       const f = focusOf(script)
       assert.equal(f.line, 2)
       assert.ok(f.col !== null)
       const frame = scriptCodeFrameOf(script, { line: f.line, column: f.col }, id)
-      assert.equal(frame[0], `2 | ${indent}kovo.http()`)
+      assert.equal(frame[0], `2 | ${indent}user.fetch()`)
       const caretLine = frame[1]!.slice('  | '.length)
       const pad = caretLine.slice(0, caretLine.indexOf('^'))
       assert.equal(pad.length, f.col - 1, 'caret sits at the exact column')
       assert.deepEqual(
-        [...pad].map((c, i) => (c === '\t') === (`${indent}kovo.http()`[i] === '\t')),
+        [...pad].map((c, i) => (c === '\t') === (`${indent}user.fetch()`[i] === '\t')),
         [...pad].map(() => true),
         'every tab of the prefix is copied (aligned in any tab width)',
       )
       const width = caretLine.length - pad.length
-      const token = `${indent}kovo.http()`.slice(f.col - 1, f.col - 1 + width)
+      const token = `${indent}user.fetch()`.slice(f.col - 1, f.col - 1 + width)
       assert.ok(
         width >= 1 && /^[A-Za-z_$][\w$]*$/.test(token),
         `caret spans one token, got ${token}`,
@@ -124,12 +124,12 @@ describe('(1) untrimmed, token-wide caret code frame', () => {
   }
 
   it('a line the sanitizer rewrote keeps its text but drops its column (no caret, fail closed)', () => {
-    const script = '  kovo.http() // SECRETVALUE'
+    const script = '  user.fetch() // SECRETVALUE'
     const f = focusOf(script, t => t.replaceAll('SECRETVALUE', '<minted>'))
     assert.deepEqual(f, { line: 1, col: null })
     const sanitize = (t: string): string => t.replaceAll('SECRETVALUE', '<minted>')
     const frame = scriptCodeFrameOf(script, { line: 1, column: 3 }, sanitize)
-    assert.deepEqual(frame, ['1 |   kovo.http() // <minted>'])
+    assert.deepEqual(frame, ['1 |   user.fetch() // <minted>'])
   })
 })
 
@@ -202,7 +202,7 @@ describe('(2) header grammar round trip', () => {
 })
 
 describe('(3) compact plain text + --json v2', () => {
-  const script = 'const r = kovo.http()\n\tkovo.http()'
+  const script = 'const r = user.fetch()\n\tuser.fetch()'
   const outcome: ProofScriptOutcome = {
     confirmed: false,
     oracle: 'intra_tenant_rbac',
@@ -285,7 +285,7 @@ describe('(3) compact plain text + --json v2', () => {
     assert.ok(lines.includes('timeline:'))
     assert.ok(lines.includes('  #1 x2-e1 200 GET /notes/7'))
     assert.ok(lines.includes('  #2 x2-e2 403 PATCH /notes/7 diverged r1=200 r2=403'))
-    assert.ok(lines.includes('  2 | \tkovo.http()'))
+    assert.ok(lines.includes('  2 | \tuser.fetch()'))
     assert.ok(lines.includes('    | \t^^^^'))
     assert.equal(
       lines.some(l => l.startsWith('docs: ')),

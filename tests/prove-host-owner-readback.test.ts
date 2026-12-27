@@ -104,8 +104,11 @@ async function harness(
 
 const CREATE =
   "(await kovo.setup(async () => (await kovo.user('owner').fetch('/cards', { method: 'POST', json: { title: canary } })).json()))"
-const GET = (persona: string, role: string) =>
-  `(await (await kovo.user('${persona}').fetch('/cards/' + id).then(x => (kovo.bind({ ${role}: x }), x))).json())`
+const GET = (persona: string, role: 'probe' | 'control' | 'beforeRead' | 'afterRead') => {
+  const read = `() => kovo.user('${persona}').fetch('/cards/' + id)`
+  if (role === 'probe') return `await kovo.probe(${read})`
+  return role === 'control' ? `await kovo.control(${read})` : `await kovo.control('${role}', ${read})`
+}
 
 /** Requests one tenant sent with `method` to a card item path. */
 const itemCalls = (seen: readonly SeenRequest[], tenant: string, method: string): number =>
@@ -152,7 +155,9 @@ test('write: a mutating probe is never replayed as the owner', async t => {
 
 test('read: a script-authored owner readback of the probe request is reused, not duplicated', async t => {
   const h = await harness(t, 'full')
-  await h.prove(`${READ_SCRIPT}  ${GET('owner', 'control')};\n`, 'read')
+  const probe = GET('other', 'probe')
+  assert.ok(READ_SCRIPT.includes(probe))
+  await h.prove(READ_SCRIPT.replace(probe, `${GET('owner', 'control')};\n  ${probe}`), 'read')
   const rounds = itemCalls(h.seen, 'tenant-b', 'GET')
   assert.ok(rounds >= 1)
   assert.equal(itemCalls(h.seen, 'tenant-a', 'GET'), rounds, 'only the script owner GET per round')

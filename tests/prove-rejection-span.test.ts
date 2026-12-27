@@ -46,7 +46,7 @@ const base: RecordedProveExchange = {
   usedHandles: [],
 }
 
-/** Run `script` in a realm whose `kovo.http(over)` records (and stamps) one exchange per call. */
+/** Run `script` in a realm whose `user.fetch(over)` records (and stamps) one exchange per call. */
 function recordScript(
   script: string,
   rows: readonly Partial<RecordedProveExchange>[],
@@ -57,11 +57,11 @@ function recordScript(
     const id = { exchangeId: `x${out.length + 1}`, seq: out.length + 1 }
     const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
     const ex = withHostHop({ ...base, ...id, ...rows[out.length] }, hop)
-    stampScriptCall(ex, captureScriptCall(get, file, 'kovo.http'))
+    stampScriptCall(ex, captureScriptCall(get, file, 'user.fetch'))
     out.push(ex)
   }
   new Script(`"use strict";\n${script}`, { filename: file }).runInContext(
-    createContext({ kovo: { http: get } }),
+    createContext({ user: { fetch: get } }),
   )
   return out
 }
@@ -77,7 +77,7 @@ const inputOf = (over: Partial<RejectionSpanInput>): RejectionSpanInput => ({
 
 describe('rejectionSpanOf', () => {
   it("points at the probe's call site, not the host-brokered exchange after it", () => {
-    const script = 'kovo.http()\nkovo.http()'
+    const script = 'user.fetch()\nuser.fetch()'
     const scripted = recordScript(script, [
       { roleTag: 'victimSetup' },
       { actorPersona: 'bob', status: 403, roleTag: 'probe' },
@@ -91,15 +91,15 @@ describe('rejectionSpanOf', () => {
   })
 
   it('falls back to the last script call site without a probe; null without any call site', () => {
-    const script = 'for (let i = 0; i < 3; i++) kovo.http()\n  kovo.http()'
+    const script = 'for (let i = 0; i < 3; i++) user.fetch()\n  user.fetch()'
     const exchanges = recordScript(script, [{}, {}, {}, {}])
     assert.deepEqual(rejectionSpanOf(inputOf({ script, exchanges })), { line: 2, col: 8 })
     assert.equal(rejectionSpanOf(inputOf({ script, exchanges: [base] })), null)
   })
 
   it('a thrown line is a line-only span', () => {
-    const script = "kovo.http()\nthrow new Error('boom')"
-    const exchanges = recordScript('kovo.http()', [{}])
+    const script = "user.fetch()\nthrow new Error('boom')"
+    const exchanges = recordScript('user.fetch()', [{}])
     assert.deepEqual(rejectionSpanOf(inputOf({ script, exchanges, errorLine: 2 })), {
       line: 2,
       col: null,
@@ -108,7 +108,7 @@ describe('rejectionSpanOf', () => {
 
   it('drops the column of a script line the privacy boundary rewrote (no caret under the wrong token)', () => {
     const secret = 'plaintext-canary-value'
-    const script = `kovo.http('${secret}')`
+    const script = `user.fetch('${secret}')`
     const exchanges = recordScript(script, [{ roleTag: 'probe' }])
     const sanitizer = diagTextSanitizerOf([t => t.replaceAll(secret, '__KOVO_MINT_x__')], undefined)
     const input = inputOf({ script, exchanges, probe: exchanges[0], sanitizer })

@@ -1,7 +1,7 @@
 /**
  * Prove-loop sandbox friction (the kernel's rejection stands): a script reading a member the `user.fetch` response view
  * lacks fails fast as `sandbox_api_misuse` naming the real fields / methods, while presence tests, JSON, promise
- * resolution, `console.log` and `kovo.bind` still work.
+ * resolution, `console.log` and `kovo.probe` still work.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -35,20 +35,20 @@ describe('user.fetch response view fails fast on missing members', () => {
 
   it('present members, presence tests, JSON, promise resolution and console.log stay untouched', async () => {
     const out = await run(`
-      const r = await Promise.resolve(await kovo.user('alice').fetch('/api/x'))
+      const { probe } = await kovo.probe(() => kovo.user('alice').fetch('/api/x'))
+      const r = await Promise.resolve(probe)
       console.log(r)
       console.log('shape', [r.status, (await r.text()).length, (await r.json()).items.length, 'data' in r, JSON.stringify(r).length > 0].join('|'))
-      kovo.bind({ probe: r })
     `)
     assert.notEqual(out.reasonCode, 'sandbox_api_misuse', out.hint ?? '')
     assert.match(consoleTextOf(out), /^shape 200\|13\|1\|false\|true$/m)
   })
 
-  it('an invalid kovo.bind call shape is sandbox_api_misuse with the bind signature', async () => {
+  it('an invalid kovo.probe call shape is sandbox_api_misuse with the phase signatures', async () => {
     const out = await run(
-      `const r = await kovo.user('alice').fetch('/api/x')\nkovo.bind('probe', r)`,
+      `const r = await kovo.user('alice').fetch('/api/x')\nawait kovo.probe([r][0])`,
     )
     assert.equal(out.reasonCode, 'sandbox_api_misuse')
-    assert.match(out.hint ?? '', /kovo\.bind: expected one plain object\. Usage: kovo\.bind\(/)
+    assert.match(out.hint ?? '', /kovo\.probe: expected a function\. Usage: .*await kovo\.probe\(/)
   })
 })

@@ -275,14 +275,8 @@ function writingBrowser(write: string) {
   return { browser, answers, aimAt: (o: string) => void (origin = o) }
 }
 
-/** The three scoped-page transports of a proof round, each as the script that opens its page. */
+/** The scoped-page transports of a proof round, each as the script that opens its page. */
 const SCOPED_PAGES = [
-  ['kovo.browser.visit', 'intra_tenant_rbac', `await kovo.browser.visit('bob', '/profile')`],
-  [
-    'kovo.browser.session',
-    'intra_tenant_rbac',
-    `await kovo.browser.session('bob', '/profile', [{ kind: 'click', selector: '#save' }])`,
-  ],
   ['user.newPage', 'intra_tenant_rbac', `await kovo.user('bob').newPage()`],
   [
     'sealed arm render',
@@ -290,7 +284,7 @@ const SCOPED_PAGES = [
     `const canary = kovo.mint('redirectCanary')
      const at = next => kovo.user('bob').fetch('/login?next=' + encodeURIComponent(next))
      await kovo.control('variant', () => at(canary + '/landing'))
-     kovo.bind({ control: await at('/home') })`,
+     await kovo.control(() => at('/home'))`,
   ],
 ] as const
 
@@ -492,7 +486,7 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
       const xs = await kovo.crossSite({ '/': \`<form method="POST" action="\${kovo.origin}${path}">
         </form><script>document.forms[0].submit()</script>\` })
       const arm = async () => { const page = await xs.newPage(); await page.goto(xs.origin) }
-      await kovo.diff({ observe: () => kovo.user('bob').fetch('/api/me'), control: arm, probe: arm })`
+      await kovo.probe(arm, { observe: () => kovo.user('bob').fetch('/api/me') })`
     const host = createCodingProveHost(lab.opts)
     const run = (path: string) =>
       host.runProofScript({ oracle: 'browser_csrf', script: post(path), timeoutMs: 20_000 })
@@ -537,7 +531,7 @@ describe('a page the script drives never hides what the seal withheld', () => {
       'user.newPage',
       'intra_tenant_rbac',
       script,
-    ] as unknown as (typeof SCOPED_PAGES)[2]
+    ] as unknown as (typeof SCOPED_PAGES)[0]
     const run = await runScopedPage(t, 'not_started', BOB, page)
     assert.deepEqual(run.writes, [])
     assert.equal(run.out.confirmed, false)

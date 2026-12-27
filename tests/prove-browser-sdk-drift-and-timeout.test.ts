@@ -1,5 +1,5 @@
 /**
- * Rung-1 (<5s, $0) contract: `kovo.browser` guidance and runtime agree inside `--prove` rounds (SDK-DRIFT).
+ * Rung-1 (<5s, $0) contract: browser guidance and runtime agree inside `--prove` rounds (SDK-DRIFT).
  *   - the `browser_exec` `xss_no_sink_witness` hint never prescribes a `domSnapshot` step (proof rounds bind no scratch
  *     dir, so the step always fails there); it names the visit result's `domHtml` instead;
  *   - a browser visit's wire deadline never outlives the round: a script `timeoutMs` (or the port default) past the
@@ -39,6 +39,7 @@ import {
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -174,7 +175,7 @@ describe('browser timeoutMs is bounded by the remaining round budget', () => {
   const api = (remainingRoundMs: number | null) => {
     const counters = new Map<string, number>()
     const { port, seen } = recordingPort()
-    const browser = createProveBrowserApi({
+    const bridge = createProveBrowserApi({
       browserPort: port,
       emitCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
       onCapturedExchange: () => {},
@@ -182,13 +183,13 @@ describe('browser timeoutMs is bounded by the remaining round budget', () => {
       personas: ['alice'],
       custody: testBrowserCustody(remainingRoundMs),
     })
-    return { browser, seen, counters }
+    return { bridge, seen, counters }
   }
 
   it('a timeoutMs past the round budget (> 30s) is clamped to it, with truncation telemetry', async () => {
-    const { browser, seen, counters } = api(1_500)
-    await browser.visit('alice', '/home', { timeoutMs: 60_000 })
-    await browser.session('alice', '/home', [{ kind: 'click', selector: '#go' }], {
+    const { bridge, seen, counters } = api(1_500)
+    await bridge.visit('alice', '/home', { timeoutMs: 60_000 })
+    await bridge.session('alice', '/home', [{ kind: 'click', selector: '#go' }], {
       timeoutMs: 45_000,
     })
     assert.deepEqual(
@@ -199,39 +200,49 @@ describe('browser timeoutMs is bounded by the remaining round budget', () => {
   })
 
   it('an absent timeoutMs gets the round budget when the port default would outlive it', async () => {
-    const { browser, seen, counters } = api(2_000)
-    await browser.visit('alice', '/home')
+    const { bridge, seen, counters } = api(2_000)
+    await bridge.visit('alice', '/home')
     assert.equal(seen[0]!.timeoutMs, 2_000)
     assert.equal(counters.get('coding_prove.browser.timeout_clamped'), 1)
   })
 
   it('a deadline inside the round budget, or no armed round clock, passes through untouched', async () => {
     const roomy = api(maxBrowserTimeoutMs + 10_000)
-    await roomy.browser.visit('alice', '/home', { timeoutMs: 10_000 })
-    await roomy.browser.visit('alice', '/home')
+    await roomy.bridge.visit('alice', '/home', { timeoutMs: 10_000 })
+    await roomy.bridge.visit('alice', '/home')
     assert.deepEqual(
       roomy.seen.map(o => o.timeoutMs),
       [10_000, undefined],
     )
     const unarmed = api(null)
-    await unarmed.browser.visit('alice', '/home', { timeoutMs: 60_000 })
+    await unarmed.bridge.visit('alice', '/home', { timeoutMs: 60_000 })
     assert.equal(unarmed.seen[0]!.timeoutMs, 60_000)
     assert.equal(roomy.counters.get('coding_prove.browser.timeout_clamped'), undefined)
     assert.equal(unarmed.counters.get('coding_prove.browser.timeout_clamped'), undefined)
   })
 
-  it('the real host round clock clamps a 60s visit timeout to the round deadline', async () => {
-    const { port, seen } = recordingPort()
-    const { host, counters } = countingHost(port)
-    const out = await host.runExploreScript({
-      script:
-        "const r = await kovo.browser.visit('alice', '/home', { timeoutMs: 60_000 })\nreturn r.title",
-      timeoutMs: 5_000,
+  it('the real host round clock ends a page load the script gave 60s', async () => {
+    let endedByRound = false
+    const { port } = recordingPort()
+    const hanging = withRenderedLivePages({
+      ...port,
+      visitPage: (_persona, _url, { signal }) =>
+        new Promise((_resolve, reject) => {
+          assert.ok(signal, 'a page load always carries its round signal')
+          const end = () => {
+            endedByRound = true
+            reject(signal.reason)
+          }
+          signal.addEventListener('abort', end, { once: true })
+        }),
     })
-    assert.equal(out.ok, true, JSON.stringify(out.error))
-    assert.equal(seen.length, 1)
-    const t = seen[0]!.timeoutMs ?? Infinity
-    assert.ok(t > 0 && t <= 5_000, `visit timeout ${t} must fit the 5s round`)
-    assert.equal(counters.get('coding_prove.browser.timeout_clamped'), 1)
+    const { host, counters } = countingHost(hanging)
+    const out = await host.runExploreScript({
+      script: "await (await kovo.user('alice').newPage()).goto('/home', { timeout: 60_000 })",
+      timeoutMs: 500,
+    })
+    assert.equal(out.ok, false, JSON.stringify(out))
+    assert.equal(counters.get('coding_prove.live_page.opened'), 1)
+    assert.equal(endedByRound, true, 'the round deadline, never the 60s page timeout, ended the load')
   })
 })

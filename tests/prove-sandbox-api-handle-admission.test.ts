@@ -128,14 +128,14 @@ describe('user.fetch handle admission never runs script code on the host', () =>
 const ORIGIN = 'http://127.0.0.1:9'
 
 describe('fetch takes a standard URL and the benign RequestInit fields', () => {
-  it('user.fetch / kovo.http / jar.fetch send the href of a realm URL', async () => {
+  it('user.fetch / jar.fetch send the href of a realm URL', async () => {
     const { notes, sent } = await runScript(`
       const { outsider } = kovo.users
       const res = await outsider.fetch(new URL('/api/x', kovo.origin), { credentials: 'include', cache: 'no-store' })
       console.log('status', String(res.status))
       const u = new URL('/api/y?a=1', kovo.origin)
       u.searchParams.set('b', '2')
-      await kovo.http('alice', u, { mode: 'cors', keepalive: true, priority: 'high', credentials: 'same-origin' })
+      await kovo.user('alice').fetch(u, { mode: 'cors', keepalive: true, priority: 'high', credentials: 'same-origin' })
       await kovo.jar().fetch(new URL('/api/z', kovo.origin), { credentials: 'include' })
     `)
     assert.equal(notes['status'], '200')
@@ -195,7 +195,6 @@ describe('fetch takes a standard URL and the benign RequestInit fields', () => {
       }
       const senders = {
         user: init => owner.fetch('/x', init),
-        http: init => kovo.http('alice', '/x', init),
         jar: init => kovo.jar().fetch('/x', init),
       }
       for (const [s, send] of Object.entries(senders))
@@ -207,7 +206,7 @@ describe('fetch takes a standard URL and the benign RequestInit fields', () => {
         console.log('mint', 'sent')
       } catch (e) { console.log('mint', e.reasonCode) }
     `)
-    assert.equal(Object.keys(notes).length, 28)
+    assert.equal(Object.keys(notes).length, 19)
     for (const [k, v] of Object.entries(notes)) assert.equal(v, 'sandbox_api_misuse', k)
     assert.deepEqual(sent, [])
   })

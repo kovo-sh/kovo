@@ -1,7 +1,7 @@
 /**
  * BFP-B3 rung-1 (<5s, `$0`, no Chromium, no network) contract for `/kovo-shared/docs/07-browser-playwright.md`:
  *   1. every `ts` fence of the page type-checks under `--strict` against the generated `kovo.d.ts` (the
- *      `response.request()` / `response.json()` / `page.waitForURL(predicate)` patterns and the `kovo.diff` page
+ *      `response.request()` / `response.json()` / `page.waitForURL(predicate)` patterns and the phase page
  *      phase are the declared Playwright surface, never an alias the round rejects);
  *   2. the checker is not vacuous: Playwright misuse (`request().method` read as a property, a `waitForURL` predicate
  *      reading a member `URL` lacks) fails to type-check against the same declaration;
@@ -59,7 +59,7 @@ function strictDiagnostics(scripts: readonly string[]): string[] {
 }
 
 describe('07-browser-playwright.md: standard Playwright response.request() / json() / waitForURL(predicate) / waitForRequest', () => {
-  it('shows request(), json(), a waitForURL predicate and a kovo.diff page phase in its examples', () => {
+  it('shows request(), json(), a waitForURL predicate and a page phase in its examples', () => {
     assert.equal(FENCES.length, 5, DOC)
     const [page, diff, replay, crossSite, minimal] = FENCES as [
       ...[string, string, string, string],
@@ -71,8 +71,9 @@ describe('07-browser-playwright.md: standard Playwright response.request() / jso
       'page.waitForURL(url => url.pathname',
     ])
       assert.ok(page.includes(member), `the page example shows ${member}`)
-    for (const member of ['await kovo.diff({', 'await user.newPage()', 'return res'])
-      assert.ok(diff.includes(member), `the kovo.diff example shows ${member}`)
+    assert.match(diff, /await kovo\.(?:diff|control|probe)\(/, 'the phase example runs a phase')
+    for (const member of ['await user.newPage()', 'return res'])
+      assert.ok(diff.includes(member), `the phase example shows ${member}`)
     for (const member of [
       'page.waitForRequest(',
       'click({ noWaitAfter: true })',

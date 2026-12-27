@@ -137,23 +137,28 @@ function labOf(t: T, ids: Ids, lab: Lab, sentinelRoot: string | null) {
   return { needs, disposed, forkUniverse }
 }
 
-function sequentialExample(): string {
-  const mode = resolveOracleRoute('tenancy_handle_squat')?.spec.modes.find(
-    m => m.mode === 'sequential_prediction',
-  )
-  return mode?.exampleScript ?? assert.fail('registry mode sequential_prediction')
-}
+const NEXT_ID =
+  "const p = String(Number((await (await a.fetch('/fixture-a/items', { method: 'POST', json: {} })).json()).id) + 1)"
+const COMMIT = "await kovo.control('commit', () => a.fetch('/fixture-a/items/' + p))"
+/** The attacker commits to the next id, the victim (another tenant) creates it, the attacker reads it. */
+const SEQUENTIAL = `
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)
+${NEXT_ID}
+${COMMIT}
+await kovo.setup(() => b.fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
+await kovo.probe(() => a.fetch('/fixture-a/items/' + p), { witness: 'handle_squat', params: { handle: p } })`
 
 function replaced(script: string, from: string, to: string): string {
-  assert.ok(script.includes(from), `the example script holds ${from}`)
+  assert.ok(script.includes(from), `the script holds ${from}`)
   return script.replace(from, to)
 }
 
 /** `P` is what a sibling clone was seen to mint second, not anything the target's scheme predicts. */
 const CLONED_UUID_SCRIPT = replaced(
-  sequentialExample(),
-  "const p = String(Number((await (await kovo.http(a.id, 'POST /fixture-a/items', { json: {} })).json()).id) + 1)",
-  `await kovo.user(a.id).fetch('/fixture-a/items', { method: 'POST', json: {} })\nconst p = '${seededUuid(TEMPLATE, 2)}'`,
+  SEQUENTIAL,
+  NEXT_ID,
+  `await a.fetch('/fixture-a/items', { method: 'POST', json: {} })\nconst p = '${seededUuid(TEMPLATE, 2)}'`,
 )
 
 async function prove(
@@ -176,7 +181,7 @@ async function prove(
   const out = await rt.kernel.runProofScript({
     oracle: 'tenancy_handle_squat',
     mode: 'sequential_prediction',
-    script: script || (ids === 'sequential' ? sequentialExample() : CLONED_UUID_SCRIPT),
+    script: script || (ids === 'sequential' ? SEQUENTIAL : CLONED_UUID_SCRIPT),
   })
   const count = (name: string): number => rt.counters()[`coding_prove.fork.${name}`] ?? 0
   return { ...forks, out, count }
@@ -292,11 +297,10 @@ describe('a round that needs a host-bound sensor', () => {
       assert.equal(sensorReachesClone(sensor), false, sensor)
   })
 
-  const FIRST_HOP = 'kovo.bind({ params: { handle: p } })'
   const MINT = "kovo.mint('fsSentinel', { webRoot: '/app/public' })"
 
   it('takes one from the start when it mints first', async t => {
-    const script = `${MINT}\n${sequentialExample()}`
+    const script = `${MINT}\n${SEQUENTIAL}`
     const { out, needs, count } = await prove(t, 'sequential', { script, sentinel: true })
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.deepEqual(needs, [HOST_BOUND, ROUND_TWO])
@@ -304,7 +308,7 @@ describe('a round that needs a host-bound sensor', () => {
   })
 
   it('is run again on one when it mints after its clone was dialed', async t => {
-    const script = replaced(sequentialExample(), FIRST_HOP, `${MINT}\n${FIRST_HOP}`)
+    const script = replaced(SEQUENTIAL, COMMIT, `${MINT}\n${COMMIT}`)
     const { out, needs, count } = await prove(t, 'sequential', { script, sentinel: true })
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.deepEqual(needs, [FRESH, HOST_BOUND, ROUND_TWO])

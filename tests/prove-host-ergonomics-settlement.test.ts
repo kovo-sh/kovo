@@ -4,8 +4,7 @@
  *     bound victim canary (`coding_prove.before_read.canary_matched`);
  *   - frozen `kovo.state` in proving rounds (snapshot readable, writes round-local, explore file untouched);
  *   - the retired `kovo.matrix` is no sandbox member: a script calling it fails and sends nothing;
- *   - the `kovo.bind({ control })` alias reaches settlement, the deleted `guardAnchor` / `guardScope` keys fail closed
- *     as unknown, and no source guard ever binds a premise (0 FP over the real sealed `createProveHostKernel`).
+ *   - the deleted `guardAnchor` / `guardScope` keys name no slot and no param, and no source guard ever binds a premise (0 FP over the real sealed `createProveHostKernel`).
  * Single settlement (a host-confirmed receipt persists via `persistHostConfirmedReceipt`) is pinned unmocked by
  * `tests/coding-swarm-seam-bridge.test.ts`.
  */
@@ -14,10 +13,8 @@ import { describe, it } from 'node:test'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import {
-  applyProveBindCall,
-  newProveRoundBindings,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { CONFIGURE_PARAM_KINDS } from '../src/server/verify/coding-prove/prove-bind-param-kinds.ts'
+import { isNamedControlSlot } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {
@@ -156,7 +153,7 @@ describe('sandbox: frozen kovo.state and the retired kovo.matrix', () => {
   })
 })
 
-describe('RBAC: no source guard binds a premise; kovo.bind guard keys are unknown', () => {
+describe('RBAC: no source guard binds a premise; guard keys are unknown', () => {
   const personas = [
     { id: 'owner', tenant: 'tenant-a', role: 'owner' },
     { id: 'member', tenant: 'tenant-a', role: 'member' },
@@ -206,23 +203,10 @@ describe('RBAC: no source guard binds a premise; kovo.bind guard keys are unknow
     assert.equal(none.reasonCode, 'effect_policy_open')
   })
 
-  it('kovo.bind control alias binds; the deleted guard keys are unknown', () => {
-    const rows = [
-      ex({
-        exchangeId: 'a',
-        seq: 1,
-        actorPersona: 'owner',
-        responseJson: { data: [{ id: 'obj-9' }] },
-      }),
-      ex({ exchangeId: 'b', seq: 2, actorPersona: 'member' }),
-    ]
-    const bindings = newProveRoundBindings()
-    applyProveBindCall(bindings, rows, { control: { exchangeId: 'b' } })
-    assert.equal(rows[1]!.roleTag, 'control')
-    for (const key of ['guardAnchor', 'guardScope'])
-      assert.throws(
-        () => applyProveBindCall(bindings, rows, { [key]: 'target' }),
-        new RegExp(`unknown key\\(s\\): ${key}`),
-      )
+  it('the deleted guard keys are neither a slot nor a settlement param', () => {
+    for (const key of ['guardAnchor', 'guardScope']) {
+      assert.equal(isNamedControlSlot(key), false, key)
+      assert.equal(CONFIGURE_PARAM_KINDS.has(key), false, key)
+    }
   })
 })

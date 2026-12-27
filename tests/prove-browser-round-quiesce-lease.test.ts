@@ -1,6 +1,6 @@
 /**
- * Rung-1 (<5s, no Chromium): a proof round's `kovo.browser` page subrequests ride the round's own `EXCLUSIVE_PROVE`
- * origin quiesce lease exactly like its `kovo.http` / `kovo.ws` hops (`roundBrowserQuiesceOf` -> the seam binding's
+ * Rung-1 (<5s, no Chromium): a proof round's browser page subrequests ride the round's own `EXCLUSIVE_PROVE`
+ * origin quiesce lease exactly like its `user.fetch` / `kovo.ws` hops (`roundBrowserQuiesceOf` -> the seam binding's
  * `forRound` -> `withBrowserQuiesce` -> `bindScopedBrowserGrant` -> WireTap `quiesceOf` -> `broker.executeHttp`
  * `{ assignmentId, leaseToken }` -> the barrier's re-entry), so a page whose data loads through a mutating POST never
  * parks behind the round's own hold. Clean twins: the same mutating subrequest from an explore round (no round lease)
@@ -32,13 +32,13 @@ import {
   type ProveBrowserBinding,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
-import { PROOF_ROUND_IO, roundBrowserApi } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { roundBrowserOf } from '../src/server/verify/coding-prove/prove-round-browser.ts'
-import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 
 const RUN = 'run-browser-round-lease'
 const ROUND_WORKER = 'prove-round-worker'
@@ -128,7 +128,7 @@ function pageWithMutatingDataFetch(broker: RequestBroker, grant: Grant, origin: 
   return { runtime: bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] }), fulfilled }
 }
 
-/** A prove host core whose round custody (HTTP send, quiesce port, `kovo.browser` binding) is the seam's real one. */
+/** A prove host core whose round custody (HTTP send, quiesce port, browser binding) is the seam's real one. */
 async function harness(t: { after: (fn: () => unknown) => void }) {
   const target = await loopbackTarget()
   const { origin } = target
@@ -186,7 +186,7 @@ async function harness(t: { after: (fn: () => unknown) => void }) {
     originQuiesce: custody.originQuiesce,
     browserPort: custody.browser,
   })
-  /** One round's `kovo.browser`, wired exactly as `openRoundSandbox` wires it. */
+  /** One round's browser port, opened exactly as `openRoundSandbox` opens it; `visit` renders one page on it. */
   const roundBrowser = (round: 0 | 1, session: number) => {
     const { state } = openRoundSandbox(
       ...[
@@ -201,14 +201,14 @@ async function harness(t: { after: (fn: () => unknown) => void }) {
         null,
       ],
     )
-    const browser = roundBrowserApi(roundBrowserOf(core, state), op => op(), PROOF_ROUND_IO, {
-      origin,
-      origins: [origin],
-      personas: ['alice'],
-      emitCounter: () => undefined,
-      custody: testBrowserCustody(),
-    })
-    return { state, browser }
+    const browser = roundBrowserOf(core, state)
+    assert.ok(browser.kind === 'bound')
+    const visit = (persona: string, path: string) =>
+      browser.port.visitPage(persona, `${origin}${path}`, {
+        requestGuard: UNGUARDED_REQUESTS,
+        signal: undefined,
+      })
+    return { state, visit }
   }
   const foreignHold = async () => {
     const leaseToken = await broker.acquireQuiesceLease(
@@ -222,16 +222,16 @@ async function harness(t: { after: (fn: () => unknown) => void }) {
   return { ...target, broker, core, page, ...rest }
 }
 
-describe('kovo.browser proof subrequests ride the round quiesce lease', () => {
+describe('browser proof subrequests ride the round quiesce lease', () => {
   test('a round holding the origin loads a page whose data fetch is a mutating POST without waiting', async t => {
     const h = await harness(t)
-    const { state, browser } = h.roundBrowser(1, 1)
+    const { state, visit: open } = h.roundBrowser(1, 1)
     await dispatchExchange(h.core, state, 'alice', { url: `${h.origin}/notes`, method: 'POST' })
     assert.deepEqual(h.httpHolds.length, 1)
     const hold = h.httpHolds[0] as { workerId: string; leaseToken: string }
     assert.equal(hold.workerId, ROUND_WORKER, 'the HTTP proof hop took the round lease')
 
-    const visit = await settledWithin(browser.visit('alice', '/notes'), 1_500)
+    const visit = await settledWithin(open('alice', '/notes'), 1_500)
     assert.notEqual(visit, 'pending', 'the page subrequest never waits out its own round hold')
     assert.deepEqual(h.page.fulfilled, [200])
     assert.deepEqual(h.wire, ['POST /api/notes/query'])
@@ -248,8 +248,8 @@ describe('kovo.browser proof subrequests ride the round quiesce lease', () => {
   test('clean twin: the same subrequest outside a proof round queues behind a foreign holder', async t => {
     const h = await harness(t)
     const foreign = await h.foreignHold()
-    const { browser } = h.roundBrowser(0, 2)
-    const visit = browser.visit('alice', '/notes')
+    const { visit: open } = h.roundBrowser(0, 2)
+    const visit = open('alice', '/notes')
     assert.equal(await settledWithin(visit, 200), 'pending', 'the explore page waits')
     assert.deepEqual(h.wire, [], 'no mutating byte leaves while a foreign round holds the origin')
 
@@ -265,8 +265,8 @@ describe('kovo.browser proof subrequests ride the round quiesce lease', () => {
   test('clean twin: a proof round that does not hold the origin still queues behind a foreign holder', async t => {
     const h = await harness(t)
     const foreign = await h.foreignHold()
-    const { browser } = h.roundBrowser(1, 3)
-    const visit = browser.visit('alice', '/notes')
+    const { visit: open } = h.roundBrowser(1, 3)
+    const visit = open('alice', '/notes')
     assert.equal(await settledWithin(visit, 200), 'pending', 'another round never rides the holder')
     assert.deepEqual(h.wire, [])
 

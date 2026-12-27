@@ -1,8 +1,8 @@
 /**
- * C48 W1 SDK ergonomics (Rung 1, < 5s, loopback only): the uniform three call forms of `kovo.<verb>` / `kovo.ws`,
+ * C48 W1 SDK ergonomics (Rung 1, < 5s, loopback only): the uniform three call forms of a request / `kovo.ws`,
  * structured mints that refuse primitive coercion, the `fsSentinel` record (`snapshot()`, `traversalFrom()`,
  * mint-time `sentinel_inside_web_root`), the `mathChallenge.challengeId` alias, the `SDK_MINT_SPECS`-driven mint kind
- * set and `kovo.browser.session` C-8 options.
+ * set and the host browser bridge's C-8 options.
  *
  * Defensive QA verification only: benign fixture requests against a stub transport; no real target is reached.
  */
@@ -76,7 +76,7 @@ const misuse =
     err.message.includes(needle)
 
 describe('uniform HTTP verb call forms', () => {
-  test('kovo.http(persona, url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
+  test('(persona, url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
     const calls: unknown[][] = [
       ['alice', '/api/x', { method: 'POST', json: { a: 1 }, csrf: 'omit' }],
       ['alice', { method: 'POST', url: '/api/x', json: { a: 1 }, csrf: 'omit' }],
@@ -101,20 +101,6 @@ describe('uniform HTTP verb call forms', () => {
           err instanceof ProveSandboxApiMisuseError &&
           /no role option: slots are kovo\.diff arms or kovo\.bind/.test(err.message),
       )
-  })
-
-  test('all three forms put the same request on the wire through a real round', async () => {
-    const { sent } = await runRound(`
-      await kovo.http('alice', '/api/items', { method: 'POST', json: { n: 1 } })
-      await kovo.http('alice', { method: 'POST', url: '/api/items', json: { n: 1 } })
-      await kovo.http({ method: 'POST', persona: 'alice', url: '/api/items', json: { n: 1 } })
-    `)
-    assert.equal(sent.length, 3)
-    for (const s of sent) {
-      assert.equal(s.method, 'POST')
-      assert.equal(new URL(s.url).pathname, '/api/items')
-      assert.equal(s.body, '{"n":1}')
-    }
   })
 })
 
@@ -229,7 +215,7 @@ describe('structured mints', () => {
   })
 })
 
-describe('kovo.browser.session C-8 options', () => {
+describe('browser bridge session C-8 options', () => {
   function fakePort(seen: Record<string, unknown>[]): ProveBrowserPort {
     const result: RuntimeBrowserVisitResult = {
       status: 200,

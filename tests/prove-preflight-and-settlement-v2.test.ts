@@ -2,12 +2,12 @@
  * Rung-1 (<5s, $0) agent-devex v2 preflight + settlement contracts through the real `createSeamScanRuntime` ->
  * `CodingProveHost` -> untouched confirmation kernel, against one 127.0.0.1 app with a vulnerable and a clean twin:
  *   - preflight: only a V8 compile error rejects with 0 sends; `kovo.args` writes (a runtime fact), dynamic scripts
- *     (computed `kovo.bind` slots, kept promises) and bare unawaited `kovo.*` requests (drained) always pass;
+ *     (computed `kovo.control` slots, kept promises) and bare unawaited `kovo.*` requests (drained) always pass;
  *   - `runProofScript(input, { dryRun: true })`: preflight + registry contract listing, 0 sends;
  *   - `xss_*` oracles route to the attested `browser_exec` settlement (never a weaker single-hop one);
- *   - protocol-state settlement reads `--args` merged with `kovo.bind({ params })` through `parseProveJsonPath`
- *     (`'/a/b'`, `'a.b'`, `['a', 'b']`), decodes form-urlencoded CSRF probes, binds a race twin's fresh state via
- *     `adoptRecordedValue`, and names race gaps crisply instead of a silent shared-state kernel rejection;
+ *   - protocol-state settlement reads `--args` merged with `kovo.probe({ params })` through `parseProveJsonPath`
+ *     (`'/a/b'`, `'a.b'`, `['a', 'b']`), decodes form-urlencoded CSRF probes, binds a race twin's fresh state by
+ *     the value its setup served, and names race gaps crisply instead of a silent shared-state kernel rejection;
  *   - registry role synonyms (`variant`<-`probe`, `benignControl`<-`control`, `probe`<-`transition`, ...).
  * Every vulnerable confirmation has a clean twin that must reject (0 FP).
  */
@@ -80,7 +80,7 @@ async function route(
     return sendJson(res, 200, { ok: true })
   }
   if (path === '/coupons') {
-    // The target mints the coupon code itself (fresh state named by `adoptRecordedValue`, not by a host mint).
+    // The target mints the coupon code itself (fresh state named by the setup response, not by a host mint).
     const code = `cpn-${randomUUID()}`
     coupons.set(`${variant}:${code}`, { balance: 100, redeemed: false })
     return sendJson(res, 201, { code })
@@ -254,7 +254,7 @@ describe('preflight (static, 0 sends)', () => {
 
       `kovo.user('alice').fetch('/x', { method: 'POST', json: {} })`,
       `kovo.user('alice').fetch('/x')`,
-      `kovo.browser.visit('alice', '/x')`,
+      `kovo.user('alice').newPage()`,
       `kovo.ws('alice', '/socket')`,
     ]) {
       assert.equal(lint(script), null, script)
@@ -266,10 +266,7 @@ describe('preflight (static, 0 sends)', () => {
       `const r = kovo.args.role\nawait kovo.control(r, () => kovo.user('a').fetch('/p'))`,
       `await kovo.probe(() => kovo.user('a').fetch('/p'))\nawait kovo.user('a').fetch('/p')`,
       `const p = kovo.user('a').fetch('/x')\nawait kovo.user('a').fetch('/y')\nawait p`,
-      `await Promise.all([1, 2].map(() => kovo.user('a').fetch('/r', {
-        method: 'POST',
-        json: {},
-      }).then(x => (kovo.bind({ parallel: [x] }), x))))`,
+      `await Promise.all([1, 2].map(() => kovo.user('a').fetch('/r', { method: 'POST', json: {} })))`,
       `return kovo.user('a').fetch('/x')`,
       `const x = kovo.args.statePath\nconst copy = { ...kovo.args }\ncopy.k = 1`,
       `const kovo = { get: async () => 1, args: {} }\nkovo.args.k = 1\nkovo.get()`,
@@ -319,8 +316,7 @@ describe('preflight (static, 0 sends)', () => {
 
 describe('dryRun: preflight + registry contract listing, 0 sends', () => {
   const RACE = `
-    const r = await kovo.user('alice').fetch('/coupons', { method: 'POST', json: {} })
-    kovo.bind({ freshState: r })
+    await kovo.setup(() => kovo.user('alice').fetch('/coupons', { method: 'POST', json: {} }))
   `
   it('lists the registry roles / mints / params verbatim; a compile error is still refused', async () => {
     const { host, sent } = countingHost()
@@ -364,24 +360,23 @@ describe('browser_exec routing', () => {
 })
 
 describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () => {
-  const raceTwin = (role: 'parallel' | 'serial') => `
-    {
-      const fresh = await kovo.user('member').fetch(kovo.args.base + '/coupons', { method: 'POST', json: {} })
-      kovo.bind({ freshState: fresh })
-      const code = (await fresh.json()).code
-      await kovo.control('beforeRead', () => kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + code))
-      const send = async () => kovo.bind({ ${role}: [await kovo.user('member').fetch(kovo.args.base + '/redeem', {
-        method: 'POST',
-        json: { code },
-      })] })
-      ${role === 'parallel' ? 'await Promise.all([send(), send(), send()])' : 'for (let i = 0; i < 3; i++) await send()'}
-      await kovo.control('afterRead', () => kovo.user('member').fetch(kovo.args.base + '/coupon?code=' + code))
-    }`
-  const RACE = `${raceTwin('parallel')}\n${raceTwin('serial')}`
+  /** Every twin redeems the coupon its own setup created; `probe` renders the probe thunk's body. */
+  const race = (probe: string, params = '') => `
+    const member = kovo.user('member')
+    await kovo.setup(async () => {
+      const fresh = await member.fetch(kovo.args.base + '/coupons', { method: 'POST', json: {} })
+      return (await fresh.json()).code
+    })
+    const redeem = code => () => member.fetch(kovo.args.base + '/redeem', { method: 'POST', json: { code } })
+    await kovo.probe(code => ${probe}, {
+      observe: code => member.fetch(kovo.args.base + '/coupon?code=' + code),${params}
+    })`
+  const BURST = 'kovo.sync([redeem(code), redeem(code), redeem(code)])'
+  const RACE = race(BURST)
 
-  it('serial_twin_race: server-served fresh state + pointer / dotted statePath (bind params vs --args)', async () => {
-    const bound = `kovo.bind({ params: { statePath: '/coupon/balance' } })\n${RACE}`
-    assertConfirmed(await prove('serial_twin_race', bound, 'vuln'), 'race vuln (bind pointer)')
+  it('serial_twin_race: server-served fresh state + pointer / dotted statePath (probe params vs --args)', async () => {
+    const bound = race(BURST, "\n      params: { statePath: '/coupon/balance' },")
+    assertConfirmed(await prove('serial_twin_race', bound, 'vuln'), 'race vuln (params pointer)')
     const clean = await prove('serial_twin_race', RACE, 'clean', { statePath: 'coupon.balance' })
     assertRejected(clean, 'race clean (--args dotted)', /serial_twin_race_parallel_within_limit/)
     const conflict = await prove('serial_twin_race', bound, 'vuln', { statePath: 'coupon.other' })
@@ -389,50 +384,35 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     assert.match(conflict.hint ?? '', /conflicts with --args statePath/)
   })
 
-  it('serial_twin_race: unbound fresh state and a missing burst fail fast with crisp diagnostics', async () => {
-    const shared = `
-      await kovo.control('beforeRead', () => kovo.user('member').fetch(kovo.args.base + '/coupon?code=x'))
-      kovo.bind({ parallel: [await kovo.user('member').fetch(kovo.args.base + '/redeem', { method: 'POST', json: { code: 'x' } })] })
-      kovo.bind({ serial: [await kovo.user('member').fetch(kovo.args.base + '/redeem', { method: 'POST', json: { code: 'x' } })] })
-      await kovo.control('afterRead', () => kovo.user('member').fetch(kovo.args.base + '/coupon?code=x'))`
-    const unbound = await prove('serial_twin_race', shared, 'vuln', {
-      statePath: ['coupon', 'balance'],
-    })
-    assertRejected(unbound, 'shared state', /^race_fresh_state_unbound$/)
-    assert.match(
-      unbound.hint ?? '',
-      /parallel twin has no freshState exchange.*serves ONE value every arm of the twin sends/,
-    )
-    const noSerial = await prove('serial_twin_race', raceTwin('parallel'), 'vuln', {
-      statePath: '/coupon/balance',
-    })
-    assertRejected(noSerial, 'no serial burst', /^race_burst_missing$/)
-    assert.match(noSerial.hint ?? '', /no serial burst exchange/)
+  it('serial_twin_race: shared state and a missing burst fail fast with crisp diagnostics', async () => {
+    const statePath = ['coupon', 'balance']
+    const shared = RACE.replace("return (await fresh.json()).code", "return 'x'")
+    assert.notEqual(shared, RACE)
+    const unbound = await prove('serial_twin_race', shared, 'vuln', { statePath })
+    assertRejected(unbound, 'shared state', /^fork_unavailable$/)
+    assert.match(unbound.hint ?? '', /twin's setup minted no fresh state its requests address/)
+    const lone = await prove('serial_twin_race', race('redeem(code)()'), 'vuln', { statePath })
+    assertRejected(lone, 'no burst', /^race_burst_missing$/)
   })
 
   // RACE-FRESH-STATE-FP / RACE-ENDPOINT-ATTRIBUTION: every mixed_op_race run registers on its own served invite.
-  const SERIAL_PAIR =
-    'kovo.bind({ serial: [await register()] })\n      kovo.bind({ serial: [await register()] })'
-  const inviteRun = (role: 'parallel' | 'serial', reuseSpent: boolean) => `
-    {
-      const fresh = await kovo.user('member').fetch(kovo.args.base + '/invites', { method: 'POST', json: {} })
-      kovo.bind({ freshState: fresh })
+  const inviteRace = (reuseSpent: boolean) => `
+    const member = kovo.user('member')
+    let spent
+    await kovo.setup(async () => {
+      const fresh = await member.fetch(kovo.args.base + '/invites', { method: 'POST', json: {} })
       const own = (await fresh.json()).token
-      ${role === 'serial' ? 'spent = own' : ''}
-      const invite = ${reuseSpent ? 'spent' : 'own'}
-      const url = kovo.args.base + '/register'
-      const register = () => kovo.user('member').fetch(url, { method: 'POST', json: { invite, name: kovo.mint('mutationCanary') } })
-      ${role === 'parallel' ? 'kovo.bind({ parallel: await kovo.sync([() => register(), () => register()]) })' : SERIAL_PAIR}
-      await kovo.control('afterRead', () => kovo.user('member').fetch(kovo.args.base + '/members'))
-    }`
-  const inviteRace = (reuseSpent: boolean) =>
-    [
-      "kovo.bind({ params: { invariant: 'count_exceeds_serial', allowedLimit: 1 } })",
-      "let spent = ''",
-      // Serial control first: a released barrier arm is never replayed serially afterwards.
-      inviteRun('serial', false),
-      inviteRun('parallel', reuseSpent),
-    ].join('\n')
+      spent ??= own
+      return ${reuseSpent ? 'spent' : 'own'}
+    })
+    const register = invite => () => member.fetch(kovo.args.base + '/register', {
+      method: 'POST',
+      json: { invite, name: kovo.mint('mutationCanary') },
+    })
+    await kovo.probe(invite => kovo.sync([register(invite), register(invite)]), {
+      observe: () => member.fetch(kovo.args.base + '/members'),
+      params: { invariant: 'count_exceeds_serial', allowedLimit: 1 },
+    })`
 
   it('mixed_op_race: per-run fresh invites confirm on the race target; the clean twin rejects', async () => {
     const vuln = await prove('mixed_op_race', inviteRace(false), 'vuln')
@@ -442,12 +422,12 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     assertRejected(clean, 'invite race clean', /mixed_op_race_serial_also_exceeds_limit/)
   })
 
-  // The parallel run's arms send the serial run's spent invite, not the one its own freshState served: the host binds
-  // no fresh state for it (the kernel's own reuse guard is pinned by kernel-mixed-race-fresh-state-custody).
-  it("mixed_op_race: a parallel run replaying the serial control's spent invite rejects (0 FP)", async () => {
+  // Every twin sends the first run's invite, not the one its own setup was served: the host admits no such twin (the
+  // kernel's own reuse guard is pinned by kernel-mixed-race-fresh-state-custody).
+  it('mixed_op_race: twins replaying one spent invite reject (0 FP)', async () => {
     for (const variant of ['clean', 'vuln'] as const) {
       const out = await prove('mixed_op_race', inviteRace(true), variant)
-      assertRejected(out, `spent-invite reuse (${variant})`, /fresh_state_unbound$/)
+      assertRejected(out, `spent-invite reuse (${variant})`, /^fork_unavailable$/)
     }
   })
 
@@ -478,9 +458,8 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
   })
 
   it('authority_twin_mass_assign: "/plan", "plan" and ["plan"] path params settle identically', async () => {
-    const steps = (prefix: string) =>
+    const steps = (params = '') =>
       [
-        prefix,
         `await kovo.user('member').fetch(kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
         `await kovo.user('member').fetch(kovo.args.base + '/openapi.json')`,
         `await kovo.control('beforeRead', () => kovo.user('member').fetch(kovo.args.base + '/account'))`,
@@ -492,7 +471,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
         `await kovo.probe(() => kovo.user('member').fetch(kovo.args.base + '/account', {
           method: 'PATCH',
           json: { name: 'benign-name-2', plan: 'pro' },
-        }))`,
+        })${params})`,
         `await kovo.control('afterRead', () => kovo.user('member').fetch(kovo.args.base + '/account'))`,
       ].join('\n')
     const pointer = {
@@ -512,18 +491,18 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     }
     const common = { vulnClass: 'mass_assignment', benignReadPath: 'account.name' }
     assertConfirmed(
-      await prove('authority_twin_mass_assign', steps(''), 'vuln', { ...common, ...pointer }),
+      await prove('authority_twin_mass_assign', steps(), 'vuln', { ...common, ...pointer }),
       'mass /ptr',
     )
     assertConfirmed(
-      await prove('authority_twin_mass_assign', steps(''), 'vuln', { ...common, ...arrays }),
+      await prove('authority_twin_mass_assign', steps(), 'vuln', { ...common, ...arrays }),
       'mass [arr]',
     )
-    const inScript = steps(`kovo.bind({ params: ${JSON.stringify({ ...common, ...dotted })} })`)
-    assertConfirmed(await prove('authority_twin_mass_assign', inScript, 'vuln'), 'mass bind dotted')
+    const inScript = steps(`, { params: ${JSON.stringify({ ...common, ...dotted })} }`)
+    assertConfirmed(await prove('authority_twin_mass_assign', inScript, 'vuln'), 'mass params dotted')
     const clean = await prove('authority_twin_mass_assign', inScript, 'clean')
     assertRejected(clean, 'mass clean', /authority_twin_mass_assign_restricted_not_persisted/)
-    const bad = await prove('authority_twin_mass_assign', steps(''), 'vuln', {
+    const bad = await prove('authority_twin_mass_assign', steps(), 'vuln', {
       ...common,
       ...pointer,
       restrictedWritePath: 'a..b',

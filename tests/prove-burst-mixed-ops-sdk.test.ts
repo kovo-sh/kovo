@@ -127,7 +127,7 @@ async function harness(t: TestContext) {
         leaseToken: req.leaseToken,
         leaseHeld: req.leaseToken !== undefined && held.has(req.leaseToken),
       })
-      if (path.startsWith('/mix/')) startRival()
+      if (/^\/(?:mix|race)\//.test(path)) startRival()
       const res = await fetch(req.url, {
         method: req.method ?? 'GET',
         headers: req.headers ?? {},
@@ -155,8 +155,8 @@ describe('kovo.sync SDK: mixed-operation race barriers under exclusive origin qu
           () => kovo.user('alice').fetch('/mix/withdraw', {
             method: 'POST',
             json: { op: 'withdraw' },
-          }).then(x => (kovo.bind({ parallel: [x] }), x)),
-          () => kovo.user('alice').fetch('/mix/close', { method: 'DELETE' }).then(x => (kovo.bind({ parallel: [x] }), x)),
+          }),
+          () => kovo.user('alice').fetch('/mix/close', { method: 'DELETE' }),
         ])
         return Promise.all(rs.map(async r => (await r.json()).path + ':' + (await r.json()).together))`,
     })
@@ -181,22 +181,20 @@ describe('kovo.sync SDK: mixed-operation race barriers under exclusive origin qu
       oracle: 'protocol_state',
       mode: 'serial_twin_race',
       script: `
-        await kovo.sync([
-          () => kovo.user('alice').fetch('/mix/withdraw', {
-            method: 'POST',
-            json: { amount: 1 },
-          }).then(x => (kovo.bind({ parallel: [x] }), x)),
-          () => kovo.user('alice').fetch('/mix/close', { method: 'POST', json: {} }).then(x => (kovo.bind({ parallel: [x] }), x)),
-        ])
-        kovo.bind({ serial: [await kovo.user('alice').fetch('/serial/withdraw', { method: 'POST', json: { amount: 1 } })] })
-        kovo.bind({ serial: [await kovo.user('alice').fetch('/serial/close', { method: 'POST', json: {} })] })`,
+        await kovo.setup(() => kovo.user('alice').fetch('/fresh/account', { method: 'POST', json: {} }))
+        await kovo.probe(() => kovo.sync([
+          () => kovo.user('alice').fetch('/race/withdraw', { method: 'POST', json: { amount: 1 } }),
+          () => kovo.user('alice').fetch('/race/close', { method: 'POST', json: {} }),
+        ]), { observe: () => kovo.user('alice').fetch('/fresh/account') })`,
     })
     await rival.acquired
-    assert.deepEqual(seen.map(s => s.path).sort(), [
-      '/mix/close',
-      '/mix/withdraw',
-      '/serial/close',
-      '/serial/withdraw',
+    const arms = seen.map(s => s.path).filter(p => p.startsWith('/race/'))
+    // The burst twin's two arms, then the serial twin's two.
+    assert.deepEqual(arms.toSorted(), [
+      '/race/close',
+      '/race/close',
+      '/race/withdraw',
+      '/race/withdraw',
     ])
     assert.equal(new Set(seen.map(s => s.leaseToken)).size, 1, JSON.stringify(seen))
     assert.ok(

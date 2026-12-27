@@ -58,12 +58,13 @@ function countingHost() {
 type Case = readonly [label: string, input: ProofScriptInput]
 
 const STORED_COMPUTE = [
-  "const [a, b] = [kovo.mint('mathChallenge'), kovo.mint('mathChallenge')]",
-  "await kovo.control('afterRead', () => kovo.user('alice').fetch('/n/1'))",
-  'for (const v of [a.benign, a.expr, b.expr]) {',
-  "  await kovo.user('alice').fetch('/n', { method: 'POST', json: { t: v } })",
-  "  await kovo.control('afterRead', () => kovo.user('alice').fetch('/n/1'))",
-  '}',
+  "const m = kovo.mint('mathChallenge')",
+  "const render = () => kovo.user('alice').fetch('/n/1')",
+  "const store = t => kovo.user('alice').fetch('/n', { method: 'POST', json: { t } })",
+  'await kovo.setup(render)',
+  'await kovo.control(() => store(m.benign))',
+  "await kovo.control('afterRead', render)",
+  'await kovo.probe(() => store(m.expr), { after: render })',
 ].join('\n')
 const HELPER_WRAPPED_ABAC = [
   'const as = async (persona, method, url, role, json) =>',
@@ -120,6 +121,7 @@ describe('F-E2: the real --prove preflight never falsely refuses a confirmable s
       const { host, sent } = countingHost()
       const out = await host.runProofScript(input)
       assert.notEqual(out.preflightRefused, true, `${out.reasonCode}: ${out.hint ?? ''}`)
+      assert.notEqual(out.reasonCode, 'sandbox_api_misuse', out.hint ?? '')
       assert.ok(sent.count > 0, `${label}: no request sent (${out.reasonCode})`)
       assert.equal(reachedNoProveRound(out), false, String(out.reasonCode))
     })

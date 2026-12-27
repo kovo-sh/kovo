@@ -1,7 +1,7 @@
 /**
  * Round DevTools HAR 1.2 artifact (`/kovo-scratch/rounds/r<N>/network.har`) over a real loopback HTTP target.
  *
- * A real explore round (`runExploreRound` over a real `node:vm` realm + `VmRejectionScope`) drives `kovo.http`, whose
+ * A real explore round (`runExploreRound` over a real `node:vm` realm + `VmRejectionScope`) drives `user.fetch`, whose
  * fake host entry stamps each recorded exchange with the SAME V8 call-site capture the sandbox uses
  * (`captureScriptCall` / `stampScriptCall`). The written HAR must be schema-valid HAR 1.2, link every scripted entry to
  * its `script.ts:<line>` (TypeScript source) or `script.js:<line>` (plain JS) callsite, and carry zero bytes of any
@@ -97,7 +97,7 @@ function scratch(): string {
 }
 
 /**
- * One explore round whose `kovo.http` is a real loopback fetch. Like the sandbox's `kovo.*` membrane it captures the
+ * One explore round whose `user.fetch` is a real loopback fetch. Like the sandbox's `kovo.*` membrane it captures the
  * caller's V8 frames synchronously at entry and stamps the recorded exchange; `hostRecorded` appends one exchange no
  * script call stamped (a host path: auto control / matrix row).
  */
@@ -131,15 +131,18 @@ function openRound(opts: { readonly hostRecorded?: boolean } = {}) {
     exchanges.push(rec)
     return rec
   }
-  const http = (persona: string, pathAndQuery: string, cookie = '') => {
-    const site = captureScriptCall(http, proveScriptFilenameOf(0), 'kovo.http')
-    return record(persona, pathAndQuery, cookie).then(rec => {
-      stampScriptCall(rec as unknown as RecordedProveExchange, site)
-      return { status: rec.status }
-    })
+  const user = (persona: string) => {
+    const send = (pathAndQuery: string, init: { headers?: { cookie?: string } } = {}) => {
+      const site = captureScriptCall(send, proveScriptFilenameOf(0), 'user.fetch')
+      return record(persona, pathAndQuery, init.headers?.cookie ?? '').then(rec => {
+        stampScriptCall(rec as unknown as RecordedProveExchange, site)
+        return { status: rec.status }
+      })
+    }
+    return { fetch: send }
   }
   return (_io: ExploreRoundIo) => {
-    const vmContext = createContext({ kovo: { http } })
+    const vmContext = createContext({ kovo: { user } })
     return {
       vmContext,
       clock: new ProveRoundClock(liveHostRuntime),
@@ -249,9 +252,9 @@ function stringsOf(v: unknown): string[] {
 
 const TS_SCRIPT = [
   "const who: string = 'alice'",
-  "await kovo.http(who, '/login')",
+  "await kovo.user(who).fetch('/login')",
   '',
-  `await kovo.http(who, '/echo?sid=${encodeURIComponent(COOKIE_SENTINEL)}', 'sid=${COOKIE_SENTINEL}')`,
+  `await kovo.user(who).fetch('/echo?sid=${encodeURIComponent(COOKIE_SENTINEL)}', { headers: { cookie: 'sid=${COOKIE_SENTINEL}' } })`,
 ].join('\n')
 
 describe('round DevTools HAR 1.2 artifact', () => {
@@ -325,7 +328,7 @@ describe('round DevTools HAR 1.2 artifact', () => {
   test('plain JS links script.js:<line>; a host-recorded exchange is initiator `other` with no callsite', async () => {
     const dir = scratch()
     const out = await runExploreRound(
-      { script: "const p = '/plain'\n\nawait kovo.http('alice', p)" },
+      { script: "const p = '/plain'\n\nawait kovo.user('alice').fetch(p)" },
       openRound({ hostRecorded: true }),
       deps(new Map(), dir, 'r4'),
     )
@@ -345,7 +348,7 @@ describe('round DevTools HAR 1.2 artifact', () => {
     writeFileSync(join(dir, 'rounds'), 'occupied')
     const counters = new Map<string, number>()
     const out = await runExploreRound(
-      { script: "await kovo.http('alice', '/plain')" },
+      { script: "await kovo.user('alice').fetch('/plain')" },
       openRound(),
       deps(counters, dir, 'r5'),
     )

@@ -1,13 +1,13 @@
 /**
- * Rung-1 (<5s) `browser_exec` settlement + unified `kovo.bind` params, against a 127.0.0.1 comments app whose
+ * Rung-1 (<5s) `browser_exec` settlement + the round's one param store, against a 127.0.0.1 comments app whose
  * vulnerable twin renders stored HTML raw and whose clean twin HTML-escapes it:
  *   - a host-minted `browserExecNonce` planted through a recorded write and attested on the probe navigation
  *     (clean twin silent) confirms through the untouched `browser_exec` kernel oracle;
  *   - the escaped clean twin, a forged (script-made) nonce, a missing mint, a missing / firing clean twin, and a
  *     probe callback without source-frame provenance, from a foreign frame or outside the navigation window all
  *     reject (0 FP);
- *   - `kovo.bind({ baseline, parallel, serial, params })` tags every slot, normalizes `/a`, `a.b` and `['a']` paths
- *     into ONE param store, and fails closed on `--args` / earlier-binding / slot conflicts.
+ *   - settlement params normalize `/a`, `a.b` and `['a']` paths into ONE store, and fail closed on `--args` and
+ *     earlier-value conflicts.
  * The loopback "browser" arms the C-8 binding exactly like the scoped browser: a navigation attests only when the
  * rendered markup executes `__kovoAttestExecution(<armed nonce>)` (here: an unescaped inline script carrying it).
  */
@@ -26,12 +26,12 @@ import { openTestWriteSeal, unboundBrowserTraces } from './helpers/prove-browser
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { browserExecTestHost, settleBrowserExecRound } from './helpers/browser-exec-causal-host.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import {
-  applyProveBindCall,
-  newProveRoundBindings,
-  normalizeConfigureInput,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { effectiveProveArgs } from '../src/server/verify/coding-prove/prove-round-params.ts'
+  effectiveProveArgs,
+  normalizeRoundParams,
+  writeRoundParams,
+} from '../src/server/verify/coding-prove/prove-round-params.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   closeRoundSockets,
@@ -551,59 +551,39 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
   })
 })
 
-describe('kovo.bind unified slots + params', () => {
-  function raceRound(cliArgs: Readonly<Record<string, unknown>> = {}) {
-    const state = newState(cliArgs)
-    const ids = ['/balance', '/withdraw', '/withdraw', '/withdraw'].map(
-      path => recorded(state, { path }).exchangeId,
-    )
-    return { state, ids }
-  }
+describe('settlement params: one store', () => {
+  /** What `kovo.probe({ params })` writes on the round. */
+  const write = (state: RoundState, raw: unknown): void =>
+    writeRoundParams(state.bindings, normalizeRoundParams(raw, 'params', 'usage'), 'params', 'usage')
 
-  it('binds baseline / parallel / serial and stores normalized params in ONE store', () => {
-    const { state, ids } = raceRound()
-    const [base, p1, p2, s1] = ids as [string, string, string, string]
-    applyProveBindCall(state.bindings, state.exchanges, {
-      baseline: base,
-      parallel: [p1, p2],
-      serial: [s1],
-      params: { statePath: '/balanceCents', effect: 'double_spend' },
-    })
-    assert.deepEqual(
-      state.exchanges.map(e => e.roleTag),
-      ['baseline', 'parallel', 'parallel', 'serial'],
-    )
+  it('stores normalized params; every spelling of one path is the same value', () => {
+    const state = newState()
+    write(state, { statePath: '/balanceCents', effect: 'double_spend' })
     assert.deepEqual(state.bindings.params.get('statePath'), ['balanceCents'])
-    assert.equal(state.bindings.explicit, true)
-    // `kovo.configure` spelling (dotted / array) of the same value is idempotent on the same store.
-    applyProveBindCall(state.bindings, state.exchanges, { params: { statePath: 'balanceCents' } })
-    applyProveBindCall(state.bindings, state.exchanges, { statePath: ['balanceCents'] })
+    write(state, { statePath: 'balanceCents' })
+    write(state, { statePath: ['balanceCents'] })
     assert.deepEqual(
-      normalizeConfigureInput({ fkLeaf: ['a'], statePath: 'a.b' }).get('statePath'),
+      normalizeRoundParams({ fkLeaf: ['a'], statePath: 'a.b' }, 'params', 'usage').get('statePath'),
       ['a', 'b'],
     )
     assert.deepEqual(effectiveProveArgs(state.bindings)['statePath'], ['balanceCents'])
   })
 
-  it('fails closed on --args conflicts, earlier-binding conflicts and slot conflicts', () => {
-    const { state, ids } = raceRound({ statePath: ['otherCents'], tamperKind: 'alg_none' })
+  it('fails closed on --args conflicts, earlier-value conflicts and malformed values', () => {
+    const state = newState({ statePath: ['otherCents'], tamperKind: 'alg_none' })
     const misuse = (raw: unknown, re: RegExp) =>
       assert.throws(
-        () => applyProveBindCall(state.bindings, state.exchanges, raw),
+        () => write(state, raw),
         (e: unknown) => e instanceof ProveSandboxApiMisuseError && re.test(e.message),
       )
-    misuse({ params: { statePath: '/balanceCents' } }, /conflicts with --args statePath/)
-    assert.equal(state.bindings.params.size, 0, 'a rejected call stores nothing')
-    applyProveBindCall(state.bindings, state.exchanges, { tamperKind: 'alg_none' })
-    misuse({ params: { effect: 'a' }, effect: 'b' }, /disagrees with params\.effect/)
-    applyProveBindCall(state.bindings, state.exchanges, { effect: 'a' })
-    misuse({ params: { effect: 'b' } }, /conflicts with the earlier binding/)
+    misuse({ statePath: '/balanceCents' }, /conflicts with --args statePath/)
+    assert.equal(state.bindings.params.size, 0, 'a rejected write stores nothing')
+    write(state, { tamperKind: 'alg_none' })
+    write(state, { effect: 'a' })
+    misuse({ effect: 'b' }, /conflicts with the earlier binding/)
     misuse({ statePath: '' }, /non-empty JSON pointer/)
-    misuse({ params: { handler: 'x' } }, /plain object/)
-    applyProveBindCall(state.bindings, state.exchanges, { probe: ids[1] })
-    misuse({ parallel: [ids[1]] }, /already holds slot "probe"/)
-    misuse({ parallel: ids[2] }, /expected an array/)
-    misuse({ nope: 1 }, /unknown key/)
+    misuse({ handler: 'x' }, /plain object/)
+    misuse('nope', /expected one plain object/)
     assert.deepEqual(effectiveProveArgs(state.bindings)['statePath'], ['otherCents'])
   })
 })

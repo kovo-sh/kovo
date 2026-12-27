@@ -1,13 +1,13 @@
 /**
  * Flash Conversion S2 (`FCJ-AUTO-PROVE: a`, `<5s`, `$0`, in-process fakes only): deterministic 1-to-1 auto-settlement of an
- * explore round's `kovo.diff` (`prove-auto-settle.ts`), rendered to the worker as raw facts (never a host-run proof).
- *   1. Real prove host + real registry: a cross-tenant owner-canary read diff reads `promote cross_tenant_read/read`
- *      and its promoted script confirms ONLY through the untouched two-round kernel; the clean twin (`404`) reads
- *      `bail_denied` with zero quiesce-lease acquisitions and a forced proof never confirms (0 FP). `401` / `403` bail
+ * explore round's differentials (`prove-auto-settle.ts`), rendered to the worker as raw facts (never a host-run proof).
+ *   1. Real phase engine + real registry: a cross-tenant owner-canary read reads `promote cross_tenant_read/read`
+ *      and its proof script settles ONLY through the untouched two-round kernel; the clean twin (`404`) reads
+ *      `bail_denied` and a forced proof never confirms (0 FP). `401` / `403` bail
  *      too; a write / delete diff maps to `cross_tenant_write` `write` / `delete`; two diffs, a canary-less diff, a
  *      same-tenant or anonymous probe fail closed as `ambiguous`; no diff, a same-persona diff and a refused
  *      control read `none`.
- *   2. `kovo.diff` setup: the owner's one canary-planting setup write is bound `victimSetup` (never another persona's,
+ *   2. The setup phase: the owner's one canary-planting setup write is bound `victimSetup` (never another persona's,
  *      never one of several).
  *   3. Real worker over a scripted kernel: NO reading calls the kernel's proof path (the agent proves itself); a
  *      `promote` renders its one `--prove ... --from r<N>` command and keeps the explore exit code, `bail_denied`
@@ -32,12 +32,15 @@ import {
   runMinimalCodingWorker,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
+import type { DiffCallRecord, KovoDiffDeps } from '../src/server/verify/coding-prove/prove-diff.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
-import { kovoDiffApi } from '../src/server/verify/coding-prove/prove-diff.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { runTestArms, type TestArms } from './helpers/diff-arms.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -55,19 +58,10 @@ const SAME_TENANT = [persona('alice', 't-a'), persona('carol', 't-a')]
 
 const PLANT =
   "await owner.fetch('/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } })"
-const READ_DIFF = `const { owner, outsider } = kovo.users
-await kovo.diff({
-  setup: async () => (await (${PLANT}).json()).id,
-  control: id => owner.fetch('/items/' + id),
-  probe: id => outsider.fetch('/items/' + id),
-})`
-const WRITE_DIFF = `const { owner, outsider } = kovo.users
-await kovo.diff({
-  setup: async () => (await (${PLANT}).json()).id,
-  observe: id => owner.fetch('/items/' + id),
-  control: id => owner.fetch('/items/' + id, { method: 'PATCH', json: { name: 'x' } }),
-  probe: id => outsider.fetch('/items/' + id, PROBE_INIT),
-})`
+const READ_PROOF = `const { owner, outsider } = kovo.users
+await kovo.setup(async () => (await (${PLANT}).json()).id)
+await kovo.control(id => owner.fetch('/items/' + id))
+await kovo.probe(id => outsider.fetch('/items/' + id))`
 
 /** A tiny item store: `leaky` serves any tenant's item to any authenticated persona; the clean twin answers `deny`. */
 function itemStore(leaky: boolean, deny = 404, anonOpen = false) {
@@ -117,23 +111,84 @@ function storeHost(opts: {
       return { status: r.status, headers: { 'content-type': 'application/json' }, body: r.body }
     },
   })
-  const explore = async (script: string) => {
-    const out = await host.runExploreScript({ timeoutMs: 4_000, script })
-    assert.equal(out.ok, true, JSON.stringify(out.error))
-    return out.autoSettle
-  }
-  return { host, quiesce, explore }
+  return { host, quiesce }
 }
 
-const proofOf = (s: ExploreAutoSettle | undefined, script: string): ProofScriptInput => {
-  assert.equal(s?.kind, 'promote')
+/** What one differential of an explore round sends as `(who, method, path, minted)`. */
+type Send = (who: string, method: string, path: string, minted?: string) => Promise<string>
+/** `id` is the owner's item, created by a setup write that carries the owner canary unless `plain`. */
+interface DiffShape {
+  readonly plain?: boolean
+  readonly observed?: boolean
+  readonly control?: (send: Send, id: string) => Promise<unknown>
+  readonly probe: (send: Send, id: string) => Promise<unknown>
+}
+
+/** The host's reading of an explore round that ran `shapes` as differentials over the item store. */
+async function readingOf(
+  store: Omit<Parameters<typeof storeHost>[0], 'personas'> & { personas?: CodingProvePersonaInfo[] },
+  shapes: readonly DiffShape[],
+): Promise<ExploreAutoSettle> {
+  const app = itemStore(store.leaky, store.deny, store.anonOpen)
+  const exchanges: RecordedProveExchange[] = []
+  const mints = new Map<string, { kind: string }>()
+  const calls: DiffCallRecord[] = []
+  const send: Send = async (who, method, path, minted) => {
+    const seq = exchanges.length + 1
+    const handle = minted === undefined ? null : `m${seq}`
+    if (handle !== null) mints.set(handle, { kind: minted! })
+    const body = method === 'GET' ? undefined : JSON.stringify({ name: handle ?? 'plain' })
+    const res = app(who, method, path, body)
+    const ex = {
+      ...{ exchangeId: `ex${seq}`, seq, method, path, status: res.status, actorPersona: who },
+      usedHandles: handle === null ? [] : [handle],
+    } as unknown as RecordedProveExchange
+    exchanges.push(ex)
+    recordScopedExchange(ex)
+    return res.body
+  }
+  const deps: KovoDiffDeps = {
+    gate: op => op(),
+    callScript: async (fn, args) => fn(...args),
+    onCounter: undefined,
+    bind: () => {},
+    view: recorded => recorded.exchangeId,
+    isOwnerCanary: handle => mints.get(handle)?.kind === 'victimCanary',
+    afterControl: async () => {},
+    observesBeforeProbe: () => true,
+    afterProbe: async () => {},
+    record: call => void calls.push(call),
+    crossSite: { kind: 'none' },
+  }
+  const read = (id: string) => send('alice', 'GET', `/items/${id}`)
+  for (const { plain, observed, control, probe } of shapes)
+    await runTestArms(deps, {
+      setup: async () => {
+        const body = await send('alice', 'POST', '/items', plain ? undefined : 'victimCanary')
+        return (JSON.parse(body) as { id: string }).id
+      },
+      control: id => (control === undefined ? read(id as string) : control(send, id as string)),
+      ...(observed ? { observe: (id: unknown) => read(id as string) } : {}),
+      probe: id => probe(send, id as string),
+    })
+  const core = {
+    personaMap: new Map(attestedPersonas(store.personas ?? CROSS_TENANT).map(p => [p.id, p])),
+  }
+  const state = { exchanges, mints } as unknown as Pick<RoundState, 'exchanges' | 'mints'>
+  return autoSettleOfExploreRound(core, state, { ok: true, cleanupWarnings: 0 }, calls)
+}
+
+/** The owner reads its own item, then `who` reads it. */
+const readBy = (who: string): DiffShape => ({ probe: (send, id) => send(who, 'GET', `/items/${id}`) })
+
+const proofOf = (s: ExploreAutoSettle, script: string): ProofScriptInput => {
+  assert.equal(s.kind, 'promote')
   return { oracle: s.oracle, mode: s.mode, opId: s.op, script, timeoutMs: 4_000 }
 }
 
-describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry)', () => {
+describe('prove host: differential auto-settle reading (real phase engine, real registry)', () => {
   it('promotes a cross-tenant owner-canary read; only the untouched two-round kernel leaves open it', async () => {
-    const { host, quiesce, explore } = storeHost({ leaky: true })
-    const settle = await explore(READ_DIFF)
+    const settle = await readingOf({ leaky: true }, [readBy('bob')])
     assert.deepEqual(settle, {
       kind: 'promote',
       oracle: 'cross_tenant_read',
@@ -141,27 +196,25 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
       op: 'GET /items/:id',
       match: { op: 'GET /items/:id', control: 'alice', probe: 'bob' },
     })
-    assert.equal(quiesce.acquired, 0, 'the explore round reads it without any proof-round lease')
-    const proof = await host.runProofScript(proofOf(settle, READ_DIFF))
+    const { host, quiesce } = storeHost({ leaky: true })
+    const proof = await host.runProofScript(proofOf(settle, READ_PROOF))
     assert.equal(proof.reasonCode, 'effect_policy_open', JSON.stringify(proof))
     assert.ok(quiesce.acquired > 0, 'the promoted proof rounds take their quiesce lease')
   })
 
-  it('clean twin: 401 / 403 / 404 probes bail in the one explore round (no lease); a forced proof never confirms', async () => {
+  it('clean twin: 401 / 403 / 404 probes bail; a forced proof never confirms', async () => {
     for (const deny of [401, 403, 404]) {
-      const { host, quiesce, explore } = storeHost({ leaky: false, deny })
-      assert.deepEqual(await explore(READ_DIFF), {
+      assert.deepEqual(await readingOf({ leaky: false, deny }, [readBy('bob')]), {
         kind: 'bail_denied',
         op: 'GET /items/:id',
         probe: 'bob',
         status: deny,
       })
-      assert.equal(quiesce.acquired, 0, `bail_denied ${deny}: zero quiesce acquisitions`)
       if (deny !== 404) continue
-      const forced = await host.runProofScript({
+      const forced = await storeHost({ leaky: false, deny }).host.runProofScript({
         oracle: 'cross_tenant_read',
         mode: 'read',
-        script: READ_DIFF,
+        script: READ_PROOF,
         timeoutMs: 4_000,
       })
       assert.equal(forced.confirmed, false, 'clean twin: 0 FP')
@@ -170,19 +223,18 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
   })
 
   it('maps an observed PATCH / DELETE diff onto cross_tenant_write write / delete (registry fit, never the method)', async () => {
-    const patch = WRITE_DIFF.replace(
-      'PROBE_INIT',
-      "{ method: 'PATCH', json: { name: kovo.mint('mutationCanary') } }",
-    )
-    const del = WRITE_DIFF.replace('PROBE_INIT', "{ method: 'DELETE' }")
-    const pick = (s: ExploreAutoSettle | undefined) =>
-      s?.kind === 'promote' && [s.oracle, s.mode, s.op]
-    assert.deepEqual(pick(await storeHost({ leaky: true }).explore(patch)), [
+    const write = (method: 'PATCH' | 'DELETE', minted?: string): DiffShape => ({
+      observed: true,
+      control: (send, id) => send('alice', 'PATCH', `/items/${id}`),
+      probe: (send, id) => send('bob', method, `/items/${id}`, minted),
+    })
+    const pick = (s: ExploreAutoSettle) => s.kind === 'promote' && [s.oracle, s.mode, s.op]
+    assert.deepEqual(pick(await readingOf({ leaky: true }, [write('PATCH', 'mutationCanary')])), [
       'cross_tenant_write',
       'write',
       'PATCH /items/:id',
     ])
-    assert.deepEqual(pick(await storeHost({ leaky: true }).explore(del)), [
+    assert.deepEqual(pick(await readingOf({ leaky: true }, [write('DELETE')])), [
       'cross_tenant_write',
       'delete',
       'DELETE /items/:id',
@@ -190,44 +242,44 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
   })
 
   it('fails closed as ambiguous: two diffs, a canary-less diff, a same-tenant or an anonymous probe', async () => {
-    const twice = `${READ_DIFF}\n${READ_DIFF.replace('const { owner, outsider } = kovo.users', '')}`
-    const two = await storeHost({ leaky: true }).explore(twice)
-    assert.equal(two?.kind, 'ambiguous')
+    const two = await readingOf({ leaky: true }, [readBy('bob'), readBy('bob')])
+    assert.equal(two.kind, 'ambiguous')
     assert.equal(two.diffCalls, 2)
     assert.deepEqual(two.candidates, [
       { oracle: 'cross_tenant_read', mode: 'read', op: 'GET /items/:id' },
     ])
-    const bare = `const { owner, outsider } = kovo.users
-      const id = (await (await owner.fetch('/items', { method: 'POST', json: { name: 'plain' } })).json()).id
-      await kovo.diff({ control: () => owner.fetch('/items/' + id), probe: () => outsider.fetch('/items/' + id) })`
-    const cases: [string, CodingProvePersonaInfo[], string][] = [
-      [bare, CROSS_TENANT, 'bob'],
-      [READ_DIFF.replaceAll('outsider', 'peer'), SAME_TENANT, 'carol'],
-      [READ_DIFF.replaceAll('outsider', 'anon'), CROSS_TENANT, 'anonymous'],
+    const cases: [DiffShape, CodingProvePersonaInfo[], string][] = [
+      [{ ...readBy('bob'), plain: true }, CROSS_TENANT, 'bob'],
+      [readBy('carol'), SAME_TENANT, 'carol'],
+      [readBy('anonymous'), CROSS_TENANT, 'anonymous'],
     ]
-    for (const [script, personas, probe] of cases) {
-      const s = await storeHost({ leaky: true, anonOpen: true, personas }).explore(script)
-      assert.equal(s?.kind, 'ambiguous', probe)
+    for (const [shape, personas, probe] of cases) {
+      const s = await readingOf({ leaky: true, anonOpen: true, personas }, [shape])
+      assert.equal(s.kind, 'ambiguous', probe)
       assert.deepEqual(s.matches, [{ op: 'GET /items/:id', control: 'alice', probe }])
       assert.deepEqual(s.candidates, [], 'no relational registry mode fits: explicit --prove only')
     }
   })
 
-  it('reads none without a diff, for a same-persona diff and for a refused control', async () => {
-    const { explore } = storeHost({ leaky: true })
-    assert.deepEqual(await explore("await kovo.users.owner.fetch('/items/1')"), { kind: 'none' })
-    assert.deepEqual(await explore(READ_DIFF.replace('outsider.fetch', 'owner.fetch')), {
-      kind: 'none',
+  it('reads none without a diff (and takes no lease), for a same-persona diff and for a refused control', async () => {
+    const { host, quiesce } = storeHost({ leaky: true })
+    const plain = await host.runExploreScript({
+      timeoutMs: 4_000,
+      script: "await kovo.users.owner.fetch('/items/1')",
     })
-    const refusedControl = READ_DIFF.replace(
-      "owner.fetch('/items/' + id)",
-      "owner.fetch('/missing')",
-    )
-    assert.deepEqual(await explore(refusedControl), { kind: 'none' })
+    assert.equal(plain.ok, true, JSON.stringify(plain.error))
+    assert.deepEqual(plain.autoSettle, { kind: 'none' })
+    assert.equal(quiesce.acquired, 0, 'an explore round takes no proof-round lease')
+    assert.deepEqual(await readingOf({ leaky: true }, [readBy('alice')]), { kind: 'none' })
+    const refusedControl: DiffShape = {
+      ...readBy('bob'),
+      control: send => send('alice', 'GET', '/items/missing'),
+    }
+    assert.deepEqual(await readingOf({ leaky: true }, [refusedControl]), { kind: 'none' })
   })
 })
 
-describe('kovo.diff setup: the owner canary planting write maps onto victimSetup', () => {
+describe('setup phase: the owner canary planting write maps onto victimSetup', () => {
   function diffRound(owned: ReadonlySet<string>) {
     const bound: ProveSlotMap[] = []
     const records: unknown[] = []
@@ -243,7 +295,7 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
       recordScopedExchange(ex)
       return ex
     }
-    const diff = kovoDiffApi({
+    const deps: KovoDiffDeps = {
       gate: op => op(),
       callScript: async (fn, args) => fn(...args),
       onCounter: undefined,
@@ -255,7 +307,8 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
       afterProbe: async () => {},
       record: call => void records.push(call),
       crossSite: { kind: 'none' },
-    })
+    }
+    const diff = (phases: TestArms) => runTestArms(deps, phases)
     return { diff, send, bound, records }
   }
   const arms = (send: (who: string, method: string) => Promise<unknown>) => ({
@@ -292,7 +345,7 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
   })
 })
 
-describe('worker: every kovo.diff reading renders raw facts; the host never runs --prove on its own', () => {
+describe('worker: every differential reading renders raw facts; the host never runs --prove on its own', () => {
   const dirs: string[] = []
   after(() => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true })
@@ -327,7 +380,7 @@ describe('worker: every kovo.diff reading renders raw facts; the host never runs
     let calls = 0
     const turns = settles.map((_, i) => ({
       command: 'kovo-run',
-      stdin: `await kovo.diff(/* r${i + 1} */)`,
+      stdin: `await kovo.users.owner.fetch('/r${i + 1}')`,
     }))
     const llm: SwarmLlmPort = {
       model: 'mock',
