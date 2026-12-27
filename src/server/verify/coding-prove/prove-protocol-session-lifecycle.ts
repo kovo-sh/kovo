@@ -110,7 +110,7 @@ function actorTierOf(privilege: DeclaredPersonaPrivilege): SessionActorTier {
 }
 
 const ROLES_OF: Readonly<Record<SessionLifecycleOracle, readonly string[]>> = {
-  forced_session_invalidation: [...FSI_ROLES, 'actorBaselineDenied'],
+  forced_session_invalidation: [...FSI_ROLES, 'controlAliveBeforeSecond', 'actorBaselineDenied'],
   credential_redemption: CR_ROLES,
 }
 
@@ -163,8 +163,11 @@ export function shapeSessionLifecycle(
       const bound = first('victimAliveBefore')
       if (!probe || !bound || FSI_ROLES.some(r => first(r) === undefined)) return null
       const alive = lastAliveReadOf(round.exchanges, bound, probe)
+      const second = arm('controlAliveBeforeSecond')
       const input = {
         controlAliveBefore: arm('controlAliveBefore'),
+        // Handed over wherever it was recorded: the kernel refuses one out of order or on another session.
+        ...(second === null ? {} : { controlAliveBeforeSecond: second }),
         victimAliveBefore: round.armOf(alive),
         probe: arm('probe'),
         victimAfter: arm('victimAfter'),
@@ -173,9 +176,7 @@ export function shapeSessionLifecycle(
         actorTier: actorTierOf(round.privilegeOf(probe.actorPersona)),
         transcript,
       }
-      const cited = [...FSI_ROLES, 'actorBaselineDenied'].map(r =>
-        r === 'victimAliveBefore' ? alive : first(r),
-      )
+      const cited = ROLES_OF[oracle].map(r => (r === 'victimAliveBefore' ? alive : first(r)))
       return { request: wrap({ oracle, input }), cited, vulnClass: 'auth_bypass' }
     }
     case 'credential_redemption': {

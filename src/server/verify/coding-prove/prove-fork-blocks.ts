@@ -363,7 +363,7 @@ async function runMarkedProbe(deps: KovoProveDeps, marked: MarkedProbe): Promise
     twins.bindParams(unboxRealmValue(await diff.callScript(params.fn, [])))
   // The control settled before these params existed, and they may name the sub-oracle whose host legs follow it.
   if (params.kind !== 'none' && control?.kind === 'exchange')
-    await diff.gate(() => diff.afterControl(control.exchange))
+    await diff.gate(() => diff.afterControl(control.exchange, null))
   const { phases } = twins.state
   const from = phases.records.length
   const here = scriptRunMarkOf(twins.core, twins.state)
@@ -603,8 +603,9 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         if (ran.kind === 'cross_site') return null
         const { exchange } = ran
         // The probe binds THE control beside its own slots; a named control binds its slot now.
-        if (slot === null) await prove.diff.gate(() => prove.diff.afterControl(exchange))
-        else prove.diff.bind({ single: { [slot]: exchange.exchangeId }, controls: [] })
+        if (slot !== null)
+          prove.diff.bind({ single: { [slot]: exchange.exchangeId }, controls: [] })
+        await prove.diff.gate(() => prove.diff.afterControl(exchange, slot))
         return prove.diff.view(exchange)
       })
     },

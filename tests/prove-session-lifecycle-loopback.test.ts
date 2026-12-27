@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   BrokerDenied,
   type BrokerHttpRequest,
@@ -18,6 +18,7 @@ import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
@@ -151,6 +152,152 @@ test('forced_session_invalidation over 127.0.0.1 confirms on the vulnerable targ
   })
   assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.equal(out.round, 2, JSON.stringify(out))
+})
+
+// ===== forced_session_invalidation: a live bystander page that moves on every read =====
+
+/** How the target answers a bystander whose session ended: a wire 401, a 200 naming it in a slot, or a flipped flag. */
+type EndedAnswer = 'wire_401' | 'nested_401' | 'inactive'
+type BystanderPage =
+  | { readonly kind: 'lives' }
+  | { readonly kind: 'all_moving' }
+  | {
+      readonly kind: 'ends'
+      readonly when: 'before_second_read' | 'at_probe'
+      readonly as: EndedAnswer
+    }
+
+/** `/api/profile` moves on every read; `/api/logout?user=<persona>` ends that persona's newest login (the flaw). */
+function movingProfileTarget(page: BystanderPage) {
+  const owner = new Map<string, string>(Object.entries(FSI_TOKENS).map(([p, t]) => [t, p]))
+  const newest = new Map<string, string>(Object.entries(FSI_TOKENS))
+  const ended = new Set<string>()
+  const reads = new Map<string, number>()
+  const wire: string[] = []
+  const logins: string[] = []
+  let tick = 0
+  const login = (handle: string): string => {
+    const persona = Object.keys(FSI_TOKENS).find(p => handle.includes(p))
+    assert.ok(persona, handle)
+    logins.push(persona)
+    const token = `tok-login-${logins.length}-${persona}-5d2c8e1a`
+    owner.set(token, persona)
+    newest.set(persona, token)
+    return token
+  }
+  const profile = (persona: string, active: boolean) => {
+    tick += 1
+    const moving = {
+      serverTime: 1_790_000_000 + tick * 3,
+      requestId: randomUUID(),
+      expiresIn: 3600 - tick * 3,
+    }
+    if (page.kind === 'all_moving' && persona === 'carol') return moving
+    return { user: { id: 7, name: `Ada ${persona}` }, active, ...moving }
+  }
+  const handler: Handler = (req, _body, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const token = bearerOf(req)
+    const persona = owner.get(token)
+    wire.push(`${persona ?? 'anon'} ${url.pathname}`)
+    if (url.pathname === '/api/logout') {
+      const target = newest.get(url.searchParams.get('user') ?? '')
+      if (target !== undefined) ended.add(target)
+      if (target !== undefined && page.kind === 'ends' && page.when === 'at_probe')
+        ended.add(newest.get('carol')!)
+      return json(res, 200, { ok: true })
+    }
+    if (url.pathname !== '/api/profile') return json(res, 404, {})
+    if (persona === undefined) return json(res, 401, {})
+    const nth = (reads.get(token) ?? 0) + 1
+    reads.set(token, nth)
+    if (page.kind === 'ends' && page.when === 'before_second_read')
+      if (persona === 'carol' && nth === 2) ended.add(token)
+    if (!ended.has(token)) return json(res, 200, profile(persona, true))
+    if (persona !== 'carol' || page.kind !== 'ends' || page.as === 'wire_401')
+      return json(res, 401, {})
+    if (page.as === 'nested_401') return json(res, 200, { responses: [{ status: 401 }] })
+    return json(res, 200, profile(persona, false))
+  }
+  return { handler, login, wire, logins }
+}
+
+const LOGOUT_PROBE = `
+await kovo.control('actorBaselineDenied', () => kovo.user('bob').fetch('/api/logout'))
+await kovo.probe(() => kovo.user('bob').fetch('/api/logout', { query: { user: 'victor' } }), {
+  observe: () => kovo.user('victor').fetch('/api/profile'),
+})`
+const NAMED_READ = `await kovo.control('controlAliveBefore', () => kovo.user('carol').fetch('/api/profile'))`
+const UNNAMED_READ = `await kovo.control(() => kovo.user('carol').fetch('/api/profile'))`
+
+async function proveMovingProfile(
+  t: Hooks,
+  page: BystanderPage,
+  bystanderRead = NAMED_READ,
+  call: { oracle: string; mode?: string } = {
+    oracle: 'forced_session_invalidation',
+    mode: 'isolated_generation_target',
+  },
+) {
+  const target = movingProfileTarget(page)
+  const rt = await runtimeOver(t, target.handler, FSI_TOKENS, target.login)
+  const out = await rt.kernel.runProofScript({ ...call, script: bystanderRead + LOGOUT_PROBE })
+  return { ...target, out }
+}
+
+/** One round on the wire: the host repeats the bystander read before the victim's first read, then after the probe. */
+const MOVING_ROUND = [
+  ...['carol /api/profile', 'carol /api/profile', 'bob /api/logout'],
+  ...['victor /api/profile', 'bob /api/logout', 'victor /api/profile'],
+  ...['carol /api/profile', 'anon /api/profile'],
+]
+
+for (const [label, read] of [
+  ['named', NAMED_READ],
+  ['unnamed', UNNAMED_READ],
+] as const) {
+  test(`TP twin: a moving live page confirms, the host repeats the ${label} bystander read`, async t => {
+    const { out, wire } = await proveMovingProfile(t, { kind: 'lives' }, read)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.deepEqual(wire, [...MOVING_ROUND, ...MOVING_ROUND])
+  })
+}
+
+test('a universal round repeats a named bystander read, and no unnamed control', async t => {
+  const call = { oracle: UNIVERSAL_PROVE_ORACLE }
+  const named = await proveMovingProfile(t, { kind: 'lives' }, NAMED_READ, call)
+  assert.deepEqual(named.wire.slice(0, 3), MOVING_ROUND.slice(0, 3))
+  const unnamed = await proveMovingProfile(t, { kind: 'lives' }, UNNAMED_READ, call)
+  assert.deepEqual(unnamed.wire.slice(0, 2), MOVING_ROUND.slice(1, 3))
+})
+
+for (const when of ['before_second_read', 'at_probe'] as const)
+  for (const as of ['wire_401', 'nested_401', 'inactive'] as const)
+    test(`clean twin: a moving page whose bystander session ends ${when} (${as}) rejects`, async t => {
+      const { out, wire, logins } = await proveMovingProfile(t, { kind: 'ends', when, as })
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      const code =
+        when === 'before_second_read' && as === 'wire_401'
+          ? 'control_not_alive_before'
+          : 'control_session_ended'
+      assert.equal(out.reasonCode, `forced_session_invalidation_${code}`, JSON.stringify(out))
+      assert.deepEqual(wire, MOVING_ROUND)
+      assert.equal(
+        logins.filter(p => p === 'carol').length,
+        1,
+        'the bystander is never re-logged in',
+      )
+    })
+
+test('clean twin: a bystander page with no value that repeats rejects', async t => {
+  const { out, wire } = await proveMovingProfile(t, { kind: 'all_moving' })
+  assert.equal(out.confirmed, false)
+  assert.equal(
+    out.reasonCode,
+    'forced_session_invalidation_control_session_ended',
+    JSON.stringify(out),
+  )
+  assert.deepEqual(wire, MOVING_ROUND)
 })
 
 // ===== credential_redemption =====

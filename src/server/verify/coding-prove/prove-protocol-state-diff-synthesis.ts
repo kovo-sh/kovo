@@ -13,6 +13,8 @@
  *    replay as the `leakWrite` actor (the presented credential stripped, the actor's own session attached), and
  *    `wrongSecretControl` = the `redeem` (bound, else the wire-derived lineage arm) re-sent with its redeemed secret value (the declared or ONE wire-derived
  *    secret leaf, `prove-redemption-leaf-paths.ts`) swapped for a fresh host-random value of the same length.
+ *    `forced_session_invalidation` `controlAliveBeforeSecond` = the bystander's `controlAliveBefore` re-sent like its
+ *    `controlAfter` below, right after it: the two reads show which values of that page move on their own.
  *  - Hook 2 (`beforeSettle`, after the script's last hop, before shaping):
  *    `csrf_bypass` `unauthControl` = the isolated anonymous replay of the valid-token control (outside the readback
  *    window, carrying no canary); `jwt_oauth_bypass` `unauthControl` = the isolated anonymous replay of the tampered
@@ -113,20 +115,20 @@ export const anonReplayOfRole =
   }
 
 /**
- * Hook 2 of `forced_session_invalidation`: the bystander's `controlAliveBefore` re-sent verbatim on its own jar (auto
- * re-auth disabled) as `controlAfter`, only once `victimAfter` is recorded and no `controlAfter` is bound.
+ * The bystander's `controlAliveBefore` (`src`) re-sent verbatim on its own jar as `role`. Auto re-auth is disabled: a
+ * re-minted session never answers it. Only a replay-safe read is re-sent (the kernel's alive reads are reads): a script
+ * write is never replayed.
  */
-export async function armOrderedControlAfter(
+async function armBystanderReplay(
   core: ProveHostCore,
   state: RoundState,
   contract: OracleModeSpec,
+  src: RecordedProveExchange,
+  role: 'controlAliveBeforeSecond' | 'controlAfter',
 ): Promise<void> {
-  if (state.explore || roundBindsRole(state, contract, 'controlAfter')) return
-  const src = receiptOf(state, contract, 'controlAliveBefore')
-  const victimAfter = receiptOf(state, contract, 'victimAfter')
-  // Only a replay-safe read is re-sent (the kernel's alive reads are reads): a script write is never replayed.
-  if (src === undefined || victimAfter === undefined || !isReplaySafeReadMethod(src.method)) return
-  await armHostRoleLeg(core, state, contract, 'controlAfter', {
+  if (state.explore || roundBindsRole(state, contract, role) || !isReplaySafeReadMethod(src.method))
+    return
+  await armHostRoleLeg(core, state, contract, role, {
     kind: 'persona_replay',
     persona: src.actorPersona,
     request: {
@@ -139,6 +141,37 @@ export async function armOrderedControlAfter(
     anchor: src,
     disableAutoReauth: true,
   })
+}
+
+/**
+ * Hook 1 of `forced_session_invalidation`: the second bystander read (`controlAliveBeforeSecond`), right after the first
+ * and before the victim's reads. Without it (an unsafe method, a transport failure) the kernel asks every value to repeat.
+ * An unnamed control beside a bound `controlAliveBefore` is not the bystander read, so it is never repeated.
+ */
+export async function armSecondAliveRead(
+  core: ProveHostCore,
+  state: RoundState,
+  contract: OracleModeSpec,
+  first: RecordedProveExchange,
+): Promise<void> {
+  const bound = state.exchanges.find(e => e.roleTag === 'controlAliveBefore')
+  if (bound !== undefined && bound.exchangeId !== first.exchangeId) return
+  await armBystanderReplay(core, state, contract, first, 'controlAliveBeforeSecond')
+}
+
+/**
+ * Hook 2 of `forced_session_invalidation`: the bystander's `controlAliveBefore` re-sent verbatim on its own jar (auto
+ * re-auth disabled) as `controlAfter`, only once `victimAfter` is recorded and no `controlAfter` is bound.
+ */
+export async function armOrderedControlAfter(
+  core: ProveHostCore,
+  state: RoundState,
+  contract: OracleModeSpec,
+): Promise<void> {
+  const src = receiptOf(state, contract, 'controlAliveBefore')
+  const victimAfter = receiptOf(state, contract, 'victimAfter')
+  if (src === undefined || victimAfter === undefined) return
+  await armBystanderReplay(core, state, contract, src, 'controlAfter')
 }
 
 /**
