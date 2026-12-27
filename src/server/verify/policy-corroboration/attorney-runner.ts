@@ -256,7 +256,10 @@ const labelsOf = (draw: HostDraw): LabelPermutation => {
 }
 
 /** Every witness of a lead, read back; malformed evidence names no witness set that can be trusted. */
-function witnessesOf({ snapshotOf }: Tier2JudgedPass, lead: StoredVerificationLead): LeadWitnesses {
+export function witnessesOf(
+  { snapshotOf }: Pick<Tier2JudgedPass, 'snapshotOf'>,
+  lead: StoredVerificationLead,
+): LeadWitnesses {
   const read = (ref: StoredWitnessRef): LeadWitness | null => {
     const snapshot = snapshotOf(lead, ref)
     return snapshot === null ? null : { ref, snapshot }

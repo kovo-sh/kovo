@@ -48,18 +48,21 @@ import type { RunEvidence } from './run-evidence.ts'
 import type { ReviewLeadSet } from './run-session-leads.ts'
 import {
   runTier2JudgedPass,
+  witnessesOf,
   type AbstainedOutcome,
   type AttorneyInvocation,
   type AttorneyPort,
   type LeadAbstention,
 } from '../verify/policy-corroboration/attorney-runner.ts'
+import type { SealedEffectSource } from '../verify/policy-corroboration/thin-wire-effect.ts'
 import type { ProviderStrainFeed } from '../verify/policy-corroboration/attorney-burst-pacer.ts'
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
 import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
 import type { DefenseAttorneyReply } from '../verify/policy-corroboration/reviewer-reply.ts'
-import type {
-  BoardLeadPost,
-  SourceReviewFactsOfRun,
+import {
+  oneReviewPerProbeExchange,
+  type BoardLeadPost,
+  type SourceReviewFactsOfRun,
 } from '../verify/policy-corroboration/unified-intake.ts'
 import { SOURCE_FACT_KEYS } from '../verify/policy-corroboration/verdict-facts-shared.ts'
 import type { JudgedAssessment } from '../verify/policy-corroboration/verdict.ts'
@@ -142,6 +145,8 @@ export const TIER2_JUDGED_EVENT = {
   skipped: 'policy.tier2_judged.skipped',
   leadAbstained: 'policy.tier2_judged.lead_abstained',
   leadJudged: 'policy.tier2_judged.lead_judged',
+  /** `{ leadId, reviewedAs, probeExchangeId }`: another lead's review argues the same probe exchange. */
+  leadDeduplicated: 'policy.tier2_judged.lead_deduplicated',
 } as const
 
 type PassSummary = Awaited<ReturnType<typeof runTier2JudgedPass>>
@@ -294,10 +299,10 @@ export const providerStrainOf =
 
 /** Everything one review pass decides on: the run's open leads, and every stored board lead (excluded, one timeline row each). */
 export interface Tier2JudgedPlan extends ReviewedRun {
-  /** The reviewable leads of `leadSet` (never empty). */
+  /** The reviewable leads of `leadSet`, one per argued probe exchange (never empty). */
   readonly leads: readonly StoredVerificationLead[]
   readonly boardLeads: readonly BoardLeadPost[]
-  /** The pass's one registered wall (`resolveTier2JudgedWallMs` over the run wall and every open lead; opened after the seal). */
+  /** The pass's one registered wall (`resolveTier2JudgedWallMs` over the run wall and `leads`; opened after the seal). */
   readonly maxWallMs: number
 }
 
@@ -339,6 +344,54 @@ function reviewableLeadsOf(leadSet: ReviewLeadSet): {
   }
 }
 
+/** The host-recorded sibling facts a lead's case file may show, over the run's whole recorded wire. */
+const observedDenialsReaderOf = (
+  { personas }: Tier2JudgedSession,
+  evidence: RunEvidence,
+  routes: readonly GridRoute[],
+): ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) =>
+  siblingFactIndexOf({
+    ...{ rows: evidence.wire(), routes, personas },
+    ...{ flips: evidence.authority.flips, readExchange: evidence.readExchange },
+  })
+
+const sealedEffectsOf = ({ run, graph }: Tier2JudgedSession): SealedEffectSource => ({
+  runId: run.id,
+  port: graph.storage.sealedEffectFacts.port(),
+})
+
+/**
+ * `open` with one lead per probe exchange its review would argue (`oneReviewPerProbeExchange`). Each folded lead stays an
+ * internal one and leaves a `lead_deduplicated` event naming the review that covers it. A single lead reads nothing.
+ */
+function distinctReviewsOf(
+  session: Tier2JudgedSession,
+  evidence: RunEvidence,
+  open: readonly StoredVerificationLead[],
+): readonly StoredVerificationLead[] {
+  if (open.length < 2) return open
+  const routes = judgedRoutesOf(session)
+  const { leads, duplicates } = oneReviewPerProbeExchange(
+    {
+      witnessesOf: lead => witnessesOf({ snapshotOf: (_, w) => evidence.snapshotOf(w) }, lead),
+      observedDenialsOf: observedDenialsReaderOf(session, evidence, routes),
+      effects: sealedEffectsOf(session),
+      authority: evidence.authority,
+      source: { routes },
+    },
+    open,
+  )
+  session.graph.trace.count('policy.review.duplicate_probe_exchange', duplicates.length)
+  for (const { lead, reviewedAs, probeExchangeId } of duplicates)
+    reviewEvent(
+      session,
+      TIER2_JUDGED_EVENT.leadDeduplicated,
+      'Another review argues the same probe exchange.',
+      { leadId: lead.id, reviewedAs: reviewedAs.id, probeExchangeId, ciExitPolicy: 0 },
+    )
+  return leads
+}
+
 /**
  * What the pass argues: the leads this close reconciled (`settleRunSessionLeads`, never a re-read of the store, which may
  * still hold a row the operator kept and newer evidence refuted). `null` when there is none, whatever the board holds: a
@@ -353,11 +406,12 @@ export function planTier2JudgedPass(
     skipJudged(session, timeline, 'no_mounted_repo')
     return null
   }
-  const { leads, whenEmpty, diag } = reviewableLeadsOf(leadSet)
-  if (leads.length === 0) {
+  const { leads: open, whenEmpty, diag } = reviewableLeadsOf(leadSet)
+  if (open.length === 0) {
     skipJudged(session, timeline, whenEmpty, diag)
     return null
   }
+  const leads = distinctReviewsOf(session, evidence, open)
   const boardLeads = session.graph.storage.listBoardLeads(session.run.id)
   const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs, leads.length)
   return { leadSet, leads, evidence, timeline, boardLeads, maxWallMs }
@@ -472,11 +526,7 @@ export async function startTier2JudgedPass(
     const observedDenialsIn =
       (routes: readonly GridRoute[]) =>
       (lead: StoredVerificationLead): readonly ObservedDenialFact[] => {
-        const { personas } = session
-        const rows = evidence.wire()
-        const { readExchange } = evidence
-        const { flips } = evidence.authority
-        denialsOf ??= siblingFactIndexOf({ rows, routes, personas, flips, readExchange })
+        denialsOf ??= observedDenialsReaderOf(session, evidence, routes)
         return denialsOf(lead)
       }
     const record = (lead: StoredVerificationLead, verdict: JudgedAssessment): void => {
@@ -522,10 +572,7 @@ export async function startTier2JudgedPass(
         liveness: LEXICAL_SPAN_LIVENESS,
         random: { kind: 'crypto' },
         secrets: session.secrets,
-        effects: {
-          runId: session.run.id,
-          port: session.graph.storage.sealedEffectFacts.port(),
-        },
+        effects: sealedEffectsOf(session),
         lanes,
         onProviderStrain: providerStrainOf(session),
         signal,
