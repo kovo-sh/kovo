@@ -599,16 +599,18 @@ export async function runPoolExec({
   const releaseFn = deps.releaseLease ?? releaseLease
   const heartbeatFn = deps.heartbeatLease ?? heartbeatLease
 
-  const isCi = env?.CI === 'true' || env?.CI === '1'
+  const poolOff = env?.KOVO_POOL_OFF === '1'
+  const effectiveNodeReq = node === 'auto' && poolOff ? 'local' : node
   // Daemon down: the 1s wait loop places on the ledger directly; reuse one probe per DEFAULT_PROBE_CACHE_MS
   // (the daemon's own cache window) instead of re-probing (ssh fan-out) on every retry.
-  const directProbe = deps.probePool ?? ((nodes) => probePool({ nodes, sshTimeoutMs }))
+  // Pool off: only `local` is probed, so placing the local lease opens no ssh to a worker.
+  const probeNodes = (nodes) => (poolOff && effectiveNodeReq === 'local' ? nodes.filter((n) => n.local) : nodes)
+  const directProbe = deps.probePool ?? ((nodes) => probePool({ nodes: probeNodes(nodes), sshTimeoutMs }))
   let probed = null
   const fallbackProbe = async (nodes) => {
     if (!probed || Date.now() - probed.at >= DEFAULT_PROBE_CACHE_MS) probed = { at: Date.now(), state: await directProbe(nodes) }
     return probed.state
   }
-  const effectiveNodeReq = node === 'auto' && isCi ? 'local' : node
   const leaseOpts = {
     caller,
     jobKind: job,
@@ -617,7 +619,7 @@ export async function runPoolExec({
     host: daemonHost,
     port: daemonPort,
     env,
-    autoStart: useDaemon && !isCi,
+    autoStart: useDaemon && !poolOff,
     sshTimeoutMs,
     fallbackProbe,
   }
@@ -826,7 +828,7 @@ export async function probeRemoteNodeModules(
 
 /**
  * Decide whether 2-box pool sharding should activate for `run-fast-tests.sh --pool`.
- * Cleanly falls back to local when CI=true, remote offline, remote headroom <= local,
+ * Cleanly falls back to local when KOVO_POOL_OFF=1, remote offline, remote headroom <= local,
  * or remote `node_modules` unavailable.
  */
 export async function selectFastTestsPoolTarget({
@@ -837,8 +839,8 @@ export async function selectFastTestsPoolTarget({
   daemonPort,
   deps = {},
 } = {}) {
-  if (env?.CI === 'true' || env?.CI === '1') {
-    return { usePool: false, reason: 'ci_disabled' }
+  if (env?.KOVO_POOL_OFF === '1') {
+    return { usePool: false, reason: 'pool_off' }
   }
   if (remoteRepoDir) validateRemoteRepoDir(remoteRepoDir)
 
