@@ -118,7 +118,9 @@ describe('a REST write whose body repeats the id of its own path', () => {
   })
 
   it('P0 pin: a control refused only for the acting team of the same number vouches for no note', () => {
-    const pin = corpus.find(c => c.id === 'r305-owner-planted-body-reference-equal-id-ca7536df2e1e-fp')!
+    const pin = corpus.find(
+      c => c.id === 'r305-owner-planted-body-reference-equal-id-ca7536df2e1e-fp',
+    )!
     assert.equal(replayCase(pin).confirmed, false)
     /** The pinned chain, the prober's bodies naming `[control, terminal]` under `member`. */
     const naming = (member: string, ids: readonly [number, number]): CorpusCase => ({
