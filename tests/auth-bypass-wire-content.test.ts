@@ -252,6 +252,24 @@ describe('@kernel one access policy: no accepted write between the denied contro
     for (const over of [saved, { status: 204, responseBody: '' }, { status: 502 }])
       assert.equal(judge([seed(), ownerRead(), control(), grant(over), probe()]), POLICY)
   })
+  test('FP: an error inside a 2xx envelope never clears a write that may have landed beside it', () => {
+    const forbidden = { message: 'Forbidden', path: ['audit'], extensions: { code: 'FORBIDDEN' } }
+    const mutation = grant({
+      ...{ method: 'POST', pathAndQuery: '/graphql' },
+      requestBody: '{"query":"mutation { openNotes { ok } audit { id } }"}',
+      responseBody: JSON.stringify({ data: { openNotes: { ok: true } }, errors: [forbidden] }),
+    })
+    const batch = grant({
+      ...{ method: 'POST', pathAndQuery: '/rpc' },
+      requestBody:
+        '[{"jsonrpc":"2.0","id":1,"method":"open"},{"jsonrpc":"2.0","id":2,"method":"audit"}]',
+      responseBody:
+        '[{"jsonrpc":"2.0","id":1,"result":true},{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"no"}}]',
+    })
+    const record = grant({ responseBody: '{"ok":true,"errors":[{"code":"FORBIDDEN"}]}' })
+    for (const write of [mutation, batch, record])
+      assert.equal(judge([seed(), ownerRead(), control(), write, probe()]), POLICY)
+  })
   test('FP: a grant still in flight when the probe is sent is not ordered before or after it', () => {
     const hops = [seed(), ownerRead(), control(), grant({ sentOrder: 7, doneOrder: 10 })]
     assert.equal(judge([...hops, probe({ sentOrder: 9, doneOrder: 12 })]), POLICY)

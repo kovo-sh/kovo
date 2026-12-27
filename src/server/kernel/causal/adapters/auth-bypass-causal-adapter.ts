@@ -489,11 +489,14 @@ function ownCredentialMiss(
 
 // ---- Guard 4: the control and the probe met one access policy. ----
 
-/** The target may have carried out a write: the hop is no decoded read, and its answer does not refuse it. */
+/**
+ * The target may have carried out a write: the hop is no decoded read, and its wire status does not refuse it. An error
+ * inside a `2xx` envelope never clears it: a batch or a multi-field mutation states one beside a write that landed.
+ */
 function mayHaveWritten(p: FactEvidenceProjection, probe: ArmEntry, e: ArmEntry): boolean {
   const op = p.view.decodedOperation(e.arm.ref)
   if (op.ok && op.value.isReadOperation) return false
-  return !outcomeIsClientRejection(foldTranscriptEntryOutcome(e)) && !isDeniedFor(probe, e)
+  return !outcomeIsClientRejection(foldStatus(e.step.status)) && !authBypassDenies(e, probe)
 }
 
 /**
