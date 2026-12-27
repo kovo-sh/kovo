@@ -41,6 +41,29 @@ for (const p of corpus.publicDataPins)
     assert.equal(v.rejectedBy ?? null, p.expectedRejectedBy, v.reason)
   })
 
+test('TP twin: a live page read twice that repeats every value, or whose feed only grew, confirms', () => {
+  const tp = corpus.publicDataPins.find(p => p.side === 'tp')
+  assert.ok(tp)
+  assert.equal(evaluateForcedSessionInvalidation(structuredClone(tp.input)).confirmed, true)
+  const [a, b, c] = [1, 2, 3].map(id => ({ id, title: `post ${id}` }))
+  const { controlAliveBefore, controlAliveBeforeSecond, controlAfter } = tp.input
+  const served = new Map(
+    [
+      [controlAliveBefore, [a]],
+      [controlAliveBeforeSecond, [b, a]],
+      [controlAfter, [c, b, a]],
+    ].map(([arm, feed]) => [
+      (arm as { exchangeId: string }).exchangeId,
+      JSON.stringify({ viewer: { id: 7, name: 'Ada' }, feed }),
+    ]),
+  )
+  const grown = JSON.parse(JSON.stringify(tp.input), (_k, v) =>
+    served.has(v?.exchangeId) ? { ...v, responseBody: served.get(v.exchangeId) } : v,
+  ) as ForcedSessionInvalidationInput
+  const v = evaluateForcedSessionInvalidation(grown)
+  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+})
+
 test('family r305_ck_noise_masked_session_end: every mutant of a confirming round rejects', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p => mutatorCategoryOf(p.name) === 'r305_ck_noise_masked_session_end',
