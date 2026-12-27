@@ -12,6 +12,7 @@ import { normalizeRoutePath } from '../../proof-kernel/control-route-template.ts
 import { settleAuthBypassLedger } from '../causal/adapters/auth-bypass-causal-adapter.ts'
 import type { RawFactExchangeInput } from '../fact-graph/types.ts'
 import type { ReceiptTranscriptEntry as ReceiptEntryCore } from '../ir/proof-receipt-types.ts'
+import { bindEvidence } from '../support/evidence-binding.ts'
 
 /** The fields of a host-recorded receipt entry the ledger reads. */
 interface ReceiptEntry extends ReceiptEntryCore {
@@ -84,11 +85,14 @@ export function verifyAuthBypassReceipt(
     .filter(({ e }) => citedIds.has(e.exchangeId))
     .sort((a, b) => a.rank - b.rank)
   const cited = ledger.map(({ e }) => e)
-  const isTarget = ({ step }: ReceiptEntry): boolean =>
+  /** The probe sits on the receipt target: its method and route where the receipt names them, and its origin always. */
+  const isTarget = ({ step, origin }: ReceiptEntry): boolean =>
     (!target.method || step.method.toUpperCase() === target.method) &&
     (!target.pathAndQuery ||
       normalizeRoutePath(step.pathAndQuery ?? step.route) ===
-        normalizeRoutePath(target.pathAndQuery))
+        normalizeRoutePath(target.pathAndQuery)) &&
+    bindEvidence([{ dimension: 'origin', claim: target.origin, citation: origin ?? target.origin }])
+      .bound
   const idsOf = (of: readonly ReceiptEntry[]): readonly string[] => of.map(e => e.exchangeId)
   const verdict = settleAuthBypassLedger({
     targetOrigin: target.origin,
