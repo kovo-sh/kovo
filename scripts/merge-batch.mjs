@@ -721,7 +721,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   if (landings > 0 && !opts.dryRun) {
     hooks = publisher.finish(revParse(repo, opts.base), opts, deps) // catch-up push / pool sync / warm-farm hooks
     postMerge = startLandedReview({ opts, repo, startBase, candidates, results, opusCleared, postMergeReview })
-    const proof = { repo, lockFile, rerunOnBase, rerunChecksOnBase: deps.rerunChecksOnBase || rerunChecksOnBase, say }
+    const proof = { repo, lockFile, rerunOnBase, rerunChecksOnBase: deps.rerunChecksOnBase || rerunChecksOnBase, say,
+      now: () => new Date(now()).toISOString() }
     await clearProvenRedLock(proof, revParse(repo, opts.base), (cur) => (opts.clearRedLockIf // only the validated lock id, or
       ? cur.token === opts.clearRedLockIf : cur.ino === waivedRedLock?.ino && cur.text === waivedRedLock.content)) // exact snapshot
   }
