@@ -74,6 +74,8 @@ interface Chain {
   sent?: Record<string, unknown>
   /** Another account's read of the profile between the owner's reads and the write. */
   otherRead?: string
+  /** What that read answers. */
+  otherAnswer?: string
   /** The owner's read after the write. */
   readback?: string
   /** The owner saves the same name themselves between the two reads. */
@@ -88,6 +90,7 @@ function verify({
   readsBeforeStepUp = false,
   sent = { legalName: WRITTEN },
   otherRead,
+  otherAnswer = '{"ok":true}',
   readback = profile(WRITTEN),
   ownerWrites = false,
   stepUp = { query: 'mutation { stepUp }' },
@@ -103,7 +106,7 @@ function verify({
     ),
     ...(otherRead === undefined
       ? []
-      : [entry('peek', 1_150, MEMBER, { pathAndQuery: otherRead, body: '{"ok":true}' })]),
+      : [entry('peek', 1_150, MEMBER, { pathAndQuery: otherRead, body: otherAnswer })]),
     entry('ctl', 900, MEMBER, { ...write, arm: 'control', status: 403, body: denial }),
     entry(
       'up',
@@ -204,6 +207,11 @@ describe('recall-2b1ea43404: a write on an API that answers {} to refused and se
 
   // With a distinct 403 body these chains confirm on the status and body change (all but the counter one). Under a uniform
   // body only the readback speaks, and none of these proves the terminal's own write.
+  const MARKED: Chain = {
+    sent: { inbox: 'read' },
+    baselines: [0, 1].map(() => profile(BEFORE, { inbox: 'unread' })),
+    readback: profile(BEFORE, { inbox: 'read' }),
+  }
   const unproven: Record<string, Chain> = {
     'no owner read before the write': { baselines: [] },
     'only a counter the write never sent moved': {
@@ -234,6 +242,12 @@ describe('recall-2b1ea43404: a write on an API that answers {} to refused and se
       readback: profile(BEFORE, { inbox: 'read', left: 0 }),
     },
     'another request read the profile after the owner reads': { otherRead: `${TERMINAL}/preview` },
+    'a list that marks each record it serves as read': {
+      ...MARKED,
+      otherRead: '/api/v1/orgs/org_4412/profiles',
+      otherAnswer: `[${profile(BEFORE, { inbox: 'unread' })}]`,
+    },
+    'an inbox read that names no object': { ...MARKED, otherRead: '/api/v1/inbox' },
     'the profile was not ready at the owner reads': {
       baselines: ['pending', 'pending'].map(state => JSON.stringify({ id: 'prf_7731', state })),
     },

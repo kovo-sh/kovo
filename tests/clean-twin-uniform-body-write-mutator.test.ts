@@ -19,9 +19,13 @@ import type { CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
 const corpus = loadCorpus(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
 const caseOf = (id: string): CorpusCase => corpus.find(c => c.id === id)!
 const WRITE = caseOf('aks-w1d-part2-composite-owner-planted-write-tp')
-const PINS = ['unsent-member', 'sent-value', 'own-effect'].map(
-  n => `r305-uniform-body-write-${n}-bfd58718f62e-fp`,
-)
+const PINS = [
+  ...['unsent-member', 'sent-value', 'own-effect'].map(
+    n => `r305-uniform-body-write-${n}-bfd58718f62e-fp`,
+  ),
+  'r305-uniform-body-write-attempt-log-b5a5fb9fe092-fp',
+  'r305-uniform-body-write-list-read-b5a5fb9fe092-fp',
+]
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => mutatorCategoryOf(v.name) === 'r305_bs_uniform_body_write',
 )
@@ -55,7 +59,7 @@ describe('clean-twin Family BS: a terminal that wrote nothing on an API that ans
   const seeds = corpus.filter(
     c => c.side === 'tp' && replayRoute(c) === 'composite' && replayCase(c).confirmed,
   )
-  assert.equal(points.length, 5)
+  assert.equal(points.length, 9)
   for (const p of points)
     test(`@kernel ${p.name} (${p.variant}): every applicable chain rejects`, () => {
       const mutants = seeds.flatMap(c => {

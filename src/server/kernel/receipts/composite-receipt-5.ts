@@ -23,11 +23,14 @@ import { addressesClaimObject } from './composite-terminal-2.ts'
 import {
   answersAlike,
   askedBy,
+  plainTextOf,
   recordsNaming,
   responseLeaves,
   sameWireRequest,
   sentMembers,
+  showsAny,
 } from '../authz/owner-planted-wire.ts'
+import { isDecimalIntKey } from '../support/carries-token.ts'
 import { readResponseJson, walkJson } from '../support/response-json.ts'
 import { creditsCleanAblation } from '../support/hydrated-entry-primitives.ts'
 import { creditsClean } from '../support/session-custody.ts'
@@ -585,17 +588,75 @@ const steadyBaseline = (c: ReceiptCtx, rb: Ex, term: Ex): readonly [Ex, Ex] | nu
     was.kind === 'parsed' && now.kind === 'parsed' && answersAlike(was.value, now.value)
   return isSteady ? [first, last] : null
 }
-/** Whether `e` is a served read of `term`'s object (or one that cannot be told apart from it). */
+/** The ids `term` names its object by: each minted-looking address part, and the last path segment beside one (a slug). */
+const objectIdsOf = (term: Ex): readonly string[] => {
+  const address = askedBy(term)?.address ?? []
+  const leaf = exPath(term).split('?')[0]!.split('/').filter(Boolean).at(-1)
+  const isId = (v: string): boolean => isDynamicResourceIdSegment(v)
+  return address.some(isId) ? address.filter(v => isId(v) || v === leaf) : []
+}
+/**
+ * Whether `e` is a served read of `term`'s object (or one that cannot be told apart from it): its request names the object,
+ * or its answer shows it (a list may mark each record it serves as read). A request that names no object at all (an inbox)
+ * and a cut or unread answer may be such a read too.
+ */
 const mayReadObject = (e: Ex, term: Ex): boolean => {
   if (!isEntryReadOperation(e) || isHttpDeniedOrNotFound(e.step.status)) return false
   const asked = askedBy(e),
-    ids = (askedBy(term)?.address ?? []).filter(isDynamicResourceIdSegment)
-  return !asked || ids.length === 0 || [...asked.address, ...asked.args].some(v => ids.includes(v))
+    ids = objectIdsOf(term)
+  const names = (v: string, id: string): boolean =>
+    isDecimalIntKey(id) ? v === id : v.toLowerCase().includes(id.toLowerCase())
+  const named = asked ? [...asked.address, ...asked.args] : []
+  if (ids.length === 0 || !named.some(isDynamicResourceIdSegment)) return true
+  if (named.some(v => ids.some(id => names(v, id)))) return true
+  if (responseLeaves(e) !== null) return recordsNaming(e, ids).length > 0
+  return plainTextOf(e) === null ? Boolean(entryResponseText(e)?.trim()) : showsAny(e, ids)
+}
+type JsonRecord = Readonly<Record<string, unknown>>
+/** One place of the object's JSON in the two reads before the write and in the one after it. */
+type Place = readonly [first: unknown, last: unknown, after: unknown]
+/**
+ * The outermost places whose record holds member `k` after the write. An array that grew or shrank lines up with nothing:
+ * its new entry (a log of refused attempts) was never the member's place, so its place before is none.
+ */
+const holdersOf = ([first, last, after]: Place, k: string): readonly Place[] => {
+  if (after === null || typeof after !== 'object') return []
+  if (!Array.isArray(after) && Object.hasOwn(after, k)) return [[first, last, after]]
+  const isAligned = [first, last].every(
+    x => !Array.isArray(after) || (Array.isArray(x) && x.length === after.length),
+  )
+  const at = (x: unknown, m: string): unknown =>
+    isAligned && x !== null && typeof x === 'object' && Object.hasOwn(x, m)
+      ? (x as JsonRecord)[m]
+      : undefined
+  return Object.entries(after).flatMap(([m, x]) => holdersOf([at(first, m), at(last, m), x], k))
+}
+/**
+ * Whether the object's own member `k` went to `v`: at its one place, both reads before held one other value (a clock that
+ * each read moves holds two). The object's records are those that name one of `ids`, else every holder: a log entry or an
+ * attempt slot beside a record that keeps its value tells of a refused write.
+ */
+const memberWentTo = (reads: Place, ids: readonly string[], k: string, v: string): boolean => {
+  const holders = holdersOf(reads, k)
+  const own = holders.filter(([, , now]) =>
+    Object.values(now as JsonRecord).some(x => ids.includes(String(x))),
+  )
+  const held = own.length > 0 ? own : holders
+  const valueOf = (x: unknown): string | null =>
+    x !== null && typeof x === 'object' && Object.hasOwn(x, k)
+      ? JSON.stringify((x as JsonRecord)[k])
+      : null
+  const wentTo = ([first, last, now]: Place): boolean =>
+    valueOf(first) !== null &&
+    valueOf(first) === valueOf(last) &&
+    valueOf(last) !== valueOf(now) &&
+    String((now as JsonRecord)[k]) === v
+  return held.length > 0 && held.every(wentTo)
 }
 /**
  * recall-2b1ea43404: a readback proves the write although the terminal answered like a refusal (an API that answers `{}`
  * to both). The terminal's 2xx says nothing here, so nothing but its write may explain the readback: it shows a member
- * the terminal sent, where two alike reads right before showed another value of it. No other write may have landed since
+ * the terminal sent, where two alike reads right before showed one other value of it at the same place. No other write may have landed since
  * the first of them, whatever its route, actor or members, nor may any other request have read the object since the
  * second. An earlier write that sent the value, under any name, may land late. The owner-planted core (`vsiOk`) holds a
  * `DELETE` alone to two alike reads: any other write it qualifies may be a member that moved on its own.
@@ -614,18 +675,19 @@ const readbackProvesWrite = (c: ReceiptCtx, rb: Ex | undefined, vsiOk: boolean):
     !follows(last, e) && !(c.sameCred(e, rb) && sameWireRequest(e, rb)) && mayReadObject(e, term)
   if (writes.some(e => !follows(first, e)) || others.some(isOtherRead)) return false
   const sentBefore = writes.map(sentScalars)
+  const valueIn = (e: Ex): unknown => {
+    const reading = readResponseJson(e)
+    return reading.kind === 'parsed' ? reading.value : undefined
+  }
+  const reads: Place = [valueIn(first), valueIn(last), valueIn(rb)]
+  const ids = objectIdsOf(term)
   return (sentScalars(term) ?? []).some(([k, v]) => {
     const showing = (e: Ex) => recordsNaming(e, [v]).filter(o => String(o[k]) === v)
     // An answer that does not read whole is unobserved state, never an absent member.
     const shownFp = (e: Ex): string | null =>
       responseLeaves(e) === null ? null : showing(e).length > 0 ? 'shown' : 'absent'
-    // The same record already held the member: a stub that omits it (a record not ready yet) says nothing of its value.
-    const heldBefore = (now: Record<string, unknown>): boolean => {
-      const rest = Object.entries(now).flatMap(([m, x]) => (m === k ? [] : [String(x)]))
-      return recordsNaming(last, rest).some(was => Object.hasOwn(was, k))
-    }
     return (
-      showing(rb).some(heldBefore) &&
+      memberWentTo(reads, ids, k, v) &&
       sentBefore.every(sent => sent !== null && !sent.some(([, v2]) => v2 === v)) &&
       isBoundReadbackDelta(rb, term, c.exMap, e => shownFp(e as Ex))
     )
@@ -640,8 +702,8 @@ export function dispatchDefaultV8Oracle(...args: Parameters<typeof settleDefault
   if (readbackProvesWrite(c, postMutRb, vsiOk)) return settled
   return no(
     "terminal_answers_with_denial_body: the terminal body is byte-identical to a denied control's. A write is proven by " +
-      'two alike owner reads right before it, no other write since the first, and one read after that shows a value it ' +
-      `sent. ${UNPROVEN_HINT}`,
+      'two alike owner reads right before it, no other write since the first, no other read of the object since the second, ' +
+      `and one read after that shows a value it sent in that member. ${UNPROVEN_HINT}`,
     'terminal_impact_unproven',
     [UNPROVEN_HINT],
   )

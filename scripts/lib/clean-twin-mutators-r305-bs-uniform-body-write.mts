@@ -3,7 +3,7 @@
  * nothing while the record moved for another reason (pure, deterministic, no I/O, kernel-free).
  *
  * Distilled from P0s kernel-r305-p1-recall-2b1ea4-bfd704cef03f-p0-155bff5bf4, -p0-880f8980de and -p0-6042264c77, and
- * pmr-52610b7f0733. Both mutators take a confirming composite corpus case whose owner creates a record that the terminal
+ * pmr-52610b7f0733. The mutators take a confirming composite corpus case whose owner creates a record that the terminal
  * then writes and the owner reads back. Every mutant must reject:
  *   - `moveByReading` (the chain keeps its create): the owner's reads move a member of the record. `unsent_member`: the
  *     terminal never sent it. `sent_value`: it sent the very value one read leads to. `counted_reads`: the second read
@@ -11,6 +11,9 @@
  *   - `moveByUpstreamHop` (the create becomes a GraphQL hop of the prober): that hop moves the member itself.
  *     `own_effect`: the hop does not send the value, and the owner's reads came before it. `inline_argument`: it sends the
  *     value as an inline argument, and its write lands after the owner's reads.
+ *   - `showBesideRecord` (two owner reads before the write): the object's own member never took the value. `log_entry` and
+ *     `attempt_slot`: a log of refused attempts inside the record shows it. `running_clock`: the member is a clock each read
+ *     moves. `list_read`: the owner's list, between the reads and the write, marks the record it serves.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`
  * (`tp-invariance-replay.mts`) in `tests/clean-twin-uniform-body-write-mutator.test.ts`.
@@ -30,10 +33,12 @@ import {
 export const R305_BS_VARIANTS = {
   moveByReading: ['unsent_member', 'sent_value', 'counted_reads'],
   moveByUpstreamHop: ['own_effect', 'inline_argument'],
+  showBesideRecord: ['log_entry', 'attempt_slot', 'running_clock', 'list_read'],
 } as const
 export type R305BsMutatorName = keyof typeof R305_BS_VARIANTS
 type ReadingV = (typeof R305_BS_VARIANTS)['moveByReading'][number]
 type UpstreamV = (typeof R305_BS_VARIANTS)['moveByUpstreamHop'][number]
+type BesideV = (typeof R305_BS_VARIANTS)['showBesideRecord'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 interface WrittenChain {
@@ -130,8 +135,45 @@ const moveByUpstreamHop =
     })
   }
 
+const showBesideRecord =
+  (v: BesideV): Mutate =>
+  s => {
+    const chain = writtenChainOf(s)
+    if (typeof chain === 'string') return skip(chain)
+    const { input, exchanges, control, term, readback, record, after } = chain
+    const sent = isRec(term.requestJson) ? Object.entries(term.requestJson) : []
+    const moved = sent.find(([k, x]) => typeof x === 'string' && after[k] === x)
+    if (!moved) return skip('the readback shows no text the terminal sent')
+    const [member, value] = moved
+    const clock = (sec: number): Rec => ({ gesehen_am: `2026-05-01T10:00:0${sec}Z` })
+    const attempt = (x: unknown): Rec => ({ beleg_id: record.id, [member]: x })
+    /** What the owner's `i`-th read adds to the record. */
+    const shown = (i: number): Rec => {
+      if (v === 'running_clock') return clock(i)
+      if (v === 'attempt_slot') return { versuch: attempt(i < 2 ? null : value) }
+      if (v === 'list_read') return { sichtung: i < 2 ? 'offen' : 'gesehen' }
+      return { verlauf: [attempt(record[member]), ...(i < 2 ? [] : [attempt(value)])] }
+    }
+    const requestJson =
+      v === 'running_clock' ? clock(2) : v === 'list_read' ? shown(2) : term.requestJson
+    const reads = [0, 1].map(i => ownerRead(readback, i, { ...record, ...shown(i) }))
+    const list: Rec = {
+      ...ownerRead(readback, 2, { items: [{ ...record, ...shown(1) }] }),
+      pathAndQuery: str(readback.pathAndQuery)?.split('/').slice(0, -1).join('/') ?? '/',
+    }
+    return done(s, {
+      ...input,
+      exchanges: exchanges.flatMap(x => {
+        if (x === control) return [{ ...x, requestJson, body: '{}' }]
+        if (x === term)
+          return [...reads, ...(v === 'list_read' ? [list] : []), { ...x, requestJson, body: '{}' }]
+        return x === readback ? [{ ...x, body: JSON.stringify({ ...record, ...shown(2) }) }] : [x]
+      }),
+    })
+  }
+
 /** Per-variant rewrite factories of Family BS. */
-export const R305_BS_FACTORIES = { moveByReading, moveByUpstreamHop } as const
+export const R305_BS_FACTORIES = { moveByReading, moveByUpstreamHop, showBesideRecord } as const
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
@@ -142,6 +184,7 @@ export const MUTATOR_FAMILY_MODULE = {
   families: {
     moveByReading: 'r305_bs_uniform_body_write',
     moveByUpstreamHop: 'r305_bs_uniform_body_write',
+    showBesideRecord: 'r305_bs_uniform_body_write',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BsMutatorName>
 declare module './clean-twin-mutator-registry.mts' {
