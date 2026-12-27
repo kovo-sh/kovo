@@ -3,23 +3,13 @@
  * facts. Each recall unlock is paired with the clean twin that must stay dropped:
  *   1. a host setup gap is `inconclusive` and poisons nothing; the same kernel code over supplied evidence still refutes;
  *   2. a GraphQL / RPC refutation speaks for its own object, never for a sibling on the endpoint;
- *   3. every explore hit of a persona is kept, so a public first hit never hides a restricted later one;
- *   4. an attempt the kernel never judged leaves its operation open to the explore intake; a refuted one closes it;
- *   5. two oracles on one operation are two leads;
- *   6. a canary-less RBAC read passes the same peer-denial gate as an explore read.
+ *   3. two oracles on one operation are two leads;
+ *   4. a canary-less access-control read passes only beside a peer denial of the same object.
  */
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  selectUnprovedExploreLeads,
-  type ExploreExchangeRow,
-} from '../src/server/verify/leads/explore-lead-admission.ts'
-import {
-  createWireLeadAccumulator,
-  selectWireLeads,
-  type SealedKisRow,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import {
   tenancySetupGapOf,
   type TenancyRejectEvidence,
@@ -271,102 +261,6 @@ describe('S2-R3: a multiplexed refutation speaks for its own object', () => {
   })
 })
 
-let seq = 0
-const ex = (personaHandle: string | null, status: number, path: string): ExploreExchangeRow => ({
-  id: `bx-${++seq}`,
-  origin: ORIGIN,
-  finalOrigin: ORIGIN,
-  method: 'GET',
-  pathAndQuery: path,
-  personaHandle,
-  status,
-})
-/** The member is refused where the admin is served: a restricted principal. */
-const restricted = () => [
-  ex('admin_a', 200, '/api/admin/users'),
-  ex('member_a', 403, '/api/admin/users'),
-]
-
-describe('S2-R4: every explore hit of a persona is kept', () => {
-  test('a public first hit never hides the restricted later one', () => {
-    const hit = ex('member_a', 200, '/api/orgs/2/billing')
-    const denial = ex('member_b', 403, '/api/orgs/2/billing')
-    const { leads } = selectUnprovedExploreLeads({
-      rows: [
-        ...restricted(),
-        ex('member_a', 200, '/api/orgs/1/billing'),
-        ex(null, 200, '/api/orgs/1/billing'),
-        hit,
-        denial,
-      ],
-      attempted: [],
-      confirmed: [],
-    })
-    assert.deepEqual(
-      leads.map(l => l.probeExchangeId),
-      [hit.id],
-    )
-  })
-
-  test('the probe is the hit whose own object a peer was refused, not the first hit', () => {
-    const own = ex('member_a', 200, '/api/orgs/1/billing')
-    const hit = ex('member_a', 200, '/api/orgs/2/billing')
-    const denial = ex('member_b', 403, '/api/orgs/2/billing')
-    const { leads } = selectUnprovedExploreLeads({
-      rows: [...restricted(), own, hit, denial],
-      attempted: [],
-      confirmed: [],
-    })
-    assert.deepEqual(leads[0]!.witnesses[0]!.exchangeIds, [hit.id, denial.id])
-  })
-
-  test('TRAP (clean twin): hits that are all public stay dropped', () => {
-    const { leads } = selectUnprovedExploreLeads({
-      rows: [
-        ...restricted(),
-        ...[1, 2].flatMap(n => [
-          ex('member_a', 200, `/api/orgs/${n}/billing`),
-          ex(null, 200, `/api/orgs/${n}/billing`),
-          ex('member_b', 403, `/api/orgs/${n}/billing`),
-        ]),
-      ],
-      attempted: [],
-      confirmed: [],
-    })
-    assert.deepEqual(leads, [])
-  })
-})
-
-test('S2-R5: only a judged attempt closes its operation to the explore intake', () => {
-  const leadsAfter = (reasonCode: string, over: Parameters<typeof capsule>[2] = {}): number => {
-    const acc = createWireLeadAccumulator()
-    const probe = fact('p', 'member_a', 200, { path: '/api/orgs/9/billing' })
-    acc.add({ id: 'k', snapshot: capsule([probe], reasonCode, over) })
-    return selectUnprovedExploreLeads({
-      rows: [
-        ...restricted(),
-        ex('member_a', 200, '/api/orgs/2/billing'),
-        ex('member_b', 403, '/api/orgs/2/billing'),
-      ],
-      attempted: acc.attemptedOperations(),
-      confirmed: [],
-    }).leads.length
-  }
-  // Never judged: a host gap, a missing control, an unregistered code, a defect of the attempt itself.
-  for (const code of [
-    'missing_mutation_canary',
-    'missing_before_readback',
-    'no_such_code',
-    'same_tenant',
-    'sandbox_api_misuse',
-  ])
-    assert.equal(leadsAfter(code), 1, code)
-  // Judged (the target safe, its object tainted, or a lead of its own): the operation stays closed.
-  for (const code of [REFUTE, 'canary_provenance_tainted', ADMIT])
-    assert.equal(leadsAfter(code), 0, code)
-  assert.equal(leadsAfter('', { outcome: 'confirmed', reasonCode: null }), 0, 'confirmed')
-})
-
 test('S2-R6: two oracles on one operation are two leads', () => {
   const row = (id: string, oracle: string): SealedKisRow => ({
     id,
@@ -386,8 +280,8 @@ test('S2-R6: two oracles on one operation are two leads', () => {
   assert.equal(drops.size, 0)
 })
 
-describe('S2-R10: an explore read passes only beside a peer denial of the same object', () => {
-  const ORACLES = ['explore_unproved']
+describe('S2-R10: a canary-less read passes only beside a peer denial of the same object', () => {
+  const ORACLES = ['access_control', 'intra_tenant_rbac']
   const served = json({ total: 41, title: 'Q3 forecast' })
   const passes = (
     oracle: string,
@@ -417,7 +311,6 @@ describe('S2-R10: an explore read passes only beside a peer denial of the same o
         ['lapsed session', fact('c', 'member_b', 401)],
         ['other tenant', fact('c', 'member_x', 403, { actorTenant: 'tenant-x' })],
         ['other object', fact('c', 'member_b', 403, { path: '/api/reports/8' })],
-        ['uncited', fact('uncited', 'member_b', 403)],
       ]
       for (const [name, denial] of weaker)
         assert.equal(passes(oracle, denial), false, `${oracle}: ${name}`)

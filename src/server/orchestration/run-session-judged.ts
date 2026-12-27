@@ -30,7 +30,6 @@
  * reason, detail, reply, packet hash). A fault is recorded as `policy.tier2_judged.failed` and swallowed here: the review
  * never changes the CLI exit code.
  */
-import { EXPLORE_UNPROVED_ORACLE } from '../../lead.ts'
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
@@ -313,22 +312,8 @@ function reviewableLeadsOf(leadSet: ReviewLeadSet): {
   readonly diag: Record<string, unknown>
 } {
   switch (leadSet.kind) {
-    case 'reconciled': {
-      // Sealed-capsule leads first; an `explore_unproved` lead (no capsule) is argued over its cited raw wire rows
-      // (`run-evidence.ts`), under the run's own state pollution, and must still pass the `$0` thin wire
-      // before any attorney call.
-      const { leads } = leadSet
-      return {
-        leads: [
-          ...leads.filter(l => l.kisSnapshotId !== null),
-          ...leads.filter(
-            l => l.kisSnapshotId === null && l.admitClass === EXPLORE_UNPROVED_ORACLE,
-          ),
-        ],
-        whenEmpty: 'no_open_leads',
-        diag: {},
-      }
-    }
+    case 'reconciled':
+      return { leads: leadSet.leads, whenEmpty: 'no_open_leads', diag: {} }
     case 'selection_unreadable': {
       const { unreadableSnapshots } = leadSet
       return { leads: [], whenEmpty: 'lead_selection_unreadable', diag: { unreadableSnapshots } }
@@ -363,6 +348,7 @@ export function planTier2JudgedPass(
     skipJudged(session, timeline, whenEmpty, diag)
     return null
   }
+  // Only a case the pass can argue buys wall: a sealed lead the settlement admitted, or a board post.
   const maxWallMs = resolveTier2JudgedWallMs(
     session.maxDurationMs,
     leads.length + boardLeads.length,
@@ -550,7 +536,7 @@ export async function startTier2JudgedPass(
         repo,
         leads,
         source: { ...sourceFactsOf(session, plan, routes), record: recordSource },
-        snapshotOf: (lead, witness) => evidence.snapshotOf(lead, witness, session.personas),
+        snapshotOf: (_lead, witness) => evidence.snapshotOf(witness),
         authority: evidence.authority,
         observedDenialsOf: observedDenialsIn(routes),
         record,

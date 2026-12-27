@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { canonicalizeLeadOperationKey } from '../../core/url/lead-operation-key.ts'
-import { storedExploreExchangeIds, storedWitnessSnapshotIds } from '../../../lead.ts'
+import { storedWitnessSnapshotIds } from '../../../lead.ts'
 import { storedOperatorNote } from '../operator-note.ts'
 import { verificationLeads } from '../schema.ts'
 import { InvariantError } from '../store-session.ts'
@@ -114,13 +114,11 @@ function carriesNewAttempt(prior: StoredVerificationLead, input: VerificationLea
   const known = new Set([
     ...prior.exchangeIds,
     ...(storedWitnessSnapshotIds(prior.evidence) ?? []),
-    ...storedExploreExchangeIds(prior.evidence),
     ...(prior.kisSnapshotId === null ? [] : [prior.kisSnapshotId]),
   ])
   const carried = [
     ...(input.exchangeIds ?? []),
     ...(storedWitnessSnapshotIds(input.evidence ?? {}) ?? []),
-    ...storedExploreExchangeIds(input.evidence ?? {}),
   ]
   return carried.some(id => !known.has(id))
 }

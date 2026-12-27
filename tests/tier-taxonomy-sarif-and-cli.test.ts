@@ -63,21 +63,16 @@ function kernelRejectLead(path: string, kis: string): VerificationLead {
   })
 }
 
-const exploreLead = (): VerificationLead =>
-  mintVerificationLead({
-    origin: ORIGIN,
-    operationKey: 'GET /api/orgs/{id}/billing',
-    family: 'idor',
-    oracle: 'cross_tenant_read',
-    probeExchangeId: 'bx-explore',
-    witnesses: [{ kind: 'wire_probe_2xx', exchangeIds: ['bx-explore'] }],
-    admitClass: 'explore_unproved',
-    reasonCode: null,
-    kisSnapshotId: null,
-    denial: { kind: 'same_operation_peer', denialExchangeIds: [] },
-    alternateWitnesses: [],
+/** A row an older build stored for an exchange no round sealed (nothing admits one now): it stays an internal lead. */
+function exploreRow(runId: string): VerificationLeadInput {
+  return {
+    ...{ runId, origin: ORIGIN, operationKey: 'GET /api/orgs/:id/billing' },
+    ...{ vulnClass: 'explore_unproved', oracle: 'explore_unproved', method: 'GET' },
+    ...{ pathTemplate: '/api/orgs/:id/billing', rejectCode: null, admitClass: 'explore_unproved' },
+    ...{ witnessKind: 'explore_served_2xx', exchangeIds: ['bx-3', 'bx-4'], kisSnapshotId: null },
     missingFact: null,
-  })
+  }
+}
 
 /** The run-close lead -> `verification_leads` mapping (`run-session-leads.ts#leadRowInput`). */
 function rowOf(runId: string, lead: VerificationLead): VerificationLeadInput {
@@ -217,7 +212,7 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
   h.downgrade(draft)
   const upsert = (lead: VerificationLead) => h.storage.upsertVerificationLead(rowOf(h.runId, lead))
   const rejected = upsert(kernelRejectLead('/api/notes/{id}', 'kis-internal'))
-  const explore = upsert(exploreLead())
+  const explore = h.storage.upsertVerificationLead(exploreRow(h.runId))
   const judgedLead = kernelRejectLead('/api/claims/{id}', 'kis-judged')
   const judgedRow = upsert(judgedLead)
   h.storage.recordPolicyCorroboratedAssessment(

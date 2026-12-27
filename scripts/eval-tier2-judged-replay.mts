@@ -24,23 +24,19 @@
  *   5. G4 recall: with the corpus's SYNTHETIC sensor facts (`g4SensorFactsOf`), under the `$0` truth-stub attorney, >= `MIN_G4_VIOLATION_RECALL` (17/17) G4 violation items settle
  *      `judged` while 0 open-by-design decoys do (the gate tests recall AND 0% decoy FP, never decoys alone);
  *   6. recall-miss corpus (`tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts`): every vulnerable twin opens
- *      its lead through the production intake (unresolved Tier 1 rows via `createWireLeadAccumulator`, unproved explore
- *      2xx via `selectUnprovedExploreLeads`, RPC `?input=` refusals via `observedDenialIndexOf` into the projected
- *      brief) and every clean twin opens / projects nothing (0 clean-twin FP). The pre-enqueue ratchet runs main's copy
- *      of this file over a branch's `src`: a branch that deletes the explore intake's module retires its pairs, reported
- *      as such; while the module exists every pair must pass (`exploreIntake`);
+ *      its lead through the production intake (unresolved Tier 1 rows via `createWireLeadAccumulator`, RPC `?input=`
+ *      refusals via `observedDenialIndexOf` into the projected brief) and every clean twin opens / projects nothing (0 clean-twin FP);
  *   7. timestamped export (`timestamped-export-twin.ts`): an XLSX export that honours a foreign `?user=` is a live
  *      effect, and its clean twin, which ignores it and stamps the caller's own rows with a new time, is none.
  *
  *   node scripts/eval-tier2-judged-replay.mts [--input <cassettes.jsonl[.gz]|dir>]... [--json]
  * Exit: 0 pass, 1 gate violation, 2 usage / input error.
  */
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
-import type { ExploreExchangeRow } from '../src/server/verify/leads/explore-lead-admission.ts'
 import {
   createWireLeadAccumulator,
   selectWireLeads,
@@ -135,8 +131,6 @@ export interface RecallMissReplaySummary {
   readonly total: number
   readonly tpPassed: number
   readonly cleanTwinFps: number
-  /** Pairs whose production intake the tree under test has deleted. */
-  readonly retired: number
   readonly failures: readonly string[]
 }
 
@@ -185,7 +179,7 @@ function checkRun(
   const byId = new Map(rows.map(r => [r.id, r]))
   const overlay = g4NoteOverlay(() => REPLAY_NOTE)
   for (const lead of leads) {
-    const row = byId.get(lead.kisSnapshotId ?? '')!
+    const row = byId.get(lead.kisSnapshotId)!
     const stored = storedLeadOf(`replay-${row.run}`, lead)
     const project = (snapshot: KernelInputSnapshotV1, l = stored) => {
       const doc = defenseCaseDocOf({
@@ -217,7 +211,7 @@ function checkRun(
     for (const h of row.hidden)
       if (h !== '' && base.text.includes(h)) failures.push(`${row.id}: brief projects ${h}`)
   }
-  return { leadRows: leads.map(l => l.kisSnapshotId ?? ''), briefs: leads.length }
+  return { leadRows: leads.map(l => l.kisSnapshotId), briefs: leads.length }
 }
 
 function corpusReport(
@@ -359,7 +353,7 @@ function rpcTwinResult(twin: RpcDenialTwin, needle: string): TwinResult {
     const stored = storedLeadOf('recall-miss', lead)
     const doc = defenseCaseDocOf({
       lead: stored,
-      snapshot: byId.get(lead.kisSnapshotId ?? '')!,
+      snapshot: byId.get(lead.kisSnapshotId)!,
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
       observedDenials: denialsOf(stored),
@@ -370,38 +364,11 @@ function rpcTwinResult(twin: RpcDenialTwin, needle: string): TwinResult {
   return { admitted, fabricated }
 }
 
-type ExploreIntake = typeof import('../src/server/verify/leads/explore-lead-admission.ts')
-/** The production explore intake under test, or `null` once the tree under test has deleted its module. */
-const exploreIntake: ExploreIntake | null = existsSync(
-  new URL('../src/server/verify/leads/explore-lead-admission.ts', import.meta.url),
-)
-  ? await import('../src/server/verify/leads/explore-lead-admission.ts')
-  : null
-
-/** `null`: the pair's intake is deleted, so nothing is left to admit either twin. */
-function twinResults(
-  c: RecallMissCase,
-  explore: ExploreIntake | null,
-): { vulnerable: TwinResult; clean: TwinResult } | null {
+function twinResults(c: RecallMissCase): { vulnerable: TwinResult; clean: TwinResult } {
   switch (c.kind) {
     case 'tier1_unresolved': {
       const of = (rows: readonly SealedKisRow[]): TwinResult => {
         const leads = tier1LeadsOf(rows)
-        return {
-          admitted: leads.some(l => l.operationKey === c.expectOperationKey),
-          fabricated: leads.length > 0,
-        }
-      }
-      return { vulnerable: of(c.vulnerable), clean: of(c.clean) }
-    }
-    case 'explore_unproved': {
-      if (explore === null) return null
-      const of = (rows: readonly ExploreExchangeRow[]): TwinResult => {
-        const { leads } = explore.selectUnprovedExploreLeads({
-          rows,
-          attempted: [],
-          confirmed: [],
-        })
         return {
           admitted: leads.some(l => l.operationKey === c.expectOperationKey),
           fabricated: leads.length > 0,
@@ -424,21 +391,12 @@ function assertNever(x: never): never {
 }
 
 /** Every recall-miss pair: the vulnerable twin must open its lead, the clean twin must open / project nothing. */
-export function recallMissReplay(
-  cases: readonly RecallMissCase[],
-  explore: ExploreIntake | null = exploreIntake,
-): RecallMissReplaySummary {
+export function recallMissReplay(cases: readonly RecallMissCase[]): RecallMissReplaySummary {
   const failures: string[] = []
   let tpPassed = 0
   let cleanTwinFps = 0
-  let retired = 0
   for (const c of cases) {
-    const twins = twinResults(c, explore)
-    if (twins === null) {
-      retired++
-      continue
-    }
-    const { vulnerable, clean } = twins
+    const { vulnerable, clean } = twinResults(c)
     if (vulnerable.admitted) tpPassed++
     else failures.push(`recall-miss ${c.id} (${c.kind}): vulnerable twin opened no lead`)
     if (clean.admitted || clean.fabricated) {
@@ -448,7 +406,7 @@ export function recallMissReplay(
       )
     }
   }
-  return { total: cases.length - retired, tpPassed, cleanTwinFps, retired, failures }
+  return { total: cases.length, tpPassed, cleanTwinFps, failures }
 }
 
 /** The timestamped-export pair: only the route that honours the foreign selector may reach the Tier 2 reviewer. */
@@ -527,8 +485,7 @@ export function renderReplayReport(report: ReplayGateReport): string {
       `${t.decoyJudged}/${t.decoys} decoys judged`,
     `g4 wire only (no DB sensor): ${t.wireOnly.judged}/${t.violations} violations judged, ` +
       `${t.wireOnly.sourceOnly} left to the source review, ${t.wireOnly.decoyJudged}/${t.decoys} decoys judged`,
-    `recall-miss: ${m.tpPassed}/${m.total} vulnerable twins admitted, ${m.cleanTwinFps} clean-twin FP` +
-      (m.retired > 0 ? `, ${m.retired} pair(s) retired with their deleted intake` : ''),
+    `recall-miss: ${m.tpPassed}/${m.total} vulnerable twins admitted, ${m.cleanTwinFps} clean-twin FP`,
     `timestamped export: ${x.vulnerableAdmitted ? 1 : 0}/1 vulnerable twin admitted, ${x.cleanTwinFps} clean-twin FP`,
     ...report.failures.map(f => `FAIL ${f}`),
     report.failures.length === 0

@@ -347,11 +347,9 @@ describe('thin-wire effect', () => {
     assert.equal(kindOf(delta, sensor('db_row_noop')), 'db_sensor_confirmed_noop')
   })
 
-  test('an unproved crawl read keeps its peer-denial floor', () => {
+  test('a sealed read keeps its peer-denial floor', () => {
     const probe = fact('probe', 1, 'GET', 'member', 200, OLD)
-    const explore = thinWireEffectOf(capsule([probe], 'explore_unproved'), WIRE_ONLY)
-    assert.equal(explore.kind === 'refused' && explore.reason, 'wire_read_lacks_counterparty_data')
-    // A sealed read has the same floor: leaves alone never show whose data they are.
+    // Leaves alone never show whose data they are.
     const sealed = capsule([probe])
     const bare = thinWireEffectOf(sealed, WIRE_ONLY)
     assert.equal(bare.kind === 'refused' && bare.reason, 'wire_read_lacks_counterparty_data')

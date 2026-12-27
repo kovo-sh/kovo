@@ -1,14 +1,12 @@
 /**
- * THE reader of a run's recorded `broker_exchanges` for the lead pipeline. The explore intake, the observed-denial index
+ * THE reader of a run's recorded `broker_exchanges` for the lead pipeline. The run dominance, the observed-denial index
  * and the authority flips all read a row through one decoder (`decodedWireOf`), so they never disagree on which operation
  * or object an exchange names, or on what it answered.
  *
  *   - `streamRunWireSummaries` hydrates ONE row's bodies at a time, keeps none, and yields only what each row decoded to;
- *   - `hydrateWireFact` / `priorRunGrantsOf` re-read whole bodies only for the exchanges an admitted `explore_unproved`
- *     lead cites, and for the earlier writes of the same universe that touch its probe;
- *   - `sealedAuthorityTaintsOf` streams the run's sealed attempts over its own reader, released on every path.
+ *   - `hydrateWireFact` / `recordedReadsCapsuleOf` re-read whole bodies only for the recorded reads that rank a run's
+ *     principals, and for the earlier writes of the same universe that touch them.
  */
-import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SealedStoredBody } from '../../core/http/sealed-stored-body.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
@@ -20,16 +18,8 @@ import { operationCallIds } from '../../protocol/operation-calls.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { tryParseJson } from '../coding-prove/support/json-leaves.ts'
-import {
-  RUN_CAPSULE_UNREADABLE,
-  sealedAuthorityTaintOf,
-  type SealedAuthorityTaint,
-} from '../policy-corroboration/state-pollution.ts'
-import {
-  withRowUniverse,
-  withRowUniverses,
-  type RowUniverseReader,
-} from '../policy-corroboration/fork-universe-scope.ts'
+import { RUN_CAPSULE_UNREADABLE } from '../policy-corroboration/state-pollution.ts'
+import { withRowUniverse } from '../policy-corroboration/fork-universe-scope.ts'
 import {
   argumentValuesOf,
   decodedRequestOf,
@@ -37,7 +27,6 @@ import {
   isAnonymousKisFact,
   isTypedForbiddenFact,
   namesNoObject,
-  namesProbedObject,
   operationKeyOf,
   outcomeExchangeOf,
   probedObjectOf,
@@ -45,11 +34,7 @@ import {
   servesAnonymously,
   statusMayHaveLanded,
 } from '../policy-corroboration/wire-facts.ts'
-import {
-  readKernelInputSnapshot,
-  type KernelInputSnapshotV1,
-  type KisFact,
-} from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisLosslessPathOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { splitPathAndQuery } from '../replay/kis-extended-capsules.ts'
 
@@ -60,8 +45,6 @@ export interface WireTarget {
   readonly calls: readonly string[]
   /** The object identity on the operation: the path, its query arguments (in any order) and `probedObjectOf`. */
   readonly objectKey: string
-  /** The bodiless request the judged gate's object rule reads (`namesObjectOf`); `null`: a protocol call. */
-  readonly requestLine: KisFact | null
   /** Every scalar the decoded arguments name; `null`: no narrower object than the path. */
   readonly values: ReadonlySet<string> | null
   /** The GraphQL document(s) the request asked, token-exact; `null` on any other transport. */
@@ -133,10 +116,13 @@ export interface RunWireSummary extends DecodedWire, WirePosition {
   readonly personaHandle: string | null
 }
 
+/** The label of a capsule built from raw broker rows: it names no oracle, since none judged them. */
+const RECORDED_WIRE = 'recorded_wire'
+
 /** Broker rows belong to no capsule: the shared wire facts read them beside no claim and no host mint. */
 const NO_CAPSULE: KernelInputSnapshotV1 = {
   schemaVersion: 1,
-  oracle: EXPLORE_UNPROVED_ORACLE,
+  oracle: RECORDED_WIRE,
   opId: null,
   outcome: 'rejected',
   reasonCode: null,
@@ -150,7 +136,7 @@ const NO_CAPSULE: KernelInputSnapshotV1 = {
     confirmed: false,
     reasonCode: null,
     rejectedBy: null,
-    reason: EXPLORE_UNPROVED_ORACLE,
+    reason: 'no prove round sealed these exchanges',
   },
 }
 
@@ -195,14 +181,6 @@ function callsOf(f: KisFact): Pick<WireTarget, 'calls' | 'document'> {
   }
 }
 
-/** The request alone, without its bodies: a REST read names its object in the path and the query. */
-const requestLineOf = ({ origin, method, path, query, queryPairs, status }: KisFact): KisFact => ({
-  ...{ exchangeId: '', seq: null, origin, method, path, status },
-  ...(query ? { query } : {}),
-  ...(queryPairs ? { queryPairs } : {}),
-  ...{ actorPersona: null, actorTenant: null },
-})
-
 function targetOf(f: KisFact): WireTarget {
   const { calls, document } = callsOf(f)
   const isCall = calls.length > 0
@@ -210,19 +188,9 @@ function targetOf(f: KisFact): WireTarget {
   const query = [...kisQueryPairsOf(f)].sort(([a], [b]) => (a === b ? 0 : a < b ? -1 : 1))
   const objectKey = JSON.stringify([f.path, query, object])
   const base = { path: f.path, calls, objectKey, document }
-  const requestLine = isCall ? null : requestLineOf(f)
-  if (object.kind === 'path') return { ...base, requestLine, values: null }
-  return { ...base, requestLine, values: argumentValuesOf(object.key) }
+  if (object.kind === 'path') return { ...base, values: null }
+  return { ...base, values: argumentValuesOf(object.key) }
 }
-
-/**
- * `refusal` names the object `probe` read, by the judged gate's own rule (`namesProbedObject`): a query argument only the
- * probe carries is tolerated when the path names the id, and none is when the query alone can.
- */
-export const namesObjectOf = (refusal: WireTarget, probe: WireTarget): boolean =>
-  refusal.requestLine === null || probe.requestLine === null
-    ? refusal.objectKey === probe.objectKey
-    : namesProbedObject(NO_CAPSULE, refusal.requestLine, probe.requestLine)
 
 function readingOf(f: KisFact, { calls }: WireTarget): WireReading {
   const denial = authDenialOf(foldOutcome(outcomeExchangeOf(f)))
@@ -428,27 +396,27 @@ const mayShareState = (prior: string | null, probe: string | null): boolean =>
   prior === null || probe === null || prior === probe || prior === CANONICAL_UNIVERSE
 
 /** `unreadable`: an earlier write that may have reached the probe cannot be read, so it may hide a grant. */
-export type PriorRunGrants =
+type PriorRunGrants =
   | { readonly kind: 'read'; readonly facts: readonly KisFact[] }
   | { readonly kind: 'unreadable' }
 
 /**
- * The writes recorded before an explore capsule's probe, on a universe whose state the probe may have read, that name,
+ * The writes recorded before a raw capsule's probe, on a universe whose state the probe may have read, that name,
  * target or return the probe's actor or an id it names (`probeReachOf`): the run-wide siblings a sealed round carries as
  * `claims.priorRunGrants`. Bodies are read one exchange at a time and only the touching ones are kept. Each
  * carries its record position as `seq`, so a case timeline shows it before the capsule's own unsequenced reads.
  */
-export function priorRunGrantsOf(
+function priorRunGrantsOf(
   store: Pick<RunWireStore, 'getExchange' | 'readBlob'>,
   runId: string,
   rows: readonly RunWireSummary[],
-  explore: KernelInputSnapshotV1,
+  capsule: KernelInputSnapshotV1,
 ): PriorRunGrants {
-  const probe = explore.facts.find(f => f.exchangeId === explore.claims.probe)
-  const at = rows.find(r => r.id === explore.claims.probe)
+  const probe = capsule.facts.find(f => f.exchangeId === capsule.claims.probe)
+  const at = rows.find(r => r.id === capsule.claims.probe)
   if (probe === undefined || at === undefined) return { kind: 'unreadable' }
-  const cited = new Set(explore.facts.map(f => f.exchangeId))
-  const reach = probeReachOf(explore, probe)
+  const cited = new Set(capsule.facts.map(f => f.exchangeId))
+  const reach = probeReachOf(capsule, probe)
   const facts: KisFact[] = []
   for (const r of rows) {
     if (r.wireSeq >= at.wireSeq || cited.has(r.id) || r.isReadOperation) continue
@@ -461,35 +429,34 @@ export function priorRunGrantsOf(
   return { kind: 'read', facts }
 }
 
-/** The store reads behind {@link sealedAuthorityTaintsOf}. */
-export interface SealedAttemptStore {
-  listKernelInputSnapshots(runId: string): readonly { readonly snapshotJson: string }[]
-  createKisExchangeReader(runId: string): {
-    readonly read: (sha256: string) => string | null
-    readonly dispose: () => void
-  }
-}
-
 /**
- * The authority taints of the run's sealed attempts, one capsule at a time, each exchange on the universe its broker row
- * names; one that cannot be read taints the run.
+ * Recorded reads as a capsule of their own, `probe` first, beside the earlier writes that may have changed what it was
+ * answered (`claims.priorRunGrants`). It carries no claim, label or judgment, and it is never a lead: it only answers
+ * whether the run itself polluted the reads (`statePollutionOf`).
  */
-export function sealedAuthorityTaintsOf(
-  store: SealedAttemptStore,
+export function recordedReadsCapsuleOf(
+  store: Pick<RunWireStore, 'getExchange' | 'readBlob'>,
   runId: string,
-  rowUniverseOf: RowUniverseReader,
-): readonly SealedAuthorityTaint[] {
-  const attempts = store.listKernelInputSnapshots(runId)
-  if (attempts.length === 0) return []
-  const reader = store.createKisExchangeReader(runId)
-  try {
-    return attempts.flatMap(({ snapshotJson }) => {
-      const read = readKernelInputSnapshot(snapshotJson, reader.read)
-      if (!read.ok) return [{ kind: 'run_wide' as const, code: RUN_CAPSULE_UNREADABLE }]
-      const taint = sealedAuthorityTaintOf(withRowUniverses(read.snapshot, rowUniverseOf))
-      return taint === null ? [] : [taint]
-    })
-  } finally {
-    reader.dispose()
+  rows: readonly RunWireSummary[],
+  [probe, ...controls]: readonly [KisFact, ...KisFact[]],
+): KernelInputSnapshotV1 {
+  const reads = [probe, ...controls]
+  const bare: KernelInputSnapshotV1 = {
+    ...NO_CAPSULE,
+    facts: reads,
+    claims: {
+      ...NO_CAPSULE.claims,
+      probe: probe.exchangeId,
+      controls: controls.map(f => f.exchangeId),
+    },
+  }
+  const grants = priorRunGrantsOf(store, runId, rows, bare)
+  // An earlier write that cannot be read may hide a grant.
+  if (grants.kind === 'unreadable') return { ...bare, reasonCode: RUN_CAPSULE_UNREADABLE }
+  if (grants.facts.length === 0) return bare
+  return {
+    ...bare,
+    facts: [...reads, ...grants.facts],
+    claims: { ...bare.claims, priorRunGrants: grants.facts.map(f => f.exchangeId) },
   }
 }

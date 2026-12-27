@@ -10,7 +10,7 @@
  * span, a failed conversation) carries a key, and a lead the operator asked to re-verify is always argued again.
  */
 import { createHash } from 'node:crypto'
-import { alternateWitnessRefsOf, denialIdsOf } from '../../../lead.ts'
+import { alternateWitnessRefsOf } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
@@ -32,15 +32,12 @@ import {
 /** Stands for the alternates of malformed evidence, so such a lead never shares the key of one that has none. */
 const UNREADABLE_ALTERNATES = 'unreadable_alternates'
 
-/** Every recorded witness a lead is argued from (an explore witness seals no capsule: its exchanges are). */
+/** Every recorded witness a lead is argued from (a row that names no capsule: its exchanges). */
 function witnessIdsOf(lead: StoredVerificationLead): readonly string[] {
   const own = lead.kisSnapshotId === null ? lead.exchangeIds : [lead.kisSnapshotId]
   const alternates = alternateWitnessRefsOf(lead)
   if (alternates === null) return [...own, UNREADABLE_ALTERNATES]
-  const cited = alternates.flatMap(r =>
-    r.kind === 'sealed' ? [r.kisSnapshotId] : [r.probeExchangeId, ...denialIdsOf(r.denial)],
-  )
-  return [...new Set([...own, ...cited])]
+  return [...new Set([...own, ...alternates.map(r => r.kisSnapshotId)])]
 }
 
 const keyOf = (
@@ -84,7 +81,6 @@ export function sourceShownDenialsOf({ origin }: SourceOnlyCase): readonly strin
     case 'board_lead':
       return []
     case 'kernel_reject':
-    case 'explore_wire':
       return shownDenialKeysOf({ ...origin, lead: origin.caseLead })
     default:
       return assertNever(origin, 'SourceOnlyOrigin')
@@ -100,7 +96,6 @@ export function sourceAcquittalKeyOf(intakeHeadSha: string, sourceCase: SourceOn
     case 'board_lead':
       return keyOf(intakeHeadSha, subject, question, kind, origin.claims)
     case 'kernel_reject':
-    case 'explore_wire':
       return keyOf(intakeHeadSha, subject, question, kind, [
         ...witnessIdsOf(origin.lead),
         ...sourceShownDenialsOf(sourceCase),

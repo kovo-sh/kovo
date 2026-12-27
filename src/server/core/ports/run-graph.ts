@@ -144,7 +144,6 @@ const SEAM_COUNTERS = [
   'seam.lead.persisted',
   'seam.lead.retracted',
   'seam.lead.refuted',
-  'seam.lead.explore_admitted',
   'seam.lead.host_gap_evaluated',
   'seam.lead.confirmed_observed',
   'seam.lead.settled',

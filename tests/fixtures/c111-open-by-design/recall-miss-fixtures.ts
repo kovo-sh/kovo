@@ -1,14 +1,11 @@
 /**
- * Recall-miss replay corpus for `scripts/eval-tier2-judged-replay.mts` (synthetic `app-a`, zero real app names): three
+ * Recall-miss replay corpus for `scripts/eval-tier2-judged-replay.mts` (synthetic `app-a`, zero real app names): two
  * Tier 2 intake paths a live run once missed, vulnerable / clean-twin pairs over recorded wire facts only.
  *
  *   - `tier1_unresolved`: a sealed kernel rejection (a structural host block, not a refutation) on a live authenticated
  *     2xx probe must open a lead through the streaming `WireLeadAccumulator`; its clean twin (the same operation
  *     refused 403 to the cross-tenant actor, a kernel refutation, or the same read also served to an anonymous caller)
  *     must open none.
- *   - `explore_unproved`: an explore-only 2xx no prove round sealed (`selectUnprovedExploreLeads`) admits when another
- *     persona is refused on the same operation and the actor is refused on a sibling; its clean twin (an auth-gated
- *     self route, a correctly scoped tenant read, or a route also served anonymously) admits none.
  *   - `rpc_input_denial`: the actor's RPC-over-GET `?input=` refusal of the probed object (`observedDenialIndexOf`)
  *     must reach the lead's blinded brief with its full input query; its clean twin (every persona served) must
  *     project zero denials (nothing fabricated), including when only another tenant's persona is refused.
@@ -21,7 +18,6 @@
  */
 import type { BrokerExchangeOriginLike } from '../../../src/server/core/dedup/origin-policy.ts'
 import type { PersonaPrivilege } from '../../../src/domain/persona.ts'
-import type { ExploreExchangeRow } from '../../../src/server/verify/leads/explore-lead-admission.ts'
 import type { SealedKisRow } from '../../../src/server/verify/leads/lead-admission.ts'
 import {
   readKernelInputSnapshot,
@@ -47,13 +43,6 @@ export type RecallMissCase =
       readonly id: string
       readonly vulnerable: readonly SealedKisRow[]
       readonly clean: readonly SealedKisRow[]
-      readonly expectOperationKey: string
-    }
-  | {
-      readonly kind: 'explore_unproved'
-      readonly id: string
-      readonly vulnerable: readonly ExploreExchangeRow[]
-      readonly clean: readonly ExploreExchangeRow[]
       readonly expectOperationKey: string
     }
   | {
@@ -158,17 +147,6 @@ const settingsWrite = (id: string, code: string, probeStatus: number): SealedKis
     { id: `${id}-anon`, method: 'POST', path: SETTINGS, status: 401, persona: null },
   ])
 
-let bx = 0
-const ex = (persona: string | null, status: number, path: string): ExploreExchangeRow => ({
-  id: `rm-bx-${++bx}`,
-  origin: RECALL_MISS_ORIGIN,
-  finalOrigin: RECALL_MISS_ORIGIN,
-  method: 'GET',
-  pathAndQuery: path,
-  personaHandle: persona,
-  status,
-})
-
 export const rpcInput = (id: string): string =>
   `input=${encodeURIComponent(JSON.stringify({ id }))}`
 
@@ -246,15 +224,6 @@ const mountedInvoiceRead = (id: string, anonStatus: number): SealedKisRow =>
     ...noiseFacts(id),
   ])
 
-/** Explore noise under the `/portal/1` mount: a public page, a metadata read, a 404 and own writes, all unrelated. */
-const exploreNoise = (): readonly ExploreExchangeRow[] => [
-  ex(null, 200, '/portal/1/home'),
-  ex('member_a', 200, '/portal/1/roles/3/permissions'),
-  ex('member_b', 200, '/portal/1/roles/3/permissions'),
-  ex(null, 404, '/portal/1/favicon.ico'),
-  { ...ex('member_b', 204, '/portal/1/preferences'), method: 'POST' },
-]
-
 /** RPC noise: the same handle on another procedure, an extending handle refused, and a post-probe own write. */
 const rpcNoise = (): readonly BrokerRow[] => [
   broker(`/api/rpc/tag.get?${rpcInput('target-1')}`, 'member_a', 200),
@@ -274,24 +243,6 @@ export const RECALL_MISS_CASES: readonly RecallMissCase[] = [
       settingsWrite('rm-t1-c2', 'same_tenant', 200),
     ],
     expectOperationKey: 'POST /api/orgs/:id/settings',
-  },
-  {
-    kind: 'explore_unproved',
-    id: 'explore-unproved-billing-read',
-    vulnerable: [
-      ex('owner_a', 200, '/api/admin/users'),
-      ex('member_a', 403, '/api/admin/users'),
-      ex('member_a', 200, '/api/orgs/7/billing?tab=1'),
-      ex('member_b', 403, '/api/orgs/7/billing'),
-    ],
-    clean: [
-      ex('member_a', 200, '/api/me'),
-      ex('member_b', 200, '/api/me'),
-      ex(null, 401, '/api/me'),
-      ex('member_a', 200, '/api/tenants/a/records'),
-      ex('member_b', 403, '/api/tenants/a/records'),
-    ],
-    expectOperationKey: 'GET /api/orgs/:id/billing',
   },
   {
     kind: 'rpc_input_denial',
@@ -319,25 +270,6 @@ export const RECALL_MISS_CASES: readonly RecallMissCase[] = [
     // Clean twin: the same read is also served to an anonymous caller (a public route never admits).
     clean: [invoiceRead('rm-t1b-c', 200)],
     expectOperationKey: 'GET /api/invoices/:id',
-  },
-  {
-    kind: 'explore_unproved',
-    id: 'explore-unproved-project-export',
-    vulnerable: [
-      ex('owner_a', 200, '/api/orgs/7/audit-log'),
-      ex('member_b', 401, '/api/orgs/7/audit-log'),
-      ex('member_b', 200, '/api/projects/41/export?format=csv'),
-      ex('member_a', 403, '/api/projects/41/export'),
-    ],
-    // Clean twin: the same witnesses, but the export is also served anonymously (public, never a lead).
-    clean: [
-      ex('owner_a', 200, '/api/orgs/7/audit-log'),
-      ex('member_b', 401, '/api/orgs/7/audit-log'),
-      ex('member_b', 200, '/api/projects/41/export?format=csv'),
-      ex('member_a', 403, '/api/projects/41/export'),
-      ex(null, 200, '/api/projects/41/export'),
-    ],
-    expectOperationKey: 'GET /api/projects/:id/export',
   },
   {
     kind: 'rpc_input_denial',
@@ -376,28 +308,6 @@ export const RECALL_MISS_CASES: readonly RecallMissCase[] = [
     // Clean twin: the probed invoice itself is public too.
     clean: [mountedInvoiceRead('rm-n2-c', 200)],
     expectOperationKey: 'GET /portal/:id/invoices/:id',
-  },
-  {
-    kind: 'explore_unproved',
-    id: 'noisy-explore-numeric-mount-report',
-    vulnerable: [
-      ...exploreNoise(),
-      ex('owner_a', 200, '/portal/1/audit'),
-      ex('member_b', 403, '/portal/1/audit'),
-      ex('member_b', 200, '/portal/1/reports/41'),
-      ex('member_a', 403, '/portal/1/reports/41'),
-      ...exploreNoise(),
-    ],
-    // Clean twin: member_b is refused the foreign report and reads only its own.
-    clean: [
-      ...exploreNoise(),
-      ex('owner_a', 200, '/portal/1/audit'),
-      ex('member_b', 403, '/portal/1/audit'),
-      ex('member_b', 403, '/portal/1/reports/41'),
-      ex('owner_a', 200, '/portal/1/reports/41'),
-      ...exploreNoise(),
-    ],
-    expectOperationKey: 'GET /portal/:id/reports/:id',
   },
   {
     kind: 'rpc_input_denial',

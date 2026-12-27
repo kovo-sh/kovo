@@ -18,7 +18,6 @@ import {
   type KisFact,
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
-import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
@@ -151,7 +150,7 @@ function recordedTextOf(raw: unknown, json: unknown): string | null {
 
 type BodySeal = ReturnType<typeof credentialFieldSealerOf>
 
-/** The request plane: explore capsules are raw broker rows, so its credentials are sealed here, not at persistence. */
+/** The request plane: attached run reads are raw broker rows, so its credentials are sealed here, not at persistence. */
 function requestBodyOf(f: KisFact, seal: BodySeal): CaseBody {
   const text = recordedTextOf(f.requestBody, undefined)
   return text === null ? { kind: 'none' } : { kind: 'full', text: seal(text, f.requestHeaders) }
@@ -167,15 +166,6 @@ function responseBodyOf(snapshot: KernelInputSnapshotV1, f: KisFact, seal: BodyS
   const text = recorded === null ? '' : seal(recorded, f.responseHeaders)
   if (carriesBrokerCutMark(f.responseHeaders)) return { kind: 'cut', text }
   return text === '' ? { kind: 'none' } : { kind: 'full', text }
-}
-
-/**
- * The contract the reviewer is told. An explore capsule's own label says no prove round judged it, which is host history,
- * not a fact of the case: it is named by the access-control question it asks.
- */
-function reviewedOracleOf(snapshot: KernelInputSnapshotV1): string {
-  const oracle = kisOracleIdentityOf(snapshot)
-  return oracle === EXPLORE_UNPROVED_ORACLE ? 'access_control' : oracle
 }
 
 /** Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). */
@@ -207,7 +197,7 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
     personas: snapshot.personas.map(({ handle, tenantRef }) => ({ handle, tenantRef })),
     canaries,
     slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf: slotNamesOf(claims) },
-    oracle: reviewedOracleOf(snapshot),
+    oracle: kisOracleIdentityOf(snapshot),
     opId: snapshot.opId,
     mode: claims.mode ?? null,
     priorRunGrants: touching.map(f => f.exchangeId),

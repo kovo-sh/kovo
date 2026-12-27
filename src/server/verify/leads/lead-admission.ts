@@ -36,13 +36,12 @@
  */
 import {
   mintVerificationLead,
-  type KernelRejectLead,
   type LeadAdmitClass,
   type LeadRejectClass,
-  type SealedWitnessRef,
+  type VerificationLead,
+  type WitnessRef,
 } from '../../../lead.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
-import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { bindEvidence, operationRequirement } from '../../kernel/support/evidence-binding.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -96,11 +95,10 @@ import { selectionClassOf } from './lead-admission-control-gap.ts'
 import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { vetoDisjointSelection } from './lead-admission-contracts.ts'
 import { leadDecisionOf, type WireLeadDecision } from './lead-decisions.ts'
-import { confirmationCovers, leadOrigin, provedOperationOf } from './explore-lead-admission.ts'
+import { confirmationCovers, leadOrigin, provedOperationOf } from './confirmed-operation.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import {
   isAccessControlCapsule,
-  isKernelJudged,
   leadHoldOf,
   refutationOf,
   type RefutationReach,
@@ -122,10 +120,6 @@ export interface LeadOperation {
 /** A ledger entry: an operation a committed finding proved, covered for the question its `vulnClass` settles alone. */
 export interface LedgerOperation extends LeadOperation {
   readonly vulnClass: string
-}
-/** An operation a kernel oracle judged, and that oracle. */
-export interface AttemptedLeadOperation extends LeadOperation {
-  readonly oracle: string
 }
 /**
  * The run's Tier 1 confirmed operations, fed by the `FindingSink` after every committed confirm (`findings` rows persist
@@ -183,7 +177,7 @@ export interface WireVetoedOperation extends LeadOperation {
   readonly target: ExactTarget
 }
 export interface WireLeadSelection {
-  readonly leads: readonly KernelRejectLead[]
+  readonly leads: readonly VerificationLead[]
   readonly drops: ReadonlyMap<WireLeadDrop, number>
   /** The codes behind `reject_code_unregistered`, by token. */
   readonly unregisteredRejectCodes: ReadonlyMap<string, number>
@@ -309,8 +303,6 @@ interface WireLeadRowSummary {
   readonly oracle: string
   readonly reasonCode: string
   readonly missingFact: string | null
-  /** A kernel oracle evaluated the row; `false` for a host gap, which settles no attempt. */
-  readonly kernelJudged: boolean
   readonly bound: BoundRowSummary | null
 }
 
@@ -502,7 +494,6 @@ const summaryOf = (row: SealedKisRow): WireLeadRowSummary => ({
   oracle: kisOracleIdentityOf(row.snapshot),
   reasonCode: rowCode(row.snapshot),
   missingFact: row.snapshot.verdict.missingFact ?? null,
-  kernelJudged: isKernelJudged(row.snapshot),
   bound: boundSummaryOf(row.snapshot),
 })
 
@@ -601,37 +592,13 @@ function refutationKeysOf(b: BoundRowSummary, reach: RefutationReach): readonly 
 export interface WireLeadAccumulator {
   add(row: SealedKisRow): void
   select(confirmed: readonly LedgerOperation[]): WireLeadSelection
-  /**
-   * Every bound operation a sealed prove attempt settled (`judgedAttempt`), with the oracle that judged it: the explore
-   * intake skips those an access-control oracle judged. An attempt
-   * dropped before the claim was judged (a setup gap, a missing control, host glue) leaves its operation open.
-   */
-  attemptedOperations(): readonly AttemptedLeadOperation[]
 }
-
-/**
- * A kernel oracle judged the attempt: it was confirmed, it refutes its object (or taints it), or its reject class can itself
- * carry a lead. An open policy counts too: the wire showed the effect and no refusal, so Tier 1 has nothing left to judge
- * and the attempt is the operation's lead. Any other host gap (a round the host rejected before any oracle ran) settles nothing, like `refutationOf`, nor
- * does a missing control or a defect of the attempt itself: its operation stays open to the explore intake, whatever effect was sealed beside it.
- */
-const judgedAttempt = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
-  (r.kernelJudged || r.reasonCode === EFFECT_POLICY_OPEN) &&
-  (r.outcome === 'confirmed' ||
-    b.holdsLeads !== 'none' ||
-    (b.cls !== 'control_gap' && !isHardDropRejectClass(b.cls)))
 
 export function createWireLeadAccumulator(): WireLeadAccumulator {
   const rows: WireLeadRowSummary[] = []
   return {
     add: row => void rows.push(summaryOf(row)),
     select: confirmed => selectFromSummaries(rows, confirmed),
-    attemptedOperations: () =>
-      rows.flatMap(r =>
-        r.bound && judgedAttempt(r, r.bound)
-          ? [{ origin: r.bound.origin, operationKey: r.bound.operationKey, oracle: r.oracle }]
-          : [],
-      ),
   }
 }
 
@@ -701,7 +668,7 @@ function selectFromSummaries(
     r: WireLeadRowSummary
     b: BoundRowSummary
     cls: LeadAdmitClass
-    alternates: SealedWitnessRef[]
+    alternates: WitnessRef[]
   }[] = []
   const byClaim = new Map<ClaimIdentity, (typeof picks)[number]>()
   const objects = new Set<string>()
