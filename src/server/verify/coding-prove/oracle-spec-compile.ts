@@ -82,6 +82,8 @@ export interface RouteOracleSpec {
   readonly publicServe?: PublicServeDeclaration
   /** The oracle name the route's kernel capsules are sealed under (its row's `sealedAs`, else the canonical name). */
   readonly sealedAs: string
+  /** The oracle name its single-hop rounds are sealed under (absent: `sealedAs`, like every other round). */
+  readonly singleHopSealedAs?: string
   /** Script-mode default when the caller omits `mode`. */
   readonly defaultMode?: string
   /** Kernel single-hop vulnClass used when the oracle name itself has no kernel spec. */

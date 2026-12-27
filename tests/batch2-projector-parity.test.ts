@@ -165,7 +165,7 @@ const CASES: readonly Case[] = [
     name: 'auth_state_machine single-hop (routed to the terminal settlement)',
     arm: 'auth_state_machine',
     oracle: 'auth_state_machine',
-    cleanReasons: ['oracle_disagreement'],
+    cleanReasons: ['auth_bypass_probe_not_served'],
     script: `
       const entry = { method: 'POST', json: { reference: 'ent-7f3a91c2d4' } }
       await kovo.control('victimSetup', () => kovo.user('alice').fetch(at('/entries'), entry))

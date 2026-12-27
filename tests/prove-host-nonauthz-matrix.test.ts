@@ -402,7 +402,7 @@ const CELLS: readonly MatrixCell[] = [
       ${http(`'/admin/report'`, ", headers: { 'x-original-url': '/healthz' }", 'probe')}
     `,
     kind: 'wired',
-    cleanReasons: ['oracle_disagreement'],
+    cleanReasons: ['auth_bypass_probe_not_served'],
   },
   {
     id: 'oob_custody/ssrf server-side fetch',

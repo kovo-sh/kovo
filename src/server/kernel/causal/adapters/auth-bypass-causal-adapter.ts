@@ -11,7 +11,7 @@
  *  3. Own credential: a value the probe adds to its query / body, already sent on another exchange, is the prober's own;
  *     beside an earlier answer cut on the wire, a value it adds anywhere may be a key or code that answer issued.
  *  4. One policy: no write the target may have carried out lies between the denied control and the probe. It may have
- *     opened the operation to everyone, and then the added value explains nothing.
+ *     opened the operation to everyone, and then the added value explains nothing. The whole run is scanned for one.
  *  5. Content: the served body has one whole host reading, and a wire fact of the round shows whose data or state the
  *     probe reached (`auth-bypass-content-witness.ts`). No body shape confirms by itself: a crossed gate without that
  *     fact is `auth_bypass_content_unproven`, an open premise for policy review.
@@ -20,15 +20,15 @@
  * bare anonymous caller reaches the operation, and the probe rides no derived `cap:` credential.
  *
  * Every arm, and the round ledger the guards scan, is the projection's: a fact the seal refused, or a body it cannot
- * read whole, rejects the proof, so missing evidence never reads as absence. The rest of the run (`priorRun`) only ever
- * rejects: a key issued or sent, or an open read served, before this round.
+ * read whole, rejects the proof, so missing evidence never reads as absence. The rest of the run (`priorRun`) is sealed
+ * beside it on the one host order and only ever rejects: a key issued or sent, an open read served, a grant accepted
+ * between the arms, or a public page nobody could read.
  */
 import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
 import { htmlTokens } from '../../../core/http/html-wire-codec.ts'
 import { isNonTransportRequestHeader } from '../../../core/http/rfc-transport-headers.ts'
 import { creditReading, parseWireJsonText } from '../../../core/json/wire-json.ts'
 import type { WireCredentialProvenance } from '../../../core/ports/kernel-host-ports.ts'
-import { stepRequestBody } from '../../../core/receipts/recorded-request-body.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../../oracle-spec.ts'
 import {
   assertLegitimateControl,
@@ -63,6 +63,7 @@ import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import {
   isReplay,
+  isWrite,
   requestValues,
   servedContentWitness,
   stateDeltaWitness,
@@ -70,19 +71,25 @@ import {
   type ContentRound,
   type RunEntry,
 } from './auth-bypass-content-witness.ts'
-import { sealLedger } from './authz-causal-bridge.ts'
+import { mergeRunLedger, sealLedger } from './authz-causal-bridge.ts'
 
 /** What the round is judged against, beside its own sealed ledger. */
 interface AuthBypassScope {
   /** The origin every round exchange must sit on. */
   readonly targetOrigin: string
-  /** Every other exchange of the run, as its fact log signed it (`[]`: the round is the whole run). Reject-only. */
-  readonly priorRun: readonly PriorRunExchange[]
   /** The host's canary mints of the round, each bound to the exchange that first carried it (`[]`: none attested). */
   readonly canaries: readonly MintedCanaryInput[]
+  /**
+   * The answer text the host kept of an exchange outside the round, by id, whole or cut (`null`: it kept no text, as of a
+   * binary body). The seal shows no cut text, so the reject-only scans search it here: a key in it was issued. An unread
+   * answer without an entry may have issued any value the probe adds.
+   */
+  readonly keptAnswers: ReadonlyMap<string, string | null>
 }
 
 export interface AuthBypassCausalInput extends AuthBypassScope {
+  /** The round's own exchanges; every other fact of the projection is the rest of the run, which only rejects. */
+  readonly roundIds: ReadonlySet<string>
   /** The declared denied controls and served probes, each an arm this projection minted. */
   readonly controls: readonly CustodyArm[]
   readonly probes: readonly CustodyArm[]
@@ -132,9 +139,6 @@ const no = (
 
 // ---- One sealed arm in the entry shape the shared control-legitimacy and evidence-binding readers take. ----
 
-/** A run exchange as the fact log's signed transcript records it (its body text is read here, never handed in). */
-type PriorRunExchange = Omit<RunEntry, 'sentText'>
-
 /** Names of the credentials the broker put on a persona hop (`null`: an anonymous hop attests none). */
 function personaProvenance({ fact }: CustodyArm): WireCredentialProvenance | null {
   if (fact.canonicalActor === null) return null
@@ -165,7 +169,9 @@ function personaProvenance({ fact }: CustodyArm): WireCredentialProvenance | nul
 function entryOf(p: FactEvidenceProjection, arm: CustodyArm, role: ImpactStep['arm']): ArmEntry {
   const { fact } = arm
   const sentText = sealedBodyText(p.view, arm.ref, 'request')
-  const servedText = sealedBodyText(p.view, arm.ref, 'response')
+  // An answer the host kept no body of is unread, unlike an empty one (`''`, a `204`, a `HEAD`).
+  const served = p.view.rawBodyText(arm.ref, 'response')
+  const servedText = 'kind' in served ? null : p.view.read(served)
   const json = servedText === null ? undefined : creditReading(parseWireJsonText(servedText))?.value
   return {
     arm,
@@ -197,6 +203,24 @@ function entryOf(p: FactEvidenceProjection, arm: CustodyArm, role: ImpactStep['a
   }
 }
 
+/**
+ * An exchange outside the round, which only rejects: the text the host kept of a cut answer still shows what it issued,
+ * and a value it sent in a header was the prober's own too. `servedText` stays `null`, so the cut page is still unread.
+ */
+function priorEntryOf(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  keptAnswers: AuthBypassScope['keptAnswers'],
+): ArmEntry {
+  const entry = entryOf(p, arm, 'setup')
+  const kept = entry.servedText === null ? (keptAnswers.get(entry.exchangeId) ?? null) : null
+  return {
+    ...entry,
+    carrierText: JSON.stringify(entry.step.requestHeaders),
+    ...(kept === null ? {} : { step: { ...entry.step, body: kept } }),
+  }
+}
+
 // ---- Guard 1 (R4-H-7): a legitimate denied control of a gated operation. ----
 
 const sameOperation = (control: RunEntry, probe: RunEntry): boolean =>
@@ -209,7 +233,6 @@ const sameOperation = (control: RunEntry, probe: RunEntry): boolean =>
  * anonymous-ablation stage has judged it, and alone reads whether its `2xx` is a value-gated second bypass.
  */
 const ablationJudged = (control: ArmEntry, probe: ArmEntry, e: RunEntry): boolean =>
-  'arm' in e &&
   e.step.arm === 'probe' &&
   e.exchangeId !== probe.exchangeId &&
   probe.step.actor.handle === null &&
@@ -431,15 +454,16 @@ function mayBeIssued(value: string): boolean {
 
 /**
  * A cut answer that may have issued a value the probe adds, or the exchange that already carried one: neither denied,
- * nor provably after the probe, nor the probe's own request again. Any doubt (unordered, as every prior-run exchange
- * is, or a body with no single reading) keeps the exchange as a source.
+ * nor provably after the probe, nor the probe's own request again. Any doubt (unordered, or a body with no single
+ * reading) keeps the exchange as a source, as does its place outside the round.
  */
 function ownCredentialMiss(
   p: FactEvidenceProjection,
   control: ArmEntry,
   probe: ArmEntry,
   ledger: readonly ArmEntry[],
-  prior: readonly RunEntry[],
+  prior: readonly ArmEntry[],
+  keptAnswers: AuthBypassScope['keptAnswers'],
 ): Miss | null {
   if (probe.arm.fact.actorPersona?.startsWith('cap:'))
     return no(
@@ -457,9 +481,13 @@ function ownCredentialMiss(
   const own = probe.exchangeId
   const afterProbe = (e: ArmEntry): boolean => isBefore(p, probe, e)
   // The whole round sits on the target origin (`citedOriginGap`), so every earlier answer in it is the target's.
-  const cut = issuable
-    ? ledger.find(e => e.exchangeId !== own && mayHideIssuedValue(e) && !afterProbe(e))
-    : undefined
+  const isUnsearched = (e: ArmEntry): boolean =>
+    p.view.envelope(e.arm.ref).kind !== 'absent' && !keptAnswers.has(e.exchangeId)
+  const unread = [
+    ...ledger.filter(e => e.exchangeId !== own),
+    ...prior.filter(e => e.origin === probe.origin && isUnsearched(e)),
+  ]
+  const cut = issuable ? unread.find(e => mayHideIssuedValue(e) && !afterProbe(e)) : undefined
   if (cut !== undefined)
     return no(
       'auth_bypass_ledger_unsealed',
@@ -500,19 +528,21 @@ function mayHaveWritten(p: FactEvidenceProjection, probe: ArmEntry, e: ArmEntry)
 }
 
 /**
- * A write between the two arms, whoever sent it and whatever it names: an owner's settings change or a share opens the
- * operation as well as any bypass does. A hop the host order does not place before both arms or after both counts.
+ * A write between the two arms, whoever sent it, in whichever round and whatever it names: an owner's settings change or
+ * a share opens the operation as well as any bypass does. A hop the host order does not place before both arms or after
+ * both counts.
  */
 function interveningWriteMiss(
   p: FactEvidenceProjection,
   control: ArmEntry,
   probe: ArmEntry,
-  ledger: readonly ArmEntry[],
+  run: readonly ArmEntry[],
 ): Miss | null {
   const arms = [control, probe]
-  const write = ledger.find(
+  const write = run.find(
     e =>
       !arms.includes(e) &&
+      e.origin === probe.origin &&
       mayHaveWritten(p, probe, e) &&
       !arms.every(arm => isBefore(p, e, arm)) &&
       !arms.every(arm => isBefore(p, arm, e)),
@@ -568,13 +598,16 @@ function bodyMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
 
 /**
  * The pair crossed the gate; only a wire fact shows that it reached protected data or state. A write is judged on its
- * readback before its own answer, which may say no more than `{"ok":true}`.
+ * readback before its own answer, which may say no more than `{"ok":true}`: a bare acknowledgement of a write leaves the
+ * premise open, where a bare answer to a read shows that nothing was reached.
  */
 function contentMiss(control: ArmEntry, round: ContentRound): Miss | null {
   if (stateDeltaWitness(round) !== 'none') return null
   const miss = bodyMiss(control, round.probe)
-  if (miss !== null) return miss
-  return servedContentWitness(round) !== 'none'
+  const isBareWriteAck =
+    miss?.rejectedBy === 'auth_bypass_body_trivial' && isWrite(round.p, round.probe)
+  if (miss !== null && !isBareWriteAck) return miss
+  return miss === null && servedContentWitness(round) !== 'none'
     ? null
     : no(
         'auth_bypass_content_unproven',
@@ -584,14 +617,17 @@ function contentMiss(control: ArmEntry, round: ContentRound): Miss | null {
 
 /** Settles the round's `auth_bypass` differential: the first control / probe pair every guard passes, else the last miss. */
 export function adaptAuthBypass(
-  { controls, probes, targetOrigin, priorRun, canaries }: AuthBypassCausalInput,
+  { controls, probes, targetOrigin, roundIds, canaries, keptAnswers }: AuthBypassCausalInput,
   p: FactEvidenceProjection,
 ): AuthBypassCausalVerdict {
   if (controls.length === 0 || probes.length === 0)
     return no('auth_bypass_arms_missing', 'the proof needs one denied control and one served probe')
   if (![...controls, ...probes].every(p.owns))
     return no('auth_bypass_arm_foreign', 'an arm was not minted by this projection')
+  if (![...controls, ...probes].every(a => roundIds.has(a.fact.exchangeId)))
+    return no('auth_bypass_arms_missing', 'a declared arm is not in the round ledger')
   const ledger: ArmEntry[] = []
+  const prior: ArmEntry[] = []
   const probeIds = new Set(probes.map(a => a.fact.exchangeId))
   const controlIds = new Set(controls.map(a => a.fact.exchangeId))
   for (const fact of p.facts) {
@@ -599,6 +635,10 @@ export function adaptAuthBypass(
     if (arm === null)
       return no('auth_bypass_ledger_unsealed', `exchange "${fact.exchangeId}" did not seal`)
     const id = fact.exchangeId
+    if (!roundIds.has(id)) {
+      prior.push(priorEntryOf(p, arm, keptAnswers))
+      continue
+    }
     const role = controlIds.has(id) ? 'control' : probeIds.has(id) ? 'probe' : 'setup'
     const entry = entryOf(p, arm, role)
     if (entry.sentText === null)
@@ -607,8 +647,7 @@ export function adaptAuthBypass(
   }
   const offTarget = citedOriginGap(normalizeExchangeOrigin, targetOrigin, ledger, [])
   if (offTarget !== null) return no('auth_bypass_arm_foreign', offTarget)
-  const prior = priorRun.map((e): RunEntry => ({ ...e, sentText: stepRequestBody(e) }))
-  const run: readonly RunEntry[] = [...prior, ...ledger]
+  const run: readonly ArmEntry[] = [...prior, ...ledger]
   const served = ledger.filter(
     e => probeIds.has(e.exchangeId) && outcomeIsOk(foldTranscriptEntryOutcome(e)),
   )
@@ -630,8 +669,8 @@ export function adaptAuthBypass(
         (differential === null
           ? no('auth_bypass_differential_missing', 'the probe adds nothing readable to the control')
           : (principalMiss(control, probe, differential) ??
-            ownCredentialMiss(p, control, probe, ledger, prior) ??
-            interveningWriteMiss(p, control, probe, ledger) ??
+            ownCredentialMiss(p, control, probe, ledger, prior, keptAnswers) ??
+            interveningWriteMiss(p, control, probe, run) ??
             contentMiss(control, {
               ...{ p, probe, ledger, prior, canaries },
               isSameOperation: e => sameOperation(e, probe),
@@ -651,28 +690,37 @@ export function adaptAuthBypass(
   return miss
 }
 
+/** The refusal of a run no single host order holds. */
+export const UNSEALED_RUN: Miss = no(
+  'auth_bypass_ledger_unsealed',
+  'an exchange of the run repeats a header name, has no order or has an untrimmed request target',
+)
+
 /** One round by host exchange id: every recorded exchange, and the ids of its declared controls and probes. */
 export interface AuthBypassRound extends AuthBypassScope {
   readonly ledger: readonly RawFactExchangeInput[]
+  /**
+   * Every other exchange of the run (`[]`: the round is the whole run), on the same host order as `ledger`: the two
+   * lists share one `seq` axis and one axis of host stamps. Reject-only.
+   */
+  readonly priorRun: readonly RawFactExchangeInput[]
   readonly controls: readonly string[]
   readonly probes: readonly string[]
 }
 
-/** Seals the round's whole ledger into one projection, resolves its arms there and settles them. */
+/** Seals the round and the rest of the run into one projection, resolves the round's arms there and settles them. */
 export function settleAuthBypassLedger(round: AuthBypassRound): AuthBypassCausalVerdict {
   // The seal trims a request target, so two targets that differ in an outer space alone would read as one request.
-  const isTrimmed = round.ledger.every(e => e.pathAndQuery === e.pathAndQuery?.trim())
-  const sealed = isTrimmed ? sealLedger(round.ledger) : null
-  if (sealed === null)
-    return no(
-      'auth_bypass_ledger_unsealed',
-      'a round exchange repeats a header name, has no order or has an untrimmed request target',
-    )
+  const merged = mergeRunLedger(round.priorRun, round.ledger)
+  const isTrimmed = merged?.every(e => e.pathAndQuery === e.pathAndQuery?.trim())
+  const sealed = merged !== null && isTrimmed ? sealLedger(merged) : null
+  if (sealed === null) return UNSEALED_RUN
+  const roundIds = new Set(round.ledger.map(e => e.exchangeId))
   const armsOf = (ids: readonly string[]): readonly CustodyArm[] =>
     ids.flatMap(id => sealed.arms.get(id) ?? [])
   const [controls, probes] = [armsOf(round.controls), armsOf(round.probes)]
   return controls.length === round.controls.length && probes.length === round.probes.length
-    ? adaptAuthBypass({ ...round, controls, probes }, sealed.p)
+    ? adaptAuthBypass({ ...round, roundIds, controls, probes }, sealed.p)
     : no('auth_bypass_arms_missing', 'a declared arm is not in the round ledger')
 }
 

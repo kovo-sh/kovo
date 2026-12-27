@@ -22,7 +22,8 @@ export function kernelDifferential(control: ImpactStep, probe: ImpactStep) {
   const served = { ...probe, id: 'prb', status: 200, body: '{"title":"Quarterly plan"}' }
   const origin = 'https://app-a.example.test'
   const v = settleAuthBypassLedger({
-    ...{ targetOrigin: origin, controls: ['ctl'], probes: ['prb'], priorRun: [], canaries: [] },
+    ...{ targetOrigin: origin, controls: ['ctl'], probes: ['prb'] },
+    ...{ priorRun: [], keptAnswers: new Map(), canaries: [] },
     ledger: withOwnerEvidence([denied, served].map(step => ({ exchangeId: step.id, step }))).map(
       ({ exchangeId, step }, i) => ({
         ...{ exchangeId, seq: i + 1, origin, method: step.method, status: step.status },

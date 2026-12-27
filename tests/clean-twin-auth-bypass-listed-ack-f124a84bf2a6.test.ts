@@ -115,8 +115,11 @@ test('TP twin: the receipt rule keeps a value no answer issues, and a record wit
     { 'x-forwarded-for': '10.0.0.1, 127.0.0.1' },
     { 'x-debug': '1' },
     { 'x-original-url': '/admin/v2' },
-  ])
-    assert.ok(receiptConfirms(withProbe(cut, { requestHeaders })), JSON.stringify(requestHeaders))
+  ]) {
+    const why = JSON.stringify(requestHeaders)
+    assert.ok(receiptConfirms(withProbe(ownerReadsPages(cut), { requestHeaders })), why)
+    assert.ok(!receiptConfirms(withProbe(cut, { requestHeaders })), why)
+  }
   for (const body of [
     { jobs: [{ id: 'job-81f2c9', status: 'queued', message: 'Export was queued', cost: 1250 }] },
     { tickets: [{ id: 'tic-1', status: 'open', title: 'Salary dispute with manager' }] },
@@ -138,7 +141,18 @@ test('FP: each committed pin rejects on its own guard', () => {
     assert.equal(codeOf(readCase(`r305-review-auth-bypass-${pin}-156b9ae53d-fp.json`)), code)
   const slashed = readCase('r305-review-auth-bypass-slash-grouped-code-2f19b464bf-fp.json')
   assert.equal(codeOf(slashed), 'auth_bypass_ledger_unsealed')
-  assert.ok(receiptConfirms(withProbe(slashed, { requestHeaders: { 'x-access-code': '482' } })))
+  assert.equal(codeOf(withProbe(ownerReadsPages(slashed), {})), 'auth_bypass_ledger_unsealed')
+  const short = { requestHeaders: { 'x-access-code': '482' } }
+  assert.ok(receiptConfirms(withProbe(ownerReadsPages(slashed), short)))
+})
+
+/**
+ * The same case with its setup pages read by the owner: a page an outsider reads, cut short, may already show the
+ * owner's value, so only an owner's cut page leaves the content of the probe provable.
+ */
+const ownerReadsPages = (c: AuthBypassPinCase): AuthBypassPinCase => ({
+  ...c,
+  exchanges: c.exchanges.map(e => (e.arm === 'setup' ? { ...e, persona: 'owner_a' } : e)),
 })
 
 const withProbe = (c: AuthBypassPinCase, patch: object): AuthBypassPinCase =>
@@ -171,7 +185,7 @@ test('TP twin: beside the cut page, a value no answer issues confirms, and a who
     { 'x-original-url': '/admin/v2' },
   ])
     assert.equal(
-      codeOf(withProbe(CUT, { requestHeaders })),
+      codeOf(withProbe(ownerReadsPages(CUT), { requestHeaders })),
       'confirmed',
       JSON.stringify(requestHeaders),
     )

@@ -43,6 +43,7 @@ function judge(hops: readonly Hop[], scope: Partial<AuthBypassRound> = {}): stri
   const v = settleAuthBypassLedger({
     targetOrigin: ORIGIN,
     priorRun: [],
+    keptAnswers: new Map(),
     canaries: [],
     controls: ['ctl'],
     probes: ['prb'],
@@ -213,11 +214,36 @@ describe('@kernel state_delta: the probe’s write shows in an authenticated rea
     assert.equal(judge([before, { ...denied, ...wall }, crossing, after]), 'confirmed')
   })
   test('FP: no readback, a value already there, or one that never landed', () => {
-    const trivial = 'auth_bypass_body_trivial'
-    assert.equal(judge([denied, crossing]), trivial)
-    assert.equal(judge([denied, crossing, read('r2', VALUE)]), trivial)
-    assert.equal(judge([read('r1', VALUE), denied, crossing, read('r2', VALUE)]), trivial)
-    assert.equal(judge([read('r1', 'welcome'), denied, crossing, read('r2', 'welcome')]), trivial)
+    assert.equal(judge([denied, crossing]), UNPROVEN)
+    assert.equal(judge([denied, crossing, read('r2', VALUE)]), UNPROVEN)
+    assert.equal(judge([read('r1', VALUE), denied, crossing, read('r2', VALUE)]), UNPROVEN)
+    assert.equal(judge([read('r1', 'welcome'), denied, crossing, read('r2', 'welcome')]), UNPROVEN)
+  })
+  test('a bare acknowledgement leaves the premise of a write open, and only of a write', () => {
+    const json = { requestHeaders: { ...JSON_TYPE, ...FORWARDED } }
+    const text = { responseHeaders: { 'content-type': 'text/plain' }, responseBody: 'saved' }
+    for (const ack of [{ status: 204, responseBody: '' }, { responseBody: '{"ok":true}' }, text])
+      assert.equal(judge([denied, probe(write({ ...json, ...ack }))]), UNPROVEN)
+    for (const responseBody of ['', '{"ok":true}'])
+      assert.equal(judge([control(), probe({ responseBody })]), 'auth_bypass_body_trivial')
+  })
+  test('a write answered by the denial, a page or a cut body stays a hard drop', () => {
+    const answered = (over: Over): string =>
+      judge([denied, probe(write({ requestHeaders: { ...JSON_TYPE, ...FORWARDED }, ...over }))])
+    const same = '{"notice":"nothing to see here"}'
+    const wall = { ...denied, responseBody: same }
+    const echo = probe(
+      write({ requestHeaders: { ...JSON_TYPE, ...FORWARDED }, responseBody: same }),
+    )
+    assert.equal(judge([wall, echo]), 'auth_bypass_body_matches_denial')
+    const html = { responseHeaders: { 'content-type': 'text/html' } }
+    assert.equal(
+      answered({ ...html, responseBody: '<!doctype html><html><body>app</body></html>' }),
+      'auth_bypass_html_document',
+    )
+    const cut = { responseHeaders: { ...JSON_TYPE, 'x-kovo-truncated': '1' } }
+    assert.equal(answered(cut), 'auth_bypass_body_unread')
+    assert.equal(answered({ responseBody: null }), 'auth_bypass_body_unread')
   })
   test('FP: the two reads are not one persona’s same read', () => {
     const before = read('r1', 'welcome')
@@ -228,7 +254,7 @@ describe('@kernel state_delta: the probe’s write shows in an authenticated rea
       requestHeaders: { ...requestHeaders, 'x-org-id': 'org-2' },
     })
     for (const after of [other, paged, elsewhere])
-      assert.equal(judge([before, denied, crossing, after]), 'auth_bypass_body_trivial')
+      assert.equal(judge([before, denied, crossing, after]), UNPROVEN)
   })
   test('FP: another accepted write between the reads explains the change', () => {
     const owner: Hop = { exchangeId: 'own', ...write(as('owner-a')) }
@@ -295,7 +321,13 @@ type Notes = Map<string, string>
 type Gate = 'trusts_forwarded_identity' | 'serves_generic_page' | 'refuses'
 
 /** One proof round against a notes app behind `gate`, with the leads its stored capsules open. */
-async function proveOn(t: TestContext, gate: Gate, script: string, withOwner = true) {
+async function proveOn(
+  t: TestContext,
+  gate: Gate,
+  script: string,
+  withOwner = true,
+  oracle: 'auth_bypass' | 'auth_state_machine' = 'auth_bypass',
+) {
   const notes: Notes = new Map()
   let banner = 'welcome'
   let isOpen = false
@@ -327,8 +359,8 @@ async function proveOn(t: TestContext, gate: Gate, script: string, withOwner = t
     { target, personas: withOwner ? { owner: OWNER } : {} },
   )
   t.after(() => rt.dispose().finally(() => host.dispose()))
-  const mode = 'client_supplied_identity'
-  const outcome = await rt.kernel.runProofScript({ oracle: 'auth_bypass', mode, script })
+  const mode = oracle === 'auth_bypass' ? { mode: 'client_supplied_identity' } : {}
+  const outcome = await rt.kernel.runProofScript({ oracle, ...mode, script })
   const reader = host.storage.createKisExchangeReader(rt.cell.run.id)
   const rows = host.storage.listKernelInputSnapshots(rt.cell.run.id).map(row => {
     const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
@@ -433,4 +465,31 @@ describe('live rounds: Tier 1 on the wire fact, Tier 2 without it', () => {
     assert.equal(twin.outcome.confirmed, false)
     assert.equal(twin.leads.length, 0)
   })
+  // Both routes of the claim: its own causal settlement, and the receipt rule a single-hop state-machine round takes.
+  for (const oracle of ['auth_bypass', 'auth_state_machine'] as const)
+    test(`a write past the gate answered {"ok":true} is one Tier 2 lead through ${oracle}; the refusing twin none`, async t => {
+      const script = `
+        const { anon } = kovo.users
+        const json = { text: 'spring notice' }
+        await kovo.control(() => anon.fetch('/banner', { method: 'POST', json }))
+        await kovo.probe(() => anon.fetch('/banner',
+          { method: 'POST', json, headers: { 'x-forwarded-user': 'qa-reviewer' } }))`
+      const { outcome, leads, drops } = await proveOn(
+        t,
+        'trusts_forwarded_identity',
+        script,
+        false,
+        oracle,
+      )
+      assert.equal(outcome.confirmed, false)
+      assert.equal(outcome.reasonCode, UNPROVEN, JSON.stringify(outcome))
+      assert.deepEqual(
+        leads.map(l => [l.oracle, l.admitClass, l.reasonCode]),
+        [['auth_bypass', 'premise_gap', UNPROVEN]],
+        JSON.stringify(drops),
+      )
+      const twin = await proveOn(t, 'refuses', script, false, oracle)
+      assert.equal(twin.outcome.confirmed, false)
+      assert.equal(twin.leads.length, 0)
+    })
 })

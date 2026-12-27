@@ -101,6 +101,8 @@
  * param contract changed.
  * The two-step notes (configure then trigger, upload then extract, the browser-rendered control) and the archive_slip
  * upload-then-extract example re-pinned egress_exfil, file_boundary and xss_stored.
+ * The `singleHopSealedAs` declaration (a single-hop round is judged and sealed as `auth_bypass`) re-pinned
+ * auth_state_machine, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -130,7 +132,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:compute_expr', '1e660ce031c0531c'],
   ['route:oob_custody', '7d0df30d58c8f80d'],
   ['route:file_boundary', 'ed8fec5cd44841d1'],
-  ['route:auth_state_machine', '00891bb18277967c'],
+  ['route:auth_state_machine', 'c7a2bd8c5d9953cc'],
   ['route:header_contract', '21dc8aca4d5fa9cb'],
   ['route:missing_authentication', 'fc46043630d482e1'],
   ['route:exported_artifact_download', 'b0645d661f20a85e'],
@@ -157,7 +159,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '549940d1813c83c067e72d580b8473828a0b0e4da28affae5c8af3bff3e582bc'
+const PRE_SPLIT_REGISTRY_SHA256 = 'a82c54346c9f0107d47d1110ff53d375744163b3e030462e3325a938a9ff1d63'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

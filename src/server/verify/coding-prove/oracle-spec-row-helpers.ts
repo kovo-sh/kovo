@@ -132,6 +132,8 @@ export interface RouteRow {
   readonly publicServe?: PublicServeDeclaration
   /** The oracle name the route's kernel capsules are sealed under, when it is not the canonical one. */
   readonly sealedAs?: string
+  /** The oracle name a single-hop `control` + `probe` round of the route is judged and sealed under, when another's. */
+  readonly singleHopSealedAs?: string
   readonly aliases?: readonly string[]
   readonly summary: string
   readonly defaultMode?: string

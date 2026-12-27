@@ -141,8 +141,8 @@ function deathMapVerifyHistogram(details: readonly Rec[]): unknown[][] {
 
 describe('rejected proof: structured reasonCode survives seam -> sqlite -> funnel reader', () => {
   for (const [oracle, expected] of [
-    // The kernel names only a `failureCode` beside its prose reason.
-    ['auth_state_machine', 'oracle_disagreement'],
+    // The kernel names its own code beside its prose reason.
+    ['auth_state_machine', 'auth_bypass_probe_not_served'],
     ['sqli', 'missing_host_boolean_pair'],
     // The kernel's reason is itself code-shaped.
     ['economic_conservation', 'missing_baseline_readback_record'],

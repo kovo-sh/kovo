@@ -42,6 +42,8 @@ await kovo.probe(() => a.fetch('/fixture-a/recovery/confirm', { method: 'POST', 
     },
   ],
   menuRank: 120,
+  // One denied control beside one probe is an `auth_bypass` claim: `projector/auth-bypass-settlement.ts` judges it.
+  singleHopSealedAs: 'auth_bypass',
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
