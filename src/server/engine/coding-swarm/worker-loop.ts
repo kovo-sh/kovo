@@ -380,9 +380,11 @@ class MinimalCodingWorker {
         }
         if (textOnly.kind === 'reply') {
           this.leads.finalReply(this.turnShape.reply) // persisted before the session ends
-          // A note or confirmation landed while this reply was generated: the child reads it before it may exit.
+          // Only a note addressed to this worker holds it open; sibling board traffic never buys an exiting child a turn.
           const late = await this.deliverBoardDelta()
-          const unread = late.some(e => e.kind !== 'lifecycle')
+          const unread = late.some(
+            e => e.kind === 'note' && e.audience === 'worker' && e.toWorkerId === workerId,
+          )
           if (unread) this.counter('board.read_before_finish')
           const warning = this.turnShape.endWarning()
           if (warning !== null) {
