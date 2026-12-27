@@ -5,6 +5,8 @@
  *   TP     the page clears when the actor's reads on the other fork send no value the page could have shown;
  *   CLEAN  a redeemed link, a value handed on, and an unattested, live-target or same-fork page still veto, and the
  *          `PollutionFact` names the clause that decided.
+ * A peer denial recorded on that other fork is evidence about the policy, never the probe's own state: it does not pull
+ * its fork into the probe's scope, and a grant that moved it counts only when the witness rests on it alone.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -21,6 +23,7 @@ import {
   SEALED_GRANT_BEFORE_PROBE,
   statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import {
   sanitizeKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -160,6 +163,75 @@ describe('a page or a redeemed link whose state may have reached the round', () 
       responseBody: '<p>Your access code is <b>ZQ81x</b></p>',
     }
     vetoes('issued', roundOf(issuing, { query: { code: 'ZQ81x' } }), 'shown_value_presented')
+  })
+})
+
+describe("a peer denial on an explore fork never joins the probe's own scope", () => {
+  const C: StateUniverse = { kind: 'fork', forkId: 'fork-c' }
+  const denied = (id: string, at: StateUniverse): KisFact =>
+    fact(id, 'admin', DOC, at, { status: 403 })
+  /** The wire of `at` ranks `admin` above the prober. */
+  const ranked = (at: StateUniverse): readonly KisFact[] => [
+    fact('rank-served', 'admin', '/api/admin/keys', at, { responseBody: '{"keys":3}' }),
+    fact('rank-refused', 'member', '/api/admin/keys', at, { status: 403 }),
+  ]
+  /** A probe on `fork-b` beside `g` and the peer denials. */
+  const beside = (
+    g: KisFact,
+    denials: readonly KisFact[],
+    { rank = B, probed = {} }: { rank?: StateUniverse; probed?: Partial<KisFact> } = {},
+  ): KernelInputSnapshotV1 => {
+    const probe = fact('p', 'member', DOC, B, {
+      responseBody: '{"id":7,"title":"Plan"}',
+      ...probed,
+    })
+    const s = exportSnapshotOf([g, ...denials, probe, ...ranked(rank)], 'p')
+    return sanitizeKernelInputSnapshot({
+      ...s,
+      claims: { ...s.claims, transcript: ['g', 'p'], priorRunGrants: [] },
+    })
+  }
+  const credited = (s: KernelInputSnapshotV1): readonly string[] =>
+    wirePeerDenialsOf(
+      s,
+      s.facts.find(f => f.exchangeId === 'p')!,
+    ).map(f => f.exchangeId)
+  /** The owner shares the probed document; the answer hands nothing on. */
+  const share = (at: StateUniverse, body = '{"ok":true}'): KisFact =>
+    fact('g', 'owner', `${DOC}/shares`, at, {
+      ...{ method: 'POST', status: 201, responseBody: body },
+      ...{ requestHeaders: { 'content-type': 'application/json' }, requestBody: '{"to":"member"}' },
+    })
+
+  test('TP: a form page opened on the fork of the denial clears, wherever the rank was read', () => {
+    for (const rank of [A, B, C]) {
+      const s = beside(opened(), [denied('peer', A)], { rank })
+      assert.deepEqual(credited(s), ['peer'], 'the denial is credited run-wide')
+      assert.equal(pollutionOf(s), null)
+    }
+  })
+
+  test('TP: a grant that handed nothing on clears when a denial it never reached stands', () => {
+    for (const at of [B, C]) {
+      const s = beside(share(A), [denied('peer', A), denied('other', at)])
+      assert.deepEqual(credited(s), ['peer', 'other'])
+      assert.equal(pollutionOf(s), null)
+    }
+  })
+
+  test('CLEAN: a grant beside the only denial the witness rests on vetoes', () => {
+    vetoes('sole denial', beside(share(A), [denied('peer', A)]), 'same_fork')
+  })
+
+  test("CLEAN: the probe's own fork, a value handed to it and no attested universe veto", () => {
+    const denials = [denied('peer', A), denied('other', C)]
+    vetoes('page', beside(opened({}, B), denials), 'same_fork')
+    vetoes('share', beside(share(B), denials), 'same_fork')
+    vetoes('unattested', beside(share(UNATTESTED), denials), 'unattested_universe')
+    vetoes('unattested page', beside(opened({}, UNATTESTED), denials), 'unattested_universe')
+    const probed = { requestHeaders: { 'x-invite': 'ZQ81x' } }
+    const handed = beside(share(A, '{"code":"ZQ81x"}'), denials, { probed })
+    vetoes('handed over', handed, 'shown_value_presented')
   })
 })
 

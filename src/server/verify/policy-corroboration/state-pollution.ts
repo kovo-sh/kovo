@@ -31,8 +31,8 @@ import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { NO_DECLARED_ROUTES, type DeclaredRouteReader } from './declared-route-words.ts'
 import {
+  evidenceScopeClauseOf,
   forkScopeClauseOf,
-  mayHaveReached,
   ranOnForeignFork,
   type ForkScopeClause,
 } from './fork-universe-scope.ts'
@@ -168,10 +168,13 @@ function grantCandidatesOf(snapshot: KernelInputSnapshotV1): KisFact[] {
 
 /** What the round's claim rests on, each read of its own universe's state. */
 interface RestingReads {
-  /** Its role-bearing exchanges, the peer denials it credits, and the ranking reads no attested foreign fork answered. */
+  /** Its role-bearing exchanges, and the credited peer denials and ranking reads not attested off the probe's universe. */
   readonly own: readonly KisFact[]
-  /** The ranking reads of a lab fork the probe is attested off: they hold for the probe until a grant reaches them. */
-  readonly foreignRanks: readonly KisFact[]
+  /**
+   * The credited peer denials and ranking reads of a lab fork the probe is attested off: evidence about the policy, never
+   * the state the probe ran under. They hold for the probe until a grant reaches them.
+   */
+  readonly foreign: readonly KisFact[]
 }
 
 function restingReadsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): RestingReads {
@@ -182,25 +185,33 @@ function restingReadsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Restin
     ...claims.controls,
     ...claims.anonControls,
   ])
-  const denials = wirePeerDenialsOf(snapshot, probe)
-  const isOwn = (f: KisFact): boolean => roles.has(f.exchangeId) || denials.includes(f)
-  const ranks = rankingReadsOf(snapshot, probe).filter(f => !isOwn(f))
-  const foreignRanks = ranks.filter(f => ranOnForeignFork(f, [probe]))
-  const nearRanks = ranks.filter(f => !foreignRanks.includes(f))
-  return { own: [...facts.filter(isOwn), ...nearRanks], foreignRanks }
+  const evidence = new Set([
+    ...wirePeerDenialsOf(snapshot, probe),
+    ...rankingReadsOf(snapshot, probe),
+  ])
+  const foreign = [...evidence].filter(
+    f => !roles.has(f.exchangeId) && ranOnForeignFork(f, [probe]),
+  )
+  const own = facts.filter(
+    f => roles.has(f.exchangeId) || (evidence.has(f) && !foreign.includes(f)),
+  )
+  return { own, foreign }
 }
 
-/** Leaving the `moved` ranking reads out changes what witnesses the probe, or which peer denials it credits. */
-function restsOnRanks(
+/**
+ * The probe's witness does not hold without the `moved` foreign reads: another one (or none) takes its place, or a peer
+ * denial no grant reached is no longer credited. A moved denial beside one that stands decides nothing.
+ */
+function restsOnMoved(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   moved: readonly KisFact[],
 ): boolean {
   if (moved.length === 0) return false
   const without = { ...snapshot, facts: snapshot.facts.filter(f => !moved.includes(f)) }
-  const [denials, kept] = [snapshot, without].map(s => wirePeerDenialsOf(s, probe))
+  const standing = wirePeerDenialsOf(snapshot, probe).filter(f => !moved.includes(f))
   return (
-    !isDeepStrictEqual(denials, kept) ||
+    !isDeepStrictEqual(standing, wirePeerDenialsOf(without, probe)) ||
     counterpartyWitnessOf(snapshot, probe) !== counterpartyWitnessOf(without, probe)
   )
 }
@@ -213,7 +224,8 @@ interface WindowGrant {
 
 /**
  * The grant candidates that may have reached the round, each with the clause that says how: one on a lab fork its reads
- * are all attested off did not. One that reached only ranking reads of a foreign fork counts when the witness does not hold without those reads.
+ * are all attested off did not. One that reached only foreign evidence (`RestingReads.foreign`) counts when the witness
+ * does not hold without what the grants moved.
  */
 function windowGrantsOf(
   snapshot: KernelInputSnapshotV1,
@@ -222,20 +234,16 @@ function windowGrantsOf(
 ): readonly WindowGrant[] {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (candidates.length === 0 || probe === undefined) return []
-  const { own, foreignRanks } = restingReadsOf(snapshot, probe)
+  const { own, foreign } = restingReadsOf(snapshot, probe)
   const movedBy = (g: KisFact): readonly KisFact[] =>
-    foreignRanks.filter(r => r !== g && mayHaveReached(g, [r], routes))
-  const moved = [...new Set(candidates.flatMap(movedBy))]
-  const ranksCount = restsOnRanks(snapshot, probe, moved)
+    foreign.filter(r => r !== g && evidenceScopeClauseOf(g, r, routes) !== null)
+  const rests = restsOnMoved(snapshot, probe, [...new Set(candidates.flatMap(movedBy))])
   const clauseOf = (g: KisFact): ForkScopeClause | null => {
-    const reachedOwn = forkScopeClauseOf(
-      g,
-      own.filter(r => r !== g),
-      routes,
-    )
-    if (reachedOwn !== null || !ranksCount) return reachedOwn
-    const ranks = movedBy(g)
-    return ranks.length === 0 ? null : forkScopeClauseOf(g, ranks, routes)
+    const others = own.filter(r => r !== g)
+    const reachedOwn = forkScopeClauseOf(g, others, routes)
+    if (reachedOwn !== null || !rests) return reachedOwn
+    const [first] = movedBy(g)
+    return first === undefined ? null : evidenceScopeClauseOf(g, first, routes)
   }
   return candidates.flatMap(grant => {
     const clause = clauseOf(grant)
