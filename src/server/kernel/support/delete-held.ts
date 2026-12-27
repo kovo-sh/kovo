@@ -24,6 +24,7 @@
  * it. `recall-de00face97`: only a target that is itself such a whole `2xx` read carries that polarity; a delete proven
  * by a wire `404` / `410` stays `wire_not_found_only` (a later served `200` never reads it gone).
  */
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceBindingDimension } from './evidence-binding-types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { credentialHeaderEntries } from './request-credentials.ts'
@@ -31,6 +32,7 @@ import {
   foldSealedOutcome,
   outcomeIsNotFound,
   outcomeIsWholeOk,
+  projectFactEvidence,
   type CustodyArm,
   type FactEvidenceProjection,
 } from './typed-outcome.ts'
@@ -176,13 +178,14 @@ function goneOnWholeOk(
  * each window exchange not surely before `target` that may read `target`'s object as `owner`'s principal is a whole
  * wire `404` / `410` (or, under a `whole_ok_gone` `polarity`, a whole sealed `2xx` its check reads gone). `false` on any
  * other later served, denied, redirected, unreadable or truncated such read, and on any window fact the seal refused
- * (it may be that read).
+ * (it may be that read). A read `windowEnded` admits says nothing of this deletion ({@link transcriptDeleteHeld}).
  */
 export function deleteHeld(
   window: FactEvidenceProjection,
   target: CustodyArm,
   owner: CustodyArm,
   polarity: LaterGonePolarity = WIRE_NOT_FOUND_ONLY,
+  windowEnded: (later: CustodyArm) => boolean = () => false,
 ): boolean {
   if (!window.owns(target) || !window.owns(owner)) return false
   // recall-de00face97: a later whole `2xx` holds only the credit's own gone reading. A target that is no whole `2xx`
@@ -195,7 +198,34 @@ export function deleteHeld(
     if (window.view.order(arm.ref, target.ref) === 'before') return true
     if (!mayRelate(window, TARGET_AXIS, target, arm)) return true
     if (!mayRelate(window, OWNER_AXIS, owner, arm)) return true
-    if (credentialFreeDenial(window, owner, arm)) return true
+    if (credentialFreeDenial(window, owner, arm) || windowEnded(arm)) return true
     return goneOnWire(window, arm) || goneOnWholeOk(window, arm, later)
   })
+}
+
+/** The fact-graph oracles' delete claim over one whole transcript. */
+export interface TranscriptDeleteHeldClaim {
+  readonly exchanges: readonly FactExchange[]
+  /** The cited owner readback that is gone (a wire `404` / `410`); its reader is the owner. */
+  readonly readback: FactExchange
+  /** `x` is an accepted write that provably may have put the readback's object back (credit polarity). */
+  readonly recreates: (x: FactExchange) => boolean
+}
+
+/**
+ * {@link deleteHeld} over a sealed transcript (`false` when the seal refuses it: fail closed). An accepted re-creation
+ * provably after the readback ends the window: a read sent only after it completed says nothing of the deletion.
+ */
+export function transcriptDeleteHeld(c: TranscriptDeleteHeldClaim): boolean {
+  const p = projectFactEvidence(c.exchanges, sealLiveEvidenceView)
+  const readback = p?.arm(c.readback) ?? null
+  if (p === null || readback === null) return false
+  const ends = p.facts.flatMap(fact => {
+    const arm = p.arm(fact)
+    const after = arm !== null && p.view.order(readback.ref, arm.ref) === 'before'
+    return after && c.recreates(fact) ? [arm] : []
+  })
+  return deleteHeld(p, readback, readback, WIRE_NOT_FOUND_ONLY, later =>
+    ends.some(w => p.view.order(w.ref, later.ref) === 'before'),
+  )
 }

@@ -13,7 +13,7 @@
  *     link-follow read, an owner grant; in-flight straddles and pending `202` / job stub / unanswered earlier sends
  *     included) lies between `d` and the witness, so no sanctioned path or self-satisfiable precondition explains it;
  *  3. the effect holds: a same-tenant OTHER persona's substantive read of `d`'s own origin + path shows the canary at
- *     `d`'s key, and no response before `d` showed it;
+ *     `d`'s key, no response before `d` showed it, and that reader's later reads still do (`support/write-held.ts`);
  *  4. the host attests the transcript complete over the origin (broker quiescence: no sibling-worker write; no bound run
  *     fact log fails closed);
  *  5. the witness binds `d`'s origin, path and tenant, so no other route or resource counts.
@@ -80,7 +80,7 @@
  *     reader, would have lost the sibling as well;
  *  d. nothing else can have removed the target: between `secondPreRead` and `readbackId` no uncited exchange by anyone
  *     exists (a pending earlier send counts), and since the target's creation nobody sent any other state-changing
- *     request (one could have scheduled the removal);
+ *     request (one could have scheduled the removal); the target stays gone for that reader (`support/delete-held.ts`);
  *  e. strict order `siblingCreate < targetCreate < firstPreRead < secondPreRead < d < r < readback < siblingAfterRead`.
  * Reject codes reuse literals already classified in the reject lattice (`reject-codes/*`); `removal_readback` adds
  * `removal_sibling_underread`.
@@ -113,7 +113,9 @@ import {
   sealFactCustodyView,
   type FactCustodyView,
 } from '../support/scoped-capability-lattice.ts'
+import { transcriptDeleteHeld } from '../support/delete-held.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
+import { recreatesTarget, transcriptWriteHeld } from '../support/write-held.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import { sameWireBody, wireBodyIdentity } from '../support/wire-body-identity.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
@@ -437,7 +439,20 @@ function canaryReadbackError(
   if (unreadableResponse(v, rb)) return 'object_response_unobserved'
   const seen = canaryKeys(rb.responseJson, canary)
   if (seen === null) return 'object_response_unobserved'
-  return seen.includes(sent[0]!) ? null : 'readback_marker_not_observed'
+  const shows = (x: Fx): boolean =>
+    !unreadableResponse(v, x) && canaryKeys(x.responseJson, canary)?.includes(sent[0]!) === true
+  const held =
+    seen.includes(sent[0]!) &&
+    transcriptWriteHeld({
+      exchanges: g.exchanges,
+      probe: d,
+      before: rb,
+      readback: rb,
+      targetId: null,
+      controls: [],
+      stillShown: shows,
+    })
+  return held ? null : 'readback_marker_not_observed'
 }
 
 /**
@@ -1052,7 +1067,12 @@ function removalReadbackError(
     x => servesSibling(x) && !v.before(siblingAfter, x),
   ).length
   if (siblingViews < targetViews) return UNDERREAD
-  return removalWindowError(g, v, [d, target, second, after], arms)
+  const caused = removalWindowError(g, v, [d, target, second, after], arms)
+  if (caused) return caused
+  const recreates = (x: Fx): boolean => recreatesTarget(x, after, d, second)
+  return transcriptDeleteHeld({ exchanges: g.exchanges, readback: after, recreates })
+    ? null
+    : 'readback_marker_not_observed'
 }
 
 /** The host quiescence attestation covers the whole transcript (fact-graph seq integrity bracketing). */

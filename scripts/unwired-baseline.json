@@ -59,6 +59,7 @@
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
+    "src/server/kernel/support/write-held.ts::protocolStateWriteHeld",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
@@ -136,6 +137,12 @@
       "key": "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/support/write-held.ts::protocolStateWriteHeld",
+      "owner": "qa-bug-hunt-hygiene-ops",
+      "ticket": "QA-WRITE-HELD-WINDOW-END-20261227",
       "expires": "2027-01-31"
     },
     {

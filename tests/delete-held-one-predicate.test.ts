@@ -9,6 +9,9 @@
  * Synthetic apps only.
  */
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
@@ -19,7 +22,7 @@ import {
   type CausalProofFacadeResult,
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
-import { deleteHeld } from '../src/server/kernel/support/delete-held.ts'
+import { deleteHeld, transcriptDeleteHeld } from '../src/server/kernel/support/delete-held.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -29,7 +32,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
-import { createRepoContext } from '../scripts/check-repo-invariants.mts'
+import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/delete-held-one-predicate.mts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 
@@ -169,6 +172,50 @@ describe('deleteHeld: the one predicate (unit)', () => {
     const cut: Raw = { ...get('owner', 200, goneList), ...truncated(200, body) }
     delete (cut as { responseBody?: string }).responseBody
     assert.equal(heldUnder([cut], always), false)
+  })
+})
+
+describe('transcriptDeleteHeld: the same predicate over a transcript, up to a re-creation', () => {
+  const DOC = '/api/docs/42'
+  const send = (method: string, status: number, body: unknown): Raw => ({
+    method,
+    pathAndQuery: DOC,
+    requestHeaders: { accept: 'application/json', cookie: 'sid=owner' },
+    ...(method === 'PUT' ? { requestBody: '{"title":"again"}' } : {}),
+    ...wire(status, body),
+  })
+  const [SERVED, GONE] = [send('GET', 200, { id: '42' }), send('GET', 404, NOT_FOUND)]
+  const PUT = send('PUT', 201, { id: '42' })
+  function held(later: readonly Raw[], recreates: (x: FactExchange) => boolean): boolean {
+    const raws = [SERVED, GONE, ...later].map((raw, i) => ({ tag: `x${i}`, raw }))
+    const exchanges = buildEvidenceFactGraph({
+      exchanges: ordered('https://app-a.example.test', raws),
+    }).exchanges
+    const readback = exchanges.find(f => f.exchangeId.startsWith('x1-'))!
+    return transcriptDeleteHeld({ exchanges, readback, recreates })
+  }
+  const isPut = (x: FactExchange): boolean => x.method === 'PUT'
+  test('TP: nothing later, a sustained 404, or a read sent after the re-creation holds', () => {
+    assert.equal(held([], isPut), true)
+    assert.equal(held([GONE], isPut), true)
+    assert.equal(held([PUT, SERVED], isPut), true)
+  })
+  test('FP: a served object with no re-creation, or one only after the read, does not hold', () => {
+    assert.equal(held([SERVED], isPut), false)
+    assert.equal(held([SERVED, PUT], isPut), false)
+    assert.equal(
+      held([PUT, SERVED], () => false),
+      false,
+    )
+  })
+  test('a readback outside the transcript never holds', () => {
+    const [foreign] = buildEvidenceFactGraph({
+      exchanges: ordered('https://app-a.example.test', [{ tag: 'other', raw: GONE }]),
+    }).exchanges
+    assert.equal(
+      transcriptDeleteHeld({ exchanges: [], readback: foreign!, recreates: isPut }),
+      false,
+    )
   })
 })
 
@@ -399,6 +446,26 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
 // ---- P2: the `tenancy_canary` causal effect `delete` mode ----
 
 describe('delete-held-one-predicate static invariant', () => {
+  test('the clean fixture passes; an ad-hoc gone status or an unrouted refused delete is flagged', () => {
+    const oracle = 'src/server/kernel/oracles/same-tenant-refused-then-done.ts'
+    const flagged = (files: FixtureFiles): number => {
+      const root = mkdtempSync(join(tmpdir(), 'kovo-delete-held-'))
+      try {
+        for (const [rel, text] of Object.entries(files)) {
+          mkdirSync(dirname(join(root, rel)), { recursive: true })
+          writeFileSync(join(root, rel), text)
+        }
+        return invariant.check(createRepoContext(root)).length
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+    const { clean, violating } = invariant.fixtures
+    assert.equal(flagged(clean), 0)
+    assert.ok(flagged(violating) > 0)
+    const unrouted = { ...clean, [oracle]: 'export const judge = 1\n' }
+    assert.equal(flagged(unrouted), 1)
+  })
   test('the checkout routes every delete-effect credit through deleteHeld', () => {
     const root = new URL('..', import.meta.url).pathname
     assert.deepEqual(invariant.check(createRepoContext(root)), [])

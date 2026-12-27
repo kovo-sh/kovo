@@ -24,9 +24,9 @@
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { writeAccepted } from '../../protocol/wire-outcome.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
-import type { EvidenceView } from '../evidence-view/types.ts'
+import type { EvidenceView, ProtocolStateSealExchange } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { isRefusedExchange } from './canonical-refusal.ts'
 import {
   credentialFreeDenial,
@@ -119,13 +119,32 @@ const isOtherRequest = (f: FactExchange, reads: readonly FactExchange[]): boolea
 const sameResource = (a: FactExchange, b: FactExchange): boolean =>
   sameBasePath(a.pathAndQuery, b.pathAndQuery) && sameQueryReading(a.pathAndQuery, b.pathAndQuery)
 
-/** The headers that may select a resource: no browser-ambient one (`Origin`, a CSRF token), nor `Content-Type`. */
+/**
+ * RFC 9110 / RFC 7240 conditional and preference headers and the idempotency key: they say how one write is applied, never
+ * which resource it addresses (`recall-7833be7a19`).
+ */
+// @syntactic-regex: rfc RFC 9110 §13.1 preconditions, RFC 7240 `Prefer` and the `Idempotency-Key` field — closed set.
+const PER_WRITE_HEADERS: ReadonlySet<string> = new Set([
+  'if-match',
+  'if-none-match',
+  'if-modified-since',
+  'if-unmodified-since',
+  'prefer',
+  'idempotency-key',
+])
+
+/**
+ * The headers that may select a resource: no browser-ambient one (`Origin`, a CSRF token), no {@link PER_WRITE_HEADERS}
+ * one, nor `Content-Type`.
+ */
 const selectorPlane = (f: FactExchange): HeaderPlane => ({
   attestedAuthHeaders: f.attestedAuthHeaders,
   requestHeaders: Object.fromEntries(
     Object.entries(f.requestHeaders).filter(([name]) => {
       const lower = name.trim().toLowerCase()
-      return lower !== 'content-type' && !isBrowserAmbientHeader(lower)
+      return (
+        lower !== 'content-type' && !PER_WRITE_HEADERS.has(lower) && !isBrowserAmbientHeader(lower)
+      )
     }),
   ),
 })
@@ -215,11 +234,10 @@ function createdRowId(
   return fresh.length === 1 ? fresh[0]! : null
 }
 
-/**
- * The own ids of the sole outermost record of `root` when no list holds a record beside or above it (a list inside the
- * record never counts). `null` for a collection, for several records, for none, or when the walk was cut.
- */
-function singletonIds(root: unknown): readonly string[] | null {
+/** The own ids of each outermost record of `root`, and whether a list holds a record beside or above one (`null`: cut). */
+function outermostRecords(
+  root: unknown,
+): { readonly records: readonly (readonly string[])[]; readonly listed: boolean } | null {
   const records: (readonly string[])[] = []
   let listed = Array.isArray(root)
   const walked = walkJsonBounded(
@@ -237,8 +255,26 @@ function singletonIds(root: unknown): readonly string[] | null {
       },
     }),
   )
-  return walked.kind === 'complete' && !listed && records.length === 1 ? records[0]! : null
+  return walked.kind === 'complete' ? { records, listed } : null
 }
+
+/**
+ * The own ids of the sole outermost record of `root` when no list holds a record beside or above it (a list inside the
+ * record never counts). `null` for a collection, for several records, for none, or when the walk was cut.
+ */
+function singletonIds(root: unknown): readonly string[] | null {
+  const outer = outermostRecords(root)
+  return outer !== null && !outer.listed && outer.records.length === 1 ? outer.records[0]! : null
+}
+
+/**
+ * `w` may only add a row beside the credited one: a `POST` to a readback that lists records, after a refused probe whose
+ * answer names no created row ({@link createdRowId} cannot tell the rows apart then).
+ */
+const mayAddListedRow = (w: FactExchange, readback: FactExchange, probe: FactExchange): boolean =>
+  w.method === 'POST' &&
+  isRefusedExchange(probe) &&
+  (jsonReadingsOf(readback)?.some(r => outermostRecords(r)?.listed !== false) ?? false)
 
 /**
  * The probe replaced a singleton in place and minted it a new row id (`recall-0fb4689cf4`): a REST `PUT` to the
@@ -301,7 +337,7 @@ function itemPathOf(
  * neither the readback nor the probe sent may address a sibling, whatever its path, and never names it
  * ({@link sameResource}); nor does any write whose selector headers are neither's ({@link sameSelectorHeaders}). The id is
  * `targetId` as the wire spells it ({@link wireTargetId}). A write that adds another row beside the target never names it:
- * the create the probe ran, run again, or a `POST` to the item's collection.
+ * the create the probe ran, run again, or a `POST` to the item's collection ({@link mayAddListedRow} for a refused probe).
  * A `PUT` that replaced a singleton in place adds none, whatever row id it minted ({@link replacedInPlace}).
  */
 function writesReadbackTarget(
@@ -325,7 +361,7 @@ function writesReadbackTarget(
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
     const item = target === null ? null : itemPathOf(target, readback, probe)
     if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) {
-      if (!cited.some(c => sameResource(w, c))) return false
+      if (!cited.some(c => sameResource(w, c)) || mayAddListedRow(w, readback, probe)) return false
       const listsItem = item?.length === base.length + 1 && isPrefix(item, segmentsOf(probe))
       return !(w.method === 'POST' && listsItem)
     }
@@ -337,6 +373,19 @@ function writesReadbackTarget(
   if (!byArgument || target === null || !w.decodeSucceeded) return false
   return leafSpellings(w.args, target)?.has(target) === true
 }
+
+/**
+ * `w` may have put the object a delete `probe` removed back at `readback`'s own address: an accepted `PUT` / `POST` naming
+ * it ({@link writesReadbackTarget}). A `DELETE` never explains a served object, and a partial update of one shows it lived.
+ */
+export const recreatesTarget = (
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+  before: FactExchange,
+): boolean =>
+  (w.method === 'PUT' || w.method === 'POST') &&
+  writesReadbackTarget(w, readback, probe, before, null)
 
 /**
  * `later` is a request attested credential-free beside a credentialed `owner` that was answered not found, or refused in
@@ -413,5 +462,74 @@ export function transcriptWriteHeld(c: TranscriptWriteHeldClaim): boolean {
       isOtherRequest(later.fact, [c.readback, c.before]),
     stillShown: later => c.stillShown(later.fact, p.view, later.ref),
     writesTarget: x => writesReadbackTarget(x.fact, c.readback, c.probe, c.before, c.targetId),
+  })
+}
+
+/** The protocol-state oracles' claim: the cited arms, the rest of the round, and the caller's readings over its own arms. */
+export interface ProtocolStateWriteHeldClaim<X extends ProtocolStateSealExchange> {
+  readonly probe: X
+  readonly before: X
+  readonly readback: X
+  /** The round's control arms: they never end the window. */
+  readonly controls: readonly X[]
+  /** Every other exchange of the round (a cited arm may recur here). */
+  readonly transcript: readonly X[]
+  readonly neverOwnerRead: (later: X) => boolean
+  readonly stillShown: (later: X) => boolean
+  readonly writesTarget: (x: X) => boolean
+}
+
+/** `a` and `b` are one record of an exchange (`false` past a walk ceiling). */
+const sameRecord = (a: ProtocolStateSealExchange, b: ProtocolStateSealExchange): boolean => {
+  if (a === b) return true
+  const [x, y] = [boundedCanonicalJson(a), boundedCanonicalJson(b)]
+  return x.kind === 'ok' && y.kind === 'ok' && x.value === y.value
+}
+
+const PROTOCOL_STATE_EPOCH = Object.freeze({ id: 'protocol-state-write-held' })
+
+/**
+ * {@link writeHeld} over protocol-state arms sealed into one view (`false` when the seal refuses it or any arm, or when
+ * two different exchanges share an id: fail closed).
+ */
+export function protocolStateWriteHeld<X extends ProtocolStateSealExchange>(
+  c: ProtocolStateWriteHeldClaim<X>,
+): boolean {
+  const byId = new Map<string, X>()
+  for (const x of [c.probe, c.before, c.readback, ...c.controls, ...c.transcript]) {
+    const known = byId.get(x.exchangeId)
+    if (known !== undefined && !sameRecord(known, x)) return false
+    if (known === undefined) byId.set(x.exchangeId, x)
+  }
+  const exchanges = [...byId.values()]
+  let view: EvidenceView
+  try {
+    view = sealLiveEvidenceView({
+      kind: 'protocol_state_arms',
+      epoch: PROTOCOL_STATE_EPOCH,
+      custody: 'legacy_host_window',
+      exchanges,
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return false
+    throw err
+  }
+  const arms = new Map<string, { readonly ref: AttestedExchangeRef; readonly exchange: X }>()
+  for (const exchange of exchanges) {
+    const ref = view.ref(exchange.exchangeId)
+    if ('kind' in ref) return false
+    arms.set(exchange.exchangeId, { ref, exchange })
+  }
+  const armOf = (x: X) => arms.get(x.exchangeId)!
+  return writeHeld({
+    view,
+    window: [...arms.values()],
+    probe: armOf(c.probe),
+    before: armOf(c.before),
+    readback: armOf(c.readback),
+    controls: c.controls.map(x => armOf(x).ref),
+    neverOwnerRead: later => c.neverOwnerRead(later.exchange),
+    stillShown: later => c.stillShown(later.exchange),
+    writesTarget: x => c.writesTarget(x.exchange),
   })
 }
