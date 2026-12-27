@@ -20,7 +20,9 @@ import { isSubstantiveMetaKey } from '../kernel/fact-graph/predicates.ts'
 import {
   deRedactIdentityValue,
   isContentValue,
+  type LeafReading,
   leaves,
+  NO_LEAVES,
   normVal,
   objectFreeReadBindsVictim,
   TRIVIAL_VALUES,
@@ -208,8 +210,9 @@ const leafOf = (path: string): string =>
     .replace(/\[\d*\]/g, '')
     .split('.')
     .pop() ?? ''
-const served = (st: ImpactStep): string[] =>
-  isSuccessStatus(st.status) ? leaves(st.json).map(([, v]) => v) : []
+const servedLeaves = (st: ImpactStep): LeafReading =>
+  isSuccessStatus(st.status) ? leaves(st.json) : NO_LEAVES
+const valuesOf = (reading: LeafReading): string[] => reading.seen.map(([, v]) => v)
 const tenantsOf = (steps: readonly ImpactStep[]): string[] =>
   steps.flatMap(st => [...stepActorTenants(st.actor)])
 /** Request echo over the wire text (a repeated key echoes every copy); a lost body may echo anything (fail closed). */
@@ -227,6 +230,7 @@ function requestEchoes(st: ImpactStep): (value: string) => boolean {
 /**
  * Value-grounded victim set (no field names): victim handles + values served to a victim that no probe-principal or
  * anonymous control also got, minus own handle, topology tenants and echoes. `addressed`: the probe's path/body targets one.
+ * A non-victim control served past the walk budget may have got any value, so it leaves no value victim-only.
  */
 function victimValues(
   probe: ImpactStep,
@@ -236,86 +240,112 @@ function victimValues(
   const own = new Set([normVal(probe.actor.handle), ...tenantsOf(steps)]),
     seen = new Set<string>(),
     out = new Set<string>()
+  let sharedUnread = false
   for (const st of steps.filter(x => x !== probe)) {
     const text = st.json === undefined && isSuccessStatus(st.status) ? [normVal(st.body)] : []
     if (isVictim(st.actor))
-      for (const v of [normVal(st.actor.handle), ...served(st), ...text]) out.add(v)
-    else if (st.arm === 'control') for (const v of served(st)) seen.add(v)
+      for (const v of [normVal(st.actor.handle), ...valuesOf(servedLeaves(st)), ...text]) out.add(v)
+    else if (st.arm === 'control') {
+      const got = servedLeaves(st)
+      if (got.kind === 'exhausted') sharedUnread = true
+      for (const v of valuesOf(got)) seen.add(v)
+    }
   }
-  const only = [...out].filter(v => isContentValue(v) && !own.has(v) && !seen.has(v)),
+  const only = sharedUnread
+      ? []
+      : [...out].filter(v => isContentValue(v) && !own.has(v) && !seen.has(v)),
     echoes = requestEchoes(probe)
-  const tokensOf = (st: ImpactStep): string[] => {
+  const sentLeaves = (st: ImpactStep): LeafReading => {
     const b = wireRequestBody(st)
-    const sent = b.kind === 'json' ? leaves(b.value).map(([, v]) => v) : []
-    return [...(st.pathAndQuery ?? st.route ?? '').split(/[/?&=#;]/), ...sent].map(normVal)
+    return b.kind === 'json' ? leaves(b.value) : NO_LEAVES
   }
+  const tokensOf = (st: ImpactStep): string[] =>
+    [...(st.pathAndQuery ?? st.route ?? '').split(/[/?&=#;]/), ...valuesOf(sentLeaves(st))].map(
+      normVal,
+    )
   // H-P0-1: a token a victim's own request also carries (a collection segment such as a JSON:API `type`) is shared
   // route structure every principal sends, never a victim-only id the probe learned and addressed. C60: a victim body
-  // with no single reading may carry any token, so the probe addresses none.
+  // with no single reading, or past the walk budget, may carry any token, so the probe addresses none.
   const victimSteps = steps.filter(st => st !== probe && isVictim(st.actor))
   const victimSent = new Set(victimSteps.flatMap(tokensOf))
-  const victimUnread = victimSteps.some(st => !hasSingleReading(wireRequestBody(st)))
+  const victimUnread = victimSteps.some(
+    st => !hasSingleReading(wireRequestBody(st)) || sentLeaves(st).kind === 'exhausted',
+  )
   const tokens = new Set(victimUnread ? [] : tokensOf(probe).filter(v => !victimSent.has(v)))
   // R3-05: a JSON record that never carries the addressed value back (a cursor/filter naming a victim id) is own rows.
-  const got = probe.json && typeof probe.json === 'object' ? new Set(served(probe)) : null
+  const got =
+    probe.json && typeof probe.json === 'object' ? new Set(valuesOf(servedLeaves(probe))) : null
   return {
     values: new Set(only.filter(v => !echoes(v))),
     addressed: only.some(v => tokens.has(v) && (got === null || got.has(v))),
   }
 }
 
-/** RT-authz #6 (self-read): the record carries the probe persona's own handle value and no value bound to another persona. */
+/**
+ * RT-authz #6 (self-read): the record carries the probe persona's own handle value and no value bound to another persona.
+ * Past the walk budget the own handle may sit in the unseen remainder: the veto holds unless a foreign value was seen.
+ */
 export function probeOwnsServedRecord(probe: ImpactStep, steps: readonly ImpactStep[]): boolean {
   const me = isAnonymousActor(probe.actor) ? '' : normVal(probe.actor.handle),
-    got = leaves(probe.json).map(([, v]) => v)
+    reading = leaves(probe.json),
+    got = valuesOf(reading)
   const victim = victimValues(
     probe,
     steps,
     a => !isAnonymousActor(a) && normVal(a.handle) !== me,
   ).values
-  return me !== '' && got.includes(me) && !got.some(v => victim.has(v))
+  return (
+    me !== '' && (reading.kind === 'exhausted' || got.includes(me)) && !got.some(v => victim.has(v))
+  )
 }
 
-/** RT-authz #4: the record carries the probe's own tenant value and no other tenant (topology or own-tenant column) value. */
+/**
+ * RT-authz #4: the record carries the probe's own tenant value and no other tenant (topology or own-tenant column) value.
+ * Past the walk budget the own tenant may sit in the unseen remainder: the veto holds unless a foreign tenant was seen.
+ */
 export function responseScopedToOwnTenant(
   probe: ImpactStep,
   steps: readonly ImpactStep[],
   resourceTenant?: string | null,
 ): boolean {
   const own = stepActorTenants(probe.actor),
-    got = leaves(probe.json).map(([, v]) => v),
+    reading = leaves(probe.json),
+    got = valuesOf(reading),
     all = new Set([normVal(resourceTenant), ...tenantsOf(steps)])
   return (
-    got.some(v => own.has(v)) &&
+    own.size > 0 &&
+    (reading.kind === 'exhausted' || got.some(v => own.has(v))) &&
     !got.some(v => all.has(v) && !own.has(v)) &&
     [...tenantColumnValues(probe.json, own)].every(v => own.has(v))
   )
 }
 
-/** RT-authz #7: tenant-wide (non-principal) values: topology tenants, request echoes, values a peer/anonymous control got. */
+/**
+ * RT-authz #7: tenant-wide (non-principal) values: topology tenants, request echoes, values a peer/anonymous control got.
+ * Such a control served past the walk budget may have got any value, so every value reads tenant-wide.
+ */
 export function isTenantWideValue(
   probe: ImpactStep,
   steps: readonly ImpactStep[],
   resourceTenant?: string | null,
 ): (value: string) => boolean {
-  const echoes = requestEchoes(probe),
-    wide = new Set([
-      normVal(resourceTenant),
-      ...tenantsOf(steps),
-      ...steps.flatMap(st =>
+  const shared = steps
+    .filter(
+      st =>
         st !== probe &&
         st.arm === 'control' &&
-        (isAnonymousActor(st.actor) || stepActorsShareTenant(st.actor, probe.actor))
-          ? served(st)
-          : [],
-      ),
-    ])
+        (isAnonymousActor(st.actor) || stepActorsShareTenant(st.actor, probe.actor)),
+    )
+    .map(servedLeaves)
+  if (shared.some(got => got.kind === 'exhausted')) return () => true
+  const echoes = requestEchoes(probe),
+    wide = new Set([normVal(resourceTenant), ...tenantsOf(steps), ...shared.flatMap(valuesOf)])
   return value => wide.has(normVal(value)) || echoes(normVal(value))
 }
 
 /** Values at every index-free position holding one of `anchors` (a collection's tenant column, located by value). */
 export function tenantColumnValues(json: unknown, anchors: ReadonlySet<string>): Set<string> {
-  const flat = leaves(json),
+  const flat = leaves(json).seen,
     cols = new Set(flat.filter(([p, v]) => p.includes('[]') && anchors.has(v)).map(([p]) => p))
   return new Set(flat.filter(([p, v]) => cols.has(p) && !TRIVIAL_VALUES.has(v)).map(([, v]) => v))
 }
@@ -393,7 +423,7 @@ export function crossTenantReadBindsVictimRecord(
     isContentValue(v) && !echoes(v) && (values.has(v) || canary(v) || (addressed && !wide(v)))
   const bound =
     probe.json && typeof probe.json === 'object'
-      ? leaves(probe.json).some(([p, v]) => !structural(p) && binds(v))
+      ? leaves(probe.json).seen.some(([p, v]) => !structural(p) && binds(v))
       : binds(body) || [...values].some(v => v.length >= 4 && body.includes(v))
   return {
     bound,

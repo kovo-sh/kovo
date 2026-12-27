@@ -17,6 +17,7 @@ import { hasSubstantiveJson } from '../kernel/fact-graph/predicates.ts'
 import { repeatsJsonKey } from '../kernel/support/json-leaves.ts'
 import { stepRequestBody } from '../core/receipts/recorded-request-body.ts'
 import type { ActorIdentity, ImpactStep } from '../kernel/ir/oracle-invariants-types.ts'
+import { walkJsonLeavesBounded } from '../kernel/support/bounded-json-walk.ts'
 import { flattenJson } from '../kernel/support/origin-and-body-primitives.ts'
 
 /** Scalar wire leaves that never bind an owner: the empty string, `0`, and the JSON / JS literal names. */
@@ -40,11 +41,25 @@ export const isContentValue = (v: string): boolean =>
 export const normVal = (v: string | null | undefined): string =>
   deRedactIdentityValue((v ?? '').trim())
 
-/** De-redacted scalar leaf values of a JSON payload (`[[indexFreePath, value]]`). */
-export const leaves = (json: unknown): [string, string][] =>
-  json && typeof json === 'object'
-    ? [...flattenJson(json)].map(([p, v]) => [p.replace(/\[\d+\]/g, '[]'), normVal(v)])
-    : []
+/**
+ * De-redacted scalar leaves of a JSON payload (`[[indexFreePath, value]]`), every copy of a repeated path kept. A leaf in
+ * `seen` is on the wire whatever the `kind`; only a `complete` reading proves a value absent. A veto therefore reads
+ * `exhausted` (a walk past the registered budget) as "the unseen remainder may carry the counter-evidence".
+ */
+export interface LeafReading {
+  readonly kind: 'complete' | 'exhausted'
+  readonly seen: readonly (readonly [path: string, value: string])[]
+}
+export const NO_LEAVES: LeafReading = { kind: 'complete', seen: [] }
+export function leaves(json: unknown): LeafReading {
+  if (!json || typeof json !== 'object') return NO_LEAVES
+  const seen: [string, string][] = []
+  const walk = walkJsonLeavesBounded(json, leaf => {
+    seen.push([leaf.path.replace(/\[\d+\]/g, '[]'), normVal(String(leaf.value))])
+    return false
+  })
+  return { kind: walk.kind === 'exhausted' ? 'exhausted' : 'complete', seen }
+}
 
 const pathTokens = (text: string): string[] => text.split(/[/?&=#;]/).map(normVal)
 
@@ -72,15 +87,18 @@ function wireRequestPayload(step: ImpactStep): WireRequestPayload | null {
 
 /**
  * Every value an exchange carried on the wire (request path tokens and wire body, response JSON or text body); `null`
- * when the request body has no single reading, so it may have carried anything (fail closed).
+ * when the request body has no single reading or either JSON body runs past the walk budget, so it may have carried
+ * anything (fail closed).
  */
 function carried(step: ImpactStep): string[] | null {
   const req = wireRequestPayload(step)
   if (!req) return null
   const path = pathTokens(step.pathAndQuery ?? step.route ?? '')
   const text = step.json === undefined ? [normVal(step.body)] : []
-  const sent = req.kind === 'json' ? leaves(req.value).map(([, v]) => v) : pathTokens(req.text)
-  return [...path, ...text, ...sent, ...leaves(step.json).map(([, v]) => v)]
+  const form = req.kind === 'text' ? pathTokens(req.text) : []
+  const bodies = [leaves(req.kind === 'json' ? req.value : undefined), leaves(step.json)]
+  if (bodies.some(b => b.kind === 'exhausted')) return null
+  return [...path, ...text, ...form, ...bodies.flatMap(b => b.seen.map(([, v]) => v))]
 }
 
 /**
@@ -103,7 +121,7 @@ export function victimWrittenValues(args: {
     if (probeAt >= 0 && i >= probeAt) break
     const req = st !== probe && isVictim(st.actor) && isWrite(st) ? wireRequestPayload(st) : null
     if (req?.kind === 'json')
-      for (const [, v] of leaves(req.value)) if (isContentValue(v) && !prior.has(v)) out.add(v)
+      for (const [, v] of leaves(req.value).seen) if (isContentValue(v) && !prior.has(v)) out.add(v)
     const seen = carried(st)
     if (!seen) return new Set() // C60: an unreadable earlier body proves no value fresh
     for (const v of seen) prior.add(v)
