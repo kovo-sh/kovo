@@ -292,7 +292,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       start: (runId, signal, meter) => this.#start(runId, signal, meter),
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
       sizing: (runId, { s0, facts }, key, demand) =>
-        this.#rss.sizing(runId, adapter.memoryLimitOf(facts, key), serversOf(s0), {
+        this.#rss.sizing(runId, 'independent_boot', adapter.memoryLimitOf(facts, key), serversOf(s0), {
           ...demand,
           hostAvailableBytes: readHostAvailMemBytes(),
           hostCpus: availableParallelism(),
@@ -522,7 +522,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
         mountCache: this.#mountCache,
         openIngress: s => this.#adapter.ingress(runId, key, s),
         sampleRss: containers =>
-          this.#rss.sampleWithin(runId, lifetime, s =>
+          this.#rss.sampleWithin(runId, 'independent_boot', lifetime, s =>
             measureForkSetRss(this.#deps.docker, containers, s),
           ),
       })

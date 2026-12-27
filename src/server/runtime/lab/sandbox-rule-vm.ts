@@ -5,7 +5,8 @@
  *
  * Shapes the grammar exists to keep out (each fails a snapshot or its isolation):
  * - `memory-backend-file` with `readonly=on`: KVM cannot write its clock MSRs (`0x4b564d02` / `0x4b564d04`) into the
- *   guest's page and QEMU aborts; `share=on`: a clone's writes would reach the RAM file its siblings map.
+ *   guest's page and QEMU aborts; `share=on` on a restore: a clone's writes would reach the RAM file its siblings map.
+ *   Only a capture (no `-incoming`), which writes that file before any clone exists, may map it shared.
  * - `virtio-balloon` / `free-page-reporting`: they punch holes in the RAM file; `-virtfs`: a host directory in the guest.
  * - user networking without `restrict=on`, or a `hostfwd` off `127.0.0.1`: the guest reaches the internet, or the LAN
  *   reaches the guest.
@@ -197,7 +198,7 @@ const RAM_BACKEND_ROWS: readonly OptionRow[] = [
   one('id', exactly('memory backend id', VM_RAM_ID)),
   one('size', mebibytes('memory backend size')),
   one('mem-path', hostPath('memory backend file')),
-  one('share', exactly('memory backend share', 'off')),
+  one('share', exactly('memory backend share', 'off', 'on')),
 ]
 
 /** A qcow2 overlay whose backing image is named in the argv itself: a bare disk image can never pass for one. */
@@ -317,9 +318,9 @@ function checkQmp(value: string): void {
   ])
 }
 
-/** The `size=` of an already-checked `-object memory-backend-file`. */
-function backendSize(object: string): string | undefined {
-  const prefix = 'size='
+/** One option of an already-checked `-object memory-backend-file`. */
+function backendOption(object: string, key: 'size' | 'share'): string | undefined {
+  const prefix = `${key}=`
   return object
     .split(',')
     .find(field => field.startsWith(prefix))
@@ -357,8 +358,11 @@ export function assertSandboxRuleVmArgv(argv: readonly string[]): void {
     if (count !== 1) refuse(count === 0 ? 'missing_required' : 'repeated', `-device ${driver}`)
   }
   const ram = seen.get('-m')?.[0]
-  const backend = backendSize(seen.get('-object')?.[0] ?? '')
+  const object = seen.get('-object')?.[0] ?? ''
+  const backend = backendOption(object, 'size')
   if (ram !== backend)
     refuse('forbidden_value', `-m ${ram} does not match the memory backend's ${backend}`)
+  if (seen.has('-incoming') && backendOption(object, 'share') !== 'off')
+    refuse('forbidden_value', 'memory backend share "on" on a restore (only off)')
   admitted.publish({ by: 1 })
 }

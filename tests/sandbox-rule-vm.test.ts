@@ -32,6 +32,7 @@ const SPEC: VmMachineSpec = {
   shape: { cpus: 2, memoryMiB: 2048 },
   firmwareDir: `${ROOT}/usr/share/qemu`,
   ramFile: `${RUN}/ram`,
+  ramWrites: 'private',
   overlayDisk: `${RUN}/f1/disk.qcow2`,
   backingDisk: `${RUN}/base.qcow2`,
   qmpSocket: '/run/user/1000/kl-abc/qmp.sock',
@@ -112,6 +113,12 @@ describe('VM argv grammar', () => {
     refused(argvWith(`mem-path=${RUN}/ram`, 'mem-path=/tmp/ram'), 'forbidden_value', /\/tmp/)
     refused(argvWith('mem-path=/data/', 'mem-path=/data/../'), 'forbidden_value', /normalised/)
     refused(argvWith('size=2048M', 'size=1024M'), 'forbidden_value', /does not match/)
+  })
+
+  test('only a capture may write the RAM file its clones map', () => {
+    const written = { ...SPEC, ramWrites: 'to_file' } as const
+    assertSandboxRuleVmArgv(buildCanonicalVmArgv({ ...written, mode: 'capture' }).argv)
+    refused(buildCanonicalVmArgv(written).argv, 'forbidden_value', /share "on" on a restore/)
   })
 
   test('refuses balloon, free page reporting and host directory sharing', () => {

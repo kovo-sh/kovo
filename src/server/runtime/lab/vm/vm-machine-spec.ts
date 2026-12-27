@@ -32,8 +32,13 @@ export interface VmMachineSpec {
   readonly shape: VmMachineShape
   /** QEMU's data directory (SeaBIOS, option ROMs). */
   readonly firmwareDir: string
-  /** The RAM file; mapped private, so a guest never writes it. */
   readonly ramFile: string
+  /**
+   * `private`: guest writes stay in this VM (every clone). `to_file`: they land in {@link ramFile}, which is how a capture
+   * writes the template's RAM; `x-ignore-shared` leaves only such a mapping out of the migration stream, so a `private`
+   * capture would put all RAM in the stream and leave the file its clones map empty. The grammar refuses it on a restore.
+   */
+  readonly ramWrites: 'private' | 'to_file'
   readonly overlayDisk: string
   readonly backingDisk: string
   readonly qmpSocket: string
@@ -67,6 +72,10 @@ function deviceTopology(shape: VmMachineShape): readonly (readonly [string, stri
   ]
 }
 
+/** The device part of every VM of `shape`, as the running builder makes it. */
+export const topologyDigestOf = (shape: VmMachineShape): string =>
+  createHash('sha256').update(JSON.stringify(deviceTopology(shape))).digest('hex')
+
 export function buildCanonicalVmArgv(spec: VmMachineSpec): CanonicalVmArgv {
   const topology = deviceTopology(spec.shape)
   const relay = [...spec.socat.argv, '-'].join(' ')
@@ -85,7 +94,7 @@ export function buildCanonicalVmArgv(spec: VmMachineSpec): CanonicalVmArgv {
   ]
   const ram = [
     `memory-backend-file,id=${VM_RAM_ID},size=${spec.shape.memoryMiB}M`,
-    `mem-path=${spec.ramFile},share=off`,
+    `mem-path=${spec.ramFile},share=${spec.ramWrites === 'to_file' ? 'on' : 'off'}`,
   ]
   return {
     argv: [
@@ -99,6 +108,6 @@ export function buildCanonicalVmArgv(spec: VmMachineSpec): CanonicalVmArgv {
       ...['-display', 'none', '-pidfile', spec.pidfile, '-daemonize'],
       ...(spec.mode === 'restore' ? ['-incoming', 'defer'] : []),
     ],
-    topologyDigest: createHash('sha256').update(JSON.stringify(topology)).digest('hex'),
+    topologyDigest: topologyDigestOf(spec.shape),
   }
 }

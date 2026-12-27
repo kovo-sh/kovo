@@ -1,0 +1,309 @@
+/**
+ * One snapshot-fork guest as the host holds it (`layer: runtime`), shared by the template builder and the clone
+ * materializer: its pre-spawn custody, its QEMU process, its QMP session, and the container engine running inside it.
+ *
+ * - Custody: the VM is claimed in the run's crash record before its directories or any pid exist. QEMU carries the
+ *   `vmToken` on its command line and every `guestfwd` relay the socket directory, so teardown finds each process by name,
+ *   removes the directories only once none is left, and otherwise keeps the claim for recovery.
+ * - Engine (Seam Edge `E7`): the guest's `docker.sock` is a `0600` host socket. Whatever runs over it carries its
+ *   `guest` {@link EngineEndpoint}, so no host lookup mistakes a guest container for one of the host's.
+ */
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { connect } from 'node:net'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qmp.mjs'
+import { RunScope } from '../../../core/fx/run-scope.ts'
+import type { TeardownHost } from '../../../core/fx/run-scope.ts'
+import type { EngineEndpoint } from '../../../core/ports/engine-endpoint.ts'
+import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../../../run-safety-budgets.ts'
+import { listenDisposableStream, spawnDisposable } from '../../disposable-handles.ts'
+import { LAB_VM_DIR_PREFIX } from '../../sandbox/container-supervisor-contract.ts'
+import type { RunArtifact } from '../../sandbox/container-supervisor-contract.ts'
+import {
+  PROC_VM_PROCESSES,
+  VM_EXIT_POLL_MS,
+  killVmGroup,
+} from '../../sandbox/container-supervisor-reaper.ts'
+import type { ContainerSupervisor } from '../../sandbox/container-supervisor.ts'
+import { runEngineArgv } from '../container-engine-runner.ts'
+import type { DbPlantExecutor } from '../db-plant.ts'
+import { createLabDbExecutor } from '../db-plant-read-session.ts'
+import type { VmGuestDockerRunner } from '../lab-cgroup-resolver.ts'
+import { assertSandboxRuleVmArgv, assertVmHostPath } from '../sandbox-rule-vm.ts'
+import { openCorrelatedQmpSession } from './qmp-session.ts'
+import type { QmpLiveSession, QmpResult } from './qmp-session.ts'
+import type { HostVmCapability } from './vm-capability.ts'
+import type { VmCloneRelays } from './vm-clone-relays.ts'
+import { forwardVmGuestDockerSocket, vmGuestDockerRunner } from './vm-guest-agent.ts'
+import type { VmGuestAgentTarget } from './vm-guest-agent.ts'
+import { buildCanonicalVmArgv } from './vm-machine-spec.ts'
+import type { VmLauncher, VmMachineShape, VmMachineSpec } from './vm-machine-spec.ts'
+
+export type KvmSnapshotHost = Extract<HostVmCapability, { readonly kind: 'kvm_snapshot' }>
+
+/** The run ledger's write side: a claim precedes what it names, a release follows its removal. */
+export type VmCustody = Pick<ContainerSupervisor, 'claimArtifact' | 'releaseArtifact'>
+
+/** What the guest image fixes: its hardware, the ports its agent and app listen on, and the agent's key. */
+export interface VmGuestContract {
+  readonly shape: VmMachineShape
+  readonly agentPort: number
+  readonly agentKey: Buffer
+  readonly appPort: number
+}
+
+/** Binds the host streams of one VM (`openCloneRelays` over the run's services). */
+export type VmRelayOpener = (vm: {
+  readonly forkId: string
+  readonly socketBaseDir: string
+  readonly overlayDir: string
+}) => Promise<VmCloneRelays>
+
+/** Everything a guest VM of one run needs from its host. */
+export interface VmHostPorts {
+  readonly runId: string
+  readonly host: KvmSnapshotHost
+  readonly custody: VmCustody
+  /** Disk-backed: RAM files and disks live here (never `/tmp`). */
+  readonly scratchBaseDir: string
+  /** Short (`sun_path`), e.g. `$XDG_RUNTIME_DIR`. */
+  readonly socketBaseDir: string
+  readonly openRelays: VmRelayOpener
+  readonly env: NodeJS.ProcessEnv
+}
+
+/** No VM snapshot for this fork, and why: the caller boots a cold Docker fork instead. */
+export interface ColdDockerFallback {
+  readonly kind: 'cold_docker_only'
+  readonly detail: string
+}
+
+export const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** A `kovo-lab-vm-*` path under `base`: the only names recovery deletes. */
+export const labVmDir = (base: string, name: string): string =>
+  assertVmHostPath(join(base, `${LAB_VM_DIR_PREFIX}${name}`), 'VM scratch dir')
+
+/** Run a host tool to its end; a non-zero exit rejects with its stderr. */
+export async function runHostTool(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<void> {
+  signal.throwIfAborted()
+  const [program = '', ...args] = argv
+  await using scope = new RunScope(signal)
+  const { child } = spawnDisposable(scope, program, args, {
+    env,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  })
+  const stderr: Buffer[] = []
+  child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk))
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason as Error)
+    signal.addEventListener('abort', onAbort, { once: true })
+    child.once('error', reject)
+    child.once('close', (code, killedBy) => {
+      signal.removeEventListener('abort', onAbort)
+      const detail = Buffer.concat(stderr).toString('utf8').trim()
+      if (code === 0) resolve()
+      else reject(new Error(`${program} ended with ${code ?? killedBy}: ${detail}`))
+    })
+  })
+}
+
+// ---- Custody ----
+
+type VmCloneArtifact = Extract<RunArtifact, { readonly kind: 'vm_clone' }>
+
+const carries = (cmdline: string, vm: VmCloneArtifact): string | undefined =>
+  [vm.vmToken, vm.socketDir].find(name => cmdline.includes(name))
+
+const vmPids = (vm: VmCloneArtifact): number[] =>
+  PROC_VM_PROCESSES.pids().filter(
+    pid => carries(PROC_VM_PROCESSES.cmdline(pid), vm) !== undefined,
+  )
+
+/** SIGKILL every process of the VM until none is left; throws when one outlives the removal bound. */
+async function killVm(vm: VmCloneArtifact): Promise<void> {
+  const pidNs = PROC_VM_PROCESSES.identity(process.pid)?.pidNs
+  if (typeof pidNs !== 'string') throw new Error('VM teardown needs a readable pid namespace')
+  const deadlineAtMs = Date.now() + LAB_CONTAINER_RM_TIMEOUT_MS
+  for (;;) {
+    const live = vmPids(vm)
+    if (live.length === 0) return
+    if (Date.now() >= deadlineAtMs)
+      throw new Error(`VM ${vm.vmToken}: pids ${live.join(', ')} still run after SIGKILL`)
+    for (const pid of live) {
+      const name = carries(PROC_VM_PROCESSES.cmdline(pid), vm)
+      if (name !== undefined) killVmGroup(PROC_VM_PROCESSES, pid, name, pidNs)
+    }
+    await delay(VM_EXIT_POLL_MS)
+  }
+}
+
+/** Wait until the VM's processes ended by themselves (after `quit`: QEMU flushes its disk before it exits). */
+export async function awaitVmExit(vm: VmCloneArtifact, signal: AbortSignal): Promise<void> {
+  while (vmPids(vm).length > 0) await delay(VM_EXIT_POLL_MS, undefined, { signal })
+}
+
+/** Claim one VM and create its directories; `scope` ends every process of it, removes them, then drops the claim. */
+export function claimVm(
+  scope: TeardownHost,
+  ports: Pick<VmHostPorts, 'runId' | 'custody' | 'scratchBaseDir' | 'socketBaseDir'>,
+  claimScope: string,
+): VmCloneArtifact {
+  const { runId, custody } = ports
+  const vmToken = randomBytes(16).toString('hex')
+  const vm: VmCloneArtifact = {
+    ...{ kind: 'vm_clone', vmToken, scope: claimScope },
+    overlayDir: labVmDir(ports.scratchBaseDir, vmToken),
+    socketDir: labVmDir(ports.socketBaseDir, randomBytes(4).toString('hex')),
+  }
+  custody.claimArtifact(runId, vm)
+  scope.defer(async () => {
+    await killVm(vm)
+    for (const dir of [vm.overlayDir, vm.socketDir]) rmSync(dir, { recursive: true, force: true })
+    custody.releaseArtifact(runId, vm, 'removed')
+  })
+  for (const dir of [vm.overlayDir, vm.socketDir]) mkdirSync(dir, { mode: 0o700 })
+  return vm
+}
+
+// ---- Process ----
+
+/** Free loopback ports, one per guest port; QEMU refuses to start when another process takes one first. */
+async function reserveLoopbackPorts(count: number): Promise<readonly number[]> {
+  await using scope = new RunScope()
+  const ports: number[] = []
+  for (let i = 0; i < count; i += 1) {
+    const listener = await listenDisposableStream(scope, socket => socket.destroy(), {})
+    if (listener.kind === 'tcp') ports.push(listener.port)
+  }
+  return ports
+}
+
+export interface LaunchedVm {
+  readonly pid: number
+  readonly qmp: QmpLiveSession
+  readonly agent: VmGuestAgentTarget
+  /** The loopback port of the guest's app. */
+  readonly appHostPort: number
+  readonly topologyDigest: string
+}
+
+/** Start the claimed VM's QEMU and negotiate QMP. The claim's teardown ends the process. */
+export async function launchVm(
+  scope: TeardownHost,
+  input: {
+    readonly host: KvmSnapshotHost
+    readonly vm: VmCloneArtifact
+    readonly guest: VmGuestContract
+    readonly relays: VmCloneRelays
+    readonly machine: Pick<
+      VmMachineSpec,
+      'mode' | 'ramFile' | 'ramWrites' | 'overlayDisk' | 'backingDisk' | 'generationId'
+    >
+    readonly signal: AbortSignal
+  },
+): Promise<LaunchedVm> {
+  const { host, vm, guest, relays, signal } = input
+  const [agentHostPort = 0, appHostPort = 0] = await reserveLoopbackPorts(2)
+  const pidfile = join(vm.overlayDir, 'vm.pid')
+  const qmpSocket = join(relays.socketDir, 'qmp.sock')
+  const { argv, topologyDigest } = buildCanonicalVmArgv({
+    ...input.machine,
+    ...{ shape: guest.shape, firmwareDir: host.firmwareDir, socat: host.socat },
+    ...{ qmpSocket, pidfile, guestForwards: relays.guestForwards },
+    hostForwards: [
+      { hostPort: agentHostPort, guestPort: guest.agentPort },
+      { hostPort: appHostPort, guestPort: guest.appPort },
+    ],
+  })
+  assertSandboxRuleVmArgv(argv)
+  await runHostTool([...host.qemu.argv, ...argv], { ...host.qemu.env }, signal)
+  const pid = Number(readFileSync(pidfile, 'utf8').trim())
+  const socket = connect({ path: qmpSocket })
+  const opened = await openCorrelatedQmpSession(socket, { replyTimeoutMs: QMP_REPLY_TIMEOUT_MS })
+  if (opened.kind === 'error') {
+    socket.destroy()
+    throw new Error(`QMP: ${opened.reason}`)
+  }
+  scope.defer(() => opened.session.close())
+  const agent = { hostPort: agentHostPort, key: guest.agentKey }
+  return { pid, qmp: opened.session, agent, appHostPort, topologyDigest }
+}
+
+/** The value of a QMP step that has to succeed. */
+export function qmpValue(what: string, result: QmpResult): unknown {
+  if (result.kind === 'error') throw new Error(`QMP ${what}: ${result.reason}`)
+  return result.value
+}
+
+/** Create `path` as a qcow2 overlay of `backing`. */
+export async function createOverlayDisk(
+  qemuImg: VmLauncher,
+  paths: { readonly path: string; readonly backing: string },
+  signal: AbortSignal,
+): Promise<void> {
+  const [path, backing] = [paths.path, paths.backing].map(p => assertVmHostPath(p, 'overlay disk'))
+  const argv = ['create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', String(backing), String(path)]
+  await runHostTool([...qemuImg.argv, ...argv], { ...qemuImg.env }, signal)
+}
+
+// ---- Engine ----
+
+type GuestEngineEndpoint = Extract<EngineEndpoint, { readonly kind: 'guest' }>
+
+export interface VmGuestEngine {
+  readonly endpoint: GuestEngineEndpoint
+  readonly docker: VmGuestDockerRunner
+  /** The CLI environment that reaches this engine and no other. */
+  readonly env: NodeJS.ProcessEnv
+  /** Aborts when the guest goes away. */
+  readonly lifetime: AbortSignal
+}
+
+/** Serve the guest's engine on a `0600` socket in `socketDir` until `scope` ends. */
+export async function openGuestEngine(
+  scope: RunScope,
+  input: {
+    readonly cloneId: string
+    readonly agent: VmGuestAgentTarget
+    readonly socketDir: string
+    readonly env: NodeJS.ProcessEnv
+  },
+): Promise<VmGuestEngine> {
+  const { cloneId, agent, env: base } = input
+  const engineSocketPath = join(input.socketDir, 'docker.sock')
+  await forwardVmGuestDockerSocket(scope, {
+    ...{ target: agent, socketPath: engineSocketPath, signal: scope.signal },
+    onRefused: err => {
+      if (!scope.signal.aborted)
+        console.warn(`[lab] VM ${cloneId}: guest engine connection refused: ${errorText(err)}`)
+    },
+  })
+  const env = { ...base, DOCKER_HOST: `unix://${engineSocketPath}` }
+  const lifetime = scope.signal
+  const docker = vmGuestDockerRunner(
+    (args, signal, role = 'lab') =>
+      runEngineArgv(
+        args,
+        signal === undefined ? lifetime : AbortSignal.any([signal, lifetime]),
+        role,
+        env,
+      ),
+    cloneId,
+  )
+  return { endpoint: { kind: 'guest', cloneId, engineSocketPath }, docker, env, lifetime }
+}
+
+/** A DB executor whose containers are the guest's: its endpoint travels with it. */
+export type GuestDbExecutor = DbPlantExecutor & { readonly endpoint: GuestEngineEndpoint }
+
+/** The lab's DB executor over the guest engine; every session ends with the guest. */
+export function createGuestDbExecutor(engine: VmGuestEngine): GuestDbExecutor {
+  return { ...createLabDbExecutor(engine.env, engine.lifetime), endpoint: engine.endpoint }
+}

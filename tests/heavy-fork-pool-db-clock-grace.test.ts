@@ -52,7 +52,7 @@ function sizings(t: TestContext): LabForkStandbySized[] {
 describe('1. standby depth of a heavy fork set', () => {
   const heavy = async (): Promise<LabForkRssLedger> => {
     const ledger = new LabForkRssLedger(() => {})
-    await ledger.sample('run-a', async () => ({ kind: 'measured', bytes: 4.5 * GIB }))
+    await ledger.sample('run-a', 'independent_boot', async () => ({ kind: 'measured', bytes: 4.5 * GIB }))
     return ledger
   }
   const busy = {
@@ -64,8 +64,8 @@ describe('1. standby depth of a heavy fork set', () => {
     const seen = sizings(t)
     const ledger = await heavy()
     const load = { ...busy, hostAvailableBytes: 48 * GIB }
-    assert.equal(ledger.sizing('run-a', '8g', NO_SERVERS, load).depth, 3)
-    assert.equal(ledger.sizing('run-a', '8g', NO_SERVERS, load).depth, 3)
+    assert.equal(ledger.sizing('run-a', 'independent_boot', '8g', NO_SERVERS, load).depth, 3)
+    assert.equal(ledger.sizing('run-a', 'independent_boot', '8g', NO_SERVERS, load).depth, 3)
     assert.equal(seen.length, 1, 'an unchanged sizing is reported once')
     const { runId, forkMemory, forkMemoryBytes, depth, wanted, poolBytes } = seen[0]!
     assert.deepEqual(
@@ -82,7 +82,7 @@ describe('1. standby depth of a heavy fork set', () => {
     t.mock.method(console, 'warn', (line: string) => void warned.push(line))
     const ledger = await heavy()
     const depthAt = (hostGib: number, stocked = 0): number =>
-      ledger.sizing('run-a', '8g', NO_SERVERS, {
+      ledger.sizing('run-a', 'independent_boot', '8g', NO_SERVERS, {
         ...{ ...busy, stocked },
         hostAvailableBytes: hostGib * GIB,
       }).depth

@@ -225,26 +225,26 @@ test('measured RSS sizes standby depth instead of the cgroup limit, and falls ba
   const demand = { armed: true, waiting: 0, activeNonIdle: 3, arrivalsInFastestBootWindow: 0 }
   const host = { hostAvailableBytes: 16 * GIB, hostCpus: 8, forkCpus: 1 }
   const load = { ...demand, stocked: 0, launching: 0, ...host }
-  const estimate = ledger.forkMemoryBytes('run-1', '4g', none)
+  const estimate = ledger.forkMemoryBytes('run-1', 'independent_boot', '4g', none)
   assert.equal(estimate, 4 * GIB) // limit-only until a fork set is measured
   assert.equal(resolveLabForkStandbyDepth({ ...load, forkMemoryBytes: estimate }).depth, 2)
 
   const docker = engine([['stats --no-stream --no-trunc --format', stats]])
-  ledger.sample('run-1', () => measureForkSetRss(docker.run, set, NO_SIGNAL))
-  ledger.sample('run-1', async () => ({ kind: 'measured', bytes: 100 * 1024 ** 2 }))
+  ledger.sample('run-1', 'independent_boot', () => measureForkSetRss(docker.run, set, NO_SIGNAL))
+  ledger.sample('run-1', 'independent_boot', async () => ({ kind: 'measured', bytes: 100 * 1024 ** 2 }))
   await ledger.drop('run-2') // another run's drop never touches run-1
   await new Promise(resolve => setImmediate(resolve))
-  const measured = ledger.forkMemoryBytes('run-1', '4g', none)
+  const measured = ledger.forkMemoryBytes('run-1', 'independent_boot', '4g', none)
   assert.equal(measured, 400 * 1024 ** 2) // the run's peak, never the lighter later sample
   assert.equal(resolveLabForkStandbyDepth({ ...load, forkMemoryBytes: measured }).depth, 3)
   assertSandboxRuleArgv(docker.calls[0] ?? [], 'lab')
   assert.deepEqual(docker.calls[0]?.slice(-3), set)
 
-  ledger.sample('run-1', async () => {
+  ledger.sample('run-1', 'independent_boot', async () => {
     throw new Error('stats endpoint refused')
   })
   await ledger.drop('run-1')
-  assert.equal(ledger.forkMemoryBytes('run-1', '4g', none), 4 * GIB)
+  assert.equal(ledger.forkMemoryBytes('run-1', 'independent_boot', '4g', none), 4 * GIB)
   assert.throws(() => assertSandboxRuleArgv(['stats', 'kovo-lab-fork-a'], 'lab'), /no-stream/)
 })
 
