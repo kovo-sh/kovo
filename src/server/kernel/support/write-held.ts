@@ -17,8 +17,9 @@
  *
  * Three readings of the later exchanges keep a held write: an attested credential-free read that was refused or not
  * found is no owner read (`recall-f583d96df3`); a `DELETE` of the row the probe created names the collection's changed
- * row, whatever `targetId` the caller binds (`recall-8125dee99c`); ids compare through the kernel's one identity fold,
- * as a caller may pass a lowercased hint (`recall-6ec41630fd`).
+ * row, whatever `targetId` the caller binds (`recall-8125dee99c`); a caller may pass a lowercased hint, so the id is the
+ * one raw spelling of it the round's own requests carry (`recall-6ec41630fd`). A later write must name that spelling
+ * exactly: ids are case-sensitive, and a sibling that differs only in letter case is another object.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { writeAccepted } from '../../protocol/wire-outcome.ts'
@@ -109,19 +110,37 @@ const isOtherRequest = (f: FactExchange, reads: readonly FactExchange[]): boolea
 const segmentsOf = (f: FactExchange): readonly string[] =>
   (f.pathAndQuery.split('?', 1)[0] ?? '').split('/').filter(Boolean)
 
-/** Whether some scalar leaf of `root` is `id` under the one identity fold (`unread`: the walk passed its ceiling). */
-function leafNaming(root: unknown, id: string): 'named' | 'absent' | 'unread' {
+/** Every raw spelling under which a scalar leaf of `root` is `id` by the identity fold (`null`: the walk was cut). */
+function leafSpellings(root: unknown, id: string): ReadonlySet<string> | null {
   const want = foldIdentityText(id)
-  if (want === null) return 'unread'
-  let hit = false
+  if (want === null) return null
+  const found = new Set<string>()
   const walked = walkJsonBounded(
     root,
     leafVisitor(v => {
-      if (foldIdentityText(String(v)) === want) hit = true
+      if (foldIdentityText(String(v)) === want) found.add(String(v))
     }),
   )
-  if (walked.kind !== 'complete') return 'unread'
-  return hit ? 'named' : 'absent'
+  return walked.kind === 'complete' ? found : null
+}
+
+/**
+ * The target's id as the wire spells it: the sole spelling of `hint` among the probe's path segments and decoded
+ * arguments, else among the readback request's. `null` (no later write provably names it) when neither carries it, when
+ * one carries several, or when its arguments are unreadable.
+ */
+function wireTargetId(
+  hint: string | null,
+  probe: FactExchange,
+  readback: FactExchange,
+): string | null {
+  if (hint === null) return null
+  for (const f of [probe, readback]) {
+    const spellings = leafSpellings([segmentsOf(f), f.args], hint)
+    if (spellings === null || spellings.size > 1) return null
+    for (const only of spellings) return only
+  }
+  return null
 }
 
 /** Every sealed JSON reading of `f`'s response (both of a repeated key); `null` when cut, or when `f` served no JSON. */
@@ -134,7 +153,7 @@ function jsonReadingsOf(f: FactExchange): readonly unknown[] | null {
 /**
  * The one row the probe created, as the wire names it: the sole own id of the outermost records of the probe's response
  * (an object nested in a record, such as its parent, never counts) that the readback shows and the read before the probe
- * does not hold anywhere. `null` when any of the three is unreadable, or when no id or several qualify.
+ * does not hold anywhere, in any letter case. `null` when any of the three is unreadable, or when no id or several qualify.
  */
 function createdRowId(
   probe: FactExchange,
@@ -156,8 +175,8 @@ function createdRowId(
   if (!made.every(r => walkJsonBounded(r, ownIds).kind === 'complete')) return null
   const fresh = [...ids].filter(
     id =>
-      was.every(r => leafNaming(r, id) === 'absent') &&
-      now.every(r => leafNaming(r, id) === 'named'),
+      was.every(r => leafSpellings(r, id)?.size === 0) &&
+      now.every(r => leafSpellings(r, id)?.has(id) === true),
   )
   return fresh.length === 1 ? fresh[0]! : null
 }
@@ -181,9 +200,9 @@ function deletesCreatedRow(
 
 /**
  * `w` is an accepted write naming `readback`'s object: the readback's own REST path, an item path below it that the
- * probe wrote or that names `targetId` there (never a sub-resource of the object itself), a `DELETE` of the row the
- * probe created, or `targetId` as an argument of the probe's own operation or of a non-REST call (one endpoint names
- * every object).
+ * probe wrote or that names the target's id there (never a sub-resource of the object itself), a `DELETE` of the row the
+ * probe created, or that id as an argument of the probe's own operation or of a non-REST call (one endpoint names
+ * every object). The id is `targetId` as the wire spells it ({@link wireTargetId}).
  */
 function writesReadbackTarget(
   w: FactExchange,
@@ -195,20 +214,19 @@ function writesReadbackTarget(
   if (w.isReadOperation || w.origin !== readback.origin || w.transport !== readback.transport)
     return false
   if (writeAccepted(w).kind === 'not_accepted' || w.hasTypedDenialError) return false
+  const target = wireTargetId(targetId, probe, readback)
   if (w.transport === 'rest') {
     if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) return true
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
     const below = base.every((segment, i) => at[i] === segment)
     if (below && sameBasePath(w.pathAndQuery, probe.pathAndQuery)) return true
-    const target = foldIdentityText(targetId)
-    const names = (segment: string): boolean => foldIdentityText(segment) === target
-    if (below && target !== null && at.slice(base.length).some(names)) return true
+    if (below && target !== null && at.slice(base.length).includes(target)) return true
     if (deletesCreatedRow(w, readback, probe, before)) return true
   }
   const probesOperation = bindEvidence([operationRequirement(probe, w)]).bound
   const byArgument = w.transport !== 'rest' || probesOperation
-  if (!byArgument || targetId === null || !w.decodeSucceeded) return false
-  return leafNaming(w.args, targetId) === 'named'
+  if (!byArgument || target === null || !w.decodeSucceeded) return false
+  return leafSpellings(w.args, target)?.has(target) === true
 }
 
 /**
