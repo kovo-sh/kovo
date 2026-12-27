@@ -150,11 +150,12 @@ export function roundHopAutoReauth(
   if (round.freshSessions.has(hop.persona))
     return { kind: 'disabled', counter: 'coding_prove.fresh_session.auto_reauth_disabled' }
   if (!hop.onFork) return { kind: 'broker' }
-  const probe = round.exchanges.find(e => e.roleTag === 'probe')
+  // Before the probe is recorded nothing it caused can be masked; a round with several rejects as ambiguous anyway.
+  const slot = probeSlotOf(round.exchanges)
+  if (slot.kind !== 'one') return { kind: 'broker' }
   const wasAlive = round.exchanges.some(
     e =>
-      probe !== undefined &&
-      e.seq < probe.seq &&
+      e.seq < slot.probe.seq &&
       e.actorPersona === hop.persona &&
       round.forkedIds.has(e.exchangeId) &&
       wasServed(e),

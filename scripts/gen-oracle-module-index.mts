@@ -541,11 +541,7 @@ export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex):
     ),
     ...candidates.flatMap(c =>
       importLines(
-        [
-          `canSettle as ${c.id}_can_settle`,
-          `roleSlots as ${c.id}_role_slots`,
-          ...modeBinding(c),
-        ],
+        [`canSettle as ${c.id}_can_settle`, `roleSlots as ${c.id}_role_slots`, ...modeBinding(c)],
         `./${c.id}${CANDIDATE_SUFFIX}`,
       ),
     ),

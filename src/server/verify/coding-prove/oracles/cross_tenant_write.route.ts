@@ -82,13 +82,13 @@ await kovo.http('anonymous', '/fixture-a/items/' + id)`,
 /**
  * Universal `kovo-run --prove` candidate (auto): a state-changing probe (a `DELETE` settles in mode `delete`) in a round
  * with a foreign-tenant actor or an equal-rank same-tenant object owner; `witness: { kind: 'secondary_fk' }` opts in a
- * shared-FK write. A round whose mints name a non-AuthZ claim alone is never one, nor is one watching an OOB canary
- * (`egress_exfil`).
+ * shared-FK write. A round whose mints name a non-AuthZ claim alone is never one, nor is an unwitnessed one watching an
+ * OOB canary (`egress_exfil`, which takes no witness).
  */
 export const canSettle: RouteCanSettle = f =>
-  ((unwitnessed(f) && !singleTenantRound(f)) || witnessedOnly(f, 'secondary_fk')) &&
+  ((unwitnessed(f) && !singleTenantRound(f) && !minted(f, 'oobCanary')) ||
+    witnessedOnly(f, 'secondary_fk')) &&
   !hasExclusiveNonAuthzMint(f) &&
-  !minted(f, 'oobCanary') &&
   singleProbe(f)?.read === false
 
 /**

@@ -1,7 +1,13 @@
 /** The `signed_url_upload_policy` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { singleProbe, soleArm, unwitnessed, wasServed, type SealedRoundFacts } from '../prove-sealed-round-facts.ts'
+import {
+  singleProbe,
+  soleArm,
+  unwitnessed,
+  wasServed,
+  type SealedRoundFacts,
+} from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },

@@ -189,41 +189,17 @@ export type RoundHoldPlan = 'by_claim' | 'exclusive_burst'
 
 const BURST_CLAIM: IsolationClaim = Object.freeze({ kind: 'quiet_window', hold: 'exclusive_burst' })
 
-/** The host rejects of a window that any other exchange to the origin voids, a read included. */
-const BURST_WINDOW_REJECTS: ReadonlySet<string> = new Set([
-  'foreign_exchange_in_burst_window',
-  'stated_limit_foreign_in_window',
-])
-
 /**
- * Whether `result` (or any candidate of its universal set) rejected over an exchange inside its burst window, and one the
- * round never sent did reach the target origin while the round's own exchanges were on the wire. A script that wrote its own request
- * into the window would only do it again, so that round is never replayed.
+ * Whether an exchange the round never sent voided a burst window of its rejected settlement (the settlement that found it
+ * names it on the round). A script that wrote its own request into the window would only do it again: never replayed.
  */
-export function burstContaminatedBy(
-  core: Pick<ProveHostCore, 'evidence' | 'targetOrigin'>,
-  state: Pick<RoundState, 'exchanges'>,
-  result: RoundExecutionResult,
-): boolean {
-  const rejects = result.witness?.kind === 'unconfirmed' ? result.witness.rejects : [result]
-  if (result.confirmed || !rejects.some(r => BURST_WINDOW_REJECTS.has(r.reasonCode ?? '')))
-    return false
-  const factLog = evidenceFactLog(core.evidence)
-  if (!factLog) return false
-  const own = new Set(state.exchanges.map(e => e.exchangeId))
-  const spanOf = (id: string): { readonly from: number; readonly to: number } | null => {
-    const w = factLog.getExchangeTiming(id)
-    return w?.kind === 'windowed' ? { from: w.startedAtMs, to: w.endedAtMs } : null
-  }
-  const spans = [...own].flatMap(id => spanOf(id) ?? [])
-  const from = Math.min(...spans.map(s => s.from))
-  const to = Math.max(...spans.map(s => s.to))
-  return factLog.orderedExchanges().some(f => {
-    if (own.has(f.exchangeId) || f.origin !== core.targetOrigin) return false
-    const span = spanOf(f.exchangeId)
-    return span === null || (span.from <= to && span.to >= from)
-  })
-}
+export const burstContaminatedBy = (
+  state: Pick<RoundState, 'burstIntruder' | 'exchanges'>,
+  result: Pick<RoundExecutionResult, 'confirmed'>,
+): boolean =>
+  !result.confirmed &&
+  state.burstIntruder !== null &&
+  !state.exchanges.some(e => e.exchangeId === state.burstIntruder)
 
 /**
  * Round open (C96 M3 SC-1): arm the round's exclusive target-origin quiet window WITHOUT touching the barrier. The

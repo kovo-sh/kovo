@@ -1,7 +1,13 @@
 /** The `forced_session_invalidation` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { sameTarget, soleArm, unwitnessed, wasDenied, wasServed } from '../prove-sealed-round-facts.ts'
+import {
+  sameTarget,
+  soleArm,
+  unwitnessed,
+  wasDenied,
+  wasServed,
+} from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   personas: 'any',

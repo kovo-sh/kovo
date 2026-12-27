@@ -1,7 +1,13 @@
 /** The `egress_exfil` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
-import { minted, singleProbe, soleArm, unwitnessed, type SealedRoundFacts } from '../prove-sealed-round-facts.ts'
+import {
+  minted,
+  singleProbe,
+  soleArm,
+  unwitnessed,
+  type SealedRoundFacts,
+} from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },

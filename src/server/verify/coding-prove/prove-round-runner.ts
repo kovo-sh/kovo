@@ -341,7 +341,7 @@ async function runIsolatedRound(
       const standing = await state.standingSettlement?.(ended)
       return standing ? tapSettlement(settlementTap, () => close(standing)) : ended
     })
-    roundOut.burstContaminated = burstContaminatedBy(core, state, settled)
+    roundOut.burstContaminated = burstContaminatedBy(state, settled)
     // Every settled round (confirmed or rejected) records what the host's firstSight inference bound.
     roundOut.firstSight = roundFirstSightSummaryOf(core, state)
     const { inferred, precedence } = roundOut.firstSight
