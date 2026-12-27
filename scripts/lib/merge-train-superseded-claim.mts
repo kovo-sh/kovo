@@ -2,8 +2,8 @@
  * A live claim whose ticket was re-enqueued at a newer head (merge-train-queue-store.mts `enqueueBranch`): the gate on the
  * old head keeps running after the ticket re-arms as `queued`, so the queue records it here instead of nulling the
  * claim. While its claimant lives the new head stays queued (never two gates on one branch); every other ticket is
- * claimed as usual, whatever the old head's pre-enqueue fact. The old gate's own settle (stale: the head moved) or its
- * claimant's death ends it.
+ * claimed as usual, whatever the old head's pre-enqueue fact. The old gate's own settle (stale: the head moved), the
+ * release of that exact claim (`releaseOwnedClaim`) or its claimant's death ends it.
  */
 import { parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
 
@@ -50,6 +50,16 @@ export function settleSupersededClaim(
   if (e.supersededClaim?.sha !== sha) return false
   e.supersededClaim = null
   return true
+}
+
+/** Ends the superseded claim only when it is exactly `claim` (head, claimant pid and claim time); true when it was. */
+export function endSupersededClaim(
+  e: { supersededClaim?: SupersededClaim | null },
+  claim: { readonly sha: string; readonly claimedBy: number; readonly claimedAt: string },
+): boolean {
+  const c = e.supersededClaim
+  if (c?.claimedBy !== claim.claimedBy || c.claimedAt !== claim.claimedAt) return false
+  return settleSupersededClaim(e, claim.sha)
 }
 
 /**

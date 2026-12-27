@@ -332,12 +332,13 @@ export function releaseClaims(
  * Put back ONE claim only while the queue still names that exact claim (in_flight, same sha, claimant pid and claim
  * time), compared under the same queue flock as the release: a re-claim between a caller's read and this lock (a
  * dead-claim reclaim handing the ticket to a new live claimant) is never re-queued under its running gate.
- * `'not_owned'`: the ticket was re-claimed, settled or re-headed since; left untouched.
+ * `'superseded'`: the ticket was re-enqueued at a new head since, which waits on exactly that claim: the claim ends and
+ * the new head stays queued, now claimable. `'not_owned'`: the ticket was re-claimed or settled since; left untouched.
  */
 export function releaseOwnedClaim(
   claim: ClaimedHead & { readonly claimedBy: number; readonly claimedAt: string },
   { file = queuePath() }: { readonly file?: string } = {},
-): 'released' | 'not_owned' {
+): 'released' | 'superseded' | 'not_owned' {
   return withQueue(file, (q, landed) => {
     const e = q.entries.find(x => x.branch === claim.branch)
     const owned =
@@ -345,7 +346,7 @@ export function releaseOwnedClaim(
       e.sha === claim.sha &&
       e.claimedBy === claim.claimedBy &&
       e.claimedAt === claim.claimedAt
-    if (!owned) return 'not_owned'
+    if (!owned) return e && superseded.endSupersededClaim(e, claim) ? 'superseded' : 'not_owned'
     const attempts = Math.max(0, (e.attempts || 1) - 1)
     settle(q, landed, claim.branch, claim.sha, { state: 'queued', attempts }, CLAIMED, 'released')
     return 'released'
