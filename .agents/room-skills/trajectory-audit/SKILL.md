@@ -50,7 +50,7 @@ Use when live recall drops and the broken link is unknown. Walk one missed findi
 2. **Prompt / SDK:** whether the prompt and SDK surface let it express the probe.
 3. **Swarm route ledger:** whether the route was found, assigned and kept.
 4. **Fork / sandbox universe:** whether the forked sandbox held the right state and personas.
-5. **`kovo.prove` auto-choreography:** whether the host ran the differential arms it needed.
+5. **`kovo.probe` auto-choreography:** whether the host ran the differential arms it needed.
 6. **Rejection cards:** whether a rejection told the agent how to recover.
 7. **Over-strict kernel vetoes:** whether a sound claim died in the kernel.
 
