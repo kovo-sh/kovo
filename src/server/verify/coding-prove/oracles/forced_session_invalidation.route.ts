@@ -1,6 +1,7 @@
 /** The `forced_session_invalidation` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { sameTarget, soleArm, unwitnessed, wasDenied, wasServed } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   personas: 'any',
@@ -47,7 +48,28 @@ kovo.bind({ controlAfter: await kovo.http(c.id, '/fixture-a/me') })`,
 }
 
 /**
- * Universal `kovo-run --prove` candidate: Never a universal candidate: explicit `--prove
- * forced_session_invalidation`.
+ * Universal `kovo-run --prove` candidate: another principal's probe stands between the victim's served read and the same
+ * read denied 401 / 403, beside a third persona's served read. The denial is on the wire only when no host re-login masked
+ * it (`prove-session-lifecycle-custody.ts` `roundHopAutoReauth`).
  */
-export const canSettle: RouteCanSettle = () => false
+export const canSettle: RouteCanSettle = f => {
+  const bystander = soleArm(f, 'controlAliveBefore', 'control')
+  const before = soleArm(f, 'victimAliveBefore', 'beforeRead')
+  const probe = soleArm(f, 'probe')
+  const after = soleArm(f, 'victimAfter', 'afterRead')
+  if (bystander === null || before === null || probe === null || after === null) return false
+  const victim = before.actorPersona
+  return (
+    unwitnessed(f) &&
+    after.actorPersona === victim &&
+    probe.actorPersona !== victim &&
+    bystander.actorPersona !== victim &&
+    bystander.actorPersona !== probe.actorPersona &&
+    before.seq < probe.seq &&
+    probe.seq < after.seq &&
+    sameTarget(before, after) &&
+    wasServed(bystander) &&
+    wasServed(before) &&
+    wasDenied(after)
+  )
+}

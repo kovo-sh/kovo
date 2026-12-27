@@ -18,7 +18,11 @@ import {
 /** A fresh namespace of one prove host's round keys. */
 export const newRoundNamespace = (): string => randomBytes(6).toString('hex')
 
-/** The sessions of the host's `sessionSeq`-th round: `r1:7@<namespace>`, or `explore:3@<namespace>`. */
+/**
+ * The sessions of the host's `sessionSeq`-th round: `r1:7@<namespace>`, or `explore:3@<namespace>`. A round declaring no
+ * session-ending oracle rides one round jar; whether a hop of it may re-authenticate is read off the round's own runtime
+ * facts (`prove-session-lifecycle-custody.ts` `roundHopAutoReauth`).
+ */
 export function roundSessionPlan(
   namespace: string,
   round: 0 | 1 | 2,

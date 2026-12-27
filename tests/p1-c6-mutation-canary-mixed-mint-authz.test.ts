@@ -14,6 +14,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import {
   exclusiveNonAuthzMintOf,
   hasExclusiveNonAuthzMint,
+  NO_CLAIM_FACTS,
   NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
@@ -70,6 +71,7 @@ function writeRoundOf(kinds: readonly string[]) {
     [],
     NON_AUTHZ_PREMISE_MINTS,
     NO_CROSS_SITE_SURFACE,
+    NO_CLAIM_FACTS,
   )
   const intent = recordedProbeIntentOf(
     state as unknown as Parameters<typeof recordedProbeIntentOf>[0],

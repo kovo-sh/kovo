@@ -1,6 +1,6 @@
 /** The `exported_artifact_download` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
 import { minted, ownedSettleSeries, singleProbe, unwitnessed } from '../prove-sealed-round-facts.ts'
 
 /** The owner arms a role-tagged round binds (`kovo.bind`), beside its probe. */
@@ -64,3 +64,6 @@ export const canSettle: RouteCanSettle = f =>
   singleProbe(f)?.read === true &&
   (EXPORT_ARMS.every(r => f.boundSlots.has(r)) ||
     (f.arms.kind === 'one' && f.arms.setup !== null && (ownedSettleSeries(f) || f.queuedExport)))
+
+/** A bound anonymous `index` listing is where the round found the file. */
+export const selectMode: RouteSelectMode = f => (f.boundSlots.has('index') ? 'anon_index' : null)

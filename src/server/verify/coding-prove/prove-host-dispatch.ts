@@ -107,7 +107,7 @@ import {
 } from './choreography/csrf-surface-custody.ts'
 import { custodyMintsOf, type RoundState } from './prove-round-state.ts'
 import { execMintsWireOf } from './prove-exec-mints.ts'
-import { retryAfterWireOf } from './prove-rate-limit-probe.ts'
+import { hopRetryAfterPolicyOf, retryAfterWireOf } from './prove-rate-limit-probe.ts'
 import {
   forkDialWireOf,
   hopCustodyOf,
@@ -474,7 +474,7 @@ async function sendAdmittedExchange(
           ...(p.followRedirects ? { followRedirects: true } : {}),
           ...(p.disableAutoReauth ? { disableAutoReauth: true } : {}),
           ...forkDialWireOf(p.dial),
-          ...retryAfterWireOf(state.retryAfter),
+          ...retryAfterWireOf(hopRetryAfterPolicyOf(state.retryAfter, p.rawReq)),
           session: p.sessionKey,
           round: { kind: 'round', session: state.session },
           caller: state.caller,

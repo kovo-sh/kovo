@@ -32,6 +32,9 @@ keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when
  * magic-link steps (persona `auth-handshake:<label>`). The sign-in rides its own fresh jar, never the caller's; a
  * failed sign-in rejects with its closed `code` (`login_rejected`, `capture_missing`, ...); its message lists the masked hops.
  *
+ * `user.freshSession()` — `user.loginAs(user)` whose session the host never re-mints: once the target ends it, its requests
+ * return the target's own 401, and the persona's shared session is untouched.
+ *
  * `kovo.sync([() => req1, () => req2, ...])` — the explicit, host-attested release barrier. Each thunk runs in its own
  * capture slot and must issue exactly ONE request (`user.fetch` / `kovo.http` / a verb) synchronously-or-after
  * non-network awaits; that request is captured (normalized, not sent). Only when EVERY arm is captured does the host
@@ -82,6 +85,8 @@ export interface SandboxUser extends SandboxPersonaView, SandboxJar {
   readonly waitForEvent: (event: unknown, options?: unknown) => Promise<KovoPage>
   /** A fresh host sign-in (`target`'s vault login or a script-built external flow) as a new user. */
   readonly loginAs: (target: unknown) => Promise<SandboxUser>
+  /** This persona's own vault login again, as a new user the host never signs in a second time. */
+  readonly freshSession: () => Promise<SandboxUser>
   /** A standard `EventSource` constructor over this persona's brokered `fetch` (a realm class at the membrane). */
   readonly EventSource: RealmEventSourceSpec
 }
@@ -119,6 +124,8 @@ export interface KovoUsersDeps {
   readonly pages: UserPagesPort
   /** The round's host sign-in: resolves with the view of the persona it registered (round-scoped). */
   readonly loginAs: (target: UserLoginTarget) => Promise<SandboxPersonaView>
+  /** `loginAs` of `persona`'s own vault login, with broker re-auth off for the new persona (`roundHopAutoReauth`). */
+  readonly freshSession: (persona: string) => Promise<SandboxPersonaView>
   /** The round's live disposable lease (`kovo.users.disposable()`). */
   readonly disposable: () => DisposableAccount
   /** The vault pool persona view (`kovo.users.disposableUser`), allocated on first call; `undefined`: none held. */
@@ -167,7 +174,7 @@ export function userSlotsOf<P extends SandboxPersonaView>(
 const USER_FETCH_USAGE =
   "user.fetch(url, { method?, headers?: { name: value } | [[name, value], ...] | Headers, body?, redirect?: 'manual' | " +
   "'error' | 'follow', " +
-  'json? | form? | multipart?, query?, cookies?, csrf? }); attribute control / probe arms with kovo.diff (or kovo.bind)'
+  'json? | form? | multipart?, query?, cookies?, csrf?, raw429? }); attribute control / probe arms with kovo.diff (or kovo.bind)'
 
 const userFetchMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, USER_FETCH_USAGE)
@@ -253,6 +260,14 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
         return deps.pages.waitForPage(view.id, options)
       },
       loginAs: async (target: unknown) => userOf(await deps.loginAs(loginTargetOf(target))),
+      freshSession: async () => {
+        if (!view.authenticated)
+          throw new ProveSandboxApiMisuseError(
+            `user.freshSession: ${view.id} has no login to repeat`,
+            'const victim = await owner.freshSession()',
+          )
+        return userOf(await deps.freshSession(view.id))
+      },
       EventSource: new RealmEventSourceSpec(
         (url, init) => deps.http(view.id, url, init),
         deps.origin,

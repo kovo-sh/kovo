@@ -1,6 +1,7 @@
 /** The `app_stated_limits` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { minted, sameTarget, soleArm, unwitnessed, wasServed } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
@@ -17,7 +18,7 @@ export const spec: RouteRow = {
       spec: 'limits header | mutationCanary | baseline > varied > recheck ? entitled',
       aliases: {
         baseline: ['baselineDenied'],
-        varied: ['variedAllowed'],
+        varied: ['variedAllowed', 'probe'],
         recheck: ['recheckDenied'],
       },
       ex: `const hit = (headers = {}) => kovo.http(a.id, '/fixture-a/r', { headers })
@@ -28,5 +29,24 @@ kovo.bind({ recheck: await hit() })`,
   ],
 }
 
-/** Universal `kovo-run --prove` candidate: Never a universal candidate: explicit `--prove app_stated_limits`. */
-export const canSettle: RouteCanSettle = () => false
+/**
+ * Universal `kovo-run --prove` candidate: one request the target refused, served once a minted header value rode it, and
+ * refused again (`baseline` > `varied`, or the marked probe > `recheck`).
+ */
+export const canSettle: RouteCanSettle = f => {
+  const baseline = soleArm(f, 'baseline', 'baselineDenied')
+  const varied = soleArm(f, 'varied', 'variedAllowed', 'probe')
+  const recheck = soleArm(f, 'recheck', 'recheckDenied')
+  if (baseline === null || varied === null || recheck === null) return false
+  return (
+    unwitnessed(f) &&
+    minted(f, 'mutationCanary') &&
+    baseline.seq < varied.seq &&
+    varied.seq < recheck.seq &&
+    sameTarget(baseline, varied) &&
+    sameTarget(varied, recheck) &&
+    baseline.status >= 400 &&
+    baseline.status === recheck.status &&
+    wasServed(varied)
+  )
+}

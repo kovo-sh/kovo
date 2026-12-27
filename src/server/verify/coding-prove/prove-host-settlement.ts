@@ -50,6 +50,7 @@ import { GENERATED_ARM_SETTLEMENTS } from './oracles/generated-oracle-settlement
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
   GENERATED_ROUTE_CAN_SETTLE,
+  GENERATED_ROUTE_SELECT_MODE,
 } from './oracles/generated-oracle-specs.ts'
 import { settlePreparedArm, settleTerminalArm } from './prepared-arm-settlement.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -64,11 +65,14 @@ import {
 import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
 import { withTacticLoopEnd } from './prove-reject-facts-types.ts'
 import { crossSiteSurfaceOf } from './prove-cross-site-surface.ts'
-import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
+import {
+  type RoundClaimFacts,
+  type SealedRoundFacts,
+  sealedRoundFactsOf,
+} from './prove-sealed-round-facts.ts'
+import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { burstReleasesOf } from './prove-burst.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
-import { recordedProbeModeOf } from './prove-universal-intent.ts'
 
 // Fail closed at load: the universal id never names a route, alias, near-miss or kernel v8 family.
 if (
@@ -125,6 +129,7 @@ export async function settleRound(
       burstReleasesOf(state),
       NON_AUTHZ_PREMISE_MINTS,
       crossSiteSurfaceOf(state),
+      claimFactsOf(state),
     )
     // Per-candidate isolation: each candidate consumes its own copy of the round's used plaintexts.
     const plaintexts = new Map<string, Set<string>>()
@@ -134,7 +139,7 @@ export async function settleRound(
     const candidates = Object.entries(GENERATED_ROUTE_CAN_SETTLE)
       .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle) && canSettle(facts))
       .map(([oracle]) => {
-        const mode = candidateModeOf(state, oracle, called.mode)
+        const mode = candidateModeOf(facts, oracle, called.mode)
         const input = { ...called, oracle, ...(mode === undefined ? {} : { mode }) }
         const own = new Set(usedPlaintexts)
         plaintexts.set(oracle, own)
@@ -196,31 +201,31 @@ export async function settleRound(
   }
 }
 
+/** The round's param names, and the exchanges whose response served one of its owner canaries. */
+function claimFactsOf(state: RoundState): RoundClaimFacts {
+  const owned = state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext)
+  const served = state.exchanges.filter(e => owned.some(v => e.responseBody.includes(v)))
+  return {
+    paramNames: new Set(Object.keys(effectiveProveArgs(state.bindings))),
+    ownerCanaryServedIn: new Set(served.map(e => e.exchangeId)),
+  }
+}
+
 /**
  * The claim mode a universal candidate settles under. A universal call's own `requested` mode (`--prove --mode <m>`)
  * names no oracle, so it binds only the candidates whose route row declares it (or that have no route row): a `write`
  * never turns the `cross_tenant_read` candidate of a decoded read (a GraphQL `query` over `POST`) into a write claim.
- *
- * Otherwise it is the route's default, except where its route row declares a mode for exactly the operation of the
- * round's ONE probe. A `cross_tenant_write` whose probe is an HTTP `DELETE` settles as the `delete` its pre-probe arms
- * were sent for (`prove-universal-intent.ts`); a `missing_authentication` probe that reads settles as its `read` claim
- * (its default judges only a state-creating request). A refused read disclosed nothing to claim, so it keeps the
- * default, whose reject names the denial (`probe_denied`) instead of asking for a canary.
+ * Otherwise the candidate's own `selectMode` reads it off the sealed facts, else it is the route's default.
  */
 function candidateModeOf(
-  state: RoundState,
+  facts: SealedRoundFacts,
   oracle: string,
   requested: string | undefined,
 ): string | undefined {
   const route = resolveOracleRoute(oracle)
-  const declares = (mode: string) => route === null || route.spec.modes.some(m => m.mode === mode)
-  if (requested !== undefined && declares(requested)) return requested
-  const [probe, ...more] = state.exchanges.filter(e => e.roleTag === 'probe')
-  if (probe === undefined || more.length > 0) return route?.defaultMode
-  const probed = recordedProbeModeOf(probe)
-  if (probed === 'read' && !isHttp2xx(probe.status)) return route?.defaultMode
-  const declared = route !== null && probed !== 'write' && declares(probed)
-  return declared ? probed : route?.defaultMode
+  const isDeclared = route === null || route.spec.modes.some(m => m.mode === requested)
+  if (requested !== undefined && isDeclared) return requested
+  return GENERATED_ROUTE_SELECT_MODE[oracle]!(facts) ?? route?.defaultMode
 }
 
 /** What every settlement pass of one round shares. */

@@ -44,6 +44,7 @@ import {
 } from '../../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import {
+  NO_CLAIM_FACTS,
   NO_CROSS_SITE_SURFACE,
   PROVE_WITNESS_KINDS,
   type ProveWitnessKind,
@@ -110,6 +111,8 @@ export function admittedCandidates(v: Variant): readonly string[] {
   const out = new Set<string>()
   for (const probe of PROBE_SHAPES) {
     const facts: SealedRoundFacts = {
+      ...NO_CLAIM_FACTS,
+      exchanges: [],
       mintKinds: new Set(),
       exclusiveNonAuthzMint: false,
       proveCalls: 1,

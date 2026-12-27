@@ -58,7 +58,7 @@ export const PHASE_BLOCK_MEMBERS: Readonly<Record<'setup' | 'control' | 'probe',
   },
   probe: {
     type:
-      "(fn: (setup: any) => unknown, opts?: Pick<KovoProveInput, 'observe' | 'witness' | 'params'>) => " +
+      "(fn: (setup: any) => unknown, opts?: KovoProbeOptions) => " +
       'Promise<KovoProveResult>',
     doc: [
       'The ONE judged phase; a script calling it is a proof (plain `kovo-run`). `fn` sends one request, or',

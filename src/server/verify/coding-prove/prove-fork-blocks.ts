@@ -14,6 +14,7 @@
  *     a round holding a sink nonce. Several controls take distinct names; the unnamed (else the first) one is THE control.
  *   - `probe` is one `kovo.prove` call over the recorded setup and control. A probe that calls `kovo.sync([...])` runs as
  *     a burst twin and a serial twin (`runMetRace`), each re-running the registered setup on its own fresh state.
+ *     `raw429: true` sends every request of the phase, its `observe` reads included, as a rate-limit probe hop.
  *
  * Refused as `sandbox_api_misuse`, and the refusal stands for the rest of the script even when the script caught it: a
  * block out of order or not awaited, a `browserExecNonce` sent inside `setup` / `control` (the clean twin would run the
@@ -35,15 +36,16 @@ import {
   type RegisteredSetup,
 } from './prove-prove-api.ts'
 import { scriptRunMarkOf } from './prove-race-pass-sign-ins.ts'
+import { withRaw429Hops } from './prove-rate-limit-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
 const BLOCKS_USAGE =
   'const id = await kovo.setup(async () => ...); await kovo.control(() => owner.fetch(url)); ' +
-  'await kovo.probe(() => outsider.fetch(url), { observe?: () => owner.fetch(url), witness?, params? })'
+  'await kovo.probe(() => outsider.fetch(url), { observe?: () => owner.fetch(url), witness?, params?, raw429? })'
 
-const PROBE_KEYS = ['observe', 'witness', 'params'] as const
+const PROBE_KEYS = ['observe', 'witness', 'params', 'raw429'] as const
 
 /** The name of an unnamed `kovo.control(fn)`. */
 const DEFAULT_CONTROL = 'control'
@@ -214,18 +216,27 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         const fn = thunkOf('probe', raw)
         // The call itself is counted by the `kovo.prove` it lowers into.
         prove.diff.onCounter?.('coding_prove.sdk.primitive_calls.probe')
-        const opts = primitiveOptions(rawOpts ?? {}, 'probe', PROBE_KEYS, BLOCKS_USAGE)
+        const { raw429, ...opts } = primitiveOptions(
+          rawOpts ?? {},
+          'probe',
+          PROBE_KEYS,
+          BLOCKS_USAGE,
+        )
+        if (raw429 !== undefined && typeof raw429 !== 'boolean')
+          throw misuse('probe', 'raw429 must be a boolean')
         const control = p.controls.get(DEFAULT_CONTROL) ?? [...p.controls.values()][0] ?? null
         const others = [...p.controls.values()].filter(ex => ex !== control)
         if (others.length > 0)
           prove.diff.bind({ single: {}, controls: others.map(ex => ex.exchangeId) })
         const setup = markedSetupOf(p, control)
-        return runProve({
-          ...opts,
-          probe: fn,
-          ...(control === null ? {} : { control: control.exchangeId }),
-          ...(setup === null ? {} : { setup }),
-        })
+        const proveBlock = () =>
+          runProve({
+            ...opts,
+            probe: fn,
+            ...(control === null ? {} : { control: control.exchangeId }),
+            ...(setup === null ? {} : { setup }),
+          })
+        return raw429 === true ? withRaw429Hops(proveBlock) : proveBlock()
       }),
   })
 }

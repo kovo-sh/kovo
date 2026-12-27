@@ -10,6 +10,8 @@
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import type { ArmPrepare, TranscriptRound } from '../oracle-module-contract.ts'
 import { protocolSubOracleOf } from '../projector/builders/protocol-state.ts'
+import { isUniversalProveOracle } from '../kovo-run-grammar.ts'
+import { roundParamOf } from '../prove-round-params.ts'
 import { selectCsrfControl } from '../prove-csrf-control-selection.ts'
 import { causalRoleReceipts } from '../prove-exchange-views.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
@@ -112,10 +114,23 @@ const HOST_LEGS: Readonly<Record<ProtocolSubOracle, ProtocolHostLegs>> = {
   },
 }
 
+/** The arms a redemption chain binds before its own-credential control. */
+const REDEMPTION_CHAIN = ['leakWrite', 'redeem', 'ownRedeem'] as const
+
+/**
+ * The sub-oracle a universal round's own facts name by the time its control ran: a bound redemption chain, or the
+ * `effect` param only `step_up_bypass` declares. No other sub-oracle has an in-round leg after the control.
+ */
+function sealedSubOracleOf(state: RoundState): ProtocolSubOracle | null {
+  const isBound = (slot: string) => state.exchanges.some(e => e.roleTag === slot)
+  if (REDEMPTION_CHAIN.every(isBound)) return 'credential_redemption'
+  return roundParamOf(state.bindings, 'effect') === undefined ? null : 'step_up_bypass'
+}
+
 /**
  * Hook 1 of a `kovo.diff` round (`KovoDiffDeps.afterControl`): the resolved `control` phase's exchange handed to the
  * sub-oracle the call names (its oracle, else its `--mode`, which the preflight pins to a mode of the call's own
- * route); a no-op on an explore round or a call naming no sub-oracle.
+ * route), or, in a universal round, the one its facts name ({@link sealedSubOracleOf}); a no-op on an explore round.
  */
 export async function protocolStateDiffAfterControl(
   core: ProveHostCore,
@@ -125,10 +140,11 @@ export async function protocolStateDiffAfterControl(
 ): Promise<void> {
   const declared = input.oracle
   if (state.explore || declared === undefined) return
-  const oracle = protocolSubOracleOf(
+  const named = protocolSubOracleOf(
     { oracle: declared, ...(input.mode === undefined ? {} : { mode: input.mode }) },
     state,
   )
+  const oracle = named ?? (isUniversalProveOracle(declared) ? sealedSubOracleOf(state) : null)
   if (oracle !== null) await HOST_LEGS[oracle].afterControl(core, state, control)
 }
 

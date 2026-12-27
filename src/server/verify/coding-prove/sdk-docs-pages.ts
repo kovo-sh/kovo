@@ -106,8 +106,9 @@ const quickstart = (): readonly string[] =>
     '',
     '- `kovo.setup(fn)` creates the record under test and returns what `fn` returned.',
     '- `kovo.control(fn)` sends the benign twin of the probe. Omit it when the probe calls `kovo.sync`.',
-    '- `kovo.probe(fn, { observe?, witness?, params? })` sends the ONE judged request. `observe` is read right before and',
-    '  right after it.',
+    '- `kovo.probe(fn, { observe?, witness?, params?, raw429? })` sends the ONE judged request. `observe` is read right',
+    "  before and right after it. `raw429: true` returns the target's 429 as it is instead of waiting out its `Retry-After`",
+    '  (one request: `user.fetch(url, { raw429: true })`).',
     '',
     '`kovo.prove({ setup, control, probe })` is the older one-call form of the same proof.',
   )
@@ -155,6 +156,8 @@ const usersAndFetch = (): readonly string[] =>
     '',
     'Fresh host sign-ins: `anon.loginAs(owner)` replays a vault login as a new user (`<id>#g<n>`); `loginAs({ label,',
     'steps })` sends script-built SSO steps, with `user.secret(slot)` standing in for a vault value the script never sees.',
+    '`owner.freshSession()` repeats the own login of `owner` once and never again: read as that user around a probe that may',
+    "end its session, and a killed session answers with the target's own 401.",
     '',
     ...fence(
       'const fresh = await anon.loginAs(owner)',

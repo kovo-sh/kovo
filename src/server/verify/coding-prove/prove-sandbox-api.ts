@@ -45,7 +45,7 @@ export {
 const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
   'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
-  "skipOrigin?, csrf?: 'omit', redirect?: 'manual' | 'error' | 'follow'"
+  "skipOrigin?, csrf?: 'omit', raw429?, redirect?: 'manual' | 'error' | 'follow'"
 const KOVO_HTTP_USAGE =
   `kovo.http(persona, url | URL | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | ` +
   'kovo.http(persona, { url, ... }) | kovo.http({ persona, url, ... }); persona = a persona id or a KovoUser'
@@ -63,6 +63,8 @@ export interface ProveHttpRequest extends ProveWireBody {
   readonly skipOrigin?: boolean | undefined
   /** `omit`: no host-bound anti-forgery token / same-origin `Origin` (absent = `auto`). */
   readonly csrf?: RuntimeCsrfMode | undefined
+  /** Return a 429 as-is and never wait out a Retry-After before this request (`prove-rate-limit-probe.ts`). */
+  readonly raw429?: boolean | undefined
   /** Host-owned settlement tag of a host arm send (never script-supplied: `kovo.http` takes no `role` option). */
   readonly role?: string | undefined
 }
@@ -88,6 +90,7 @@ const KOVO_HTTP_OPTIONS = {
   multipart: true,
   skipOrigin: true,
   csrf: true,
+  raw429: true,
   redirect: true,
 }
 export const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set(Object.keys(KOVO_HTTP_OPTIONS))
@@ -265,6 +268,9 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   const csrf = raw['csrf']
   if (isSet(raw, 'csrf') && csrf !== 'auto' && csrf !== 'omit')
     throw misuse("\"csrf\" must be 'auto' or 'omit'")
+  const raw429 = raw['raw429']
+  if (isSet(raw, 'raw429') && typeof raw429 !== 'boolean')
+    throw misuse('"raw429" must be a boolean')
   assertNoForgedMintHandle(url, 'url')
   for (const v of Object.values(headers)) assertNoForgedMintHandle(v, 'a header')
   if (body !== undefined) assertNoForgedMintHandle(body, 'the body')
@@ -285,6 +291,7 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
       ...(raw['json'] !== undefined ? { json: raw['json'] } : {}),
       ...(typeof skipOrigin === 'boolean' ? { skipOrigin } : {}),
       ...(csrf === 'auto' || csrf === 'omit' ? { csrf } : {}),
+      ...(typeof raw429 === 'boolean' ? { raw429 } : {}),
     },
   }
 }

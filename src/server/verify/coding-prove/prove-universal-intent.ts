@@ -15,7 +15,6 @@
  * It only picks which arms the host sends. Settlement still judges every admitted candidate through the untouched kernel.
  */
 import { normStr } from '../../kernel/support/tenant-identity.ts'
-import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type {
   HopSettlementIntent,
@@ -30,19 +29,14 @@ import type { RoundState } from './prove-round-state.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
 import {
   exclusiveNonAuthzMintOf,
+  operationModeOf,
   roundMintKindsOf,
   type RoundMintSource,
 } from './prove-sealed-round-facts.ts'
 
-/** The tenancy mode of one probe operation (module doc). */
-function probeModeOf(method: string, isReadOperation: boolean): TenancyHopMode {
-  if (isReadOperation) return 'read'
-  return canonicalMethod(method) === 'DELETE' ? 'delete' : 'write'
-}
-
-/** {@link probeModeOf} of a recorded probe. */
+/** The tenancy mode of a recorded probe (module doc). */
 export const recordedProbeModeOf = (probe: RecordedProveExchange): TenancyHopMode =>
-  probeModeOf(probe.method, decodedRequestOf(probe).isReadOperation)
+  operationModeOf(probe.method, decodedRequestOf(probe).isReadOperation)
 
 /** The principal of a probe, as the host attributes it. */
 interface Prober {
@@ -91,7 +85,7 @@ export function hopSettlementIntentOf(
     actorRole: who.role,
   }
   const mode = (): TenancyHopMode =>
-    probeModeOf(
+    operationModeOf(
       hop.method,
       decodeProtocolRequest({
         origin: hop.resolvedUrl.origin,

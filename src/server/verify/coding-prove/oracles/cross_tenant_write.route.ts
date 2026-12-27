@@ -1,11 +1,15 @@
 /** The `cross_tenant_write` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { TENANCY_SEED } from '../oracle-spec-recipe-copy.ts'
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
 import {
   hasExclusiveNonAuthzMint,
+  minted,
+  probeOperationOf,
   singleProbe,
   singleTenantRound,
+  soleArm,
+  type SealedRoundFacts,
   unwitnessed,
   witnessedOnly,
 } from '../prove-sealed-round-facts.ts'
@@ -78,9 +82,34 @@ await kovo.http('anonymous', '/fixture-a/items/' + id)`,
 /**
  * Universal `kovo-run --prove` candidate (auto): a state-changing probe (a `DELETE` settles in mode `delete`) in a round
  * with a foreign-tenant actor or an equal-rank same-tenant object owner; `witness: { kind: 'secondary_fk' }` opts in a
- * shared-FK write. A round whose mints name a non-AuthZ claim alone is never one.
+ * shared-FK write. A round whose mints name a non-AuthZ claim alone is never one, nor is one watching an OOB canary
+ * (`egress_exfil`).
  */
 export const canSettle: RouteCanSettle = f =>
   ((unwitnessed(f) && !singleTenantRound(f)) || witnessedOnly(f, 'secondary_fk')) &&
   !hasExclusiveNonAuthzMint(f) &&
+  !minted(f, 'oobCanary') &&
   singleProbe(f)?.read === false
+
+/**
+ * The prober itself read the owner's canary back after a probe that carried no write canary: what the probe made is a copy
+ * of the owner's object, and nothing it wrote is left to look for in the owner's own readback.
+ */
+function readsOwnCopy(f: SealedRoundFacts): boolean {
+  const [probe, after] = [soleArm(f, 'probe'), soleArm(f, 'afterRead')]
+  return (
+    probe !== null &&
+    after !== null &&
+    after.actorPersona === probe.actorPersona &&
+    after.path !== probe.path &&
+    f.ownerCanaryServedIn.has(after.exchangeId) &&
+    !minted(f, 'mutationCanary')
+  )
+}
+
+/** The declared shared-FK witness, then the probe's own operation: an HTTP `DELETE`, or a copy the prober read back. */
+export const selectMode: RouteSelectMode = f => {
+  if (witnessedOnly(f, 'secondary_fk')) return 'secondary_fk_write'
+  if (probeOperationOf(f) === 'delete') return 'delete'
+  return readsOwnCopy(f) ? 'derived_copy' : null
+}

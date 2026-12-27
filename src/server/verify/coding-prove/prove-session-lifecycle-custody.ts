@@ -24,6 +24,7 @@ import type { ProveEvidenceBinding } from './prove-host-ports.ts'
 import { firstRoleArm } from './prove-oracle-routing.ts'
 import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { wasServed } from './prove-sealed-round-facts.ts'
 
 /**
  * Registry role whose recorded arm proves a session END, by the oracle contract that declares it, and the role of the
@@ -123,6 +124,44 @@ export function sessionEndingAutoReauth(
     default:
       return assertNever(lifecycle.endingRole, 'SessionEndingRole')
   }
+}
+
+/** What {@link roundHopAutoReauth} reads of the round a hop belongs to. */
+export interface RoundReauthFacts {
+  readonly exchanges: readonly RecordedProveExchange[]
+  /** The recorded exchanges that ran on a fork of the target. */
+  readonly forkedIds: ReadonlySet<string>
+  /** The personas `user.freshSession()` signed in this round. */
+  readonly freshSessions: ReadonlySet<string>
+}
+
+/**
+ * Auto re-auth of the next hop of a round whose oracle ends no session by contract (a universal round declares none), from
+ * runtime facts alone: `disabled` when a re-minted login would mask a session end the round's own probe caused.
+ *   - A `user.freshSession()` persona is never re-logged in: its one login is what the script watches.
+ *   - On a fork, a persona the fork served before the round's probe is not re-logged in after it. The fork dies with the
+ *     round, so the shared session is safe; a persona first heard from after the probe still signs in on that fork.
+ * On the live target every other persona keeps broker re-auth: its session is the run's, and may simply have expired.
+ */
+export function roundHopAutoReauth(
+  hop: { readonly persona: string; readonly onFork: boolean },
+  round: RoundReauthFacts,
+): { readonly kind: 'broker' } | { readonly kind: 'disabled'; readonly counter: string } {
+  if (round.freshSessions.has(hop.persona))
+    return { kind: 'disabled', counter: 'coding_prove.fresh_session.auto_reauth_disabled' }
+  if (!hop.onFork) return { kind: 'broker' }
+  const probe = round.exchanges.find(e => e.roleTag === 'probe')
+  const wasAlive = round.exchanges.some(
+    e =>
+      probe !== undefined &&
+      e.seq < probe.seq &&
+      e.actorPersona === hop.persona &&
+      round.forkedIds.has(e.exchangeId) &&
+      wasServed(e),
+  )
+  return wasAlive
+    ? { kind: 'disabled', counter: 'coding_prove.fork_post_probe.auto_reauth_disabled' }
+    : { kind: 'broker' }
 }
 
 /** Host-attested provenance of one persona: a run-shared account, or a principal provisioned for the round. */

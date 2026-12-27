@@ -425,6 +425,7 @@ async function wireUsers(t: TestContext, roundId: string) {
       replayRequest: (input, init) => resolvePageRequestReplay(input, init, ctx),
     },
     loginAs: async () => assert.fail('unused'),
+    freshSession: async () => assert.fail('unused'),
     disposable: () => assert.fail('unused'),
     disposableUser: () => undefined,
   })

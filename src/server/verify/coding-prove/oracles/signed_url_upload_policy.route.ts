@@ -1,6 +1,7 @@
 /** The `signed_url_upload_policy` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { singleProbe, soleArm, unwitnessed, wasServed, type SealedRoundFacts } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
@@ -27,8 +28,17 @@ console.log('minted', r.status)`,
   ],
 }
 
-/**
- * Universal `kovo-run --prove` candidate: Never a universal candidate: its upload policy params are explicit
- * (`--prove signed_url_upload_policy`).
- */
-export const canSettle: RouteCanSettle = () => false
+/** Whether the round names the mint handler the host attests over the mounted source. */
+const hasHandlerParam = (f: SealedRoundFacts): boolean => f.paramNames.has('handler')
+
+/** Universal `kovo-run --prove` candidate: a served mint probe whose round names its `handler`. */
+export const canSettle: RouteCanSettle = f => {
+  const probe = soleArm(f, 'probe')
+  return (
+    unwitnessed(f) &&
+    singleProbe(f) !== null &&
+    probe !== null &&
+    wasServed(probe) &&
+    hasHandlerParam(f)
+  )
+}

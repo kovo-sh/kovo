@@ -139,7 +139,11 @@ export async function prepareAntiAbuseParity(
   }
   const { factLog, recordedIds } = core.evidence
   const burstIds = state.exchanges.filter(e => e.roleTag === BURST_ROLE).map(e => e.exchangeId)
-  const controlIds = state.exchanges.filter(e => e.roleTag === CONTROL_ROLE).map(e => e.exchangeId)
+  const taggedAs = (role: string): string[] =>
+    state.exchanges.filter(e => e.roleTag === role).map(e => e.exchangeId)
+  // A universal round marks the valid login as its probe; an explicit `validControl` always wins over that synonym.
+  const boundControls = taggedAs(CONTROL_ROLE)
+  const controlIds = boundControls.length > 0 ? boundControls : taggedAs('probe')
   if (burstIds.length === 0)
     return reject(
       'missing_invalid_burst',

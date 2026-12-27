@@ -8,6 +8,7 @@ import {
   assertNoSyncCapture,
   captureSyncArm,
   kovoUserApi,
+  type KovoUsersDeps,
   kovoUsersApi,
   readBeforeFirstArm,
   runKovoSync,
@@ -79,6 +80,7 @@ import { roundSettlementIntentOf } from './choreography/control-arm-builders.ts'
 import {
   roundPersonaSessions,
   type RoundSessionPlan,
+  roundHopAutoReauth,
   sessionEndingAutoReauth,
 } from './prove-session-lifecycle-custody.ts'
 import {
@@ -155,14 +157,30 @@ const AFTER_EACH_USAGE =
  * for its whole life (`sessionEndingRounds`): every state-changing hop of the run, on any transport, naming a shared
  * persona's attested own principal is refused before the wire; a round with no provisioned subject whose first reader
  * is shared refuses every authenticated write too
- * (`temporalSharedSubjectPreWireRefusal`).
+ * (`temporalSharedSubjectPreWireRefusal`). A `round_jar` round decides re-auth per hop from its runtime facts
+ * (`roundHopAutoReauth`).
  */
 function scopeSessionEndingLogins(
   core: ProveHostCore,
   state: RoundState,
   plan: RoundSessionPlan,
+  freshSessions: ReadonlySet<string>,
 ): ProveHostCore {
-  if (plan.kind === 'round_jar') return core
+  if (plan.kind === 'round_jar') {
+    const sendFn: ProveHostCore['sendFn'] = (persona, req, signal, custody) => {
+      const forkedIds = new Set(state.fork.scopes.map(s => s.exchangeId))
+      const hop = { persona, onFork: req.forkDial !== undefined }
+      const reauth = roundHopAutoReauth(hop, {
+        exchanges: state.exchanges,
+        forkedIds,
+        freshSessions,
+      })
+      if (reauth.kind === 'broker') return core.sendFn(persona, req, signal, custody)
+      core.onCounter?.(reauth.counter)
+      return core.sendFn(persona, { ...req, disableAutoReauth: true }, signal, custody)
+    }
+    return { ...core, sendFn }
+  }
   // Registered before any other round cleanup, so it runs after all of them (cleanups run in reverse order).
   // Released even when no persona rode it: a late first hop of the round would open its egress judge anew.
   state.deferred.push(() => core.wire.endSession(plan.roundJar))
@@ -286,7 +304,9 @@ export function openRoundSandbox(
   // The proof call's `usedPlaintexts` ledger is its identity (one per call, shared by its rounds): FP-2 lease pinning.
   const handshake = openRoundAuthHandshake(core, state, usedPlaintexts)
   // A session-ending round's per-persona transport sessions (its plain-jar release runs after every other cleanup).
-  const sendCore = scopeSessionEndingLogins(core, state, plan)
+  // Personas `user.freshSession()` signed in this round: their one login is never silently re-minted.
+  const freshSessions = new Set<string>()
+  const sendCore = scopeSessionEndingLogins(core, state, plan, freshSessions)
   // Round teardown closes every websocket the round still holds (host cleanup, beside `afterEach`).
   state.deferred.push(() => closeRoundSockets(state))
 
@@ -480,6 +500,17 @@ export function openRoundSandbox(
     const closes = crossSiteClosers.splice(0)
     await Promise.allSettled(closes.map(fn => fn()))
   })
+  const loginAs: KovoUsersDeps['loginAs'] = target =>
+    callGate(async signal => {
+      const info = await handshake.loginAs(target, signal)
+      // This round's own external sign-in is explore-sendable here (`roundExternalSignInsOf`), as in `kovo.personas`.
+      return sandboxPersonaViewOf(
+        info,
+        exploreSendableIdsOf(core.personaMap.values()).has(info.id) ||
+          roundExternalSignInsOf(core.hostPersonaSessions, state).has(info.id),
+        core.personaMap.values(),
+      )
+    })
   const users = kovoUsersApi({
     personas: sandboxPersonasOf(core, state),
     http,
@@ -493,17 +524,12 @@ export function openRoundSandbox(
       waitForPage: async (persona, options) =>
         userPages.waitForPage(dispatchPersonaOf(core, state, persona, 'round_dial'), options),
     },
-    loginAs: target =>
-      callGate(async signal => {
-        const info = await handshake.loginAs(target, signal)
-        // This round's own external sign-in is explore-sendable here (`roundExternalSignInsOf`), as in `kovo.personas`.
-        return sandboxPersonaViewOf(
-          info,
-          exploreSendableIdsOf(core.personaMap.values()).has(info.id) ||
-            roundExternalSignInsOf(core.hostPersonaSessions, state).has(info.id),
-          core.personaMap.values(),
-        )
-      }),
+    loginAs,
+    freshSession: async persona => {
+      const view = await loginAs({ kind: 'persona_login', persona })
+      freshSessions.add(view.id)
+      return view
+    },
     disposable: handshake.disposable,
     disposableUser: () => {
       const info = handshake.disposableUser()

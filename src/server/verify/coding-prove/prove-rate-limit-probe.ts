@@ -4,9 +4,13 @@
  * differential arms must reach the wire back-to-back. Honoring a declared `Retry-After` (e.g. 20s) between arms would
  * refill the target's bucket and exhaust the round clock before the varied arm runs, so those rounds send every hop as
  * a broker `rawRateLimitProbe`: the 429 returns as-is and a Retry-After never delays admission. Every other round (and
- * every explore round) keeps normal broker 429 pacing. The policy derives only from the DECLARED oracle's resolved
+ * every explore round) keeps normal broker 429 pacing. That round policy derives only from the DECLARED oracle's resolved
  * route, never from wire content.
+ *
+ * A round that declares no oracle says so per hop instead: `raw429: true` on a request, or on `kovo.probe` for every
+ * request that phase sends ({@link withRaw429Hops}: async context, so a helper function around the send changes nothing).
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
@@ -32,6 +36,19 @@ export function roundRetryAfterPolicyOf(
     ? 'raw_429'
     : 'honor'
 }
+
+const raw429Phase = new AsyncLocalStorage<true>()
+
+/** Run `phase` with every request it sends, awaits included, a `raw_429` hop (`kovo.probe(fn, { raw429: true })`). */
+export const withRaw429Hops = <T>(phase: () => Promise<T>): Promise<T> =>
+  raw429Phase.run(true, phase)
+
+/** One hop's Retry-After policy: `raw_429` when the request or its phase asked for it, else the round's own. */
+export const hopRetryAfterPolicyOf = (
+  round: RoundRetryAfterPolicy,
+  req: { readonly raw429?: boolean | undefined },
+): RoundRetryAfterPolicy =>
+  req.raw429 === true || raw429Phase.getStore() === true ? 'raw_429' : round
 
 /** The send-request fields a hop of a round under `policy` carries to the broker. */
 export function retryAfterWireOf(

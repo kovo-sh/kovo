@@ -12,6 +12,7 @@ import { GENERATED_ROUTE_CAN_SETTLE } from './oracles/generated-oracle-specs.ts'
 import { routeSettlesNonAuthz } from './prove-oracle-routing.ts'
 import {
   AUTHZ_CANARIES,
+  NO_CLAIM_FACTS,
   NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
 } from './prove-sealed-round-facts.ts'
@@ -31,6 +32,7 @@ const mintOnlyFacts = (kind: string) =>
     [],
     new Set(),
     NO_CROSS_SITE_SURFACE,
+    NO_CLAIM_FACTS,
   )
 
 /** Every mint kind that names a non-AuthZ claim (module doc). */

@@ -573,6 +573,7 @@ function usersOf(core: ProveHostCore, state: RoundState, tap: LiveRoundTap) {
     secret: () => undefined,
     pages: {} as never,
     loginAs: () => Promise.reject(new Error('unused')),
+    freshSession: () => Promise.reject(new Error('unused')),
     disposable: () => {
       throw new Error('unused')
     },
