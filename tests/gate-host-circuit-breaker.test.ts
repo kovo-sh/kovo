@@ -1,5 +1,5 @@
 /**
- * DEVEX-FRICTION-FIX a: `gateDisabled` pool nodes never take a gate-class job (coding workers still land there), and
+ * DEVEX-FRICTION-FIX a: `gateDisabled` pool nodes never take a merge gate (pre-enqueue checks and coding workers do), and
  * the sliding-window host circuit breaker (lib/gate-worker-health.mts `computeBreaker` / `selectQuarantined`) keeps a
  * degraded host off gate picks, failing open to the healthiest host when every one trips. Real-process cases spawn
  * scripts/pool-scheduler.mjs against a fixed pool probe (KOVO_POOL_PROBE_FIXTURE) and a temp gate ledger; the
@@ -198,18 +198,38 @@ const scheduler = (sb: Sandbox, args: string[]) => {
 const pick = (sb: Sandbox, job: string, extra: string[] = []) =>
   scheduler(sb, ['pick', '--job', job, '--dry-run', '--json', ...extra])
 
-test('real process: a gateDisabled node takes no gate / pre-enqueue job but still takes coding workers', t => {
+test('real process: a gateDisabled node takes no merge gate but takes static checks and coding workers', t => {
   const sb = sandbox(t, [{ name: 'kovo-test-slow', gateDisabled: true }, 'kovo-test-fast'])
-  for (const job of ['merge-gate', 'worker-gate', 'pre-enqueue-check']) {
+  for (const job of ['merge-gate', 'merge-train-check']) {
     const r = pick(sb, job)
     assert.equal(r.out.node, 'kovo-test-fast', `${job} skips the gateDisabled node`)
     const pinned = pick(sb, job, ['--node-name', 'kovo-test-slow'])
     assert.equal(pinned.out.action, 'refuse', `${job} pinned to it is refused, not left waiting`)
     assert.equal(pinned.out.reason, 'node_gate_disabled')
   }
-  const coding = pick(sb, 'coding-worker', ['--node-name', 'kovo-test-slow'])
-  assert.equal(coding.out.action, 'place')
-  assert.equal(coding.out.node, 'kovo-test-slow')
+  for (const job of ['pre-enqueue-check', 'worker-gate', 'coding-worker']) {
+    const there = pick(sb, job, ['--node-name', 'kovo-test-slow'])
+    assert.deepEqual([there.out.action, there.out.node], ['place', 'kovo-test-slow'], job)
+  }
+})
+
+test('real process: a quarantined gateDisabled node takes no pre-enqueue check', t => {
+  const sb = sandbox(t, [{ name: 'kovo-test-slow', gateDisabled: true }, 'kovo-test-fast'])
+  const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString()
+  const rows = [3, 2, 1].map(m => ({
+    kind: 'gate_infra',
+    at: at(m),
+    node: 'kovo-test-slow',
+    reason: 'gate_infra_setup',
+  }))
+  writeFileSync(gateWorkerHealthPath(sb.gate), rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+  const r = pick(sb, 'pre-enqueue-check')
+  assert.equal(r.out.node, 'kovo-test-fast')
+  assert.match(r.stderr, /POOL_HOST_QUARANTINED node=kovo-test-slow /)
+  assert.notEqual(
+    pick(sb, 'pre-enqueue-check', ['--node-name', 'kovo-test-slow']).out.action,
+    'place',
+  )
 })
 
 test('real process: a degraded host is quarantined from gate picks; all hosts degraded fails open', t => {

@@ -23,7 +23,7 @@
  * faults without passes. Merge-batch `gate_run` rows add only their host-specific failures. Over a sliding BREAKER_WINDOW_MS, a host with >= 3 failing gate events (infra rows or
  * host-specific gate runs) that are either its trailing streak or >= 50% of its events is quarantined from every
  * gate-class pick (POOL_HOST_QUARANTINED) until they age out; if every live headless remote trips, the healthiest one
- * stays placeable (POOL_HOST_QUARANTINE_FAIL_OPEN). `gateDisabled` registry nodes never take a gate at all.
+ * stays placeable (POOL_HOST_QUARANTINE_FAIL_OPEN). `gateDisabled` registry nodes never take a merge gate at all.
  *
  * The ledger is read from its tail only (GATE_HEALTH_LEDGER_READ_BYTES, a physical read ceiling; a truncated read
  * prints GATE_WORKER_HEALTH_TRUNCATED) and compacted to that tail on append, under the shared state-file lock.
@@ -264,7 +264,7 @@ export interface GateNodeLike {
   readonly local?: boolean
   readonly interactive?: boolean
   readonly online?: boolean
-  /** compute-pool.json `gateDisabled` (pool-registry): the node never takes a gate-class job. */
+  /** compute-pool.json `gateDisabled` (pool-registry): the node never takes a merge gate or merge-train check. */
   readonly gateDisabled?: boolean
 }
 
@@ -409,21 +409,32 @@ const failOpenLine = (node: string, b: BreakerHealth) =>
   `POOL_HOST_QUARANTINE_FAIL_OPEN ${breakerFields(node, b)} reason=every_gate_host_tripped kept=healthiest`
 
 /**
- * The ONE gate-class placement filter (merge gates, static checks: pool-scheduler `pickWithLeases` /
- * `roleAdmittedNodes`, merge-batch rescue + sharded placement), in order: `gateDisabled` nodes dropped, circuit-breaker
- * quarantined hosts dropped (one POOL_HOST_QUARANTINED line each; never every live headless remote), then drained hosts
- * (selectDrained, one GATE_HEALTH_DRAIN line each). Apply to the full probed list, before any pin / exclude filter.
+ * The ONE merge-gate placement filter (pool-scheduler `pickWithLeases` / `roleAdmittedNodes`, merge-batch rescue +
+ * sharded placement): `gateDisabled` nodes dropped, then `dropUnhealthyNodes`. Apply to the full probed list, before any
+ * pin / exclude filter.
  */
 export function drainUnhealthyGateNodes<N extends GateNodeLike>(
   nodes: readonly N[],
-  {
-    env = process.env,
-    say = stderrSay,
-    now = Date.now(),
-  }: { env?: Env; say?: Say; now?: number } = {},
+  opts: HealthFilterOpts = {},
+): N[] {
+  return dropUnhealthyNodes(
+    nodes.filter(n => n.gateDisabled !== true),
+    opts,
+  )
+}
+
+type HealthFilterOpts = { env?: Env; say?: Say; now?: number }
+
+/**
+ * `eligible` without the circuit-breaker quarantined hosts (one POOL_HOST_QUARANTINED line each; never every live headless
+ * remote), then without the drained hosts (selectDrained, one GATE_HEALTH_DRAIN line each). The filter of a static check
+ * (pre-enqueue check, worker gate), which a `gateDisabled` node may take while it is healthy.
+ */
+export function dropUnhealthyNodes<N extends GateNodeLike>(
+  eligible: readonly N[],
+  { env = process.env, say = stderrSay, now = Date.now() }: HealthFilterOpts = {},
 ): N[] {
   const rows = readHealthRows(gateStateDir(env), say)
-  const eligible = nodes.filter(n => n.gateDisabled !== true)
   const breaker = selectQuarantined(eligible, computeBreaker(rows, now))
   for (const q of breaker.quarantined) say(quarantineLine(q.node, q.health))
   if (breaker.failOpen) say(failOpenLine(breaker.failOpen.node, breaker.failOpen.health))

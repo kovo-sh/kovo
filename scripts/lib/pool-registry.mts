@@ -20,9 +20,9 @@
  * `disabled`, `brokerNode` (a home broker that runs `git push` / `gh` / pool ssh through the node channel as the same OS
  * user every process there shares: NEVER takes a dispatched job; `loadPoolConfig` drops it unless `includeBrokerNodes`,
  * `partitionByLifecycle` parks it as `broker_node`, and `assertNotBrokerTarget` refuses any remote run aimed at it
- * with BROKER_NODE_FORBIDDEN; not allowed on `local`), `gateDisabled` (the node never takes a gate-class job: merge gate,
- * merge-train check, worker gate, pre-enqueue check, KVM cert; pool-profiles `partitionByNodeRole` + gate-worker-health
- * `drainUnhealthyGateNodes`; coding / research / ops jobs still place there). Pool-level option (object form only): `autoBurstOnSaturation`
+ * with BROKER_NODE_FORBIDDEN; not allowed on `local`), `gateDisabled` (the node never takes a merge gate or a
+ * merge-train check; pool-profiles `partitionByNodeRole` + gate-worker-health `drainUnhealthyGateNodes`; pre-enqueue
+ * checks, worker gates and coding / research / ops jobs still place there). Pool-level option (object form only): `autoBurstOnSaturation`
  * (default `false`: standby VMs start only on LAN outage or a manual `--burst`). The legacy remote `repoDir` maps to
  * `layout.repo`. Unknown `layout` keys are rejected; unknown node keys only warn. Every consumer discovers nodes through
  * `loadPoolConfig` and filters container placement with `sandboxEligibleNodes` (untrusted targets: rootless only).
@@ -385,7 +385,7 @@ export interface PoolNodeConfig {
   location?: string
   /** Operator display flag for war-room nodes (Machines dialog badge). */
   warRoom?: boolean
-  /** Never takes a gate-class job (pool-profiles `node_gate_disabled`); absent = gates allowed. */
+  /** Never takes a merge gate or merge-train check (pool-profiles `node_gate_disabled`); absent = allowed. */
   gateDisabled?: boolean
 }
 type Warn = (message: string) => void

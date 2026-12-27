@@ -1,9 +1,9 @@
 /**
- * QA bug-hunt b91d56d4b (P1): a normal gate-class pick that yields to a critical waiter waits (`priority_yield`); it is
- * never refused `node_gate_disabled` by the gateDisabled node left over after the yield. pool-scheduler
- * `pickWithLeases` builds one candidate set (gateDisabled nodes dropped for a gate class) for the yield, selection and
- * the waiter post. Negative controls: a gate pick that can only reach a gateDisabled node is still refused (permanent),
- * and a worker-class pick still places on the gateDisabled node.
+ * QA bug-hunt b91d56d4b (P1): a normal pre-enqueue check that yields to a critical waiter is never refused
+ * `node_gate_disabled` by the gateDisabled node left over after the yield: it places there (PRECHECK-W4 a), and waits
+ * (`priority_yield`) when every node it can take is held. pool-scheduler `pickWithLeases` builds one candidate set
+ * (gateDisabled nodes dropped for the merge-gate class) for the yield, selection and the waiter post. Negative controls:
+ * a merge gate that can only reach a gateDisabled node is refused (permanent); a coding worker places there.
  * Real `pickWithLeases` over an in-memory lease store + admission board; no child processes.
  */
 import assert from 'node:assert/strict'
@@ -57,7 +57,7 @@ const quiet = <T>(fn: () => T): T => {
   }
 }
 
-describe('a yielding gate-class pick on a pool with a gateDisabled node', () => {
+describe('a yielding pre-enqueue check on a pool with a gateDisabled node', () => {
   const setup = () => {
     const board = memoryBoard()
     const store = createMemoryLeaseStore()
@@ -70,7 +70,7 @@ describe('a yielding gate-class pick on a pool with a gateDisabled node', () => 
             { store, board, env: {} },
           ).decision,
       )
-    const critical = pick([node(6), slow()], { priority: 'critical', leasePid: process.pid })
+    const critical = pick([node(6)], { priority: 'critical', leasePid: process.pid })
     assert.equal(critical.action, 'wait', JSON.stringify(critical))
     assert.deepEqual(
       board.list().map(w => w.nodes),
@@ -79,9 +79,11 @@ describe('a yielding gate-class pick on a pool with a gateDisabled node', () => 
     return pick
   }
 
-  it('waits priority_yield behind the critical waiter instead of a node_gate_disabled refusal', () => {
+  it('places on the gateDisabled node the waiter does not hold, and waits when every node is held', () => {
     const pick = setup()
-    const normal = pick([node(), slow()], { priority: 'normal', leasePid: process.ppid })
+    const spilled = pick([node(), slow()], { priority: 'normal', leasePid: process.ppid })
+    assert.deepEqual([spilled.action, spilled.node], ['place', SLOW], JSON.stringify(spilled))
+    const normal = pick([node()], { priority: 'normal', leasePid: process.ppid })
     assert.deepEqual(
       [normal.action, normal.reason, normal.behind],
       ['wait', 'priority_yield', 'pre-enqueue-check:critical'],
@@ -89,9 +91,13 @@ describe('a yielding gate-class pick on a pool with a gateDisabled node', () => 
     )
   })
 
-  it('negative controls: pinned to the gateDisabled node it is refused; a coding worker places there', () => {
+  it('negative controls: a merge gate pinned to the gateDisabled node is refused; a coding worker places there', () => {
     const pick = setup()
-    const pinned = pick([slow()], { priority: 'normal', leasePid: process.ppid })
+    const pinned = pick([slow()], {
+      job: 'merge-gate',
+      priority: 'normal',
+      leasePid: process.ppid,
+    })
     assert.deepEqual([pinned.action, pinned.reason], ['refuse', 'node_gate_disabled'])
     const coding = pick([node(), slow()], {
       job: 'coding-worker',
