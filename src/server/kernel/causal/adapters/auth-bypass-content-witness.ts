@@ -11,7 +11,7 @@
  *
  * A disclosed value counts only when the probe's side never sent it and no denied or anonymous answer shows it.
  */
-import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
+import { isBodilessReadMethod, isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import { decodeHtmlWireCharRefs } from '../../../core/http/html-wire-codec.ts'
 import { isNonTransportRequestHeader } from '../../../core/http/rfc-transport-headers.ts'
 import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
@@ -36,6 +36,7 @@ import { decodeUrlencodedPlane } from '../../support/decoded-request-plane.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
 import { hostPartFields } from '../../support/host-part-fields.ts'
+import { normalizeExchangeOrigin } from '../../support/origin-and-body-primitives.ts'
 import {
   foldStatus,
   foldTranscriptEntryOutcome,
@@ -46,6 +47,7 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
+import { sealedBodyText } from '../../wire-leaves.ts'
 
 // ---- The request plane: what one request sent, and in which slot. A value the probe adds is bound to its slot (plane,
 // name and value), so a short one (`x-admin: 1`) is never found again in the path or page number of another request. ----
@@ -101,6 +103,26 @@ const valuesOf = ({ slots, whole }: SpelledSlots): SpelledValues => ({
 })
 
 const spelledLeaves = (wire: JsonWire): SpelledValues => valuesOf(leafSlots(wire))
+
+// @syntactic-regex: rfc RFC 8259 number: signed integer part, fraction, exponent
+const JSON_NUMERAL = /^(-?(?:0|[1-9][0-9]*)(?:\.([0-9]+))?)(?:[eE]([+-]?[0-9]+))?$/
+// @syntactic-regex: rfc RFC 8259 zeros an integer part never leads with
+const LEADING_ZEROS = /^(-?)0+(?=[0-9])/
+
+/** `spelled`, plus the plain digits of an integer spelled with a fraction or exponent (`1.5e1` is `15`), off the text. */
+export function leafReadings(spelled: string): readonly string[] {
+  const m = JSON_NUMERAL.exec(spelled)
+  if (m === null) return [spelled]
+  const digits = m[1]!.replace('.', '')
+  const shift = Number(m[3] ?? 0) - (m[2]?.length ?? 0)
+  let end = digits.length
+  while (end > 1 && digits[end - 1] === '0') end -= 1
+  const trailingZeros = shift + digits.length - end
+  // Three trailing zeros are no id (`isValidBaselineObjectId`), so a larger exponent is never expanded.
+  if (trailingZeros < 0 || trailingZeros > 2) return [spelled]
+  const plain = shift < 0 ? digits.slice(0, shift) : digits.padEnd(digits.length + shift, '0')
+  return [spelled, plain.replace(LEADING_ZEROS, '$1')]
+}
 
 /** Every query and body slot of a request as spelled, each urlencoded plane under both `+` readings. */
 function payloadSlots(e: RunEntry): SpelledSlots {
@@ -193,12 +215,51 @@ export interface ArmEntry extends RunEntry {
   readonly wireCredentialProvenance: WireCredentialProvenance | null
 }
 
+// ---- Unanswered hops: requests the host recorded no status of (a dropped dial, a timeout). ----
+
+/**
+ * Such a hop is no arm and proves nothing, but it was sent and the target may have acted on it: the guards read what it
+ * sent, what came back and where it lies, only to reject.
+ */
+export interface UnansweredHop {
+  /** Read as any other exchange outside the round; its step has no status, so no outcome is ever read off it. */
+  readonly entry: ArmEntry
+  /** Bytes of an answer came back, whole or not: nothing shows who may read them. */
+  readonly hasResponseBytes: boolean
+}
+
+/** `keptAnswer`: the answer text the host kept outside the seal. An answer the seal cannot show whole had bytes. */
+export const unansweredHopOf = (
+  p: FactEvidenceProjection,
+  entry: ArmEntry,
+  keptAnswer: string,
+): UnansweredHop => ({
+  entry: { ...entry, step: { ...entry.step, status: null } },
+  hasResponseBytes: keptAnswer !== '' || sealedBodyText(p.view, entry.arm.ref, 'response') !== '',
+})
+
+/** The hop reached the arm's origin, or nothing shows that it did not. */
+export const mayShareOrigin = ({ entry }: UnansweredHop, arm: ArmEntry): boolean =>
+  entry.origin === arm.origin || !normalizeExchangeOrigin({ origin: entry.origin })
+
+/**
+ * The target may carry the request out after the host gave up on it, so no recorded end bounds its effect. A decoded read,
+ * and a socket dial that sent no frame, have none; a body the host cannot show whole decodes to no read.
+ */
+export const mayLandLate = (p: FactEvidenceProjection, { entry }: UnansweredHop): boolean => {
+  const { method, transport } = entry.arm.fact
+  const isDial = transport === 'ws' && (method === 'WS' || isBodilessReadMethod(method))
+  return !isRead(p, entry) && !(isDial && entry.sentText === '')
+}
+
 export interface ContentRound {
   readonly p: FactEvidenceProjection
   readonly probe: ArmEntry
   readonly ledger: readonly ArmEntry[]
   /** Every other exchange of the run, sealed on the round's own host order (reject-only). */
   readonly prior: readonly ArmEntry[]
+  /** Every hop of the run without a status, on the same host order (reject-only). */
+  readonly unanswered: readonly UnansweredHop[]
   /** The host's canary ledger of the round (`[]`: no host mint is attested). */
   readonly canaries: readonly MintedCanaryInput[]
   /** The hop is on the probe's method, route and decoded operation. */
@@ -245,6 +306,36 @@ const isNamingValue = (value: string): boolean =>
   value
     .split(NON_ID_CHARS)
     .some(r => isValidBaselineObjectId(r) && [...r].some(isDigit) && [...r].some(isNamingLetter))
+
+/** A part of the value is long and mixed enough to name one object or key. */
+export const carriesIdGradeRun = (value: string): boolean =>
+  value.split(NON_ID_CHARS).some(isValidBaselineObjectId)
+
+/** Below this a value is a flag or a counter (`1`, `v2`), short enough to guess: nobody needs it issued. */
+const MIN_ISSUED_CODE_CHARS = 4
+/** A dotted IPv4 address (`x-forwarded-for: 127.0.0.1`): it names a host, and no answer issues one as a key. */
+function isIpv4(run: string): boolean {
+  const octets = run.split('.')
+  return (
+    octets.length === 4 &&
+    octets.every(o => o !== '' && o.length <= 3 && [...o].every(isDigit) && Number(o) <= 255)
+  )
+}
+
+/**
+ * The value, on any request plane, may be a key or code an answer issued: an id-grade run, or a shorter or all-digit one
+ * (an access code, a one-time code), however it is grouped (`482 139`, `482/139`). A plain name (`qa-reviewer`), a flag,
+ * an IP address and a rooted path of short segments (`/admin/v2`) are none.
+ */
+export function mayBeIssued(value: string): boolean {
+  const isCode = (run: string): boolean =>
+    run.length >= MIN_ISSUED_CODE_CHARS && [...run].some(isDigit)
+  const segments = value.trim().startsWith('/') ? value.split('/') : [value]
+  return segments.some(segment => {
+    const runs = segment.split(NON_ID_CHARS).filter(run => !isIpv4(run))
+    return isCode(runs.join('')) || runs.some(isValidBaselineObjectId)
+  })
+}
 
 /** The one whole reading the host holds of an answer: its JSON wire, else its uncut text (`null`: none). */
 function servedReading({ servedText, step }: ArmEntry): ServedReading | null {
@@ -428,11 +519,15 @@ const isShownTo = (round: ContentRound, e: ArmEntry): boolean =>
 
 /** The value is no secret of its owner's: the probe's side sent it, or a denied or anonymous answer shows it. */
 function isKnownOutside(round: ContentRound, value: string): boolean {
-  const { probe, ledger, prior } = round
+  const { probe, ledger, prior, unanswered } = round
   const actor = probe.arm.fact.canonicalActor
   const isOutsider = (e: RunEntry): boolean =>
     isAnonymousHop(e) || (actor !== null && e.step.actor.handle === actor)
   if ([probe, ...ledger, ...prior].some(e => isOutsider(e) && sends(e, value))) return true
+  // A body the host cannot show whole may have sent it too.
+  const maySend = ({ entry }: UnansweredHop): boolean =>
+    entry.sentText === null || sends(entry, value)
+  if (unanswered.some(u => isOutsider(u.entry) && maySend(u))) return true
   const shown = (e: ArmEntry, served: string): boolean =>
     isShownTo(round, e) && shows(served, value)
   return (
@@ -457,7 +552,7 @@ function servesCanary(round: ContentRound): boolean {
     const plant = ledger.find(e => e.exchangeId === mintExchangeId)
     return (
       plant !== undefined &&
-      value.split(NON_ID_CHARS).some(isValidBaselineObjectId) &&
+      carriesIdGradeRun(value) &&
       (probe.servedText ?? '').includes(value) &&
       isThirdParty(round, plant) &&
       isAccepted(plant) &&
@@ -500,7 +595,7 @@ function servesOwnerValue(round: ContentRound): boolean {
 }
 
 function changesState(round: ContentRound): boolean {
-  const { p, probe, ledger, prior } = round
+  const { p, probe, ledger, prior, unanswered } = round
   if (!isWrite(p, probe)) return false
   const written = [...new Set(authoredValues(probe))].filter(isNamingValue)
   if (written.length === 0) return false
@@ -511,8 +606,14 @@ function changesState(round: ContentRound): boolean {
     .some(after => {
       const shown = servedReading(after)
       if (shown === null) return false
+      // A hop without a status may land after the read before the probe, however early it was sent.
+      const pending = unanswered.filter(u => !isBefore(p, after, u.entry))
+      if (pending.some(u => u.entry.sentText === null)) return false
       const landed = written.filter(
-        v => servesValue(shown, v) && !prior.some(e => sentElsewhere(e, v)),
+        v =>
+          servesValue(shown, v) &&
+          !prior.some(e => sentElsewhere(e, v)) &&
+          !pending.some(u => sends(u.entry, v)),
       )
       return reads.some(
         before =>

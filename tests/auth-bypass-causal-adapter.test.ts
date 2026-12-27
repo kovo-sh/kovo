@@ -390,7 +390,7 @@ describe('@kernel arms are the projection’s own', () => {
     const [ctl, prb] = ['ctl', 'prb'].map(id => a.arms.get(id)!)
     const codeOf = (v: AuthBypassCausalVerdict) => (v.confirmed ? null : v.rejectedBy)
     const everyId = new Set(a.arms.keys())
-    const whole = { ...WHOLE_RUN, roundIds: everyId }
+    const whole = { ...WHOLE_RUN, roundIds: everyId, unansweredIds: new Set<string>() }
     assert.equal(
       codeOf(adaptAuthBypass({ ...whole, controls: [], probes: [prb!] }, a.p)),
       'auth_bypass_arms_missing',
