@@ -8,6 +8,7 @@
  * FAIL without it.
  * A fork-runtime diff runs it before landing (merge-stream.sh `run_docker_fidelity`), on a node that holds these images:
  * @landing-docker-images postgres:16-alpine postgres:12-alpine node:24-bookworm-slim
+ * @landing-requires-kvm
  */
 import { registerForkIsolationSuite } from './helpers/fork-real-db-lab.ts'
 import type { DbFlavor } from './helpers/fork-real-db-lab.ts'

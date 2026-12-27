@@ -1,8 +1,9 @@
 /**
- * A diff touching a lab fork runtime file runs the real PostgreSQL and MySQL isolation suites side by side before it
- * lands: merge-stream.sh run_docker_fidelity invokes them with KOVO_REQUIRE_DOCKER_TESTS=1 whatever the state of the kovo-worker image, hands them
- * to pool nodes when this host has no Docker daemon (their exit is the verdict, 75 none), and costs an unrelated diff
- * nothing. A diff touching container-pool reuse runs the real attorney wipe suite the same way, and on a pool node too
+ * A diff touching a lab fork or VM snapshot file, or a tagged suite, runs every tagged real-engine suite side by side
+ * before it lands: merge-stream.sh run_docker_fidelity invokes them with KOVO_REQUIRE_DOCKER_TESTS=1 whatever the state of
+ * the kovo-worker image, hands one to a pool node when this host lacks what it needs (a Docker daemon, an image, KVM;
+ * its exit is the verdict, 75 none), and costs an unrelated diff nothing. A suite tagged for KVM always runs with
+ * KOVO_REQUIRE_KVM_TESTS=1: without it the guest cases skip, and the suite passes having booted nothing. A diff touching container-pool reuse runs the real attorney wipe suite the same way, and on a pool node too
  * when this host's worker image is missing or stale.
  * Real processes: the real function text (extracted exactly as merge-batch-landing.mts does) and a real git repo, with
  * `docker` and `node` shims that log each call (< 5s, no Docker daemon).
@@ -16,6 +17,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -35,6 +37,20 @@ const WARM_FILES = [
   `${LAB}/lab-fork-cloned-server.ts`,
   `${LAB}/lab-fork-pg-server.ts`,
   `${LAB}/lab-fork-mysql-server.ts`,
+  `${LAB}/lab-fork-coordinator.ts`,
+  `${LAB}/lab-fork-snapshot.ts`,
+  `${LAB}/lab-fork-snapshot-host.ts`,
+  `${LAB}/lab-fork-snapshot-pod.ts`,
+  `${LAB}/sandbox-rule-vm.ts`,
+  `${LAB}/sandbox-rule-image-stage.ts`,
+  `${LAB}/vm/qmp-session.ts`,
+  `${LAB}/vm/vm-clone-materializer.ts`,
+  `${LAB}/vm/vm-template-builder.ts`,
+  'src/server/lab-runner.ts',
+  'packages/cli/src/runtime/qmp.mjs',
+  'packages/cli/src/runtime/vm-artifacts.mjs',
+  'tests/helpers/fork-real-db-lab.ts',
+  'tests/helpers/vm-host-artifacts.ts',
 ]
 const WARM_SUITE = 'tests/lab-fork-pg-isolation-docker.test.ts'
 const MYSQL_SUITE = 'tests/lab-fork-mysql-isolation-docker.test.ts'
@@ -74,6 +90,8 @@ const repo = join(tmp, 'repo')
 const PG_IMAGES = 'postgres:16-alpine node:24-bookworm-slim'
 const MYSQL_IMAGES = 'mariadb:11.4 mysql:8.4.2'
 /** A tagged suite, run only through the node shim. */
+const guest = (images: string): string =>
+  `/**\n * @landing-docker-images ${images}\n * @landing-requires-kvm\n */\n`
 const tagged = (images: string): string => `/**\n * @landing-docker-images ${images}\n */\n`
 put(join(repo, WARM_SUITE), tagged(PG_IMAGES))
 put(join(repo, MYSQL_SUITE), tagged(MYSQL_IMAGES))
@@ -120,13 +138,16 @@ exit "$FIDELITY_RC"
 `,
   0o755,
 )
+const kvmDevice = join(tmp, 'kvm')
+put(kvmDevice, '')
 const dockerBin = join(tmp, 'docker-bin')
 put(
   join(dockerBin, 'docker'),
   `#!/usr/bin/env bash
 echo "docker $*" >>"$CALLS"
 [[ "$1" == info ]] && exit "$INFO_RC"
-[[ "$IMAGE" == missing ]] && exit 1
+[[ "$IMAGE" == missing && "$*" == *kovo-worker* ]] && exit 1
+[[ "$ENGINES" == missing && "$*" != *kovo-worker* ]] && exit 1
 [[ "$*" == *'-f '* ]] && { [[ "$IMAGE" == fresh ]] && echo ${workerHash} || echo stale; }
 exit 0
 `,
@@ -135,7 +156,12 @@ exit 0
 
 interface Host {
   docker: 'up' | 'down' | 'absent'
+  /** The kovo-worker image. */
   image: 'fresh' | 'stale' | 'missing'
+  /** The images a tagged suite names. */
+  engines: 'present' | 'missing'
+  /** Whether the stand-in for `/dev/kvm` can be opened. */
+  kvm: 'usable' | 'absent'
   warmRc: number
   mysqlRc: number
   poolRc: number
@@ -144,6 +170,8 @@ interface Host {
 const HOST: Host = {
   docker: 'up',
   image: 'missing',
+  engines: 'present',
+  kvm: 'usable',
   warmRc: 0,
   mysqlRc: 0,
   poolRc: 0,
@@ -169,7 +197,8 @@ function gate(
   writeFileSync(calls, '')
   // The caller's shell options and call shape in merge-stream.sh.
   const script = `set -euo pipefail
-eval "$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$MS")"
+text="$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$MS")"
+eval "\${text//$DEV_KVM/$KVM}"
 rc=0; run_docker_fidelity "$REPO" "$BASE" "$TIP" || rc=$?
 echo "rc=$rc"`
   const r = spawnSync(join(tools, 'bash'), ['-c', script], {
@@ -185,6 +214,9 @@ echo "rc=$rc"`
       TIP: tip,
       INFO_RC: h.docker === 'up' ? '0' : '1',
       IMAGE: h.image,
+      ENGINES: h.engines,
+      DEV_KVM: '/dev/kvm',
+      KVM: h.kvm === 'usable' ? kvmDevice : join(tmp, 'no-kvm'),
       WARM_RC: String(h.warmRc),
       MYSQL_RC: String(h.mysqlRc),
       POOL_RC: String(h.poolRc),
@@ -264,7 +296,7 @@ test('no Docker daemon and no pool runner beside the script: no verdict (75)', (
 
 test('the pool runner reads the suite exit; a missing daemon or image is no verdict, never a pass or a failure', () => {
   const run = (host: Partial<Host>, images = 'postgres:16-alpine node:24-bookworm-slim') => {
-    const h = { ...HOST, image: 'stale' as const, ...host }
+    const h = { ...HOST, ...host }
     writeFileSync(calls, '')
     const r = spawnSync(
       process.execPath,
@@ -281,6 +313,7 @@ test('the pool runner reads the suite exit; a missing daemon or image is no verd
           CALLS: calls,
           INFO_RC: h.docker === 'up' ? '0' : '1',
           IMAGE: h.image,
+          ENGINES: h.engines,
           WARM_RC: String(h.warmRc),
           FIDELITY_RC: '0',
         },
@@ -299,7 +332,7 @@ test('the pool runner reads the suite exit; a missing daemon or image is no verd
   for (const [host, why] of [
     [{ docker: 'down' }, /no Docker daemon/],
     [{ docker: 'absent' }, /no Docker daemon/],
-    [{ image: 'missing' }, /image postgres:16-alpine is missing/],
+    [{ engines: 'missing' }, /image postgres:16-alpine is missing/],
   ] as const) {
     const got = run(host)
     assert.equal(got.rc, 75, got.err)
@@ -319,14 +352,11 @@ test('the pool runner requires KVM of a suite tagged for it, and a node without 
   })()
   const suite = 'tests/guest-docker.test.ts'
   git('checkout', '-q', '--detach', base)
-  put(
-    join(repo, suite),
-    '/**\n * @landing-docker-images postgres:16-alpine\n * @landing-requires-kvm\n */\n',
-  )
+  put(join(repo, suite), guest('postgres:16-alpine'))
   git('add', '-A')
   git('commit', '-qm', 'a suite that boots guests')
   writeFileSync(calls, '')
-  const argv = ['--root', repo, '--images', 'postgres:16-alpine', '--test', suite]
+  const argv = ['--root', repo, '--images', 'postgres:16-alpine', '--require-kvm', '--test', suite]
   const env = {
     ...{ ...process.env, NODE_TEST_CONTEXT: 'child-v8', KOVO_REQUIRE_KVM_TESTS: undefined },
     PATH: `${dockerBin}${delimiter}${tools}`,
@@ -369,6 +399,65 @@ test("the tree's worker image is the node's own when fresh, else one built under
   assert.equal(broken.rc, 75, broken.err)
   assert.deepEqual(broken.log, [`build --tag ${own}`])
   assert.match(broken.err, /no worker image of this tree/)
+})
+
+const GUEST_SUITE = 'tests/guest-clone-docker.test.ts'
+const RUNNER = join(scriptDir, 'lib/merge-docker-suite.mts')
+
+test('a suite tagged for KVM is told to require it here, and goes to a pool node when this host has none', () => {
+  const added = { [GUEST_SUITE]: guest('postgres:16-alpine') }
+  const here = gate([WARM_FILES[0]!], {}, [], added)
+  assert.equal(here.rc, 0, here.err)
+  assert.deepEqual(
+    here.suites.toSorted(),
+    [`node require=1 context=unset --test ${GUEST_SUITE} kvm=1`, ...WARM_RUNS].toSorted(),
+  )
+  for (const fidelityRc of [0, 1, 75]) {
+    const away = gate([WARM_FILES[0]!], { kvm: 'absent', fidelityRc }, [], added)
+    assert.equal(away.rc, fidelityRc, away.err)
+    const [handed, ...others] = away.suites.toSorted((a, b) =>
+      a.includes(RUNNER) ? -1 : b.includes(RUNNER) ? 1 : 0,
+    )
+    const args = `--root ${repo} --images postgres:16-alpine --require-kvm --test ${GUEST_SUITE}`
+    assert.ok(handed?.endsWith(` ${RUNNER} ${args}`), away.suites.join('\n'))
+    assert.deepEqual(others.toSorted(), WARM_RUNS, 'the other suites need no KVM')
+  }
+  rmSync(RUNNER)
+  const nowhere = gate([WARM_FILES[0]!], { kvm: 'absent' }, [], added)
+  put(RUNNER, RUNNER_STUB)
+  assert.equal(nowhere.rc, 75, nowhere.err)
+  assert.match(nowhere.err, /no usable \S+ for tests\/guest-clone-docker\.test\.ts/)
+  assert.ok(!nowhere.suites.some(run => run.includes(GUEST_SUITE)), 'never a run that would skip')
+})
+
+test('a diff that drops the KVM tag of a suite still runs its guests', () => {
+  git('checkout', '-q', '--detach', base)
+  put(join(repo, GUEST_SUITE), guest('postgres:16-alpine'))
+  git('add', '-A')
+  git('commit', '-qm', 'a suite that boots guests')
+  const from = git('rev-parse', 'HEAD')
+  const got = gate([], {}, [], { [GUEST_SUITE]: tagged('postgres:16-alpine') }, from)
+  assert.equal(got.rc, 0, got.err)
+  assert.ok(
+    got.suites.includes(`node require=1 context=unset --test ${GUEST_SUITE} kvm=1`),
+    got.err,
+  )
+})
+
+test('a diff to a tagged suite alone runs the tagged suites; one to any other test runs none', () => {
+  const edited = gate([], {}, [], { [WARM_SUITE]: `${tagged(PG_IMAGES)}// edited\n` })
+  assert.equal(edited.rc, 0, edited.err)
+  assert.deepEqual(edited.suites.toSorted(), WARM_RUNS)
+  assert.ok(edited.err.includes(`docker resets (${WARM_SUITE})`), edited.err)
+  const other = gate(['tests/plain.test.ts'])
+  assert.deepEqual([other.rc, other.calls], [0, []], other.err)
+})
+
+test('a Docker host without an image a suite names hands that suite to a pool node, never a failure of the diff', () => {
+  const got = gate([WARM_FILES[0]!], { engines: 'missing' })
+  assert.equal(got.rc, 0, got.err)
+  assert.equal(got.suites.length, 2)
+  for (const run of got.suites) assert.ok(run.includes(` ${RUNNER} --root `), run)
 })
 
 test('a merged tree without the isolation suite fails closed', () => {
@@ -492,5 +581,11 @@ test('every gated path exists, and the real isolation suites carry the tag with 
   ] as const) {
     const [header = ''] = readFileSync(join(root, suite), 'utf8').split('\n */\n', 1)
     assert.ok(header.endsWith(`\n * @landing-docker-images ${images}`), suite)
+  }
+  // Every tagged suite with cases that only a KVM host can run says so.
+  for (const suite of readdirSync(join(root, 'tests')).filter(f => f.endsWith('.test.ts'))) {
+    const [header = ''] = readFileSync(join(root, 'tests', suite), 'utf8').split('\n */\n', 1)
+    if (/^ \* @landing-docker-images /m.test(header) && header.includes('KOVO_REQUIRE_KVM_TESTS'))
+      assert.match(header, /^ \* @landing-requires-kvm$/m, suite)
   }
 })
