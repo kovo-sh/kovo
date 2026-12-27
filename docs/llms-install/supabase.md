@@ -108,9 +108,9 @@ services:
 Kovo applies `supabase/migrations/<digits>_<name>.sql` in order, once each, then `supabase.seed` once. A later boot applies
 only new migrations. To run a changed seed, or a migration you edited, run `kovo lab down --json` first (it deletes the
 lab's data). Put a lab-only seed in `<repo>/.kovo/`, not in the app's `supabase` folder, and list it by its path from the
-`supabase` folder: `"seed": ["seed.sql", "../.kovo/seed.sql"]` (keep the app's own seed files in the list). An app
-that creates its tables another way (Drizzle, Prisma) runs its own migration in a one-shot service with
-`DATABASE_URL: ${KOVO_SUPABASE_DB_URL}`, and seeds there too.
+`supabase` folder: `"seed": ["../.kovo/seed.sql"]`. If the app has its own seed files, list them first:
+`["seed.sql", "../.kovo/seed.sql"]`. An app that creates its tables another way (Drizzle, Prisma)
+runs its own migration in a one-shot service with `DATABASE_URL: ${KOVO_SUPABASE_DB_URL}`, and seeds there too.
 
 When a migration fails, `message` names it and `data.logs` has the SQL error. Do not edit the app's SQL. If it needs a part
 the lab does not run (such as a `realtime` table), add its version to `supabase.skipMigrations` (`["005"]`). Kovo lists each

@@ -62,6 +62,7 @@ import {
   STEP_COMMAND_RESUME,
 } from './setup-recovery.mjs'
 import {
+  dropReadyBeforeFirstBoot,
   emitRunning,
   installRuntimeJob,
   JOB_WAIT_MS,
@@ -348,6 +349,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
           break
         }
         const repo = state.app.path
+        await dropReadyBeforeFirstBoot(local, home, state, deps, deadline)
         const live = liveLabBoot(home, repo, ctx.now())
         const consent = live ? { kind: 'boot' } : labBootConsent(state, repo)
         if (consent.kind === 'ask') {
