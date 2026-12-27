@@ -198,8 +198,8 @@ const ROOT_OPEN_LEADS_LINE =
   'You cover the surface by fan-out first: while idle_worker_slots > 0 and disjoint unvisited areas remain, ' +
   'hand them out in parallel with spawn_worker, one area each, before you deep-dive an area alone with bash or run a ' +
   'kovo.prove script yourself; then investigate beside your workers. route-coverage.json names those areas: its ' +
-  'unvisited_graph_dirs and its operations still unsent. Hand out areas, not single leads: a worker proves what it finds. open_leads are leads no ' +
-  'session holds: once their poster stopped, take one with kovo-board claim <lead#>, then prove or acquit it, or pass ' +
+  'unvisited_graph_dirs and its operations still unsent. Hand out areas, not single leads: a worker proves what it finds. ' +
+  'open_leads are leads no session holds: once their poster stopped, take one with kovo-board claim <lead#>, then prove or acquit it, or pass ' +
   'it to spawn_worker. With max_children=0 no worker ever starts, so take every open lead yourself.'
 
 /**
