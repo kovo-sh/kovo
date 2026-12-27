@@ -15,16 +15,16 @@ import type { RoundState } from './prove-round-state.ts'
 
 /**
  * Seal one read as the kernel's capture: a `complete` read gains its row count and its rows + frontier digest, and its
- * uncovered tables (`omittedTables`, AUDIT20 PR3) and declared FK edges (`fkEdges`, the kernel's scope rebase) ride
- * host-signed whenever it names one.
+ * uncovered tables (`omittedTables`, AUDIT20 PR3) ride host-signed whenever it names one. Its declared FK edges
+ * (`fkEdges`, the kernel's scope rebase) always do: an empty list says the catalog declares none, an absent one that no
+ * catalog was read.
  */
 export function sealedCapture(read: DbRowRead): DbSnapshotCapture {
   if (read.kind !== 'complete') return read
   const { rows, links, omittedTables, fkEdges } = read
   const digest = computeDbSnapshotDigest(rows, links)
   const omitted = omittedTables.length === 0 ? {} : { omittedTables }
-  const edges = fkEdges.length === 0 ? {} : { fkEdges }
-  return { kind: 'complete', rows, links, ...edges, ...omitted, rowCount: rows.length, digest }
+  return { kind: 'complete', rows, links, fkEdges, ...omitted, rowCount: rows.length, digest }
 }
 
 /**
@@ -38,7 +38,7 @@ export type RoundDbReadSlot =
 /** What a signed fact carries of one read: its scope, its live ownership digest and its rows as read. */
 type RoundDbReadBody = Pick<
   DbSnapshotReadOutcome,
-  'catalogDigest' | 'tables' | 'ownershipDigest' | 'capture'
+  'catalogDigest' | 'linkCatalog' | 'softLinksBorn' | 'tables' | 'ownershipDigest' | 'capture'
 >
 
 /** Seal `body`'s capture and sign it for `slot` on `span` under the round's epoch key. */
@@ -52,8 +52,12 @@ export function signRoundDbFact(
   const ledger = state.dbRowSnapshots
   const phased = slot.kind === 'phase'
   const capture = sealedCapture(body.capture)
-  if (capture.kind === 'complete' && capture.fkEdges !== undefined)
+  if (capture.kind === 'complete' && (capture.fkEdges ?? []).length > 0)
     core.onCounter?.('coding_prove.db_snapshot.fk_edges_sealed')
+  const { linkCatalog, softLinksBorn } = body
+  if (softLinksBorn > 0)
+    core.onCounter?.('coding_prove.db_snapshot.soft_link_born_in_bracket', softLinksBorn)
+  if (linkCatalog !== null) core.onCounter?.('coding_prove.db_snapshot.link_catalog_sealed')
   return signHostDbRowSnapshotFact(
     {
       snapshotId: phased ? `${ledger.epochId}:${slot.phase}` : slot.snapshotId,
@@ -61,6 +65,7 @@ export function signRoundDbFact(
       ...(phased ? { phase: slot.phase, ownershipDigest: body.ownershipDigest } : {}),
       span,
       catalogDigest: body.catalogDigest,
+      ...(linkCatalog === null ? {} : { linkCatalog }),
       tables: body.tables,
       capture,
     },

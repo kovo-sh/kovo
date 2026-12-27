@@ -80,6 +80,7 @@ import {
   snapshotPortOn,
 } from './prove-db-universe-port.ts'
 import {
+  bracketReadOf,
   selectDischargingPeer,
   captureOn,
   discoverPeerRow,
@@ -275,7 +276,7 @@ function bracketReadContextOf(state: RoundState, scope: DbBracketScope): DbBrack
   for (const { fact } of state.dbRowSnapshots.snapshots)
     for (const row of fact.capture.kind === 'complete' ? fact.capture.rows : [])
       if (row.presence === 'present') seen.set(JSON.stringify([row.table, row.pk]), row)
-  return { ...scope.ownership, lastPresent: [...seen.values()] }
+  return bracketReadOf(scope, state.dbRowSnapshots.snapshots[0]?.fact, [...seen.values()])
 }
 
 /**
@@ -478,7 +479,16 @@ export async function bracketDbRowPreWindow(
   if (opener === 'unclaimed_write') core.onCounter?.('coding_prove.db_row_bracket.opened.unclaimed')
   // DBOP M2 (E7): the round's lease and the broker's seq cursor open before `s0` (no warmup hop anchors the window).
   const cursor = await openDbBracketCursor(core, state, hop.resolvedUrl.origin, signal, plant)
-  state.dbRowSnapshots.scope = { ...planted, ...address, targets, cursor, opener, generation }
+  const actor = hop.persona
+  state.dbRowSnapshots.scope = {
+    ...planted,
+    ...address,
+    targets,
+    actor,
+    cursor,
+    opener,
+    generation,
+  }
   const s0 = await captureRoundDbSnapshot(core, state, 's0PreControl', signal)
   await arms()
   // An unreadable lab DB opens no claim: the round's own arms ran, nothing more is sent or read.

@@ -52,6 +52,7 @@ import { causalMissRejection, evaluateCausalProofWithKis } from './causal/produc
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
+  bracketReadOf,
   selectDischargingPeer,
   captureOn,
   discoverPeerRow,
@@ -106,6 +107,8 @@ export interface ReadBracketState extends BracketAddress {
   readonly canary: HostCanary
   readonly targets: readonly DbRowTarget[]
   readonly ownership: DbSnapshotOwnershipContext
+  /** The persona whose hop the bracket was opened around: the probe's actor. */
+  readonly actor: string
   /** The lab database both reads ride: the one the target's canary was located in. */
   readonly plant: DbPlantChoice
   readonly cursor: DbBracketQuiesceCursor
@@ -201,8 +204,9 @@ async function captureRead(
   const port = boundSnapshotPort(core, state)
   if (port === null || b.reads.has(phase) || (phase === 'sPost' && !b.reads.has('sPre')))
     return null
+  const context = bracketReadOf(b, b.reads.get('sPre')?.fact, [])
   const signed = await signRoundDbRead(core, state, { kind: 'phase', phase }, 'round_tick', () =>
-    captureOn(port, b.plant, b.targets, b.ownership, signal),
+    captureOn(port, b.plant, b.targets, context, signal),
   )
   // A `round_tick` read always places (only a `run_axis` read needs the run fact log).
   if (signed === null) return null
@@ -323,6 +327,7 @@ export async function bracketDbRowReadPreWindow(
     ...address,
     canary,
     ownership: scope.ownership,
+    actor: hop.persona,
     plant: placed.plant,
     targets: peerRow === null ? placed.targets : [...placed.targets, peerRow],
     cursor,

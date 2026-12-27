@@ -210,7 +210,10 @@ describe('DB row frontier', () => {
       target: { table: 'notes', pk: '999', owner: OWNER },
       ...{ columns: ['title'] as const, values: ['b1'] },
     }
-    await assert.rejects(classifyLocated(plant, [stale], live, signal), /re-read absent/)
+    await assert.rejects(
+      classifyLocated(plant, [stale], live, signal, { kind: 'every_row' }),
+      /re-read absent/,
+    )
   })
 
   it('a referencing row with a NULL key names its table uncovered', async () => {

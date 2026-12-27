@@ -10,6 +10,9 @@
  * observed here: the kernel's own share checks stay the guard). Never reads a table or column name.
  *   - `classifyDepartedFrontier`: the same frontier around a row a read found gone, walked from the cells an earlier
  *     read of the bracket saw it with; every frontier row is still read live, so a parent deleted with it stays out.
+ *   - `inboundRowsOf` / `softLinkedRowsOf`: the rows referencing given rows through a declared FK, and those that may name
+ *     them with no FK declared for it (a share table declaring none, a polymorphic one); one capture reads both once for
+ *     all of its rows (`lab-db-row-frontier-batch.ts`).
  * AUDIT20 PR3: a composite-primary-key row is keyed by its `compositeRowPk` (`keyedRowSelect`), and every declared FK
  * into or out of a walked row the walk cannot follow (`fk_unwalkable`) is named in the classification's `omitted`
  * tables, never silently skipped: the kernel fails closed on an absence claim over a table the read did not cover.
@@ -20,8 +23,16 @@ import type {
   DbRowObservation,
   RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
-import type { DbPlant, DbRowKey, DbRowRef, DbRowSelect, DbSchemaGraph } from './db-plant.ts'
-import { mapNonEmpty } from './db-engine/stream.ts'
+import { joinFold, mayName, undeclaredReferenceColumnsOf } from './db-catalog-facts.ts'
+import type {
+  DbPlant,
+  DbRowKey,
+  DbRowMatch,
+  DbRowRef,
+  DbRowSelect,
+  DbSchemaGraph,
+} from './db-plant.ts'
+import { mapNonEmpty, type NonEmpty } from './db-engine/stream.ts'
 import { fkHeld, singlePkOf, unwalkableFksOf, walkableFksOf } from './db-plant-reads.ts'
 import {
   fkEdgesOf,
@@ -36,7 +47,7 @@ import {
 import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
 
 /** A row key of a table with no primary key at all: its whole cell tuple (column-sorted), never a guess. */
-const tupleKey = (columns: readonly string[], values: readonly (string | null)[]): string =>
+export const tupleKey = (columns: readonly string[], values: readonly (string | null)[]): string =>
   JSON.stringify(columns.map((c, i) => [c, values[i] ?? null]))
 
 /**
@@ -93,26 +104,25 @@ export function keyedRowSelect(graph: DbSchemaGraph, table: string, pk: string):
   return { kind: 'select', key }
 }
 
-/**
- * The declared FKs into or out of `table`, single or composite, the walk cannot follow (`fk_unwalkable`; `cells`: the
- * row's own read, an outbound FK with a NULL component references nothing).
- */
-function unwalkableOf(
+/** The declared FKs out of `table` the walk cannot follow (`cells`: the row's own read; a NULL component references nothing). */
+function unwalkableParentsOf(
   graph: DbSchemaGraph,
   table: string,
   cells: ReadonlyMap<string, string | null>,
 ): DbOmittedTable[] {
-  const out: DbOmittedTable[] = []
   const own = graph.tables.get(table)
-  for (const fk of own === undefined ? [] : unwalkableFksOf(graph, own))
-    if (fkHeld(fk, c => cells.get(c) ?? null))
-      out.push({ table: fk.refTable, reason: 'fk_unwalkable' })
-  for (const via of own?.unreadableReferrers ?? [])
-    out.push({ table: via, reason: 'fk_unwalkable' })
-  for (const [via, j] of graph.tables)
-    if (unwalkableFksOf(graph, j).some(fk => fk.refTable === table))
-      out.push({ table: via, reason: 'fk_unwalkable' })
-  return out
+  return (own === undefined ? [] : unwalkableFksOf(graph, own))
+    .filter(fk => fkHeld(fk, c => cells.get(c) ?? null))
+    .map(fk => ({ table: fk.refTable, reason: 'fk_unwalkable' }))
+}
+
+/** The tables a declared FK into `table`, single or composite, leads to that the walk cannot follow. */
+function unwalkableReferrersOf(graph: DbSchemaGraph, table: string): DbOmittedTable[] {
+  const hidden = graph.tables.get(table)?.unreadableReferrers ?? []
+  const unkeyed = [...graph.tables].flatMap(([via, j]) =>
+    unwalkableFksOf(graph, j).some(fk => fk.refTable === table) ? [via] : [],
+  )
+  return [...hidden, ...unkeyed].map(via => ({ table: via, reason: 'fk_unwalkable' }))
 }
 
 /** Omitted tables deduplicated and sorted by `(table, reason)` (one canonical list per capture). */
@@ -147,11 +157,20 @@ export interface FrontierRow {
   readonly row: DbRowObservation
 }
 
+/** Frontier rows carry no custody of their own: the kernel reads their cells, never a host verdict on them. */
+const UNCLASSIFIED: RowOwnerCustody = { kind: 'owner_fk_unproven', reason: 'U6' }
+
+/**
+ * How far one row's frontier is read: with every row referencing it or an ancestor (`grants`), or its ancestors alone
+ * (`ancestors`: a third party's data row, whose referencing rows say nothing about the judged row).
+ */
+export type FrontierReach = 'grants' | 'ancestors'
+
 /**
  * The grant frontier of the row `ref` with `cells` (module doc): its FK-ancestor closure (each read whole, cycle-safe)
- * and every row whose declared FK points at the row or one of those ancestors (one inbound hop). Frontier rows carry no
- * custody of their own (`owner_fk_unproven` `U6`): the kernel reads their cells, never a host verdict on them. `omitted`
- * gains every table a declared FK of the walked rows reaches that the walk cannot follow (`unwalkableOf`).
+ * and, as far as `reach` goes, every row whose declared FK points at the row or one of those ancestors (one inbound
+ * hop, `inboundRowsOf`). `omitted` gains every table a declared FK of the walked rows reaches that the walk cannot
+ * follow.
  */
 async function frontierOf(
   plant: DbPlant,
@@ -161,14 +180,13 @@ async function frontierOf(
   values: readonly (string | null)[],
   signal: AbortSignal,
   omitted: DbOmittedTable[],
+  reach: FrontierReach,
 ): Promise<FrontierRow[]> {
-  const unclassified: RowOwnerCustody = { kind: 'owner_fk_unproven', reason: 'U6' }
   const out = new Map<string, FrontierRow>()
   const visited = new Set([rowKey(ref)])
-  const whole = (table: string) => wholeRowColumns(graph.tables.get(table)!)
   const parentsOf = (table: string, cols: readonly string[], vals: readonly (string | null)[]) => {
     const cells = new Map(cols.map((c, i) => [c, vals[i] ?? null] as const))
-    omitted.push(...unwalkableOf(graph, table, cells))
+    omitted.push(...unwalkableParentsOf(graph, table, cells))
     return fkEdgesOf(graph, graph.tables.get(table)!, cells)
   }
   // Ancestors: one batched read per depth.
@@ -185,7 +203,7 @@ async function frontierOf(
     const reqs = fresh.map(r => ({
       table: r.table,
       key: [[singlePkOf(graph, r.table)!, r.pk]] as const,
-      columns: whole(r.table),
+      columns: wholeRowColumns(graph.tables.get(r.table)!),
     }))
     const rows = await selectWhole(plant, reqs, signal)
     level = []
@@ -196,7 +214,7 @@ async function frontierOf(
       const schema = graph.tables.get(r.table)!
       out.set(rowKey(r), {
         key: rowKey(r),
-        row: observeRow(schema, r, reqs[i]!.columns, found[0]!, unclassified),
+        row: observeRow(schema, r, reqs[i]!.columns, found[0]!, UNCLASSIFIED),
       })
       chain.push(r)
       level.push(
@@ -207,40 +225,121 @@ async function frontierOf(
       )
     }
   }
-  // Inbound: every row referencing the row or an ancestor through a declared FK to its own key. A composite FK is read
-  // by its key component alone: a row with a NULL component is share evidence the kernel judges, never dropped here.
-  const inbound: { readonly via: string; readonly req: DbRowSelect }[] = []
-  for (const r of chain) {
-    for (const [via, j] of graph.tables)
-      for (const fk of walkableFksOf(graph, j).filter(f => f.refTable === r.table))
-        inbound.push({
-          via,
-          req: { table: via, key: [[fk.key.column, r.pk]], columns: whole(via) },
-        })
+  if (reach === 'grants')
+    for (const f of await inboundRowsOf(plant, graph, chain, signal, omitted))
+      if (!visited.has(f.key)) out.set(f.key, f)
+  return [...out.values()]
+}
+
+/** One read row as a frontier row, or `null` with its table named in `omitted`: a NULL key cell names no link. */
+function frontierRowOf(
+  graph: DbSchemaGraph,
+  table: string,
+  columns: readonly string[],
+  values: readonly (string | null)[],
+  omitted: DbOmittedTable[],
+): FrontierRow | null {
+  const pk = readRowKey(graph, table, columns, values)
+  if (pk === null) {
+    omitted.push({ table, reason: 'fk_unwalkable' })
+    return null
   }
-  const found = await selectWhole(
-    plant,
-    inbound.map(i => i.req),
+  const ref = { table, pk }
+  const row = observeRow(graph.tables.get(table)!, ref, columns, values, UNCLASSIFIED)
+  return { key: rowKey(ref), row }
+}
+
+/**
+ * Every row referencing one of `refs` through a declared FK to its own key. A composite FK is read by its key component
+ * alone: a row with a NULL component is share evidence the kernel judges, never dropped here. `omitted` gains every
+ * referencing table the read could not follow or key.
+ */
+export async function inboundRowsOf(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  refs: readonly DbRowRef[],
+  signal: AbortSignal,
+  omitted: DbOmittedTable[],
+): Promise<FrontierRow[]> {
+  for (const table of new Set(refs.map(r => r.table)))
+    omitted.push(...unwalkableReferrersOf(graph, table))
+  const reqs = refs.flatMap(r =>
+    [...graph.tables].flatMap(([via, j]) =>
+      walkableFksOf(graph, j)
+        .filter(f => f.refTable === r.table)
+        .map((fk): DbRowSelect => ({
+          table: via,
+          key: [[fk.key.column, r.pk]],
+          columns: wholeRowColumns(j),
+        })),
+    ),
+  )
+  const found = await selectWhole(plant, reqs, signal)
+  return reqs.flatMap((req, i) =>
+    found[i]!.flatMap(vals => frontierRowOf(graph, req.table, req.columns, vals, omitted) ?? []),
+  )
+}
+
+/** The values naming the row `ref`: its key, or every component of a composite one. */
+const keyValuesOf = (ref: DbRowRef): NonEmpty<string> => {
+  const [first, ...rest] = (compositePkComponents(ref.pk) ?? []).map(([, value]) => value)
+  return first === undefined ? [ref.pk] : [first, ...rest]
+}
+
+/** The spellings of a key an app may store beside the engine's own: another letter case, or no separator. */
+const spellingsOf = (key: string): string[] => {
+  const lower = key.toLowerCase()
+  return [key, lower, key.toUpperCase(), joinFold(key)].filter(v => v !== '')
+}
+
+/**
+ * Every row that may name one of `targets` with no FK declared for it: a row of a table declaring no FK to the target's
+ * table (a share or grant table with none at all, or a polymorphic one whose only FK names the grantee), one of whose
+ * columns that can hold an undeclared reference (`undeclaredReferenceColumnsOf`) carries the target's key, whole or as
+ * one token of a longer or JSON text (`mayName`). A composite key is
+ * named only by a row carrying every component.
+ */
+export async function softLinkedRowsOf(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  targets: readonly DbRowRef[],
+  signal: AbortSignal,
+  omitted: DbOmittedTable[],
+): Promise<FrontierRow[]> {
+  const keyed = targets.map(ref => ({ ref, key: rowKey(ref), values: keyValuesOf(ref) }))
+  const scans = [...graph.tables].flatMap(([table, t]) => {
+    const undeclared = keyed.filter(k => !t.foreignKeys.some(f => f.refTable === k.ref.table))
+    const [column, ...columns] = undeclaredReferenceColumnsOf(t)
+    const [value, ...values] = new Set(undeclared.flatMap(k => spellingsOf(k.values[0])))
+    if (column === undefined || value === undefined) return []
+    const req: DbRowMatch = {
+      table,
+      match: 'contains',
+      within: [column, ...columns],
+      values: [value, ...values],
+      columns: wholeRowColumns(t),
+    }
+    return [{ req, undeclared }]
+  })
+  if (scans.length === 0) return []
+  const found = await plant.selectMatching(
+    scans.map(s => s.req),
     signal,
   )
-  for (const [i, { via, req }] of inbound.entries()) {
-    const schema = graph.tables.get(via)!
-    for (const vals of found[i]!) {
-      const pk = readRowKey(graph, via, req.columns, vals)
-      if (pk === null) {
-        // A referencing row with a NULL key cell cannot be named as a link: its table is uncovered, never clean.
-        omitted.push({ table: via, reason: 'fk_unwalkable' })
-        continue
-      }
-      const key = rowKey({ table: via, pk })
-      if (visited.has(key) || out.has(key)) continue
-      out.set(key, {
-        key,
-        row: observeRow(schema, { table: via, pk }, req.columns, vals, unclassified),
-      })
-    }
-  }
-  return [...out.values()]
+  if (found.length !== scans.length) throw new Error('row ownership: select count mismatch')
+  return scans.flatMap(({ req, undeclared }, i) => {
+    const out = found[i]!
+    if (out.kind === 'refused') throw new Error(`row ownership: ${req.table} select ${out.reason}`)
+    return out.rows.flatMap(vals => {
+      const held = req.within.flatMap(c => vals[req.columns.indexOf(c)] ?? [])
+      const names = (k: (typeof keyed)[number]): boolean =>
+        k.values.every(v => held.some(cell => mayName(cell, v)))
+      const naming = undeclared.filter(names)
+      if (naming.length === 0) return []
+      const f = frontierRowOf(graph, req.table, req.columns, vals, omitted)
+      return f === null || naming.every(k => k.key === f.key) ? [] : [f]
+    })
+  })
 }
 
 /** A keyed row to read, with the row as the latest earlier read of its bracket that found it present saw it. */
@@ -302,6 +401,7 @@ export async function classifyRowWithFrontier(
   resolution: LiveOwnershipResolution,
   signal: AbortSignal,
   custodyOf: CustodyWalk = liveCustodyOf,
+  reach: FrontierReach = 'grants',
 ): Promise<RowFrontierRead> {
   const graph = resolution.graph
   const t = graph.tables.get(target.table)
@@ -318,7 +418,7 @@ export async function classifyRowWithFrontier(
   if (values === undefined) return { kind: 'absent' }
   if (copies.length > 0) return { kind: 'ambiguous', cause: 'multiple_rows' }
   const cells = new Map(columns.map((c, i) => [c, values[i] ?? null] as const))
-  return classifyCells(plant, target, cells, resolution, signal, custodyOf)
+  return classifyCells(plant, target, cells, resolution, signal, custodyOf, reach)
 }
 
 /**
@@ -331,8 +431,10 @@ export function classifyDepartedFrontier(
   resolution: LiveOwnershipResolution,
   signal: AbortSignal,
   custodyOf: CustodyWalk,
+  reach: FrontierReach,
 ): Promise<FrontierClassification> {
-  return classifyCells(plant, target, cellsOf(target.lastPresent), resolution, signal, custodyOf)
+  const cells = cellsOf(target.lastPresent)
+  return classifyCells(plant, target, cells, resolution, signal, custodyOf, reach)
 }
 
 /** The live custody and grant frontier of the row `target` with `cells`. */
@@ -343,13 +445,14 @@ async function classifyCells(
   resolution: LiveOwnershipResolution,
   signal: AbortSignal,
   custodyOf: CustodyWalk,
+  reach: FrontierReach,
 ): Promise<FrontierClassification> {
   const graph = resolution.graph
   const [columns, values] = [[...cells.keys()], [...cells.values()]]
   const custody = await custodyOf(plant, resolution, target, cells, signal)
   const ref = { table: target.table, pk: target.pk }
   const omitted: DbOmittedTable[] = []
-  const ancestry = await frontierOf(plant, graph, ref, columns, values, signal, omitted)
+  const ancestry = await frontierOf(plant, graph, ref, columns, values, signal, omitted, reach)
   const frontier =
     custody.kind === 'owned' && target.owner !== null
       ? await classifyFrontierSiblings(plant, resolution, target, ancestry, signal, custodyOf)

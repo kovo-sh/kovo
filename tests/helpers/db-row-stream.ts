@@ -86,3 +86,4 @@ export const sqliteOfPostgres = (sql: string): string =>
     .replaceAll(' AS UUID)', ' AS BLOB)')
     .replaceAll(' AS JSON)', ' AS BLOB)')
     .replaceAll(' COLLATE "C"', ' COLLATE BINARY')
+    .replaceAll('strpos(', 'instr(')

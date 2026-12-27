@@ -8,7 +8,7 @@
  * in-round never asks: the peer's replay could overwrite the canary its create span re-reads).
  * Never branches on a route, table or column name; every refused or truncated read yields no peer row (fail closed).
  */
-import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
+import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import {
   bodyValueAddressSlot,
   probeAddressSlot,
@@ -18,6 +18,7 @@ import {
 import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import type {
+  DbBracketReadContext,
   DbPlantChoice,
   DbReadContext,
   DbRowTarget,
@@ -37,6 +38,28 @@ export interface BracketAddress {
   readonly target: DbRowTarget
   readonly slot: WriteAddressSlot['kind']
 }
+
+/**
+ * What a read of the bracket on `at`, probed by `actor`, is read under: the bracket's `first` read (`undefined`: this is
+ * it) and its rows as last seen present.
+ */
+export const bracketReadOf = (
+  at: Pick<BracketAddress, 'target'> & {
+    readonly ownership: DbSnapshotOwnershipContext
+    readonly actor: string
+  },
+  first: HostDbRowSnapshotFact | undefined,
+  lastPresent: DbBracketReadContext['lastPresent'],
+): DbBracketReadContext => ({
+  ...at.ownership,
+  judged: {
+    kind: 'judged_row',
+    target: at.target,
+    actor: canonicalPersonaId(at.actor),
+    opening: first?.capture.kind === 'complete' ? (first.capture.links ?? []) : null,
+  },
+  lastPresent,
+})
 
 /** The slot a WRITE addresses the high-entropy key `pk` through, in the kernel write stage's own order. */
 export const writeSlotOf = (values: ProbeRequestValues, pk: string): WriteAddressSlot | null =>

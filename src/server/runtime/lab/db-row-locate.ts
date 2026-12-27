@@ -1,9 +1,12 @@
 /**
  * Track D3: the key-scoped row locates of the lab databases (`layer: runtime`), split out of `db-row-snapshot.ts`. None
  * reads a table whole to find a row, so a lab of any size and any number of databases answers:
- *   - `locateAddressedRow`: the ONE row keyed by any of a request's candidate keys (`WHERE <pk> IN (...)`, every value
- *     hex-encoded by the dialect) over every single-key table of every database. Two rows, in one table, two tables or
- *     two databases, are `ambiguous`; one unreadable database refuses the whole locate (the second row may sit there);
+ *   - `locateAddressedRowsAll`: every row a primary-key column of which holds any of a request's candidate keys, over
+ *     every keyed table of every database (`<pk column> IN (...)`, every value hex-encoded by the dialect): a row whose
+ *     whole key it is, and a composite-key row one component of which it is. One unreadable database refuses the whole
+ *     locate (another row may sit there);
+ *   - `locateAddressedRow`: the ONE row whose whole single key it is; two, in one table, two tables or two databases, are
+ *     `ambiguous`;
  *   - `locateOwnedRowKeys`: the rows of one table a persona's live anchors reach through declared FKs, the candidates its
  *     live custody walk (`lab-db-seed-adoption-fk-walk.ts`) can prove, however many (a composite-key row by its
  *     `compositeRowPk`). It proves nothing: the caller captures the ones it claims.
@@ -11,12 +14,9 @@
  *     before anything is signed; a keyless table the grant walk cannot hop through is named, never claimed covered.
  * Never throws (a typed refusal; an aborted read is `read_aborted`) and never branches on a table or column name.
  */
-import type {
-  DbOmittedTable,
-  DbRowObservation,
-  DbRowValueClass,
-} from '../../host-db-snapshot-log.ts'
-import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
+import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
+import { joinFold, joinsThrough } from './db-catalog-facts.ts'
+import type { DbPlant, DbRowMatch, DbRowRef, DbSchemaGraph } from './db-plant.ts'
 import {
   type DbKeyedForeignKey,
   singlePkOf,
@@ -25,14 +25,16 @@ import {
 } from './db-plant-reads.ts'
 import {
   readTableRows,
+  type AddressedRow,
   type AddressedRowLocation,
+  type AddressedRows,
   type CreatePlant,
   type DbLocateFailure,
   type DbRowRead,
   type DbSnapshotOwnershipContext,
   type OwnedRowKeys,
 } from './db-row-snapshot.ts'
-import { readRowKey } from './lab-db-row-frontier.ts'
+import { readRowKey, tupleKey } from './lab-db-row-frontier.ts'
 import {
   observeRow,
   resolveLiveRowOwnership,
@@ -57,60 +59,77 @@ async function readOr<T>(
   }
 }
 
-/** One database's addressed row (a key matching several rows of one table is `multiple_rows` too). */
+/** One database's rows a primary-key column of which holds any of `pks`, each read whole. */
 async function addressedIn(
   { plantIndex, plant, graph }: CreatePlant,
   pks: readonly [string, ...string[]],
   signal: AbortSignal,
-): Promise<AddressedRowLocation> {
+): Promise<AddressedRows> {
   const unreadable = unreadableTablesOf(graph)
   if (unreadable !== null) return { kind: 'refused', reason: unreadable }
-  const keyed = [...graph.tables.keys()].sort(byText).flatMap(table => {
-    const column = singlePkOf(graph, table)
-    return column === null ? [] : [{ table, columns: [column], values: pks }]
-  })
-  return plant.readSnapshot(signal, async (view): Promise<AddressedRowLocation> => {
-    const outs = await view.lookupKeys(keyed, signal)
-    if (outs.length !== keyed.length) return { kind: 'truncated', cause: 'count_mismatch' }
-    const refs: DbRowRef[] = []
-    for (const [i, { table }] of keyed.entries()) {
-      const out = outs[i]!
-      if (out.kind === 'refused') return { kind: 'refused', reason: `${out.reason}:${table}` }
-      refs.push(...out.keys.map(pk => ({ table, pk })))
+  const reqs = [...graph.tables]
+    .sort(([a], [b]) => byText(a, b))
+    .flatMap(([table, schema]): DbRowMatch[] => {
+      const [first, ...rest] = schema.primaryKey
+      if (first === undefined) return []
+      const columns = wholeRowColumns(schema)
+      return [{ table, match: 'exact', within: [first, ...rest], values: pks, columns }]
+    })
+  const outs = await plant.readSnapshot(signal, view => view.selectMatching(reqs, signal))
+  if (outs.length !== reqs.length) return { kind: 'truncated', cause: 'count_mismatch' }
+  const rows: AddressedRow[] = []
+  for (const [i, { table, within, columns }] of reqs.entries()) {
+    const out = outs[i]!
+    if (out.kind === 'refused') return { kind: 'refused', reason: `${out.reason}:${table}` }
+    const match = within.length === 1 ? 'primary_key' : 'key_component'
+    const seen = new Set<string>()
+    for (const values of out.rows) {
+      const pk = readRowKey(graph, table, columns, values) ?? tupleKey(columns, values)
+      // Two components of one row may each hold a key; a single key read twice is two rows, never folded.
+      if (match === 'key_component' && seen.has(pk)) continue
+      seen.add(pk)
+      const custody = { kind: 'owner_identity_unresolved' } as const
+      const row = observeRow(graph.tables.get(table)!, { table, pk }, columns, values, custody)
+      rows.push({ plantIndex, match, row })
     }
-    const [ref, ...more] = refs
-    if (ref === undefined) return { kind: 'absent' }
-    if (more.length > 0) return { kind: 'ambiguous', cause: 'multiple_rows' }
-    const schema = graph.tables.get(ref.table)!
-    const columns = wholeRowColumns(schema)
-    const key = [[singlePkOf(graph, ref.table)!, ref.pk]] as const
-    const req = { table: ref.table, key, columns }
-    const [found] = await selectWhole(view, [req], signal)
-    const [values, ...copies] = found!
-    if (values === undefined) return { kind: 'absent' }
-    if (copies.length > 0) return { kind: 'ambiguous', cause: 'multiple_rows' }
-    const row = observeRow(schema, ref, columns, values, { kind: 'owner_identity_unresolved' })
-    return { kind: 'row', plantIndex, row }
-  })
+  }
+  return { kind: 'complete', rows }
 }
 
-/** The ONE row any of `pks` keys across `plants` (module doc). */
+/** Every row any of `pks` addresses across `plants` (module doc). */
+export async function locateAddressedRowsAll(
+  plants: readonly CreatePlant[],
+  pks: readonly string[],
+  signal: AbortSignal,
+): Promise<AddressedRows> {
+  const [first, ...rest] = new Set(pks)
+  if (first === undefined) return { kind: 'complete', rows: [] }
+  const reads = await Promise.all(
+    plants.map(p => readOr(signal, () => addressedIn(p, [first, ...rest], signal))),
+  )
+  const rows: AddressedRow[] = []
+  for (const read of reads) {
+    // A database that did not answer may hold another row: its failure outranks every answer.
+    if (read.kind !== 'complete') return read
+    rows.push(...read.rows)
+  }
+  return { kind: 'complete', rows }
+}
+
+/** The ONE row whose whole single key is any of `pks` across `plants` (module doc). */
 export async function locateAddressedRow(
   plants: readonly CreatePlant[],
   pks: readonly string[],
   signal: AbortSignal,
 ): Promise<AddressedRowLocation> {
-  const [first, ...rest] = new Set(pks)
-  if (first === undefined) return { kind: 'absent' }
-  const reads = await Promise.all(
-    plants.map(p => readOr(signal, () => addressedIn(p, [first, ...rest], signal))),
-  )
-  // A database that did not answer may hold the second row: its failure outranks every other answer.
-  const failed = reads.find(r => r.kind === 'refused' || r.kind === 'truncated')
-  if (failed !== undefined) return failed
-  const [only, ...more] = reads.filter(r => r.kind !== 'absent')
+  const all = await locateAddressedRowsAll(plants, pks, signal)
+  if (all.kind !== 'complete') return all
+  const whole = all.rows.filter(r => r.match === 'primary_key')
+  const [only, ...more] = whole
   if (only === undefined) return { kind: 'absent' }
-  return more.length > 0 ? { kind: 'ambiguous', cause: 'multiple_databases' } : only
+  if (more.length === 0) return { kind: 'row', plantIndex: only.plantIndex, row: only.row }
+  const databases = new Set(whole.map(r => r.plantIndex)).size
+  return { kind: 'ambiguous', cause: databases > 1 ? 'multiple_databases' : 'multiple_rows' }
 }
 
 /**
@@ -158,41 +177,6 @@ export async function scanGrantRowsOf(
       .sort(byText)
       .map((table): DbOmittedTable => ({ table, reason: 'no_primary_key' })),
     fkEdges: [],
-  }
-}
-
-/** `s` lower-cased, its letters and digits alone: an app may join on any case or separator spelling of one value. */
-function joinFold(s: string): string {
-  let out = ''
-  for (const ch of s.toLowerCase())
-    if (ch !== ch.toUpperCase() || (ch >= '0' && ch <= '9')) out += ch
-  return out
-}
-
-function assertNever(value: never): never {
-  throw new Error(`Unhandled DbRowValueClass ${JSON.stringify(value)}`)
-}
-
-/**
- * Whether a cell of this catalog class can name what a grant joins through: a flag or an instant is no handle (the same
- * classes the kernel's `actorLinked` joins no rows by). An integer stays one: it may be a small serial key, so a flag
- * declared as a plain integer is still taken for a join.
- */
-function joinsThrough(c: DbRowValueClass): boolean {
-  switch (c) {
-    case 'boolean':
-    case 'temporal':
-      return false
-    case 'text':
-    case 'signed_int':
-    case 'unsigned_int':
-    case 'uuid':
-    case 'json':
-    case 'enum':
-    case 'other':
-      return true
-    default:
-      return assertNever(c)
   }
 }
 

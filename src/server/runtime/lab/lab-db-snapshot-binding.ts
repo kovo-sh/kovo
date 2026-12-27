@@ -91,6 +91,8 @@ const refusedRead = (tables: readonly string[], reason: string): DbSnapshotReadO
   catalogDigest: '',
   tables,
   ownershipDigest: '',
+  linkCatalog: null,
+  softLinksBorn: 0,
   capture: { kind: 'refused', reason },
   ownerProofs: new Map(),
   unresolvedParties: [],
