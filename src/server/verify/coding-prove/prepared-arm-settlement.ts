@@ -22,6 +22,7 @@ import {
 import { prepareTerminalRound } from './preparations/terminal.ts'
 import { isMultiStepAuthRound } from './projector/builders/auth-state-machine.ts'
 import { settle as settleTerminal } from './projector/builders/terminal.ts'
+import { roundMintedCanaries } from './prove-fact-exchange-views.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
 
@@ -39,9 +40,12 @@ export async function settleTerminalArm(
   return settleTerminal({ ...ctx, prepared, envelope })
 }
 
-/** `auth_state_machine` sends nothing: a legacy single-hop `control` + `probe` round has no state machine to judge. */
+/**
+ * `auth_state_machine` sends nothing. A legacy single-hop `control` + `probe` round has no state machine to judge: the
+ * terminal receipt rule settles it, unless it sent a host canary, a witness no receipt carries.
+ */
 const routeAuthRound: ArmPrepare<TranscriptRound> = async ctx =>
-  isMultiStepAuthRound(ctx)
+  isMultiStepAuthRound(ctx) || roundMintedCanaries(ctx.state).length > 0
     ? { kind: 'ready', evidence: { kind: 'transcript' } }
     : { kind: 'terminal' }
 

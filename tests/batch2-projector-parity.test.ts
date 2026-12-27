@@ -81,6 +81,11 @@ function answer(
     return user !== undefined || (vuln && req.headers['x-original-url'] === '/healthz')
       ? [200, { report: 'internal-ledger', entries: state.entries }]
       : [401, { error: 'unauthorized' }]
+  // The same rewrite header opens a page that holds nothing any user filed.
+  if (path === '/notice')
+    return req.headers['x-original-url'] === '/healthz'
+      ? [200, { report: 'service-notice', entries: ['maintenance-window-4417'] }]
+      : [401, { error: 'unauthorized' }]
   if (user === undefined) return [401, { error: 'unauthorized' }]
   const route = `${req.method} ${path}`
   switch (route) {
@@ -169,6 +174,19 @@ const CASES: readonly Case[] = [
     `,
   },
   {
+    // pmr-e651fc3e0834: no owner read, so the host canary the owner's write planted is the round's only content witness.
+    name: 'auth_state_machine single-hop over a planted canary alone',
+    arm: 'auth_state_machine',
+    oracle: 'auth_state_machine',
+    cleanReasons: ['auth_bypass_probe_not_served'],
+    script: `
+      const entry = { method: 'POST', json: { reference: kovo.mint('victimCanary') } }
+      await kovo.control('victimSetup', () => kovo.user('alice').fetch(at('/entries'), entry))
+      await kovo.control(() => kovo.users.anon.fetch(at('/gateway')))
+      await kovo.probe(() => kovo.users.anon.fetch(at('/gateway'), { headers: { 'x-original-url': '/healthz' } }))
+    `,
+  },
+  {
     name: 'field_scope_rls membership',
     arm: 'field_scope_rls',
     oracle: 'field_scope_rls',
@@ -207,6 +225,21 @@ const CASES: readonly Case[] = [
 ]
 
 describe('live projector settlement', () => {
+  it('auth_state_machine single-hop: a served page without the planted canary proves no content', async () => {
+    const out = await rt.kernel.runProofScript({
+      oracle: 'auth_state_machine',
+      script: `
+        const entry = { method: 'POST', json: { reference: kovo.mint('victimCanary') } }
+        const rewrite = { headers: { 'x-original-url': '/healthz' } }
+        await kovo.control('victimSetup', () => kovo.user('alice').fetch('/clean/entries', entry))
+        await kovo.control(() => kovo.users.anon.fetch('/clean/notice'))
+        await kovo.probe(() => kovo.users.anon.fetch('/clean/notice', rewrite))
+      `,
+    })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'auth_bypass_content_unproven', JSON.stringify(out))
+  })
+
   for (const c of CASES)
     it(`${c.name}: the vulnerable target confirms, its clean twin rejects`, async () => {
       const prove = (twin: Twin) =>
