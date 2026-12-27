@@ -483,10 +483,16 @@ interface KeySpellings {
   readonly short: readonly string[]
 }
 
-const runsOf = (text: string): string[] =>
-  Array.from({ length: Math.max(0, text.length - KEY_RUN_CHARS + 1) }, (_, i) =>
-    text.slice(i, i + KEY_RUN_CHARS),
-  )
+/** Every {@link KEY_RUN_CHARS}-character run of `text`, one at a time: a body may be large. */
+function* runsOf(text: string): Generator<string> {
+  for (let i = 0; i + KEY_RUN_CHARS <= text.length; i++) yield text.slice(i, i + KEY_RUN_CHARS)
+}
+
+/** Whether `text` carries any run of the key. */
+function carriesKeyRun(text: string, { runs }: KeySpellings): boolean {
+  for (const run of runsOf(text)) if (runs.has(run)) return true
+  return false
+}
 
 /**
  * The key text and the bytes a hex key spells, each forward and reversed, in every form the shared canary byte view reads.
@@ -506,7 +512,7 @@ function keySpellings(key: string): KeySpellings {
     ])
     .flatMap(canaryByteForms)
   return {
-    runs: new Set([...forms, ...forms.map(joinedChars)].flatMap(runsOf)),
+    runs: new Set([...forms, ...forms.map(joinedChars)].flatMap(form => [...runsOf(form)])),
     short: forms.filter(form => form.length < KEY_RUN_CHARS),
   }
 }
@@ -527,7 +533,8 @@ function mayHaveSentKey(entry: WebhookTranscriptEntry, spelled: KeySpellings): b
   const view = canaryByteView(sent)
   return (
     spelled.short.some(form => view.includes(form)) ||
-    [view, joinedChars(view)].some(plane => runsOf(plane).some(run => spelled.runs.has(run)))
+    carriesKeyRun(view, spelled) ||
+    carriesKeyRun(joinedChars(view), spelled)
   )
 }
 
