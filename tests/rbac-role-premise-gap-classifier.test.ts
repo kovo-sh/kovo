@@ -59,7 +59,8 @@ describe('role-premise gap classifier: retryable host gaps stay open', () => {
   })
 
   test('an elevated writer attempt never retires the route for other personas', () => {
-    const ev = gap('self_role_grant.premise_writer_elevated')
+    const failedStage = 'self_role_grant.premise_writer_elevated'
+    const ev = { confirmed: false, reasonCode: GAP, failedStage }
     assert.equal(classifyProveOutcome(ev), 'open')
     assert.equal(rolePremiseGapKeptOpen(ev), true)
     assert.equal(proveGapKindOf(ev), 'host_unarmed')
