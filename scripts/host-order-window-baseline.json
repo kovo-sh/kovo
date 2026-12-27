@@ -11,7 +11,6 @@
     "src/server/kernel/oracles/family-3.ts": 3,
     "src/server/kernel/oracles/family-5.ts": 3,
     "src/server/kernel/oracles/family-6.ts": 1,
-    "src/server/kernel/oracles/tenancy-handle-veto.ts": 1,
     "src/server/kernel/receipts/composite-clean-replay.ts": 2,
     "src/server/kernel/receipts/composite-receipt-1.ts": 1,
     "src/server/kernel/receipts/composite-receipt-2.ts": 4,
