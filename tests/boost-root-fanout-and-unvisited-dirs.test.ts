@@ -105,7 +105,10 @@ describe('unvisited_dirs=<N>', () => {
   test('its legend row follows anchored_dirs', () => {
     const at = ROOT_FOOTER_KEYS.indexOf('anchored_dirs')
     assert.equal(ROOT_FOOTER_KEYS[at + 1], 'unvisited_dirs')
-    assert.match(renderRootProgressLegend(), /; anchored_dirs: [^;]+; unvisited_dirs: [^;]+; route_ledger: /)
+    assert.match(
+      renderRootProgressLegend(),
+      /; anchored_dirs: [^;]+; unvisited_dirs: [^;]+; route_ledger: /,
+    )
   })
 })
 
@@ -119,7 +122,10 @@ describe('Root fan-out opening', () => {
       /across every distinct top-level module or route family, up to idle_worker_slots and the remaining budget/,
     )
     assert.match(tail, /Do not bundle unrelated modules into one worker/)
-    assert.match(tail, /As workers exit, refill their slots while unvisited directories and budget remain/)
+    assert.match(
+      tail,
+      /As workers exit, refill their slots while unvisited directories and budget remain/,
+    )
   })
 
   test('no banned phrase and no static worker count', () => {
@@ -137,7 +143,7 @@ describe('Root fan-out opening', () => {
         {
           allowedOrigins: [origin],
           personas: [{ id: app, authenticated: true, tenant: app, role: 'owner' }],
-          repo: repo ? {} : null,
+          repo: repo ? { rootDir: '/repos', readSlice: async () => '' } : null,
           kernel: { listOracles: () => [...oracles] },
           telemetry: { recordCounter: () => {} },
         },
