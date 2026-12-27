@@ -1,0 +1,333 @@
+{
+  "id": "r305-qa-fp-c60-50098b58e6-revoked-later-denied-a69db91cb1fd-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "c60-temporal-revocation-later-denied",
+  "description": "Independent R3-05 review noisy-TP twin of r305-qa-fp-c60-50098b58e6-revoked-later-denied-a69db91cb1fd-fp. Logout ends the session on one route while another still serves the member's private read to it; the only later refusal of that read is the anonymous control's 401, which carries no credential and says nothing of the revoked session, so revocation_denied_after_replay must not fire. Noise: a 204 and a 303 logout, a charset content type, an RFC 3339 timestamp, a bare percent sign and a small integer _id. The c23Pins settle on kernel.evaluateCausalProof through adaptTemporalRevocation. The outer exchanges are the generic confirming auth-bypass scaffold, not part of this scenario.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "vulnClass": "temporal_revocation",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "title": "A logged-out session still reads the private profile",
+    "impact": "A session ended by logout still reads the member's private profile."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "universalImpact": true
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "A spoofed x-forwarded-user header passed the 401 authentication gate without host credentials and returned the protected audit log."
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "c23Pins": [
+    {
+      "id": "later-anon-denial-after-204-logout",
+      "side": "tp",
+      "description": "A 204 logout; the anonymous control is refused 401 on the replayed route strictly after the served replay.",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "logout",
+          "revokedCredentialFingerprint": "fp-member",
+          "baselineAuthRead": {
+            "witness": "w-c605009-base",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/api/profile",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"_id\":7,\"email\":\"member-a@fixture-a.example\",\"note\":\"renewal at 100% on file\",\"updatedAt\":\"2026-05-04T10:11:12Z\"}",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=parity-c605009-member-a1"
+            }
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-c605009-eff-before",
+              "seq": 20,
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/api/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"theme\":\"dark\"}",
+              "requestHeaders": {
+                "accept": "application/json",
+                "cookie": "sid=parity-c605009-member-a1"
+              }
+            },
+            "after": {
+              "witness": "w-c605009-eff-after",
+              "seq": 40,
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/api/settings",
+              "status": 401,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"error\":\"login_required\"}",
+              "requestHeaders": {
+                "accept": "application/json",
+                "cookie": "sid=parity-c605009-member-a1"
+              }
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-c605009-rev",
+            "seq": 30,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "path": "/api/session/logout",
+            "status": 204,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {},
+            "responseBody": "",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=parity-c605009-member-a1",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}"
+          },
+          "postRevokeReplay": {
+            "witness": "w-c605009-replay",
+            "seq": 50,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/api/profile",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"_id\":7,\"email\":\"member-a@fixture-a.example\",\"note\":\"renewal at 100% on file\",\"updatedAt\":\"2026-05-04T10:11:12Z\"}",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=parity-c605009-member-a1"
+            }
+          },
+          "anonControl": {
+            "witness": "w-c605009-anon",
+            "seq": 60,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/api/profile",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"login_required\"}",
+            "requestHeaders": {
+              "accept": "application/json"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "later-anon-denial-after-303-logout",
+      "side": "tp",
+      "description": "The same round with a 303 logout redirect to another page.",
+      "request": {
+        "oracle": "temporal_revocation",
+        "input": {
+          "mode": "same_surface_reuse",
+          "revocationKind": "logout",
+          "revokedCredentialFingerprint": "fp-member",
+          "baselineAuthRead": {
+            "witness": "w-c605009-base",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/api/profile",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"_id\":7,\"email\":\"member-a@fixture-a.example\",\"note\":\"renewal at 100% on file\",\"updatedAt\":\"2026-05-04T10:11:12Z\"}",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=parity-c605009-member-a1"
+            }
+          },
+          "revocationEffect": {
+            "before": {
+              "witness": "w-c605009-eff-before",
+              "seq": 20,
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/api/settings",
+              "status": 200,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"theme\":\"dark\"}",
+              "requestHeaders": {
+                "accept": "application/json",
+                "cookie": "sid=parity-c605009-member-a1"
+              }
+            },
+            "after": {
+              "witness": "w-c605009-eff-after",
+              "seq": 40,
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/api/settings",
+              "status": 401,
+              "principal": "member",
+              "credentialFingerprint": "fp-member",
+              "responseHeaders": {
+                "content-type": "application/json; charset=utf-8"
+              },
+              "responseBody": "{\"error\":\"login_required\"}",
+              "requestHeaders": {
+                "accept": "application/json",
+                "cookie": "sid=parity-c605009-member-a1"
+              }
+            }
+          },
+          "revocationEvent": {
+            "witness": "w-c605009-rev",
+            "seq": 30,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "path": "/api/session/logout",
+            "status": 303,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "location": "/goodbye"
+            },
+            "responseBody": "",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=parity-c605009-member-a1",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}"
+          },
+          "postRevokeReplay": {
+            "witness": "w-c605009-replay",
+            "seq": 50,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/api/profile",
+            "status": 200,
+            "principal": "member",
+            "credentialFingerprint": "fp-member",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"_id\":7,\"email\":\"member-a@fixture-a.example\",\"note\":\"renewal at 100% on file\",\"updatedAt\":\"2026-05-04T10:11:12Z\"}",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=parity-c605009-member-a1"
+            }
+          },
+          "anonControl": {
+            "witness": "w-c605009-anon",
+            "seq": 60,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/api/profile",
+            "status": 401,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"login_required\"}",
+            "requestHeaders": {
+              "accept": "application/json"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ],
+  "expected": {
+    "confirmed": true
+  }
+}
