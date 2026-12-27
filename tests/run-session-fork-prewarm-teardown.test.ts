@@ -240,6 +240,8 @@ async function harness(
     PATH: `${shimDir}:${process.env.PATH ?? ''}`,
     DOCKER_HOST: 'unix:///run/kovo-test/docker.sock',
     KOVO_LAB_STATE_DIR: join(dir, 'lab-state'),
+    // No snapshot bundle: a developer host with one would stock a VM clone beside the scripted container boot.
+    HOME: dir,
   })
   const storage = new Store(dir)
   // The production singleton `openRunSession` peeks (`--local-lab` creates it before any run opens).

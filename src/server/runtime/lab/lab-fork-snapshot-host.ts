@@ -103,14 +103,14 @@ export async function eligibleOn(
   return { kind: 'eligible', key, plan }
 }
 
-/** The snapshots of a host whose artifacts are in `kovoHome`, probed for the first run that forks. */
-export function hostForkSnapshots(kovoHome: string): ForkSnapshots {
+/** The snapshots of a host whose artifacts are in `kovoHome`, probed (and a named home read) for the first run that forks. */
+export function hostForkSnapshots(kovoHome: string | (() => string)): ForkSnapshots {
   let probed: ReturnType<typeof probeCloningHost> | null = null
   return {
     engine: VM_SNAPSHOT_ENGINE,
     eligibilityOf: async candidate => {
-      probed ??= probeCloningHost(kovoHome).catch((err: unknown) =>
-        cold(`probe: ${errorText(err)}`),
+      probed ??= probeCloningHost(typeof kovoHome === 'string' ? kovoHome : kovoHome()).catch(
+        (err: unknown) => cold(`probe: ${errorText(err)}`),
       )
       const host = await probed
       return host.kind === 'cold_docker_only' ? host : eligibleOn(host, candidate)
@@ -118,7 +118,7 @@ export function hostForkSnapshots(kovoHome: string): ForkSnapshots {
   }
 }
 
-export const HOST_FORK_SNAPSHOTS: ForkSnapshots = hostForkSnapshots(join(homedir(), '.kovo'))
+export const HOST_FORK_SNAPSHOTS: ForkSnapshots = hostForkSnapshots(() => join(homedir(), '.kovo'))
 
 /**
  * `snapshots` for the runs without external services. A run with some reads what its forks send them, and what they
