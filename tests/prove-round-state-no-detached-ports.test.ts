@@ -43,6 +43,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'secretCustody',
     'settleSeries',
     'standingSettlement',
+    'webhookKeys',
     'wsLedger',
   ])
   const detached = (v: unknown): boolean =>
