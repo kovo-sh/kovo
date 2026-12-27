@@ -43,21 +43,24 @@ import { normalizeRoutePath } from '../../../proof-kernel/control-route-template
 import { evaluateMustBeNonPublicStage } from '../../../proof-kernel/publicness.ts'
 import { bodyProbeAdditions } from '../../../proof-kernel/reflection.ts'
 import { classifyErrorEnvelope, ENVELOPE_SLOT_FOLD } from '../../../protocol/operation-ir.ts'
-import { isRecordIdKey } from '../../support/tenancy-record-id-keys.ts'
 import type { RawFactExchangeInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import {
   collectJsonLeavesBounded,
+  isEmptyPage,
+  isIdentifierKey,
   leafVisitor,
   walkJsonBounded,
   type BoundedJsonResult,
 } from '../../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane, type DecodedPair } from '../../support/decoded-request-plane.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
+import { isEntryStub } from '../../support/hydrate-1.ts'
 import { readStepJson } from '../../support/json-leaves.ts'
 import { normalizeExchangeOrigin } from '../../support/origin-and-body-primitives.ts'
 import { citedOriginGap } from '../../support/proof-receipt-origin-binding.ts'
+import { rfc3339Parts } from '../../support/rfc3339-token.ts'
 import {
   foldStatus,
   foldTranscriptEntryOutcome,
@@ -68,7 +71,7 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
-import { isVolatileMetadataLeaf } from '../../support/volatile-state-keys.ts'
+import { isVolatileMetadataLeaf, isVolatileStateKey } from '../../support/volatile-state-keys.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import { sealLedger } from './authz-causal-bridge.ts'
 
@@ -514,6 +517,37 @@ interface DataLeaf {
   readonly value: string | number | boolean
 }
 
+/**
+ * The server's own clock: a whole RFC 3339 instant under any name, or a reading (a number, a digit-led, spaced or
+ * colon-spelled text) under a volatile name (`time`, `date`, `uptime`). A word there (`login: "octo-cat"`) is data.
+ */
+function isClockReading({ key, value }: DataLeaf): boolean {
+  if (typeof value === 'boolean') return false
+  if (typeof value === 'string') {
+    const text = value.trim()
+    if (rfc3339Parts(text).every(part => part.kind === 'rfc3339')) return true
+    const digitLed = text.charAt(0) >= '0' && text.charAt(0) <= '9'
+    if (isToken(text) && !digitLed && !text.includes(':')) return false
+  }
+  return isVolatileStateKey(key)
+}
+
+/** An address names a person, unless the probe itself sent it: an echo of the caller's own identity discloses no one. */
+const isAddress = ({ value }: DataLeaf, sent: string): boolean =>
+  typeof value === 'string' &&
+  value.includes('@') &&
+  !value.includes('/') &&
+  !sent.includes(value.trim().toLowerCase())
+
+/** Every header, query and body value the probe sent. */
+const sentByProbe = (probe: ArmEntry): readonly string[] => [
+  ...Object.values(probe.arm.fact.requestHeaders),
+  ...requestValues(probe).values,
+]
+
+/** The leaf names an object (`id`, `job_id`, `exportId`) and says nothing about it. */
+const isIdentifier = ({ key }: DataLeaf): boolean => isIdentifierKey(key)
+
 /** Every filled leaf outside the envelope members; a nested error envelope is an error, never data, and is not walked. */
 function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
   const out: DataLeaf[] = []
@@ -521,8 +555,8 @@ function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
     json,
     leafVisitor(
       (value, key) => {
-        if (key !== '' && !isEnvelopeMember(key) && String(value).trim() !== '')
-          out.push({ key, value })
+        if (key === '' || isEnvelopeMember(key) || String(value).trim() === '') return
+        if (!isClockReading({ key, value })) out.push({ key, value })
       },
       {
         skipObject: o => o !== json && classifyErrorEnvelope(o) !== null,
@@ -535,13 +569,18 @@ function dataLeaves(json: unknown): BoundedJsonResult<readonly DataLeaf[]> {
   )
   if (walk.kind === 'complete') return { kind: 'ok', value: out }
   // The unread rest may be the job or handle an id list belongs to, so only a leaf that names nothing is conclusive.
-  const conclusive = out.filter(l => !isRecordIdKey(l.key) && !isToken(l.value))
+  const conclusive = out.filter(l => !isIdentifier(l) && !isToken(l.value))
   return conclusive.length > 0
     ? { kind: 'ok', value: conclusive }
     : { kind: 'exhausted', reason: walk.ceiling }
 }
 
-function documentMiss(json: unknown): Miss | null {
+/** `acknowledges`: the shared job / handle scan reads the body as an acknowledgement, a link or a token. */
+function documentMiss(
+  json: unknown,
+  acknowledges: boolean,
+  sentValues: readonly string[],
+): Miss | null {
   const leaves = dataLeaves(json)
   if (leaves.kind === 'exhausted')
     return no(
@@ -549,16 +588,26 @@ function documentMiss(json: unknown): Miss | null {
       `the served JSON passed the walk ceiling (${leaves.reason})`,
     )
   const data = leaves.value
-  const [only] = data
-  if (only === undefined || (data.length === 1 && isBareWord(only.value)))
+  if (data.every(l => isBareWord(l.value)))
     return no(
       'auth_bypass_no_private_data',
-      'the served JSON holds only envelope and status members',
+      'the served JSON holds only envelope, clock and status members',
     )
-  return data.every(l => isRecordIdKey(l.key))
+  // An empty page that repeats a value the probe sent (its search text, its own name) still describes no record.
+  const unsent = data.filter(l => !sentValues.includes(String(l.value)))
+  if (isEmptyPage(json, unsent))
+    return no('auth_bypass_no_private_data', 'the served JSON is an empty page and its counters')
+  // Beside a handle, one bare word is the state of the object it names (`{ job_id, state: "created" }`).
+  const described = data.filter(l => !isIdentifier(l))
+  const [only] = described
+  const sent = sentValues.join('\n').toLowerCase().replaceAll('%40', '@')
+  const stateOnly = only !== undefined && described.length === 1 && isBareWord(only.value)
+  return only === undefined ||
+    stateOnly ||
+    (acknowledges && !described.some(l => isAddress(l, sent)))
     ? no(
         'auth_bypass_handle_stub',
-        'the served JSON holds only a handle, never the object it names',
+        'the served JSON only acknowledges a job or hands out a handle, never the object it names',
       )
     : null
 }
@@ -581,7 +630,7 @@ function substanceMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
     case 'unread':
       return unread
     case 'parsed':
-      return documentMiss(reading.value)
+      return documentMiss(reading.value, isEntryStub(probe), sentByProbe(probe))
     case 'absent': {
       const wire = parseWireJsonText(text)
       if (carriesBrokerCutMark(probe.step.responseHeaders)) return unread

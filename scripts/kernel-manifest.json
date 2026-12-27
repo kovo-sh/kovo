@@ -6504,7 +6504,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {

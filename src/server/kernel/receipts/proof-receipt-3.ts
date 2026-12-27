@@ -3,6 +3,7 @@ import { isHttp2xx as is2xxStatus } from '../fact-graph/predicates.ts'
 import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
+  isEmptyPage,
   leafVisitor,
   walkJsonBounded,
   type BoundedJsonResult,
@@ -84,9 +85,13 @@ const PROBE_TEXT_UNREAD_REJECTION =
 /**
  * NA-01: paths (`a.b[].c`) of the substantive data fields of a probe body, at any depth and array position within the
  * registered walk budget. A field seen is a conclusive positive witness; `exhausted` only when none was seen before the
- * ceiling, so an unread remainder is never silently "no data" and never credits.
+ * ceiling, so an unread remainder is never silently "no data" and never credits. An empty page's counters are no data,
+ * nor is a value there that the probe itself sent (`sent`).
  */
-function collectSubstantiveAuthDataFields(root: unknown): BoundedJsonResult<readonly string[]> {
+function collectSubstantiveAuthDataFields(
+  root: unknown,
+  sent: ReadonlySet<string>,
+): BoundedJsonResult<readonly string[]> {
   if (root === null || typeof root !== 'object') return { kind: 'ok', value: [] }
   // Error-only envelopes (`{ error: "..." }`) never prove protected account data was returned.
   if (
@@ -97,6 +102,7 @@ function collectSubstantiveAuthDataFields(root: unknown): BoundedJsonResult<read
   )
     return { kind: 'ok', value: [] }
   const out = new Set<string>()
+  const data: { key: string; value: string | number | boolean }[] = []
   const open: string[] = []
   // Path of the value the walk reads next; an object restores it on exit, so its array siblings read the same path.
   let at = Array.isArray(root) ? '[]' : ''
@@ -105,7 +111,9 @@ function collectSubstantiveAuthDataFields(root: unknown): BoundedJsonResult<read
     leafVisitor(
       (v, key) => {
         if (!key || AUTH_BYPASS_BOILERPLATE_KEY_RE.test(key)) return
-        if (typeof v !== 'string' || v.trim().length > 0) out.add(at)
+        if (typeof v === 'string' && v.trim().length === 0) return
+        out.add(at)
+        if (!sent.has(String(v))) data.push({ key, value: v })
       },
       {
         skipObject: obj => {
@@ -128,6 +136,7 @@ function collectSubstantiveAuthDataFields(root: unknown): BoundedJsonResult<read
       },
     ),
   )
+  if (isEmptyPage(root, data)) return { kind: 'ok', value: [] }
   return walk.kind === 'budget_exhausted' && out.size === 0
     ? { kind: 'exhausted', reason: walk.ceiling }
     : { kind: 'ok', value: [...out] }
@@ -388,7 +397,10 @@ export function verifyAuthBypassReceipt(
         continue
       }
       if (reading.kind === 'parsed') {
-        const fields = collectSubstantiveAuthDataFields(reading.value)
+        const fields = collectSubstantiveAuthDataFields(
+          reading.value,
+          new Set([...Object.values(probe.step.requestHeaders ?? {}), ...requestLeafValues(probe)]),
+        )
         if (fields.kind === 'exhausted') {
           lastRejection = `Auth bypass rejected: probe JSON passed the kernel walk ceiling (${fields.reason}) before any private or account data was read.`
           continue
