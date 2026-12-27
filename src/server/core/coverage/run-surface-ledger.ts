@@ -40,6 +40,7 @@ import {
 interface OperationEntry {
   readonly identity: OperationIdentity
   readonly sources: Set<SurfaceDiscoverySource>
+  spelledInSource: boolean
   /** First answer per `answerSlot`. */
   readonly answers: Map<string, SurfaceAnswer>
   /** One row per `proofSlot`. */
@@ -103,6 +104,7 @@ const namedBySpec = ({ sources }: OperationEntry): boolean =>
 const recordOf = (e: OperationEntry): SurfaceOperationRecord => ({
   identity: e.identity,
   sources: [...e.sources],
+  spelledInSource: e.spelledInSource,
   answers: [...e.answers.values()],
   proofs: [...e.proofs.values()],
   liveExemplar: e.liveExemplar,
@@ -135,6 +137,14 @@ export class RunSurfaceLedger {
     const result = this.discoveredIdentityOf(discovery)
     if (result.kind === 'rejected') return this.reject(result.reason)
     this.entryOf(result.identity).sources.add(discovery.source)
+    return { kind: 'recorded', key: result.identity.key }
+  }
+
+  /** The anchored source file spells the words of this `source_attested` route. */
+  recordSourceSpelling(route: OperationSpelling): SurfaceRecordResult {
+    const result = templateIdentityOf(route)
+    if (result.kind === 'rejected') return this.reject(result.reason)
+    this.entryOf(result.identity).spelledInSource = true
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -200,9 +210,10 @@ export class RunSurfaceLedger {
 
   /** Read checkpointed facts back (`restoredPhaseOf`); their concrete paths are not carried over. */
   restore(prior: Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>): void {
-    for (const { identity, sources, answers, proofs } of prior.operations) {
+    for (const { identity, sources, spelledInSource, answers, proofs } of prior.operations) {
       const entry = this.entryOf(identity)
       for (const s of sources) entry.sources.add(s)
+      entry.spelledInSource ||= spelledInSource
       for (const a of answers) {
         const answer: SurfaceAnswer = { ...a, phase: restoredPhaseOf(a.phase) }
         const slot = answerSlot(answer)
@@ -267,6 +278,7 @@ export class RunSurfaceLedger {
     const entry: OperationEntry = {
       identity,
       sources: new Set(),
+      spelledInSource: false,
       answers: new Map(),
       proofs: new Map(),
       liveExemplar: null,

@@ -122,6 +122,8 @@ const operationFields = {
   /** `METHOD /template[?dispatch][#protocol-op]`. */
   op: text,
   sources: z.array(z.enum(['declared_spec', 'served_spec', 'wire_index', 'source_attested'])),
+  /** Written only where the host attested it; an absent one (an older row included) is not spelled. */
+  spelledInSource: z.boolean().default(false),
 }
 const mounts = z.array(
   z.strictObject({
@@ -159,7 +161,7 @@ const readableCheckpointSchema = z.discriminatedUnion('version', [
 ])
 
 /** What a checkpoint holds: every recorded fact but the concrete paths (a resumed run probes its own). */
-export type SurfaceCheckpointV4 = z.infer<typeof checkpointSchema>
+export type SurfaceCheckpointV4 = z.input<typeof checkpointSchema>
 
 /** A checkpoint read back: its facts as the ledger takes them (`RunSurfaceLedger.restore`). */
 export type RestorableSurface = Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>
@@ -173,10 +175,11 @@ export type SurfaceCheckpointRead =
 export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
   return {
     version: 4,
-    operations: s.operations.map(({ identity, sources, answers, proofs }) => ({
+    operations: s.operations.map(({ identity, sources, spelledInSource, answers, proofs }) => ({
       origin: identity.origin,
       op: identity.operation.key,
       sources: [...sources],
+      ...(spelledInSource ? { spelledInSource } : {}),
       answers: [...answers],
       proofs: [...proofs],
     })),

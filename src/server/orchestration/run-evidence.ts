@@ -17,6 +17,7 @@
  * `release` drops it all, the pass-scoped body reader included: the review calls it once every brief is built.
  */
 import type { StoredWitnessRef } from '../../lead.ts'
+import { readSurfaceCheckpoint } from '../engine/coding-swarm/seam-surface-checkpoint.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { KisExchangeReader } from '../store.ts'
 import {
@@ -39,6 +40,7 @@ import {
 } from '../verify/policy-corroboration/state-pollution.ts'
 import {
   declaredRouteReaderOf,
+  type DeclaredRouteReader,
   type HeldRoute,
 } from '../verify/policy-corroboration/declared-route-words.ts'
 import {
@@ -101,14 +103,34 @@ function kept<T>(read: () => T): { readonly get: () => T; readonly drop: () => v
 }
 
 /**
- * The recorded evidence of `runId`. Nothing is read here: every part reads on first use. `routes`: the routes the run
- * holds; with none, every path segment of a read may be a token another fork leaked (fail closed).
+ * The routes a closing session holds: those it opened with, and the routes its workers read in the source whose words the
+ * host found there too (`spelledInSource`), off the surface checkpoint the seam bridge wrote before this close. An invalid
+ * checkpoint adds none (the run's coverage summary reports it).
+ */
+export function heldRoutesOf(session: {
+  readonly graph: Pick<LiveRunGraph, 'frontierStore'>
+  readonly routes: readonly HeldRoute[]
+}): readonly HeldRoute[] {
+  const checkpoint = readSurfaceCheckpoint(session.graph.frontierStore)
+  const operations = checkpoint.kind === 'loaded' ? checkpoint.surface.operations : []
+  const spelled = operations
+    .filter(o => o.sources.includes('source_attested') && o.spelledInSource)
+    .map(({ identity: { origin, operation } }) => ({
+      ...{ origin, method: operation.method, pathTemplate: operation.template },
+      provenance: 'source_attested' as const,
+    }))
+  return [...session.routes, ...spelled]
+}
+
+/**
+ * The recorded evidence of `runId`. Nothing is read here: every part reads on first use. `routes` reads the routes the
+ * run holds; with none, every path segment of a read may be a token another fork leaked (fail closed).
  */
 export function readRunEvidence(
   { storage, trace }: { readonly storage: RunEvidenceStore } & Pick<LiveRunGraph, 'trace'>,
   runId: string,
   confirmed: Pick<ConfirmedOperationLedger, 'operations'>,
-  routes: readonly HeldRoute[] = [],
+  routes: () => readonly HeldRoute[] = () => [],
 ): RunEvidence {
   const capsules = kept(() => storage.listKernelInputSnapshots(runId))
   const sealed = kept(() => sealedSelectionOf(capsules.get()))
@@ -122,6 +144,8 @@ export function readRunEvidence(
   const flips = kept(() => authorityFlipReader(wire.get()))
   const universes = kept(() => new Map(wire.get().map(r => [r.id, r.forkId])))
   const rowUniverseOf: RowUniverseReader = id => universes.get().get(id)
+  const declared = kept(() => declaredRouteReaderOf(routes()))
+  const declaredRoute: DeclaredRouteReader = request => declared.get()(request)
   const forkScoped = new Set<string>()
   const readFlips: AuthorityFlipReader = facts => {
     const reach = flips.get()(facts)
@@ -197,7 +221,7 @@ export function readRunEvidence(
     authority: {
       flips: readFlips,
       onForkScoped: probeExchangeId => void forkScoped.add(probeExchangeId),
-      declaredRoute: declaredRouteReaderOf(routes),
+      declaredRoute,
     },
     readExchange,
     snapshotOf: ({ kisSnapshotId }) => {
@@ -208,7 +232,7 @@ export function readRunEvidence(
     release: () => {
       reader?.dispose()
       reader = null
-      for (const part of [capsules, sealed, wire, flips, universes]) part.drop()
+      for (const part of [capsules, sealed, wire, flips, universes, declared]) part.drop()
     },
   }
 }
