@@ -220,19 +220,45 @@ function readRowSlots(slots: readonly unknown[]): EnvelopeReading {
   if (slots.length > 0 && slots.every(slotSignalsFailure)) return 'whole_failure'
   return failureSlotIsNoRow(slots) ? 'ambiguous' : 'clean'
 }
+/** One record of a single read: its own failure members, then each directly held array as rows ({@link readRowSlots}). */
+function readRecordEnvelope(rec: Obj): EnvelopeReading {
+  if (caseVariantAmbiguous(rec)) return 'ambiguous'
+  if (isStructuredFailure(rec))
+    return failureServesPartialData(rec) ? 'partial_data' : 'whole_failure'
+  const brokenRows = (v: unknown) => Array.isArray(v) && readRowSlots(v) !== 'clean'
+  return Object.values(rec).some(brokenRows) ? 'ambiguous' : 'clean'
+}
+/** `null`, `''`, `[]` and `{}` hold no data. */
+const holdsNothing = (v: unknown): boolean =>
+  v === undefined ||
+  v === null ||
+  v === '' ||
+  (typeof v === 'object' && Object.keys(v).length === 0)
 /**
- * {@link readEnvelope} under `single_read`: the top-level record reads as under `operation`, a top-level or directly
- * wrapped array as rows ({@link readRowSlots}). A deeper failure member is either the read's own failure or the reader's
- * data; one body cannot tell, so the bystander's liveness compares two ({@link wireResponseContinued}).
+ * The one record a pure envelope wrapper holds (`{"data":{..},"errors":null}`): every other member holds nothing or is
+ * failure grammar. `null` for a record with any data of its own beside the nested one: that one is the reader's data.
+ */
+function wrappedRecord(rec: Obj): Obj | null {
+  const held = Object.entries(rec).filter(
+    ([k, v]) => !holdsNothing(v) && (isRecord(v) || !readsFailureMember(k.toLowerCase())),
+  )
+  const only = held.length === 1 ? held[0]![1] : null
+  return isRecord(only) ? only : null
+}
+/**
+ * {@link readEnvelope} under `single_read`: a top-level array reads as rows, a record by {@link readRecordEnvelope}, and
+ * so does the record inside a pure wrapper ({@link wrappedRecord}), at any depth. A failure inside a record beside other
+ * data is either the read's own or the reader's data; one body cannot tell, so the bystander's liveness compares two
+ * ({@link wireResponseContinued}).
  */
 function readSingleReadEnvelope(json: unknown): EnvelopeReading {
   if (Array.isArray(json)) return readRowSlots(json)
-  if (!isRecord(json)) return 'clean'
-  if (caseVariantAmbiguous(json)) return 'ambiguous'
-  if (isStructuredFailure(json))
-    return failureServesPartialData(json) ? 'partial_data' : 'whole_failure'
-  const brokenRows = (v: unknown) => Array.isArray(v) && readRowSlots(v) !== 'clean'
-  return Object.values(json).some(brokenRows) ? 'ambiguous' : 'clean'
+  // A loop, not recursion: a parsed document is finite, so no depth ceiling.
+  for (let rec = isRecord(json) ? json : null; rec !== null; rec = wrappedRecord(rec)) {
+    const reading = readRecordEnvelope(rec)
+    if (reading !== 'clean') return rec === json ? reading : 'ambiguous'
+  }
+  return 'clean'
 }
 export function readEnvelope(json: unknown, scope: EnvelopeScope = 'operation'): EnvelopeReading {
   switch (scope) {

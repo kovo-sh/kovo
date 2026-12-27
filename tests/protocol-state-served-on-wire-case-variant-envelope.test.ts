@@ -93,12 +93,28 @@ const SINGLE_READ_READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> =
   ['ambiguous', { results: [null, { id: 2, error: 'denied' }] }],
   ['ambiguous', { users: [{ id: 1 }], results: [{ code: 401, error: 'unauthenticated' }] }],
   ['clean', { results: [null, { id: 2 }], tags: ['a'] }],
-  // c60-203906f340: a failure below the top level may be the reader's own data (`lastJob`, `sync`); one body cannot tell,
+  // c60-203906f340: a nested failure beside other data may be the reader's own (`lastJob`, `sync`); one body cannot tell,
   // so the bystander's two reads are compared instead (`CONTINUITY`).
   ['clean', { id: 7, lastJob: { id: 4, error: 'timeout' } }],
   ['clean', { id: 7, sync: { at: 'monday', success: false } }],
-  ['clean', { data: { results: [{ code: 401, error: 'unauthenticated' }] } }],
-  ['clean', { data: { code: 401, error: 'unauthenticated' } }],
+  ['clean', { data: { id: 7, lastJob: { id: 4, error: 'timeout' } } }],
+  ['clean', { count: 0, lastJob: { id: 4, error: 'timeout' } }],
+  ['clean', { data: { id: 7, name: 'Ada' }, errors: null }],
+  [
+    'clean',
+    {
+      deliveries: [
+        { id: 1, error: 'timeout' },
+        { id: 2, error: null },
+      ],
+    },
+  ],
+  // A pure wrapper holds nothing else, so the record inside it speaks for the read.
+  ['ambiguous', { data: { results: [{ code: 401, error: 'unauthenticated' }] } }],
+  ['ambiguous', { data: { code: 401, error: 'unauthenticated' } }],
+  ['ambiguous', { data: { status: 'error', error: 'unauthenticated' }, errors: null }],
+  ['ambiguous', { ok: true, meta: {}, links: [], next: '', data: { d: { Success: false } } }],
+  ['ambiguous', { ok: { code: 401, error: 'unauthenticated' } }],
   ['clean', { feed: { code: 401, error: 'unauthenticated' }, jobs: { items: [] } }],
   ['clean', { data: { results: [{ id: 1, error: 'smtp timeout' }, { id: 2 }] } }],
   ['clean', { data: { results: [{ id: 1, lastRun: { error: 'smtp timeout' } }], error: null } }],
