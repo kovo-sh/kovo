@@ -90,13 +90,10 @@ async function notesRuntime(t: T, twin: Twin) {
 /** Owner create (PRG 303 Location) > a beforeRead / probe / afterRead read bracket around a cross-tenant write. */
 const SEEDED_WRITE = `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.user('org_a').fetch('/form/notes', { method: 'POST', form: { title: 't', body: canary } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => kovo.user('org_a').fetch('/form/notes', { method: 'POST', form: { title: 't', body: canary } }))
   const id = (created.headers.get('location') ?? '').split('/').pop()
   const m = kovo.mint('mutationCanary')
-  kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/notes/' + id) })
-  await kovo.diff({ probe: () => kovo.user('org_b').fetch('/api/notes/' + id, { method: 'PUT', json: { body: m } }) })
-  kovo.bind({ afterRead: await kovo.user('org_a').fetch('/api/notes/' + id) })
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/notes/' + id, { method: 'PUT', json: { body: m } }), { observe: () => kovo.user('org_a').fetch('/api/notes/' + id) })
 `
 
 describe('an owner PRG 303 create, then a read bracket (kernel judges)', () => {

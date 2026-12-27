@@ -98,7 +98,7 @@ describe('signed_url_upload_policy: host clock custody (forged args.nowMs is nev
     const prove = (path: string, nowMs: number) =>
       rt.kernel.runProofScript({
         oracle: 'signed_url_upload_policy',
-        script: `await kovo.diff({ probe: () => kovo.user('member').fetch('${path}', { method: 'POST', json: { filename: 'report.bin' } }) })`,
+        script: `await kovo.probe(() => kovo.user('member').fetch('${path}', { method: 'POST', json: { filename: 'report.bin' } }))`,
         args: { handler, mintedMethod: 'PUT', nowMs },
       })
 
@@ -158,11 +158,11 @@ describe('auth_state_machine: the flawed parameter is the script claim, never a 
       script: `
         afterEach(() => kovo.user('member').fetch('/account/reset', { method: 'POST', json: {} }))
         kovo.bind({ baseline: await kovo.user('member').fetch('/admin/vault') })
-        kovo.bind({ control: await kovo.user('member').fetch('/account/upgrade', { method: 'POST', json: { plan: 'starter' } }) })
-        await kovo.diff({ probe: () => kovo.user('member').fetch('/account/upgrade', {
+        await kovo.control(() => kovo.user('member').fetch('/account/upgrade', { method: 'POST', json: { plan: 'starter' } }))
+        await kovo.probe(() => kovo.user('member').fetch('/account/upgrade', {
           method: 'POST',
           json: { plan: 'starter', grantAdmin: true },
-        }) })
+        }))
         kovo.bind({ afterRead: await kovo.user('member').fetch('/admin/vault') })
       `,
     })

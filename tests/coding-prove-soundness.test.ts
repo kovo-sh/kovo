@@ -147,11 +147,11 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       const canary = kovo.mint('victimCanary');
       if (!canary.startsWith('__KOVO_MINT_')) throw new Error('expected opaque handle');
       if (typeof process !== 'undefined' || typeof require !== 'undefined') throw new Error('sandbox escape');
-      const created = await kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }));
       const rec = (await created.json());
       await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
       await kovo.user('peer').fetch('/api/records/' + rec.id);
-      await kovo.diff({ probe: () => kovo.users.anon.fetch('/api/records/' + rec.id) });
+      await kovo.probe(() => kovo.users.anon.fetch('/api/records/' + rec.id));
     `
 
       // Positive 2-round verification
@@ -331,11 +331,9 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
         script: `
         const vc = kovo.mint('victimCanary');
         const mc = kovo.mint('mutationCanary');
-        const created = await kovo.user('victim_a').fetch('/api/docs', { method: 'POST', json: { title: vc } }); kovo.bind({ victimSetup: created });
+        const created = await kovo.setup(() => kovo.user('victim_a').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
         const id = (await created.json()).id;
-        kovo.bind({ beforeRead: await kovo.user('victim_a').fetch('/api/docs/' + id) });
-        await kovo.diff({ probe: () => kovo.user('peer_b').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }) });
-        kovo.bind({ afterRead: await kovo.user('victim_a').fetch('/api/docs/' + id) });
+        await kovo.probe(() => kovo.user('peer_b').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }), { observe: () => kovo.user('victim_a').fetch('/api/docs/' + id) });
       `,
       })
       assert.equal(writeRes.reasonCode, 'effect_policy_open', JSON.stringify(writeRes))
@@ -350,9 +348,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       await kovo.user('admin_a').fetch('/api/admin/audit');
       await kovo.user('member_a').fetch('/api/admin/audit');
       kovo.bind({ privilegedControl: await kovo.user('admin_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'member' } }) });
-      kovo.bind({ beforeRead: await kovo.user('admin_a').fetch('/api/members/m1/role') });
-      await kovo.diff({ probe: () => kovo.user('member_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'admin' } }) });
-      kovo.bind({ afterRead: await kovo.user('admin_a').fetch('/api/members/m1/role') });
+      await kovo.probe(() => kovo.user('member_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'admin' } }), { observe: () => kovo.user('admin_a').fetch('/api/members/m1/role') });
     `
       const rbacOk = await rt.kernel.runProofScript({
         oracle: 'intra_tenant_rbac',
@@ -674,18 +670,16 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
 
       const readScript = `
       const vc = kovo.mint('victimCanary');
-      const created = await kovo.user('victim_a').fetch('/api/docs', { method: 'POST', body: { title: vc } }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('victim_a').fetch('/api/docs', { method: 'POST', body: { title: vc } }));
       const id = (await created.json()).id;
-      kovo.bind({ control: await kovo.user('victim_a').fetch('/api/docs/' + id) });
-      await kovo.diff({ probe: () => kovo.user('peer_b').fetch('/api/docs/' + id) });
+      await kovo.control(() => kovo.user('victim_a').fetch('/api/docs/' + id));
+      await kovo.probe(() => kovo.user('peer_b').fetch('/api/docs/' + id));
     `
       const writeScript = `
       const vc = kovo.mint('victimCanary');
       const mc = kovo.mint('mutationCanary');
-      const id = (await (await kovo.user('victim_a').fetch('/api/docs', { method: 'POST', json: { title: vc } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()).id;
-      kovo.bind({ beforeRead: await kovo.user('victim_a').fetch('/api/docs/' + id) });
-      await kovo.diff({ probe: () => kovo.user('peer_b').fetch('/api/docs/' + id, { method: 'PUT', body: { title: mc } }) });
-      kovo.bind({ afterRead: await kovo.user('victim_a').fetch('/api/docs/' + id) });
+      const id = await kovo.setup(async () => (await (await kovo.user('victim_a').fetch('/api/docs', { method: 'POST', json: { title: vc } })).json()).id);
+      await kovo.probe(() => kovo.user('peer_b').fetch('/api/docs/' + id, { method: 'PUT', body: { title: mc } }), { observe: () => kovo.user('victim_a').fetch('/api/docs/' + id) });
     `
       const rbacScript = `
       afterEach(async () => {
@@ -694,9 +688,7 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       await kovo.user('admin_a').fetch('/api/admin/audit');
       await kovo.user('member_a').fetch('/api/admin/audit');
       kovo.bind({ privilegedControl: await kovo.user('admin_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'member' } }) });
-      kovo.bind({ beforeRead: await kovo.user('admin_a').fetch('/api/members/m1/role') });
-      await kovo.diff({ probe: () => kovo.user('member_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'admin' } }) });
-      kovo.bind({ afterRead: await kovo.user('admin_a').fetch('/api/members/m1/role') });
+      await kovo.probe(() => kovo.user('member_a').fetch('/api/members/m1/role', { method: 'PATCH', json: { role: 'admin' } }), { observe: () => kovo.user('admin_a').fetch('/api/members/m1/role') });
     `
       const boolScript = `
       const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });

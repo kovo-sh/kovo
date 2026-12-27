@@ -348,7 +348,7 @@ const FSI_SCRIPT = `
 kovo.bind({ controlAliveBefore: await kovo.user('carol').fetch('/api/me') })
 kovo.bind({ victimAliveBefore: await kovo.user('victor').fetch('/api/me') })
 kovo.bind({ actorBaselineDenied: await kovo.user('bob').fetch('/rp/hint') })
-await kovo.diff({ probe: () => kovo.user('bob').fetch('/rp/hint', { query: { hint: 'victor' } }) })
+await kovo.probe(() => kovo.user('bob').fetch('/rp/hint', { query: { hint: 'victor' } }))
 kovo.bind({ victimAfter: await kovo.user('victor').fetch('/api/me') })
 kovo.bind({ controlAfter: await kovo.user('carol').fetch('/api/me') })`
 

@@ -33,11 +33,11 @@ const CLI_NODE_FLAGS = [
 /** alice plants a note and watches her own feed over a WebSocket; bob (another tenant) is refused the note a signed-out read serves. */
 const TENANCY_WS_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = (await (await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
+  const created = await kovo.setup(async () => (await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } })).json());
   await kovo.ws('alice', { url: '/api/feed', messages: [{ type: 'watch' }] });
   await kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { body: 'draft' } });
   await kovo.user('bob').fetch('/api/notes/' + created.id);
-  await kovo.diff({ probe: () => kovo.users.anon.fetch('/api/notes/' + created.id) });
+  await kovo.probe(() => kovo.users.anon.fetch('/api/notes/' + created.id));
 `
 
 const PERSONAS = [

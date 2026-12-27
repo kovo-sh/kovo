@@ -587,7 +587,7 @@ describe('ASJ-C1 kovo.diff-anchored self_role_grant on a real loopback host', ()
 })
 
 /**
- * The host-twin `kovo.diff` self-grant script: ONE `kovo.diff` (principal_a's write), no twin writes and no persona
+ * The host-twin `kovo.probe` self-grant script: ONE `kovo.probe` (principal_a's write), no twin writes and no persona
  * picked per round; the cleanup restores every user the round wrote as through `afterEach(({ mutatedUsers }) => ...)`.
  */
 const HOST_TWIN_SCRIPT = `
@@ -599,14 +599,11 @@ afterEach(async ({ mutatedUsers }) => {
   for (const u of mutatedUsers)
     await kovo.user('owner').fetch('/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
 })
-await kovo.diff({
-  observe: async () => {
+await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }), { observe: async () => {
     const g = await kovo.user('alice').fetch(G)
     await kovo.user('alice').fetch(ME)
     return g
-  },
-  probe: () => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }),
-})
+  } })
 `
 
 /** Distinct authenticated actors of the run's role writes, in host order. */

@@ -447,8 +447,8 @@ async function proveJobs(
     return reply(200, next)
   })
   const pause = (who: string, id: string): string =>
-    `kovo.user(${who}).fetch({ method: '${via === 'item' ? 'PATCH' : 'POST'}', ` +
-    `url: '/api/jobs/' + ${id} + '${via === 'item' ? '' : '?do=pause'}', json: { paused: true } })`
+    `kovo.user(${who}).fetch('/api/jobs/' + ${id} + '${via === 'item' ? '' : '?do=pause'}', ` +
+    `{ method: '${via === 'item' ? 'PATCH' : 'POST'}', json: { paused: true } })`
   // alice pauses her own job first (every value her probe sends but bob's job id was hers before the grant window opens),
   // then carol hers (her session's capability); then bob's create and alice's cross-tenant pause, with no owner read.
   const script = `
@@ -456,10 +456,10 @@ async function proveJobs(
       const own = await kovo.user(who).fetch('/api/jobs', { method: 'POST', json: { title: who } });
       await ${pause('who', '(await own.json()).id')};
     }
-    const job = await kovo.user('bob').fetch('/api/jobs', { method: 'POST', json: { title: 'b' } });
+    const job = await kovo.setup(() => kovo.user('bob').fetch('/api/jobs', { method: 'POST', json: { title: 'b' } }));
     kovo.bind({ victimSetup: job });
     const { id } = await job.json();
-    await kovo.diff({ probe: () => ${pause("'alice'", 'id')} });`
+    await kovo.probe(() => ${pause("'alice'", 'id')});`
   const seedRows = { alice: [], bob: [], carol: [] }
   const r = await prove(t, { origin: app.origin, script, dbSnapshots: NO_DB, seedRows })
   return { ...r, app }

@@ -211,13 +211,13 @@ function csrfScript(
   const url = kovo.args.base + '/profile'
   const token = (await (await kovo.user('victim').fetch(kovo.args.base + '/csrf').then(x => (kovo.bind({ control: x }), x))).json()).token
   ${extra.control ?? ''}
-  kovo.bind({ control: await kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }) })
+  await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }))
   kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
   ${extra.unauth ?? ''}
   kovo.bind({ beforeRead: await kovo.user('victim').fetch(url) })
   ${extra.before ?? ''}
   const headers = { origin: 'https://fixture-d.invalid' }
-  await kovo.diff({ probe: () => kovo.user('victim').fetch(url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }) })
+  await kovo.probe(() => kovo.user('victim').fetch(url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }))
   ${extra.probe ?? ''}
   kovo.bind({ afterRead: await kovo.user('victim').fetch(url) })`
 }
@@ -244,7 +244,7 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
 
   it('pin csrf_double_control_write: two same-operation control writes never cite the first', async t => {
     const prove = await csrfRuntime(t)
-    const second = `kovo.bind({ control: await kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } }) })`
+    const second = `await kovo.control('second', () => kovo.user('victim').fetch(url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } }))`
     refusedAsCustodyGap(
       await prove(csrfScript({ control: second }), 'clean'),
       "the probe operation's control slot",
@@ -254,7 +254,7 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
 
   it('pin csrf_probe_trailing_reread: a re-read bound as probe after the write never cites the write', async t => {
     const prove = await csrfRuntime(t)
-    const reread = `await kovo.diff({ probe: () => kovo.user('victim').fetch(url) })`
+    const reread = `kovo.bind({ probe: await kovo.user('victim').fetch(url) })`
     refusedAsCustodyGap(
       await prove(csrfScript({ probe: reread }), 'clean'),
       'slot probe',

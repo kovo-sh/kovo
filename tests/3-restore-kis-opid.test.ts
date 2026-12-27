@@ -109,7 +109,7 @@ const made = await kovo.user('olga').fetch('/api/shares', {
 })
 const { share_token } = await made.json()
 await kovo.user('olga').fetch('/api/shares/' + share_token)
-await kovo.diff({ probe: () => kovo.user('mia').fetch('/api/shares/' + share_token) })
+await kovo.probe(() => kovo.user('mia').fetch('/api/shares/' + share_token))
 `
   const { columns, rows, why } = await storedOf({
     ...cross,

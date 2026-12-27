@@ -89,7 +89,7 @@ async function proveAndClose(twin: Twin) {
         kovo.bind({ beforeRead: await read() })
         kovo.bind({ benignControl: await update({ name: 'benign-name-2' }) })
         kovo.bind({ twinRead: await read() })
-        kovo.bind({ probe: await update({ name: 'benign-name-2', tier: 'owner' }) })
+        await kovo.probe(() => update({ name: 'benign-name-2', tier: 'owner' }))
         kovo.bind({ afterRead: await read() })`,
     })
     const { run } = rt.cell

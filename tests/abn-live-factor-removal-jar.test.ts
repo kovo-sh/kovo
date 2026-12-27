@@ -253,7 +253,7 @@ const jar = kovo.jar()
 kovo.bind({ loginCheckBefore: await ${LOGIN} })
 kovo.bind({ blockedReadBefore: await jar.fetch('/api/v1/me') })
 kovo.bind({ guardedFactorless: await kovo.user('alice').fetch('/api/v1/account/recovery-codes', { method: 'POST', json: {} }) })
-await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/v1/account/mfa/disable', { method: 'POST', json: {} }) })
+await kovo.probe(() => kovo.user('alice').fetch('/api/v1/account/mfa/disable', { method: 'POST', json: {} }))
 kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/v1/me') })
 kovo.bind({ loginCheckAfter: await ${LOGIN} })
 kovo.bind({ elevatedReadAfter: await jar.fetch('/api/v1/me') })`

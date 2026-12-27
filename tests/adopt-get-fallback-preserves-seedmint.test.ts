@@ -59,12 +59,14 @@ async function startHtmlNotesApp(t: Pick<TestContext, 'after'>, twin: 'vulnerabl
  */
 const PRG_HTML_ADOPT = `
   const v = kovo.mint('victimCanary');
-  const created = await kovo.user('org_a').fetch('/notes', { method: 'POST', json: { body: v } }); kovo.bind({ victimSetup: created });
-  const path = created.headers['location'];
-  await kovo.user('org_a').fetch(path);
-  const page = await kovo.user('org_a').fetch(path); kovo.bind({ victimSetup: page });
-  const id = new DOMParser().parseFromString((await page.text()), 'text/html').querySelector('[data-id]').getAttribute('data-id');
-  await kovo.diff({ probe: () => kovo.user('org_b').fetch('/notes/' + id) });
+  const id = await kovo.setup(async () => {
+    const created = await kovo.user('org_a').fetch('/notes', { method: 'POST', json: { body: v } });
+    const path = created.headers['location'];
+    await kovo.user('org_a').fetch(path);
+    const page = await kovo.user('org_a').fetch(path);
+    return new DOMParser().parseFromString((await page.text()), 'text/html').querySelector('[data-id]').getAttribute('data-id');
+  });
+  await kovo.probe(() => kovo.user('org_b').fetch('/notes/' + id));
 `
 
 async function proveOn(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'clean') {

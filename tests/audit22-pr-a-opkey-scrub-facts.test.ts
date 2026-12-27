@@ -80,7 +80,7 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     const out = await host.runProofScript({
       oracle: ORACLE,
       script: [
-        `kovo.bind({ probe: await kovo.user('bob').fetch('/api/notes/${TC}/items/7') })`,
+        `await kovo.probe(() => kovo.user('bob').fetch('/api/notes/${TC}/items/7'))`,
         `await kovo.user('alice').fetch('/api/other')`,
       ].join('\n'),
     })
@@ -112,8 +112,8 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     const { host } = await loopbackHost(t, 403)
     const out = await host.runProofScript({
       oracle: ORACLE,
-      script: `kovo.bind({ probe: await kovo.user('bob').fetch('/graphql', { method: 'POST', json: { operationName: 'Me', query: 'query Me { me { id } }' },
-      }) })`,
+      script: `await kovo.probe(() => kovo.user('bob').fetch('/graphql', { method: 'POST', json: { operationName: 'Me', query: 'query Me { me { id } }' },
+      }))`,
     })
     assert.equal(out.decisive?.probe?.protocolOp, 'gql:query:me', JSON.stringify(out))
     assert.equal(

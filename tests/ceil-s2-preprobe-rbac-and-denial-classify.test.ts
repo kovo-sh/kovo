@@ -114,9 +114,7 @@ const deleteScript = (o: { creator?: string; prelude?: string } = {}): string =>
   await kovo.user('member').fetch('/api/me');
   ${o.prelude ?? ''}
   kovo.bind({ privilegedControl: await kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }) });
-  kovo.bind({ beforeRead: await kovo.user('boss').fetch(url) });
-  await kovo.diff({ probe: () => kovo.user('member').fetch(url, { method: 'DELETE' }) });
-  kovo.bind({ afterRead: await kovo.user('boss').fetch(url) });
+  await kovo.probe(() => kovo.user('member').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('boss').fetch(url) });
 `
 
 async function prove(over: Partial<Guards>, script = deleteScript()) {

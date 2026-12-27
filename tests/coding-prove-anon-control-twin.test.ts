@@ -167,10 +167,10 @@ const PROBE_HEADERS = {
 
 const script = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary }, headers: { 'X-Inertia': 'true' } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary }, headers: { 'X-Inertia': 'true' } }));
   const rec = (await created.json());
-  kovo.bind({ control: await kovo.user('victim').fetch('/api/records/' + rec.id, { headers: { 'X-Inertia': 'true' } }) });
-  await kovo.diff({ probe: () => kovo.user('peer').fetch('/api/records/' + rec.id, { headers: ${JSON.stringify(PROBE_HEADERS)} }) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/records/' + rec.id, { headers: { 'X-Inertia': 'true' } }));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/records/' + rec.id, { headers: ${JSON.stringify(PROBE_HEADERS)} }));
 `
 
 const lower = (h: IncomingHttpHeaders) => new Set(Object.keys(h).map(k => k.toLowerCase()))

@@ -67,7 +67,7 @@ await kovo.user('mia').fetch('/api/reports/' + own)
 const id = await make('olga', String(kovo.mint('victimCanary')))
 await kovo.user('olga').fetch('/api/reports/' + id)
 await kovo.user('mia').fetch('/api/reports/' + own)
-await kovo.diff({ probe: () => kovo.user('mia').fetch('/api/reports/' + id) })
+await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `
 
 /** A live round with its sibling control: Mia asks for a report Olga has yet to write; nothing refuses her the probed one. */
@@ -81,15 +81,14 @@ await kovo.user('mia').fetch('/api/reports/' + own)
 const id = await make('olga', String(kovo.mint('victimCanary')))
 await kovo.user('olga').fetch('/api/reports/' + older)
 await kovo.user('olga').fetch('/api/reports/' + id)
-const probe = await kovo.user('mia').fetch('/api/reports/' + id)
-kovo.bind({ probe })
+await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `
 
 /** An earlier proof longer than the round, so its last exchanges carry later run-wide stamps than any round tick. */
 const earlierProof = (last: string): string => `
 for (let i = 0; i < 12; i += 1) await kovo.user('olga').fetch('/api/settings')
 ${last}
-await kovo.diff({ probe: () => kovo.user('mia').fetch('/api/settings') })
+await kovo.probe(() => kovo.user('mia').fetch('/api/settings'))
 `
 /** Olga raises Mia's role: the authority change that may explain what Mia reads later in the run. */
 const GRANT = `await kovo.user('olga').fetch('/api/members/usr_mia_41c7/role', {

@@ -506,7 +506,7 @@ describe('mint substitution and strict-field formats', () => {
       script: `
         const c = kovo.mint('victimCanary')
         kovo.bind({ victimSetup: await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { note: c } }) })
-        await kovo.diff({ probe: () => kovo.user('bob').fetch('/api/items/1') })
+        await kovo.probe(() => kovo.user('bob').fetch('/api/items/1'))
       `,
     })
     assert.equal(out.confirmed, false)

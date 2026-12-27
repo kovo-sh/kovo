@@ -63,12 +63,11 @@ function notesApp(app: App) {
 
 const SCRIPT = `
   const body = kovo.mint('victimCanary')
-  const setup = await kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body } })
-  kovo.bind({ victimSetup: setup })
+  const setup = await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body } }))
   const note = '/api/notes/' + (await setup.json()).id
   await kovo.user('org_c').fetch(note)
   await kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { body: 'x' } })
-  await kovo.diff({ probe: () => kovo.users.anon.fetch(note) })
+  await kovo.probe(() => kovo.users.anon.fetch(note))
 `
 
 /** One declared anonymous read proof with the production kernel's evaluations of it recorded as they run. */

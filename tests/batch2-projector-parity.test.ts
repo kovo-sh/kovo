@@ -156,8 +156,8 @@ const CASES: readonly Case[] = [
     oracle: 'auth_state_machine',
     cleanReasons: ['oracle_disagreement'],
     script: `
-      kovo.bind({ control: await kovo.users.anon.fetch(at('/gateway')) })
-      kovo.bind({ probe: await kovo.users.anon.fetch(at('/gateway'), { headers: { 'x-original-url': '/healthz' } }) })
+      await kovo.control(() => kovo.users.anon.fetch(at('/gateway')))
+      await kovo.probe(() => kovo.users.anon.fetch(at('/gateway'), { headers: { 'x-original-url': '/healthz' } }))
     `,
   },
   {

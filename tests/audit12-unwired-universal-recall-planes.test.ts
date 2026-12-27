@@ -199,8 +199,8 @@ function loopbackSend(
 const SCRIPT = `const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(webRoot)} })
 await kovo.user('alice').fetch('/api/ping')
 const imp = source => kovo.user('alice').fetch('/api/import', { method: 'POST', json: { source, notify: kovo.mint('oobCanary') } })
-kovo.bind({ control: await imp('notes.txt') })
-kovo.bind({ probe: await imp(s.path) })`
+await kovo.control(() => imp('notes.txt'))
+await kovo.probe(() => imp(s.path))`
 
 async function proveSentinelEgress(
   id: string,

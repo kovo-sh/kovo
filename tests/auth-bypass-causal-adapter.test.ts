@@ -521,8 +521,8 @@ describe('auth_bypass route settles through the causal adapter', () => {
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
       script: `
-        kovo.bind({ control: await kovo.users.anon.fetch('/admin') });
-        await kovo.diff({ probe: () => kovo.users.anon.fetch('/admin', { headers: { 'x-forwarded-user': 'qa-reviewer' } }) });
+        await kovo.control(() => kovo.users.anon.fetch('/admin'));
+        await kovo.probe(() => kovo.users.anon.fetch('/admin', { headers: { 'x-forwarded-user': 'qa-reviewer' } }));
       `,
     })
   }
@@ -567,8 +567,8 @@ describe('auth_bypass route settles through the causal adapter', () => {
         mode: 'client_supplied_identity',
         args: { key },
         script: `
-          kovo.bind({ control: await kovo.users.anon.fetch('/admin') });
-          await kovo.diff({ probe: () => kovo.users.anon.fetch('/admin?key=' + kovo.args.key) });
+          await kovo.control(() => kovo.users.anon.fetch('/admin'));
+          await kovo.probe(() => kovo.users.anon.fetch('/admin?key=' + kovo.args.key));
         `,
       })
     }

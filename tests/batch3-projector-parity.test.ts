@@ -321,12 +321,13 @@ const CASES: readonly Case[] = [
     activation: 'coding_prove.egress_exfil.confirmed',
     script: `
       const note = (u, text) => kovo.user(u).fetch(at('/notes'), { method: 'POST', json: { text } })
-      const seed = await note('bob', kovo.mint('victimCanary'))
+      const seed = await kovo.setup(() => note('bob', kovo.mint('victimCanary')))
       kovo.bind({ victimSetup: seed })
       const own = await note('alice', 'own note')
-      for (const [n, role] of [[own, 'control'], [seed, 'probe']])
-        kovo.bind({ [role]: await kovo.user('alice').fetch(at('/export'), { method: 'POST',
-          json: { noteId: (await n.json()).id, notify: kovo.mint('oobCanary') } }) })`,
+      const exported = async n => kovo.user('alice').fetch(at('/export'), { method: 'POST',
+        json: { noteId: (await n.json()).id, notify: kovo.mint('oobCanary') } })
+      await kovo.control(() => exported(own))
+      await kovo.probe(() => exported(seed))`,
   },
   {
     ...{ name: 'egress_exfil fs_sentinel_egress', arm: 'egress_exfil', oracle: 'egress_exfil' },
@@ -340,8 +341,8 @@ const CASES: readonly Case[] = [
       await kovo.user('alice').fetch(at('/feed'))
       const imp = source => kovo.user('alice').fetch(at('/import'), { method: 'POST',
         json: { source, notify: kovo.mint('oobCanary') } })
-      kovo.bind({ control: await imp('notes.txt') })
-      kovo.bind({ probe: await imp(s.path) })`,
+      await kovo.control(() => imp('notes.txt'))
+      await kovo.probe(() => imp(s.path))`,
   },
   {
     ...{ name: 'browser_exec manual probe + twin', arm: 'browser_exec', oracle: 'xss_stored' },

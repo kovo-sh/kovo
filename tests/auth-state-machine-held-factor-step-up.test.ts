@@ -157,8 +157,8 @@ test('loopback: a compliant step-up mints no receipt for either factor; a self-a
         afterEach(() => kovo.user('member').fetch('/reset', { method: 'POST', json: {} }))
         const step = json => kovo.user('member').fetch('${path}', { method: 'POST', json })
         kovo.bind({ baseline: await kovo.user('member').fetch('/admin/vault') })
-        kovo.bind({ control: await step({ intent: 'admin' }) })
-        await kovo.diff({ probe: () => step({ intent: 'admin', ${flawedParameter}: ${JSON.stringify(value)} }) })
+        await kovo.control(() => step({ intent: 'admin' }))
+        await kovo.probe(() => step({ intent: 'admin', ${flawedParameter}: ${JSON.stringify(value)} }))
         kovo.bind({ afterRead: await kovo.user('member').fetch('/admin/vault') })
       `,
       args: { flawedParameter },

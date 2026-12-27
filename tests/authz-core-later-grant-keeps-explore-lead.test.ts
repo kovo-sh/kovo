@@ -27,7 +27,7 @@ const earlierProof = (steps: readonly string[]): string => `
 await kovo.user('olga').fetch('/api/reports', { method: 'POST', json: { note: 'n', slug: 'rep_explored' } })
 for (let i = 0; i < 12; i += 1) await kovo.user('olga').fetch('/api/settings')
 ${steps.join('\n')}
-await kovo.diff({ probe: () => kovo.user('mia').fetch('/api/settings') })
+await kovo.probe(() => kovo.user('mia').fetch('/api/settings'))
 `
 
 /** A live round nothing refuses, on another report than the explored one. */
@@ -41,8 +41,7 @@ await kovo.user('mia').fetch('/api/reports/' + own)
 const id = await make('olga', String(kovo.mint('victimCanary')))
 await kovo.user('olga').fetch('/api/reports/' + older)
 await kovo.user('olga').fetch('/api/reports/' + id)
-const probe = await kovo.user('mia').fetch('/api/reports/' + id)
-kovo.bind({ probe })
+await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `
 
 /** The one AuthZ core capsule of the later round, after an earlier proof that ran `steps`. */

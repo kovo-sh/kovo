@@ -29,9 +29,8 @@ const scriptOf = (listing: App['listing']): string => `
   const { id } = await made.json()
   ${listing === 'host' ? '' : LISTING}
   await kovo.user('reader').fetch('${AUDIT}')
-  await kovo.prove({
+  await kovo.probe(() => kovo.user('reader').fetch('/api/docs/' + id), {
     observe: () => kovo.user('owner').fetch('/api/docs/' + id),
-    probe: () => kovo.user('reader').fetch('/api/docs/' + id),
   })
 `
 

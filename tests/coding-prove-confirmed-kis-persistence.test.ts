@@ -52,11 +52,11 @@ function recordApi(): RequestListener {
 
 const READ_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }));
   const rec = (await created.json());
   await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
   await kovo.user('peer').fetch('/api/records/' + rec.id);
-  await kovo.diff({ probe: () => kovo.users.anon.fetch('/api/records/' + rec.id) });
+  await kovo.probe(() => kovo.users.anon.fetch('/api/records/' + rec.id));
 `
 
 test(

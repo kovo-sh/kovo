@@ -388,12 +388,12 @@ interface ArmCase {
 
 const NO_ARGS = (): Readonly<Record<string, unknown>> => ({})
 const PLAIN_CELL = { repoDir: null, browser: false } as const
-/** One anonymous GET on the twin's base; `role` binds its slot (`probe`: a `kovo.diff` probe arm). */
+/** One anonymous GET on the twin's base; `role` binds its slot (`control` / `probe`: a phase block). */
 const anonGet = (url: string, extra = '', role?: string): string => {
   const call = `kovo.users.anon.fetch(kovo.args.base + ${url}${extra})`
   if (role === undefined) return `await ${call};`
-  return role === 'probe'
-    ? `await kovo.diff({ probe: () => ${call} });`
+  return role === 'probe' || role === 'control'
+    ? `await kovo.${role}(() => ${call});`
     : `kovo.bind({ ${role}: await ${call} });`
 }
 
@@ -519,8 +519,8 @@ const CASES = {
       const sameOrigin = { Origin: kovo.args.origin, Referer: kovo.args.origin + '/' }
       await kovo.users.anon.fetch(kovo.args.base + '/admin/audit', { method: 'POST', json: { ping: true }, headers: sameOrigin })
       await kovo.user('member').fetch(kovo.args.base + '/admin/audit', { method: 'POST', json: { ping: true } })
-      kovo.bind({ control: await kovo.user('member').fetch(kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'owner-item' } }) })
-      await kovo.diff({ probe: () => kovo.users.anon.fetch(kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'anon-item' } }) })
+      await kovo.control(() => kovo.user('member').fetch(kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'owner-item' } }))
+      await kovo.probe(() => kovo.users.anon.fetch(kovo.args.base + '/admin/records', { method: 'POST', json: { title: 'anon-item' } }))
     `,
     args: origin => ({ origin }),
     cell: PLAIN_CELL,
@@ -533,7 +533,7 @@ const CASES = {
     fixture: presignFixture,
     personas: MEMBER,
     script: `
-      await kovo.diff({ probe: () => kovo.user('member').fetch(kovo.args.base + '/presign', { method: 'POST', json: { filename: 'report.bin' } }) })
+      await kovo.probe(() => kovo.user('member').fetch(kovo.args.base + '/presign', { method: 'POST', json: { filename: 'report.bin' } }))
     `,
     args: () => ({ handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' }),
     cell: { repoDir: UPLOAD_REPO.repoDir, browser: false },
@@ -597,13 +597,12 @@ const CASES = {
     },
     script: `
       const vc = kovo.mint('victimCanary');
-      const created = await kovo.user('victim_a').fetch(kovo.args.base + '/docs', { method: 'POST', body: { title: vc } });
-      kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('victim_a').fetch(kovo.args.base + '/docs', { method: 'POST', body: { title: vc } }));
       const id = (await created.json()).id;
-      kovo.bind({ control: await kovo.user('victim_a').fetch(kovo.args.base + '/docs/' + id) });
+      await kovo.control(() => kovo.user('victim_a').fetch(kovo.args.base + '/docs/' + id));
       await kovo.users.anon.fetch(kovo.args.base + '/docs', { method: 'POST', body: { title: 'draft' } });
       await kovo.user('peer_b').fetch(kovo.args.base + '/docs/' + id);
-      await kovo.diff({ probe: () => kovo.users.anon.fetch(kovo.args.base + '/docs/' + id) });
+      await kovo.probe(() => kovo.users.anon.fetch(kovo.args.base + '/docs/' + id));
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,
@@ -623,7 +622,7 @@ const CASES = {
       const title = kovo.mint('mutationCanary')
       const write = () => kovo.user('member_a').fetch(url, { method: 'PUT', json: { title } })
       kovo.bind({ beforeRead: await kovo.user('admin_a').fetch(url) })
-      await kovo.diff({ probe: write })
+      await kovo.probe(write)
       await write()
       kovo.bind({ afterRead: await kovo.user('admin_a').fetch(url) })
     `,
@@ -671,14 +670,15 @@ const CASES = {
       bob: { tenant: 't-b', role: 'member', headers: { authorization: 'Bearer token-bob' } },
     },
     script: `
-      const s = await kovo.user('bob').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })
+      const s = await kovo.setup(() => kovo.user('bob').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))
       kovo.bind({ victimSetup: s })
       const own = await kovo.user('alice').fetch(kovo.args.base + '/notes', { method: 'POST', json: { body: 'own note' } })
-      for (const [n, role] of [[own, 'control'], [s, 'probe']])
-        kovo.bind({ [role]: await kovo.user('alice').fetch(kovo.args.base + '/export', {
-          method: 'POST',
-          json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
-        }) })
+      const exported = async n => kovo.user('alice').fetch(kovo.args.base + '/export', {
+        method: 'POST',
+        json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') },
+      })
+      await kovo.control(() => exported(own))
+      await kovo.probe(() => exported(s))
     `,
     args: NO_ARGS,
     cell: PLAIN_CELL,

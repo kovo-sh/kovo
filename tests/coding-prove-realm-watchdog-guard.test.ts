@@ -33,12 +33,14 @@ const SPINNING_BRIDGES = {
     null,
   ],
   diffControl: [
-    `await kovo.diff({ control: () => { for (;;) {} }, probe: () => kovo.user('alice').fetch('/r') })`,
+    `await kovo.control(() => { for (;;) {} })
+    await kovo.probe(() => kovo.user('alice').fetch('/r'))`,
     'tenancy_canary',
     null,
   ],
   diffProbeContinuation: [
-    `await kovo.diff({ control: () => kovo.user('alice').fetch('/r'), probe: async () => { await 0; for (;;) {} } })`,
+    `await kovo.control(() => kovo.user('alice').fetch('/r'))
+    await kovo.probe(async () => { await 0; for (;;) {} })`,
     'tenancy_canary',
     null,
   ],

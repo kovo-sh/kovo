@@ -221,7 +221,7 @@ const OWNER_CREATE_AND_FOREIGN_WRITE = `
   const made = await kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: c } });
   const url = '/api/records/' + (await made.json()).id;
   await kovo.user('bob').fetch(url);
-  await kovo.diff({ probe: () => kovo.user('alice').fetch(url, { method: 'PATCH', json: { exported: 1 } }) });`
+  await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: { exported: 1 } }));`
 
 describe('a probe fork brackets its OWN database, never the live one (CF-01)', () => {
   it('a fork with its own snapshot port opens its brackets there: zero live DB queries', async t => {

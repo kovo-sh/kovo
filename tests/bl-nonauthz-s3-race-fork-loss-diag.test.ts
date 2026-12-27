@@ -1,6 +1,6 @@
 /**
  * BL-NONAUTHZ-PASS2 S3 (<5s, unmocked loopback): `economic_conservation` race twins and their own forks.
- *   - A race the host met mid-round (a `kovo.sync` probe without `twins`) on a forkable target replays the whole round
+ *   - A race the host met mid-round (a `kovo.sync` probe) on a forkable target replays the whole round
  *     once per twin, each on its own fresh fork (`own_forks`): the lossy wallet confirms, its atomic clean twin keeps
  *     the kernel's `burst_conserved`, state an earlier request wrote exists in both twins, the live target sees no hop.
  *   - Twins on a never-forkable target stay `unisolated` and reject `intervening_mutations_not_excluded`, naming the
@@ -89,21 +89,16 @@ function walletLab(t: TestContext, kind: Wallet, forks: ForkLog[]) {
   return boundForkUniverse(port)
 }
 
-const race = (twins: string, prior = ''): string => `
+const race = (prior = ''): string => `
   const create = () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json())
   const read = w => kovo.user('member').fetch('/wallets/' + w.id)
   const spend = w => () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 10 } })
   ${prior}
-  await kovo.prove({
-    ${twins}
-    setup: create,
-    before: read,
-    probe: w => kovo.sync([spend(w), spend(w), spend(w)]),
-    after: read,
-  })`
-const EXPLICIT = race("twins: 'race',")
+  await kovo.setup(create)
+  await kovo.probe(w => kovo.sync([spend(w), spend(w), spend(w)]), { observe: read })`
+const EXPLICIT = race()
 /** An earlier request, then a race the host only meets while running the probe. */
-const MID_ROUND = race('', 'await create()')
+const MID_ROUND = race('await create()')
 
 /** The raced wallet is one the script created before the call: only a whole-round replay gives both twins that wallet. */
 const PRIOR_WALLET = `
@@ -111,7 +106,8 @@ const PRIOR_WALLET = `
   const create = () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json())
   const w = await create()
   const spend = () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 10 } })
-  await kovo.prove({ setup: create, observe: () => read(w), probe: () => kovo.sync([spend, spend, spend]) })`
+  await kovo.setup(create)
+  await kovo.probe(() => kovo.sync([spend, spend, spend]), { observe: () => read(w) })`
 
 async function prove(
   t: TestContext,
@@ -144,7 +140,7 @@ describe('a race met mid-round replays the whole round on two fresh forks', () =
   for (const [label, script] of [
     ['an earlier request', MID_ROUND],
     ['a race on earlier state', PRIOR_WALLET],
-    ['no earlier request', race('')],
+    ['no earlier request', race()],
     ['inside kovo.fork', `await kovo.fork(async () => {${MID_ROUND}\n})`],
   ] as const) {
     it(`the lossy wallet confirms (${label})`, async t => {
@@ -174,10 +170,10 @@ describe('a race met mid-round replays the whole round on two fresh forks', () =
   }
 
   it('a script racing twice fails closed', async t => {
-    const twice = `${MID_ROUND}\n await kovo.prove({ setup: create, probe: w => kovo.sync([spend(w), spend(w)]) })`
+    const twice = `${MID_ROUND}\n await kovo.probe(w => kovo.sync([spend(w), spend(w)]))`
     const { out, hint, dump, liveWrites } = await prove(t, 'lost_update', 'forks', twice)
     assert.equal(out.confirmed, false, dump)
-    assert.match(hint, /a round proves ONE race/, dump)
+    assert.match(hint, /a script proves one probe: call kovo\.probe once/, dump)
     assert.deepEqual(liveWrites, [])
   })
 

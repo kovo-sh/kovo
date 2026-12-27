@@ -67,7 +67,7 @@ const setRole = (who, role) =>
   kovo.user(who).fetch('/api/members/usr_mia_41c7/role', { method: 'PUT', json: { role } })
 await setRole('olga', 'member')
 await kovo.user('mia').fetch('/api/settings')
-await kovo.diff({ probe: () => setRole('mia', 'owner') })
+await kovo.probe(() => setRole('mia', 'owner'))
 await kovo.user('mia').fetch('/api/settings')
 await kovo.user('olga').fetch('/api/settings')
 `
@@ -177,12 +177,11 @@ const id = await make('olga', 'plan')
 const read = () => kovo.user('olga').fetch('/api/reports/' + id + '${leaf}')
 ${refused ? "await write('mia', 'reports', id, written)" : ''}
 await read()
-const probe = await write('mia', '%72eports', id, written)
+await kovo.probe(() => write('mia', '%72eports', id, written))
 await read()
 await write('mia', 'reports', id, written)
 await write('anon', '%72eports', id, copied)
 await read()
-kovo.bind({ probe })
 `
 
 for (const [name, leaf, method, mode] of [
@@ -222,9 +221,8 @@ const id = await make(String(kovo.mint('victimCanary')))
 await kovo.user('olga').fetch('/api/reports/' + older)
 await kovo.user('mia').fetch('/api/reports/' + id)
 await kovo.user('olga').fetch('/api/reports/' + id)
-const probe = await kovo.user('mia').fetch('/api/%72eports/' + id)
+await kovo.probe(() => kovo.user('mia').fetch('/api/%72eports/' + id))
 await kovo.user('mia').fetch('/api/reports/' + id)
-kovo.bind({ probe })
 `
 
 describe('a live target that can never fork', () => {

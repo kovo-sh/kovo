@@ -158,10 +158,10 @@ async function prove(t: Pick<TestContext, 'after'>, app: App) {
     mode: 'read',
     script: `
       const v = kovo.mint('victimCanary');
-      const created = await kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { body: v } }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { body: v } }));
       kovo.bind({ attackerBaseline: await kovo.user('outsider').fetch('/api/notes') });
       const { id } = await created.json();
-      await kovo.diff({ probe: () => kovo.user('outsider').fetch('/api/notes/' + id) });
+      await kovo.probe(() => kovo.user('outsider').fetch('/api/notes/' + id));
       await kovo.users.anon.fetch('/api/notes/' + id, { headers: { 'x-requested-with': 'XMLHttpRequest' } });
     `,
   })

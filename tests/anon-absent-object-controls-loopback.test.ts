@@ -83,11 +83,10 @@ async function prove(t: TestContext, twin: Twin, script: string) {
 const SCRIPT = `
   const API = { accept: 'application/json' }
   const canary = kovo.mint('victimCanary')
-  const setup = await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } })
-  kovo.bind({ victimSetup: setup })
+  const setup = await kovo.setup(() => kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { body: canary } }))
   const { id } = await setup.json()
-  kovo.bind({ control: await kovo.user('alice').fetch('/api/notes/' + id, { headers: API }) })
-  await kovo.diff({ probe: () => kovo.user('bob').fetch('/api/notes/' + id, { headers: API }) })
+  await kovo.control(() => kovo.user('alice').fetch('/api/notes/' + id, { headers: API }))
+  await kovo.probe(() => kovo.user('bob').fetch('/api/notes/' + id, { headers: API }))
   await kovo.users.anon.fetch('/api/notes/' + id, { headers: { accept: 'text/html' } })
 `
 

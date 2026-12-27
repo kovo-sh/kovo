@@ -421,10 +421,9 @@ describe('M4b: a universal round through the real prove host', () => {
   /** `listed`: the prober's own listing shows the item (a shared object); `scoped`: reads are tenant-scoped. */
   type ReadTwin = 'vulnerable' | 'listed' | 'scoped'
   const SCRIPT = `
-    const made = await kovo.user('owner').fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } })
-    kovo.bind({ victimSetup: made })
+    const made = await kovo.setup(() => kovo.user('owner').fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
     const { id } = await made.json()
-    await kovo.prove({ probe: () => kovo.user('attacker').fetch('/fixture-a/items/' + id) })
+    await kovo.probe(() => kovo.user('attacker').fetch('/fixture-a/items/' + id))
   `
   async function prove(t: TestContext, twin: ReadTwin) {
     const personas = PERSONAS.map(({ seedRows: _planted, ...p }) => p)
@@ -610,11 +609,10 @@ describe('an eager refuter the target did not answer is unsent, never a pass', (
     const { host, counters } = loopbackProveHost(t, origin, people)
     const script = `
       ${steps.before ?? ''}
-      const made = await kovo.user('owner').fetch('${base}', { method: 'POST', json: { name: kovo.mint('victimCanary') } })
-      kovo.bind({ victimSetup: made })
+      const made = await kovo.setup(() => kovo.user('owner').fetch('${base}', { method: 'POST', json: { name: kovo.mint('victimCanary') } }))
       const { id } = await made.json()
       ${steps.after ?? ''}
-      await kovo.prove({ probe: () => kovo.user('attacker').fetch('${base}/' + id) })
+      await kovo.probe(() => kovo.user('attacker').fetch('${base}/' + id))
     `
     const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
     const listing = [...counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))

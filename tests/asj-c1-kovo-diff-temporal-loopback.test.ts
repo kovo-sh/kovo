@@ -39,14 +39,11 @@ const PRIVATE_BODY =
 /** `observe` reads the replayed surface, then the revocation-effect surface (`[reuse, effect]`), returning the first. */
 const DIFF_SCRIPT = `
 kovo.bind({ params: { revocationKind: 'logout' } })
-await kovo.diff({
-  observe: async () => {
+await kovo.probe(() => kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }), { observe: async () => {
     const me = await kovo.user('alice').fetch('/api/me')
     await kovo.user('alice').fetch('/api/settings')
     return me
-  },
-  probe: () => kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }),
-})
+  } })
 `
 
 /** Zero role tags, zero kovo.diff: the six core arms come from wire order alone. */

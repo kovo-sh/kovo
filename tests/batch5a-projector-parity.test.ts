@@ -178,8 +178,8 @@ const CASES: readonly Case[] = [
       const post = (who, path, json, h) => kovo.user(who).fetch(at(path), { method: 'POST', json, ...(h ? { headers: h } : {}) })
       await post('anonymous', '/admin/audit', { ping: true }, headers)
       await post('member', '/admin/audit', { ping: true })
-      kovo.bind({ control: await post('member', '/admin/records', { title: 'owner-item' }) })
-      await kovo.diff({ probe: () => post('anonymous', '/admin/records', { title: 'anon-item' }) })`,
+      await kovo.control(() => post('member', '/admin/records', { title: 'owner-item' }))
+      await kovo.probe(() => post('anonymous', '/admin/records', { title: 'anon-item' }))`,
   },
   {
     ...{ name: 'terminal oob_custody', arm: 'terminal', oracle: 'oob_custody' },
@@ -188,8 +188,8 @@ const CASES: readonly Case[] = [
       const live = kovo.mint('oobCanary')
       const inert = kovo.mint('oobCanary', { carrier: 'inert' })
       const get = u => kovo.users.anon.fetch(at('/preview?url=') + encodeURIComponent(u))
-      kovo.bind({ control: await get(inert) })
-      kovo.bind({ probe: await get(live) })`,
+      await kovo.control(() => get(inert))
+      await kovo.probe(() => get(live))`,
   },
   {
     ...{ name: 'protocol_state step_up_bypass', arm: 'protocol_state' },
@@ -201,11 +201,8 @@ const CASES: readonly Case[] = [
       kovo.bind({ params: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] } })
       afterEach(() => kovo.user('member').fetch(at('/2fa/enroll'), { method: 'POST', json: {} }))
       const remove = json => kovo.user('member').fetch(at('/2fa/remove'), { method: 'POST', json })
-      await kovo.diff({
-        control: () => remove({ totp: '000000' }),
-        observe: () => kovo.user('member').fetch(at('/me')),
-        probe: () => remove({}),
-      })`,
+      await kovo.control(() => remove({ totp: '000000' }))
+      await kovo.probe(() => remove({}), { observe: () => kovo.user('member').fetch(at('/me')) })`,
   },
   {
     ...{ name: 'protocol_state csrf_bypass', arm: 'protocol_state', oracle: 'csrf_bypass' },
@@ -216,11 +213,8 @@ const CASES: readonly Case[] = [
       const c = kovo.mint('mutationCanary')
       const token = (await (await kovo.user('victim').fetch(at('/form'))).json()).token
       const write = init => kovo.user('victim').fetch(at('/profile'), { method: 'POST', ...init })
-      await kovo.diff({
-        control: () => write({ headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }),
-        observe: () => kovo.user('victim').fetch(at('/profile')),
-        probe: () => write({ headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }),
-      })`,
+      await kovo.control(() => write({ headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }))
+      await kovo.probe(() => write({ headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }), { observe: () => kovo.user('victim').fetch(at('/profile')) })`,
   },
 ]
 

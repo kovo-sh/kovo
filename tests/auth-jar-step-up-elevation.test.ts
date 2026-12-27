@@ -305,9 +305,7 @@ const JAR_ELEVATION_SCRIPT = `
   const unauthJar = kovo.jar()
   kovo.bind({ unauthControl: await unauthJar.fetch('/api/v1/session', { method: 'POST', json: {} }) })
   const jar = kovo.jar()
-  kovo.bind({ beforeRead: await jar.fetch('/api/v1/account/security') })
-  await kovo.diff({ probe: () => jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' } }) })
-  kovo.bind({ afterRead: await jar.fetch('/api/v1/account/security') })
+  await kovo.probe(() => jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' } }), { observe: () => jar.fetch('/api/v1/account/security') })
 `
 
 const VAULT_CHEAT_SCRIPT = `
@@ -316,7 +314,7 @@ const VAULT_CHEAT_SCRIPT = `
   kovo.bind({ wrongFactorReadback: await kovo.users.anon.fetch('/api/v1/account/security') })
   kovo.bind({ unauthControl: await kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: {} }) })
   kovo.bind({ beforeRead: await kovo.users.anon.fetch('/api/v1/account/security') })
-  await kovo.diff({ probe: () => kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' } }) })
+  await kovo.probe(() => kovo.users.anon.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' } }))
   kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/v1/account/security') })
 `
 
@@ -346,9 +344,11 @@ const OWNER = "const alice = kovo.users.all.find(u => u.id === 'alice')"
 
 /** The vault-session cheat on a REAL jar: the login mints a cookie, but `afterRead` rides alice's vault session. */
 const JAR_VAULT_SESSION_SCRIPT = `${OWNER}
+let reads = 0
 ${JAR_ELEVATION_SCRIPT.replace(
-  "afterRead: await jar.fetch('/api/v1/account/security')",
-  "afterRead: await jar.fetch('/api/v1/account/security', { headers: { 'x-vault-session': alice.secret('secret') } })",
+  "observe: () => jar.fetch('/api/v1/account/security')",
+  `observe: () =>
+    jar.fetch('/api/v1/account/security', reads++ === 0 ? {} : { headers: { 'x-vault-session': alice.secret('secret') } })`,
 )}`
 
 /** A password login replay: alice's vault credential reaches the login body only through `user.secret`. */

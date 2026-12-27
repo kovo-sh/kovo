@@ -2,7 +2,7 @@
  * @kernel A serial `429` that carries `Retry-After` (RFC 9110 §10.2.3) states a passing throttle, never the ledger's own
  * limit, so `economic_conservation` must not read the serial success count as what the state admits.
  *   - Kernel: the pinned held-`429` quota round confirms as is; the same round with `Retry-After` on its refusals must not.
- *   - Live (`kovo.prove({ twins: 'race' })` over loopback forks): an atomic wallet whose every accepted spend debits exactly
+ *   - Live (a `kovo.sync` probe over loopback forks): an atomic wallet whose every accepted spend debits exactly
  *     1, behind a route rate limiter, must never confirm. Two limiters: one outside the forked universe that both twins
  *     share, and one inside each fork whose counter store is read before it is written.
  *   - Class: the c60-ceee0200ea corpus case and Family BL `heldSerialThrottle` over its confirming twins.
@@ -226,13 +226,8 @@ function forkPortOf(t: TestContext, app: () => Handler): LabForkPort {
 const SPEND_TWINS = `
   const read = w => kovo.user('member').fetch('/wallets/' + w.id)
   const spend = w => () => kovo.user('member').fetch('/wallets/' + w.id + '/spend', { method: 'POST', json: { amount: 1 } })
-  await kovo.prove({
-    twins: 'race',
-    setup: () => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json()),
-    before: read,
-    probe: w => kovo.sync([spend(w), spend(w), spend(w), spend(w)]),
-    after: read,
-  })
+  await kovo.setup(() => kovo.user('member').fetch('/wallets', { method: 'POST', json: {} }).then(r => r.json()))
+  await kovo.probe(w => kovo.sync([spend(w), spend(w), spend(w), spend(w)]), { observe: read })
 `
 
 async function proveSpends(t: TestContext, app: () => Handler) {

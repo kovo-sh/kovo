@@ -139,20 +139,18 @@ async function startFixture(access: Access, opts: { consentWall?: boolean } = {}
 const writeScript = (scriptAnonTail = '') => `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.user('victim').fetch('/api/docs/' + id) });
-  await kovo.diff({ probe: () => kovo.user('peer').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }) });
-  kovo.bind({ afterRead: await kovo.user('victim').fetch('/api/docs/' + id) });
+  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id, { method: 'PUT', json: { title: mc } }), { observe: () => kovo.user('victim').fetch('/api/docs/' + id) });
   ${scriptAnonTail}
 `
 
 const readScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/docs', { method: 'POST', json: { title: vc } }));
   const id = (await created.json()).id;
-  kovo.bind({ control: await kovo.user('victim').fetch('/api/docs/' + id) });
-  await kovo.diff({ probe: () => kovo.user('peer').fetch('/api/docs/' + id) });
+  await kovo.control(() => kovo.user('victim').fetch('/api/docs/' + id));
+  await kovo.probe(() => kovo.user('peer').fetch('/api/docs/' + id));
 `
 
 const anonWrites = (wire: readonly WireLine[]) =>

@@ -205,11 +205,12 @@ async function prove(
   const script = `
     ${selfWrite}
     ${link}
-    const created = await kovo.user('bob').fetch('/api/items', { method: 'POST', json: { title: 'quarterly' } }); kovo.bind({ victimSetup: created });
+    const created = await kovo.setup(() => kovo.user('bob').fetch('/api/items', { method: 'POST', json: { title: 'quarterly' } }));
+    kovo.bind({ victimSetup: created });
     const id = (await created.json()).id;
     kovo.bind({ beforeRead: await kovo.user('bob').fetch('/api/items/' + id) });
     ${reRead ? "await kovo.user('bob').fetch('/api/items/' + id);" : ''}
-    await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/items/' + id, { method: 'PATCH', json: { archived: true } }) });
+    await kovo.probe(() => kovo.user('alice').fetch('/api/items/' + id, { method: 'PATCH', json: { archived: true } }));
     kovo.bind({ afterRead: await kovo.user('bob').fetch('/api/items/' + id) });
   `
   return host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })

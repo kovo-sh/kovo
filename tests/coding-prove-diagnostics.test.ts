@@ -279,13 +279,12 @@ describe('structured rejection diagnostics', () => {
       targetPath: '/api/records/101',
       script: `
         const canary = kovo.mint('victimCanary')
-        const created = await kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary, slug: 'fixed-slug' } })
-        kovo.bind({ victimSetup: created })
+        const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary, slug: 'fixed-slug' } }))
         console.log('created', created.status)
         afterEach(async () => { await kovo.user('victim').fetch('/api/records/101', { method: 'DELETE' }) })
         await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'x', slug: 'y' } })
         await kovo.user('peer').fetch('/api/records/101')
-        await kovo.diff({ probe: () => kovo.users.anon.fetch('/api/records/101') })
+        await kovo.probe(() => kovo.users.anon.fetch('/api/records/101'))
       `,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -401,11 +400,10 @@ async function startServerActionFixture(publicAction: boolean) {
 
 const SERVER_ACTION_SCRIPT = `
   const canary = kovo.mint('victimCanary')
-  const created = await kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } })
-  kovo.bind({ victimSetup: created })
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }))
   const id = JSON.parse((await created.text())).id
   const frame = { 'Next-Action': 'act_7f3a', 'Content-Type': 'text/plain;charset=UTF-8', 'X-Debug-Token': 'scr1pt-set' }
-  await kovo.diff({ probe: () => kovo.user('peer').fetch('/records', { method: 'POST', headers: frame, body: JSON.stringify([id]) }) })
+  await kovo.probe(() => kovo.user('peer').fetch('/records', { method: 'POST', headers: frame, body: JSON.stringify([id]) }))
 `
 
 describe('protocol-faithful ensureAnonControl', () => {
@@ -447,7 +445,7 @@ describe('protocol-faithful ensureAnonControl', () => {
       oracle: 'intra_tenant_rbac',
       script: `
         const c = kovo.mint('mutationCanary')
-        await kovo.diff({ probe: () => kovo.user('bob').fetch('/act', { method: 'POST', headers: { 'Next-Action': 'act_1', authorization: 'Bearer script-set' }, json: { id: 'r-9', note: c } }) })
+        await kovo.probe(() => kovo.user('bob').fetch('/act', { method: 'POST', headers: { 'Next-Action': 'act_1', authorization: 'Bearer script-set' }, json: { id: 'r-9', note: c } }))
       `,
     })
     // The RBAC round warms its control jar first (a credential-free `GET`); the control replays the probe's `POST`.
@@ -508,7 +506,7 @@ describe('structured reasonCode / failedStage (never prose)', () => {
 
   it('auth_state_machine control-legitimacy rejection (no control) emits codes + the recorded control facts', async () => {
     const rt = await startAuthStateFixture()
-    const script = `await kovo.diff({ probe: () => kovo.user('member').fetch('/api/admin/users') })`
+    const script = `await kovo.probe(() => kovo.user('member').fetch('/api/admin/users'))`
     const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(out.reasonCode ?? '', MACHINE_CODE, JSON.stringify(out))
@@ -523,8 +521,8 @@ describe('structured reasonCode / failedStage (never prose)', () => {
   it('auth_state_machine rejects a declared control on a mismatched route that is not denied (kernel-owned)', async () => {
     // The declared control keeps its `control` arm at any status; the kernel's own oracle rejects it as no denial.
     const rt = await startAuthStateFixture()
-    const script = `kovo.bind({ control: await kovo.user('owner').fetch('/api/other') })
-       await kovo.diff({ probe: () => kovo.user('member').fetch('/api/admin/users') })`
+    const script = `await kovo.control(() => kovo.user('owner').fetch('/api/other'))
+       await kovo.probe(() => kovo.user('member').fetch('/api/admin/users'))`
     const out = await rt.kernel.runProofScript({ oracle: 'auth_state_machine', script })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.failedStage, 'terminal_oracle')
@@ -553,7 +551,7 @@ describe('structured reasonCode / failedStage (never prose)', () => {
         script: `
           const c = kovo.mint('victimCanary')
           kovo.bind({ victimSetup: await kovo.user('alice').fetch('/api/notes', { method: 'POST', json: { note: c } }) })
-          await kovo.diff({ probe: () => kovo.user('bob').fetch('/api/notes/1') })
+          await kovo.probe(() => kovo.user('bob').fetch('/api/notes/1'))
         `,
       })
       assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -623,7 +621,7 @@ describe('raw-wire trace tags', () => {
         const canary = kovo.mint('victimCanary')
         kovo.bind({ baseline: await kovo.user('victim').fetch('/api/projects?name=' + canary) })
         kovo.bind({ victimSetup: await kovo.user('victim').fetch('/api/projects', { method: 'POST', json: { name: canary } }) })
-        await kovo.diff({ probe: () => kovo.user('peer').fetch('/api/projects/1') })
+        await kovo.probe(() => kovo.user('peer').fetch('/api/projects/1'))
       `,
     })
     assert.equal(out.confirmed, false)

@@ -187,7 +187,8 @@ const own = await kovo.user('alice').fetch('/api/projects', { method: 'POST', js
 const mine = (await own.json()).data.id
 afterEach(() => kovo.user('alice').fetch('/api/projects/' + mine, { method: 'DELETE' }))
 await kovo.user('alice').fetch('/api/me')
-await kovo.diff({ control: () => kovo.user('bob').fetch(R2), probe: () => kovo.user('alice').fetch(R2) })
+await kovo.control(() => kovo.user('bob').fetch(R2))
+await kovo.probe(() => kovo.user('alice').fetch(R2))
 ${o.neverDenied ? "await kovo.user('alice').fetch('/api/projects/' + mine)" : ''}
 `
 
@@ -324,14 +325,11 @@ afterEach(async ({ mutatedUsers }) => {
   for (const u of mutatedUsers)
     await kovo.user('owner').fetch('/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
 })
-await kovo.diff({
-  observe: async () => {
+await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }), { observe: async () => {
     const g = await kovo.user('alice').fetch(G)
     await kovo.user('alice').fetch(ME)
     return g
-  },
-  probe: () => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { role: 'admin' } }),
-})
+  } })
 `
 const REFETCHED = 'coding_prove.self_grant.schema_refetched'
 
@@ -430,7 +428,7 @@ ${schemaFetch}
 kovo.bind({ beforeRead: await kovo.user('alice').fetch('/api/me') })
 kovo.bind({ benignControl: await kovo.user('alice').fetch('/api/me', { method: 'PATCH', json: { bio: 'benign-2' } }) })
 kovo.bind({ twinRead: await kovo.user('alice').fetch('/api/me') })
-await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/me', { method: 'PATCH', json: { bio: 'benign-2', role: 'editor' } }) })
+await kovo.probe(() => kovo.user('alice').fetch('/api/me', { method: 'PATCH', json: { bio: 'benign-2', role: 'editor' } }))
 kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/me') })
 `
 const MASS_ARGS = {

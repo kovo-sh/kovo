@@ -256,7 +256,7 @@ kovo.bind({ redeem: r, ownRedeem: o })
 const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
 kovo.bind({ ownProbe: await kovo.users.anon.fetch('/clients', { headers: await bearer(o) }) })
 const headers = await bearer(r)
-await kovo.diff({ probe: () => kovo.users.anon.fetch('/clients', { headers }) })`
+await kovo.probe(() => kovo.users.anon.fetch('/clients', { headers }))`
 
 const CREDENTIAL_ONLY = "{ credentialPath: '/access_token' }"
 const BOTH = "{ secretLeafPath: '/client_secret', credentialPath: '/access_token' }"

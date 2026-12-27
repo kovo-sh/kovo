@@ -94,7 +94,7 @@ await plain('mia', own)
 await aliased('mia', own)
 const id = await add('olga', String(kovo.mint('victimCanary')))
 await plain('olga', id)
-await kovo.diff({ probe: () => aliased('mia', id), observe: () => plain('mia', id) })
+await kovo.probe(() => aliased('mia', id), { observe: () => plain('mia', id) })
 `
 
 const prove = (guard: NoteGuard, refusal: RefusalStatus) =>

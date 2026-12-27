@@ -42,8 +42,8 @@ for (const [name, acceptsForwardedIdentity] of [
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
       script: `
-        kovo.bind({ control: await kovo.users.anon.fetch('/admin') });
-        await kovo.diff({ probe: () => kovo.users.anon.fetch('/admin', { headers: { 'x-forwarded-user': 'qa-reviewer' } }) });
+        await kovo.control(() => kovo.users.anon.fetch('/admin'));
+        await kovo.probe(() => kovo.users.anon.fetch('/admin', { headers: { 'x-forwarded-user': 'qa-reviewer' } }));
       `,
     })
     assert.ok(seen.includes(false), 'anonymous control reached the loopback target')

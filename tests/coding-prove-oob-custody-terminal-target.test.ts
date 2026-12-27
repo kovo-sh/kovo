@@ -66,14 +66,14 @@ const PERSONAS = [
 const OOB_SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: inert } }) })
-  await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }) })
+  await kovo.control(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: inert } }))
+  await kovo.probe(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }))
 `
 
 const PROBE_FIRST_SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }) })
+  kovo.bind({ probe: await kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }) })
   kovo.bind({ control: await kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: inert } }) })
 `
 
@@ -405,8 +405,8 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     const script = `
       const live = kovo.mint('oobCanary')
       const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-      kovo.bind({ control: await kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: 'http://127.0.0.1/...?x=' + inert } }) })
-      await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }) })
+      await kovo.control(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: 'http://127.0.0.1/...?x=' + inert } }))
+      await kovo.probe(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }))
     `
     const { outcome } = await proveOob('oob-wrapped-inert', 'vulnerable', undefined, script)
     assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
@@ -466,7 +466,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       const c = await kovo.user('alice').fetch('/api/hooks', { method: 'POST', json: { url: 'none' } })
       kovo.bind({ control: c })
       kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/hooks/' + (await c.json()).id + '/deliver', { method: 'POST' }) })
-      const p = (await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/hooks', { method: 'POST', json: { url: live } }) })).probe
+      const p = (await kovo.probe(() => kovo.user('alice').fetch('/api/hooks', { method: 'POST', json: { url: live } }))).probe
       kovo.bind({ afterRead: await kovo.user('alice').fetch('/api/hooks/' + (await p.json()).id + '/deliver', { method: 'POST' }) })
     `
     const { outcome, factLog } = await proveOob(
@@ -533,7 +533,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       statementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
       forkUniverse: proveHostTestPorts().forkUniverse,
     })
-    const script = `await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: '/x' } }) })`
+    const script = `await kovo.probe(() => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: '/x' } }))`
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.reasonCode, 'oob_missing_live_mint')
@@ -704,7 +704,7 @@ describe('(d) RBAC open-policy diagnostic', () => {
       oracle: 'intra_tenant_rbac',
       script: `
         kovo.bind({ privilegedControl: await kovo.user('owner1').fetch('/api/settings', { method: 'POST', json: { a: 1 } }) })
-        await kovo.diff({ probe: () => kovo.user('member1').fetch('/api/settings', { method: 'POST', json: { a: 1 } }) })
+        await kovo.probe(() => kovo.user('member1').fetch('/api/settings', { method: 'POST', json: { a: 1 } }))
       `,
     })
     assert.equal(outcome.confirmed, false)

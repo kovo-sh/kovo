@@ -70,7 +70,7 @@ await kovo.user('mia').fetch('/api/reports/' + own)
 const id = await make('olga', String(kovo.mint('victimCanary')))
 await kovo.user('olga').fetch('/api/reports/' + id)
 ${again ? "await kovo.user('mia').fetch('/api/reports/' + own)" : ''}
-await kovo.diff({ probe: () => kovo.user('mia').fetch('/api/reports/' + id) })
+await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `
 
 describe('a foreign read on an attested fork', () => {

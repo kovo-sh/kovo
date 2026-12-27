@@ -243,11 +243,11 @@ function proveHost(origin: string) {
 
 const proofScript = (linked: boolean) => `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.user('owner_b').fetch('/api/docs', { method: 'POST', json: { title: canary } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('owner_b').fetch('/api/docs', { method: 'POST', json: { title: canary } }));
   ${linked ? `await kovo.user('owner_b').fetch('/api/workspaces/${WS}');` : ''}
   ${linked ? `await kovo.user('member_a').fetch('/api/workspaces');` : ''}
   const { id } = await created.json();
-  await kovo.diff({ probe: () => kovo.user('member_a').fetch('/api/docs/' + id) });
+  await kovo.probe(() => kovo.user('member_a').fetch('/api/docs/' + id));
 `
 async function settleWithHostEnv(linked: boolean, envValue: string | undefined) {
   const saved = process.env[RETRACTED_ATTESTATION_ENV]

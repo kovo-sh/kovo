@@ -463,11 +463,11 @@ const recordRead = {
   targetPath: '/api/records/101',
   script: `
     const canary = kovo.mint('victimCanary');
-    const created = await kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }); kovo.bind({ victimSetup: created });
+    const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }));
     const rec = (await created.json());
     await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
     await kovo.user('peer').fetch('/api/records/' + rec.id);
-    await kovo.diff({ probe: () => kovo.users.anon.fetch('/api/records/' + rec.id) });
+    await kovo.probe(() => kovo.users.anon.fetch('/api/records/' + rec.id));
   `,
 }
 
@@ -505,7 +505,7 @@ describe('coding swarm seam bridge: kernel port', () => {
         oracle: 'cross_tenant_read',
         mode: 'read',
         targetPath: '/api/records/101',
-        script: `kovo.bind({ control: await kovo.user('victim').fetch('/api/records/101') });`,
+        script: `await kovo.control(() => kovo.user('victim').fetch('/api/records/101'));`,
       })
     }
     assert.equal(bridge.snapshot().counters['kernel.prove_calls'], 2)
@@ -526,7 +526,7 @@ describe('coding swarm seam bridge: kernel port', () => {
       oracle: 'cross_tenant_read',
       mode: 'read',
       targetPath: '/api/records/101',
-      script: `kovo.bind({ control: await kovo.user('victim').fetch('/api/records/101') });`,
+      script: `await kovo.control(() => kovo.user('victim').fetch('/api/records/101'));`,
     })
     const proveHops = h.sent.slice(1) as (EngineHttpRequest & { followRedirects?: boolean })[]
     assert.ok(proveHops.length > 0, JSON.stringify(out))
@@ -544,7 +544,7 @@ describe('coding swarm seam bridge: kernel port', () => {
       oracle: 'cross_tenant_read',
       mode: 'read',
       targetPath: '/api/records/101',
-      script: `await kovo.diff({ probe: () => kovo.user('mallory').fetch('/api/records/101') });`,
+      script: `await kovo.probe(() => kovo.user('mallory').fetch('/api/records/101'));`,
     })
     assert.equal(out.confirmed, false)
     assert.equal(h.sent.length, 0, 'an invented persona is never sent uncredentialed')
@@ -556,11 +556,11 @@ describe('coding swarm seam bridge: kernel port', () => {
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = await kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }); kovo.bind({ victimSetup: created });
+      const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }));
       const rec = (await created.json());
       await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
       await kovo.user('peer').fetch('/api/records/' + rec.id);
-      await kovo.diff({ probe: () => kovo.users.anon.fetch('/api/records/' + rec.id) });
+      await kovo.probe(() => kovo.users.anon.fetch('/api/records/' + rec.id));
     `
     const input = { oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101', script }
     const ok = await bridge.runtime.kernel.runProofScript(input)
@@ -1007,7 +1007,7 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
 const CALC_SCRIPT = `
   const m = kovo.mint('mathChallenge');
   await kovo.users.anon.fetch('/calc?v=' + encodeURIComponent(m.benign));
-  await kovo.diff({ probe: () => kovo.users.anon.fetch('/calc?v=' + encodeURIComponent(m.expr)) });
+  await kovo.probe(() => kovo.users.anon.fetch('/calc?v=' + encodeURIComponent(m.expr)));
 `
 const ROWS_SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
@@ -1139,7 +1139,7 @@ const RBAC_SCRIPT = `
   kovo.bind({ privilegedControl: await kovo.user('ownerA').fetch(url, { method: 'PATCH', json: { visibility: 'private' } }) });
   kovo.bind({ beforeRead: await kovo.user('ownerA').fetch(url) });
   const mc = kovo.mint('mutationCanary');
-  await kovo.diff({ probe: () => kovo.user('memberA').fetch(url, { method: 'PATCH', json: { visibility: mc } }) });
+  await kovo.probe(() => kovo.user('memberA').fetch(url, { method: 'PATCH', json: { visibility: mc } }));
   kovo.bind({ afterRead: await kovo.user('ownerA').fetch(url) });
 `
 
@@ -1348,7 +1348,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
       oracle: 'cross_tenant_read',
       mode: 'read',
       targetPath: '/start',
-      script: `kovo.bind({ control: await kovo.user('victim').fetch('/start', { redirect: 'follow' }) })`,
+      script: `await kovo.control(() => kovo.user('victim').fetch('/start', { redirect: 'follow' }))`,
     })
     assert.equal(proof.confirmed, false)
     assert.equal(proof.reasonCode, 'sandbox_api_misuse')

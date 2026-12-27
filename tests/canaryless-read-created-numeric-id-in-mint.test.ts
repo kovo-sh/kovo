@@ -71,7 +71,7 @@ async function proveRead(
   const out = await live.host.runProofScript({
     oracle: 'cross_tenant_read',
     script: `const made = await kovo.user('owner').fetch('/api/notes', { method: 'POST', json: ${json} })
-kovo.bind({ probe: await kovo.user('viewer').fetch('/api/notes/' + (await made.json()).id) })
+await kovo.probe(async () => kovo.user('viewer').fetch('/api/notes/' + (await made.json()).id))
 `,
   })
   const count = (name: string) => live.counters.get(`coding_prove.causal_read.${name}`) ?? 0

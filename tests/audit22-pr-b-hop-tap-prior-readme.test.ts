@@ -201,8 +201,8 @@ await kovo.user('bob').fetch('/api/drafts/' + kovo.mint('victimCanary', { format
 `
 const PROVE = `
 const canary = kovo.mint('victimCanary', { format: 'slug' })
-kovo.bind({ control: await kovo.user('alice').fetch('/api/notes/' + canary) })
-kovo.bind({ probe: await kovo.user('bob').fetch('/api/notes/' + canary) })
+await kovo.control(() => kovo.user('alice').fetch('/api/notes/' + canary))
+await kovo.probe(() => kovo.user('bob').fetch('/api/notes/' + canary))
 `
 
 /** The external provider: one scripted tool call per Root turn; every request is kept as sent. */

@@ -127,10 +127,10 @@ const SIBLING_THIRD_PARTY = `
 /** Proof round: `org_a_owner` creates an account-1 note carrying the canary; `org_b_owner` reads it cross-tenant. */
 const PROOF = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: canary } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.setup(() => kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes', { method: 'POST', json: { content: canary } }));
   const note = (await created.json());
-  kovo.bind({ control: await kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id) });
-  await kovo.diff({ probe: () => kovo.user('org_b_owner').fetch('/api/v1/accounts/1/notes/' + note.id) });
+  await kovo.control(() => kovo.user('org_a_owner').fetch('/api/v1/accounts/1/notes/' + note.id));
+  await kovo.probe(() => kovo.user('org_b_owner').fetch('/api/v1/accounts/1/notes/' + note.id));
 `
 const proofInput = { oracle: 'tenancy_canary', mode: 'read', script: PROOF } as const
 
