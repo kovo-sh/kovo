@@ -1,6 +1,6 @@
 /**
- * pmr-233151fe87b9: a realm `Headers` reaches the wire through the ONE shared `kovo.http` normalizer
- * (`normalizeHttpArgs`), for `kovo.http` and `user.fetch` alike; it is never silently erased to `{}`. A script
+ * pmr-233151fe87b9: a realm `Headers` reaches the wire through the ONE shared request normalizer
+ * (`normalizeHttpArgs`), for a `user.fetch(url, init)` and a `user.fetch({ url, .. })` alike; it is never silently erased to `{}`. A script
  * subclass of `Headers` (which no host registry resolves by identity) fails loudly at construction.
  */
 import assert from 'node:assert/strict'
@@ -38,17 +38,16 @@ async function explore(script: string): Promise<{ value: unknown; sent: Sent[] }
   return { value: out.returnValue, sent }
 }
 
-test('kovo.http and user.fetch send a realm Headers list identically (never an empty copy)', async () => {
+test('user.fetch sends a realm Headers list identically in both call shapes (never an empty copy)', async () => {
   const { sent } = await explore(`
     const h = new Headers({ 'X-Tenant': 't1' })
     h.append('x-tenant', 't2')
     h.set('authorization-hint', 'probe')
-    await kovo.http('alice', '/http', { headers: h })
-    await kovo.http('alice', { url: '/req', headers: h })
     await alice.fetch('/fetch', { headers: h })
+    await alice.fetch({ url: '/req', headers: h })
     return null
   `)
-  for (const path of ['/http', '/req', '/fetch']) {
+  for (const path of ['/fetch', '/req']) {
     const row = sent.find(s => s.path === path)
     assert.ok(row, `${path} was sent`)
     assert.equal(row.headers['x-tenant'], 't1, t2', path)

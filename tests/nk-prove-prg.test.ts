@@ -324,7 +324,7 @@ describe('R5A-NA-04: probe-addressed formatted canary created through a PRG', ()
     await kovo.setup(() => kovo.user('principal_a').fetch('/workspaces', { method: 'POST', form: { slug: v } }));
     await kovo.user('principal_a').fetch('/workspaces');
     await kovo.user('principal_a').fetch('/workspaces');
-    kovo.bind({ attackerBaseline: await kovo.user('principal_b').fetch('/workspaces') });
+    await kovo.control('attackerBaseline', () => kovo.user('principal_b').fetch('/workspaces'));
     await kovo.users.anon.fetch('/workspaces/' + v);
     await kovo.probe(() => kovo.user('principal_b').fetch('/workspaces/' + v));
   `

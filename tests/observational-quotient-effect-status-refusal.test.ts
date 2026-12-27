@@ -67,9 +67,9 @@ describe('the live prove host over a filtered lookup (loopback)', () => {
   const SCRIPT = `
     const ops = kovo.mint('booleanOperands', { format: 'numeric' })
     const read = id => kovo.users.anon.fetch('/items?id=' + encodeURIComponent(id))
-    kovo.bind({ baseline: await read('7') })
-    kovo.bind({ trueArm: await read('7 AND ' + ops.a + '=' + ops.bEqual) })
-    kovo.bind({ falseArm: await read('7 AND ' + ops.a + '=' + ops.bUnequal) })
+    await kovo.control('baseline', () => read('7'))
+    await kovo.control('trueArm', () => read('7 AND ' + ops.a + '=' + ops.bEqual))
+    await kovo.control('falseArm', () => read('7 AND ' + ops.a + '=' + ops.bUnequal))
   `
   const refusals = { filtered: 0, vulnerable: 0 }
   /** `filtered`: a bound lookup behind a self-comparison filter; `vulnerable`: the predicate is evaluated. */

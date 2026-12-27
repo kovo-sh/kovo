@@ -107,17 +107,17 @@ function settle(
   const url = `/${variant}/me`
   const patch = (body: string) =>
     `kovo.user('member').fetch('${url}', { method: 'PATCH', json: JSON.parse(${JSON.stringify(body)}) })`
-  const read = `await kovo.user('member').fetch('${url}')`
+  const read = `kovo.user('member').fetch('${url}')`
   return rt.kernel.runProofScript({
     oracle: 'authority_twin_mass_assign',
     script: [
       // Every replay round starts from an unpolluted account.
       `await kovo.user('member').fetch('/${variant}/reset', { method: 'POST', json: {} })`,
-      `kovo.bind({ beforeRead: ${read} })`,
-      `kovo.bind({ benignControl: await ${patch(benignBody)} })`,
-      `kovo.bind({ twinRead: ${read} })`,
+      `await kovo.control('beforeRead', () => ${read})`,
+      `await kovo.control('benignControl', () => ${patch(benignBody)})`,
+      `await kovo.control('twinRead', () => ${read})`,
       `await kovo.probe(() => ${patch(probeBody)})`,
-      `kovo.bind({ afterRead: ${read} })`,
+      `await kovo.control('afterRead', () => ${read})`,
     ].join('\n'),
     args,
   })

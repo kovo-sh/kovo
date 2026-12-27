@@ -168,12 +168,12 @@ describe('benign noise changes no verdict', { concurrency: true }, () => {
         script: `await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 const notes = kovo.mint('mutationCanary', { format: 'slug' })
 await kovo.users.anon.fetch('/')
-kovo.bind({ plant: await kovo.user('owner').fetch('${RECORD}', { method: 'PUT', json: { notes } }) })
-kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch('${RECORD}') })
-const ex = await kovo.user('owner').fetch('${RECORD}/export', { method: 'POST' })
-kovo.bind({ exportTrigger: ex })
-kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch('${RECORD}') })
-kovo.bind({ probe: await kovo.users.anon.fetch((await ex.json()).url) })`,
+await kovo.control('plant', () => kovo.user('owner').fetch('${RECORD}', { method: 'PUT', json: { notes } }))
+await kovo.control('sourceReadBefore', () => kovo.user('owner').fetch('${RECORD}'))
+const ex = await kovo.control('exportTrigger', () => kovo.user('owner').fetch('${RECORD}/export', { method: 'POST' }))
+await kovo.control('sourceReadAfter', () => kovo.user('owner').fetch('${RECORD}'))
+const { url } = await ex.json()
+await kovo.probe(() => kovo.users.anon.fetch(url))`,
       })
     }
 
@@ -327,7 +327,7 @@ kovo.bind({ probe: await kovo.users.anon.fetch((await ex.json()).url) })`,
         script: `const made = await kovo.setup(() =>
           kovo.user('${opts.creator}').fetch('/api/notes', { method: 'POST', json: { title: kovo.mint('victimCanary') } }))
 const url = '/api/notes/' + (await made.json()).id
-kovo.bind({ beforeRead: await kovo.user('${opts.creator}').fetch(url) })
+await kovo.control('beforeRead', () => kovo.user('${opts.creator}').fetch(url))
 await kovo.probe(() => kovo.user('peer').fetch(url))`,
       })
       return { out, reads }

@@ -148,7 +148,7 @@ const SPLIT_RELAY_SCRIPT = `
   await kovo.probe(() => kovo.user('alice').fetch('/import', { method: 'POST', json: { url: live } }))
   const held = String((await (await kovo.user('alice').fetch('/peek')).json()).kovo_readback ?? '')
   await kovo.user('alice').fetch('/note', { method: 'POST', json: { a: held.slice(0, 16), b: held.slice(16) } })
-  kovo.bind({ afterRead: await kovo.user('alice').fetch('/imported') })
+  await kovo.control('afterRead', () => kovo.user('alice').fetch('/imported'))
 `
 
 const splitRelayTarget: RequestListener = (req, res) => {

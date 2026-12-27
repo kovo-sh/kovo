@@ -88,7 +88,7 @@ const proofOf = (kind: 'open' | 'safe') => `
     const { id } = await saved.json();
     return kovo.users.anon.fetch(\`/api/${kind}/filters/\${id}\`);
   };
-  kovo.bind({ baseline: await store(bp.base) });
+  await kovo.control('baseline', () => store(bp.base));
   await run(await store(bp.trueArm));
   await run(await store(bp.falseArm));`
 const PROVE = 'kovo-run --oracle query_differential --mode sqli_boolean'

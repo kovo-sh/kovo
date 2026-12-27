@@ -5,7 +5,7 @@
  *   1. `DEFAULT_PROVE_ROUND_TIMEOUT_MS` / `MAX_PROVE_ROUND_TIMEOUT_MS` live in `run-safety-budgets.ts`; `kovo-run
  *      --timeout-ms <ms>` parses as a positive integer (explore and prove) and its round input clamps to
  *      `min(registered max, remaining run wall)`, counting the bound that clamped it.
- *   2. `kovo.diff` records every control / probe `DELETE` pair, same-target (`204` then `404`) included: the kernel
+ *   2. The phase engine (`runDiffArms`) records every control / probe `DELETE` pair, same-target (`204` then `404`) included: the kernel
  *      alone judges the round.
  *   3. A forged / edited mint handle's refusal says `.slice()` invalidates it and names the slug mint.
  */
@@ -23,8 +23,15 @@ import {
   resolveProveRoundTimeoutMs,
 } from '../src/server/run-safety-budgets.ts'
 import { DEFAULT_PROVE_ROUND_TIMEOUT_MS as HOST_DEFAULT } from '../src/server/verify/coding-prove/prove-host.ts'
-import { kovoDiffApi, type KovoDiffDeps } from '../src/server/verify/coding-prove/prove-diff.ts'
+import {
+  type DiffArmCallbacks,
+  type KovoDiffDeps,
+  NO_BROWSER_RECEIPT,
+  runDiffArms,
+} from '../src/server/verify/coding-prove/prove-diff.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
+import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   assertNoForgedMintHandle,
@@ -123,7 +130,14 @@ function harness() {
     record: () => void recorded.push('record'),
     crossSite: { kind: 'none' },
   }
-  return { diff: kovoDiffApi(deps), send, recorded }
+  const diff = (arms: Pick<DiffArmCallbacks, 'control' | 'probe'>) =>
+    runDiffArms(deps, newRoundPhaseLedger(), {
+      setup: null,
+      readbacks: NO_READBACKS,
+      browserReceipt: () => NO_BROWSER_RECEIPT,
+      ...arms,
+    })
+  return { diff, send, recorded }
 }
 
 describe('P40-S4 destructive control rounds settle in the kernel', () => {

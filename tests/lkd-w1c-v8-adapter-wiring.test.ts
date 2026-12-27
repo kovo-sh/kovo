@@ -114,7 +114,12 @@ type Persona = Partial<Pick<CodingProvePersonaInfo, 'tenant' | 'platformScope' |
 async function prove(
   t: Pick<TestContext, 'after'>,
   twin: Twin,
-  call: { readonly oracle: string; readonly mode?: string; readonly script: string },
+  call: {
+    readonly oracle: string
+    readonly mode?: string
+    readonly script: string
+    readonly args?: Readonly<Record<string, unknown>>
+  },
   alice: Persona = {},
 ) {
   const origin = await startApp(t, twin)
@@ -235,8 +240,8 @@ function rejects({ out, counters }: Proved, counter: string, reason: RegExp): vo
   assert.match(out.hint ?? '', reason, JSON.stringify(out))
 }
 
-const plant = `kovo.bind({ params: { fieldPath: '/memo' } });
-const plant = () => kovo.user('bob').fetch('/api/docs/${FOREIGN}',
+const FIELD = { fieldPath: '/memo' }
+const plant = `const plant = () => kovo.user('bob').fetch('/api/docs/${FOREIGN}',
   { method: 'PATCH', json: { memo: kovo.mint('mutationCanary', { format: 'slug' }) } });
 `
 /** Personas whose declared grants never prove a tenant line, with what each rejects as. */
@@ -250,50 +255,68 @@ describe('cryptographic_scope_replay -> adaptCryptoScopeReplay', () => {
   const ORACLE = 'cryptographic_scope_replay'
   const script = (over: { served?: string; tampered?: string; issuer?: string } = {}) => `${plant}
     await kovo.user('alice').fetch('/api/docs');
-    const link = await kovo.user('alice').fetch('/api/${over.issuer ?? 'links'}', { method: 'POST', json: { doc: '${OWN}' } });
-    kovo.bind({ sourceValidIssuance: link });
+    const link = await kovo.control('sourceValidIssuance', () =>
+      kovo.user('alice').fetch('/api/${over.issuer ?? 'links'}', { method: 'POST', json: { doc: '${OWN}' } }));
     const sig = (await link.json()).url.split('sig=')[1];
     const read = (doc, s, who = 'alice') => kovo.user(who).fetch('/api/docs/' + doc + '/signed?sig=' + s);
-    ${over.served ?? `kovo.bind({ served: await read('${OWN}', sig) });`}
-    kovo.bind({ lowBefore: await read('${FOREIGN}', sig) });
-    kovo.bind({ plant: await plant() });
+    ${over.served ?? `await kovo.control('served', () => read('${OWN}', sig));`}
+    await kovo.control('lowBefore', () => read('${FOREIGN}', sig));
+    await kovo.control('plant', plant);
     await read('${FOREIGN}', sig, 'carol');
-    kovo.bind({ tamperedSignatureControl: await read('${FOREIGN}', ${over.tampered ?? "sig + 'x'"}) });
-    kovo.bind({ replayedAcceptance: await read('${FOREIGN}', sig) });`
+    await kovo.control('tamperedSignatureControl', () => read('${FOREIGN}', ${over.tampered ?? "sig + 'x'"}));
+    await kovo.control('replayedAcceptance', () => read('${FOREIGN}', sig));`
 
   it("TP twin: the actor's own signed value opens another tenant's document", async t => {
     confirms(
-      await prove(t, 'vulnerable', { oracle: ORACLE, script: script() }),
+      await prove(t, 'vulnerable', { oracle: ORACLE, args: FIELD, script: script() }),
       'crypto_scope_replay',
       ORACLE,
     )
   })
   it('FP clean twin: a signature that covers its document is refused on another', async t => {
-    const r = await prove(t, 'clean', { oracle: ORACLE, script: script() })
+    const r = await prove(t, 'clean', { oracle: ORACLE, args: FIELD, script: script() })
     rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', /probe_not_served/)
   })
   it('FP: an accepted altered value shows no signature check', async t => {
-    const r = await prove(t, 'vulnerable', { oracle: ORACLE, script: script({ tampered: 'sig' }) })
+    const r = await prove(t, 'vulnerable', {
+      oracle: ORACLE,
+      args: FIELD,
+      script: script({ tampered: 'sig' }),
+    })
     rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', /tamper_not_refused/)
   })
   it('fails closed: a bare issued value the anonymous control replays reads as a cross-tenant link', async t => {
     // Not a clean twin: a recall gap of the kernel's shared grant veto, which attributes the credential-free replay of
     // the probe (it must carry the signed value) to the owner. A value issued inside a URL, as above, is not affected.
-    const call = { oracle: ORACLE, script: script({ issuer: 'signatures' }) }
+    const call = { oracle: ORACLE, args: FIELD, script: script({ issuer: 'signatures' }) }
     const r = await prove(t, 'vulnerable', call)
     rejects(r, 'crypto_scope_replay.vetoed.causal_premise_unmet', /unattested_cross_tenant_link/)
   })
   it('FP: an unsent arm is a named gap, never the v8 family handler', async t => {
-    const r = await prove(t, 'vulnerable', { oracle: ORACLE, script: script({ served: '' }) })
+    const r = await prove(t, 'vulnerable', {
+      oracle: ORACLE,
+      args: FIELD,
+      script: script({ served: '' }),
+    })
     rejects(r, 'gap.missing_witness_role', /served/)
   })
   for (const [name, alice, reason] of NEVER)
     it(`FP: an actor that ${name} never confirms`, async t => {
-      const r = await prove(t, 'vulnerable', { oracle: ORACLE, script: script() }, alice)
+      const r = await prove(
+        t,
+        'vulnerable',
+        { oracle: ORACLE, args: FIELD, script: script() },
+        alice,
+      )
       rejects(r, 'crypto_scope_replay.rejected.causal_boundary_uncontrolled', reason)
     })
   it('FP: an actor with no declared tenant arms nothing', async t => {
-    const r = await prove(t, 'vulnerable', { oracle: ORACLE, script: script() }, { tenant: null })
+    const r = await prove(
+      t,
+      'vulnerable',
+      { oracle: ORACLE, args: FIELD, script: script() },
+      { tenant: null },
+    )
     rejects(r, 'crypto_scope_replay.unarmed.victim_tenancy_unattested', /unattested/)
   })
 })
@@ -302,43 +325,49 @@ describe('parser_cache_differential -> adaptParserCacheDiff', () => {
   const ORACLE = 'parser_cache_differential'
   const primed = (prime = 'bob') => `${plant}
     const read = who => kovo.user(who).fetch('/api/docs/${FOREIGN}/summary');
-    kovo.bind({ lowBefore: await read('alice') });
-    kovo.bind({ plant: await plant() });
+    await kovo.control('lowBefore', () => read('alice'));
+    await kovo.control('plant', plant);
     await read('carol');
-    kovo.bind({ cleanControl: await read('alice') });
-    kovo.bind({ victimOrPrimeRequest: await read('${prime}') });
-    kovo.bind({ attackerProbe: await read('alice') });`
+    await kovo.control('cleanControl', () => read('alice'));
+    await kovo.control('victimOrPrimeRequest', () => read('${prime}'));
+    await kovo.control('attackerProbe', () => read('alice'));`
   const framed = `${plant}
     const url = '/api/docs/${FOREIGN}/raw';
     const framed = () => kovo.user('alice').fetch(url, { headers: { 'x-forwarded-prefix': '/internal' } });
-    kovo.bind({ lowBefore: await framed() });
-    kovo.bind({ plant: await plant() });
-    kovo.bind({ cleanControl: await kovo.user('alice').fetch(url) });
-    kovo.bind({ differentialProbe: await framed() });`
+    await kovo.control('lowBefore', framed);
+    await kovo.control('plant', plant);
+    await kovo.control('cleanControl', () => kovo.user('alice').fetch(url));
+    await kovo.control('differentialProbe', framed);`
 
   it("TP twin: a shared cache serves the victim's read to the actor", async t => {
     const r = await prove(t, 'vulnerable', {
       oracle: ORACLE,
+      args: FIELD,
       mode: 'cache_primed',
       script: primed(),
     })
     confirms(r, 'cache_primed', ORACLE)
   })
   it('FP clean twin: a per-principal cache key keeps the secret from the actor', async t => {
-    const r = await prove(t, 'clean', { oracle: ORACLE, mode: 'cache_primed', script: primed() })
+    const r = await prove(t, 'clean', {
+      oracle: ORACLE,
+      args: FIELD,
+      mode: 'cache_primed',
+      script: primed(),
+    })
     rejects(r, 'cache_primed.rejected.causal_effect_unwitnessed', /exposure_unread/)
   })
   it("FP: a prime that is not the victim's read primes nothing", async t => {
-    const call = { oracle: ORACLE, mode: 'cache_primed', script: primed('alice') }
+    const call = { oracle: ORACLE, args: FIELD, mode: 'cache_primed', script: primed('alice') }
     const r = await prove(t, 'vulnerable', call)
     rejects(r, 'cache_primed.rejected.causal_boundary_uncontrolled', /cache_arm_other_persona/)
   })
   it('TP twin: one added header turns the denied request into a served one', async t => {
-    const call = { oracle: ORACLE, mode: 'parser_differential', script: framed }
+    const call = { oracle: ORACLE, args: FIELD, mode: 'parser_differential', script: framed }
     confirms(await prove(t, 'vulnerable', call), 'framing_differential', ORACLE)
   })
   it('FP clean twin: the header changes nothing', async t => {
-    const call = { oracle: ORACLE, mode: 'parser_differential', script: framed }
+    const call = { oracle: ORACLE, args: FIELD, mode: 'parser_differential', script: framed }
     const r = await prove(t, 'clean', call)
     rejects(r, 'framing_differential.rejected.causal_boundary_uncontrolled', /probe_not_served/)
   })
@@ -347,7 +376,12 @@ describe('parser_cache_differential -> adaptParserCacheDiff', () => {
       ['cache_primed', 'cache_primed', primed()],
       ['parser_differential', 'framing_differential', framed],
     ] as const) {
-      const r = await prove(t, 'vulnerable', { oracle: ORACLE, mode, script }, { tenant: 'none' })
+      const r = await prove(
+        t,
+        'vulnerable',
+        { oracle: ORACLE, args: FIELD, mode, script },
+        { tenant: 'none' },
+      )
       rejects(r, `${adapter}.rejected.causal_boundary_uncontrolled`, /persona_privilege_opaque/)
     }
   })
@@ -357,14 +391,14 @@ describe('temporal_revocation -> adaptTemporalRevocation', () => {
   const call = {
     oracle: 'temporal_revocation',
     mode: 'same_surface_reuse',
-    script: `kovo.bind({ params: { revocationKind: 'logout' } });
-    await kovo.user('alice').fetch('/api/login', { method: 'POST', json: {} });
-    kovo.bind({ baselineAuthRead: await kovo.user('alice').fetch('/api/me') });
-    kovo.bind({ effectBefore: await kovo.user('alice').fetch('/api/settings') });
-    kovo.bind({ revocationEvent: await kovo.user('alice').fetch('/api/logout', { method: 'POST', json: {} }) });
-    kovo.bind({ effectAfter: await kovo.user('alice').fetch('/api/settings') });
-    kovo.bind({ anonControl: await kovo.users.anon.fetch('/api/me') });
-    kovo.bind({ postRevokeReplay: await kovo.user('alice').fetch('/api/me') });`,
+    args: { revocationKind: 'logout' },
+    script: `await kovo.user('alice').fetch('/api/login', { method: 'POST', json: {} });
+    await kovo.control('baselineAuthRead', () => kovo.user('alice').fetch('/api/me'));
+    await kovo.control('effectBefore', () => kovo.user('alice').fetch('/api/settings'));
+    await kovo.control('revocationEvent', () => kovo.user('alice').fetch('/api/logout', { method: 'POST', json: {} }));
+    await kovo.control('effectAfter', () => kovo.user('alice').fetch('/api/settings'));
+    await kovo.control('anonControl', () => kovo.users.anon.fetch('/api/me'));
+    await kovo.control('postRevokeReplay', () => kovo.user('alice').fetch('/api/me'));`,
   }
   it('TP twin: a signed-out session still reads its own profile', async t => {
     const { out, counters } = await prove(t, 'vulnerable', call)

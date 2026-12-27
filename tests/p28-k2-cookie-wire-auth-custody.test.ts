@@ -238,12 +238,11 @@ after(async () => {
 const differentialMask = (anonRead: boolean): string => `const [a, b] = kovo.personas
 const r = await kovo.setup(() => kovo.user(a.id).fetch('/fixture-a/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }))
 const id = String((await r.json()).id), doc = '/fixture-a/docs/' + id
-kovo.bind({ params: { objectId: id, fieldPath: 'notes' } })
-kovo.bind({ baseline: await kovo.user(a.id).fetch(doc) })
+await kovo.control('baseline', () => kovo.user(a.id).fetch(doc))
 ${anonRead ? 'await kovo.users.anon.fetch(doc)' : ''}
-kovo.bind({ beforeRead: await kovo.user(b.id).fetch(doc) })
-kovo.bind({ probe: await kovo.user(b.id).fetch(doc + '/activity') })
-kovo.bind({ afterRead: await kovo.user(b.id).fetch(doc) })`
+await kovo.control('beforeRead', () => kovo.user(b.id).fetch(doc))
+await kovo.probe(() => kovo.user(b.id).fetch(doc + '/activity'), { params: { objectId: id, fieldPath: 'notes' } })
+await kovo.control('afterRead', () => kovo.user(b.id).fetch(doc))`
 
 const prove = (script: string, v: Variant) => {
   variant = v

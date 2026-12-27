@@ -427,12 +427,12 @@ describe('pure SDK v2 live renders', () => {
     ]
     for (const [text, names] of v1) assert.deepEqual(caught(text), names, text)
     for (const v2 of [
-      "kovo.bind({ probe: await owner.fetch(url) })\n  role?: 'probe' | 'control'",
-      "await kovo.diff({ probe: () => kovo.http(b.id, 'PATCH ' + me, { json: { role: 'admin' } }) })",
-      "kovo.bind({ twinProbe: await kovo.http(t.id, url, { json: { role: 'admin' }, headers: { 'x-role': 'a' } }) })",
+      "await kovo.probe(() => owner.fetch(url))\n  role?: 'probe' | 'control'",
+      "await kovo.probe(() => kovo.user(b.id).fetch(me, { method: 'PATCH', json: { role: 'admin' } }))",
+      "await kovo.control('twinProbe', () => kovo.user(t.id).fetch(url, { json: { role: 'admin' }, headers: { 'x-role': 'a' } }))",
       "await kovo.browser.visit(b.id, '/comments', { attestationNonce: n, role: 'probe' })",
-      "kovo.bind({ probe: await kovo.ws(a.id, { url: '/ws', untilFirstNext: true }) })",
-      'Send the attack request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
+      "await kovo.ws(a.id, { url: '/ws', untilFirstNext: true })",
+      'Send the attack request inside kovo.probe (every other slot is a named kovo.control).',
       "await owner.fetch('/fixture-a/members/' + p.id, { method: 'PATCH', json: { role: 'member' } })",
     ])
       assert.deepEqual(caught(v2), [], v2)

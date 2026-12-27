@@ -81,7 +81,7 @@ async function startTarget(t: TestContext): Promise<string> {
 const differential = (path: string) => `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
   const get = v => kovo.user('reader').fetch('${path}?id=' + encodeURIComponent(v));
-  kovo.bind({ baseline: await get(bp.base) });
+  await kovo.control('baseline', () => get(bp.base));
   await get(bp.trueArm);
   await get(bp.falseArm);
 `

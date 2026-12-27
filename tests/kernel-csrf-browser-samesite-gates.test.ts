@@ -390,7 +390,7 @@ const script = (probe: string): string => `
   const ctl = token ? { 'x-csrf-token': token } : {}
   const enc = ${probe.startsWith('json') ? "'json'" : "'form'"}
   await kovo.control(() => kovo.user('victim').fetch(url, { method: 'POST', headers: ctl, [enc]: { name: 'ctl-name-1' } }))
-  kovo.bind({ unauthControl: await kovo.users.anon.fetch(url, { method: 'POST', [enc]: { name: 'anon-name-1' } }) })
+  await kovo.control('unauthControl', () => kovo.users.anon.fetch(url, { method: 'POST', [enc]: { name: 'anon-name-1' } }))
   const headers = { origin: 'https://fixture-s8.invalid' }
   await kovo.probe(
     () => kovo.user('victim').fetch(url, { method: 'POST', headers, ${probe}, csrf: 'omit' }),

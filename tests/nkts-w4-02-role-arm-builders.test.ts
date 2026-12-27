@@ -38,12 +38,25 @@ after(async () => {
   await new Promise<void>(r => server.close(() => r()))
 })
 
-/** Binds `tags` in order over the real host, one fresh request each. */
-const settle = (oracle: string, mode: string | undefined, tags: readonly string[]) => {
-  const script = `for (const slot of ${JSON.stringify(tags)})
-  kovo.bind({ [slot]: await kovo.user('alice').fetch('/api/items') })`
-  return rt.kernel.runProofScript({ oracle, script, ...(mode ? { mode } : {}) })
-}
+/**
+ * One phase block per tag, in order, each sending one fresh request as `personaOf(tag)`: `probe` and the plain `control`
+ * have their own block, `probe+after` also reads the `afterRead` slot after the probe, every other tag is a named control.
+ */
+const blocksOf = (tags: readonly string[], personaOf: (tag: string) => string): string =>
+  tags
+    .map(tag => {
+      const send = `() => kovo.user('${personaOf(tag)}').fetch('/api/items')`
+      if (tag === 'probe+after') return `await kovo.probe(${send}, { after: ${send} })`
+      if (tag === 'probe' || tag === 'control') return `await kovo.${tag}(${send})`
+      return `await kovo.control('${tag}', ${send})`
+    })
+    .join('\n')
+const settle = (oracle: string, mode: string | undefined, tags: readonly string[]) =>
+  rt.kernel.runProofScript({
+    oracle,
+    script: blocksOf(tags, () => 'alice'),
+    ...(mode ? { mode } : {}),
+  })
 
 describe('roleArmOf / soleRoleArms', () => {
   const modes = oracleModeContractsOf('file_boundary', undefined)
@@ -78,58 +91,94 @@ describe('roleArmOf / soleRoleArms', () => {
   })
 })
 
-/** Oracle, mode, its complete single-exchange arms, the extra tag that over-fills one, and that role. */
-const CASES: readonly (readonly [string, string, readonly string[], string, string])[] = [
-  ['file_boundary', 'out_of_root_read', ['baseline', 'control', 'variant'], 'probe', 'variant'],
-  ['file_boundary', 'out_of_root_write', ['benignControl', 'variant'], 'variant', 'variant'],
-  ['file_boundary', 'archive_slip', ['benignControl', 'variant'], 'control', 'benignControl'],
+/** Oracle, mode, one arm of each role, the same round with one role filled again by its synonym, and that role. */
+const CASES: readonly (readonly [string, string, readonly string[], readonly string[], string])[] =
   [
-    'file_boundary',
-    'archive_entry_traversal',
-    ['upload', 'benignControl', 'variant'],
-    'upload',
-    'upload',
-  ],
-  [
-    'auth_state_machine',
-    'state_transition',
-    ['baseline', 'control', 'probe', 'afterRead'],
-    'transition',
-    'probe',
-  ],
-  ['field_scope_rls', 'differential_mask', ['baseline', 'probe'], 'control', 'baseline'],
-  ['field_scope_rls', 'membership', ['b0', 't1', 'f1', 'f2', 't2', 'b1'], 't1', 't1'],
+    [
+      'file_boundary',
+      'out_of_root_read',
+      ['baseline', 'control', 'probe'],
+      ['baseline', 'control', 'variant', 'probe'],
+      'variant',
+    ],
+    [
+      'file_boundary',
+      'out_of_root_write',
+      ['benignControl', 'variant'],
+      ['benignControl', 'variant', 'probe'],
+      'variant',
+    ],
+    [
+      'file_boundary',
+      'archive_slip',
+      ['benignControl', 'probe'],
+      ['benignControl', 'control', 'probe'],
+      'benignControl',
+    ],
+    [
+      'auth_state_machine',
+      'state_transition',
+      ['baseline', 'control', 'probe', 'afterRead'],
+      ['baseline', 'control', 'probe', 'afterRead', 'transition'],
+      'probe',
+    ],
+    [
+      'field_scope_rls',
+      'differential_mask',
+      ['baseline', 'probe'],
+      ['baseline', 'control', 'probe'],
+      'baseline',
+    ],
+  ]
+
+/** Oracle, mode, its complete arms and a role with no synonym: only the same slot could fill it again. */
+const SOLE_SPELLING: readonly (readonly [string, string, readonly string[], string])[] = [
+  ['file_boundary', 'archive_entry_traversal', ['upload', 'benignControl', 'variant'], 'upload'],
+  ['field_scope_rls', 'membership', ['b0', 't1', 'f1', 'f2', 't2', 'b1'], 't1'],
+  ['signed_url_upload_policy', 'upload_url_mint', ['probe'], 'probe'],
 ]
 
 describe('projector builders refuse an over-filled role slot', () => {
-  for (const [oracle, mode, tags, extra, role] of CASES)
-    it(`${oracle} ${mode}: a second ${role} (${extra}) is ambiguous; one of each is not`, async () => {
-      const out = await settle(oracle, mode, [...tags, extra])
+  for (const [oracle, mode, tags, over, role] of CASES)
+    it(`${oracle} ${mode}: a second ${role} is ambiguous; one of each is not`, async () => {
+      const out = await settle(oracle, mode, over)
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'ambiguous_role_slot', JSON.stringify(out))
       assert.match(out.hint ?? '', new RegExp(`${role} holds 2 exchanges`))
       const single = await settle(oracle, mode, tags)
       assert.notEqual(single.reasonCode, 'ambiguous_role_slot', JSON.stringify(single))
+      assert.notEqual(single.reasonCode, 'sandbox_api_misuse', JSON.stringify(single))
     })
 
-  const signedUrl = (tags: readonly string[]) => settle('signed_url_upload_policy', undefined, tags)
-  it('signed_url_upload_policy: a second mint probe is ambiguous; one is not', async () => {
-    const out = await signedUrl(['probe', 'probe'])
-    assert.equal(out.reasonCode, 'ambiguous_role_slot', JSON.stringify(out))
-    assert.notEqual((await signedUrl(['probe'])).reasonCode, 'ambiguous_role_slot')
-  })
+  for (const [oracle, mode, tags, role] of SOLE_SPELLING)
+    it(`${oracle} ${mode}: a second ${role} is refused by its block, and ambiguous to the builder`, async () => {
+      const out = await settle(oracle, mode, [...tags, role])
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+      assert.match(
+        out.hint ?? '',
+        /each control fills its own slot, once|a script proves one probe/,
+      )
+      const arms = [...tags, role].map((roleTag, i) => ({ roleTag, exchangeId: `ex-${i + 1}` }))
+      const read = soleRoleArms(arms, oracleModeContractsOf(oracle, mode), [role])
+      assert.ok(read.kind === 'ambiguous')
+      assert.match(read.why, new RegExp(`${role} holds 2 exchanges`))
+      const single = await settle(oracle, mode, tags)
+      assert.notEqual(single.reasonCode, 'ambiguous_role_slot', JSON.stringify(single))
+      assert.notEqual(single.reasonCode, 'sandbox_api_misuse', JSON.stringify(single))
+    })
 
   const headerContract = (mode: string, tags: readonly string[]) => {
     const mint = mode === 'open_redirect' ? 'redirectCanary' : 'corsCanaryOrigin'
-    const script = `kovo.mint('${mint}')
-for (const slot of ${JSON.stringify(tags)})
-  kovo.bind({ [slot]: await kovo.user(slot === 'variant' ? 'alice' : 'anonymous').fetch('/api/items') })`
+    const personaOf = (tag: string) =>
+      tag === 'variant' || tag === 'probe' ? 'alice' : 'anonymous'
+    const script = `kovo.mint('${mint}')\n${blocksOf(tags, personaOf)}`
     return rt.kernel.runProofScript({ oracle: 'header_contract', mode, script })
   }
   for (const [mode, tags] of [
-    ['cors_credentialed_read', ['variant', 'variant', 'control']],
-    ['cors_credentialed_read', ['variant', 'control', 'control']],
-    ['open_redirect', ['variant', 'control', 'control']],
+    ['cors_credentialed_read', ['control', 'variant', 'probe']],
+    ['cors_credentialed_read', ['control', 'benignControl', 'probe']],
+    ['open_redirect', ['control', 'probe', 'benignControl']],
   ] as const)
     it(`header_contract ${mode}: ${tags.join(' + ')} is ambiguous`, async () => {
       const out = await headerContract(mode, tags)
@@ -137,10 +186,10 @@ for (const slot of ${JSON.stringify(tags)})
       assert.equal(out.reasonCode, 'ambiguous_role_slot', JSON.stringify(out))
     })
 
-  it('header_contract: one arm each, or an open_redirect variant resent under its tag, reaches the kernel', async () => {
+  it('header_contract: one arm each reaches the kernel', async () => {
     for (const [mode, tags] of [
-      ['cors_credentialed_read', ['variant', 'control']],
-      ['open_redirect', ['variant', 'variant', 'control']],
+      ['cors_credentialed_read', ['control', 'probe']],
+      ['open_redirect', ['probe', 'benignControl']],
     ] as const) {
       const out = await headerContract(mode, tags)
       // The kernel's own reading of the pair (its arms carry no canary), no host gap.
@@ -149,16 +198,14 @@ for (const slot of ${JSON.stringify(tags)})
   })
 
   it('an afterRead series of file_boundary is no single slot', async () => {
-    const tags = ['baseline', 'benignControl', 'afterRead', 'variant', 'afterRead']
+    const tags = ['baseline', 'benignControl', 'afterRead', 'probe+after']
     const out = await settle('file_boundary', 'out_of_root_read', tags)
     assert.equal(out.reasonCode, 'missing_fs_sentinel', JSON.stringify(out))
   })
 
   it('an auth round without a mode is still multi-step when its afterRead is over-filled', async () => {
-    const out = await settle('auth_state_machine', undefined, [
-      ...['control', 'probe'],
-      ...['afterRead', 'afterRead'],
-    ])
+    const tags = ['control', 'afterRead', 'probe+after']
+    const out = await settle('auth_state_machine', undefined, tags)
     assert.equal(out.reasonCode, 'ambiguous_role_slot', JSON.stringify(out))
   })
 

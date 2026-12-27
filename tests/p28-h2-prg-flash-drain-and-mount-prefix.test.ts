@@ -108,18 +108,18 @@ async function harness(t: TestContext, status: 302 | 303) {
 
 const SETUP = (valid: boolean) => `
   const c = kovo.mint('victimCanary');
-  const r = await kovo.user('org_a').fetch('/items', { method: 'POST', form: { title: c, valid: '${valid ? 'yes' : 'no'}' } });
-  kovo.bind({ victimSetup: r });
+  const r = await kovo.setup(() => kovo.user('org_a').fetch('/items',
+    { method: 'POST', form: { title: c, valid: '${valid ? 'yes' : 'no'}' } }));
   const loc = new URL(r.headers.get('location'), kovo.origin).pathname;
 `
 
 /**
- * ONE owner readback of the redirect target (the flash-prone first request), then the cross-tenant probe of it, bound
- * with `kovo.bind({ probe })`: no host owner control re-reads the URL, so only the drain can decide the echo.
+ * ONE owner readback of the redirect target (the flash-prone first request), then the cross-tenant probe of it: no host owner
+ * control re-reads the URL, so only the drain can decide the echo.
  */
 const ONE_READBACK = `
   await kovo.user('org_a').fetch(loc);
-  kovo.bind({ probe: await kovo.user('org_b').fetch(loc) });
+  await kovo.probe(() => kovo.user('org_b').fetch(loc));
 `
 
 describe('loopback: a POST -> redirect create never confirms, and the host sends no owner read of its own', () => {

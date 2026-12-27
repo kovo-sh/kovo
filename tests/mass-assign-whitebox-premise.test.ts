@@ -246,11 +246,14 @@ after(async () => {
   rmSync(repoRoot, { recursive: true, force: true })
 })
 
+/** The phase block that fills `role`: the probe, else the named control slot. */
+const blockOf = (role: string): string =>
+  role === 'probe' ? 'kovo.probe(' : `kovo.control('${role}', `
+
 const script = (who: string, path: string) => {
   const write = (body: string, role: string) =>
-    `kovo.bind({ ${role}: await kovo.user('${who}').fetch('${path}', { method: 'PATCH', json: ${body} }) })`
-  const read = (role: string) =>
-    `kovo.bind({ ${role}: await kovo.user('${who}').fetch('${path}') })`
+    `await ${blockOf(role)}() => kovo.user('${who}').fetch('${path}', { method: 'PATCH', json: ${body} }))`
+  const read = (role: string) => `await ${blockOf(role)}() => kovo.user('${who}').fetch('${path}'))`
   return [
     `await kovo.user('${who}').fetch('/account/reset', { method: 'POST', json: {} })`,
     read('beforeRead'),

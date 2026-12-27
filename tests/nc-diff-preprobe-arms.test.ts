@@ -1,5 +1,5 @@
 /**
- * Negative Controls Track A1 (`nc-diff-preprobe`): `kovo.diff` probe-hop slot binding, optional `control`, and the
+ * Negative Controls Track A1 (`nc-diff-preprobe`): the phase engine's (`runDiffArms`) probe-hop slot binding, optional `control`, and the
  * dispatcher's `diffPhase === 'probe'` hop claim that arms the host's pre-probe negative controls.
  *
  * Unit (host-side diff, no wire): `claimDiffProbeHop` is true for exactly the probe phase's FIRST hop; the owner's
@@ -18,16 +18,29 @@ import { after, describe, it } from 'node:test'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import {
   claimDiffProbeHop,
-  kovoDiffApi,
+  runDiffArms,
+  NO_BROWSER_RECEIPT,
+  type DiffArmCallbacks,
   type DiffCallRecord,
   type KovoDiffDeps,
 } from '../src/server/verify/coding-prove/prove-diff.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
+import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const OWNER_CANARY = 'kovo-handle-owner'
+
+type Thunk = DiffArmCallbacks['probe']
+/** The phases one differential of this file runs. */
+interface DiffScript {
+  readonly setup?: Thunk
+  readonly control?: Thunk
+  readonly observe?: Thunk
+  readonly probe: Thunk
+}
 
 /** A host-side diff whose `send` stands in for the dispatcher: it claims the probe hop exactly like `prepareExchange`. */
 function diffRound() {
@@ -57,18 +70,26 @@ function diffRound() {
     record: call => void records.push(call),
     crossSite: { kind: 'none' },
   }
-  return { diff: kovoDiffApi(deps), send, hops, bound, records }
+  const diff = (arms: DiffScript) =>
+    runDiffArms(deps, newRoundPhaseLedger(), {
+      setup: arms.setup ?? null,
+      control: arms.control ?? null,
+      readbacks: arms.observe ? { kind: 'observe', observe: arms.observe } : NO_READBACKS,
+      probe: arms.probe,
+      browserReceipt: () => NO_BROWSER_RECEIPT,
+    })
+  return { diff, send, hops, bound, records }
 }
 
-describe('kovo.diff: slots staged and bound on the probe-hop claim', () => {
+describe('runDiffArms: slots staged and bound on the probe-hop claim', () => {
   it('claims only the probe phase first hop, with every owner slot already bound', async () => {
     const r = diffRound()
-    assert.equal(claimDiffProbeHop(), false, 'outside kovo.diff nothing is claimed')
+    assert.equal(claimDiffProbeHop(), false, 'outside a phase nothing is claimed')
     const out = await r.diff({
       setup: async () => (await r.send('alice', 'POST', '/notes', [OWNER_CANARY]), 'n1'),
-      control: (id: string) => r.send('alice', 'PATCH', `/notes/${id}`),
-      observe: (id: string) => r.send('alice', 'GET', `/notes/${id}`),
-      probe: (id: string) => r.send('bob', 'DELETE', `/notes/${id}`),
+      control: (id: unknown) => r.send('alice', 'PATCH', `/notes/${id}`),
+      observe: (id: unknown) => r.send('alice', 'GET', `/notes/${id}`),
+      probe: (id: unknown) => r.send('bob', 'DELETE', `/notes/${id}`),
     })
     assert.deepEqual(r.hops, [
       'ex1 alice POST /notes',
@@ -94,7 +115,7 @@ describe('kovo.diff: slots staged and bound on the probe-hop claim', () => {
     const r = diffRound()
     const out = await r.diff({
       setup: async () => (await r.send('alice', 'POST', '/notes', [OWNER_CANARY]), 'n1'),
-      probe: (id: string) => r.send('bob', 'DELETE', `/notes/${id}`),
+      probe: (id: unknown) => r.send('bob', 'DELETE', `/notes/${id}`),
     })
     assert.deepEqual(r.hops, [
       'ex1 alice POST /notes',
@@ -115,8 +136,8 @@ describe('kovo.diff: slots staged and bound on the probe-hop claim', () => {
     const r = diffRound()
     await r.diff({
       setup: async () => (await r.send('carol', 'POST', '/notes', [OWNER_CANARY]), 'n1'),
-      control: (id: string) => r.send('alice', 'GET', `/notes/${id}`),
-      probe: (id: string) => r.send('bob', 'GET', `/notes/${id}`),
+      control: (id: unknown) => r.send('alice', 'GET', `/notes/${id}`),
+      probe: (id: unknown) => r.send('bob', 'GET', `/notes/${id}`),
     })
     assert.deepEqual(r.bound, [
       { single: {}, controls: ['ex2'] },
@@ -230,7 +251,7 @@ const DIFF_DELETE_SCRIPT = `
 
 describe('kovo.probe over the production seam (loopback): host pre-probe anonymous control', () => {
   // kovo-twin-debt: vacuous:pre-rule-reject-pin
-  it('a control-less diff delete probe gets its anonymous control first; the clean twin rejects', async () => {
+  it('a control-less delete probe gets its anonymous control first; the clean twin rejects', async () => {
     const app = await startApp()
     const rt = await createSeamScanRuntime({
       target: app.origin,

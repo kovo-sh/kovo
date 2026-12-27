@@ -90,8 +90,8 @@ describe('kovo-run --prove type_error (SDK v2 hop 1c)', () => {
 describe('scriptCodeFrameOf', () => {
   const id = (s: string): string => s
   it('fails closed to a caret-less frame when the sanitizer rewrites the line', () => {
-    const frame = scriptCodeFrameOf("kovo.http('a', '/x')", { line: 1, column: 6 }, s => `${s}…`)
-    assert.deepEqual(frame, ["1 | kovo.http('a', '/x')…"])
+    const frame = scriptCodeFrameOf("kovo.user('a')", { line: 1, column: 6 }, s => `${s}…`)
+    assert.deepEqual(frame, ["1 | kovo.user('a')…"])
   })
   it('omits the caret past the line end and returns [] for a line outside the script', () => {
     assert.deepEqual(scriptCodeFrameOf('x', { line: 1, column: 5 }, id), ['1 | x'])

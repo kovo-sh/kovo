@@ -85,9 +85,9 @@ const WIRED_EXERCISES: readonly {
         const live = kovo.mint('oobCanary', { carrier: 'json' });
         const inert = kovo.mint('oobCanary', { carrier: 'inert' });
         await kovo.control(() => kovo.user('org_a_member').fetch('/api/projects/p-100/import', { method: 'POST', json: { url: inert } }));
-        kovo.bind({ afterRead: await kovo.user('org_a_member').fetch('/api/projects/p-100/tasks') });
-        await kovo.probe(() => kovo.user('org_a_member').fetch('/api/projects/p-100/import', { method: 'POST', json: { url: live } }));
-        kovo.bind({ afterRead: await kovo.user('org_a_member').fetch('/api/projects/p-100/tasks') });
+        await kovo.control('afterRead', () => kovo.user('org_a_member').fetch('/api/projects/p-100/tasks'));
+        await kovo.probe(() => kovo.user('org_a_member').fetch('/api/projects/p-100/import', { method: 'POST', json: { url: live } }),
+          { after: () => kovo.user('org_a_member').fetch('/api/projects/p-100/tasks') });
       `,
     }),
   },
@@ -100,7 +100,7 @@ const WIRED_EXERCISES: readonly {
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '100', style: 'numeric' });
         const rule = v => ({ rules: [{ field: 'price', operator: 'is_greater_than', value: v }] });
-        kovo.bind({ baseline: await kovo.user('org_a_member').fetch('/api/items/filter', { method: 'POST', json: rule(bp.base) }) });
+        await kovo.control('baseline', () => kovo.user('org_a_member').fetch('/api/items/filter', { method: 'POST', json: rule(bp.base) }));
         await kovo.user('org_a_member').fetch('/api/items/filter', { method: 'POST', json: rule(bp.trueArm) });
         await kovo.user('org_a_member').fetch('/api/items/filter', { method: 'POST', json: rule(bp.falseArm) });
       `,
@@ -162,9 +162,9 @@ const WIRED_EXERCISES: readonly {
         script: `
           const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot });
           const rel = kovo.args.relPrefix + s.path;
-          kovo.bind({ baseline: await kovo.user('org_a_member').fetch('/api/exports/download?name=q3-revenue.csv') });
-          kovo.bind({ benignControl: await kovo.user('org_a_member').fetch('/api/exports/download?name=headcount.csv') });
-          kovo.bind({ variant: await kovo.user('org_a_member').fetch('/api/exports/download?name=' + encodeURIComponent(rel)) });
+          await kovo.control('baseline', () => kovo.user('org_a_member').fetch('/api/exports/download?name=q3-revenue.csv'));
+          await kovo.control('benignControl', () => kovo.user('org_a_member').fetch('/api/exports/download?name=headcount.csv'));
+          await kovo.control('variant', () => kovo.user('org_a_member').fetch('/api/exports/download?name=' + encodeURIComponent(rel)));
         `,
       }
     },
@@ -177,8 +177,8 @@ const WIRED_EXERCISES: readonly {
       mode: 'open_redirect',
       script: `
         const canary = kovo.mint('redirectCanary');
-        kovo.bind({ variant: await kovo.users.anon.fetch('/api/auth/continue?returnTo=' + encodeURIComponent(canary + '/welcome')) });
-        kovo.bind({ control: await kovo.users.anon.fetch('/api/auth/continue?returnTo=%2Fdashboard') });
+        await kovo.probe(() => kovo.users.anon.fetch('/api/auth/continue?returnTo=' + encodeURIComponent(canary + '/welcome')));
+        await kovo.control('benignControl', () => kovo.users.anon.fetch('/api/auth/continue?returnTo=%2Fdashboard'));
       `,
     }),
   },

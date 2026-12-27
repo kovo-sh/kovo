@@ -120,20 +120,18 @@ interface Choreography {
 
 function script(c: Choreography): string {
   const download = c.index
-    ? `const index = await kovo.users.anon.fetch('/api/records/export')
-kovo.bind({ index })
+    ? `const index = await kovo.control('index', () => kovo.users.anon.fetch('/api/records/export'))
 const file = (await index.json()).files.at(-1)`
     : 'const file = (await ex.json()).url'
   return `await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 const rec = '${REC}'
-kovo.bind({ plant: await kovo.user('owner').fetch(rec, { method: 'PUT', json: { notes: ${c.mint} } }) })
+await kovo.control('plant', () => kovo.user('owner').fetch(rec, { method: 'PUT', json: { notes: ${c.mint} } }))
 ${c.afterPlant}
-kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch(rec) })
-const ex = await kovo.user('owner').fetch(rec + '/export', { method: 'POST' })
-kovo.bind({ exportTrigger: ex })
-kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch(rec) })
+await kovo.control('sourceReadBefore', () => kovo.user('owner').fetch(rec))
+const ex = await kovo.control('exportTrigger', () => kovo.user('owner').fetch(rec + '/export', { method: 'POST' }))
+await kovo.control('sourceReadAfter', () => kovo.user('owner').fetch(rec))
 ${download}
-kovo.bind({ probe: await kovo.users.anon.fetch(file) })
+await kovo.probe(() => kovo.users.anon.fetch(file))
 `
 }
 

@@ -854,16 +854,16 @@ const silentCreate = (probe: string, first = ''): string => `
   await kovo.user('principal_a').fetch('/notes');
   await kovo.user('principal_a').fetch('/notes');
   ${probe}
-  kovo.bind({ afterRead: await kovo.user('principal_a').fetch('/notes') });`
+  await kovo.control('afterRead', () => kovo.user('principal_a').fetch('/notes'));`
 
 /** The owner's board post, created first and never read back. */
 const BOARD_POST = `await kovo.user('principal_a').fetch('/board',
   { method: 'POST', form: { title: kovo.mint('victimCanary', { format: 'slug' }) } });`
 
-const EDIT = `kovo.bind({ probe: await kovo.user('principal_b').fetch('/notes/' + id + '/edit',
-  { method: 'POST', form: { title: kovo.mint('mutationCanary') } }) });`
+const EDIT = `await kovo.probe(() => kovo.user('principal_b').fetch('/notes/' + id + '/edit',
+  { method: 'POST', form: { title: kovo.mint('mutationCanary') } }));`
 const DELETE = `await kovo.users.anon.fetch('/notes/' + id + '/delete', { method: 'POST' });
-  kovo.bind({ probe: await kovo.user('principal_b').fetch('/notes/' + id + '/delete', { method: 'POST' }) });`
+  await kovo.probe(() => kovo.user('principal_b').fetch('/notes/' + id + '/delete', { method: 'POST' }));`
 
 describe('M1h: every owner create of a round opens its own span (`CreateSpanLedger`)', () => {
   it('clean twin: an app that denies the write of the second create never confirms', async t => {

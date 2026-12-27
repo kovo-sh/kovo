@@ -45,11 +45,9 @@ type TargetMode = 'filter' | 'fetch_all' | 'refuse_after_fetch' | 'filter_no_fol
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
-const send = (v: string, role: 'control' | 'probe'): string => {
+const send = (v: string, role: 'control' | 'direct' | 'probe'): string => {
   const call = `kovo.user('alice').fetch('/fetch', { method: 'POST', json: { url: ${v} } })`
-  return role === 'probe'
-    ? `await kovo.probe(() => ${call})`
-    : `kovo.bind({ control: await ${call} })`
+  return role === 'direct' ? `await ${call}` : `await kovo.${role}(() => ${call})`
 }
 const script = (directs: number): string =>
   [
@@ -60,7 +58,7 @@ const script = (directs: number): string =>
       (_, i) => `const d${i} = kovo.mint('oobCanary', { carrier: 'internal' })`,
     ),
     send('inert', 'control'),
-    ...Array.from({ length: directs }, (_, i) => send(`d${i}`, 'control')),
+    ...Array.from({ length: directs }, (_, i) => send(`d${i}`, 'direct')),
     send('live', 'probe'),
   ].join('\n')
 

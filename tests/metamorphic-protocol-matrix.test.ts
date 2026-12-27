@@ -276,10 +276,9 @@ describe('a deployment mount changes no discovery fact and no verdict', () => {
           oracle: 'tenancy_canary',
           mode: 'read',
           script: `const [owner, peer] = [kovo.user('${OWNER}'), kovo.user('${PEER}')]
-const made = await owner.fetch('${exemplar}', { method: 'POST', json: { body: kovo.mint('victimCanary') } })
-kovo.bind({ victimSetup: made })
+const made = await kovo.setup(() => owner.fetch('${exemplar}', { method: 'POST', json: { body: kovo.mint('victimCanary') } }))
 const url = '${template}'.replace(':id', (await made.json()).id)
-kovo.bind({ beforeRead: await owner.fetch(url) })
+await kovo.control('beforeRead', () => owner.fetch(url))
 await kovo.probe(() => peer.fetch(url))`,
         } as const
         const vulnerable = await rt.kernel.runProofScript(proof)
@@ -376,8 +375,7 @@ const submit = (who, id, fields) => kovo.user(who).fetch(PROJECTS + '/' + id, { 
       oracle: 'tenancy_canary',
       mode: 'write',
       script: `${PRELUDE}
-const made = await create('${OWNER}', kovo.mint('victimCanary'))
-kovo.bind({ victimSetup: made })
+const made = await kovo.setup(() => create('${OWNER}', kovo.mint('victimCanary')))
 const { id } = await made.json()
 const url = PROJECTS + '/' + id
 await editToken('${OWNER}', id)

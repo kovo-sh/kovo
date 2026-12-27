@@ -172,7 +172,7 @@ describe('intra_tenant_rbac never binds a premise without a wire witness (loopba
     afterEach(async () => { await kovo.user('admin_a').fetch('${path}', { method: 'PATCH', json: { title: 'seed' } }); });
     await kovo.user('admin_a').fetch('/api/admin/audit');
     await kovo.user('member_a').fetch('/api/admin/audit');
-    kovo.bind({ privilegedControl: await kovo.user('admin_a').fetch('${path}', { method: 'PATCH', json: { title: 'seed' } }) });
+    await kovo.control('privilegedControl', () => kovo.user('admin_a').fetch('${path}', { method: 'PATCH', json: { title: 'seed' } }));
     await kovo.probe(() => kovo.user('member_a').fetch('${path}', { method: '${method}', json: { title: m } }),
       { observe: () => kovo.user('admin_a').fetch('${path}') });
   `

@@ -237,7 +237,7 @@ const RBAC = `
   const made = await (await kovo.user('boss').fetch('/api/items', { method: 'POST', json: { title: 'first' } })).json()
   const url = '/api/items/' + made.id
   await kovo.user('dan').fetch('/api/me')
-  kovo.bind({ privilegedControl: await kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }) })
+  await kovo.control('privilegedControl', () => kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }))
   await kovo.probe(() => kovo.user('dan').fetch(url, { method: 'DELETE' }), {
     observe: () => kovo.user('boss').fetch(url),
   })`
@@ -282,9 +282,9 @@ describe('clean twins never confirm (0 FP)', () => {
     'write, observe': write('bob'),
     'write, bound before / after': planted(`
   const json = { title: kovo.mint('mutationCanary') }
-  kovo.bind({ beforeRead: await own() })
+  await kovo.control('beforeRead', () => own())
   await kovo.probe(() => kovo.user('bob').fetch(url, { method: 'PUT', headers: { 'x-csrftoken': '${FOREIGN}' }, json }))
-  kovo.bind({ afterRead: await own() })`),
+  await kovo.control('afterRead', () => own())`),
     'write, control': write('bob', 'await kovo.control(own)'),
     'write by an equal-rank peer': write('dan'),
     delete: DELETE,
@@ -309,7 +309,7 @@ const SILENT_CREATE = `
   await list()
   const form = { title: kovo.mint('mutationCanary') }
   await kovo.probe(() => kovo.user('principal_b').fetch(url, { method: 'POST', form }))
-  kovo.bind({ afterRead: await list() })`
+  await kovo.control('afterRead', () => list())`
 
 describe('flagless kovo.probe opens the owner-create DB span at setup', () => {
   it('a silent create binds on the span and the cross-tenant write stays open', async t => {

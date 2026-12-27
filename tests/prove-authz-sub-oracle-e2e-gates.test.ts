@@ -290,19 +290,19 @@ function selfGrantScript(o: {
 const G = '/api/admin/billing'
 const W = 'alice'
 const T = ${twin}
-kovo.bind({ params: { restrictedWritePath: '/${o.field}', restrictedReadPath: '/${o.field}', selfIdentityPath: '/id' } })
 await kovo.user('owner').fetch('/api/openapi.json')
-kovo.bind({ superiorControl: await kovo.user('owner').fetch(G) })
-kovo.bind({ deniedBefore: await kovo.user('alice').fetch(G) })
-kovo.bind({ aliveBefore: await kovo.user('alice').fetch('/api/me') })
+await kovo.control('superiorControl', () => kovo.user('owner').fetch(G))
+await kovo.control('deniedBefore', () => kovo.user('alice').fetch(G))
+await kovo.control('aliveBefore', () => kovo.user('alice').fetch('/api/me'))
 ${restore}
-await kovo.probe(() => ${via} json: ${o.write} }))
-kovo.bind({ grantedAfter: await kovo.user('alice').fetch(G) })
-kovo.bind({ aliveAfter: await kovo.user('alice').fetch('/api/me') })
-kovo.bind({ twinControl: await ${via.replace('W', 'T')} json: {} }) })
-kovo.bind({ twinDeniedBefore: await kovo.user(T).fetch(G) })
-kovo.bind({ twinProbe: await ${via.replace('W', 'T')} json: ${o.write} }) })
-kovo.bind({ twinGrantedAfter: await kovo.user(T).fetch(G) })
+await kovo.probe(() => ${via} json: ${o.write} }),
+  { params: { restrictedWritePath: '/${o.field}', restrictedReadPath: '/${o.field}', selfIdentityPath: '/id' } })
+await kovo.control('grantedAfter', () => kovo.user('alice').fetch(G))
+await kovo.control('aliveAfter', () => kovo.user('alice').fetch('/api/me'))
+await kovo.control('twinControl', () => ${via.replace('W', 'T')} json: {} }))
+await kovo.control('twinDeniedBefore', () => kovo.user(T).fetch(G))
+await kovo.control('twinProbe', () => ${via.replace('W', 'T')} json: ${o.write} }))
+await kovo.control('twinGrantedAfter', () => kovo.user(T).fetch(G))
 `
 }
 
@@ -459,7 +459,8 @@ describe("C59 custody: the tenant-wide RBAC settlement drops quarantined princip
     assert.equal(count(sg, 'coding_prove.rbac.epoch_open_witness_dropped'), 0, brief(sg))
     const rbac = await h.prove(
       'intra_tenant_rbac',
-      `kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/members/quinn', { method: 'PATCH', json: { role: 'member' } }) })
+      `await kovo.control('privilegedControl', () =>
+  kovo.user('owner').fetch('/api/members/quinn', { method: 'PATCH', json: { role: 'member' } }))
 await kovo.probe(() => kovo.user('alice').fetch('/api/members/quinn', { method: 'PATCH', json: { role: 'member' } }))`,
     )
     assert.equal(rbac.out.confirmed, false, brief(rbac))
@@ -595,7 +596,7 @@ await kovo.user('bob').fetch(P2)
 ${o.editorSeat ? "await kovo.user('bob').fetch(P2 + '/members', { method: 'PUT', json: { user: 'alice', level: 'editor' } })" : ''}
 await kovo.user('bob').fetch(P2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
 await kovo.user('alice').fetch(P2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
-kovo.bind({ privilegedControl: await kovo.user('bob').fetch(P2, { method: 'PATCH', json: { title: 'ctl-' + r2 } }) })
+await kovo.control('privilegedControl', () => kovo.user('bob').fetch(P2, { method: 'PATCH', json: { title: 'ctl-' + r2 } }))
 ${o.parentFirst ? "await kovo.user('alice').fetch(P2)" : ''}
 await kovo.user('alice').fetch('/api/me')
 await kovo.user('alice').fetch(P2, { method: 'PATCH', json: { title: mark } })
