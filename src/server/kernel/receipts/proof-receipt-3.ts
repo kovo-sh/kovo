@@ -455,6 +455,8 @@ export function verifyAuthBypassReceipt(
           'Auth bypass rejected: probe response body is identical to the denied control response.'
         continue
       }
+      const stubRejection =
+        'Auth bypass rejected: probe returned only an intermediate job/handle/ack stub without substantive protected data.'
       const isStub = (json: unknown, body: string | undefined): boolean =>
         isJobOrHandleStub(
           json,
@@ -463,15 +465,13 @@ export function verifyAuthBypassReceipt(
           probe.step.method,
           probe.step.route ?? probe.step.pathAndQuery,
         )
+      if (isStub(probe.step.json, probe.step.body)) {
+        lastRejection = stubRejection
+        continue
+      }
       // c60-10e74620fa / c60-c194efc9eb: an unread JSON body (repeated key, malformed, XSSI-guarded, a JSONP callback
       // wrapper such as a 200 `cb({...})` denial, or a broker-cut capture) never reads as `text_body`.
       const reading = readStepJson(probe.step)
-      const bare = reading.kind === 'parsed' ? withoutBoilerplateProse(reading.value) : null
-      if (isStub(probe.step.json, probe.step.body) || (bare !== null && isStub(undefined, bare))) {
-        lastRejection =
-          'Auth bypass rejected: probe returned only an intermediate job/handle/ack stub without substantive protected data.'
-        continue
-      }
       if (reading.kind === 'unread') {
         lastRejection = carriesBrokerCutMark(probe.step.responseHeaders)
           ? PROBE_TEXT_UNREAD_REJECTION
@@ -491,6 +491,11 @@ export function verifyAuthBypassReceipt(
         if (fields.value.length === 0) {
           lastRejection =
             'Auth bypass rejected: probe JSON contains only generic status/boilerplate/error keys and no structured private or account data.'
+          continue
+        }
+        // After the walk: a body it could not read whole is named for its ceiling, never for the stub its rest may hide.
+        if (isStub(undefined, withoutBoilerplateProse(reading.value))) {
+          lastRejection = stubRejection
           continue
         }
         matchedPair = { control, probe, differential, dataFields: fields.value }
