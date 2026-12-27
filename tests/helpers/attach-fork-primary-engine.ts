@@ -11,13 +11,13 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../../src/server/lab-runner.ts'
-import { AttachLabForks } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { fromTest, listenDisposable } from './disposable.ts'
 import { loopbackApp, withForkIngress } from './fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './pg-fork-server-engine.ts'
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { hostAttachForks } from './fork-db-ports.ts'
 
 export const ATTACH_RUN = 'run-owner'
 export const PRIMARY_IMAGE = `sha256:${'c'.repeat(64)}`
@@ -112,7 +112,7 @@ export async function attachedStack(
   }
   const ingress = withForkIngress(fromTest(t), engineCli, loopbackApp(health.port))
   const { docker } = ingress
-  const router = new AttachLabForks({
+  const router = hostAttachForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,

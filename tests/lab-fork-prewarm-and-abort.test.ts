@@ -24,8 +24,6 @@ import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
@@ -40,6 +38,7 @@ import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const RUN = 'run-fork-a'
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
@@ -285,7 +284,7 @@ async function bootedHarness(
   let discoveries = 0
   /** Every fork app container the router joined to the run's sensors, and whether its release ran (`E5`). */
   const watches: { container: string; reapedFirst: boolean | null }[] = []
-  const router = bootedLabForks({
+  const router = hostBootedForks({
     watchForkSensors: async (runId, container) => {
       assert.equal(runId, RUN)
       const watch = { container, reapedFirst: null as boolean | null }
@@ -344,7 +343,7 @@ test('booted SQLite: prewarm and fork share one S_0; the warming standby is clai
   const h = await bootedHarness(t, 'sqlite')
   const standby = new AbortController()
   const prewarmed = h.port.prewarm(standby.signal)
-  const first = forkedOf(await h.port.fork(SIGNAL()))
+  const first = forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   assert.deepEqual(await prewarmed, { kind: 'ready' }, 'the standby went to a live claimant')
   assert.equal(h.discoveries(), 1, 'one discovery for prewarm + fork')
   assert.equal(h.frozen(), 1, 'one S_0 VACUUM INTO from the live file')
@@ -353,7 +352,7 @@ test('booted SQLite: prewarm and fork share one S_0; the warming standby is clai
   await until(() => h.launched().length >= 2, 'the standby refill')
   await new Promise(resolve => setTimeout(resolve, 20))
   const before = h.launched().length
-  const second = forkedOf(await h.port.fork(SIGNAL()))
+  const second = forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   assert.ok(
     h.launched().slice(1, before).includes(second.containerName),
     'a ready standby is handed out: launched before the call',
@@ -382,7 +381,7 @@ test('booted SQLite: prewarm and fork share one S_0; the warming standby is clai
 
 test('booted SQLite: each fork joins the run sensors once ready and leaves them before its own teardown (E5)', async t => {
   const h = await bootedHarness(t, 'sqlite')
-  const fork = forkedOf(await h.port.fork(SIGNAL()))
+  const fork = forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   assert.deepEqual(
     h.watches.map(w => w.container),
     [fork.containerName],
@@ -403,8 +402,8 @@ test('booted SQLite: a caller abort leaves its boot in the stock; the first boot
   void h.port.prewarm(new AbortController().signal)
   await until(() => h.gate.parked === 1, 'the standby launch parked')
   const caller = new AbortController()
-  const claimed = h.port.fork(caller.signal)
-  const cold = h.port.fork(SIGNAL())
+  const claimed = h.port.fork(caller.signal, FRESH_STATE)
+  const cold = h.port.fork(SIGNAL(), FRESH_STATE)
   await until(() => h.gate.parked === 2, 'a second boot for the second caller')
   caller.abort(new Error('caller gave up'))
   await assert.rejects(claimed, /caller gave up/)
@@ -412,7 +411,7 @@ test('booted SQLite: a caller abort leaves its boot in the stock; the first boot
   const coldFork = forkedOf(await cold)
   // The other boot became the ready standby: the next fork takes it without a launch of its own.
   await new Promise(resolve => setTimeout(resolve, 50))
-  const next = forkedOf(await h.port.fork(SIGNAL()))
+  const next = forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   const booted = h.launched().slice(0, 2)
   assert.deepEqual([coldFork.containerName, next.containerName].sort(), booted.sort())
   await h.router.disposeRun(RUN)
@@ -422,14 +421,14 @@ test('booted SQLite: a caller abort leaves its boot in the stock; the first boot
 test('booted SQLite: a template swap discards the stale standby; fork without prewarm launches no standby', async t => {
   const h = await bootedHarness(t, 'sqlite')
   const env = { DATABASE_URL: `file:${h.live.file}` }
-  const plain = forkedOf(await h.port.fork(SIGNAL()))
+  const plain = forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   await new Promise(resolve => setTimeout(resolve, 50))
   assert.deepEqual(h.launched(), [plain.containerName], 'no unsolicited standby without prewarm')
   await h.port.prewarm(new AbortController().signal)
   const [, stale] = h.launched()
   assert.ok(stale)
   h.swap({ env: { ...env, FEATURE: 'b' } })
-  const swapped = forkedOf(await h.port.fork(SIGNAL()))
+  const swapped = forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   assert.notEqual(swapped.containerName, stale, 'the stale standby is never handed out')
   const run = h.calls.find(a => a[0] === 'run' && nameOf(a) === swapped.containerName)
   assert.ok(run?.includes('FEATURE=b'), 'the fork launched on the swapped template')
@@ -444,7 +443,7 @@ test('booted SQLite: disposeRun mid standby launch leaks nothing and the same ru
   const prewarmed = h.port.prewarm(new AbortController().signal)
   await until(() => h.gate.parked === 1, 'the standby launch parked')
   const disposed = h.router.disposeRun(RUN)
-  assert.deepEqual(await h.port.fork(SIGNAL()), { kind: 'unavailable', reason: 'run_disposed' })
+  assert.deepEqual(await h.port.fork(SIGNAL(), FRESH_STATE), { kind: 'unavailable', reason: 'run_disposed' })
   assert.deepEqual(
     await h.port.prewarm(new AbortController().signal), // returns at once while disposing
     { kind: 'unavailable', reason: 'run_disposed' },
@@ -460,7 +459,7 @@ test('booted SQLite: disposeRun mid standby launch leaks nothing and the same ru
   )
   // Resume: the run id starts over (a second discovery and `S_0`), never "already started".
   h.gate.hold = false
-  const resumed = forkedOf(await h.port.fork(SIGNAL()))
+  const resumed = forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   assert.equal(h.discoveries(), 2)
   assert.equal(h.frozen(), 2)
   await h.router.disposeRun(RUN)
@@ -473,7 +472,7 @@ test('booted Postgres: prewarm and fork share one server freeze; the standby is 
   assert.deepEqual(await h.port.prewarm(new AbortController().signal), { kind: 'ready' })
   assert.equal(h.pg.dumps.length, 1)
   const [standby] = h.launched()
-  const fork = forkedOf(await h.port.fork(SIGNAL()))
+  const fork = forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   assert.equal(fork.backend, 'cloned_server')
   assert.equal(fork.containerName, standby, 'the ready standby is handed out')
   await until(() => h.launched().length >= 2, 'the standby refill')
@@ -517,14 +516,14 @@ test('booted Postgres: an unavailable standby launch resolves prewarm unavailabl
 
 test('booted SQLite: a launch refused after S_0 was attested forkable keeps what the host saw', async t => {
   const h = await bootedHarness(t, 'sqlite')
-  await forkedOf(await h.port.fork(SIGNAL())).dispose()
+  await forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE)).dispose()
   h.swap({
     resolver: {
       kind: 'lab_sinkhole',
       ip: '10.220.63.14',
     } as LabForkTemplate['runArgs']['resolver'],
   })
-  assert.deepEqual(await h.port.fork(SIGNAL()), {
+  assert.deepEqual(await h.port.fork(SIGNAL(), FRESH_STATE), {
     kind: 'unavailable',
     reason: 'fork_peers_unattested',
     detail: 'the sinkhole of the run is not armed',
@@ -563,7 +562,7 @@ test('freeze: a snapshot the live dir kept is removed by teardown, and forks nev
       if (failures-- > 0) throw new Error('engine: rm failed')
     },
   })
-  forkedOf(await h.port.fork(SIGNAL()))
+  forkedOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   assert.equal(leftovers(h.dataDir).length, 1, 'the failed removal left the snapshot')
   await h.router.disposeRun(RUN)
   assert.deepEqual(leftovers(h.dataDir), [], 'teardown retried it')
@@ -648,7 +647,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
     stateDir,
     ownerPid: process.pid,
   })
-  const router = new AttachLabForks({
+  const router = hostAttachForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker: engine.docker,
@@ -669,12 +668,12 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
     engine.calls.filter(a => a[0] === 'run' && a[1] === '--detach').map(nameOf)
 
   const prewarmed = port.prewarm(new AbortController().signal)
-  const first = forkedOf(await port.fork(SIGNAL()))
+  const first = forkedOf(await port.fork(SIGNAL(), FRESH_STATE))
   await prewarmed
   assert.equal(inspects(), 1, 'one primary inspect for prewarm + fork')
   assert.equal(launched()[0], first.containerName, 'the fork claimed the warming standby')
   await assert.rejects(
-    router.portFor('run-attach', 'http://127.0.0.1:18081').fork(SIGNAL()),
+    router.portFor('run-attach', 'http://127.0.0.1:18081').fork(SIGNAL(), FRESH_STATE),
     /already attached to another origin/,
   )
   await until(() => launched().length >= 2, 'the standby refill')
@@ -683,7 +682,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
   await new Promise(resolve => setTimeout(resolve, 50))
   gate.hold = true
   const ready = launched().slice(1)
-  const second = forkedOf(await port.fork(SIGNAL()))
+  const second = forkedOf(await port.fork(SIGNAL(), FRESH_STATE))
   assert.ok(ready.includes(second.containerName))
   await until(() => gate.parked >= 1, 'a refill parked')
   await router.disposeRun('run-attach')
@@ -695,7 +694,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
   assert.deepEqual(leftovers(dataDir), [], 'S_0 left the live dir')
 
   gate.hold = false
-  const resumed = forkedOf(await port.fork(SIGNAL()))
+  const resumed = forkedOf(await port.fork(SIGNAL(), FRESH_STATE))
   assert.equal(inspects(), 2, 'the resumed run starts over')
   await router.disposeRun('run-attach')
   assert.ok(engine.calls.some(a => a.includes(resumed.containerName) && a.includes('rm')))

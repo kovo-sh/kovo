@@ -27,14 +27,7 @@ import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cach
 import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { cloneForkAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
-import {
-  inspectClonedServerSpec,
-  startForkIsolation,
-  stopForkIsolation,
-  type ClonedServerSpec,
-  type ForkLedger,
-} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
-import { MARIADB_ADAPTER } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
+import { inspectClonedServerSpec, startForkIsolation, stopForkIsolation, type ForkLedger, hostForkIo, forkVolumeIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import {
   copyIntoLabVolumeClone,
@@ -218,11 +211,11 @@ function harness(t: TestContext, onClone: (argv: readonly string[]) => Promise<v
     stateDir: scratch(t),
     ownerPid: process.pid,
   })
-  const io = {
+  const io = hostForkIo({
     docker,
     exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS },
     supervisor,
-  }
+  })
   return { io, calls, engine, servers }
 }
 
@@ -238,7 +231,7 @@ const appMounts = () => ({ ...APP, mountCache: new LabForkMountCache() })
 test('app mounts copy side by side, one /tmp volume per helper, and stay in mount order', async t => {
   const h = harness(t, rendezvous(MOUNTS.length))
   const clones: AttachForkVolumeClone[] = []
-  const own = await cloneForkAppMounts(h.io, appMounts(), clones, signal())
+  const own = await cloneForkAppMounts(forkVolumeIo(h.io), appMounts(), clones, signal())
   const helpers = h.calls.filter(isCloneHelper)
   assert.equal(helpers.length, MOUNTS.length)
   for (const argv of helpers) {
@@ -268,7 +261,7 @@ test('a failed mount copy surfaces only after every sibling copy ended, as the t
     })
     const clones: AttachForkVolumeClone[] = []
     await assert.rejects(
-      cloneForkAppMounts(h.io, appMounts(), clones, signal()),
+      cloneForkAppMounts(forkVolumeIo(h.io), appMounts(), clones, signal()),
       (err: unknown) => err instanceof LabVolumeCloneError && /disk full/.test(err.message),
     )
     assert.equal(ended, MOUNTS.length - failing.length, 'no copy still runs when the caller reaps')
@@ -298,7 +291,7 @@ async function frozenServers(h: ReturnType<typeof harness>) {
         auth: { kind: 'password_env', password: 'pw' },
       }
       const input = { live, networkName: NETWORK, fronts: () => [], signal: signal() }
-      const spec = await inspectClonedServerSpec(PG_ADAPTER, h.io.exec, input)
+      const spec = await inspectClonedServerSpec(PG_ADAPTER, h.io.live.exec, input)
       return { spec, volume: `kovo-lab-pgs0-00${at}`, adapter: PG_ADAPTER }
     }),
   )
@@ -351,69 +344,3 @@ test('one failed server clone leaves no sibling still booting, and everything is
   assert.deepEqual(h.engine.removedNetworks, h.engine.networks)
 })
 
-/** The dump a warm reset replays, in the clone's data directory. */
-const BASELINE = 'kovo-post-boot-reset.sql'
-
-test('a MySQL-family reset replays the dump of its own clone, and refuses an empty, cut or second one', async t => {
-  const { warmReset } = MARIADB_ADAPTER
-  type Spec = Parameters<typeof warmReset.replayBaseline>[0]['spec']
-  const cloneWith = (dump: string) => {
-    const dataDirectory = scratch(t)
-    const spec = {
-      ...{ dataDirectory, clientBin: 'mariadb', dumpBin: 'mariadb-dump', flavor: 'mariadb' },
-      login: {
-        ...{ engine: 'mariadb', container: 'live-db', user: 'root', database: 'app' },
-        auth: { kind: 'container_local' },
-      },
-    } as unknown as Spec satisfies ClonedServerSpec
-    const calls: string[][] = []
-    const bin = join(dataDirectory, 'bin')
-    mkdirSync(bin)
-    const ship = (name: string, body: string): void => {
-      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`)
-      chmodSync(join(bin, name), 0o755)
-    }
-    ship('mariadb', `cat > ${dataDirectory}/replayed`)
-    ship('mariadb-dump', dump)
-    const run = async (argv: readonly string[]): Promise<string> => {
-      calls.push([...argv])
-      if (argv[0] === 'inspect') return '["/clone-1",[],"/",[],{},{},""]'
-      const at = argv.indexOf('sh')
-      // The catalog's listing of the clone's other databases (one the app created while booting).
-      if (at < 0 || !argv.includes(`${dataDirectory}/${BASELINE}`)) return '["booted"]\n'
-      return sh(argv.slice(at + 1), { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` })
-    }
-    const input = () => ({
-      ...{ exec: { run, readSession: HERMETIC_READS }, spec },
-      ...{ container: 'clone-1', signal: signal() },
-    })
-    return {
-      ...{ calls, baseline: join(dataDirectory, BASELINE) },
-      replayed: () => readFileSync(join(dataDirectory, 'replayed'), 'utf8'),
-      capture: () => warmReset.captureBaseline(input()),
-      replay: () => warmReset.replayBaseline(input()),
-    }
-  }
-  const whole = cloneWith('echo "dump of $*"')
-  await assert.rejects(whole.replay(), /no post-boot baseline to replay/)
-  await whole.capture()
-  await whole.replay()
-  assert.match(
-    whole.replayed(),
-    /^dump of --user=root --single-transaction .*--databases app booted\n$/,
-  )
-  await assert.rejects(whole.capture(), /baseline is already there/)
-  assert.ok(whole.calls.every(argv => argv.includes('clone-1') && !argv.includes('live-db')))
-  writeFileSync(whole.baseline, '')
-  await assert.rejects(whole.replay(), /no post-boot baseline to replay/)
-
-  for (const [dump, why] of [
-    ['exit 0', /post-boot dump is empty/],
-    ['echo half; echo "lost connection" >&2; exit 2', /lost connection/],
-  ] as const) {
-    const cut = cloneWith(dump)
-    await assert.rejects(cut.capture(), why)
-    assert.equal(existsSync(cut.baseline), false, 'nothing a replay could take for a baseline')
-    await assert.rejects(cut.replay(), /no post-boot baseline to replay/)
-  }
-})

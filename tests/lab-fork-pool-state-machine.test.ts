@@ -6,7 +6,7 @@
  * The simulated engine enforces the contract itself: it throws on a second universe start (`lab universe already
  * started`), and records a violation for a container removed while host work still reads it.
  */
-import { testForkSizing } from './helpers/fork-db-ports.ts'
+import { testForkSizing, FRESH_STATE, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import assert from 'node:assert/strict'
 import { channel } from 'node:diagnostics_channel'
 import { test } from 'node:test'
@@ -27,6 +27,7 @@ import { LabForkPool } from '../src/server/runtime/lab/lab-fork-pool.ts'
 import type {
   ForkReapOutcome,
   PooledFork,
+  PooledUniverse,
   PoolForkOutcome,
   PoolLaunchOutcome,
 } from '../src/server/runtime/lab/lab-fork-pool-types.ts'
@@ -54,9 +55,7 @@ function gated(t: TestContext): PromiseWithResolvers<void> {
   return gate
 }
 
-interface Universe {
-  readonly forkId: string
-}
+type Universe = PooledUniverse
 type Fork = PooledFork<Universe>
 
 interface SimContainer {
@@ -155,6 +154,7 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
     primaryIdOf: () => sim.primary,
     keyOf: () =>
       sim.origin === undefined ? undefined : { id: sim.template, primary: sim.primary },
+    gradeOf: () => 'independent_boot',
     sizing: testForkSizing(),
     survey: async () => (await pause(), sim.survey),
     start: async (_runId, signal) => {
@@ -173,7 +173,7 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
       sim.dropFailures -= 1
       throw new Error('S_0 drop refused')
     },
-    launch: async (runId, _started, _key, signal): Promise<PoolLaunchOutcome<Universe>> => {
+    launch: async (runId, _started, _key, _grade, signal): Promise<PoolLaunchOutcome<Universe>> => {
       const name = `kovo-lab-fork-${++sim.launches}`
       sim.scopes.push(currentContractScope())
       if (sim.gate !== null) await sim.gate
@@ -192,7 +192,7 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
       return {
         kind: 'launched',
         lease: {
-          universe: { forkId: name },
+          universe: { forkId: name, entropy: OWN_BOOT },
           lifetime,
           vitality: s => readForkVitality(docker, [name], s),
           readmit: async s => {
@@ -246,7 +246,7 @@ test('a dead or refused standby is closed and never handed out, and its claim bo
   t.after(() => channel('lab.fork.handover_alive').unsubscribe(onAlive))
 
   w.sim.readmitGate = gate.promise
-  const pending = w.pool.fork(RUN, never())
+  const pending = w.pool.fork(RUN, never(), FRESH_STATE)
   await settle()
   assert.deepEqual(await w.pool.prewarm(RUN, never()), { kind: 'ready' })
   assert.equal(w.sim.launches, 2, 'the claim booted the replacement, before any hand-over')
@@ -259,11 +259,7 @@ test('a dead or refused standby is closed and never handed out, and its claim bo
   assert.equal(w.sim.launches, 3, 'one boot per claim')
 
   w.sim.refused.add('kovo-lab-fork-3')
-  assert.equal(forkOf(await w.pool.fork(RUN, never())).forkId, 'kovo-lab-fork-4')
-  assert.deepEqual(await fork.isAlive(never()), { kind: 'alive' })
-  w.kill(fork.forkId)
-  const dead = await fork.isAlive(never())
-  assert.equal(dead.kind, 'dead')
+  assert.equal(forkOf(await w.pool.fork(RUN, never(), FRESH_STATE)).forkId, 'kovo-lab-fork-4')
 })
 
 test("every boot reports into its run's contract scope, whoever wakes the queue", async t => {
@@ -273,7 +269,7 @@ test("every boot reports into its run's contract scope, whoever wakes the queue"
   assert.ok(owner !== undefined && stranger !== undefined)
   const w = world(t)
   await withContractScope(owner, () => w.pool.prewarm(RUN, never()))
-  await withContractScope(stranger, () => w.pool.fork(RUN, never()))
+  await withContractScope(stranger, () => w.pool.fork(RUN, never(), FRESH_STATE))
   await settle()
   assert.ok(w.sim.launches > 1, "the stranger's claim booted a replacement")
   assert.ok(w.sim.scopes.every(scope => scope === owner))
@@ -310,7 +306,7 @@ test('vitality: a missing or stopped container is dead, an engine that gives no 
 
 test('disposeRun ends and awaits the DB calls and samples of a held fork before it removes anything', async t => {
   const w = world(t)
-  const fork = forkOf(await w.pool.fork(RUN, never()))
+  const fork = forkOf(await w.pool.fork(RUN, never(), FRESH_STATE))
   const query = assert.rejects(w.query(fork), /being torn down/)
   assert.equal(w.containers.get(fork.forkId)?.readers, 2, 'the query and the RSS sample')
   await w.pool.disposeRun(RUN)
@@ -364,7 +360,7 @@ test('a DB client that outlives its kill holds the removal for the grace only, a
 
 test('a refused removal is retained: dispose rejects, and disposeRun reaps it even after the run ended', async t => {
   const w = world(t)
-  const fork = forkOf(await w.pool.fork(RUN, never()))
+  const fork = forkOf(await w.pool.fork(RUN, never(), FRESH_STATE))
   w.sim.rmRefusals = 2
   await assert.rejects(fork.dispose(), /rm kovo-lab-fork-1 refused/)
   await assert.rejects(w.pool.disposeRun(RUN), /rm kovo-lab-fork-1 refused/)
@@ -379,23 +375,23 @@ test('a replaced primary retires its universe: S_0 is dropped and the next calle
   const w = world(t)
   w.sim.survey = { kind: 'unsettled', fault: 'fork_primary_drifted', detail: 'replaced' }
   const refusal = { kind: 'unavailable', reason: 'fork_primary_drifted' }
-  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), refusal)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never(), FRESH_STATE)), refusal)
   assert.deepEqual([w.sim.starts, w.sim.drops], [1, 1])
   w.sim.survey = { kind: 'forkable' }
   await w.pool.prewarm(RUN, never())
   // Another target: its idle standby goes with the universe, before anyone starts the next one.
   w.sim.origin = 'http://127.0.0.1:3001'
   const moved = { kind: 'unavailable', reason: 'template_retargeting' }
-  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), moved)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never(), FRESH_STATE)), moved)
   assert.deepEqual([w.sim.starts, w.sim.drops, w.containers.size], [2, 2, 0])
   // A fork a caller still holds keeps its universe; the next call after its dispose retires it.
-  const held = forkOf(await w.pool.fork(RUN, never()))
+  const held = forkOf(await w.pool.fork(RUN, never(), FRESH_STATE))
   assert.equal(w.sim.starts, 3)
   w.sim.origin = 'http://127.0.0.1:3002'
-  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), moved)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never(), FRESH_STATE)), moved)
   assert.deepEqual([w.sim.drops, w.containers.size], [2, 1])
   await held.dispose()
-  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), moved)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never(), FRESH_STATE)), moved)
   assert.equal(w.sim.drops, 3)
 })
 
@@ -404,31 +400,47 @@ test('a retirement that fails still answers its caller, and the next disposeRun 
   const drifted = { kind: 'unavailable', reason: 'fork_primary_drifted' }
   w.sim.survey = { kind: 'unsettled', fault: 'fork_primary_drifted', detail: 'replaced' }
   w.sim.dropFailures = 1
-  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), drifted)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never(), FRESH_STATE)), drifted)
   await assert.rejects(w.pool.disposeRun(RUN), /S_0 drop refused/)
   await w.pool.disposeRun(RUN)
   // One left by a retirement is reported beside whatever the run started since leaves.
   w.sim.dropFailures = 2
-  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), drifted)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never(), FRESH_STATE)), drifted)
   w.sim.survey = { kind: 'forkable' }
   await w.pool.prewarm(RUN, never())
   await assert.rejects(w.pool.disposeRun(RUN), (error: AggregateError) => error.errors.length === 2)
   await w.pool.disposeAll()
 })
 
-test('an aborted caller gives the standby it had taken back to the run', async t => {
+test('an aborted caller leaves the boot it waited for to the run', async t => {
   const boot = gated(t)
   const w = world(t)
   w.sim.gate = boot.promise
   const ready = w.pool.prewarm(RUN, never())
   const caller = new AbortController()
-  const claimed = assert.rejects(w.pool.fork(RUN, caller.signal), /caller left/)
+  const claimed = assert.rejects(w.pool.fork(RUN, caller.signal, FRESH_STATE), /caller left/)
   await settle()
   caller.abort(new Error('caller left'))
   await claimed
   boot.resolve()
   assert.deepEqual(await ready, { kind: 'ready' })
-  assert.equal(forkOf(await w.pool.fork(RUN, never())).forkId, 'kovo-lab-fork-1')
+  assert.equal(forkOf(await w.pool.fork(RUN, never(), FRESH_STATE)).forkId, 'kovo-lab-fork-1')
+})
+
+test('a fork whose caller left mid hand-over is torn down, never handed to anyone else', async t => {
+  const readmit = gated(t)
+  const w = world(t)
+  assert.deepEqual(await w.pool.prewarm(RUN, never()), { kind: 'ready' })
+  w.sim.readmitGate = readmit.promise
+  const caller = new AbortController()
+  const claimed = assert.rejects(w.pool.fork(RUN, caller.signal, FRESH_STATE), /caller left/)
+  await settle()
+  caller.abort(new Error('caller left'))
+  readmit.resolve()
+  await claimed
+  await settle()
+  assert.equal(w.containers.has('kovo-lab-fork-1'), false)
+  assert.notEqual(forkOf(await w.pool.fork(RUN, never(), FRESH_STATE)).forkId, 'kovo-lab-fork-1')
 })
 
 test('a failed standby launch is retried once cold by the caller that waited for it', async t => {
@@ -437,7 +449,7 @@ test('a failed standby launch is retried once cold by the caller that waited for
   w.sim.gate = boot.promise
   w.sim.failLaunches = 1
   void w.pool.prewarm(RUN, never()).catch(() => undefined)
-  const waiting = w.pool.fork(RUN, never())
+  const waiting = w.pool.fork(RUN, never(), FRESH_STATE)
   await settle()
   boot.resolve()
   assert.equal(forkOf(await waiting).forkId, 'kovo-lab-fork-2')
@@ -491,7 +503,7 @@ test('randomized interleavings: no dead hand-over, no early removal, no second s
     const held: Fork[] = []
     const pending: Promise<void>[] = []
     const checkout = async (signal: AbortSignal): Promise<void> => {
-      const outcome = await pool.fork(RUN, signal)
+      const outcome = await pool.fork(RUN, signal, FRESH_STATE)
       if (outcome.kind !== 'forked') return
       const { fork } = outcome
       delivered += 1

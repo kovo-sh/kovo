@@ -17,6 +17,7 @@ import {
   isForkRun,
   nameOfRun,
 } from './helpers/attach-fork-primary-engine.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
 const forkOf = (outcome: LabForkOutcome) =>
@@ -47,12 +48,12 @@ async function refusingStack(t: TestContext, ...refused: Step[]) {
 
 test('one proxy serves every fork of the run, and a dead one is replaced by the next launch', async t => {
   const h = await refusingStack(t)
-  const first = forkOf(await h.port.fork(SIGNAL()))
-  forkOf(await h.port.fork(SIGNAL()))
+  const first = forkOf(await h.port.fork(SIGNAL(), FRESH_STATE))
+  forkOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   assert.equal(h.ingress.proxies.length, 1)
   await h.ingress.kill(nameOfRun(h.ingress.proxies[0] ?? []))
   await assert.rejects(fetch(first.origin), 'nothing is behind the dead proxy')
-  const third = forkOf(await h.port.fork(SIGNAL()))
+  const third = forkOf(await h.port.fork(SIGNAL(), FRESH_STATE))
   assert.equal(h.ingress.proxies.length, 2)
   assert.equal(h.ingress.holders.size, 1, 'the dead proxy went with its bridge')
   assert.equal((await fetch(third.origin)).status, 200)
@@ -66,7 +67,7 @@ for (const [what, step] of [
 ] as const)
   test(`disposeRun reports a refused removal of ${what}, and the next one finishes it`, async t => {
     const h = await refusingStack(t)
-    await forkOf(await h.port.fork(SIGNAL())).dispose()
+    await forkOf(await h.port.fork(SIGNAL(), FRESH_STATE)).dispose()
     h.refused.push(step)
     await assert.rejects(h.router.disposeRun(ATTACH_RUN), /engine refused|was not removed/)
     assert.notEqual(readLabRunRecord(h.stateDir, ATTACH_RUN), null, 'what is left stays claimed')
@@ -80,7 +81,7 @@ for (const [what, step] of [
 
 test('a failed launch whose clone cannot be removed is finished by disposeRun', async t => {
   const h = await refusingStack(t, isForkRun, removes('volume', 'kovo-lab-'))
-  await assert.rejects(h.port.fork(SIGNAL()), /launch and teardown both failed/)
+  await assert.rejects(h.port.fork(SIGNAL(), FRESH_STATE), /launch and teardown both failed/)
   assert.ok(h.pg.volumes.length > h.pg.removedVolumes.length, 'the launch left a clone')
   h.refused.length = 0
   await h.router.disposeRun(ATTACH_RUN)

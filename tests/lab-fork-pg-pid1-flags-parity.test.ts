@@ -22,6 +22,7 @@ import type {
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { MARIADB_ADAPTER, MYSQL_ADAPTER } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { mysqlForkEngine, S0_OWN_ARGS } from './helpers/mysql-fork-server-engine.ts'
 import {
   flagValues,
@@ -104,7 +105,7 @@ async function cloneAndInit(
   const signal = AbortSignal.timeout(5_000)
   const inspected = { live, networkName: NETWORK, fronts: () => [], signal }
   const spec = await inspectClonedServerSpec(adapter, exec, inspected)
-  const io = { docker, exec, supervisor }
+  const io = hostForkIo({ docker, exec, supervisor })
   await freezeServerS0(adapter, io, { runId: 'run-pid1', spec, identities: [live], signal })
   const [init] = scripted.inits
   assert.ok(init, 'the S_0 init container ran')

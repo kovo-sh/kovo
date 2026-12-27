@@ -22,7 +22,6 @@ import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -30,6 +29,7 @@ import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -133,7 +133,7 @@ function harness(t: TestContext, engine: ReturnType<typeof fakeEngine>, healthTi
     stateDir,
     ownerPid: process.pid,
   })
-  const router = new AttachLabForks({
+  const router = hostAttachForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker: engine.docker,
@@ -180,7 +180,7 @@ async function health(t: TestContext, status: number): Promise<number> {
 test("attach fork clones every writable app volume and bind with the primary's access, preserves every tmpfs", async t => {
   const engine = fakeEngine(t, await health(t, 200))
   const h = harness(t, engine, 3_000)
-  const outcome = await h.router.portFor('run-rw', ORIGIN).fork(AbortSignal.timeout(4_000))
+  const outcome = await h.router.portFor('run-rw', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE)
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   const run = forkRunOf(engine.calls)
@@ -246,7 +246,7 @@ test('a fork container that exits while booting fails fast (30s window) with its
   const h = harness(t, engine, 30_000)
   const startedAt = Date.now()
   await assert.rejects(
-    h.router.portFor('run-exit', ORIGIN).fork(AbortSignal.timeout(10_000)),
+    h.router.portFor('run-exit', ORIGIN).fork(AbortSignal.timeout(10_000), FRESH_STATE),
     err => {
       assert.ok(err instanceof Error)
       assert.match(err.message, /stopped before its health check passed/)
@@ -286,7 +286,7 @@ test('a failed fork `docker run` reaps every cloned app volume', async t => {
   const engine = fakeEngine(t, await health(t, 200), { failRun: true })
   const h = harness(t, engine, 3_000)
   await assert.rejects(
-    h.router.portFor('run-fail', ORIGIN).fork(AbortSignal.timeout(4_000)),
+    h.router.portFor('run-fail', ORIGIN).fork(AbortSignal.timeout(4_000), FRESH_STATE),
     /run failed/,
   )
   const { name: clone } = appCloneOf(engine.calls, 'app-a_var')

@@ -25,7 +25,7 @@ import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
-import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
 
 type Handler = (
   req: IncomingMessage,
@@ -66,7 +66,7 @@ function appForkPort(t: Pick<TestContext, 'after'>, app: () => Handler) {
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
       const server = await listen(t, app())
       ledger.checkouts.push(forkId)
@@ -93,7 +93,7 @@ function appForkPort(t: Pick<TestContext, 'after'>, app: () => Handler) {
           dispose,
         ),
       }
-    },
+    }),
   }
   return { port, ledger }
 }

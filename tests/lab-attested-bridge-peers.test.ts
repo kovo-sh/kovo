@@ -18,13 +18,7 @@ import { after, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
-import {
-  freezeServerS0,
-  inspectClonedServerSpec,
-  type ForkLedger,
-  startForkIsolation,
-  stopForkIsolation,
-} from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { freezeServerS0, inspectClonedServerSpec, type ForkLedger, startForkIsolation, stopForkIsolation, hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import {
@@ -111,11 +105,11 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
     },
     readSession: HERMETIC_READS,
   }
-  const io = {
+  const io = hostForkIo({
     docker,
     exec,
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-  }
+  })
   const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, {
     live: LIVE,
     networkName: LIVE_NET,

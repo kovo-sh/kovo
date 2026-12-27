@@ -25,13 +25,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
-import {
-  testForkSizing,
-  FORK_IDLE,
-  NO_FORK_DB,
-  FRESH_FORK_POD,
-  pooledLaunch,
-} from './helpers/fork-db-ports.ts'
+import { testForkSizing, FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD, pooledLaunch, FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -193,6 +187,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
       exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: 'template' }),
+      gradeOf: () => 'independent_boot',
       sizing: testForkSizing(),
       launch: async () => {
         const at = ++count.launches
@@ -221,7 +216,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
   const claimWarming = async (h: ReturnType<typeof runState>) => {
     const prewarmed = h.state.prewarm(RUN, new AbortController().signal).catch(() => 'failed')
     while (h.count.launches === 0) await settle()
-    const claimed = h.state.fork(RUN, SIGNAL())
+    const claimed = h.state.fork(RUN, SIGNAL(), FRESH_STATE)
     await settle()
     assert.equal(h.count.launches, 1, 'the caller claimed the warming standby')
     h.gate.resolve()

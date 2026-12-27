@@ -9,6 +9,7 @@ import test, { describe } from 'node:test'
 import type { S0Reading } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { attached, DB, RUN, STATELESS, stackOf, WEB, WORKER } from './helpers/attached-stack.ts'
 import type { ShimContainer, ShimTopology } from './helpers/sealed-egress-docker-shim.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const NO_DB = 'attached stack has no attested forkable database'
 const REFUSED = { kind: 'unavailable', reason: 'attach_databaseless_settled', detail: NO_DB }
@@ -26,14 +27,14 @@ describe('settled "no database" of an attached stack', { concurrency: true }, ()
     const h = attached(t, STATELESS)
     assertNoDb(await h.port.forkability(t.signal))
     assertNoDb(await h.port.forkability(t.signal))
-    assert.deepEqual(await h.port.fork(t.signal), REFUSED)
+    assert.deepEqual(await h.port.fork(t.signal, FRESH_STATE), REFUSED)
     const verbs = new Set(h.shim.calls().map(([verb]) => verb))
     assert.deepEqual([...verbs].sort(), ['inspect', 'ps'], 'the engine is only read')
   })
 
   test('an unchanged topology is discovered once, however many forks ask', async t => {
     const h = attached(t, STATELESS)
-    for (let i = 0; i < 6; i += 1) assert.deepEqual(await h.port.fork(t.signal), REFUSED)
+    for (let i = 0; i < 6; i += 1) assert.deepEqual(await h.port.fork(t.signal, FRESH_STATE), REFUSED)
     assertNoDb(await h.port.forkability(t.signal))
     assert.equal(h.state.discoveries, 1)
     // Neither the engine's listing order nor a container of another stack is a change of this one.

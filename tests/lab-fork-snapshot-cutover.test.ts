@@ -1,0 +1,385 @@
+/**
+ * Snapshot-fork cutover (`$0`, no Docker, no KVM): which boot serves which round.
+ *
+ * Real prove host, broker, kernel, run binding, attach router, launch queue, clone gates and guest DB executor over a
+ * real SQLite file and loopback apps. The scripted edges are the container CLI and the two VM operations
+ * (`SnapshotEngine`), whose clones answer from an app of their own.
+ *
+ *   (1) `kvm_snapshot`: explore rounds and Round 1 wake clones of one capture, Round 2 boots containers of its own;
+ *   (2) `cold_docker_only`: the same proof confirms with no VM call at all, and explore reuse is reported as zero;
+ *   (3) a checkout is matched to the grade it asked for, whatever else is ready;
+ *   (4) a refused capture, restore or gate turns the run cold, once, and leaves nothing;
+ *   (5) a fork's databases are read on the engine that runs them.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import type { RequestListener } from 'node:http'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { describe, it, type TestContext } from 'node:test'
+import type { ForkNeed } from '../src/server/core/ports/fork-entropy.ts'
+import { labForkDbSnapshots, runForkUniverseBinding } from '../src/server/orchestration/run-fork-prewarm.ts'
+import type { LabUniverseMembers } from '../src/server/runtime/lab/lab-runner-types.ts'
+import type { LaunchedForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
+import { vmGuestDockerRunner } from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
+import { attestCleanS0Heap, attestCloneGates } from '../src/server/runtime/lab/vm/vm-clone-gates.ts'
+import type { CloneGatesReceipt } from '../src/server/runtime/lab/vm/vm-clone-gates.ts'
+import type { VmGuestEngine } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
+import type {
+  EligibleRun,
+  ForkSnapshots,
+  SnapshotEngine,
+  SnapshotPlan,
+} from '../src/server/runtime/lab/lab-fork-snapshot.ts'
+import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { attachedSqliteLab, NOTHING } from './helpers/attached-sqlite-lab.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+const RUN = 'run-snapshot-cutover'
+const ROUND_TWO = { kind: 'independent_boot', why: 'round_two' } as const
+const signal = (): AbortSignal => AbortSignal.timeout(10_000)
+
+function published(t: TestContext, name: string): Record<string, unknown>[] {
+  const seen: Record<string, unknown>[] = []
+  const on = (message: unknown): void => void seen.push(message as Record<string, unknown>)
+  subscribe(name, on)
+  t.after(() => void unsubscribe(name, on))
+  return seen
+}
+
+const SESSIONS: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
+const PERSONAS = {
+  member_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' },
+  owner_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'member' },
+}
+
+/** `app-a`: hands its item ids out in sequence and serves an item to whoever knows its id. */
+function sequentialApp(): RequestListener {
+  const items = new Map<string, string>()
+  return (req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (chunk: Buffer) => chunks.push(chunk))
+    req.on('end', () => {
+      const answer = (status: number, body: unknown): void =>
+        void res
+          .writeHead(status, { 'content-type': 'application/json' })
+          .end(JSON.stringify(body))
+      if (SESSIONS[String(req.headers['x-session'] ?? '')] === undefined)
+        return answer(401, { error: 'unauthorized' })
+      if (req.method === 'POST') {
+        const { name = '' } = JSON.parse(Buffer.concat(chunks).toString() || '{}') as {
+          name?: string
+        }
+        const id = String(773_000_001 + items.size)
+        items.set(id, name)
+        return answer(201, { id, name })
+      }
+      const id = (req.url ?? '').split('/').at(-1) ?? ''
+      const name = items.get(id)
+      return name === undefined ? answer(404, { error: 'not_found' }) : answer(200, { id, name })
+    })
+  }
+}
+
+type Fault = 'none' | 'capture' | 'restore' | 'gate'
+
+/** A host that snapshots `app-a`, its guest engines a `docker` shim that logs which socket each client dialed. */
+function kvmHost(t: TestContext, fault: Fault = 'none') {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-cutover-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'pod.sqlite')
+  const db = new DatabaseSync(file)
+  db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 's0')")
+  db.close()
+  const bin = join(dir, 'bin')
+  const log = join(dir, 'dialed')
+  mkdirSync(bin)
+  writeFileSync(log, '')
+  writeFileSync(
+    join(bin, 'docker'),
+    `#!/bin/sh\necho "$DOCKER_HOST" >> '${log}'\n` +
+      'while [ $# -gt 0 ]; do case "$1" in sqlite3|python3) break;; esac; shift; done\n' +
+      '[ "$1" = python3 ] || { echo "no such client" >&2; exit 127; }\nexec "$@"\n',
+    { mode: 0o755 },
+  )
+  const pod: LabUniverseMembers = [{ engine: 'sqlite', container: 'guest-app', file }]
+  const calls = { eligible: 0, captured: 0, restored: 0, bindings: [] as unknown[] }
+  const live = { clones: new Set<string>(), templates: 0 }
+  const socketOf = (cloneId: string): string => `/run/kovo/${cloneId}/docker.sock`
+
+  const guestEngine = (cloneId: string, lifetime: AbortSignal): VmGuestEngine => ({
+    endpoint: { kind: 'guest', cloneId, engineSocketPath: socketOf(cloneId) },
+    docker: vmGuestDockerRunner(async () => '/guest-app\trunning\n', cloneId),
+    env: {
+      ...process.env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+      DOCKER_HOST: `unix://${socketOf(cloneId)}`,
+    },
+    lifetime,
+  })
+
+  const vmstateSha256 = 'a'.repeat(64)
+  const engine: SnapshotEngine = {
+    capture: async input => {
+      calls.captured += 1
+      if (fault === 'capture') return { kind: 'cold_docker_only', detail: 'scripted capture refusal' }
+      const up = new AbortController()
+      const { frozenDbDigest } = await input.bringUpS0(
+        guestEngine('template', up.signal),
+        input.signal,
+      )
+      up.abort(new Error('captured'))
+      live.templates += 1
+      const digest = 'b'.repeat(64)
+      return {
+        kind: 'captured',
+        template: {
+          ...{ dir, guest: input.guest, ramBytes: 1024 ** 3, seals: { ram: 'r', disk: 'd' } },
+          identity: {
+            ...{ templateId: 'template-app-a', templateGenId: randomUUID(), vmstateSha256 },
+            ...{ s0Epoch: input.s0Epoch, frozenDbDigest, topologyDigest: digest },
+            ...{ templateRamSha256: digest, templateDiskSha256: digest },
+          },
+        },
+        dispose: async () => void (live.templates -= 1),
+      }
+    },
+    restore: async ({ forkId, template: { identity }, binding }) => {
+      calls.restored += 1
+      calls.bindings.push(binding)
+      if (fault === 'restore') return { kind: 'cold_docker_only', detail: 'scripted restore refusal' }
+      live.clones.add(forkId)
+      const up = new AbortController()
+      const app = await listenDisposable(t, sequentialApp())
+      const cloneGenId = randomUUID()
+      const base = {
+        ...{ forkId, process: { pid: process.pid, vmToken: 'none' } },
+        dispose: async () => {
+          up.abort(new Error('clone ended'))
+          live.clones.delete(forkId)
+        },
+      }
+      const serving = (gates: CloneGatesReceipt) => ({
+        ...{ ...base, phase: 'serving' as const, gates, engine: guestEngine(forkId, up.signal) },
+        appOrigin: app.origin,
+        entropy: {
+          ...{ kind: 'template_clone' as const, templateId: identity.templateId },
+          ...{ cloneId: forkId, vmgenidUuid: gates.cloneGenId },
+        },
+        heap: attestCleanS0Heap({ kind: 'snapshot_clone', gates }),
+      })
+      const gate = async () => {
+        const gates = attestCloneGates({
+          ...{ template: identity, restoredVmstateSha256: vmstateSha256, cloneGenId },
+          // The refused gate is the real one: a guest that still sees its template's generation.
+          guestGenId: fault === 'gate' ? identity.templateGenId : cloneGenId,
+          clock: { hostBeforeNs: 1_000_000n, guestRealtimeNs: 1_500_000n, hostAfterNs: 2_000_000n },
+        })
+        return { ...base, phase: 'gated' as const, gates, serve: async () => serving(gates) }
+      }
+      return { kind: 'restored', clone: { ...base, phase: 'restored_paused', gate } }
+    },
+  }
+  const plan: SnapshotPlan = {
+    kind: 'kvm_snapshot',
+    host: {
+      ...{ kind: 'kvm_snapshot', firmwareDir: dir },
+      ...{ qemu: { argv: [], env: {} }, qemuImg: { argv: [], env: {} } },
+      ...{ socat: { argv: [], env: {} }, guestImage: { path: file, sha256: vmstateSha256 } },
+    },
+    ...{ scratchBaseDir: dir, socketBaseDir: dir, env: {} },
+    relayed: {} as SnapshotPlan['relayed'],
+    pod: {
+      guest: {
+        ...{ shape: { cpus: 1, memoryMiB: 1024 }, agentPort: 7000, appPort: 8080 },
+        agentKey: Buffer.alloc(32),
+      },
+      ...{ images: ['app-a:1'], containers: ['guest-app'], connections: pod },
+      start: async () => {},
+    },
+  }
+  const snapshots: ForkSnapshots = {
+    engine,
+    eligibilityOf: async ({ key }): Promise<EligibleRun> => {
+      calls.eligible += 1
+      return { kind: 'eligible', key, plan }
+    },
+  }
+  const dialed = (): string[] => readFileSync(log, 'utf8').split('\n').filter(Boolean)
+  return { snapshots, calls, live, dialed, socketOf }
+}
+
+/** `cold_docker_only` as this host's own probe answers it, over VM operations that must not run. */
+function coldHost() {
+  const calls = { vm: 0 }
+  const refuse = async (): Promise<never> => {
+    calls.vm += 1
+    throw new Error('a cold-Docker host started a VM')
+  }
+  const snapshots: ForkSnapshots = {
+    engine: { capture: refuse, restore: refuse },
+    eligibilityOf: async () => ({ kind: 'cold_docker_only', detail: 'kvm_absent: /dev/kvm' }),
+  }
+  return { snapshots, calls }
+}
+
+/** The run's real prove host over the real attach router, bound as a live session binds it. */
+async function proveLab(t: TestContext, snapshots: ForkSnapshots) {
+  const lab = await attachedSqliteLab(t, RUN, sequentialApp(), snapshots)
+  const universe = runForkUniverseBinding(
+    { forkPortFor: () => lab.port },
+    ...([RUN, { kind: 'lab' }, labForkDbSnapshots] as const),
+  )
+  const forkUniverse = universe.kind === 'bound' ? universe : assert.fail(universe.kind)
+  const rt = await createSeamScanRuntime({ target: lab.origin, personas: PERSONAS, forkUniverse })
+  t.after(() => rt.dispose())
+  const mode = resolveOracleRoute('tenancy_handle_squat')?.spec.modes.find(
+    m => m.mode === 'sequential_prediction',
+  )
+  const prove = () =>
+    rt.kernel.runProofScript({
+      ...{ oracle: 'tenancy_handle_squat', mode: 'sequential_prediction' },
+      script: mode?.exampleScript ?? assert.fail('registry mode sequential_prediction'),
+    })
+  const explore = () =>
+    rt.kernel.runExploreScript({
+      script: `return (await kovo.http('member_a', 'POST /fixture-a/items', { json: {} })).status`,
+    })
+  const count = (name: string): number | undefined => rt.counters()[`coding_prove.fork.${name}`]
+  return { lab, prove, explore, count }
+}
+
+describe('a kvm_snapshot host', () => {
+  it('serves explore and Round 1 from one capture, and decides Round 2 on an independent boot', async t => {
+    const kvm = kvmHost(t)
+    const served = published(t, 'lab.fork.snapshot_cold_docker_only')
+    const { lab, prove, explore, count } = await proveLab(t, kvm.snapshots)
+    for (let round = 0; round < 2; round += 1) assert.equal((await explore()).ok, true)
+    const out = await prove()
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.round, 2)
+    assert.equal(count('r1_snapshot_clone'), 1)
+    assert.equal(count('r2_independent_boot'), 1)
+    assert.equal(count('explore_checked_out'), 2)
+    assert.equal(count('explore_reused'), undefined, 'a clone costs no boot to account for')
+    assert.equal(kvm.calls.captured, 1)
+    assert.ok(kvm.calls.restored >= 3, 'every explore round and Round 1 woke a clone of its own')
+    assert.equal(new Set(kvm.calls.bindings.map(b => JSON.stringify(b))).size, 1)
+    assert.deepEqual(served, [])
+    await lab.router.disposeRun(RUN)
+    assert.deepEqual(lab.leaks(), NOTHING)
+    assert.deepEqual([kvm.live.clones.size, kvm.live.templates], [0, 0])
+  })
+
+  it('matches each checkout to the grade it asked for, however many clones are ready', async t => {
+    const kvm = kvmHost(t)
+    const lab = await attachedSqliteLab(t, RUN, sequentialApp(), kvm.snapshots)
+    assert.deepEqual(await lab.port.prewarm(signal()), { kind: 'ready' })
+    const needs: ForkNeed[] = [ROUND_TWO, FRESH_STATE, ROUND_TWO, FRESH_STATE, FRESH_STATE]
+    const forks = await Promise.all(
+      needs.map(async need => {
+        const out = await lab.port.fork(signal(), need)
+        return out.kind === 'forked' ? out.fork : assert.fail(JSON.stringify(out))
+      }),
+    )
+    assert.deepEqual(
+      forks.map(fork => fork.entropy.kind),
+      needs.map(need => (need.kind === 'fresh_state' ? 'template_clone' : 'independent_boot')),
+    )
+    assert.deepEqual(
+      forks.map(({ heap }) => [heap.heapEpoch, heap.origin.kind]),
+      needs.map(need => [0, need.kind === 'fresh_state' ? 'snapshot_clone' : 'independent_boot']),
+    )
+    assert.equal(new Set(forks.map(fork => fork.forkId)).size, needs.length)
+  })
+
+  it("reads each fork's databases on the engine that runs them", async t => {
+    const kvm = kvmHost(t)
+    const queries = published(t, 'lab.fork.vm_guest_db_queries')
+    const lab = await attachedSqliteLab(t, RUN, sequentialApp(), kvm.snapshots)
+    const open = async (need: ForkNeed) => {
+      const out = await lab.port.fork(signal(), need)
+      return out.kind === 'forked' ? out.fork : assert.fail(JSON.stringify(out))
+    }
+    const [clone, boot] = [await open(FRESH_STATE), await open(ROUND_TWO)]
+    assert.equal(boot.dbExecutor.endpoint.kind, 'host')
+    assert.deepEqual(clone.dbExecutor.endpoint, {
+      ...{ kind: 'guest', cloneId: clone.forkId, engineSocketPath: kvm.socketOf(clone.forkId) },
+    })
+    const port = labForkDbSnapshots(clone)
+    const read = port.kind === 'bound' ? await port.digestScope(signal()) : assert.fail(port.reason)
+    const [binding] = kvm.calls.bindings as { readonly frozenDbDigest: string }[]
+    assert.equal(read.kind === 'attested' && read.digest, binding?.frozenDbDigest)
+    assert.ok(queries.length > 0)
+    assert.deepEqual(new Set(queries.map(q => q.cloneId)), new Set([clone.forkId]))
+    assert.ok(kvm.dialed().includes(`unix://${kvm.socketOf(clone.forkId)}`))
+    const before = queries.length
+    labForkDbSnapshots(boot)
+    assert.equal(queries.length, before, 'a host fork reports no guest query')
+  })
+
+  for (const fault of ['capture', 'restore', 'gate'] as const)
+    it(`a refused ${fault} turns the run cold once, and leaves no VM`, async t => {
+      const kvm = kvmHost(t, fault)
+      const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
+      const lab = await attachedSqliteLab(t, RUN, sequentialApp(), kvm.snapshots)
+      for (let at = 0; at < 3; at += 1) {
+        const out = await lab.port.fork(signal(), FRESH_STATE)
+        assert.equal(out.kind === 'forked' && out.fork.entropy.kind, 'independent_boot')
+      }
+      assert.equal(cold.length, 1, JSON.stringify(cold))
+      assert.match(String(cold[0]?.detail), fault === 'gate' ? /generation_not_observed/ : /scripted/)
+      assert.equal(kvm.calls.captured, 1)
+      assert.equal(kvm.live.clones.size, 0)
+      const { restored } = kvm.calls
+      assert.equal((await lab.port.fork(signal(), FRESH_STATE)).kind, 'forked')
+      assert.equal(kvm.calls.restored, restored, 'a cold run asks for no clone again')
+      await lab.router.disposeRun(RUN)
+      assert.deepEqual(lab.leaks(), NOTHING)
+      assert.equal(kvm.live.templates, 0)
+    })
+})
+
+describe('a cold_docker_only host', () => {
+  it('confirms the same proof on container boots alone, and reports that no explore fork was reused', async t => {
+    const cold = coldHost()
+    const why = published(t, 'lab.fork.snapshot_cold_docker_only')
+    const { lab, prove, explore, count } = await proveLab(t, cold.snapshots)
+    for (let round = 0; round < 2; round += 1) assert.equal((await explore()).ok, true)
+    assert.equal(count('explore_checked_out'), 2)
+    assert.equal(count('explore_reused'), 0, 'reported, and zero')
+    const out = await prove()
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(count('r1_snapshot_clone'), undefined)
+    assert.equal(count('r2_independent_boot'), 1)
+    assert.equal(cold.calls.vm, 0, 'no VM was started, or tried')
+    assert.deepEqual(why, [{ by: 1, runId: RUN, detail: 'kvm_absent: /dev/kvm' }])
+    await lab.router.disposeRun(RUN)
+    assert.deepEqual(lab.leaks(), NOTHING)
+  })
+
+  it('hands out no heap a round dialed: a dirty one does not compile', async t => {
+    const lab = await attachedSqliteLab(t, RUN, sequentialApp(), coldHost().snapshots)
+    const heaps = await Promise.all(
+      [FRESH_STATE, ROUND_TWO, FRESH_STATE].map(async need => {
+        const out = await lab.port.fork(signal(), need)
+        return out.kind === 'forked' ? out.fork.heap : assert.fail(JSON.stringify(out))
+      }),
+    )
+    const boots = heaps.map(({ heapEpoch, origin }) => {
+      assert.equal(heapEpoch, 0)
+      return origin.kind === 'independent_boot' ? origin.boot.bootId : assert.fail(origin.kind)
+    })
+    assert.equal(new Set(boots).size, boots.length)
+    // @ts-expect-error a heap is clean by the evidence its attestation carries, never by its label
+    const forged: LaunchedForkUniverse['heap'] = { kind: 'clean_s0_heap', heapEpoch: 0 }
+    // @ts-expect-error no epoch past zero is ever handed out
+    const dirty: LaunchedForkUniverse['heap']['heapEpoch'] = 1
+    assert.ok([forged, dirty].every(Boolean))
+  })
+})

@@ -29,7 +29,6 @@ import {
   runEngineArgv,
 } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import {
   inspectClonedServerSpec,
   type ForkLedger,
@@ -37,7 +36,6 @@ import {
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import {
-  bootedLabForks,
   type LabForkTemplate,
 } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import {
@@ -54,8 +52,10 @@ import {
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const RUN = 'run-p34'
 const NETWORK = 'app-a_default'
@@ -181,7 +181,7 @@ async function attached(t: TestContext, gone: readonly string[]) {
     return ''
   })
   const { docker } = withForkIngress(fromTest(t), engineCli, loopbackApp(port))
-  const router = new AttachLabForks({
+  const router = hostAttachForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -194,7 +194,7 @@ async function attached(t: TestContext, gone: readonly string[]) {
     env: {},
   })
   t.after(() => router.disposeAll())
-  const outcome = await router.portFor(RUN, 'http://127.0.0.1:18080').fork(signal())
+  const outcome = await router.portFor(RUN, 'http://127.0.0.1:18080').fork(signal(), FRESH_STATE)
   return { outcome, cloned: b.cloned }
 }
 
@@ -250,7 +250,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const router = bootedLabForks({
+  const router = hostBootedForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -264,7 +264,7 @@ async function booted(t: TestContext, gone: readonly string[]) {
     fsSentinelFor: () => undefined,
   })
   t.after(() => router.disposeAll())
-  return { outcome: await router.portFor(RUN).fork(signal()), cloned: b.cloned }
+  return { outcome: await router.portFor(RUN).fork(signal(), FRESH_STATE), cloned: b.cloned }
 }
 
 /** Whether a clone of `liveFile`'s volume at `dataDir` survives `cp` naming `gone` as vanished. */
@@ -344,7 +344,7 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
     const resolver = { kind: 'engine_internal' } as const
     const input = { runId: RUN, servers, peers: [], resolver, readyTimeoutMs: 3_000 }
     const ledger: ForkLedger = { runId: RUN, created: [] }
-    return startForkIsolation({ docker, exec, supervisor }, { ...input, signal: signal() }, ledger)
+    return startForkIsolation(hostForkIo({ docker, exec, supervisor }), { ...input, signal: signal() }, ledger)
   }
   assert.equal((await start([])).clones.length, 1, 'an undisturbed clone starts')
   for (const file of SIDECARS) await assert.rejects(start([file]), LabVolumeCloneError, file)

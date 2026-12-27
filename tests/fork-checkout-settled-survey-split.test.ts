@@ -18,6 +18,7 @@ import { readmitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 
 const RUN = 'run-survey-split'
 const NETWORK = 'app-a_default'
@@ -45,14 +46,14 @@ function lab(t: TestContext, surveys = 1) {
     assert.equal(argv[0], 'inspect', argv.join(' '))
     return JSON.stringify(argv.includes('--format') ? doc : [doc])
   }
-  const io = {
+  const io = hostForkIo({
     docker,
     exec: {
       run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
       readSession: HERMETIC_READS,
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-  }
+  })
   const mountCache = new LabForkMountCache()
   const settled: ForkCheckoutSettled[] = []
   const meter = new ForkBootMeter(liveHostRuntime, checkout => void settled.push(checkout))

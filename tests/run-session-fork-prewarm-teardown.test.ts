@@ -39,6 +39,7 @@ import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 /** `node proxy.cjs <proxy dir> <fork port>`: the attach proxy container's process. */
 const PROXY_PROCESS = `
@@ -128,7 +129,7 @@ if (a[0] === 'run' && a.includes('dev.kovo.role=attach-proxy')) {
 }
 if (fmt === '{{.Name}}\\t{{.State.Status}}')
   ok(a.slice(a.indexOf('--format') + 2).map(n => '/' + n + '\\trunning\\n').join(''))
-if (fmt.includes('.HostConfig.ReadonlyRootfs')) ok('[true,[],"c1","2026-01-01T00:00:00Z"]\\n')
+if (fmt.startsWith('[{{json .Id}},{{json .State.StartedAt}}')) ok('["c1","2026-01-01T00:00:00Z"]\\n')
 if (a[0] === 'exec' && a[1] === ID) {
   if (a[2] === 'od') ok(' 53 51 4c 69 74 65 20 66 6f 72 6d 61 74 20 33 00\\n')
   if (a[2] === 'sqlite3' && String(a.at(-1)).startsWith('VACUUM INTO ')) {
@@ -318,7 +319,11 @@ async function turnOneFork(h: Harness, session: RunSession) {
   assert.equal(session.forkUniverse.kind, 'bound')
   if (session.forkUniverse.kind !== 'bound') throw new Error('unbound fork universe')
   const before = h.calls().length
-  const outcome = await session.forkUniverse.port.fork(new AbortController().signal)
+  const outcome = await session.forkUniverse.port.fork(
+    new AbortController().signal,
+    'explore',
+    FRESH_STATE,
+  )
   const during = h.calls().slice(before)
   if (outcome.kind !== 'forked') return { kind: outcome.kind, reason: outcome.reason, during }
   const { containerName, forkId } = outcome.fork
@@ -505,7 +510,7 @@ test('no false ready: a prewarm that lands on unavailable emits fork_prewarm.una
         'fork_prewarm.unavailable',
       )
       if (session.forkUniverse.kind !== 'bound') throw new Error('unbound fork universe')
-      return session.forkUniverse.port.fork(new AbortController().signal)
+      return session.forkUniverse.port.fork(new AbortController().signal, 'explore', FRESH_STATE)
     }),
   )
   assert.deepEqual(turn, { kind: 'unavailable', reason: 'sqlite_root_owned' })

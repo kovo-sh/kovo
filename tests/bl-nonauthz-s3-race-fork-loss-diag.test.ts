@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { boundForkUniverse, pooledFork } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -51,7 +51,7 @@ function walletLab(t: TestContext, kind: Wallet) {
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
       const { origin } = await listenWallet(t, kind)
       const containerName = `kovo-lab-fork-${forkId}`
@@ -71,7 +71,7 @@ function walletLab(t: TestContext, kind: Wallet) {
           async () => {},
         ),
       }
-    },
+    }),
   }
   return boundForkUniverse(port)
 }

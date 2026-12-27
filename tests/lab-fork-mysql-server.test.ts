@@ -42,6 +42,7 @@ import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.t
 import { attestedShare } from './helpers/live-mount-share.ts'
 import { waitForContainerPort } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import {
   MYSQL_FORK_ENGINE_HOSTNAME,
   MYSQL_SHA2_HEX,
@@ -87,7 +88,7 @@ function harness(t: TestContext, engine: ReturnType<typeof mysqlForkEngine>) {
     readSession: HERMETIC_READS,
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  const io: ForkIo = { docker, exec, supervisor }
+  const io: ForkIo = hostForkIo({ docker, exec, supervisor })
   return { io, exec, calls, stateDir }
 }
 
@@ -109,17 +110,20 @@ async function freeze(
   })
   const h = harness(t, engine)
   const staged = new Map<string, string>()
-  const docker = h.io.docker
+  const { docker } = h.io.pod
   // Read every staged file while the init container "runs" (the core removes the staging dir afterwards).
   const io: ForkIo = {
     ...h.io,
-    docker: async (args, signal, role) => {
+    pod: {
+      ...h.io.pod,
+      docker: async (args, signal, role) => {
       if (args[0] === 'run' && nameOf(args).startsWith('kovo-lab-mys0init-'))
         for (const bind of flagValues(args, '--mount').filter(m => m.startsWith('type=bind'))) {
           const fields = Object.fromEntries(bind.split(',').map(f => f.split('=')))
           staged.set(String(fields.target), readFileSync(String(fields.source), 'utf8'))
         }
       return docker(args, signal, role)
+    },
     },
   }
   const [live] = identities

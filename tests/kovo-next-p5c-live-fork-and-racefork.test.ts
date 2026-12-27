@@ -14,9 +14,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { describe, it, type TestContext } from 'node:test'
+import { describe, it } from 'node:test'
 import {
   brokerForkDialOf,
   forkDialedWire,
@@ -24,10 +22,7 @@ import {
 import type { WireRequest } from '../src/server/boundary/transport/spi.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
-import type {
-  LabForkPort,
-  LabForkUniverse,
-} from '../src/server/runtime/lab/lab-fork-coordinator.ts'
+import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import {
   appendChainHop,
@@ -61,12 +56,11 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { boundForkUniverse } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, independentForks } from './helpers/fork-db-ports.ts'
 import {
   couponApp,
   couponForkPort,
   forkUniverseOf,
-  json,
   listen,
   MEMBER,
   RACE_TWINS,
@@ -203,9 +197,9 @@ describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel
       let calls = 0
       const flaky: LabForkPort = {
         ...port,
-        fork: async signal => {
+        fork: async (signal, need) => {
           if (lab === 'checkout_throws') throw new Error('container start failed')
-          if (++calls === 1) return port.fork(signal)
+          if (++calls === 1) return port.fork(signal, need)
           return { kind: 'unavailable', reason: 'run_disposed' }
         },
       }
@@ -265,7 +259,7 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
-    fork: async () => {
+    fork: independentForks(async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
       universes.set(forkId, { issued: [], hits: [] })
       forks.checkouts.push(forkId)
@@ -274,7 +268,7 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
         kind: 'forked',
         fork: forkUniverseOf(forkId, origin, async () => void forks.disposed.push(forkId)),
       }
-    },
+    }),
   }
   let seq = 0
   const counters: string[] = []

@@ -51,6 +51,7 @@ import {
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
@@ -111,7 +112,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   }
   const stateDir = scratchDir(t, 'kfpi-')
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  const io: ForkIo = { docker, exec, supervisor }
+  const io: ForkIo = hostForkIo({ docker, exec, supervisor })
   const live: PgLiveConnection = {
     engine: 'postgres',
     container: 'app-a-db-1',
@@ -300,7 +301,7 @@ test(
       run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
       readSession: HERMETIC_READS,
     }
-    const io: ForkIo = { docker, exec, supervisor }
+    const io: ForkIo = hostForkIo({ docker, exec, supervisor })
     const live: PgLiveConnection = {
       engine: 'postgres',
       container: liveDb,

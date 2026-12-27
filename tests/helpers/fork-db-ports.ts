@@ -4,11 +4,13 @@
  * the prove host through the production run binding ({@link boundForkUniverse}), exactly as a live run session's does.
  */
 import { independentBootOf } from '../../src/server/core/ports/fork-entropy.ts'
+import type { ForkNeed } from '../../src/server/core/ports/fork-entropy.ts'
 import { resolveLabForkStandbyDepth } from '../../src/server/run-safety-budgets.ts'
 import type { LabForkStandbySizing } from '../../src/server/run-safety-budgets.ts'
 import { runForkUniverseBinding } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { ForkDbSnapshotBinder } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type {
+  LabForkOutcome,
   LabForkPort,
   LabForkUniverse,
   LaunchedForkUniverse,
@@ -20,20 +22,19 @@ import type {
   ForkVitality,
   PoolLaunchOutcome,
 } from '../../src/server/runtime/lab/lab-fork-pool-types.ts'
-import { CLEAN_S0_HEAP } from '../../src/server/runtime/lab/lab-fork-warm-pod.ts'
-import type { WarmPodResetPort } from '../../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import { AttachLabForks } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import type { AttachLabForkDeps } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
+import { bootedLabForks } from '../../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import type { BootedLabForkDeps } from '../../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import { hostForkIo } from '../../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import type { ForkSnapshots } from '../../src/server/runtime/lab/lab-fork-snapshot.ts'
+import { attestCleanS0Heap } from '../../src/server/runtime/lab/vm/vm-clone-gates.ts'
 import type { ProveDbSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 
 /** A fake fork's snapshot port: it holds no database the host can read (its DB brackets fail closed). */
 export const NO_FORK_DB: ProveDbSnapshotPort = Object.freeze({
   kind: 'unavailable',
   reason: 'test_fork_db_unbound',
-})
-
-/** A fake fork's reset port: nothing puts its state back, so a round that drifts it goes cold. */
-export const NO_WARM_RESET: WarmPodResetPort = Object.freeze({
-  kind: 'unbound',
-  reason: 'test_fork_reset_unbound',
 })
 
 /** A fake fork's entropy: an independent boot, as every container the host engine starts. */
@@ -43,13 +44,41 @@ export const OWN_BOOT = independentBootOf({
   startedAt: '2026-01-01T00:00:00Z',
 })
 
-/** A fake fork's pod facts: nobody dialed it, its app can persist nothing, and nothing puts its DB back. */
+/** A fake fork's pod facts: it booted on the host's engine, nobody dialed it, and it has no DB engine to reach. */
 export const FRESH_FORK_POD = Object.freeze({
-  warmReset: NO_WARM_RESET,
-  writeSurface: { rootfs: 'read_only', writableMounts: [], clonedMounts: [] },
-  heap: CLEAN_S0_HEAP,
+  heap: attestCleanS0Heap({ kind: 'independent_boot', boot: OWN_BOOT }),
   entropy: OWN_BOOT,
-} satisfies Pick<LaunchedForkUniverse, 'warmReset' | 'writeSurface' | 'heap' | 'entropy'>)
+  dbExecutor: {
+    endpoint: { kind: 'host' },
+    run: argv => Promise.reject(new Error(`test fork: no engine to run ${argv.join(' ')}`)),
+    readSession: { kind: 'startup_one_shot' },
+  },
+} satisfies Pick<LaunchedForkUniverse, 'heap' | 'entropy' | 'dbExecutor'>)
+
+/** What a checkout that needs no boot of its own asks for. */
+export const FRESH_STATE = { kind: 'fresh_state' } as const
+
+/** A host without VM snapshots: every fork boots its own containers. */
+export const COLD_DOCKER_ONLY: ForkSnapshots = Object.freeze({
+  engine: {
+    capture: () => Promise.reject(new Error('a cold-Docker host started a VM capture')),
+    restore: () => Promise.reject(new Error('a cold-Docker host started a VM clone')),
+  },
+  eligibilityOf: async () => ({ kind: 'cold_docker_only', detail: 'test host without KVM' }),
+} satisfies ForkSnapshots)
+
+/** A router's deps as a test spells them: one host engine, and no VM snapshots unless the test names some. */
+type HostDeps<D extends BootedLabForkDeps | AttachLabForkDeps> = Omit<
+  D,
+  'live' | 'pod' | 'snapshots'
+> &
+  Parameters<typeof hostForkIo>[0] & { readonly snapshots?: ForkSnapshots }
+
+export const hostBootedForks = ({ snapshots, ...deps }: HostDeps<BootedLabForkDeps>) =>
+  bootedLabForks({ ...deps, ...hostForkIo(deps), snapshots: snapshots ?? COLD_DOCKER_ONLY })
+
+export const hostAttachForks = ({ snapshots, ...deps }: HostDeps<AttachLabForkDeps>) =>
+  new AttachLabForks({ ...deps, ...hostForkIo(deps), snapshots: snapshots ?? COLD_DOCKER_ONLY })
 
 const GIB = 1024 ** 3
 
@@ -60,6 +89,7 @@ export const testForkSizing =
     _runId: string,
     _started: unknown,
     _key: unknown,
+    _grade: unknown,
     demand: ForkSupplyDemand,
   ): LabForkStandbySizing =>
     resolveLabForkStandbyDepth({
@@ -72,12 +102,10 @@ export const testForkSizing =
 /** A fake fork's vitality: its containers never die on their own. */
 export const FORK_ALIVE = async (): Promise<ForkVitality> => ({ kind: 'alive' })
 
-/** A fake fork as a cold checkout delivers it: always alive, and nobody ever needs its memory. */
+/** A fake fork as a cold checkout delivers it. */
 export const FORK_IDLE = Object.freeze({
   servedFrom: 'cold_launch',
-  isAlive: FORK_ALIVE,
-  markReclaimable: () => () => {},
-} satisfies Pick<LabForkUniverse, 'servedFrom' | 'isAlive' | 'markReclaimable'>)
+} satisfies Pick<LabForkUniverse, 'servedFrom'>)
 
 /**
  * A fake fork as its caller holds it: `launched` on the real fork lifetime, whose teardown is `dispose` (a throw
@@ -117,6 +145,16 @@ export function pooledLaunch(
   const universe = { ...launched, ...FRESH_FORK_POD }
   return { kind: 'launched', lease: { universe, readmit, vitality: FORK_ALIVE, lifetime } }
 }
+
+/** A fake port's `fork`: whatever it answers booted on its own, so it serves every need. */
+export const independentForks =
+  (open: (signal: AbortSignal) => Promise<LabForkOutcome>): LabForkPort['fork'] =>
+  async <N extends ForkNeed>(signal: AbortSignal, _need: N): Promise<LabForkOutcome<N>> => {
+    const out = await open(signal)
+    if (out.kind === 'forked' && out.fork.entropy.kind !== 'independent_boot')
+      throw new Error('test fork port: a clone cannot serve every need')
+    return out as LabForkOutcome<N>
+  }
 
 const noForkDb: ForkDbSnapshotBinder = () => NO_FORK_DB
 

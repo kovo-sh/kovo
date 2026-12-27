@@ -12,6 +12,7 @@ import { readAttachForkTemplate } from '../src/server/runtime/lab/lab-attach-for
 import { mirrorContainerQuotas } from '../src/server/runtime/lab/lab-runner-boot.ts'
 import { ATTACH_RUN, attachedStack, isForkRun } from './helpers/attach-fork-primary-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const MIB = 1024 ** 2
 const GIB = 1024 ** 3
@@ -90,7 +91,7 @@ async function forkOf(t: TestContext, hostConfig: object) {
         : answer(),
   })
   const { signal } = new AbortController()
-  const forked = await h.port.fork(signal)
+  const forked = await h.port.fork(signal, FRESH_STATE)
   assert.equal(forked.kind, 'forked', JSON.stringify(forked))
   await h.port.prewarm(signal)
   await h.router.disposeRun(ATTACH_RUN)

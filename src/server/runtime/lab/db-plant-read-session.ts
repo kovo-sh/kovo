@@ -13,8 +13,8 @@
  *   - a frame settles only whole: bytes past its sentinel, a raw NUL or invalid UTF-8 reject its query
  *     (`protocol_invalid`) and reset the slot, never a success first;
  *   - {@link drainReadSessions} ends the children of its scope and waits for their exit: every one before a fork's
- *     removal, the snapshot children alone before a warm reset (`DROP TABLE`, `TRUNCATE`). Only a transaction holds a
- *     lock between statements, so the idle ordinary client stays connected across the reset;
+ *     removal, the snapshot children alone (`snapshots`) where only a transaction's locks are in the way: the
+ *     idle ordinary client holds none between statements, so it stays connected;
  *   - the executor's `lifetimeSignal` (the run's lifetime) kills every session at once and refuses new ones, so warm
  *     snapshot restores (`DROP DATABASE`) never race a live client;
  *   - a read snapshot (`SqlClient.readSnapshot`) holds one read-only transaction open across its statements on a SECOND

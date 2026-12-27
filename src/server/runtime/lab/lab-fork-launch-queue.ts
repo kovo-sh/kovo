@@ -116,8 +116,7 @@ type SettledBoot<K extends ForkTemplateKey> = Omit<GradedBoot<K>, 'kind'> & {
 /** The grade a booted fork has, or a boot in flight was asked for. */
 const gradeOfFork = (
   fork: BootedFork<ForkTemplateKey, PooledUniverse> | GradedBoot<ForkTemplateKey>,
-): ForkEntropyGrade =>
-  fork.kind === 'launching' ? fork.grade : fork.lease.universe.entropy.kind
+): ForkEntropyGrade => (fork.kind === 'launching' ? fork.grade : fork.lease.universe.entropy.kind)
 
 /** {@link forksIn}, of one grade. */
 function gradedIn<K extends ForkTemplateKey, F extends PooledUniverse>(
@@ -334,7 +333,9 @@ export class LabForkLaunchQueue<
     const key = this.#engine.keyOf(runId)
     if (key === undefined) return
     // Round 2 needs an independent boot whatever serves the other rounds, so a run with a VM template stocks both.
-    const grades = new Set(STOCKED_NEEDS.map(need => this.#engine.gradeOf(runId, run.started, key, need)))
+    const grades = new Set(
+      STOCKED_NEEDS.map(need => this.#engine.gradeOf(runId, run.started, key, need)),
+    )
     for (const grade of grades) this.#bootStockOf(runId, run, key, grade)
   }
 
@@ -458,10 +459,7 @@ export class LabForkLaunchQueue<
         const booted = lease.universe.entropy.kind
         // A clone boot that fell back also paid for the failed clone: it is no measure of either grade.
         if (booted === boot.grade)
-          run.fastestBootMs.set(
-            booted,
-            Math.min(run.fastestBootMs.get(booted) ?? Infinity, bootMs),
-          )
+          run.fastestBootMs.set(booted, Math.min(run.fastestBootMs.get(booted) ?? Infinity, bootMs))
         run.gate = OPEN
       } else void this.#owner.discard(runId, run, lease)
     } else if (wanted) this.#bootFailed(runId, run, boot, outcome)

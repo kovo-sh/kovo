@@ -49,13 +49,13 @@ import {
   admitIsolatedFork,
   readableMountsOfArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import {
   DB_IMAGES,
   type DbImage,
   type EngineHarness,
   type EngineProbe,
   engineRun,
-  hardened,
   PG,
   probeEngines,
   requireReady,
@@ -593,7 +593,7 @@ for (const engine of TARGETS) {
       })
       const before = run.calls.length
       const admission = await admitIsolatedFork(
-        { docker: run.docker, exec: run.exec, supervisor },
+        hostForkIo({ docker: run.docker, exec: run.exec, supervisor }),
         {
           runId: run.runId,
           networkName: `${run.runId}-unused`,

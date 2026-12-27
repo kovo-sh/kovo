@@ -29,7 +29,7 @@ import {
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import {
   labFsSentinelPortOf,
-  type FreshForkUniverse,
+  type ProveForkUniverse,
   type ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -126,7 +126,7 @@ function labOf(t: T, ids: Ids, lab: Lab, sentinelRoot: string | null) {
       ...{ ...FRESH_FORK_POD, ...FORK_IDLE, dbSnapshots: NO_FORK_DB },
       entropy: cloned && labelled ? cloneOf(forkId) : OWN_BOOT,
       dispose: async () => void disposed.push(forkId),
-    } satisfies FreshForkUniverse
+    } satisfies ProveForkUniverse
     // The scripted edge vouches for its own grade, right or wrong.
     return { kind: 'forked' as const, fork: universe as ForkServing<N, typeof universe> }
   }
@@ -236,7 +236,7 @@ describe('Round 2 never decides on a template clone', () => {
       ...{ forkId: 'f1', origin: 'http://127.0.0.1:9', fsSentinel: { kind: 'not_armed' } },
       ...{ ...FRESH_FORK_POD, ...FORK_IDLE, dbSnapshots: NO_FORK_DB, entropy: cloneOf('c1') },
       dispose: async () => {},
-    } satisfies FreshForkUniverse
+    } satisfies ProveForkUniverse
     // @ts-expect-error a port that drops its `need` and answers any fork
     const careless: Fork = async () => ({ kind: 'forked', fork: universe })
     assert.ok([decisive, forged, served, explored, careless].every(Boolean))

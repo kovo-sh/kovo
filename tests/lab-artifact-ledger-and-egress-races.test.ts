@@ -40,6 +40,7 @@ import type {
   LabRunRecord,
   SupervisedTargetState,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href
@@ -283,7 +284,7 @@ describe('a fork bridge whose create was aborted', () => {
       }
       const lifetimeSignal = new AbortController().signal
       const exec = { run: async () => spawn(), readSession: { spawn, lifetimeSignal } }
-      const io = { docker, exec, supervisor: h.supervisor }
+      const io = hostForkIo({ docker, exec, supervisor: h.supervisor })
       const ledger: ForkLedger = { runId: RUN, created: [] }
       const launch = {
         runId: RUN,

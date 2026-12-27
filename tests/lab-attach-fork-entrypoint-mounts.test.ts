@@ -13,6 +13,7 @@ import {
   isForkRun,
 } from './helpers/attach-fork-primary-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 
@@ -49,7 +50,7 @@ async function forkOf(t: TestContext, config: object, mounts: readonly object[] 
       return JSON.stringify({ ...doc, Config: { ...doc.Config, ...config }, Mounts: mounts })
     },
   })
-  const outcome = await h.port.fork(new AbortController().signal)
+  const outcome = await h.port.fork(new AbortController().signal, FRESH_STATE)
   return { outcome, run: h.calls.find(isForkRun) }
 }
 

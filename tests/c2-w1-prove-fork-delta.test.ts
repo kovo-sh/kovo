@@ -27,7 +27,6 @@ import {
   openDbMutationWitnessLedger,
 } from '../src/server/runtime/lab/lab-db-mutation-delta.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
-import { runInProveFork } from '../src/server/verify/coding-prove/prove-auto-fork.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -49,7 +48,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import {
   NO_ROLE_DENIAL_WITNESSES,
-  type FreshForkUniverse,
   type ProveForkUniverse,
   type ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -198,7 +196,7 @@ async function proveInFork(
           ...FORK_IDLE,
           dbSnapshots,
           dispose: async () => undefined,
-        } satisfies FreshForkUniverse
+        } satisfies ProveForkUniverse
         return { kind: 'forked', fork }
       },
     },
@@ -386,7 +384,7 @@ describe('one monotonic host order clock for every round hop', () => {
 })
 
 describe('RoundUniverseState: one exhaustive universe per round', () => {
-  const fork: FreshForkUniverse = {
+  const fork: ProveForkUniverse = {
     forkId: 'kovo_fork_1',
     origin: 'http://127.0.0.1:4202',
     fsSentinel: { kind: 'not_armed' },
@@ -445,35 +443,5 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
     state.fork.universe = { kind: 'fork_scope', dial }
     assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
-  })
-})
-
-describe('warm pods serve explore rounds only', () => {
-  it('a proof round refuses a ledger checkout whose app heap already served a round', async () => {
-    const heap = { kind: 'db_reset_dirty_heap', heapEpoch: 3 } as const
-    const warm: ProveForkUniverse = {
-      forkId: 'kovo_fork_warm',
-      origin: 'http://127.0.0.1:4202',
-      fsSentinel: { kind: 'not_armed' },
-      ...FRESH_FORK_POD,
-      heap,
-      ...FORK_IDLE,
-      dbSnapshots: NO_FORK_DB,
-      dispose: async () => undefined,
-    }
-    const state = { fork: newSharedRoundForkLedger(), exchanges: [] }
-    state.fork.explore = {
-      kind: 'fork_on_first_hop',
-      checkout: Promise.resolve({ kind: 'forked', fork: warm, s0Epoch: null } as const),
-    }
-    const core = {
-      ...{ forkUniverse: { kind: 'unavailable', reason: 'test' }, onCounter: undefined },
-      ...{ targetOrigin: 'http://127.0.0.1:4201', forkRoleWitnesses: { kind: 'unavailable' } },
-    } as unknown as Parameters<typeof runInProveFork>[0]
-    await assert.rejects(
-      runInProveFork(core, state as never, async () => assert.fail('ran on a dirty heap')),
-      /fork_heap_not_clean/,
-    )
-    assert.deepEqual(state.fork.universe, { kind: 'fork_spent' })
   })
 })

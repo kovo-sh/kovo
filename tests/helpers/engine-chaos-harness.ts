@@ -39,7 +39,7 @@ import { releaseRoundFork } from '../../src/server/verify/coding-prove/prove-for
 import { newRoundForkLedger } from '../../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './fork-db-ports.ts'
 import type {
-  FreshForkUniverse,
+  ProveForkUniverse,
   ProveForkUniversePort,
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { inertScanRuntimePorts } from './inert-scan-runtime-ports.ts'
@@ -325,7 +325,7 @@ export function labForkSource(
             throw fault
           }
         },
-      } satisfies FreshForkUniverse
+      } satisfies ProveForkUniverse
       return { kind: 'forked', fork }
     },
   }

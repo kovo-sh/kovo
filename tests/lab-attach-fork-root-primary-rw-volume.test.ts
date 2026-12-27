@@ -18,6 +18,7 @@ import {
   isStateCopy,
 } from './helpers/attach-fork-primary-engine.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
 const CLONE_FAILED = { kind: 'unavailable', reason: 'fork_volume_clone_failed' } as const
@@ -28,7 +29,7 @@ for (const { label, user, forkUser } of [
 ])
   test(`a ${label} primary's writable volume clones on the relay image, owned by the fork user`, async t => {
     const h = await attachedStack(t, { user })
-    const outcome = await h.port.fork(signal())
+    const outcome = await h.port.fork(signal(), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
     if (outcome.kind !== 'forked') return
     const copies = h.calls.filter(isStateCopy)
@@ -64,7 +65,7 @@ test('a refused volume clone is a typed unavailable on fork and prewarm, leaks n
   const standby = new AbortController()
   t.after(() => standby.abort())
   assert.deepEqual(await h.port.prewarm(standby.signal), CLONE_FAILED)
-  assert.deepEqual(await h.port.fork(signal()), CLONE_FAILED)
+  assert.deepEqual(await h.port.fork(signal(), FRESH_STATE), CLONE_FAILED)
   assert.ok(!h.calls.some(isForkRun), 'no fork launched without its own volume')
   const kept = h.pg.volumes.filter(v => !h.pg.removedVolumes.includes(v))
   assert.ok(
@@ -78,7 +79,7 @@ test('a refused volume clone is a typed unavailable on fork and prewarm, leaks n
   )
 
   denied = false
-  assert.equal((await h.port.fork(signal())).kind, 'forked')
+  assert.equal((await h.port.fork(signal(), FRESH_STATE)).kind, 'forked')
   while (h.calls.filter(isForkRun).length < 2) await delay(5, undefined, { signal: t.signal })
   assert.deepEqual(await h.port.prewarm(standby.signal), { kind: 'ready' }, 'the standby refilled')
   await h.router.disposeRun(ATTACH_RUN)

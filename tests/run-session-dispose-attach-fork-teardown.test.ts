@@ -27,6 +27,7 @@ import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const PORT = 18_500 + (process.pid % 1_000)
 
@@ -120,7 +121,7 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
   await assert.rejects(
     labRunner
       .forkPortFor(runId, { kind: 'attach_origin', origin: `http://127.0.0.1:${PORT}` })
-      .fork(new AbortController().signal),
+      .fork(new AbortController().signal, FRESH_STATE),
     /start of run .* and its drop both failed/,
   )
   const warnings: string[] = []

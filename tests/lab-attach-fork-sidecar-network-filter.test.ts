@@ -17,10 +17,10 @@ import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const RUN_ID = 'run-sidecar-net'
@@ -78,7 +78,7 @@ async function forkReason(
   const stateDir = mkdtempSync(join(tmpdir(), 'kovo-sidecar-net-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const { docker } = engine(topology)
-  const router = new AttachLabForks({
+  const router = hostAttachForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
@@ -92,7 +92,7 @@ async function forkReason(
   })
   t.after(() => router.disposeAll())
   if (peers !== null) router.attestBridgePeers(RUN_ID, peers)
-  const outcome = await router.portFor(RUN_ID, ORIGIN).fork(signal())
+  const outcome = await router.portFor(RUN_ID, ORIGIN).fork(signal(), FRESH_STATE)
   assert.equal(outcome.kind, 'unavailable')
   return outcome.kind === 'unavailable' ? outcome.reason : ''
 }
