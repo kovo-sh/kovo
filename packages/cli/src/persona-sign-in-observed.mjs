@@ -15,9 +15,11 @@ import { removeEach } from './persona-test-output.mjs'
  *   needed: boolean, refusedBy: 'kovo' | 'origin_limit' }} SignInBlockedRequest a request of the sign-in browser that Kovo
  *   itself refused; the server's message leads with it when it is `needed` (its loss can stop the sign-in). `origin_limit`:
  *   it went to an origin the persona was not added with
+ * @typedef {{ reason: 'lab_app_not_running', origin: string, observed: 'host_unresolved' | 'no_answer' }} LabAppNotRunning
+ *   the sign-in page never opened because the lab app at `origin` is down
  * @typedef {{ step: SignInStep, url: string | null, httpStatus: number | null, inputs: SignInInputs | null,
  *   errorResponses: SignInErrorResponse[], blockedRequests: SignInBlockedRequest[],
- *   providerControl: string | null }} SignInObservation `inputs`: null when the page could no longer be read;
+ *   providerControl: string | null, notRunning: LabAppNotRunning | null }} SignInObservation `inputs`: null when the page could no longer be read;
  *   `providerControl`: after a refused password form, the lab's sign-in provider another control of the page leads to
  * @typedef {{ text: string, command: string | null }} Fix
  */
@@ -59,6 +61,14 @@ function parseBlockedRequest(raw) {
   }
 }
 
+/** The lab app that is down, or null (also when this CLI cannot read it). @param {unknown} raw @returns {LabAppNotRunning | null} */
+function parseNotRunning(raw) {
+  if (typeof raw !== 'object' || raw === null) return null
+  const { reason, origin, observed } = /** @type {Record<string, unknown>} */ (raw)
+  if (reason !== 'lab_app_not_running' || typeof origin !== 'string') return null
+  return observed === 'host_unresolved' || observed === 'no_answer' ? { reason, origin, observed } : null
+}
+
 /**
  * The server's observation, or null when the result carries none (or one this CLI cannot read).
  * @param {unknown} raw @returns {SignInObservation | null}
@@ -86,7 +96,10 @@ export function parseSignInObservation(raw) {
     .map(parseBlockedRequest)
     .filter(/** @returns {r is SignInBlockedRequest} */ r => r !== null)
   const providerControl = typeof o.providerControl === 'string' && URL.canParse(o.providerControl) ? o.providerControl : null
-  return { step: /** @type {SignInStep} */ (o.step), url, httpStatus, inputs, errorResponses, blockedRequests, providerControl }
+  const notRunning = parseNotRunning(o.notRunning)
+  return {
+    step: /** @type {SignInStep} */ (o.step), url, httpStatus, inputs, errorResponses, blockedRequests, providerControl, notRunning,
+  }
 }
 
 /** @param {SignInInputs | null} inputs */
@@ -135,6 +148,8 @@ function describeErrorResponse(r, words) {
  * @param {SignInObservation} o @param {ProviderWords} words
  */
 export function describeSignInObservation(o, words) {
+  // The server's message names the app and the reason; no page opened, so there is nothing of one to describe.
+  if (o.notRunning) return "Kovo's sign-in browser never reached the sign-in page."
   const page = o.url ?? 'a non-web page'
   const status = o.step === 'open_sign_in' && o.httpStatus !== null ? ` (the sign-in page answered HTTP ${o.httpStatus})` : ''
   const answers = o.errorResponses.length === 0
@@ -174,6 +189,7 @@ const stoppedBy = o => o.blockedRequests.find(blocked => blocked.needed)
 
 /** Kovo's own fault stopped the sign-in, not an origin the persona was added without. @param {SignInObservation} o */
 export const blockedByKovo = o => {
+  if (o.notRunning) return false
   const stopped = stoppedBy(o)
   return stopped !== undefined && stopped.refusedBy !== 'origin_limit'
 }
@@ -187,6 +203,12 @@ export const blockedByKovo = o => {
  * @returns {Fix[] | null}
  */
 export function signInObservationFix(o, handles, projectId, update) {
+  if (o.notRunning) {
+    return [{
+      text: `Restore the lab app at ${o.notRunning.origin}, then test again. The persona, its secret and --login-url are not the problem`,
+      command: 'kovo setup',
+    }]
+  }
   // The password form was the wrong way in for an account of the provider, whatever the app answered it.
   if (o.providerControl !== null) {
     return removeEach(handles, projectId,

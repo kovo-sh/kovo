@@ -8,6 +8,7 @@ import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { EgressDenyCode } from '../egress/gateway.ts'
 import type { SignInErrorResponse } from './login-observation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { UnansweredNavigation } from './sign-in-lab-reachability.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 export interface SignInBlockedRequest {
@@ -39,6 +40,8 @@ export interface RefusedHop {
   readonly refusedBy: SignInRefuser
   /** It carried the password or the code Kovo had just typed. */
   readonly carriesSecret: boolean
+  /** It was the sign-in page's own navigation, and its host resolved to no address at all. */
+  readonly unresolvedNavigation: boolean
 }
 
 interface ProxyDenial {
@@ -66,6 +69,8 @@ export interface SignInBlockRecorder {
    */
   checkpoint(): () => void
   blockedRequests(secrets: readonly string[]): SignInBlockedRequest[]
+  /** The sign-in page's own navigation the router stopped because its host resolved to no address, or null. */
+  unresolvedNavigation(): UnansweredNavigation | null
 }
 
 /**
@@ -158,6 +163,10 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
         hops.clear()
         for (const [key, hop] of keptHops) hops.set(key, hop)
       }
+    },
+    unresolvedNavigation() {
+      const hop = [...hops.values()].find(({ unresolvedNavigation }) => unresolvedNavigation)
+      return hop === undefined ? null : { url: hop.url, observed: 'host_unresolved' }
     },
     blockedRequests(secrets) {
       const present = secrets.filter(secret => secret.length > 0)

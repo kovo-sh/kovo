@@ -8,6 +8,7 @@
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { SignInErrorResponse } from './login-observation.ts'
 import { canStopSignIn, type SignInBlockedRequest } from './sign-in-blocked-requests.ts'
+import type { LabAppNotRunning } from './sign-in-lab-reachability.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 /**
@@ -49,6 +50,8 @@ export interface SignInObservation {
    * (the account may belong to the provider); null when none does or the failure was another one.
    */
   readonly providerControl: string | null
+  /** The sign-in page never opened because its lab app is down; null for every other failure. */
+  readonly notRunning: LabAppNotRunning | null
 }
 
 /** The selectors the sign-in strategy looks for, so the observation reports exactly what the strategy searched. */
@@ -79,6 +82,7 @@ export async function observeSignInPage(
   errorResponses: readonly SignInErrorResponse[],
   blockedRequests: readonly SignInBlockedRequest[],
   providerControl: () => Promise<string | null>,
+  notRunning: LabAppNotRunning | null,
 ): Promise<SignInObservation> {
   const present = async (selector: string): Promise<boolean> =>
     (await page.locator(selector).first().count()) > 0
@@ -102,11 +106,13 @@ export async function observeSignInPage(
   return {
     step,
     url,
-    httpStatus,
+    // Whatever status an app that is down seems to have is Kovo's own proxy's.
+    httpStatus: notRunning === null ? httpStatus : null,
     inputs,
     errorResponses,
     blockedRequests,
     providerControl: await providerControl(),
+    notRunning,
   }
 }
 

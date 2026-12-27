@@ -30,6 +30,8 @@ export interface DriveOptions {
   /** The account has no password: it signs in with what the app mails it. */
   readonly mail?: SignInMail
   readonly timers?: SignInTimers
+  /** What the lab's hosts resolve to (loopback unless a test says otherwise). */
+  readonly resolveHost?: (hostname: string) => Promise<string[]>
   /** The lab's gateway, one more origin of the account, and its public client headers. */
   readonly gateway?: { readonly origin: string; readonly publicHeaders: readonly LabPublicHeader[] }
 }
@@ -40,14 +42,14 @@ export async function signInAt(
   options: DriveOptions = {},
 ): Promise<MintedPersonaSession | Error> {
   const { vendorRoutes = { kind: 'none' }, timeoutMs = 5_000, verifyPath, launchBrowser } = options
-  const { gateway, mail, timers } = options
+  const { gateway, mail, timers, resolveHost = async () => ['127.0.0.1'] } = options
   const originAllowlist = gateway === undefined ? [origin] : [origin, gateway.origin]
   const persona = {
     ...{ id: 'persona-code', handle: 'ada', roleLabel: 'User A', authKind: 'login' },
     ...{ originAllowlist, headerName: null, canaryMarkers: [], secret: ACCOUNT.password },
   } as unknown as ResolvedPersona
   const manager = new LabManager({
-    ...{ resolveHost: async () => ['127.0.0.1'], timeoutMs },
+    ...{ resolveHost, timeoutMs },
     ...(launchBrowser ? { launchBrowser } : {}),
   })
   return await runSignInPair(

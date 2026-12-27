@@ -74,6 +74,7 @@ import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
 import { createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import { unansweredNavigation, type UnansweredNavigation } from './sign-in-lab-reachability.ts'
 import { describeSignInFailure } from './sign-in-failure.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, type SignInStep } from './sign-in-observation.ts'
@@ -214,6 +215,7 @@ export async function browserLoginStrategy(
   // The step a failure happens on (set as each step starts) and the sign-in page's status (`SignInObservation`).
   let step: SignInStep = 'open_sign_in'
   let navStatus: number | null = null
+  let unanswered: UnansweredNavigation | null = null
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
   const fill = async (field: AuthBrowserLocator, value: string): Promise<void> => {
@@ -368,6 +370,7 @@ export async function browserLoginStrategy(
       timeout: deps.timeoutMs,
     })
     navStatus = navigationStatus(navRes)
+    unanswered = unansweredNavigation(navRes)
     // An egress-gateway denial (`x-kovo-egress-denied`) is the login failure itself, never a page without inputs.
     const egressDenial = await detectInteractiveProxyResponseError(navRes, validatedLoginUrl)
     if (egressDenial) throw new PersonaAuthError('AUTH_FAILED', egressDenial)
@@ -720,7 +723,8 @@ export async function browserLoginStrategy(
     if (!page || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
-      ...{ error, page, step, navStatus, observer, blocks, typed, responderOf, candidatesIn },
+      ...{ error, page, step, navStatus, unanswered, policy },
+      ...{ observer, blocks, typed, responderOf, candidatesIn },
       ...{ pass, vendorSecrets, providerSearch, emailField, passwordField, validatedLoginUrl },
     })
   } finally {

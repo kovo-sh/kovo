@@ -599,6 +599,7 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
     errorResponses: [],
     blockedRequests: [],
     providerControl: null,
+    notRunning: null,
   })
   assert.equal(env.data.check.httpStatus, 200)
   assert.match(

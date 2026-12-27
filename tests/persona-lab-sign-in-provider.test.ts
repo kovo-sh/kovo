@@ -722,6 +722,7 @@ test('a sign-in form that never renders fails at the sign-in step budget with wh
     errorResponses: [],
     blockedRequests: [],
     providerControl: null,
+    notRunning: null,
   })
   assert.deepEqual(filled, [], 'nothing is typed into a page without a form')
 })
@@ -766,6 +767,7 @@ test('persona test returns what the failed sign-in saw: the step, the page, its 
     errorResponses: [],
     blockedRequests: [],
     providerControl: null,
+    notRunning: null,
   })
   assert.match(noForm.authHint, /Could not locate an email\/username or password input/)
 

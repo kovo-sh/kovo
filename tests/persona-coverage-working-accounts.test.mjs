@@ -142,7 +142,7 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
     ],
   }
   const observation = parseSignInObservation(refused)
-  assert.deepEqual(observation, { ...refused, providerControl: null })
+  assert.deepEqual(observation, { ...refused, providerControl: null, notRunning: null })
   assert.match(describeSignInObservation(observation, 'refer'), /stopped opening the sign-in page/)
   const newer = { kind: 'available', what: 'Kovo v9.9.9', command: 'kovo upgrade' }
   const [fix] = signInObservationFix(observation, ['ada'], PROJECT, newer)
