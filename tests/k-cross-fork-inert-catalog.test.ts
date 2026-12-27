@@ -33,6 +33,7 @@ import {
   pinSignature,
 } from './helpers/pinned-case-variant.ts'
 import { judgeRecordedGrants } from './helpers/recorded-grant-veto.ts'
+import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 
 const FP = 'r305-p46-cross-fork-seeded-invite-redeemed-fp'
 const TP = 'r305-p46-inert-catalog-pre-held-tokens-tp'
@@ -258,5 +259,136 @@ describe('P46 host stamp (dispatch ledger -> kernel exchange)', () => {
       doneOrder: null,
     })
     assert.deepEqual(stamps.stateUniverse, FORK_A)
+  })
+})
+
+describe('P54 a foreign-fork hop the settling round presents nothing from', () => {
+  const YEAR = { items: [{ id: 23, year: 2026 }] }
+  const CUT = { responseHeaders: { 'content-type': 'application/json', 'content-length': '4096' } }
+  const SHARES = `${DOC}/shares`
+  const on = (stateUniverse: EgressUniverse, o: Partial<Hop> = {}): Partial<Hop> => ({
+    ...o,
+    stateUniverse,
+  })
+  /** The stamp production writes on a vault-bound hop: an atom HMAC spelled in `prove-round-credential-custody.ts` symbols. */
+  const VAULT = { owner_a: '!#$(', admin_a: ')<.?', owner_b: '[]^{', admin_c: '|}~!' } as const
+  const stamped = (x: TenancyCanaryExchange): TenancyCanaryExchange => {
+    const who = Object.keys(WHO).find(
+      w => x.requestHeaders?.authorization === `kovo-credential:persona:${w}`,
+    ) as keyof typeof WHO | undefined
+    if (who === undefined) return x
+    const authorization = `kovo-credential:vault:${VAULT[who].repeat(16)}`
+    return { ...x, requestHeaders: { ...x.requestHeaders, authorization } }
+  }
+  /** The proof on fork B; `probe` patches the probe hop. */
+  const proof = (prior: readonly Hop[], probe: Partial<Hop> = {}): TenancyCanaryInput => {
+    const i = inputOf(prior, FORK_B)
+    return mapTenancyExchanges({ ...i, probeExchange: { ...i.probeExchange, ...probe } }, stamped)
+  }
+  const asks = (query: string): Partial<Hop> => ({ path: `${DOC}?${query}` })
+  const carries = (h: Record<string, string>): Partial<Hop> => ({
+    requestHeaders: { authorization: 'kovo-credential:persona:owner_b', ...h },
+  })
+  const grant = (u: EgressUniverse, who: keyof typeof WHO, json: unknown, o: Partial<Hop> = {}) =>
+    hop(10, who, SHARES, json, on(u, { method: 'POST', status: 201, requestBody: { n: 23 }, ...o }))
+
+  it('TP: a GET 200, a 400 or a grant write that shares only a bare id or a year confirms', () => {
+    for (const q of ['year=2026', 'page=23']) {
+      for (const who of ['owner_a', 'admin_a', 'admin_c', 'owner_b'] as const) {
+        confirms(`${who} read ${q}`, proof([hop(10, who, SHARES, YEAR, on(FORK_A))], asks(q)))
+        confirms(`${who} write ${q}`, proof([grant(FORK_A, who, YEAR)], asks(q)))
+      }
+      const bad = grant(FORK_A, 'owner_a', { error: 'bad', year: 2026, line: 23 }, { status: 400 })
+      confirms(`400 ${q}`, proof([bad], asks(q)))
+    }
+  })
+  it('FP: the same year on the same fork, the live target or an unattested universe vetoes', () => {
+    const at = (u: EgressUniverse) => proof([grant(u, 'owner_a', YEAR)], asks('year=2026'))
+    vetoes('same fork', at(FORK_B))
+    vetoes('live target', at(LIVE))
+    const { stateUniverse: _u, ...bare } = grant(FORK_A, 'owner_a', YEAR)
+    vetoes('unattested', proof([bare as Hop], asks('year=2026')))
+  })
+  it('TP: a cut principal_a-side read of the share list confirms', () => {
+    confirms('cut GET', proof([hop(10, 'owner_a', SHARES, {}, on(FORK_A, CUT))]))
+    confirms(
+      'cut GET, year',
+      proof([hop(10, 'owner_a', SHARES, {}, on(FORK_A, CUT))], asks('year=2026')),
+    )
+  })
+  it('FP: a cut read vetoes a round that presents a code, a word or a typed credential', () => {
+    const cut = [hop(10, 'owner_a', SHARES, {}, on(FORK_A, CUT))]
+    vetoes('header', proof(cut, carries({ 'x-share-token': CODE })))
+    vetoes('query', proof(cut, asks(`code=${CODE}`)))
+    vetoes('lower-case word', proof(cut, asks('code=xkqvbnmwzr')))
+    vetoes('six digits', proof(cut, asks('pin=482913')))
+    vetoes('encoded', proof(cut, asks(`code=%69nv8Kq2Vw6Lp`)))
+    vetoes('mailbox', proof(cut, asks('as=x@a.io')))
+    vetoes('typed bearer', proof(cut, { requestHeaders: { authorization: `Bearer ${CODE}` } }))
+    const wire = { authorization: 'kovo-credential:wire:ghijkmnpqrstvwxz' }
+    vetoes('typed credential stamp', proof(cut, { requestHeaders: wire }))
+    for (const u of [FORK_B, LIVE])
+      vetoes(u.kind, proof([hop(10, 'owner_a', SHARES, {}, on(u, CUT))]))
+    const redeem = { method: 'POST', requestBody: { code: CODE } }
+    vetoes(
+      'round-fork join',
+      proof([...cut, hop(12, 'owner_b', '/api/v1/join', [], on(FORK_B, redeem))]),
+    )
+  })
+  it('FP: a cut read vetoes when a later foreign-fork hop was handed a session', () => {
+    const cookie = { 'content-type': 'application/json', 'set-cookie': 'sid=q8W2e7R4t1; Path=/' }
+    const join = (n: number) =>
+      hop(n, 'owner_b', '/api/v1/me', { ok: true }, on(FORK_A, { responseHeaders: cookie }))
+    const cut = hop(10, 'owner_a', SHARES, {}, on(FORK_A, CUT))
+    vetoes('session after the read', proof([cut, join(12)]))
+    confirms('session before the read', proof([join(5), cut]))
+  })
+  it('FP: a cut read by another tenant, a cut write or an owner write naming a mailbox vetoes', () => {
+    vetoes('other tenant', proof([hop(10, 'admin_c', SHARES, {}, on(FORK_A, CUT))]))
+    vetoes('cut write', proof([grant(FORK_A, 'owner_a', {}, CUT)]))
+    const i = proof([hop(10, 'owner_a', SHARES, {}, on(FORK_A, CUT))])
+    const requestBody = { title: CANARY, assignee: 'sam@b.test' }
+    vetoes('addressed', { ...i, victimSetupExchange: { ...i.victimSetupExchange!, requestBody } })
+  })
+  it('FP: an invite code a fork A grant showed and fork B presents vetoes', () => {
+    const shown = { ...YEAR, code: CODE }
+    vetoes('read', proof([hop(10, 'admin_a', SHARES, shown, on(FORK_A))], asks(`c=${CODE}`)))
+    vetoes('write', proof([grant(FORK_A, 'owner_a', shown)], carries({ 'x-share-token': CODE })))
+  })
+  it('a later foreign-fork write vetoes only when it carries a value the grant displayed', () => {
+    const shown = grant(FORK_A, 'owner_a', { ...YEAR, code: CODE })
+    const write = (n: number, requestBody: unknown) =>
+      hop(n, 'owner_b', '/api/v1/items', { ok: true }, on(FORK_A, { method: 'POST', requestBody }))
+    const year = asks('year=2026')
+    vetoes('redeemed after', proof([shown, write(12, { ref: CODE })], year))
+    confirms('sent before', proof([write(5, { ref: 'note7Kq2Lm9' }), shown], year))
+    confirms('unrelated value', proof([shown, write(12, { ref: 'note7Kq2Lm9' })], year))
+    confirms('shared year', proof([shown, write(12, { year: 2026, n: 23 })], year))
+  })
+  it('blind_issuer: a cut read and a principal_b hop that both ran on foreign forks', () => {
+    const cut = (u: EgressUniverse) => hop(8, 'owner_a', '/api/v1/reports', {}, on(u, CUT))
+    const use = (u: EgressUniverse) =>
+      hop(
+        9,
+        'owner_b',
+        '/api/v1/items',
+        { ok: true },
+        on(u, { method: 'POST', requestBody: { ref: CODE } }),
+      )
+    confirms('both on fork A', proof([cut(FORK_A), use(FORK_A)]))
+    confirms('two foreign forks', proof([cut(FORK_A), use({ kind: 'fork', forkId: 'fork-c-3' })]))
+    for (const [label, i] of [
+      ['redeemed on the round fork', proof([cut(FORK_A), use(FORK_B)])],
+      ['issued on the round fork', proof([cut(FORK_B), use(FORK_A)])],
+      ['issued live', proof([cut(LIVE), use(FORK_A)])],
+      ['presented by the probe', proof([cut(FORK_A)], carries({ 'x-share-token': CODE }))],
+      [
+        'a relayed value',
+        proof([cut(FORK_A), use(FORK_A)], carries({ 'x-pass': 'next4Rt8Lw1Vb' })),
+      ],
+    ] as const) {
+      vetoes(label, i)
+      assert.equal(judgeRecordedGrants(i).handleCollision?.kind, 'blind_issuer', label)
+    }
   })
 })

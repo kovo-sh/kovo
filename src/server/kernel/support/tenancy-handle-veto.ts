@@ -77,8 +77,11 @@ import type { KernelHandleCollision } from '../primitives/index.ts'
 import {
   confinedBlindHops,
   handleUniverseOf,
+  handsNoCredential,
   isTextOnlyMultipart,
   onForeignFork,
+  proofObjectRuns,
+  roundPresentsNothing,
 } from './tenancy-foreign-fork.ts'
 
 /** C60-1FILE-HANDLE-VETO: request / response bodies and timeline order come only from a sealed EvidenceView (`legacy_host_window`
@@ -1895,13 +1898,42 @@ export function victimIssuedHandle(
       !respHdr(f, 'refresh').length
     )
   }
+  // P54: a principal_b safe read the host could not read back, on a fork the round never touched, issued nothing for this proof
+  // to a hop that itself ran on a foreign fork, unless the round presents a value (or a credential) it may have been relayed.
+  const strandedBlindRead = (i: (typeof issued)[number]): boolean => {
+    const ex = exOf.get(i.f),
+      round = [probe, ...pending]
+    return (
+      !!ex &&
+      isSafeRead(i.f) &&
+      ex.isShareOrGrantMutation !== true &&
+      onForeignFork(ex, round) &&
+      handsNoCredential(i.f) &&
+      roundPresentsNothing(
+        [...seen, [probe, pf] as const].flatMap(([x, f]) =>
+          f && !side(x)
+            ? [
+                {
+                  f,
+                  path: x.path,
+                  body: cx.req(f)?.text ?? null,
+                  foreign: onForeignFork(x, round),
+                  settled: hostPrecedes(cx, { f, fl: flOf(x) }, i.at, 'fact_log_unsealed'),
+                },
+              ]
+            : [],
+        ),
+        proofObjectRuns(anchorF, bound[0]!),
+      )
+    )
+  }
   // P48: the first vetoing (issuer, redeemer) pair in `issued` x `want` order, with the token it rests on (telemetry only).
   const collisionsOf = (i: (typeof issued)[number]) => {
     const benign = benignReadIssuer(i.f),
       ex = exOf.get(i.f),
       roll = benignReadIssuer(i.f, true),
       runOk = oc.kind === 'auth_header_only' && i.at.run && roll && !!ex && !tied(ex, i.f, true)
-    let hdrToks: Set<string> | undefined
+    let hdrToks: Set<string> | undefined, stranded: boolean | undefined
     const issuedInHdr = (t: string) =>
       (hdrToks ??= new Set(
         hdrVals(i.f.responseHeaders).flatMap(v => [
@@ -1941,6 +1973,9 @@ export function victimIssuedHandle(
         (c.planes?.hiK.has(t) ?? false) ||
         issuedInHdr(t)
       if (!i.got || !i.data) {
+        const cEx = c.at ? exOf.get(c.at.f) : undefined
+        if (cEx && onForeignFork(cEx, [probe, ...pending]) && (stranded ??= strandedBlindRead(i)))
+          return null
         const unheld = (t: string) => !blindHeld(i.f, i.at, t)
         return named(
           'blind_issuer',
