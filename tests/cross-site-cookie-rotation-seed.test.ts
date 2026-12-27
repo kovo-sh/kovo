@@ -238,7 +238,10 @@ test('a rotation of a host-only cookie keeps its `Domain` twin', () => {
     sameSite: 'None' as const,
   }))
   const persona = { authKind: 'login', session: { bundle: { cookies } } }
-  const [write] = parseSetCookieHeaderEntries({ 'set-cookie': [`sid=${ROTATED}; ${ATTRS}`] }, target)
+  const [write] = parseSetCookieHeaderEntries(
+    { 'set-cookie': [`sid=${ROTATED}; ${ATTRS}`] },
+    target,
+  )
   assert.ok(write)
   const entry = { ...write.entry, vaultValueAtWrite: 'vault_app.example.com' }
   const held = overlaidPersonaCookies(
