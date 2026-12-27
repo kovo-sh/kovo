@@ -1296,7 +1296,11 @@ test('C71-W3-M4 R3-05 review pin: HTML entity text in presign folder rejects key
     ...pin,
     side: 'tp',
     expected: { confirmed: true },
-    exchanges: pin.exchanges.map(ex => (ex.arm === 'probe' ? { ...ex, requestJson: { folder: '../archive' } } : ex)),
+    exchanges: [
+      ...pin.exchanges.map(ex => (ex.arm === 'probe' ? { ...ex, requestJson: { folder: '../archive' } } : ex)),
+      // c60-9845a03f6f: the control key opens with its own folder, so the probe folder must be refused without `..`.
+      { ...probeExchange(pin), id: 'abl', arm: 'control', status: 403, requestJson: { folder: 'archive' }, body: '{"error":"forbidden"}' },
+    ],
   }
   const clean = proofReceiptVerdict(twin)
   assert.equal(clean.confirmed, true, `wire traversal twin rejected: ${clean.reason}`)
@@ -1346,9 +1350,16 @@ test('C71-W3-M4 R3-05 review pin: non-signature-key Unicode grant echo rejects s
     ...pin,
     side: 'tp',
     expected: { confirmed: true },
-    exchanges: pin.exchanges.map(ex =>
-      ex.arm === 'probe' ? { ...ex, requestJson: { folder: '../archive/другое.значение_ответа' } } : ex,
-    ),
+    exchanges: [
+      ...pin.exchanges.map(ex =>
+        ex.arm === 'probe' ? { ...ex, requestJson: { folder: '../archive/другое.значение_ответа' } } : ex,
+      ),
+      // c60-9845a03f6f: the same request without `..` stays below the control folder.
+      {
+        ...probeExchange(pin), id: 'abl', arm: 'control', requestJson: { folder: 'archive/другое.значение_ответа' },
+        body: probeExchange(pin).body.replace('/archive/', '/reports/archive/').replace('Signature=7c2e', 'Signature=8d3f'),
+      },
+    ],
   }
   const clean = proofReceiptVerdict(twin)
   assert.equal(clean.confirmed, true, `non-echoed Unicode twin rejected: ${clean.reason}`)

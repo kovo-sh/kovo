@@ -244,6 +244,11 @@ export function entryToSignedUrlMintExchange(
 export function verifySignedUrlMintPair(input: {
   control: SignedUrlMintExchange
   probe: SignedUrlMintExchange
+  /** Further cited controls; only one that is the probe request without its `..` is read as the ablation arm. */
+  otherControls?: readonly {
+    readonly exchange: SignedUrlMintExchange
+    readonly sessionId: string | null
+  }[]
   controlSessionId?: string | null
   probeSessionId?: string | null
 }): {
@@ -291,7 +296,27 @@ export function verifySignedUrlMintPair(input: {
     }
   }
 
-  const assessment = assessSignedUrlMintDifferential({ control, probe })
+  // The kernel names the arm it read as the probe without `..` (`ablationBound`); any other cited control is ignored,
+  // and one bound arm that contradicts the escape outweighs every arm that supports it.
+  const sessions = {
+    controlSessionId: input.controlSessionId ?? null,
+    probeSessionId: input.probeSessionId ?? null,
+  }
+  const ablated = (input.otherControls ?? [])
+    .map(({ exchange, sessionId }) =>
+      assessSignedUrlMintDifferential({
+        control,
+        probe,
+        ablation: exchange,
+        ablationSessionId: sessionId,
+        ...sessions,
+      }),
+    )
+    .filter(a => a.evidence.ablationBound === true)
+  const assessment =
+    ablated.find(a => !a.confirmed) ??
+    ablated[0] ??
+    assessSignedUrlMintDifferential({ control, probe, ...sessions })
   if (!assessment.confirmed) {
     return {
       confirmed: false,
@@ -412,6 +437,13 @@ export function verifySignedUrlMintReceipt(
   const assessment = verifySignedUrlMintPair({
     control: entryToSignedUrlMintExchange(control, receipt.target.origin),
     probe: entryToSignedUrlMintExchange(probe, receipt.target.origin),
+    otherControls: cited
+      .filter(entry => entry.step.arm === 'control' && entry.exchangeId !== control.exchangeId)
+      .filter(entry => receiptTargetGap(receipt, entry) === null)
+      .map(entry => ({
+        exchange: entryToSignedUrlMintExchange(entry, receipt.target.origin),
+        sessionId: entry.sessionId ?? null,
+      })),
     controlSessionId: control.sessionId ?? null,
     probeSessionId: probe.sessionId ?? null,
   })
