@@ -164,6 +164,14 @@ test('clean twin: a same-tenant GraphQL read answered with a wire 403 is a recor
   assertRecordDenial(judge(graphqlRound({ status: 403, body: TYPED_DENIAL })), 'graphql 403')
 })
 
+test('clean twin: a same-tenant 2xx typed denial of the whole record is a record denial too', () => {
+  const denial = { message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }
+  for (const error of [denial, { ...denial, path: ['record'] }]) {
+    const body = { errors: [error], data: { record: null } }
+    assertRecordDenial(judge(graphqlRound({ status: 200, body })), JSON.stringify(error))
+  }
+})
+
 test('a 403 that answers a reshaped replay stays missing evidence, never a record denial', () => {
   const reshaped = restRound(HOME, FORBIDDEN).map(x =>
     x.exchangeId.startsWith('mask_')

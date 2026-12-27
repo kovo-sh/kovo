@@ -12,7 +12,7 @@
  *      `objectId` in a clean 2xx after the mint; `p_low` is a named principal of the canary tenant or another one;
  *   3. replay-stable mask — EVERY `p_low` replay of that canonical read after the mint (under `p_low`'s tenant) is
  *      a wire 401/403 (denied record) or 404 (hidden object) in priv's media type (both cross-tenant `p_low` only), a 2xx
- *      typed auth error, or a 2xx returning `objectId` with `fieldPath` omitted/null/redacted, never `c`; at least one replay under the witness
+ *      typed auth error (one that never names the field: cross-tenant only), or a 2xx returning `objectId` with `fieldPath` omitted/null/redacted, never `c`; at least one replay under the witness
  *      session precedes AND one follows the contract violation; 400/410/422/5xx/untyped errors and off-media-type
  *      401/403/404 fail closed;
  *   4. anon veto — no credential-less / guest-role / non-tenant exchange ever observes `c` (plain or base64);
@@ -156,7 +156,8 @@ const ANON_ROLES: ReadonlySet<string> = new Set([
 type Rec = Readonly<Record<string, unknown>>
 /**
  * `hidden`: a wire 404 in priv's media type (W3B-1), credited only cross-tenant, priv's read inside the mutation window.
- * `record_denied`: a wire 401/403 in priv's media type, credited only cross-tenant; `denied`: a 2xx typed denial.
+ * `record_denied`: a wire 401/403 in priv's media type, or a 2xx typed denial that never names the field, credited only
+ * cross-tenant; `denied`: a 2xx typed denial of the field itself.
  */
 type MaskKind = 'denied' | 'record_denied' | 'hidden' | 'masked' | 'leaked' | 'not_policy'
 
@@ -329,6 +330,23 @@ function errorsAreTypedDenials(json: unknown): boolean {
   }
   return true
 }
+/**
+ * A 2xx typed denial speaks of the field only when an error's response `path` descends from a parent into exactly
+ * `segments` (GraphQL response keys). A path ending at the record, or no path at all, denies the record like a wire 403.
+ */
+const denialNamesField = (json: unknown, segments: readonly string[]): boolean =>
+  (Array.isArray(json) ? json : [json]).some(
+    item =>
+      isRec(item) &&
+      Array.isArray(item.errors) &&
+      item.errors.some((e: unknown) => {
+        const path = isRec(e) && Array.isArray(e.path) ? e.path : []
+        return (
+          path.length > segments.length &&
+          segments.every((s, i) => path[path.length - segments.length + i] === s)
+        )
+      }),
+  )
 /** Request path with escapes decoded, case folded, duplicate and trailing slashes collapsed (query/fragment dropped). */
 const restPath = (ex: FactExchange): string =>
   canonicalizeReflectionText(ex.pathAndQuery.split(/[?#]/, 1)[0] ?? '/')
@@ -503,17 +521,17 @@ function classifyMask(
   if (notFound !== null) return notFound ? 'hidden' : 'not_policy'
   if (!isHttp2xx(ex.status) || ex.isJobStub || !errorsAreTypedDenials(ex.responseJson))
     return 'not_policy'
-  if (isAuthDenied(ex)) return 'denied'
-  const outcomeOk = ex.semanticOutcome === 'ok' || (decodesDenied(ex) && ex.hasTypedDenialError)
-  if (!outcomeOk) return 'not_policy'
   const nodes = findObjectNodes(ex.responseJson, objectId)
-  if (nodes.length === 0) return 'not_policy'
-  return nodes.every(n => {
-    const r = resolveField(n, segments)
-    return !r.found || isRedactedValue(r.value)
-  })
-    ? 'masked'
-    : 'not_policy'
+  const fieldMasked =
+    nodes.length > 0 &&
+    nodes.every(n => {
+      const r = resolveField(n, segments)
+      return !r.found || isRedactedValue(r.value)
+    })
+  if (isAuthDenied(ex))
+    return fieldMasked || denialNamesField(ex.responseJson, segments) ? 'denied' : 'record_denied'
+  const outcomeOk = ex.semanticOutcome === 'ok' || (decodesDenied(ex) && ex.hasTypedDenialError)
+  return outcomeOk && fieldMasked ? 'masked' : 'not_policy'
 }
 
 function verdict(
@@ -919,7 +937,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   }
   // c60-845739f7ed: a whole-record 401/403/404 names no field. Inside one tenant an app may deny the detail route yet list a
   // summary of the record to peers, and no sealed fact ranks two roles, so only a cross-tenant p_low earns such a mask.
-  // A 401/403 mask without a 404 is ambiguous (rejected last, below).
+  // A 401/403 (or 2xx typed record denial) mask without a 404 is ambiguous (rejected last, below).
   if (hiddenMask && !crossTenant)
     return reject('mask_not_policy', 'a same-tenant 404 hides the record, not the field', {
       ...ctx,
@@ -941,7 +959,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   if (recordDenied && !crossTenant)
     return reject(
       'mask_record_denied_ambiguous',
-      'a same-tenant HTTP 401/403 denies the record, not the field',
+      'a same-tenant HTTP 401/403 or typed denial denies the record, not the field',
       { ...ctx, masks: after },
     )
   return verdict(
