@@ -88,6 +88,8 @@
  * The `publicServe` declaration (what an anonymous 2xx says of a claim, where `nonAuthz` does not imply it) re-pinned
  * sensitive_disclosure, missing_authentication, exported_artifact_download, forced_session_invalidation and
  * economic_conservation, the rest of each spec byte-identical.
+ * The LKD W1a move of auth_bypass from the `terminal` settlement to the `missing_authentication` arm re-pinned
+ * auth_bypass, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -129,7 +131,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:credential_redemption', '357ed4db3e82ef56'],
   ['route:timing_dose', 'ef84137da77b0e5e'],
   ['route:blind_exec_sentinel', 'dc3f5e2b98fc5ded'],
-  ['route:auth_bypass', 'bbfb9a93434ae451'],
+  ['route:auth_bypass', 'b673c2d6f27cd7db'],
   ['route:xff_ratelimit_bypass', 'c66fb11c8eb79b8e'],
   ['route:app_stated_limits', '4820675af51eb83e'],
   ['route:browser_csrf', '6dfadb6363887c4d'],
@@ -144,7 +146,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'dadab6dc61692c3e9eb69d33ed9ed284ef47917f54d055bb1fe704f393f2c940'
+const PRE_SPLIT_REGISTRY_SHA256 = '3f15241346537e02b77eda0943566a9a6e2e9ac08edeb675dae5c2998b83d5bc'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
