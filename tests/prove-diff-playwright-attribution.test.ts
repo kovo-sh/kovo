@@ -34,9 +34,7 @@ import {
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import {
-  roundHostOrder,
-} from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import { noteRealmCopy } from '../src/server/verify/coding-prove/prove-realm-copy-identity.ts'
 import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
