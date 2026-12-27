@@ -45,11 +45,11 @@ H1 and H3 run inline (`$0`, ~1s).
      const refs=[...s.matchAll(/(?:^|[\s(=])((?:foundry\/)?(?:scripts|tests|src|worker|\.agents|benchmarks|local-lab|\.github)\/[\w.*\/-]*(?:\.\w+|\*|\/))(?=$|[\s),:])/g)].map(m=>m[1]);
      for(const r of refs)if(!ok(r))rows.push({file:f,line:i+1,kind:"missing-path",ref:r,goneIn:gone(r)});
      const sc=refs.find(r=>/scripts\/[\w.-]+\.(ts|mjs|js|sh)$/.test(r)&&ok(r));
-     if(sc)for(const[,fl]of s.matchAll(/\s(--[a-z][\w-]+)/g))if(!fs.readFileSync(abs(sc),"utf8").includes(fl))rows.push({file:f,line:i+1,kind:"unknown-flag",ref:`${sc} ${fl}`})}});
+     if(sc&&!sc.endsWith("kovo-dispatch.mjs"))for(const[,fl]of s.matchAll(/\s(--[a-z][\w-]+)/g))if(!fs.readFileSync(abs(sc),"utf8").includes(fl))rows.push({file:f,line:i+1,kind:"unknown-flag",ref:`${sc} ${fl}`})}});
    console.log(JSON.stringify({files:F.length,stale:rows.length,rows:rows.slice(0,40)}))'
    ```
 
-   Verify flagged `--flag` with `--help` first. Point at successor or delete retired lines.
+   Check `kovo-dispatch.mjs` flags in `.agents/room-skills/` with `node scripts/check-docs-flag-drift.mts` instead (they live in `scripts/lib/`). Verify any other flagged `--flag` with `--help` first. Point at successor or delete retired lines.
 
 4. **H4 — Tighten only, diff-verified:** apply verified non-semantic cleanups on the Neon branch from **Apply** above:
    - never weaken safety, telemetry, kernel, or `0`-FP invariants (telemetry/kernel sections stay report-only; semantic changes go on a card);

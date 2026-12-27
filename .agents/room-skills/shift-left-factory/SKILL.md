@@ -41,10 +41,10 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/shift-left-lenses.json" --pool au
 2. **Active leases & `<5s` Rung-1 guard:** re-run `shift-left-gate.mts --json` right before dispatch if fan-out took
    long; NEVER touch `activeLeaseFiles` (leave `open` for Step 4). Every auto-fix brief requires a `<5s` Rung-1
    real-process loopback guard in `worker-gate` (over `127.0.0.1`, never mock-only stubs), `0.0%` clean-twin FP,
-   targeted tests, and `bash scripts/worker-gate.sh --preflight`.
+   and `bash scripts/worker-self-check.sh --fix`.
 3. **Hard governance & routing boundaries:**
    - **Standard non-kernel, non-agent-doc fixes (including Law-preserving harness bug fixes):**
-     `node scripts/kovo-dispatch.mjs --stream sl-fix-<slug> --prompt-file <brief> --model opus --priority p3` (use `--priority p0` for a confirmed FP or red `main`).
+     `node scripts/kovo-dispatch.mjs --stream sl-fix-<slug> --prompt-file <brief> --model opus --priority p3` (use `--priority p0 --critical-reason p0` for a confirmed FP, or `main-red` for red `main`).
    - **Confirmation kernel (`scripts/kernel-manifest.json` / `src/server/kernel/**`):** NEVER blind-land; route strictly through R3-05 `--allow-kernel --kernel-review` (or stage with `--hold --allow-kernel`) per [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md).
    - Human-only items ([#2–#3](../room-manager/rules/human-only-decisions.md)): record `open`, one card per that rule (no `recommended`; `Lean:` + per-option `lean=`).
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** hand off to `@meta-agent-docs-skills` ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).

@@ -90,7 +90,7 @@ Every `over-veto` or `recall-drop` row gets a TP-twin proof; only a `CONFIRMED` 
 2. **Disjoint auto-fix (re-check `activeLeaseFiles` first):** only indisputable P0/P1 bugs not intersecting
    `activeLeaseFiles`; one branch per fix, disjoint lease, `<5s` class regression guard, `0.0%` clean-twin FP:
    - **Non-kernel / non-agent-doc (including Law-preserving harness bug fixes):**
-     `node scripts/kovo-dispatch.mjs --stream bh-fix-<slug> --prompt-file <brief> --model opus --priority p3` (use `--priority p0` for a confirmed FP or red `main`).
+     `node scripts/kovo-dispatch.mjs --stream bh-fix-<slug> --prompt-file <brief> --model opus --priority p3` (use `--priority p0 --critical-reason p0` for a confirmed FP, or `main-red` for red `main`).
    - **Confirmation kernel (`src/server/kernel/**` / `scripts/kernel-manifest.json`):** **NEVER blind-land.** Route strictly through R3-05 `--allow-kernel --kernel-review` (or `--hold --allow-kernel`) per [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) rules 2 and 6.
    - Human-only items ([#2–#3](../room-manager/rules/human-only-decisions.md)): record `open`, one card per that rule (no `recommended`; `Lean:` + per-option `lean=`).
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** hand off to `@meta-agent-docs-skills` ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
