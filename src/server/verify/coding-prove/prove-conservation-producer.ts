@@ -135,8 +135,9 @@ function isolationOf(burst: ProveTwinRun, serial: ProveTwinRun): RaceIsolationCu
 }
 
 /**
- * The state each twin's requests address: its own object when the setups' servers minted exactly one id pair that every
- * arm of its own twin sends, else one shared surface (the same id on every fork of `S_0`; the kernel compares bytes).
+ * The state each twin's requests address: its own object when the setups' servers served exactly one id pair that every
+ * arm of its own twin sends (the kernel judges from `created` whether each setup made that object), else one shared
+ * surface (the same id on every fork of `S_0`; the kernel compares bytes).
  */
 function twinBindingsOf(
   serial: ProveTwinRun,
@@ -153,8 +154,8 @@ function twinBindingsOf(
   if (pair === undefined || others.length > 0)
     return { serial: { kind: 'shared_surface' }, burst: { kind: 'shared_surface' } }
   return {
-    serial: { kind: 'own_object', setup: setupS, token: pair.serial },
-    burst: { kind: 'own_object', setup: setupB, token: pair.burst },
+    serial: { kind: 'own_object', setup: setupS, token: pair.serial, created: serial.setupChange },
+    burst: { kind: 'own_object', setup: setupB, token: pair.burst, created: burst.setupChange },
   }
 }
 

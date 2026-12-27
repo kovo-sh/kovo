@@ -153,7 +153,12 @@ export type RaceTwinReplay =
   | { readonly kind: 'demanded' }
   | {
       readonly kind: 'replaying'
-      pass: { readonly index: number; readonly universe: ProveTwinUniverse } | null
+      pass: {
+        readonly index: number
+        readonly universe: ProveTwinUniverse
+        /** The snapshot port over the pass's own fork (`runTwinForks`). */
+        readonly db: ProveDbSnapshotPort
+      } | null
       readonly runs: ProveTwinRun[]
     }
 

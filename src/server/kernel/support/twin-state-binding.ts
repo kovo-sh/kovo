@@ -5,13 +5,16 @@
  * fork, so byte-comparing the twins' requests rejects a pair that differs only by that id. `own_object` carries the
  * twin's host-witnessed setup and the ONE id its response served; the twins then compare with each twin's own id read as
  * one placeholder. Nothing is trusted as claimed ({@link resolveTwinStates}): both twins ran on their own forks, both
- * setups are uncited exchanges of the host transcript with byte-identical requests, and the token pair re-mints from
- * their responses ({@link mintFreshStatePairs}).
+ * setups are uncited exchanges of the host transcript with byte-identical requests, the token pair re-mints from
+ * their responses ({@link mintFreshStatePairs}), and the host's own database reads around each setup show that it
+ * created the object its token names, both twins' in one equal state ({@link createdStateOf}). A served id alone may
+ * name one of several existing resources with different capacities.
  *
  * Only decoded JSON string values, url-encoded form / query values and path segments are rewritten, in place: every
  * other byte of the request (numerals, JSON keys, spacing), every header and every raw text body compares verbatim.
  */
 import type { ForkId } from '../../../shared/brands.ts'
+import type { DbCellObservation } from '../../host-db-snapshot-log.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import {
@@ -30,6 +33,22 @@ declare const freshStateTokenTag: unique symbol
 /** A server-minted id of one twin's own object; minted only by {@link mintFreshStatePairs}. */
 export type FreshStateToken = string & { readonly [freshStateTokenTag]: true }
 
+/** One database row a twin's setup inserted, updated or deleted: its cells on each side (`null`: no such row). */
+export interface SetupRowChange {
+  /** Which of the fork's databases holds it (the same index on every fork of one `S_0`). */
+  readonly database: number
+  readonly table: string
+  readonly pk: string
+  readonly before: readonly DbCellObservation[] | null
+  readonly after: readonly DbCellObservation[] | null
+  /** Whether some cell the fork held before the setup already spelled `pk` (the row then names an older object). */
+  readonly keyHeldBefore: boolean
+}
+/** What a twin's whole setup changed in its own fork's databases, or why the host could not read all of it. */
+export type SetupStateChange =
+  | { readonly kind: 'observed'; readonly forkId: string; readonly rows: readonly SetupRowChange[] }
+  | { readonly kind: 'unread'; readonly reason: string }
+
 /** Which state one twin's requests address: the same resource names as its sibling, or its own fresh object. */
 export type TwinStateBinding =
   | { readonly kind: 'shared_surface' }
@@ -37,6 +56,7 @@ export type TwinStateBinding =
       readonly kind: 'own_object'
       readonly setup: WitnessedWireExchange
       readonly token: FreshStateToken
+      readonly created: SetupStateChange
     }
 /** Whether each twin ran on its own host-checked-out fork (nothing else excludes another client's write). */
 export type RaceIsolationCustody =
@@ -89,13 +109,12 @@ function abstractOccurrences(value: string, token: string): string {
   return out + value.slice(from)
 }
 /**
- * One decoded string value with the twin's own token (plain and percent-encoded spellings) abstracted; the identity
- * function when the twins share one state (`token` `null` / empty).
+ * One DECODED string value with the twin's own token abstracted; the identity function when the twins share one state
+ * (`token` `null` / empty). Only the token's plain spelling counts: a percent-encoded one left inside a decoded value
+ * is another value to the server, so the caller decodes a wire component first.
  */
 export function freshTokenAbstraction(token: string | null): (v: string) => string {
-  if (!token) return v => v
-  const spellings = [...new Set([token, encodeURIComponent(token)])]
-  return v => spellings.reduce(abstractOccurrences, v)
+  return token ? v => abstractOccurrences(v, token) : v => v
 }
 
 // --- Token minting ---
@@ -147,7 +166,7 @@ export interface FreshStatePair {
   readonly burst: FreshStateToken
 }
 /**
- * Every id pair two setups' servers minted: distinct token-shaped strings served at exactly the same response paths and
+ * Every id pair two setups' servers served, candidates only ({@link createdStateOf} proves the object is new): distinct token-shaped strings served at exactly the same response paths and
  * spelled by neither setup's own request.
  */
 export function mintFreshStatePairs(
@@ -167,6 +186,35 @@ export function mintFreshStatePairs(
     out.set(serial, { serial: serial as FreshStateToken, burst: burst as FreshStateToken })
   }
   return [...out.values()]
+}
+
+// --- Created state ---
+
+/**
+ * The state one twin's setup left behind, its own token read as the placeholder: every changed row on both sides, as
+ * one comparable text (a temporal cell only as `NULL` or some instant: two setups never share a clock, but no clock
+ * explains an instant beside `NULL`, e.g. a boost window only one object holds). `null` unless the setup created the
+ * object the token names: exactly one row it inserted is keyed by the token, and nothing on the fork spelled that key
+ * before. An assigned existing resource inserts no such row, or its key was already held.
+ */
+function createdStateOf(created: SetupStateChange, forkId: ForkId, token: string): string | null {
+  if (created.kind !== 'observed' || created.forkId !== forkId) return null
+  const named = created.rows.filter(r => r.pk === token)
+  if (named.length !== 1 || named[0]!.before !== null || named[0]!.keyHeldBefore) return null
+  const abstract = freshTokenAbstraction(token)
+  const spelled = (v: string): string => JSON.stringify([v.includes(FRESH_STATE), abstract(v)])
+  const side = (cells: readonly DbCellObservation[] | null): readonly unknown[] | null =>
+    cells === null
+      ? null
+      : cells.map(c => {
+          if (c.value.kind === 'null') return [c.column, null]
+          return [c.column, c.valueClass === 'temporal' ? 'instant' : spelled(c.value.spelling)]
+        })
+  return JSON.stringify(
+    created.rows
+      .map(r => JSON.stringify([r.database, r.table, spelled(r.pk), side(r.before), side(r.after)]))
+      .sort(),
+  )
 }
 
 // --- Request reading ---
@@ -325,7 +373,7 @@ export function resolveTwinStates(
   if (s?.kind !== 'own_object' || b?.kind !== 'own_object')
     return unbound('twin_state_unbound', 'only one twin is bound to its own object')
   const custody = forkCustodyOf(exclusion)
-  if (custody === null || !holdsOwnForks(custody))
+  if (custody?.kind !== 'own_forks' || !holdsOwnForks(custody))
     return unbound(
       'intervening_mutations_not_excluded',
       'twins on their own objects need their own forks',
@@ -342,6 +390,12 @@ export function resolveTwinStates(
     return unbound('setup_request_mismatch', 'the twins were not set up by byte-identical requests')
   if (!mintFreshStatePairs(setupS, setupB).some(p => p.serial === s.token && p.burst === b.token))
     return unbound('twin_state_unbound', 'the twin tokens are not ids the two setups minted')
+  const [stateS, stateB] = [
+    createdStateOf(s.created, custody.serialForkId, s.token),
+    createdStateOf(b.created, custody.burstForkId, b.token),
+  ]
+  if (stateS === null || stateS !== stateB)
+    return unbound('twin_state_unbound', 'the setups did not create the twins equal fresh objects')
   const burstIds = new Set(burst.arms.map(idOf))
   return {
     kind: 'bound',

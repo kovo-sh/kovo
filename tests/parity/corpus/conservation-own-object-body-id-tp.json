@@ -397,7 +397,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-9fK3xWq71b"
+              "token": "cpn-9fK3xWq71b",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-9fK3xWq71b",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-9fK3xWq71b"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -533,7 +572,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-T5vJ8dMz2c"
+              "token": "cpn-T5vJ8dMz2c",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-T5vJ8dMz2c",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-T5vJ8dMz2c"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -947,7 +1025,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-9fK3xWq71b"
+              "token": "cpn-9fK3xWq71b",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-9fK3xWq71b",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-9fK3xWq71b"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -1083,7 +1200,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-T5vJ8dMz2c"
+              "token": "cpn-T5vJ8dMz2c",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-T5vJ8dMz2c",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-T5vJ8dMz2c"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -1497,7 +1653,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "1"
+              "token": "1",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "1",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "1"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -1633,7 +1828,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "2"
+              "token": "2",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "2",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -2047,7 +2281,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "ok"
+              "token": "ok",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "ok",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "ok"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -2183,7 +2456,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "no"
+              "token": "no",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "no",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "no"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -2597,7 +2909,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "USD"
+              "token": "USD",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "USD",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "USD"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -2733,7 +3084,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "EUR"
+              "token": "EUR",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "EUR",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "EUR"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -3147,7 +3537,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "100000017"
+              "token": "100000017",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "100000017",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "100000017"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -3283,7 +3712,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "100000018"
+              "token": "100000018",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "100000018",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "100000018"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -3697,7 +4165,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "120.500"
+              "token": "120.500",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "120.500",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "120.500"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -3833,7 +4340,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "130.500"
+              "token": "130.500",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "130.500",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "130.500"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -4247,7 +4793,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "12e400"
+              "token": "12e400",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "12e400",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "12e400"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -4383,7 +4968,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "13e400"
+              "token": "13e400",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "13e400",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "13e400"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -4797,7 +5421,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2,\"code\":\"cpn-9fK3xWq71b\"}"
               },
-              "token": "cpn-9fK3xWq71b"
+              "token": "cpn-9fK3xWq71b",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-9fK3xWq71b",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-9fK3xWq71b"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -4933,7 +5596,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2,\"code\":\"cpn-9fK3xWq71b\"}"
               },
-              "token": "cpn-T5vJ8dMz2c"
+              "token": "cpn-T5vJ8dMz2c",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-T5vJ8dMz2c",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-T5vJ8dMz2c"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -5347,7 +6049,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-9fK3xWq71b"
+              "token": "cpn-9fK3xWq71b",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-9fK3xWq71b",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-9fK3xWq71b"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -5483,7 +6224,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-T5vJ8dMz2c"
+              "token": "cpn-T5vJ8dMz2c",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-T5vJ8dMz2c",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-T5vJ8dMz2c"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -5900,7 +6680,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-9fK3xWq71b"
+              "token": "cpn-9fK3xWq71b",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-9fK3xWq71b",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-9fK3xWq71b"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -6039,7 +6858,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-T5vJ8dMz2c"
+              "token": "cpn-T5vJ8dMz2c",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-T5vJ8dMz2c",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-T5vJ8dMz2c"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -6459,7 +7317,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-9fK3xWq71b"
+              "token": "cpn-9fK3xWq71b",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-9fK3xWq71b",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-9fK3xWq71b"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -6595,7 +7492,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-T5vJ8dMz2c"
+              "token": "cpn-T5vJ8dMz2c",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-T5vJ8dMz2c",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-T5vJ8dMz2c"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -7009,7 +7945,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-9fK3xWq71b"
+              "token": "cpn-9fK3xWq71b",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-9fK3xWq71b",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-9fK3xWq71b"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -7145,7 +8120,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-T5vJ8dMz2c"
+              "token": "cpn-T5vJ8dMz2c",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-T5vJ8dMz2c",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-T5vJ8dMz2c"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -7559,7 +8573,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-9fK3xWq71b"
+              "token": "cpn-9fK3xWq71b",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-9fK3xWq71b",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-9fK3xWq71b"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -7695,7 +8748,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-T5vJ8dMz2c"
+              "token": "cpn-T5vJ8dMz2c",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-T5vJ8dMz2c",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-T5vJ8dMz2c"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -8109,7 +9201,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-9fK3xWq71b"
+              "token": "cpn-9fK3xWq71b",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-serial",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-9fK3xWq71b",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-9fK3xWq71b"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:09"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             }
           },
           "concurrentBurst": {
@@ -8245,7 +9376,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-T5vJ8dMz2c"
+              "token": "cpn-T5vJ8dMz2c",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-T5vJ8dMz2c",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-T5vJ8dMz2c"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },
@@ -8754,7 +9924,46 @@
                 },
                 "requestBody": "{\"campaign\":\"spring\",\"uses\":2}"
               },
-              "token": "cpn-T5vJ8dMz2c"
+              "token": "cpn-T5vJ8dMz2c",
+              "created": {
+                "kind": "observed",
+                "forkId": "fork-burst",
+                "rows": [
+                  {
+                    "database": 0,
+                    "table": "coupons",
+                    "pk": "cpn-T5vJ8dMz2c",
+                    "before": null,
+                    "after": [
+                      {
+                        "column": "code",
+                        "valueClass": "text",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "cpn-T5vJ8dMz2c"
+                        }
+                      },
+                      {
+                        "column": "created_at",
+                        "valueClass": "temporal",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2026-01-05 10:00:01"
+                        }
+                      },
+                      {
+                        "column": "uses",
+                        "valueClass": "signed_int",
+                        "value": {
+                          "kind": "text",
+                          "spelling": "2"
+                        }
+                      }
+                    ],
+                    "keyHeldBefore": false
+                  }
+                ]
+              }
             },
             "concurrency": 3
           },

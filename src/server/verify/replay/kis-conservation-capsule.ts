@@ -68,9 +68,30 @@ export function captureConservationInput(input: EconomicConservationInput): KisC
 }
 
 const isWireArm = (e: unknown): boolean => isRec(e) && remintWireWitness(e.hostWitness) !== null
+const isCell = (c: unknown): boolean =>
+  isRec(c) &&
+  isStr(c.column) &&
+  isStr(c.valueClass) &&
+  isRec(c.value) &&
+  (c.value.kind === 'null' || (c.value.kind === 'text' && isStr(c.value.spelling)))
+const isRowSide = (s: unknown): boolean => s === null || (Array.isArray(s) && s.every(isCell))
+const isRowChange = (r: unknown): boolean =>
+  isRec(r) &&
+  typeof r.database === 'number' &&
+  isStr(r.table) &&
+  isStr(r.pk) &&
+  typeof r.keyHeldBefore === 'boolean' &&
+  isRowSide(r.before) &&
+  isRowSide(r.after)
+const isSetupChange = (c: unknown): boolean =>
+  isRec(c) &&
+  (c.kind === 'observed'
+    ? isStr(c.forkId) && Array.isArray(c.rows) && c.rows.every(isRowChange)
+    : c.kind === 'unread' && isStr(c.reason))
 const isBinding = (b: unknown): boolean =>
   isRec(b) &&
-  (b.kind === 'shared_surface' || (b.kind === 'own_object' && isStr(b.token) && isWireArm(b.setup)))
+  (b.kind === 'shared_surface' ||
+    (b.kind === 'own_object' && isStr(b.token) && isWireArm(b.setup) && isSetupChange(b.created)))
 const isIsolation = (c: unknown): boolean =>
   isRec(c) &&
   (c.kind === 'own_forks'
