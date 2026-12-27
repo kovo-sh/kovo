@@ -34,7 +34,7 @@
 import type { Claimed } from '../../../shared/brands.ts'
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
-import { hasNoCredential } from '../support/request-credentials.ts'
+import { credentialHeaderEntries, hasNoCredential } from '../support/request-credentials.ts'
 import {
   assessBoundDenialControl,
   exchangeNamesCreatedLocation,
@@ -386,6 +386,20 @@ function toggled(
   return r.ok ? null : no({ reason: 'obligation_unsat', unsat: r })
 }
 
+/**
+ * R3-05 (`594099f0ee`): the request was sent as a principal, never the complement of {@link hasNoCredential}: a jar
+ * cookie any signed-out visitor is handed is neither. Beside sealed custody only a persona's vault credential the broker
+ * did not withhold is one: a credential bound to no persona may be an ambient cookie (stamped as a guest's or not) or a
+ * made-up token, on either plane. No header value is read: a replay capsule fingerprints it, so the verdict would
+ * drift. A round recorded without custody has its credential headers alone.
+ */
+function sentByPrincipal({ fact }: CustodyArm): boolean {
+  const c = fact.wireAuthCustody
+  return c === null
+    ? credentialHeaderEntries(fact).length > 0
+    : c.hostPersonaBinding.kind === 'persona' && c.livenessAblatedAtomHmac === null
+}
+
 /** `anon_read_denied`: a credential-free and a credentialed read (their denial of the owner's read: entitlement). */
 function anonReadControl(
   p: FactEvidenceProjection,
@@ -393,7 +407,7 @@ function anonReadControl(
 ): Rejected | null {
   if (!p.owns(c.anonRead) || !p.owns(c.outsiderRead)) return no({ reason: 'arm_foreign' })
   if (!hasNoCredential(c.anonRead.fact)) return no({ reason: 'control_not_anonymous' })
-  return hasNoCredential(c.outsiderRead.fact) ? no({ reason: 'control_not_credentialed' }) : null
+  return sentByPrincipal(c.outsiderRead) ? null : no({ reason: 'control_not_credentialed' })
 }
 
 /** `same_request_withheld`: host tenancy agrees and the served principal is not the probe's (values: entitlement). */
