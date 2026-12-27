@@ -91,6 +91,12 @@ const SINGLE_READ_READINGS: ReadonlyArray<readonly [EnvelopeReading, unknown]> =
   ['ambiguous', { results: [null, { id: 2, error: 'denied' }] }],
   ['ambiguous', { users: [{ id: 1 }], results: [{ code: 401, error: 'unauthenticated' }] }],
   ['clean', { results: [null, { id: 2 }], tags: ['a'] }],
+  // R3-05 review: a wrapped failure reads the same at any record depth; a row's own members stay its data.
+  ['ambiguous', { data: { results: [{ code: 401, error: 'unauthenticated' }] } }],
+  ['ambiguous', { data: { code: 401, error: 'unauthenticated' } }],
+  ['ambiguous', { feed: { code: 401, error: 'unauthenticated' }, jobs: { items: [] } }],
+  ['clean', { data: { results: [{ id: 1, error: 'smtp timeout' }, { id: 2 }] } }],
+  ['clean', { data: { results: [{ id: 1, lastRun: { error: 'smtp timeout' } }], error: null } }],
   ['clean', { results: [{ id: 1, success: false }, { id: 2 }] }],
   ['clean', [{ id: 1, error: 'smtp timeout' }, { id: 2 }]],
   ['ambiguous', { results: [{ error: 'session_expired' }] }],

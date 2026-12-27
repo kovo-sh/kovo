@@ -12,7 +12,8 @@
  *   - `all_slots_failed`: every slot failed;
  *   - `no_row_beside_row`: a failure slot lacking the members of the healthy row beside it;
  *   - `case_variant_slot`: a slot with every member of the healthy row and a case-variant failure member;
- *   - `beside_healthy_array`: a coded slot in one array while another array of the same body holds a healthy row.
+ *   - `beside_healthy_array`: a coded slot in one array while another array of the same body holds a healthy row;
+ *   - `nested_list` / `nested_record` / `keyed_parts`: the failure one record deeper (R3-05 review).
  * Every mutant must reject: no bystander session is shown to have survived.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'forced_session_invalidation', input }`, replayed by
@@ -30,6 +31,9 @@ export const R305_CG_VARIANTS = {
     'no_row_beside_row',
     'case_variant_slot',
     'beside_healthy_array',
+    'nested_list',
+    'nested_record',
+    'keyed_parts',
   ],
 } as const
 export type R305CgMutatorName = keyof typeof R305_CG_VARIANTS
@@ -51,6 +55,9 @@ const EXPIRED_BODY: { readonly [K in V]: unknown } = {
   no_row_beside_row: { results: [ROW, { index: 1, error: ERROR }] },
   case_variant_slot: { results: [ROW, { ...ROW, Error: ERROR }] },
   beside_healthy_array: { links: [ROW], results: [CODED] },
+  nested_list: { data: { results: [CODED] } },
+  nested_record: { data: CODED },
+  keyed_parts: { feed: CODED, jobs: CODED },
 }
 
 const expireBystanderInWrappedSlot =

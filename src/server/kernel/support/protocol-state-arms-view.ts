@@ -221,8 +221,26 @@ function readRowSlots(slots: readonly unknown[]): EnvelopeReading {
   return failureSlotIsNoRow(slots) ? 'ambiguous' : 'clean'
 }
 /**
+ * R3-05 pmr-93b4ff1408fe review: some record member at any wrapper depth (`{"data":{"results":[..]}}`,
+ * `{"feed":{"code":401,"error":..}}`) is a failure, or an array that is not all rows. A row's own members stay its data.
+ * Explicit stack: a parsed document is finite, so no depth ceiling.
+ */
+function wrapsFailure(wrapper: Obj): boolean {
+  const stack: unknown[] = Object.values(wrapper)
+  while (stack.length > 0) {
+    const at = stack.pop()
+    if (Array.isArray(at)) {
+      if (readRowSlots(at) !== 'clean') return true
+    } else if (isRecord(at)) {
+      if (slotSignalsFailure(at)) return true
+      for (const c of Object.values(at)) stack.push(c)
+    }
+  }
+  return false
+}
+/**
  * {@link readEnvelope} under `single_read`: the top-level record reads as under `operation`, array slots as rows
- * ({@link readRowSlots}). pmr-93b4ff1408fe: a wrapped array that is not all rows contradicts its failure-free wrapper.
+ * ({@link readRowSlots}). pmr-93b4ff1408fe: a wrapped failure ({@link wrapsFailure}) contradicts its failure-free wrapper.
  */
 function readSingleReadEnvelope(json: unknown): EnvelopeReading {
   if (Array.isArray(json)) return readRowSlots(json)
@@ -230,8 +248,7 @@ function readSingleReadEnvelope(json: unknown): EnvelopeReading {
   if (caseVariantAmbiguous(json)) return 'ambiguous'
   if (isStructuredFailure(json))
     return failureServesPartialData(json) ? 'partial_data' : 'whole_failure'
-  const rowsOnly = Object.values(json).every(v => !Array.isArray(v) || readRowSlots(v) === 'clean')
-  return rowsOnly ? 'clean' : 'ambiguous'
+  return wrapsFailure(json) ? 'ambiguous' : 'clean'
 }
 export function readEnvelope(json: unknown, scope: EnvelopeScope = 'operation'): EnvelopeReading {
   switch (scope) {
