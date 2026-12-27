@@ -1,5 +1,5 @@
 /**
- * Live-turn telemetry for the run-shared circuit's failback demotion stage (`runtime/llm/provider-circuit.ts`).
+ * Live-turn telemetry for the run-shared circuit's failback demotion stage (`runtime/llm/provider-circuit-failback.ts`).
  *
  * The router is the run's ONE failover/backoff state machine and stays pure: `recordFailure` / `recordSuccess` return
  * typed `ProviderFailbackEvent` transitions and `orderCandidates` reports a suppressed failback. This module only
