@@ -124,7 +124,8 @@ export const invariant: RepoInvariant = {
     violating: {
       ...CLEAN,
       [`${SCOPES[1]}/fresh-doc.ts`]: `export const EXAMPLE = ${JSON.stringify("kovo.mint.canary({ kind: 'owner' })")}\n`,
-      [`${SCOPES[1]}/fresh-dts.ts`]: 'export const DTS = `/** Pass to \\`kovo.bind\\` / \\`kovo.hop\\`. */`\n',
+      [`${SCOPES[1]}/fresh-dts.ts`]:
+        'export const DTS = `/** Pass to \\`kovo.bind\\` / \\`kovo.hop\\`. */`\n',
     },
   },
 }

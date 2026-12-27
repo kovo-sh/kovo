@@ -74,7 +74,10 @@ describe('no-legacy-sdk-dialect-in-docs', () => {
     )
     assert.match(added("export const D = 'use kovo.' + 'mint.expr()'\n").join(), /fresh\.ts: 1 /)
     assert.match(added('export const D = `kovo.mint.${m}()`\n').join(), /fresh\.ts: 1 /)
-    assert.match(added('export const D = `/** Pass to \\`kovo.bind\\`. */`\n').join(), /fresh\.ts: 1 /)
+    assert.match(
+      added('export const D = `/** Pass to \\`kovo.bind\\`. */`\n').join(),
+      /fresh\.ts: 1 /,
+    )
     assert.match(added("f(`${x ? 'kovo.mint.expr()' : ''}`)\n").join(), /fresh\.ts: 1 /)
   })
 })
