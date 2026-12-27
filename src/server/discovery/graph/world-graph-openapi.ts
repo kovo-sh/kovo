@@ -6,7 +6,7 @@ import type { ParamLocation } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isHttpOperationMethodKey } from '../../core/http/openapi-document.ts'
 import { bodyMayMissKeys, type DeclaredOperationBodyMedia, declaredOperationBodies } from './world-graph-openapi-body.ts'
-import { asRecord, RefResolver, type SpecDocumentSource, wireName } from './world-graph-openapi-refs.ts'
+import { asRecord, type Located, RefResolver, type SpecDocumentSource, wireName } from './world-graph-openapi-refs.ts'
 // Structural spec test lives in core so remediation can share it without a discovery/graph import.
 export { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 
@@ -323,6 +323,28 @@ export interface DeclaredSpecDocumentRead extends DeclaredSpecReadGaps {
   readonly operations: readonly DeclaredSpecDocumentOperation[]
 }
 
+/** What an operation's own parameter replaces on its path item: the same `in` + `name`, or the one Swagger 2 body. */
+function parameterIdentity({ node }: Located): string | null {
+  if (node.in === 'body') return 'body'
+  return typeof node.in === 'string' && typeof node.name === 'string' ? `${node.in}:${node.name}` : null
+}
+
+/**
+ * The ONE parameter list of an operation: its path item's, minus those the operation declares itself, then its own. Each
+ * is resolved and keeps the document that declares it, so a schema `$ref` inside it reads against the right file.
+ */
+function effectiveParameters(refs: RefResolver, pathItem: Located, operation: Located): readonly Located[] {
+  const declaredBy = ({ doc, node }: Located): Located[] =>
+    (Array.isArray(node.parameters) ? node.parameters : []).flatMap((entry: unknown) => refs.resolve(doc, entry) ?? [])
+  const own = declaredBy(operation)
+  const replaced = new Set(own.map(parameterIdentity))
+  const inherited = declaredBy(pathItem).filter(p => {
+    const identity = parameterIdentity(p)
+    return identity === null || !replaced.has(identity)
+  })
+  return [...inherited, ...own]
+}
+
 /** Read one OpenAPI / Swagger document, following the local and relative-file `$ref`s `source` can resolve. */
 export function readDeclaredSpecDocument(
   root: Record<string, unknown>,
@@ -353,19 +375,15 @@ export function readDeclaredSpecDocument(
       const { mounts, gaps } = serverMountsOf(op, path.mounts)
       for (const gap of gaps) serverMountGaps.add(gap)
       const routePath = joinOpenApiBasePrefix(mounts[0]?.basePrefix ?? '', rawPath)
-      const params: DeclaredSpecParam[] = []
-      for (const scope of [item, at]) {
-        const list = scope.node.parameters
-        for (const entry of Array.isArray(list) ? list : []) {
-          const rec = refs.resolve(scope.doc, entry)?.node
-          const name = typeof rec?.name === 'string' ? wireName(rec.name) : ''
-          const location = typeof rec?.in === 'string' && Object.hasOwn(DECLARED_PARAM_LOCATIONS, rec.in)
-            ? DECLARED_PARAM_LOCATIONS[rec.in] : undefined
-          if (name && location) params.push({ name, location })
-        }
-      }
+      const parameters = effectiveParameters(refs, item, at)
+      const params = parameters.flatMap(({ node }): DeclaredSpecParam[] => {
+        const name = typeof node.name === 'string' ? wireName(node.name) : ''
+        const location = typeof node.in === 'string' && Object.hasOwn(DECLARED_PARAM_LOCATIONS, node.in)
+          ? DECLARED_PARAM_LOCATIONS[node.in] : undefined
+        return name && location ? [{ name, location }] : []
+      })
       const security = declaredSecurityOf(op.security !== undefined ? op.security : root.security)
-      const bodies = declaredOperationBodies(refs, root, at.doc, op)
+      const bodies = declaredOperationBodies(refs, root, at, parameters)
       if (bodies.some(body => bodyMayMissKeys(body.shape))) incompleteBodies += 1
       out.push({ rawPath, routePath, mounts, method, params, bodies, security })
     }

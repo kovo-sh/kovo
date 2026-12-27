@@ -121,7 +121,7 @@ function slotsOf(
 }
 
 /** The slots of two spellings of one operation (`/a` and `/a?`), each slot once. */
-function unionSlots(
+export function unionSlots(
   held: readonly RouteIRParamSlot[],
   more: readonly RouteIRParamSlot[],
 ): RouteIRParamSlot[] {

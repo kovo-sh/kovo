@@ -50,6 +50,7 @@ import {
 import {
   buildStage1StructuralIndex,
   bumpStage1StructuralIndex,
+  distinctDeclaredRoutes,
   STRUCTURAL_INDEX_DOC,
   writeStage1StructuralIndex,
 } from '../../discovery/stage1-structural-index.ts'
@@ -121,34 +122,37 @@ export function openapiRouteRow(
 /** The run's origins, the target first: where a repo spec's declared servers may attach. */
 export type SurfaceOrigins = readonly [target: string, ...others: string[]]
 
-/** A repo spec's rows, one per in-scope server that deploys the operation (`placeDeclaredRoute`). */
-function repoSpecRows(
+/**
+ * The repo specs' rows, one per in-scope server that deploys the operation (`placeDeclaredRoute`). `openapi-routes.jsonl`
+ * and the structural index both list exactly these.
+ */
+export function repoSpecRows(
   records: readonly RouteGuardIRRecord[],
   origins: SurfaceOrigins,
 ): OpenapiRouteRow[] {
   const [target] = origins
   const inScope = new Set(origins.map(o => o.toLowerCase()))
-  return records.flatMap(r =>
-    placeDeclaredRoute(r, [target], o => inScope.has(o.toLowerCase())).routes.map(route =>
-      openapiRouteRow(r, route, target),
+  return distinctDeclaredRoutes(
+    records.flatMap(r =>
+      placeDeclaredRoute(r, [target], o => inScope.has(o.toLowerCase())).routes.map(route =>
+        openapiRouteRow(r, route, target),
+      ),
     ),
   )
 }
 
 /**
  * The ONE surface topology doc writer (`SURFACE_TOPOLOGY_DOCS` into `outDir`, atomic at `SHARED_FILE_MODE`; any write
- * failure throws). `projectRow` lets the app projector redact persona secrets out of each route row.
+ * failure throws). `repoRows` are the walk's `repoSpecRows`; `projectRow` lets the app projector redact persona secrets out of each route row.
  */
 export function writeSurfaceTopologyDocs(
   t: SurfaceTopology,
+  repoRows: readonly OpenapiRouteRow[],
   outDir: string,
-  origins: SurfaceOrigins,
   projectRow: (row: OpenapiRouteRow) => unknown,
 ): void {
   writeRepoTopologyDocs(t.digest, outDir)
-  const rows = repoSpecRows(t.openapiRoutes.records, origins).map(
-    r => `${JSON.stringify(projectRow(r))}\n`,
-  )
+  const rows = repoRows.map(r => `${JSON.stringify(projectRow(r))}\n`)
   writeFileAtomic(join(outDir, OPENAPI_ROUTES_DOC), rows.join(''), SHARED_FILE_MODE)
 }
 
@@ -258,13 +262,14 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   const { repoRoot, timeline } = deps
   const topology = repoRoot === null ? null : scanDeclaredSpecs(repoRoot, timeline)
   if (repoRoot === null) recordNoCodeGraph(timeline)
+  const repoRows = topology && repoSpecRows(topology.openapiRoutes.records, deps.origins)
   // Stage-1 structural index: a pure projection of the same walk plus the project-spec / served-spec rows it does not
   // declare (no second walk, no framework extractor), so a spec-less repo still indexes the routes the host holds.
   const index =
-    topology &&
+    repoRows &&
     buildStage1StructuralIndex({
-      declaredRoutes: topology.openapiRoutes.records,
-      runtimeRoutes: unheldRows(topology.openapiRoutes.records, deps.runtimeSpecRows),
+      declaredRoutes: repoRows,
+      runtimeRoutes: unheldRows(repoRows, deps.runtimeSpecRows),
     })
   const graphql =
     topology === null || repoRoot === null ? null : declaredGraphqlRowsOf(repoRoot, topology)
@@ -315,11 +320,11 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
         })
         deps.bump('seam.shared_plane.seed_manifest_published')
       }
-      if (topology !== null)
+      if (topology !== null && repoRows !== null)
         timeline.surface.trace({
           ...PLAIN_STEP,
           atom: { kind: 'repo_tree_and_routes_written' },
-          run: () => writeSurfaceTopologyDocs(topology, sharedDir, deps.origins, row => row),
+          run: () => writeSurfaceTopologyDocs(topology, repoRows, sharedDir, row => row),
           succeeded: () => ({
             kind: 'repo_tree_and_routes_written',
             files: timeline.files(sharedDir, SURFACE_TOPOLOGY_DOCS),

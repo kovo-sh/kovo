@@ -32,6 +32,7 @@ import type { RepoTopologyTelemetry } from '../discovery/repo-topology.ts'
 import type { RouteIRDiagnostics } from '../discovery/route-ir/types.ts'
 import { buildSurfaceTopology, type SurfaceTopology } from '../discovery/surface-topology.ts'
 import {
+  repoSpecRows,
   SURFACE_TOPOLOGY_DOCS,
   writeSurfaceTopologyDocs,
 } from '../engine/coding-swarm/seam-surface.ts'
@@ -162,9 +163,8 @@ export async function projectCodingSurface(
   // ONE repo walk (unreadable root throws): topology docs + advisory declared-spec routes from its file list.
   const topology = input.repoDir === null ? null : buildSurfaceTopology(input.repoDir, null)
   if (topology) {
-    writeSurfaceTopologyDocs(topology, input.outDir, [target.origin, ...allowed], row =>
-      redactJsonValue(row, secrets),
-    )
+    const repoRows = repoSpecRows(topology.openapiRoutes.records, [target.origin, ...allowed])
+    writeSurfaceTopologyDocs(topology, repoRows, input.outDir, row => redactJsonValue(row, secrets))
     filesWritten.push(...SURFACE_TOPOLOGY_DOCS)
   }
 

@@ -3,7 +3,8 @@
  * (`/kovo-shared/structural-index.jsonl`) that a white-box audit / verify worker slices with `jq` / `rg` before reading
  * any source. It is a pure projection of route records the host already holds — never a second walk, never a
  * framework-specific extractor:
- *   - `declaredRoutes`: the operations the ONE surface walk (`buildSurfaceTopology`) read from the repo's own documents;
+ *   - `declaredRoutes`: the operations the ONE surface walk (`buildSurfaceTopology`) read from the repo's own documents, on
+ *     each server that deploys them (the `openapi-routes.jsonl` rows);
  *   - `runtimeRoutes`: the operations of documents that came from outside the repo (stored on the project, or served by
  *     the target), so a repo that commits no spec still gets an index. Their `opKey` / `pathTemplate` are spelled as in
  *     `openapi-routes.jsonl` (server mount, multiplex suffix and any non-target origin included).
@@ -20,9 +21,10 @@
 import { join } from 'node:path'
 import { defineContract, post } from '../core/contracts/index.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../core/scratch/shared-plane-files.ts'
+import { unionSlots } from './route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord, RouteIRParamSlot } from './route-ir/types.ts'
 
-/** One row per operation and location, strictly ordered: the walk already keeps one record of each. */
+/** One row per operation and location, strictly ordered: `distinctDeclaredRoutes` keeps one row of each. */
 const SORTED_UNIQUE = defineContract(
   'discovery.structural_index.sorted_unique_bijection',
   'hard_abort',
@@ -67,9 +69,12 @@ export interface RuntimeRouteSource {
   readonly paramSlots: readonly RouteIRParamSlot[]
 }
 
+/** A route one of the repo's own documents declares, with its handler location when the declaration names one. */
+export type DeclaredRouteSource = RuntimeRouteSource & Pick<RouteGuardIRRecord, 'handler'>
+
 /** What the index projects: the ONE walk's operations plus the runtime rows the repo does not already declare. */
 export interface Stage1StructuralIndexInput {
-  readonly declaredRoutes: readonly RouteGuardIRRecord[]
+  readonly declaredRoutes: readonly DeclaredRouteSource[]
   readonly runtimeRoutes: readonly RuntimeRouteSource[]
 }
 
@@ -79,6 +84,21 @@ const byOperation = (a: StructuralRouteRow, b: StructuralRouteRow): number =>
   byString(a.opKey, b.opKey) || byString(a.declaredAt, b.declaredAt)
 
 const locationKey = (r: RuntimeRouteSource): string => `${r.opKey}@${at(r.sourceFile, r.line)}`
+
+/**
+ * One row per operation and location. Placing `/items` and `/v2/items` on servers `/v1` and `/v2` spells `/v2/items`
+ * twice, on one line when the document is minified: the first declaration stands, with the other's parameters added.
+ */
+export function distinctDeclaredRoutes<T extends DeclaredRouteSource>(routes: readonly T[]): T[] {
+  const byLocation = new Map<string, T>()
+  for (const route of routes) {
+    const key = locationKey(route)
+    const held = byLocation.get(key)
+    const paramSlots = held && unionSlots(held.paramSlots, route.paramSlots)
+    byLocation.set(key, held && paramSlots ? { ...held, paramSlots } : route)
+  }
+  return [...byLocation.values()]
+}
 
 const routeRow = (r: RuntimeRouteSource, handlerAt: string | null): StructuralRouteRow => ({
   kind: 'route',
