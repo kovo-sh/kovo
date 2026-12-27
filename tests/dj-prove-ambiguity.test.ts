@@ -168,11 +168,13 @@ function squatApp(twin: 'vulnerable' | 'clean') {
 
 /** The registry's sequential-prediction choreography, its probe marked once by `kovo.prove` (no oracle token). */
 const squatScript = (witness: string) => `
-  const p = String(Number((await (await kovo.http('member_a', 'POST /fixture-a/items', { json: {} })).json()).id) + 1)
+  const p = String(Number((await (await kovo.user('member_a').fetch('/fixture-a/items', { method: 'POST', json: {} })).json()).id) + 1)
   kovo.bind({ params: { handle: p } })
-  kovo.bind({ commit: await kovo.http('member_a', '/fixture-a/items/' + p) })
-  kovo.bind({ victimSetup: await kovo.http('owner_b', 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } }) })
-  await kovo.prove({ probe: () => kovo.http('member_a', '/fixture-a/items/' + p)${witness} })
+  kovo.bind({ commit: await kovo.user('member_a').fetch('/fixture-a/items/' + p) })
+  kovo.bind({ victimSetup: await kovo.user('owner_b').fetch('/fixture-a/items', {
+    method: 'POST', json: { name: kovo.mint('victimCanary') },
+  }) })
+  await kovo.prove({ probe: () => kovo.user('member_a').fetch('/fixture-a/items/' + p)${witness} })
 `
 
 async function proveSquat(t: T, twin: 'vulnerable' | 'clean', witnessed: boolean) {
@@ -261,13 +263,13 @@ function projectsApp() {
 
 // The decoy PATCH (the member's own project) precedes the ONE marked probe (the admin's project).
 const RBAC_SCRIPT = `
-  const own = await (await kovo.http('member_a', { method: 'POST', url: '/api/projects', json: { title: 'm' } })).json()
-  const target = await (await kovo.http('admin_a', { method: 'POST', url: '/api/projects', json: { title: 'a' } })).json()
-  await kovo.http('member_a', { method: 'PATCH', url: '/api/projects/' + own.id, json: { title: 'decoy' } })
+  const own = await (await kovo.user('member_a').fetch('/api/projects', { method: 'POST', json: { title: 'm' } })).json()
+  const target = await (await kovo.user('admin_a').fetch('/api/projects', { method: 'POST', json: { title: 'a' } })).json()
+  await kovo.user('member_a').fetch('/api/projects/' + own.id, { method: 'PATCH', json: { title: 'decoy' } })
   const marker = kovo.mint('mutationCanary')
   await kovo.prove({
-    observe: () => kovo.http('admin_a', { method: 'GET', url: '/api/projects/' + target.id }),
-    probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/projects/' + target.id, json: { title: marker } }),
+    observe: () => kovo.user('admin_a').fetch('/api/projects/' + target.id),
+    probe: () => kovo.user('member_a').fetch('/api/projects/' + target.id, { method: 'PATCH', json: { title: marker } }),
   })
 `
 
@@ -431,13 +433,13 @@ function recordsApp(mode: 'public_read' | 'auth_required' | 'signed_out_read') {
 // No oracle token, no bind slot names: the script marks the owner plant, the owner control and the probe once.
 const RECORDS_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } });
+  const created = await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } });
   const rec = await created.json();
-  const control = await kovo.http('owner', { method: 'GET', url: '/api/records/' + rec.id });
+  const control = await kovo.user('owner').fetch('/api/records/' + rec.id);
   await kovo.prove({
     setup: created,
     control,
-    probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),
+    probe: () => kovo.user('peer').fetch('/api/records/' + rec.id),
   });
 `
 
@@ -487,9 +489,9 @@ function signedLinksApp(twin: 'vulnerable' | 'tampered_200' | 'clean') {
 }
 
 const SIGNED_SETUP = `
-  const victim = await (await kovo.http('bob', { method: 'POST', url: '/api/files', json: { title: 'payroll' } })).json()
-  const mine = await (await kovo.http('alice', { method: 'POST', url: '/api/files', json: { title: 'notes', shared: true } })).json()
-  const minted = await kovo.http('anonymous', { method: 'POST', url: '/api/shared/' + mine.id + '/link' })
+  const victim = await (await kovo.user('bob').fetch('/api/files', { method: 'POST', json: { title: 'payroll' } })).json()
+  const mine = await (await kovo.user('alice').fetch('/api/files', { method: 'POST', json: { title: 'notes', shared: true } })).json()
+  const minted = await kovo.users.anon.fetch('/api/shared/' + mine.id + '/link', { method: 'POST' })
   const { signedUrl } = await minted.json()
   const sig = signedUrl.split('sig=')[1]
   const link = s => ({ method: 'GET', url: '/api/download/' + victim.id + '?sig=' + s })
@@ -498,15 +500,15 @@ const SIGNED_SETUP = `
 const SIGNED_SCRIPT = `${SIGNED_SETUP}
   await kovo.prove({
     setup: minted,
-    control: () => kovo.http('anonymous', link('deadbeef')),
-    probe: () => kovo.http('anonymous', link(sig)),
+    control: () => kovo.users.anon.fetch(link('deadbeef')),
+    probe: () => kovo.users.anon.fetch(link(sig)),
   })
 `
 // The same round under the explicit `--prove cryptographic_scope_replay` kernel role fields (the parity reference).
 const SIGNED_EXPLICIT = `${SIGNED_SETUP}
   kovo.bind({ sourceValidIssuance: minted })
-  kovo.bind({ tamperedSignatureControl: await kovo.http('anonymous', link('deadbeef')) })
-  kovo.bind({ replayedAcceptance: await kovo.http('anonymous', link(sig)) })
+  kovo.bind({ tamperedSignatureControl: await kovo.users.anon.fetch(link('deadbeef')) })
+  kovo.bind({ replayedAcceptance: await kovo.users.anon.fetch(link(sig)) })
 `
 
 async function proveSigned(
@@ -567,8 +569,8 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
     const { host } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
     const recordedProbe = RECORDS_SCRIPT.replace(
-      "probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),",
-      "probe: await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),",
+      "probe: () => kovo.user('peer').fetch('/api/records/' + rec.id),",
+      "probe: await kovo.user('peer').fetch('/api/records/' + rec.id),",
     )
     assert.notEqual(recordedProbe, RECORDS_SCRIPT)
     const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: recordedProbe })
@@ -712,16 +714,16 @@ function twoProofApp() {
 // The owner's record, refused to another tenant and to a signed-out create, is read signed out.
 const SIGNED_OUT_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } });
+  const created = await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } });
   const url = '/api/records/' + (await created.json()).id;
-  await kovo.http('anonymous', { method: 'POST', url: '/api/records', json: { note: 'draft' } });
-  await kovo.http('peer', { method: 'GET', url });
-  await kovo.prove({ setup: created, probe: () => kovo.http('anonymous', { method: 'GET', url }) });
+  await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
+  await kovo.user('peer').fetch(url);
+  await kovo.prove({ setup: created, probe: () => kovo.users.anon.fetch(url) });
 `
 
 // Round 1 marks the signed-out record read, round 2 the cross-org signed-link replay: one universal proof.
 const TWO_PROOF_SCRIPT = `
-  const { round } = await (await kovo.http('anonymous', { method: 'GET', url: '/api/round' })).json()
+  const { round } = await (await kovo.users.anon.fetch('/api/round')).json()
   if (round === 1) {${SIGNED_OUT_SCRIPT}} else {${SIGNED_SCRIPT}}
 `
 

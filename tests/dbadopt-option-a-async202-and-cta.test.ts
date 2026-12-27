@@ -118,11 +118,13 @@ async function prove(
 /** Owner `202` create with the seed canary, an optional owner readback, anon + third-tenant controls, then the probe. */
 const asyncCreateScript = (readback: boolean) => `
   const v = kovo.mint('victimCanary');
-  const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/docs', json: { body: v } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
-  ${readback ? `kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/docs/' + created.id }) });` : ''}
-  await kovo.http('anonymous', { method: 'GET', url: '/api/docs/' + created.id });
-  kovo.bind({ control: await kovo.http('org_c', { method: 'GET', url: '/api/docs/' + created.id }) });
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/docs/' + created.id }) });
+  const created = (await (await kovo.user('org_a').fetch('/api/docs', {
+    method: 'POST', json: { body: v },
+  }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
+  ${readback ? `kovo.bind({ beforeRead: await kovo.user('org_a').fetch('/api/docs/' + created.id) });` : ''}
+  await kovo.users.anon.fetch('/api/docs/' + created.id);
+  await kovo.control(() => kovo.user('org_c').fetch('/api/docs/' + created.id))
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/docs/' + created.id));
 `
 
 describe('Option A: an owner 202 Accepted create binds only on a materialized owner readback', () => {
@@ -147,12 +149,12 @@ describe('Option A: an owner 202 Accepted create binds only on a materialized ow
 
 /** CT-A: Alice lists the shared catalog (no write, no anon), Bob reads the listed id; `control` adds tenant-c's read. */
 const catalogScript = (control: boolean, list: string) => `
-  const listed = (await (await kovo.http('org_a', { method: 'GET', url: '${list}' })).json());
+  const listed = (await (await kovo.user('org_a').fetch('${list}')).json());
   const id = listed.items[0].id;
-  await kovo.http('org_a', { method: 'GET', url: '/api/templates/' + id });
-  kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/templates' }) });
-  ${control ? `kovo.bind({ control: await kovo.http('org_c', { method: 'GET', url: '/api/templates/' + id }) });` : ''}
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/templates/' + id }) });
+  await kovo.user('org_a').fetch('/api/templates/' + id);
+  kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/templates') });
+  ${control ? `kovo.bind({ control: await kovo.user('org_c').fetch('/api/templates/' + id) });` : ''}
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/templates/' + id));
 `
 
 describe('CT-A clean twin: a read-only first sight on a shared catalog never confirms', () => {
@@ -176,12 +178,12 @@ describe('CT-A clean twin: a read-only first sight on a shared catalog never con
 
 /** Read-sighted recall: Alice lists her own pre-seeded doc (no in-round write), tenant-c is denied, Bob reads it. */
 const seededDocScript = (control: boolean) => `
-  const listed = (await (await kovo.http('org_a', { method: 'GET', url: '/api/docs' })).json());
+  const listed = (await (await kovo.user('org_a').fetch('/api/docs')).json());
   const id = listed.items[0].id;
-  await kovo.http('org_a', { method: 'GET', url: '/api/docs/' + id });
-  kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/docs' }) });
-  ${control ? `kovo.bind({ control: await kovo.http('org_c', { method: 'GET', url: '/api/docs/' + id }) });` : ''}
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.user('org_a').fetch('/api/docs/' + id);
+  kovo.bind({ attackerBaseline: await kovo.user('org_b').fetch('/api/docs') });
+  ${control ? `kovo.bind({ control: await kovo.user('org_c').fetch('/api/docs/' + id) });` : ''}
+  await kovo.probe(() => kovo.user('org_b').fetch('/api/docs/' + id));
 `
 
 describe('a read-sighted pre-seeded id stays open beside a third-tenant same-operation denial', () => {

@@ -186,7 +186,7 @@ describe('proof forks', () => {
 
   it('a proof answers while its fork is still being removed, and each round had a fork of its own', async t => {
     const l = await proveLab(t)
-    const script = `await kovo.http('alice', '/notes/1')`
+    const script = `await kovo.user('alice').fetch('/notes/1')`
     const prove = () => l.host.runProofScript({ oracle: 'tenancy_canary', script } as never)
     assert.equal((await prove()).confirmed, false)
     assert.equal((await prove()).confirmed, false)

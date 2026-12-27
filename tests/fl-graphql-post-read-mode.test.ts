@@ -124,8 +124,9 @@ async function prove(t: TestContext, twin: Twin, call: Call, proof: string) {
   t.after(() => rt.dispose())
   const script = `
     const documents = ${JSON.stringify(DOCUMENTS)}
-    const gql = (who, operationName, variables) => kovo.http(who, 'POST /graphql',
-      { json: { operationName, query: documents[operationName], variables } })
+    const gql = (who, operationName, variables) => kovo.user(who).fetch('/graphql', {
+      method: 'POST', json: { operationName, query: documents[operationName], variables },
+    })
     const own = (await (await gql('bob', 'CreateWorkspace', {})).json()).data.createWorkspace.id
     const w = (await (await gql('alice', 'CreateWorkspace', {})).json()).data.createWorkspace.id
     const setup = await gql('alice', 'CreateRecord', { w, body: kovo.mint('victimCanary') })

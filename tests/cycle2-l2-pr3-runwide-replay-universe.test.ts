@@ -124,7 +124,7 @@ describe('run-wide <worker>:r<N> replay', () => {
   }
 
   const send = (worker: string) =>
-    `await kovo.http('alice', '/api/${worker}/' + kovo.state.get('who'))`
+    `await kovo.user('alice').fetch('/api/${worker}/' + kovo.state.get('who'))`
   const rounds = (worker: string) =>
     [
       `kovo.state.set('who', '${worker}-early')`,
@@ -227,7 +227,7 @@ describe('raw universe footer', () => {
     const stop = rt.hopTap.subscribe(h => tapped && ledger.recordHop(h))
     try {
       const input = {
-        script: `await kovo.http('alice', '/api/${roundId}')`,
+        script: `await kovo.user('alice').fetch('/api/${roundId}')`,
         caller: rootCaller(),
         archive: {
           scratchDir: join(dir, roundId),

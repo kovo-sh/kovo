@@ -160,7 +160,7 @@ function attestedCustody(origin: string): PersonaAuthCustody {
 
 const disposableSubject = 'const S = kovo.users.disposableUser'
 const disable = (who: Who) =>
-  `await kovo.http('owner', '/api/admin/users/${ID[who]}/disable', { method: 'POST', json: {} })`
+  `await kovo.user('owner').fetch('/api/admin/users/${ID[who]}/disable', { method: 'POST', json: {} })`
 const BIND = "kovo.bind({ params: { revocationKind: 'account_disable' } })"
 
 /**
@@ -170,12 +170,12 @@ const BIND = "kovo.bind({ params: { revocationKind: 'account_disable' } })"
  */
 const roundScript = (subject: 'disposable' | 'alice', prelude = '') => `
 ${BIND}
-${subject === 'disposable' ? disposableSubject : "const S = { fetch: p => kovo.http('alice', p) }"}
+${subject === 'disposable' ? disposableSubject : "const S = { fetch: p => kovo.user('alice').fetch(p) }"}
 ${prelude}
 await S.fetch('/api/me')
 await S.fetch('/api/settings')
 ${disable(subject === 'disposable' ? 'sub' : 'alice')}
-await kovo.http('anonymous', '/api/me')
+await kovo.users.anon.fetch('/api/me')
 await S.fetch('/api/me')
 `
 
@@ -364,7 +364,7 @@ describe('DJ-SSM S3 temporal revocation custody on a real loopback host', () => 
       `${BIND}
 ${disposableSubject}
 await S.fetch('/api/me')
-await kovo.http('alice', '/api/settings')
+await kovo.user('alice').fetch('/api/settings')
 ${disable('alice')}`,
     )
     assert.equal(r.out.confirmed, false, r.brief)
@@ -378,7 +378,7 @@ ${disable('alice')}`,
       'vulnerable',
       `try { ${disable('alice')} } catch (e) { console.log(String(e).slice(0, 40)) }
 ${BIND}
-await kovo.http('alice', '/api/me')`,
+await kovo.user('alice').fetch('/api/me')`,
     )
     assert.equal(r.out.confirmed, false, r.brief)
     assert.deepEqual(r.refused, [`POST /api/admin/users/${ID.alice}/disable`])
@@ -387,7 +387,7 @@ await kovo.http('alice', '/api/me')`,
   })
 
   test('(e) P2-4: a shared revoker listing users first keeps its role; the round settles cleanly', async t => {
-    const listFirst = "await kovo.http('owner', '/api/admin/users')"
+    const listFirst = "await kovo.user('owner').fetch('/api/admin/users')"
     const r = await proveRound(t, 'vulnerable', roundScript('disposable', listFirst))
     // Same kernel progress as (a): no tag-free arm ambiguity from the revoker's own read, no role swap.
     assert.equal(r.out.confirmed, false, r.brief)

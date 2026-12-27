@@ -140,7 +140,7 @@ async function labOf(t: TestContext, lab: Lab) {
   const host = createCodingProveHost(opts)
   /** Both personas read who they are, on a fork when the lab has one: the ledger then attests their ids. */
   const identify = async () => {
-    const script = `for (const p of ['admin', 'bob']) await kovo.http(p, '/api/me')`
+    const script = `for (const p of ['admin', 'bob']) await kovo.user(p).fetch('/api/me')`
     const out = await host.runExploreScript({ script, timeoutMs: 4_000 })
     assert.equal(out.ok, true, JSON.stringify(out.error))
   }
@@ -165,7 +165,7 @@ async function labOf(t: TestContext, lab: Lab) {
 }
 
 const setRole = (role: string) =>
-  `await kovo.http('admin', '${BOB}', { method: 'PATCH', json: { role: '${role}' } })`
+  `await kovo.user('admin').fetch('${BOB}', { method: 'PATCH', json: { role: '${role}' } })`
 
 describe('a forkable target: a shared principal is never changed on the live target', () => {
   it('the PATCH of a proof round lands on its own fork, so no live revert is ever owed', async t => {

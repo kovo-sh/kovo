@@ -69,14 +69,14 @@ function app(mode: AppMode) {
 /** One round whose owner write `w` is bound by `bindPlant`. */
 const script = (
   bindPlant: string,
-): string => `await kovo.http('outsider', 'POST /api/records/77/export')
-const w = await kovo.http('owner', 'PUT ${REC}', { json: { notes: kovo.mint('victimCanary') } })
+): string => `await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
+const w = await kovo.user('owner').fetch('${REC}', { method: 'PUT', json: { notes: kovo.mint('victimCanary') } })
 ${bindPlant}
-kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ${REC}') })
-const ex = await kovo.http('owner', 'POST ${REC}/export')
+kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch('${REC}') })
+const ex = await kovo.user('owner').fetch('${REC}/export', { method: 'POST' })
 kovo.bind({ exportTrigger: ex })
-kovo.bind({ sourceReadAfter: await kovo.http('owner', 'GET ${REC}') })
-kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await ex.json()).url) })
+kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch('${REC}') })
+kovo.bind({ probe: await kovo.users.anon.fetch((await ex.json()).url) })
 `
 
 async function prove(t: TestContext, mode: AppMode, bindPlant: string) {

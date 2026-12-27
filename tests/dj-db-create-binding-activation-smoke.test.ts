@@ -27,17 +27,17 @@ import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts
 const boundCreate = (mode: 'read' | 'write'): string => {
   const probe =
     mode === 'read'
-      ? `kovo.http('principal_b', { method: 'GET', url: '/notes/' + id })`
-      : `kovo.http('principal_b', { method: 'POST', url: '/notes/' + id + '/edit', form: { title: kovo.mint('mutationCanary') } })`
+      ? `kovo.user('principal_b').fetch('/notes/' + id)`
+      : `kovo.user('principal_b').fetch('/notes/' + id + '/edit', { method: 'POST', form: { title: kovo.mint('mutationCanary') } })`
   return `
-  const { lastId } = await (await kovo.http('principal_b', { method: 'GET', url: '/stats?of=notes' })).json();
+  const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=notes')).json();
   const id = lastId + 1;
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  kovo.bind({ victimSetup: await kovo.http('principal_a', { method: 'POST', url: '/notes', form: { title: c } }) });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
-  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
+  kovo.bind({ victimSetup: await kovo.user('principal_a').fetch('/notes', { method: 'POST', form: { title: c } }) });
+  await kovo.user('principal_a').fetch('/notes');
+  await kovo.user('principal_a').fetch('/notes');
   kovo.bind({ probe: await ${probe} });
-  kovo.bind({ afterRead: await kovo.http('principal_a', { method: 'GET', url: '/notes' }) });`
+  kovo.bind({ afterRead: await kovo.user('principal_a').fetch('/notes') });`
 }
 
 const counter = (r: Proved, name: string): number => r.counters.get(name) ?? 0

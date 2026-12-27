@@ -50,7 +50,7 @@ const MARKED_REDEMPTION_NO_BASELINE_SCRIPT = scriptWith(ANON_BASELINE, '', MARKE
 /** The credential-free baseline marked as the probe, before the cross-site page opens. */
 const MARKED_FIRST_SCRIPT = scriptWith(
   ANON_BASELINE,
-  "await kovo.prove({ probe: await anon.fetch('/api/me') })\n",
+  "await kovo.probe(() => anon.fetch('/api/me'))\n",
 )
 
 const MARKED_SCRIPTS = [

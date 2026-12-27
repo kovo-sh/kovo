@@ -437,12 +437,12 @@ async function liveRound(
   return { confirmed: out.confirmed, reasonCode: out.confirmed ? null : out.reasonCode }
 }
 const OWNER_READ = `const v = kovo.mint('victimCanary')
-kovo.bind({ victimSetup: await kovo.http('principal_b', { method: 'POST', url: '/api/loans', json: { title: v } }) })`
-const ANON = `await kovo.http('anonymous', { url: '${LOAN}' })`
+kovo.bind({ victimSetup: await kovo.user('principal_b').fetch('/api/loans', { method: 'POST', json: { title: v } }) })`
+const ANON = `await kovo.users.anon.fetch('${LOAN}')`
 const bGet = (u: string, method = 'GET') =>
-  `await kovo.http('principal_b', { method: '${method}', url: '${u}' })`
+  `await kovo.user('principal_b').fetch('${u}', { method: '${method}' })`
 const probe = (q: string) =>
-  `await kovo.diff({ probe: () => kovo.http('principal_a', { url: '${LOAN}?${q}' }) })`
+  `await kovo.probe(() => kovo.user('principal_a').fetch('${LOAN}?${q}'))`
 const echoRoute =
   (status: number, headers?: Record<string, string>) =>
   (_m: string, u: URL): Reply => ({

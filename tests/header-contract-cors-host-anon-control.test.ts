@@ -82,7 +82,7 @@ async function proveCors(t: TestContext, path: string, bindings = '') {
     mode: 'cors_credentialed_read',
     script: `
       const canary = kovo.mint('corsCanaryOrigin')
-      kovo.bind({ variant: await kovo.http('alice', '${path}', { headers: { origin: canary } }) })
+      kovo.bind({ variant: await kovo.user('alice').fetch('${path}', { headers: { origin: canary } }) })
       ${bindings}`,
   })
   return { out, anonymous }
@@ -115,7 +115,7 @@ describe('cors_credentialed_read host anonymous control', () => {
     const { out } = await proveCors(
       t,
       '/account',
-      `kovo.bind({ anon: await kovo.http('anonymous', '/account') } as any)`,
+      `kovo.bind({ anon: await kovo.users.anon.fetch('/account') } as any)`,
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))

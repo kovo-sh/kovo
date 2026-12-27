@@ -198,9 +198,9 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
 /** bob's fresh record, whose id only the lab DB or bob's own answer names. */
 const CREATE = `
   const c = kovo.mint('victimCanary');
-  const made = await kovo.http('bob', { method: 'POST', url: '/api/records', json: { title: c } });
+  const made = await kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: c } });
   const url = '/api/records/' + (await made.json()).id;
-  await kovo.http('bob', { method: 'GET', url });`
+  await kovo.user('bob').fetch(url);`
 const TENANCY = { oracle: 'tenancy_canary' } as const
 const BRACKETS: readonly {
   readonly name: string
@@ -213,31 +213,31 @@ const BRACKETS: readonly {
     name: 'owner create + row write',
     proof: { ...TENANCY, mode: 'write' },
     body: `${CREATE}
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: { exported: 1 } }) });`,
+  await kovo.probe(() => kovo.user('alice').fetch(url, { method: 'PATCH', json: { exported: 1 } }));`,
     opened: ['db_create_span.opened', 'db_row_bracket.opened'],
   },
   {
     name: 'owner create + row read',
     proof: { ...TENANCY, mode: 'read' },
     body: `${CREATE}
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'GET', url }) });`,
+  await kovo.probe(() => kovo.user('alice').fetch(url));`,
     opened: ['db_create_span.opened', 'db_row_read.opened'],
   },
   {
     name: 'row read replayed at settlement',
     proof: { ...TENANCY, mode: 'read' },
-    body: `kovo.bind({ probe: await kovo.http('alice', '/api/records/${PLANTED.pk}') });`,
+    body: `kovo.bind({ probe: await kovo.user('alice').fetch('/api/records/${PLANTED.pk}') });`,
     opened: ['db_row_read.replay.sent'],
   },
   {
     name: 'row insert at settlement',
     proof: { oracle: 'missing_authentication' },
     body: `
-  const upload = who => kovo.http(who, { method: 'POST', url: '/api/media/upload', json: { name: 'scan' } });
-  kovo.bind({ control: await upload('bob') });
-  await kovo.http('anonymous', { method: 'POST', url: '/api/media/folders', json: { name: 'inbox' } });
-  await kovo.http('bob', { method: 'GET', url: '/api/media' });
-  await kovo.diff({ probe: () => upload('anonymous') });`,
+  const upload = who => kovo.user(who).fetch('/api/media/upload', { method: 'POST', json: { name: 'scan' } });
+  await kovo.control(() => upload('bob'))
+  await kovo.users.anon.fetch('/api/media/folders', { method: 'POST', json: { name: 'inbox' } });
+  await kovo.user('bob').fetch('/api/media');
+  await kovo.probe(() => upload('anonymous'));`,
     opened: ['db_row_insert.read.complete'],
   },
 ]
@@ -270,12 +270,13 @@ describe('DB brackets read only the universe their round dials', () => {
   it('a forked write round still sends its own pre-probe arms, on the fork', async t => {
     // A write carrying no host canary is proven by its pre-probe controls alone.
     const body = `
-  const made = await kovo.http('bob', { method: 'POST', url: '/api/records', json: { title: 'q3' } });
+  const made = await kovo.user('bob').fetch('/api/records', { method: 'POST', json: { title: 'q3' } });
   kovo.bind({ victimSetup: made });
   const url = '/api/records/' + (await made.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url }) });
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: { exported: 1 } }) });
-  kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url }) });`
+  await kovo.probe(
+    () => kovo.user('alice').fetch(url, { method: 'PATCH', json: { exported: 1 } }),
+    { observe: () => kovo.user('bob').fetch(url) },
+  );`
     const r = await prove(t, 'fork', { ...TENANCY, mode: 'write' }, body)
     assert.equal(r.liveDbQueries, 0, r.dump)
     const hops = r.forkHops[0]!

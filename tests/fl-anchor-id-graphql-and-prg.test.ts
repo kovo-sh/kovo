@@ -110,10 +110,9 @@ const gql = (u, operationName, variables) => u.fetch('/graphql', { method: 'POST
 const own = (await (await gql(alice, 'CreateWorkspace', { name: 'mine' })).json()).data.createWorkspace.id;
 const w = (await (await gql(bob, 'CreateWorkspace', { name: 'main' })).json()).data.createWorkspace.id;
 const c = kovo.mint('victimCanary');
-const created = await gql(bob, 'CreateRecord', { w, body: c });
-kovo.bind({ victimSetup: created });
+const created = await kovo.setup(() => gql(bob, 'CreateRecord', { w, body: c }));
 const r = (await created.clone().json()).data.createRecord.id;
-await kovo.prove({ probe: () => gql(alice, 'WorkspaceRecord', { w: own, r }) });
+await kovo.probe(() => gql(alice, 'WorkspaceRecord', { w: own, r }));
 `
 
 const gqlPersonas = Object.fromEntries(
@@ -203,11 +202,10 @@ async function startConsole(t: TestContext, twin: PrgTwin) {
 const prgScript = `
 const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
 const c = kovo.mint('victimCanary');
-const entry = await bo.fetch('/console/entries', { method: 'POST', redirect: 'manual',
-  body: new URLSearchParams({ body: c }) });
-kovo.bind({ victimSetup: entry });
+const entry = await kovo.setup(() => bo.fetch('/console/entries', { method: 'POST', redirect: 'manual',
+  body: new URLSearchParams({ body: c }) }));
 const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
-await kovo.prove({ probe: () => ada.fetch(url) });
+await kovo.probe(() => ada.fetch(url));
 `
 const prgPersonas = Object.fromEntries(
   Object.entries(SID).map(([sid, who]) => [
@@ -311,11 +309,10 @@ async function startAdmin(t: TestContext, twin: AdminTwin) {
 const adminScript = (twin: AdminTwin): string => `
 const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
 const c = kovo.mint('victimCanary');
-const entry = await bo.fetch(${JSON.stringify(adminCreatePath(twin))}, { method: 'POST', redirect: 'manual',
-  body: new URLSearchParams({ body: c }) });
-kovo.bind({ victimSetup: entry });
+const entry = await kovo.setup(() => bo.fetch(${JSON.stringify(adminCreatePath(twin))}, { method: 'POST', redirect: 'manual',
+  body: new URLSearchParams({ body: c }) }));
 const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
-await kovo.prove({ probe: () => ada.fetch(url) });
+await kovo.probe(() => ada.fetch(url));
 `
 
 describe('PRG 302 change-page create: a static nav link at the id slot hides no open read', () => {

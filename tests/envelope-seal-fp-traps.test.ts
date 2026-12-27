@@ -131,10 +131,10 @@ test('the real prove host seals an envelope on a declared and on a universal set
   const origin = await startJsonFixture(t, personas, ({ actor }) =>
     actor === 'alice' ? [200, { id: 1 }] : [403, { error: 'forbidden' }],
   )
-  const script = `await kovo.prove({
-    observe: () => kovo.http('alice', { method: 'GET', url: '/api/items/1' }),
-    probe: () => kovo.http('bob', { method: 'GET', url: '/api/items/1' }),
-  })`
+  const script = `await kovo.probe(
+    () => kovo.user('bob').fetch('/api/items/1'),
+    { observe: () => kovo.user('alice').fetch('/api/items/1') },
+  )`
   for (const oracle of ['auth_state_machine', 'universal']) {
     const { host, counters } = loopbackProveHost(t, origin, personas)
     const out = await host.runProofScript({ oracle, script })

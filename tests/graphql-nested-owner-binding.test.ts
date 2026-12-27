@@ -210,17 +210,17 @@ async function prove(
   const documents = wire === 'document' ? DOCUMENTS : {}
   const script = `
     const documents = ${JSON.stringify(documents)};
-    const gql = (who, operationName, variables) => kovo.http(who, { method: 'POST', url: '/graphql',
+    const gql = (who, operationName, variables) => kovo.user(who).fetch('/graphql', { method: 'POST',
       json: { operationName, ...(documents[operationName] ? { query: documents[operationName] } : {}), variables } });
     const canary = kovo.mint('victimCanary');
     const own = (await (await gql('alice', 'CreateWorkspace', { name: 'mine' })).json()).data.createWorkspace.id;
     const w = (await (await gql('bob', 'CreateWorkspace', { name: 'main' })).json()).data.createWorkspace.id;
-    const created = await gql('bob', 'CreateRecord', { w, body: canary });
-    ${setup === 'create' ? 'kovo.bind({ victimSetup: created });' : ''}
+    const created = await kovo.setup(() => gql('bob', 'CreateRecord', { w, body: canary }));
+    ${setup === 'create' ? '' : ''}
     const r = (await created.json()).data.createRecord.id;
     const read = await gql('bob', 'WorkspaceRecord', { w, r });
     ${setup === 'read' ? 'kovo.bind({ victimSetup: read });' : ''}
-    await kovo.diff({ probe: () => gql('alice', 'WorkspaceRecord', { w: own, r }) });
+    await kovo.probe(() => gql('alice', 'WorkspaceRecord', { w: own, r }));
   `
   const out = await host.runProofScript({ oracle, mode: 'read', script })
   return { out, counters }

@@ -299,7 +299,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     s.command === 'export'
       ? `{ method: 'PATCH', url: '${url}', json: { exported: 1 } }`
       : `{ method: 'POST', url: '${url}' }`
-  const script = `await kovo.diff({ probe: () => kovo.http('alice', ${init}) });`
+  const script = `await kovo.probe(() => kovo.user('alice').fetch(${init}));`
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })
   const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
   const ownRuns = factLog

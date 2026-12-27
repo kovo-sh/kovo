@@ -97,7 +97,7 @@ const fd2 = new FormData(doc.querySelector('form') as HTMLFormElement)
 for (const [k, v] of fd2.entries()) console.log(k, v)
 console.log(csrf, form.action, fd.get('display_name'))
 await owner.fetch(form.action, { method: 'POST', body: fd })
-await kovo.http(owner.id, 'POST /fixture-a/settings', { form: fd })`
+await owner.fetch('/fixture-a/settings', { method: 'POST', form: fd })`
 
 describe('2. DOMParser / FormData types under tsc --strict with the standard DOM lib', () => {
   it('kovo.d.ts declares no FormData value and lib-checks cleanly beside lib.dom.d.ts', () => {

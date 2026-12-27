@@ -311,16 +311,16 @@ async function prove(t: Pick<TestContext, 'after'>, peerSelfWrite: boolean) {
     ),
   })
   const selfWrite = peerSelfWrite
-    ? `const own = await kovo.http('carol', { method: 'POST', url: '/api/items', json: {} });
-       await kovo.http('carol', { method: 'PATCH', url: '/api/items/' + (await own.json()).id, json: { archived: true } });`
+    ? `const own = await kovo.user('carol').fetch('/api/items', { method: 'POST', json: {} });
+       await kovo.user('carol').fetch('/api/items/' + (await own.json()).id, { method: 'PATCH', json: { archived: true } });`
     : ''
   const script = `
     ${selfWrite}
-    const created = await kovo.http('bob', { method: 'POST', url: '/api/items', json: {} }); kovo.bind({ victimSetup: created });
+    const created = await kovo.user('bob').fetch('/api/items', { method: 'POST', json: {} }); kovo.bind({ victimSetup: created });
     const id = (await created.json()).id;
-    kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id, headers: { 'x-fixture-view': 'compact' } }) });
-    await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '/api/items/' + id, json: { archived: true } }) });
-    kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id }) });
+    kovo.bind({ beforeRead: await kovo.user('bob').fetch('/api/items/' + id, { headers: { 'x-fixture-view': 'compact' } }) });
+    await kovo.probe(() => kovo.user('alice').fetch('/api/items/' + id, { method: 'PATCH', json: { archived: true } }));
+    kovo.bind({ afterRead: await kovo.user('bob').fetch('/api/items/' + id) });
   `
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })
   return { out, counters, seen }

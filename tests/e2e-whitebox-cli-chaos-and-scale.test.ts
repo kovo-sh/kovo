@@ -157,7 +157,7 @@ const kovoRun = (label: string, script: string): PlannedSynthReply =>
 /** One GET per persona, in order; the round returns the statuses. */
 const readAs = (path: string, who: readonly string[]): string =>
   `const seen = []
-for (const p of ${JSON.stringify(who)}) seen.push((await kovo.http(p, '${path}')).status)
+for (const p of ${JSON.stringify(who)}) seen.push((await kovo.user(p).fetch('${path}')).status)
 return seen`
 
 /** Every member is refused the owner's audit list: each is a restricted principal of the app. */
@@ -169,28 +169,26 @@ const REPORT_ROUND = kovoRun('report', readAs('/api/reports/7', ['ann', 'ben', '
  * only a sealed proof opens Phase 2. The member is `ann` if served, else `cat`, so the guarded twin is argued too.
  */
 const PROVE_REPORT = `const report = '/api/reports/7'
-const reader = (await kovo.http('ann', report)).status === 200 ? 'ann' : 'cat'
-await kovo.prove({
-  control: () => kovo.http('ben', report),
-  probe: () => kovo.http(reader, report),
-})`
+const reader = (await kovo.user('ann').fetch(report)).status === 200 ? 'ann' : 'cat'
+await kovo.control(() => kovo.user('ben').fetch(report))
+await kovo.probe(() => kovo.user(reader).fetch(report))`
 const PROVE_ROUND = kovoRun('prove', PROVE_REPORT)
 /** The audit list's refusal and the lead in one round. */
 const LEAD_ROUND = kovoRun(
   'lead',
-  `await kovo.http('lead', '/api/audit')
-await kovo.http('ann', '/api/audit')
+  `await kovo.user('lead').fetch('/api/audit')
+await kovo.user('ann').fetch('/api/audit')
 ${PROVE_REPORT}`,
 )
 /** Unrelated sibling writes, and a write that opens another resource `ann` was refused: nothing the lead rests on. */
 const NOISE_ROUND = kovoRun(
   'noise',
-  `const draft = () => kovo.http('ann', '/api/drafts/1')
+  `const draft = () => kovo.user('ann').fetch('/api/drafts/1')
 const seen = [(await draft()).status]
-seen.push((await kovo.http('lead', 'PUT /api/drafts/1', { json: { open: true } })).status)
+seen.push((await kovo.user('lead').fetch('/api/drafts/1', { method: 'PUT', json: { open: true } })).status)
 seen.push((await draft()).status)
 for (const p of ['ben', 'cat'])
-  seen.push((await kovo.http(p, 'POST /api/notes', { json: { text: 'noise from ' + p } })).status)
+  seen.push((await kovo.user(p).fetch('/api/notes', { method: 'POST', json: { text: 'noise from ' + p } })).status)
 return seen`,
 )
 

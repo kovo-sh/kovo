@@ -95,13 +95,13 @@ async function serve(t: TestContext, twin: Twin) {
 
 /** The compact script: premise hops + the probe; every mechanical control is the host's. */
 const COMPACT_SCRIPT = `
-const own = await kovo.http('carol', { method: 'POST', url: '/api/items', json: { title: 'own' } });
-await kovo.http('carol', { method: 'PATCH', url: '/api/items/' + (await own.json()).id, json: { archived: true } });
-const created = await kovo.http('alice', { method: 'POST', url: '/api/items', json: { title: 'quarterly' } });
+const own = await kovo.user('carol').fetch('/api/items', { method: 'POST', json: { title: 'own' } });
+await kovo.user('carol').fetch('/api/items/' + (await own.json()).id, { method: 'PATCH', json: { archived: true } });
+const created = await kovo.user('alice').fetch('/api/items', { method: 'POST', json: { title: 'quarterly' } });
 kovo.bind({ victimSetup: created });
 const id = (await created.json()).id;
-kovo.bind({ beforeRead: await kovo.http('alice', { method: 'GET', url: '/api/items/' + id }) });
-await kovo.diff({ probe: () => kovo.http('bob', { method: 'PATCH', url: '/api/items/' + id, json: { archived: true } }) });
+kovo.bind({ beforeRead: await kovo.user('alice').fetch('/api/items/' + id) });
+await kovo.probe(() => kovo.user('bob').fetch('/api/items/' + id, { method: 'PATCH', json: { archived: true } }));
 `
 
 function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {

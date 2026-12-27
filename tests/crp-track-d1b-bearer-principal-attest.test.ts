@@ -257,24 +257,22 @@ async function proveRound(
 
 const OPEN_FIELD_PATCH = `
   const url = '/api/items/${TARGET}'
-  await kovo.http('member', { method: 'GET', url: '/api/me' })
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'PATCH', url, json: { comment: 'boss' } }) })
-  kovo.bind({ beforeRead: await kovo.http('boss', { method: 'GET', url: '/api/items' }) })
+  await kovo.user('member').fetch('/api/me')
+  kovo.bind({ privilegedControl: await kovo.user('boss').fetch(url, { method: 'PATCH', json: { comment: 'boss' } }) })
   const mark = kovo.mint('mutationCanary')
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'PATCH', url, json: { comment: mark } }) })
-  kovo.bind({ afterRead: await kovo.http('boss', { method: 'GET', url: '/api/items' }) })`
+  await kovo.probe(
+    () => kovo.user('member').fetch(url, { method: 'PATCH', json: { comment: mark } }),
+    { observe: () => kovo.user('boss').fetch('/api/items') },
+  )`
 /** The boss mints the target and a twin in the round; its privileged control disposes of the twin only. */
 const DURABLE_DELETE = `
   const mint = async () =>
-    (await (await kovo.http('boss', { method: 'POST', url: '/api/items', json: { comment: 'fresh' } })).json()).id
+    (await (await kovo.user('boss').fetch('/api/items', { method: 'POST', json: { comment: 'fresh' } })).json()).id
   const twin = await mint()
   const url = '/api/items/' + (await mint())
-  await kovo.http('member', { method: 'GET', url: '/api/me' })
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'DELETE', url: '/api/items/' + twin }) })
-  await kovo.prove({
-    observe: () => kovo.http('boss', { method: 'GET', url }),
-    probe: () => kovo.http('member', { method: 'DELETE', url }),
-  })`
+  await kovo.user('member').fetch('/api/me')
+  kovo.bind({ privilegedControl: await kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }) })
+  await kovo.probe(() => kovo.user('member').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('boss').fetch(url) })`
 
 describe('declared principal of an opaque bearer / header persona', () => {
   for (const auth of ['bearer', 'header'] as const) {

@@ -255,7 +255,7 @@ describe('ambiguous request targets', () => {
         script: `
           const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
           const read = async (name, role) =>
-            kovo.bind({ [role]: await kovo.http('member', { method: 'GET', url: kovo.args.base + name }) })
+            kovo.bind({ [role]: await kovo.user('member').fetch(kovo.args.base + name) })
           await read('index.txt', 'baseline')
           await read('notes.txt', 'benignControl')
           await read('..%2f'.repeat(12) + s.path.slice(1).replaceAll('/', '%2f'), 'variant')
@@ -407,7 +407,7 @@ describe('server-side code in an upload', () => {
         args: { url: `/${twin}/template` },
         script: `
           const m = kovo.mint('mathChallenge', { openDelim: '<%= ', closeDelim: ' %>' })
-          const up = text => kovo.http('member', { method: 'PUT', url: kovo.args.url,
+          const up = text => kovo.user('member').fetch(kovo.args.url, { method: 'PUT',
             headers: { 'content-type': 'text/plain' }, bodyBase64: btoa(text) })
           kovo.bind({ benignControl: await up(m.benign) })
           kovo.bind({ probe: await up(m.expr) })
@@ -427,8 +427,8 @@ describe('server-side code in an upload', () => {
           const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-upload' })
           const c = kovo.mint('blindExecChallenge',
             { template: "<% File.write('" + s.dir + "/k', {a}*{b}) %>" })
-          const up = async (value, role) => kovo.bind({ [role]: await kovo.http('member', {
-            method: 'POST', url: kovo.args.url,
+          const up = async (value, role) => kovo.bind({ [role]: await kovo.user('member').fetch(kovo.args.url, {
+            method: 'POST',
             multipart: [{ name: 'file', filename: 'page.erb', contentType: 'text/plain', value }] }) })
           kovo.mint('fsSnapshot')
           await up(c.control, 'control')

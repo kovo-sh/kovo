@@ -117,11 +117,11 @@ const filesUnder = (dir: string): string[] =>
 const lastTool = (req: SwarmLlmRequest): string =>
   req.messages.findLast(m => m.role === 'tool')?.content ?? ''
 
-const EXPLORE = "await kovo.http('alice', { url: '/api/items/1' })"
+const EXPLORE = "await kovo.user('alice').fetch('/api/items/1')"
 /** The kernel rejects it (`kernel_open`): the owner plants a host canary the target never shows the other tenant. */
 const PROVE = `const json = { name: kovo.mint('victimCanary') }
-kovo.bind({ victimSetup: await kovo.http('bob', { method: 'POST', url: '/api/items', json }) })
-await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/items/1' }) })`
+await kovo.setup(() => kovo.user('bob').fetch('/api/items', { method: 'POST', json }))
+await kovo.probe(() => kovo.user('alice').fetch('/api/items/1'))`
 const PROVE_COMMAND = "kovo-run --prove cross_tenant_read --op 'GET /api/items/:id'"
 
 /** Root explores, a child reads the Root's plane at its host path and proves twice, then the run is aborted. */

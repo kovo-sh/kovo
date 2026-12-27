@@ -227,11 +227,11 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     ]
     const reprove = {
       command: "kovo-run --oracle tenancy_canary --op 'GET /api/docs/:id'",
-      stdin: "await kovo.http('b', '/api/docs/5')",
+      stdin: "await kovo.user('b').fetch('/api/docs/5')",
     }
     const calls = [
       { command: 'kovo-run', stdin: PROVE_SCRIPT },
-      { command: 'kovo-run', stdin: "// kovo.prove next\nawait kovo.http('a', '/api/docs/5')" },
+      { command: 'kovo-run', stdin: "// kovo.prove next\nawait kovo.user('a').fetch('/api/docs/5')" },
       reprove,
       reprove,
     ]
@@ -270,7 +270,7 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     // No `--op`: the host's decisive probe method + path template alone key each confirmation.
     const call = {
       command: 'kovo-run --oracle tenancy_canary',
-      stdin: "await kovo.http('b', '/api/x')",
+      stdin: "await kovo.user('b').fetch('/api/x')",
     }
     const { result, board, counters } = await runScriptedWorker(
       [call, call, call, call, call],

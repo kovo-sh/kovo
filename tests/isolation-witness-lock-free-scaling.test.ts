@@ -349,7 +349,7 @@ const foreignExclusive = (barrier: OriginQuiesceBarrier): Promise<number> =>
     .then(token => (barrier.releaseLease(token), performance.now()))
 
 describe('origin_subspan releases its hold across non-burst waits', () => {
-  const SCRIPT = `await kovo.http('alice', { method: 'POST', url: '/api/items', json: {} })`
+  const SCRIPT = `await kovo.user('alice').fetch('/api/items', { method: 'POST', json: {} })`
 
   it('a throttle sleep: the hold is yielded, a foreign exclusive is granted inside the sleep, then re-acquired', async () => {
     const barrier = newBarrier()
@@ -393,8 +393,8 @@ describe('origin_subspan releases its hold across non-burst waits', () => {
 
   it('afterEach cleanups: an origin_subspan round releases before them, a quiet-window round holds', async () => {
     const script = `
-      afterEach(async () => { await kovo.http('alice', { method: 'DELETE', url: '/api/items/1' }) })
-      await kovo.http('alice', { method: 'POST', url: '/api/items', json: {} })
+      afterEach(async () => { await kovo.user('alice').fetch('/api/items/1', { method: 'DELETE' }) })
+      await kovo.user('alice').fetch('/api/items', { method: 'POST', json: {} })
     `
     for (const [oracle, yielded] of [
       ['query_differential', true],

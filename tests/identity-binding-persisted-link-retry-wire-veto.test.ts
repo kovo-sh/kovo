@@ -120,11 +120,13 @@ async function prove(twin: Twin) {
       script: `
         const me = '/${twin}/me'
         const bio = kovo.mint('victimCanary')
-        await kovo.http('alice', me, { method: 'PATCH', json: { bio } })
-        await kovo.http('carol', me)
-        kovo.bind({ baseline: await kovo.http('mallory', me) })
-        kovo.bind({ probe: await kovo.http('mallory', '/${twin}/identities/41/link', { method: 'POST', json: { code: 'k7Hq2Lm9Px' } }) })
-        kovo.bind({ afterRead: await kovo.http('mallory', me) })`,
+        await kovo.user('alice').fetch(me, { method: 'PATCH', json: { bio } })
+        await kovo.user('carol').fetch(me)
+        kovo.bind({ baseline: await kovo.user('mallory').fetch(me) })
+        kovo.bind({ probe: await kovo.user('mallory').fetch('/${twin}/identities/41/link', {
+          method: 'POST', json: { code: 'k7Hq2Lm9Px' },
+        }) })
+        kovo.bind({ afterRead: await kovo.user('mallory').fetch(me) })`,
     })
     const graph = { storage: host.storage, trace: createSeamTrace() }
     const { wireVetoes } = evidenceOf(graph, rt.cell.run.id).sealed().selection

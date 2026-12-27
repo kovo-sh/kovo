@@ -88,8 +88,8 @@ describe('blind_exec_sentinel: the host watch waits for a queued worker', () => 
       script: `
         const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-queued-worker' })
         const c = kovo.mint('blindExecChallenge', { template: "{{ write('" + s.dir + "/k', {a}*{b}) }}" })
-        const post = (expr) => kovo.http('member', {
-          method: 'POST', url: kovo.args.url, json: { expr, out: s.dir + '/out' },
+        const post = (expr) => kovo.user('member').fetch(kovo.args.url, {
+          method: 'POST', json: { expr, out: s.dir + '/out' },
         })
         kovo.bind({ control: await post(c.control) })
         for (const e of [c.exprA, c.exprB]) kovo.bind({ probe: await post(e) })
@@ -177,7 +177,7 @@ describe('file_boundary out_of_root_write: which listing each window seals', () 
       script: `
         const s = kovo.mint('fsSentinel', { webRoot: '/app/public' })
         const upload = (dest, content) =>
-          kovo.http('anonymous', '/upload', { method: 'POST', json: { dest, content } })
+          kovo.users.anon.fetch('/upload', { method: 'POST', json: { dest, content } })
         const probe = () => upload(s.dir + '/out.txt', s.nonce)
         const list = () => kovo.mint('fsSnapshot')
         list()

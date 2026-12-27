@@ -71,7 +71,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
     const script = [
       reply('read', [bash('c1', "sed -n '1,40p' /repos/app/api.ts")]),
       reply('grep', [bash('c2', 'rg -n requireAuth /repos/app')]),
-      reply('probe', [bash('c3', 'kovo-run', "await kovo.http('alice', '/api/items/1')")]),
+      reply('probe', [bash('c3', 'kovo-run', "await kovo.user('alice').fetch('/api/items/1')")]),
       reply('done'),
     ]
     const llm: SwarmLlmPort = {

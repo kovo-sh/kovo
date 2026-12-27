@@ -89,7 +89,7 @@ describe('C-43 stored created-object trigger through the real prove host (loopba
 
   const scriptOf = (carrier: Carrier): string => `
     const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-    const store = v => kovo.http('anonymous', { method: 'POST', url: '/api/reports', json: { filter: v } });
+    const store = v => kovo.users.anon.fetch('/api/reports', { method: 'POST', json: { filter: v } });
     const run = async saved => {
       const id = ${
         carrier === 'location'
@@ -97,7 +97,7 @@ describe('C-43 stored created-object trigger through the real prove host (loopba
           : `(await saved.json()).report.id`
       };
       const url = ${carrier === 'json_query' ? '`/api/run?report=${id}`' : '`/api/reports/${id}/run`'};
-      return kovo.http('anonymous', { method: 'GET', url });
+      return kovo.users.anon.fetch(url);
     };
     await store(bp.base);
     kovo.bind({ baseline: await store(bp.base) });

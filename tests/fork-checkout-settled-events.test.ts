@@ -18,7 +18,7 @@ import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:3000'
-const HOP = "await kovo.http('anonymous', '/notes/1')"
+const HOP = "await kovo.users.anon.fetch('/notes/1')"
 
 /** The per-run summary the baselines are measured with: waits by purpose, how many a ready standby served, and p50 / p90. */
 const WAITS_SQL = `

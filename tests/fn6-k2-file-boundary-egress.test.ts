@@ -503,7 +503,7 @@ describe('host settlement of templated and staged writes (real mount, unmocked k
   }
   const SCRIPT = `
     const s = kovo.mint('fsSentinel', { webRoot: '/app/public' })
-    const post = (path, json) => kovo.http('anonymous', path, { method: 'POST', json })
+    const post = (path, json) => kovo.users.anon.fetch(path, { method: 'POST', json })
     kovo.mint('fsSnapshot')
     const a = await post('/upload', { data: 'benign' })
     kovo.bind({ benignControl: await post('/process', { draft: (await a.json()).draft, dest: 'a.txt' }) })

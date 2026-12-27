@@ -96,12 +96,11 @@ test('clean twin: a genuine refutation of the same object still holds the lead b
 
 const SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const res = await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } });
-  kovo.bind({ victimSetup: res });
+  const res = await kovo.setup(() => kovo.user('org_a').fetch('/api/notes', { method: 'POST', json: { body: canary } }));
   const created = await res.json();
-  await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: 'draft' } });
-  await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id });
-  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + created.id }) });
+  await kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { body: 'draft' } });
+  await kovo.user('org_b').fetch('/api/notes/' + created.id);
+  await kovo.probe(() => kovo.users.anon.fetch('/api/notes/' + created.id));
 `
 
 /** A two-tenant notes API that refuses another tenant's read, and whose answer to a signed-out one is `state.foreignRead`. */

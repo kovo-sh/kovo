@@ -199,9 +199,9 @@ async function interactiveExplore(grant: readonly ResolvedPersona[], direct = 'p
     timeoutMs: 4_000,
     script: `
       const listed = kovo.personas.map(p => p.id)
-      for (const p of kovo.personas.filter(p => p.authenticated)) await kovo.http(p.id, '${ROLE_PATH}')
+      for (const p of kovo.personas.filter(p => p.authenticated)) await p.fetch('${ROLE_PATH}')
       let direct = 'sent'
-      try { await kovo.http('${direct}', '${ROLE_PATH}') } catch (e) { direct = e.reasonCode ?? e.message }
+      try { await kovo.user('${direct}').fetch('${ROLE_PATH}') } catch (e) { direct = e.reasonCode ?? e.message }
       return { listed, direct }`,
   })
   assert.equal(out.ok, true, JSON.stringify(out.error))

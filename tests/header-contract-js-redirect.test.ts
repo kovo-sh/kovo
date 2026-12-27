@@ -270,8 +270,8 @@ describe('Gap 2B W1 live cutover: real prove seam + live Chromium arm leases (lo
     if (!rt) throw new Error('runtime unbound')
     const script = [
       `const canary = kovo.mint('redirectCanary')`,
-      `kovo.bind({ variant: await kovo.http('anonymous', '${path}?next=' + encodeURIComponent(${variantNext})) })`,
-      `kovo.bind({ control: await kovo.http('anonymous', '${path}?next=%2Fhome') })`,
+      `kovo.bind({ variant: await kovo.users.anon.fetch('${path}?next=' + encodeURIComponent(${variantNext})) })`,
+      `kovo.bind({ control: await kovo.users.anon.fetch('${path}?next=%2Fhome') })`,
     ].join('\n')
     return rt.kernel.runProofScript({ oracle: 'header_contract', mode: 'open_redirect', script })
   }

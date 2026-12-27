@@ -46,7 +46,7 @@ test('serialized prove artifact scrubs persona password from script, args, premi
   const script = [
     "await kovo.http('anonymous', { method: 'POST', url: '/api/auth/login',",
     `  body: JSON.stringify({ auth: 'alice', password: '${PASSWORD}' }) });`,
-    `await kovo.http('alice', { method: 'GET', url: '/api/projects', headers: { Authorization: 'Bearer ${BEARER}' } });`,
+    `await kovo.user('alice').fetch('/api/projects', { headers: { Authorization: 'Bearer ${BEARER}' } });`,
   ].join('\n')
   const artifact = buildPersistedProveArtifact({
     proof: {

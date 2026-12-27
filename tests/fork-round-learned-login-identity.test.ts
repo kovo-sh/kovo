@@ -218,17 +218,14 @@ async function proveOnFork(
 /** The member's self read is the round's only `/api/me`: the peer read that teaches its username happened live. */
 const SCRIPT = `
   const mint = async () =>
-    (await (await kovo.http('ada', { method: 'POST', url: '/api/items', json: { comment: 'fresh' } })).json()).id
+    (await (await kovo.user('ada').fetch('/api/items', { method: 'POST', json: { comment: 'fresh' } })).json()).id
   const twin = await mint()
   const url = '/api/items/' + (await mint())
-  await kovo.http('ada', { method: 'GET', url: '/api/items' })
-  await kovo.http('mia', { method: 'GET', url: '/api/items' })
-  await kovo.http('mia', { method: 'GET', url: '/api/me' })
-  kovo.bind({ privilegedControl: await kovo.http('ada', { method: 'DELETE', url: '/api/items/' + twin }) })
-  await kovo.prove({
-    observe: () => kovo.http('ada', { method: 'GET', url }),
-    probe: () => kovo.http('mia', { method: 'DELETE', url }),
-  })`
+  await kovo.user('ada').fetch('/api/items')
+  await kovo.user('mia').fetch('/api/items')
+  await kovo.user('mia').fetch('/api/me')
+  kovo.bind({ privilegedControl: await kovo.user('ada').fetch('/api/items/' + twin, { method: 'DELETE' }) })
+  await kovo.probe(() => kovo.user('mia').fetch(url, { method: 'DELETE' }), { observe: () => kovo.user('ada').fetch(url) })`
 
 const BOTH_SELF_READS = [
   ['ada', '/api/me'],

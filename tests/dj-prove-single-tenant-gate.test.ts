@@ -125,12 +125,12 @@ function ratesApp() {
 }
 
 const RATES_SCRIPT = `
-  const rate = await (await kovo.http('admin_a', { method: 'POST', url: '/api/rates', json: { amount: '10' } })).json()
+  const rate = await (await kovo.user('admin_a').fetch('/api/rates', { method: 'POST', json: { amount: '10' } })).json()
   const marker = kovo.mint('mutationCanary')
-  await kovo.prove({
-    observe: () => kovo.http('admin_a', { method: 'GET', url: '/api/rates/' + rate.id }),
-    probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/rates/' + rate.id, json: { amount: marker } }),
-  })
+  await kovo.probe(
+    () => kovo.user('member_a').fetch('/api/rates/' + rate.id, { method: 'PATCH', json: { amount: marker } }),
+    { observe: () => kovo.user('admin_a').fetch('/api/rates/' + rate.id) },
+  )
 `
 
 describe('real loopback: a same-tenant vertical pivot is never shadowed by cross_tenant_write', () => {

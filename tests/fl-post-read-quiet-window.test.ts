@@ -195,18 +195,15 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin) {
     ),
   })
   const script = `
-    const gql = (who, operationName, variables) => kovo.http(who, { method: 'POST', url: '/graphql',
+    const gql = (who, operationName, variables) => kovo.user(who).fetch('/graphql', { method: 'POST',
       json: { operationName, variables } });
-    await kovo.diff({
-      setup: async () => {
+    await kovo.setup(async () => {
         const made = await gql('bob', 'CreateWorkspace', { note: kovo.mint('victimCanary') });
         const id = (await made.json()).data.createWorkspace.id;
         ${twin === 'setup_publishes' ? "await gql('bob', 'PinWorkspace', { id });" : ''}
         return id;
-      },
-      observe: id => gql('bob', 'Workspace', { id }),
-      probe: id => gql('alice', 'Workspace', { id }),
-    });
+      })
+    await kovo.probe(id => gql('alice', 'Workspace', { id }), { observe: id => gql('bob', 'Workspace', { id }) });
   `
   const out = await host.runProofScript({ oracle: 'cross_tenant_read', mode: 'read', script })
   return { out, wire, count: (name: string) => counters.get(name) ?? 0 }

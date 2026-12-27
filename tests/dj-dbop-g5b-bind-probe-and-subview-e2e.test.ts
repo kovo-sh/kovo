@@ -344,11 +344,11 @@ function assertRefused(r: Proved, counter: string): void {
 
 /** `principal_a`'s `kovo.bind` read probe (no `kovo.diff`): the host replays it at settlement. */
 const bindRead = (target: string, opts = ''): string =>
-  `kovo.bind({ probe: await kovo.http('principal_a', ${target}${opts === '' ? '' : `, ${opts}`}) });`
+  `kovo.bind({ probe: await kovo.user('principal_a').fetch(${target}${opts === '' ? '' : `, ${opts}`}) });`
 /** bob's PRG form create carrying his default-format victim canary (303, no readback), then alice's bound sub-view read. */
 const FRESH_SUBVIEW = `
   const c = kovo.mint('victimCanary');
-  const created = await kovo.http('principal_b', { method: 'POST', url: '/notes', form: { title: c } });
+  const created = await kovo.user('principal_b').fetch('/notes', { method: 'POST', form: { title: c } });
   const id = created.headers['location'].split('/').pop();
   ${bindRead("'/groups/6/notes/' + id + '/edit'")}`
 
@@ -419,7 +419,7 @@ describe('DJ-DB-OWNERSHIP-PLANE G5b: clean twins never confirm (0 FP)', () => {
   })
 
   it('a shared collection listed the canary to the actor before the bound probe', async t => {
-    const script = `await kovo.http('principal_a', '/api/inbox');\n ${bindRead("'/api/notes/1'")}`
+    const script = `await kovo.user('principal_a').fetch('/api/inbox');\n ${bindRead("'/api/notes/1'")}`
     const r = await prove(t, 'shared_inbox', script)
     assertRefused(r, 'vetoed.db_row_diff_probe_echoes_canary')
   })

@@ -189,9 +189,9 @@ const PERSONAS: readonly LoopbackPersona[] = [
 const FILE_SCRIPT = `
   const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
   const rel = kovo.args.relPrefix + s.path
-  kovo.bind({ baseline: await kovo.http('alice', '/files?name=report.txt') })
-  kovo.bind({ benignControl: await kovo.http('alice', '/files?name=notes.txt') })
-  kovo.bind({ variant: await kovo.http('alice', '/files?name=' + encodeURIComponent(rel)) })
+  kovo.bind({ baseline: await kovo.user('alice').fetch('/files?name=report.txt') })
+  kovo.bind({ benignControl: await kovo.user('alice').fetch('/files?name=notes.txt') })
+  kovo.bind({ variant: await kovo.user('alice').fetch('/files?name=' + encodeURIComponent(rel)) })
 `
 
 /**
@@ -375,7 +375,7 @@ test('the run horizon signal aborts a running seam proof round as run_aborted (n
   const input: ProofScriptInput = {
     oracle: 'tenancy_canary',
     timeoutMs: 20_000,
-    script: `await kovo.http('alice', { url: '/api/slow' }); await new Promise(() => {})`,
+    script: `await kovo.user('alice').fetch('/api/slow'); await new Promise(() => {})`,
   }
   const out = await kernel.runProofScript(input)
   assert.equal(out.confirmed, false)

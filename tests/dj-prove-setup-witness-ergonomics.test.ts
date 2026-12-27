@@ -43,8 +43,8 @@ function recordsApp(twin: 'vulnerable' | 'clean') {
 
 const PRELUDE = `
   const canary = kovo.mint('victimCanary')
-  const plant = () => kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } })
-  const read = (who, id) => kovo.http(who, { method: 'GET', url: '/api/records/' + id })
+  const plant = () => kovo.user('owner').fetch('/api/records', { method: 'POST', json: { note: canary } })
+  const read = (who, id) => kovo.user(who).fetch('/api/records/' + id)
 `
 /** The owner plant recorded up front, then `body` (it sees `created` and `rec`). */
 const recorded = (body: string) =>
