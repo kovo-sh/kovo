@@ -699,7 +699,7 @@ test('every gated path exists, and the real isolation suites carry the tag with 
     const [header = ''] = readFileSync(join(root, suite), 'utf8').split('\n */\n', 1)
     assert.ok(header.endsWith(`\n * @landing-docker-images ${images}`), suite)
   }
-  // Every tagged suite with cases that only a KVM host can run says so, and so does every one that spawns `podman` itself.
+  // Every tagged suite with cases that only a KVM host can run says so.
   const podmanSuites: string[] = []
   for (const suite of readdirSync(join(root, 'tests')).filter(f => f.endsWith('.test.ts'))) {
     const text = readFileSync(join(root, 'tests', suite), 'utf8')
@@ -707,9 +707,11 @@ test('every gated path exists, and the real isolation suites carry the tag with 
     if (!/^ \* @landing-docker-images /m.test(header)) continue
     if (header.includes('KOVO_REQUIRE_KVM_TESTS'))
       assert.match(header, /^ \* @landing-requires-kvm$/m, suite)
-    if (!/\(\s*(?:\w+,\s*)?'podman',/.test(text)) continue
-    assert.match(header, /^ \* @landing-requires-podman$/m, suite)
-    podmanSuites.push(suite)
+    // One that says it runs on the host's own rootless Podman, or spawns `podman` itself, needs a node that has it.
+    const spawnsPodman = /\(\s*(?:\w+,\s*)?'podman',/.test(text)
+    if (spawnsPodman || header.includes("host's own rootless Podman"))
+      assert.match(header, /^ \* @landing-requires-podman$/m, suite)
+    if (spawnsPodman) podmanSuites.push(suite)
   }
   assert.ok(podmanSuites.length > 0, 'the Podman route serves a real suite')
 })

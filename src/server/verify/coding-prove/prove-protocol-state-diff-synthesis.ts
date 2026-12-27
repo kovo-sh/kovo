@@ -14,7 +14,7 @@
  *    `wrongSecretControl` = the `redeem` (bound, else the wire-derived lineage arm) re-sent with its redeemed secret value (the declared or ONE wire-derived
  *    secret leaf, `prove-redemption-leaf-paths.ts`) swapped for a fresh host-random value of the same length.
  *    `forced_session_invalidation` `controlAliveBeforeSecond` = the bystander's `controlAliveBefore` re-sent like its
- *    `controlAfter` below, right after it: the two reads show which values of that page move on their own.
+ *    `controlAfter` below, right after it: `controlAfter` must repeat every value of both reads.
  *  - Hook 2 (`beforeSettle`, after the script's last hop, before shaping):
  *    `csrf_bypass` `unauthControl` = the isolated anonymous replay of the valid-token control (outside the readback
  *    window, carrying no canary); `jwt_oauth_bypass` `unauthControl` = the isolated anonymous replay of the tampered
@@ -153,7 +153,7 @@ function releaseHostRole(state: RoundState, role: 'controlAliveBeforeSecond'): v
 
 /**
  * Hook 1 of `forced_session_invalidation`: the second bystander read (`controlAliveBeforeSecond`), right after the first
- * and before the victim's reads. Without it (an unsafe method, a transport failure) the kernel asks every value to repeat.
+ * and before the victim's reads. Without it (an unsafe method, a transport failure) `controlAfter` must repeat the first read alone.
  * An unnamed control beside a bound `controlAliveBefore` is not the bystander read, so it is never repeated. One that ran
  * first was repeated before the script named its bystander read: that host repeat gives the role up to the named read's own.
  */

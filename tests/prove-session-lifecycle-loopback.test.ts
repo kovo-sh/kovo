@@ -19,6 +19,7 @@ import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-saf
 import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
@@ -311,6 +312,18 @@ test('clean twin: a bystander page with no value that repeats rejects', async t 
     JSON.stringify(out),
   )
   assert.deepEqual(wire, MOVING_ROUND)
+})
+
+test('the route note asks for a bystander page that repeats and says a moving one is refused', () => {
+  const spec = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === 'forced_session_invalidation')
+  const note = spec?.note ?? ''
+  assert.doesNotMatch(note, /is not read as an ended session/)
+  assert.match(note, /every value it served before the probe must come back in `controlAfter`/)
+  assert.match(note, /list may only gain items shaped like the ones it had/)
+  assert.match(
+    note,
+    /changes on every read \(a clock, a request id, a countdown\) is refused[^.]*: read another page\./,
+  )
 })
 
 // ===== credential_redemption =====

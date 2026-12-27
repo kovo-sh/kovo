@@ -105,6 +105,8 @@
  * settleable, and its `statePath` summary limiting each readback to one read, re-pinned protocol_state.
  * The `singleHopSealedAs` declaration (a single-hop round is judged and sealed as `auth_bypass`) re-pinned
  * auth_state_machine, the rest of its spec byte-identical.
+ * The note asking for a bystander page that repeats (one with a field moving on every read is refused) re-pinned
+ * forced_session_invalidation, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -142,7 +144,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
   ['route:protocol_state', 'f46abf2146b1f96f'],
-  ['route:forced_session_invalidation', '416a048afa8bfb2c'],
+  ['route:forced_session_invalidation', '594854b21b18deb0'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
   ['route:timing_dose', '57b925afeb46f55e'],
   ['route:blind_exec_sentinel', 'bb128085fbe78ff8'],
@@ -161,7 +163,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '729dd713a8a0ea412447a7345a167cf418ad7df96717b60bfab35c0429ba9978'
+const PRE_SPLIT_REGISTRY_SHA256 = '86046cbd446151d7bbd83544328c1fcf9577b63a0eea3237273f17b42b08debe'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
