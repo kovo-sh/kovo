@@ -10,7 +10,7 @@ import {
   probeOwnsServedRecord,
   responseScopedToOwnTenant,
 } from '../../proof-kernel/publicness.ts'
-import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
+import type { ImpactStep, RegisteredCanaryMarker } from '../ir/oracle-invariants-types.ts'
 import { type Actor, isNamedNonAnonymousActor } from './authorization-step-readings.ts'
 import { readsCreatedObject } from './impact-step-binding.ts'
 import {
@@ -21,8 +21,6 @@ import {
   isUnknownDerivedPrincipal,
   matchRegisteredCanary,
 } from './oracle-invariants-1.ts'
-import { resourceIdsInJson } from './oracle-invariants-3.ts'
-import type { ImpactInput } from './oracle-invariants-4.ts'
 
 export interface WriteRecordOwnership {
   /** The baseline record is the probe's own (own tenant, own handle, or no persona but its own). */
@@ -36,10 +34,13 @@ export function writeRecordOwnership(args: {
   readonly allSteps: readonly ImpactStep[]
   readonly mutatingProbe: ImpactStep
   readonly resourceTenant: string | null
-  readonly hostCanaries: NonNullable<ImpactInput['canaryMarkers']> | null
+  readonly hostCanaries: ReadonlyArray<string | RegisteredCanaryMarker> | null
+  /** The caller's resource-id extractor (`resourceIdsInJson`). */
+  readonly idsOf: (json: unknown) => ReadonlySet<string>
   readonly probeReadView: (r: ImpactStep) => unknown
 }): WriteRecordOwnership {
-  const { steps, allSteps, mutatingProbe, resourceTenant, hostCanaries, probeReadView } = args
+  const { steps, allSteps, mutatingProbe, resourceTenant, hostCanaries, idsOf, probeReadView } =
+    args
   // c60-36ccd3e148: the baseline record carries the probe's own handle/tenant and no other recorded persona identity
   // (host persona values, never field names), whoever the reader is: the probe's own record, not principal_b's.
   const ids = (a: Actor) => [a.handle?.toLowerCase() ?? '', ...actorTenants(a)].filter(Boolean)
@@ -112,8 +113,7 @@ export function writeRecordOwnership(args: {
     const creators = allSteps
       .filter(
         c =>
-          peer(c.actor) &&
-          [b, mutatingProbe].some(r => readsCreatedObject(allSteps, c, r, resourceIdsInJson)),
+          peer(c.actor) && [b, mutatingProbe].some(r => readsCreatedObject(allSteps, c, r, idsOf)),
       )
       .map(c => c.actor)
     const created = creators.length > 0

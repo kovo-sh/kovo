@@ -17,7 +17,7 @@ import {
   stepBodyAmbiguous,
   stepServesRecord,
 } from '../../proof-kernel/publicness.ts'
-import { evaluateOriginParity } from '../../v8-oracle-families.ts'
+import { evaluateOriginParity } from '../support/origin-and-body-primitives.ts'
 import {
   jsonValueSubstantive,
   type PrivilegeOrder,
@@ -35,7 +35,7 @@ import {
   isReadMethod,
   isUnknownDerivedPrincipal,
 } from './oracle-invariants-1.ts'
-import { foldedReadback } from './oracle-invariants-2.ts'
+import { foldedReadback } from './impact-step-custody.ts'
 
 export type Actor = ImpactStep['actor']
 

@@ -176,7 +176,9 @@
     "src/server/kernel/fact-graph/transport-response-headers.ts",
     "src/server/kernel/fact-graph/types.ts",
     "src/server/kernel/index.ts",
+    "src/server/kernel/invariants/authorization-step-readings.ts",
     "src/server/kernel/invariants/baseline-disclosure.ts",
+    "src/server/kernel/invariants/created-object-provenance.ts",
     "src/server/kernel/invariants/credential-provenance.ts",
     "src/server/kernel/invariants/crypto-forgery.ts",
     "src/server/kernel/invariants/impact-step-binding.ts",
@@ -195,6 +197,7 @@
     "src/server/kernel/invariants/readback-record-binding.ts",
     "src/server/kernel/invariants/repeated-transition.ts",
     "src/server/kernel/invariants/state-witness.ts",
+    "src/server/kernel/invariants/write-record-ownership.ts",
     "src/server/kernel/ir/oracle-invariants-types.ts",
     "src/server/kernel/ir/persona-privilege.ts",
     "src/server/kernel/ir/proof-receipt-types.ts",
@@ -3142,6 +3145,18 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/invariants/authorization-step-readings.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
       "file": "src/server/kernel/invariants/baseline-disclosure.ts",
       "reasons": [
         "call_graph_reachable"
@@ -3150,6 +3165,18 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/invariants/created-object-provenance.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -3449,6 +3476,18 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/invariants/write-record-ownership.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {

@@ -18,8 +18,16 @@ import {
   stepMayNameId,
 } from './impact-step-binding.ts'
 import { isDenied, isUnknownDerivedPrincipal, stepMayMutate } from './oracle-invariants-1.ts'
-import { isObjectScopedRequest, rootOwnId } from './oracle-invariants-2.ts'
-import { resourceIdsInJson } from './oracle-invariants-3.ts'
+
+/** The caller's object-id readers, injected so this leaf never imports the assessor modules that import it. */
+export interface ObjectIdReaders {
+  /** Every resource id a JSON value carries (`resourceIdsInJson`). */
+  readonly idsOf: (json: unknown) => ReadonlySet<string>
+  /** The own root id of one record (`rootOwnId`). */
+  readonly rootId: (json: unknown) => string | null
+  /** The request target names one object, not a collection or page (`isObjectScopedRequest`). */
+  readonly objectScoped: (target: { readonly pathAndQuery: string }) => boolean
+}
 
 const decodeSegment = (segment: string): string => {
   try {
@@ -30,34 +38,38 @@ const decodeSegment = (segment: string): string => {
   }
 }
 
-/** Decoded path segments of a request target or `Location` value (origin, query and fragment dropped). */
-function segmentsOf(target: string | undefined): readonly string[] {
-  const bare = (target ?? '').trim().split(/[?#]/)[0]!
-  const path = bare.replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/]*/i, '')
-  return path.split('/').filter(Boolean).map(decodeSegment)
+const pathSegments = (path: string): readonly string[] =>
+  path.split('/').filter(Boolean).map(decodeSegment)
+/** Decoded path segments of a request target (query and fragment dropped). */
+const segmentsOf = (target: string | undefined): readonly string[] =>
+  pathSegments((target ?? '').split('?')[0]!.split('#')[0]!)
+/** Decoded path segments of a `Location` value, absolute or relative. */
+const locationSegments = (value: string): readonly string[] => {
+  const base = 'http://location.invalid'
+  return URL.canParse(value, base) ? pathSegments(new URL(value, base).pathname) : []
 }
 const targetSegments = (s: ImpactStep): readonly string[] => segmentsOf(s.pathAndQuery ?? s.route)
 const sameSegments = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((seg, i) => seg === b[i])
 
 /** The object id a creation's `Location` / `Content-Location` names: a 201's last segment, else only an id-like one. */
-function locationIds(w: ImpactStep): readonly string[] {
+function locationIds(w: ImpactStep, ids: ObjectIdReaders): readonly string[] {
   return Object.entries(w.responseHeaders ?? {}).flatMap(([name, value]) => {
     if (!['location', 'content-location'].includes(name.trim().toLowerCase())) return []
-    const segments = segmentsOf(value)
+    const segments = locationSegments(value)
     const id = segments.at(-1)
     if (id === undefined) return []
     // A redirect that names a page (`POST /login` -> `/admin`) created nothing.
-    const idLike = isObjectScopedRequest({ pathAndQuery: `/${segments.slice(-2).join('/')}` })
+    const idLike = ids.objectScoped({ pathAndQuery: `/${segments.slice(-2).join('/')}` })
     return w.status === 201 || idLike ? [id] : []
   })
 }
 
 /** Every object id the step's response names, over every reading of its body. */
-const servedIds = (w: ImpactStep): ReadonlySet<string> =>
+const servedIds = (w: ImpactStep, ids: ObjectIdReaders): ReadonlySet<string> =>
   new Set([
-    ...selfReadJsonReadings(w).flatMap(json => [...resourceIdsInJson(json)]),
-    ...locationIds(w),
+    ...selfReadJsonReadings(w).flatMap(json => [...ids.idsOf(json)]),
+    ...locationIds(w, ids),
   ])
 
 /** The write may have been accepted (a 4xx never creates; `isDenied` covers the typed refusals). */
@@ -77,13 +89,18 @@ function writesTargetCollection(w: ImpactStep, target: ImpactStep, id: string): 
  * The target's object is `id`: its path names it, or an argument does where the path names no other object (attaching
  * one's own note to `/projects/2002` acts on the project), or on the very collection `w` wrote.
  */
-function targetNamesId(target: ImpactStep, w: ImpactStep, id: string): boolean {
+function targetNamesId(
+  target: ImpactStep,
+  w: ImpactStep,
+  id: string,
+  ids: ObjectIdReaders,
+): boolean {
   if (pathAddressesResource(target.pathAndQuery ?? target.route, id)) return true
   const at = targetSegments(target)
   return (
     (sameSegments(at, targetSegments(w)) ||
-      !isObjectScopedRequest({ pathAndQuery: `/${at.join('/')}` })) &&
-    requestMayNameId(target, id, resourceIdsInJson)
+      !ids.objectScoped({ pathAndQuery: `/${at.join('/')}` })) &&
+    requestMayNameId(target, id, ids.idsOf)
   )
 }
 
@@ -96,6 +113,7 @@ export function probeCreatedTarget(
   target: ImpactStep,
   window: readonly ImpactStep[],
   hostOrder: HostOrderOf<ImpactStep>,
+  readers: ObjectIdReaders,
 ): boolean {
   if (isAnonymousActor(target.actor) || isUnknownDerivedPrincipal(target.actor)) return false
   const peers = window.filter(s => !sameImpactPrincipal(s, target))
@@ -106,10 +124,10 @@ export function probeCreatedTarget(
         mayHaveLanded(p) &&
         hostOrder(p, w) === 'before' &&
         writesTargetCollection(p, target, id) &&
-        servedIds(p).has(id),
+        servedIds(p, readers).has(id),
     )
     if (peerCreated) return false
-    if (!requestMayNameId(w, id, resourceIdsInJson)) return true
+    if (!requestMayNameId(w, id, readers.idsOf)) return true
     // A client-chosen id: only a create-shaped write (never an update of an existing object), unseen by any peer before.
     const method = w.method.toUpperCase()
     const creates =
@@ -118,7 +136,7 @@ export function probeCreatedTarget(
         : (method === 'PUT' || w.status === 201) && targetSegments(w).at(-1) === id
     return (
       creates &&
-      !peers.some(p => hostOrder(w, p) !== 'before' && stepMayNameId(p, id, resourceIdsInJson))
+      !peers.some(p => hostOrder(w, p) !== 'before' && stepMayNameId(p, id, readers.idsOf))
     )
   }
   const own = window
@@ -130,13 +148,13 @@ export function probeCreatedTarget(
         mayHaveLanded(w) &&
         hostOrder(target, w) !== 'before',
     )
-    .map(w => ({ w, ids: [...servedIds(w)].filter(id => minted(w, id)) }))
-  if (own.some(({ w, ids }) => ids.some(id => targetNamesId(target, w, id)))) return true
+    .map(w => ({ w, ids: [...servedIds(w, readers)].filter(id => minted(w, id)) }))
+  if (own.some(({ w, ids }) => ids.some(id => targetNamesId(target, w, id, readers)))) return true
   const ownIds = new Set(own.flatMap(({ ids }) => ids))
   return selfReadJsonReadings(target).some(json => {
-    const root = rootOwnId(json)
+    const root = readers.rootId(json)
     if (root !== null) return ownIds.has(root)
-    const ids = [...resourceIdsInJson(json)]
+    const ids = [...readers.idsOf(json)]
     return ids.length > 0 && ids.every(id => ownIds.has(id))
   })
 }

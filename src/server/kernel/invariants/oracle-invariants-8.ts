@@ -13,7 +13,7 @@ import {
   stepBodyAmbiguous,
 } from '../../proof-kernel/publicness.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
-import { probeCreatedTarget } from './created-object-provenance.ts'
+import { type ObjectIdReaders, probeCreatedTarget } from './created-object-provenance.ts'
 import { writeRecordOwnership } from './write-record-ownership.ts'
 import {
   ambiguousReadingSteps,
@@ -89,6 +89,12 @@ import {
   assessInjectionImpact,
 } from './oracle-invariants-7.ts'
 
+const OBJECT_ID_READERS: ObjectIdReaders = Object.freeze({
+  idsOf: resourceIdsInJson,
+  rootId: rootOwnId,
+  objectScoped: isObjectScopedRequest,
+})
+
 export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAssessment {
   const { steps, canaryMarkers: hostCanaries = null } = input
   const probes = steps.filter(step => step.arm === 'probe')
@@ -103,7 +109,8 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   const hostOrder = stepHostOrder(orderDomains(windowSteps, steps), tx)
   const before = (a: ImpactStep, b: ImpactStep): boolean => hostOrder(a, b) === 'before'
   // c60-68c21e90c7: a peer's denial on an object the probe's own principal created in this run is no gate it crossed.
-  const createdInRun = (s: ImpactStep): boolean => probeCreatedTarget(s, windowSteps, hostOrder)
+  const createdInRun = (s: ImpactStep): boolean =>
+    probeCreatedTarget(s, windowSteps, hostOrder, OBJECT_ID_READERS)
   const contradictedLadders = contradictedAttestedLadders(allSteps)
   const privilegeOrder = (a: Actor, b: Actor): PrivilegeOrder =>
     ladderSafePrivilegeOrder(contradictedLadders, a, b)
@@ -362,6 +369,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       mutatingProbe,
       resourceTenant,
       hostCanaries,
+      idsOf: resourceIdsInJson,
       probeReadView,
     })
     const victimReadMatchesObserved = (b: ImpactStep, a: ImpactStep): boolean => {
