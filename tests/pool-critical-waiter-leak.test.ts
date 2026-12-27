@@ -184,14 +184,14 @@ describe('a critical pre-enqueue pick never leaves a stale board waiter', () => 
     }
   })
 
-  it('a gate-class critical waiter is never posted on a gateDisabled node: a coding pick there never yields', async () => {
+  it("a merge gate's critical waiter is never posted on a gateDisabled node: a coding pick there never yields", async () => {
     const board = memoryBoard()
     const store = createMemoryLeaseStore()
     const slow = { ...node(), name: 'kovo-slow', host: 'kovo-slow', gateDisabled: true }
     const critical = await quiet(() =>
       pickWithLeases(
         [node(6), slow],
-        { job: 'pre-enqueue-check', priority: 'critical', leasePid: process.pid, noLease: true },
+        { job: 'merge-gate', priority: 'critical', leasePid: process.pid, noLease: true },
         { store, board, env: {} },
       ),
     )

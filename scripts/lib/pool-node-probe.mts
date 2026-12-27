@@ -119,6 +119,8 @@ type ProbeFields = Partial<DiskAndContainers & ContainerActivity> & {
   readonly hasDocker: boolean
   readonly hasKvm: boolean
   readonly hasPodman: boolean
+  /** Live warm-farm scans (REMOTE_SCAN_LOCKS_SH). */
+  readonly scanLocks: number
   readonly heavyProcs: HeavyCensus | null
   readonly benchmarkProcs?: number | null
   readonly pressure?: FastNodePressure
@@ -222,6 +224,7 @@ export async function probeLocal(
     hasDocker: onPath('docker', env) && (deps.dockerWritable ?? dockerSocketWritable)(env),
     hasKvm: (deps.kvmAvailable ?? localKvmAvailable)(env),
     hasPodman: onPath('podman', env),
+    scanLocks: 0, // read on remote workers only: a scan never runs on the coordinator host
     heavyProcs: psText == null ? null : countHeavyProcesses(psText),
     benchmarkProcs: benchPsText == null ? null : countBenchmarkProcesses(benchPsText),
     ...(deps.disk ?? probeLocalDiskAndContainers)({ env }),
@@ -230,6 +233,14 @@ export async function probeLocal(
     ...(mem.probeNote ? { probeNote: mem.probeNote } : {}),
   }
 }
+
+/**
+ * `sl` = warm-farm scans that hold a node lock: `~/.cache/kovo/node-locks/<app>.lock/pid` names a live process. The scan's
+ * shell removes its lock on exit; a lock whose process died counts for nothing.
+ */
+const REMOTE_SCAN_LOCKS_SH =
+  'sl=0; for q in "$HOME"/.cache/kovo/node-locks/*.lock/pid; do [ -r "$q" ] || continue; read -r qp < "$q" || :; ' +
+  'case "$qp" in ""|*[!0-9]*) ;; *) kill -0 "$qp" 2>/dev/null && sl=$((sl + 1));; esac; done'
 
 /**
  * Remote probe script (POSIX sh, read-only). The KOVO_POOL_PROBE marker keeps the probe's own command line out of
@@ -247,15 +258,16 @@ export const REMOTE_PROBE_SCRIPT = [
   'd=0; command -v docker >/dev/null 2>&1 && [ -w "$dsock" ] && d=1',
   REMOTE_KVM_PROBE_SH,
   'pm=0; command -v podman >/dev/null 2>&1 && pm=1',
+  REMOTE_SCAN_LOCKS_SH,
   `h=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
   `b=$(ps ${PGID_PS_ARGS.join(' ')} 2>/dev/null | awk '${REMOTE_BENCH_PROC_AWK}')`,
   ...REMOTE_DISK_PROBE_SH,
   REMOTE_FAST_PSI_PROBE_SH,
-  // Fields 13-14: retired avg60 PSI (`-1`); 15: podman on PATH; fast pressure follows bench.
-  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} -1 -1 $pm $b ${REMOTE_FAST_PSI_PROBE_FIELDS}"`,
+  // Field 13: live scan locks; 14: retired avg60 PSI (`-1`); 15: podman on PATH; fast pressure follows bench.
+  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} $sl -1 $pm $b ${REMOTE_FAST_PSI_PROBE_FIELDS}"`,
 ].join('; ')
 
-/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk.. [-1 -1 [hasPodman [bench [fast-psi..]]]]]]`. */
+/** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk.. [scanLocks -1 [hasPodman [bench [fast-psi..]]]]]]`. */
 export function parseRemoteProbe(stdout: unknown): ProbeFields | null {
   const line = String(stdout).trim().split('\n').at(-1) ?? ''
   const f = line.trim().split(/\s+/)
@@ -277,6 +289,7 @@ export function parseRemoteProbe(stdout: unknown): ProbeFields | null {
     hasDocker: nums[6] === 1,
     hasKvm: f.length > 7 ? nums[7] === 1 : false,
     hasPodman: nums[15] === 1,
+    scanLocks: Math.max(0, nums[13] || 0), // `-1` / absent: a line without the field
     heavyProcs: f.length > 8 ? parseHeavyField(f[8]) : null,
     ...(f.length > 9 ? parseRemoteDiskFields(nums.slice(9, 13)) : {}),
     // No `hasCodex`: CODEX-LOCAL-ONLY, a remote node never advertises codex.

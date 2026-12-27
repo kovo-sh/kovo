@@ -17,7 +17,7 @@ import {
   STANDARD_ADMISSION_RATIO,
 } from './pool-headroom.mjs'
 import { billedProfile, inflightWeight } from './pool-headroom.mjs'
-import { drainUnhealthyGateNodes } from './gate-worker-health.mts'
+import { drainUnhealthyGateNodes, dropUnhealthyNodes } from './gate-worker-health.mts'
 import { selectWithPlacementSpread } from './pool-placement-spread.mts'
 import type { Inflight, PoolNode } from './pool-placement-spread.mts'
 import { partitionByCapability } from './pool-capabilities.mts'
@@ -95,15 +95,28 @@ function partitionByJobRole<N extends PlacementNode>(nodes: readonly N[], profil
   return partitionByNodeRole(nodes, profile.workloadClass ?? 'worker')
 }
 
-/** Gate-class kinds see only gate-eligible hosts (gate-worker-health `drainUnhealthyGateNodes`); others see all. */
+/**
+ * Merge gates see only gate-eligible hosts (gate-worker-health `drainUnhealthyGateNodes`), static checks every healthy host
+ * (`dropUnhealthyNodes`: a `gateDisabled` node too), workers all.
+ */
 export function gateHostNodes<N extends PlacementNode>(
   nodes: readonly N[],
   profile: JobProfile,
   env: NodeJS.ProcessEnv,
 ): readonly N[] {
-  return (profile.workloadClass ?? 'worker') === 'worker'
-    ? nodes
-    : drainUnhealthyGateNodes(nodes, { env })
+  const workloadClass = profile.workloadClass ?? 'worker'
+  switch (workloadClass) {
+    case 'worker':
+      return nodes
+    case 'static-check':
+      return dropUnhealthyNodes(nodes, { env })
+    case 'merge-gate':
+      return drainUnhealthyGateNodes(nodes, { env })
+    default: {
+      const never: never = workloadClass
+      throw new TypeError(`unknown workload class ${JSON.stringify(never)}`)
+    }
+  }
 }
 
 /**
