@@ -46,7 +46,7 @@ import {
   redemptionLineageOf,
 } from './prove-redemption-leaf-paths.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { replayProveWireBody } from './prove-recorded-wire-body.ts'
+import { replayProveWireBody, retagRecordedExchange } from './prove-recorded-wire-body.ts'
 
 /**
  * A host replay of an anchor arm: only a script anonymous call of the same operation sent AFTER the anchor stands in
@@ -143,10 +143,19 @@ async function armBystanderReplay(
   })
 }
 
+/** Untags the host's own sends of `role`, as a script bind of the slot does; a script-bound exchange keeps it. */
+function releaseHostRole(state: RoundState, role: 'controlAliveBeforeSecond'): void {
+  const scriptBound = state.bindings.boundSlots.get(role)
+  for (const e of state.exchanges)
+    if (e.roleTag === role && !scriptBound?.has(e.exchangeId))
+      state.choreography.transcript.replace(state, e, retagRecordedExchange(e))
+}
+
 /**
  * Hook 1 of `forced_session_invalidation`: the second bystander read (`controlAliveBeforeSecond`), right after the first
  * and before the victim's reads. Without it (an unsafe method, a transport failure) the kernel asks every value to repeat.
- * An unnamed control beside a bound `controlAliveBefore` is not the bystander read, so it is never repeated.
+ * An unnamed control beside a bound `controlAliveBefore` is not the bystander read, so it is never repeated. One that ran
+ * first was repeated before the script named its bystander read: that host repeat gives the role up to the named read's own.
  */
 export async function armSecondAliveRead(
   core: ProveHostCore,
@@ -156,6 +165,7 @@ export async function armSecondAliveRead(
 ): Promise<void> {
   const bound = state.exchanges.find(e => e.roleTag === 'controlAliveBefore')
   if (bound !== undefined && bound.exchangeId !== first.exchangeId) return
+  if (bound !== undefined) releaseHostRole(state, 'controlAliveBeforeSecond')
   await armBystanderReplay(core, state, contract, first, 'controlAliveBeforeSecond')
 }
 
