@@ -329,10 +329,6 @@ export interface RoundState {
   readonly settlementIntent: RoundSettlementIntent
   /** Broker Retry-After policy of every hop of the round (`raw_429`: a rate-limit route's proof round). */
   readonly retryAfter: RoundRetryAfterPolicy
-  /** The exchange a settlement found inside its burst window (`burstContaminatedBy`; `null`: none voided one). */
-  burstIntruder: string | null
-  /** The operations a `raw429` hop of the round measured (`hopRetryAfterPolicyOf`; shared with its sub-rounds). */
-  readonly measuredLimits: Set<string>
   /** The round's own lab DB brackets and owner-create spans (`prove-db-bracket-ledger.ts`; never a sub-round's). */
   readonly dbRowSnapshots: DbBracketLedger
   /**
@@ -383,8 +379,6 @@ export const newRoundExecLedgers = (): Pick<
   | 'dbRowSnapshots'
   | 'fork'
   | 'preProbeObserve'
-  | 'burstIntruder'
-  | 'measuredLimits'
   | 'standingSettlement'
   | 'earlierRounds'
 > => ({
@@ -406,8 +400,6 @@ export const newRoundExecLedgers = (): Pick<
   dbRowSnapshots: newDbBracketLedger(),
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
-  burstIntruder: null,
-  measuredLimits: new Set(),
   standingSettlement: null,
   earlierRounds: [],
 })
@@ -435,7 +427,11 @@ export function subRoundOf(
     ...own,
     probeAdjudication: null,
     phases: newRoundPhaseLedger(),
-    choreography: newRoundChoreographyState(),
+    choreography: {
+      ...newRoundChoreographyState(),
+      // The target's limiter is one for both: what the parent measured, a sub-round replays without waiting.
+      measuredLimits: parent.choreography.measuredLimits,
+    },
     dbRowSnapshots: newDbBracketLedger(),
   }
   Object.defineProperty(sub, 'seq', {

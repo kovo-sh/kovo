@@ -194,12 +194,12 @@ const BURST_CLAIM: IsolationClaim = Object.freeze({ kind: 'quiet_window', hold: 
  * names it on the round). A script that wrote its own request into the window would only do it again: never replayed.
  */
 export const burstContaminatedBy = (
-  state: Pick<RoundState, 'burstIntruder' | 'exchanges'>,
+  state: Pick<RoundState, 'choreography' | 'exchanges'>,
   result: Pick<RoundExecutionResult, 'confirmed'>,
 ): boolean =>
   !result.confirmed &&
-  state.burstIntruder !== null &&
-  !state.exchanges.some(e => e.exchangeId === state.burstIntruder)
+  state.choreography.burstIntruder !== null &&
+  !state.exchanges.some(e => e.exchangeId === state.choreography.burstIntruder)
 
 /**
  * Round open (C96 M3 SC-1): arm the round's exclusive target-origin quiet window WITHOUT touching the barrier. The

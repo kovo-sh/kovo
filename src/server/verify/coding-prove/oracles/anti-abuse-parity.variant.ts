@@ -258,7 +258,7 @@ export async function prepareAntiAbuseParity(
     return w?.kind !== 'windowed' || (w.startedAtMs <= hi && w.endedAtMs >= lo)
   })
   if (foreign) {
-    state.burstIntruder = foreign.exchangeId
+    state.choreography.burstIntruder = foreign.exchangeId
     return reject(
       'foreign_exchange_in_burst_window',
       `Exchange ${foreign.exchangeId} hit ${control.origin} inside the burst -> control window; send the ` +

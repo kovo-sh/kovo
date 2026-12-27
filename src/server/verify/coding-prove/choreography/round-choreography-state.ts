@@ -1,7 +1,7 @@
 /**
  * What the host's own sends remember about one round (`layer: verify`; `RoundState.choreography`), as fields of the round
  * instead of module maps keyed on its identity. It lives and dies with its round. A sub-round opens its own
- * (`subRoundOf`): it demands its own arms, and a memo of the parent never answers for it.
+ * (`subRoundOf`): it demands its own arms, and a memo of the parent never answers for it (`measuredLimits` alone is shared).
  */
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { CsrfSurfaceOutcome } from './csrf-surface-custody.ts'
@@ -14,10 +14,16 @@ export interface RoundChoreographyState {
   readonly csrfSurfaces: Map<string, Promise<CsrfSurfaceOutcome>>
   /** Which universal candidate sent which host control, and the view each one settles over. */
   readonly transcript: CandidateTranscriptOverlay
+  /** The operations a `raw429` hop of the round measured (`prove-rate-limit-probe.ts` `hopRetryAfterPolicyOf`). */
+  readonly measuredLimits: Set<string>
+  /** The exchange a settlement found inside its burst window (`burstContaminatedBy`; `null`: none voided one). */
+  burstIntruder: string | null
 }
 
 export const newRoundChoreographyState = (): RoundChoreographyState => ({
   armDemands: new Map(),
   csrfSurfaces: new Map(),
   transcript: new CandidateTranscriptOverlay(),
+  measuredLimits: new Set(),
+  burstIntruder: null,
 })

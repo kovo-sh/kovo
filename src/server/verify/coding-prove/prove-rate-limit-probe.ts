@@ -17,6 +17,7 @@ import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import { APP_STATED_LIMITS_ORACLE } from './prove-app-stated-limits-route.ts'
+import type { RoundState } from './prove-round-state.ts'
 import { XFF_RATELIMIT_ORACLE } from './prove-xff-ratelimit-route.ts'
 
 /** `honor`: broker 429 pacing + Retry-After admission waits; `raw_429`: a rate-limit probe round (see module doc). */
@@ -59,17 +60,17 @@ interface PacedHop {
 
 /** One hop's Retry-After policy: `raw_429` when its request, its phase or a measured operation asks for it, else the round's. */
 export function hopRetryAfterPolicyOf(
-  round: { readonly retryAfter: RoundRetryAfterPolicy; readonly measuredLimits: Set<string> },
+  { retryAfter, choreography }: Pick<RoundState, 'retryAfter' | 'choreography'>,
   { method, resolvedUrl, rawReq }: PacedHop,
 ): RoundRetryAfterPolicy {
   const phase = pacingPhase.getStore()
   const operation = `${method.toUpperCase()} ${resolvedUrl.origin}${resolvedUrl.pathname}`
   if (rawReq.raw429 === true || phase === 'raw_429') {
-    round.measuredLimits.add(operation)
+    choreography.measuredLimits.add(operation)
     return 'raw_429'
   }
-  const isMeasured = phase === 'settlement' && round.measuredLimits.has(operation)
-  return isMeasured ? 'raw_429' : round.retryAfter
+  const isMeasured = phase === 'settlement' && choreography.measuredLimits.has(operation)
+  return isMeasured ? 'raw_429' : retryAfter
 }
 
 /** The send-request fields a hop of a round under `policy` carries to the broker. */

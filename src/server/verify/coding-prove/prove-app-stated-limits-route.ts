@@ -102,7 +102,7 @@ export function settleAppStatedLimitsRound(
     return w?.kind !== 'windowed' || (w.startedAtMs <= last && w.endedAtMs >= first)
   })
   if (foreign) {
-    state.burstIntruder = foreign.exchangeId
+    state.choreography.burstIntruder = foreign.exchangeId
     return reject(
       'stated_limit_foreign_in_window',
       `Exchange ${foreign.exchangeId} (outside this round) hit ${origin} inside the sandwich; send the arms back to back.`,
