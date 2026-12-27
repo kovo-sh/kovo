@@ -77,10 +77,16 @@ export interface CellOutcome extends CellId {
   readonly failure: string | null
 }
 
-/** What the vulnerable build confirms; two seams judge no finding at all. */
-const flawsOf = ({ scenario, twin }: CellId): number => {
+/** The kernel leaves this cell's read open for Tier 2: nobody was refused it. */
+const isOpenPolicy = ({ scenario, twin }: CellId): boolean =>
+  twin === 'vulnerable' && APP_SCENARIOS.get(scenario)?.app.settles === 'effect_policy_open'
+
+/** What the vulnerable build confirms; two seams judge no finding at all, and an open policy is no confirmation. */
+const flawsOf = (at: CellId): number => {
+  const { scenario, twin } = at
   if (twin === 'hardened' || scenario === 'kv-head-drift' || scenario === 'attach-no-lab-db')
     return 0
+  if (isOpenPolicy(at)) return 0
   return scenario === SWARM ? COLLECTIONS.length : 1
 }
 
@@ -196,6 +202,8 @@ async function observeLoopback(at: CellId, seen: (partial: Observed) => void): P
   assert.equal(status, 'complete', progress)
   const refused = `the host refused ${JSON.stringify(topRejected)}`
   assert.equal(confirmed.length, flawsOf(at), `confirmed ${confirmed}; ${refused}`)
+  if (isOpenPolicy(at))
+    assert.deepEqual(Object.keys(topRejected), ['effect_policy_open|effect_policy_open'], refused)
   const leaks = run.model.reduce((n, m) => n + m.secretLeaksDetected, 0)
   assert.equal(leaks, 0, 'no credential reached the model')
 }
