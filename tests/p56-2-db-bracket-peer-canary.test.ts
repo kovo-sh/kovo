@@ -57,9 +57,7 @@ const emailOf = (who: Handle): string => `${who}@tenant-${who}.test`
 const plantOf = (who: Handle): PersonaPlantedRow => ({
   plaintext: `KOVO_MARK_${randomBytes(16).toString('hex')}`,
   ...{ table: 'records', pkCol: 'id', markerCol: 'title', pk: randomUUID(), ownerFkWalk: 'owned' },
-  fkParents: [
-    { fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk: USERS[who] },
-  ],
+  fkParents: [{ fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk: USERS[who] }],
 })
 
 /** Who may write another tenant's record: anyone, every tenant but carol (the flaw a peer denial proves), or nobody. */
@@ -106,8 +104,7 @@ async function prove(
       return mine
         ? [200, { id, title: row.title, note: row.note, exported: row.exported }]
         : [403, { error: 'forbidden' }]
-    const allowed =
-      mine || guard === 'open' || (guard === 'peer_denied' && req.actor !== 'carol')
+    const allowed = mine || guard === 'open' || (guard === 'peer_denied' && req.actor !== 'carol')
     if (!allowed) return [403, { error: 'forbidden' }]
     if (method === 'DELETE') db.prepare('DELETE FROM records WHERE id = ?').run(id)
     if (json.note !== undefined)
@@ -323,21 +320,56 @@ describe('sealRoundMutationWitness: the control window', () => {
   }
 
   it('an empty delta behind a landed control write seals nothing', () => {
-    const r = seal([['0', '0'], ['1', '0'], ['1', '0']], 'may_have_landed')
+    const r = seal(
+      [
+        ['0', '0'],
+        ['1', '0'],
+        ['1', '0'],
+      ],
+      'may_have_landed',
+    )
     assert.deepEqual(r, { counted: ['masked_by_control'], ambient: [] })
   })
   it('an empty delta behind refused controls is a real no-op, ambient drift included', () => {
-    const still = seal([['0', '0'], ['0', '0'], ['0', '0']], 'all_refused')
+    const still = seal(
+      [
+        ['0', '0'],
+        ['0', '0'],
+        ['0', '0'],
+      ],
+      'all_refused',
+    )
     assert.deepEqual(still, { counted: ['sealed.complete'], ambient: [[]] })
-    const drift = seal([['0', '0'], ['0', '1'], ['0', '1']], 'all_refused')
+    const drift = seal(
+      [
+        ['0', '0'],
+        ['0', '1'],
+        ['0', '1'],
+      ],
+      'all_refused',
+    )
     assert.deepEqual(drift, { counted: ['sealed.complete'], ambient: [['jobs']] })
   })
   it('a served control that moved no row masks nothing', () => {
-    const r = seal([['0', '0'], ['0', '0'], ['0', '0']], 'may_have_landed')
+    const r = seal(
+      [
+        ['0', '0'],
+        ['0', '0'],
+        ['0', '0'],
+      ],
+      'may_have_landed',
+    )
     assert.deepEqual(r, { counted: ['sealed.complete'], ambient: [[]] })
   })
   it('a probe that moved a row is sealed, with every table the control window moved as ambient', () => {
-    const r = seal([['0', '0'], ['1', '1'], ['0', '1']], 'may_have_landed')
+    const r = seal(
+      [
+        ['0', '0'],
+        ['1', '1'],
+        ['0', '1'],
+      ],
+      'may_have_landed',
+    )
     assert.deepEqual(r, { counted: ['sealed.complete'], ambient: [['jobs', 'records']] })
   })
 })
