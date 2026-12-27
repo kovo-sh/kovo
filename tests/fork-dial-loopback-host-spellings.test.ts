@@ -16,6 +16,7 @@ import { exactOriginProxyPolicy } from '../src/server/boundary/egress/wire-targe
 import { createLoopbackTargetDial } from '../src/server/core/ports/universe-dial.ts'
 import { forkOriginBase } from '../src/server/runtime/lab/lab-fork-origin.ts'
 import {
+  assertRacedForks,
   couponApp,
   couponForkPort,
   type CouponBind,
@@ -75,9 +76,7 @@ describe('fork-backed proofs on every loopback spelling of the target', () => {
         assert.equal(out.confirmed, twin === 'vulnerable', JSON.stringify(out))
         if (twin === 'clean')
           assert.match(out.reasonCode ?? '', /serial_twin_race_parallel_within_limit/)
-        const { checkouts, logs } = forks.ledger
-        assert.ok(checkouts.length >= 2)
-        for (const id of checkouts) assert.ok(logs.get(id)!.includes('POST /redeem'))
+        assertRacedForks(forks.ledger)
         assert.deepEqual(
           liveLog.filter(l => l !== 'GET /'),
           [],

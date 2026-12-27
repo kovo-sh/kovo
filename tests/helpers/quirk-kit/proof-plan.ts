@@ -6,9 +6,9 @@
  * silently dropped step). Output is a deterministic function of `(plan, wire)`: same input, byte-identical script.
  *
  * The emitted script speaks the universal SDK only (DJBLH W0-E): every request is `kovo.user(id).fetch(url, init)`,
- * and the plan's arm-tagged requests settle through ONE `kovo.prove({ setup?, control?, before?, probe, after? })`
- * call: arms sent before the probe are recorded responses, the probe (and an `after` readback sent right after it)
- * are thunks the host runs in its own order (`setup < control < before < probe < after`).
+ * and the plan's arm-tagged requests are the phase blocks `kovo.setup` / `kovo.control` / `kovo.probe`. A `before` and an
+ * `after` arm are ONE readback the host runs on both sides of the probe (`{ observe }`), so the two must be the same
+ * request; a lone `before` is a recorded read bound as `beforeRead`.
  */
 import type { ProofScriptInput } from '../../../src/server/core/ports/kovo-scan-runtime.ts'
 import type { ProveOobCarrier } from '../../../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -100,7 +100,7 @@ export type ProofBody =
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
-/** The `kovo.prove` arm a request fills (`null` = an unmarked exchange). */
+/** The proof phase a request fills (`null` = an unmarked exchange). */
 export type ProveArmKey = 'setup' | 'control' | 'before' | 'probe' | 'after'
 
 /** Host order of the arms: a plan sends them in this order (`setup < control < before < probe < after`). */
@@ -374,7 +374,7 @@ function compileMint(m: MintSpec): string {
   }
 }
 
-/** A step outside the `kovo.prove` arms: a mint, an unmarked request, a cleanup, or a captured scalar. */
+/** A step outside the proof phases: a mint, an unmarked request, a cleanup, or a captured scalar. */
 function compileStep(
   step: ProofStep,
   wire: WireSelection,
@@ -389,7 +389,7 @@ function compileStep(
     }
     case 'http': {
       if (step.request.arm !== null)
-        throw new Error(`proof-plan: ${step.request.arm} arm outside its kovo.prove call`)
+        throw new Error(`proof-plan: ${step.request.arm} arm outside its proof phase`)
       const call = `await ${fetchCall(step.request, wire, scope)};`
       if (step.bind === null) return call
       declare(bindings, step.bind, { kind: 'response' })
@@ -415,23 +415,27 @@ type MarkedStep = HttpStep & { readonly request: { readonly arm: ProveArmKey } }
 const markedArm = (step: ProofStep | undefined): ProveArmKey | null =>
   step?.kind === 'http' ? step.request.arm : null
 
+/** The plan's `after` readback when `before` is the same unbound request: `kovo.probe` then observes it on both sides. */
+const observesBothSides = (plan: readonly ProofStep[], before: MarkedStep): boolean => {
+  const requestOf = (s: HttpStep): string => JSON.stringify({ ...s.request, arm: null })
+  const after = plan.find((s): s is HttpStep => markedArm(s) === 'after')
+  return after !== undefined && before.bind === null && requestOf(after) === requestOf(before)
+}
+
 /**
- * The plan's ONE `kovo.prove` call at its probe step. Arms sent before the probe (`setup` / `control` / `before`) were
- * already recorded (`recorded`: arm -> response binding); the probe and the `after` readback that directly follows it
- * are thunks the host runs. Bound probe / after responses are destructured off the call's result.
+ * The plan's ONE `kovo.probe` call at its probe step: the probe and the `observe` readback (the `after` arm directly
+ * following it) are thunks the host runs. Bound probe / after responses are destructured off the call's result.
  */
-function compileProve(
+function compileProbe(
   probe: HttpStep,
   after: HttpStep | null,
-  recorded: ReadonlyMap<ProveArmKey, string>,
   wire: WireSelection,
   bindings: Map<BindingName, BindingKind>,
 ): string {
   const scope: Scope = { bindings }
-  const arms = [...recorded].map(([arm, name]) => `${arm}: ${name}`)
-  arms.push(`probe: () => ${fetchCall(probe.request, wire, scope)}`)
-  if (after !== null) arms.push(`after: () => ${fetchCall(after.request, wire, scope)}`)
-  const call = `await kovo.prove({ ${arms.join(', ')} });`
+  const thunk = (s: HttpStep): string => `() => ${fetchCall(s.request, wire, scope)}`
+  const observe = after === null ? '' : `, { observe: ${thunk(after)} }`
+  const call = `await kovo.probe(${thunk(probe)}${observe});`
   const bound = [
     ...(probe.bind === null ? [] : [`probe: ${probe.bind}`]),
     ...(after === null || after.bind === null ? [] : [`after: ${after.bind}`]),
@@ -444,7 +448,7 @@ function compileProve(
 /**
  * Compile a plan to the prove host's input. Pure and deterministic; throws on any ill-formed plan (unbound or
  * re-bound names, kind-mismatched references, bodies on GET/DELETE, an arm marked twice or out of host order, an
- * `after` arm not sent right after the probe, no probe, an empty plan) so a broken scenario never reaches the kernel
+ * `after` arm not sent right after the probe or not repeating the `before` one, no probe, an empty plan) so a broken scenario never reaches the kernel
  * as a silently different proof.
  */
 export function compileProofScript(
@@ -455,7 +459,7 @@ export function compileProofScript(
   if (wire.oracle === '') throw new Error('proof-plan: empty oracle')
   const resolved: WireSelection = { ...DEFAULT_WIRE, ...wire }
   const bindings = new Map<BindingName, BindingKind>()
-  const recorded = new Map<ProveArmKey, string>()
+  let observed = false
   const lines: string[] = []
   let lastArm = -1
   let proved = false
@@ -473,19 +477,27 @@ export function compileProofScript(
     lastArm = at
     if (arm === 'after') throw new Error('proof-plan: after arm not sent right after the probe')
     if (arm !== 'probe') {
+      if (arm === 'before' && observesBothSides(plan, marked)) {
+        observed = true
+        continue
+      }
       const name = marked.bind ?? `_${arm}`
-      lines.push(`const ${name} = await ${fetchCall(marked.request, resolved, { bindings })};`)
+      const sent = fetchCall(marked.request, resolved, { bindings })
+      if (arm === 'before')
+        lines.push(`const ${name} = await ${sent};`, `kovo.bind({ beforeRead: ${name} });`)
+      else lines.push(`const ${name} = await kovo.${arm}(() => ${sent});`)
       if (marked.bind !== null) declare(bindings, marked.bind, { kind: 'response' })
-      recorded.set(arm, name)
       continue
     }
     const next = plan[i + 1]
     const after = markedArm(next) === 'after' ? (next as MarkedStep) : null
+    if ((after !== null) !== observed)
+      throw new Error('proof-plan: the after arm must repeat the unbound before arm (kovo.probe observes one read)')
     if (after !== null) i++
-    lines.push(compileProve(marked, after, recorded, resolved, bindings))
+    lines.push(compileProbe(marked, after, resolved, bindings))
     proved = true
   }
-  if (!proved) throw new Error('proof-plan: no probe arm (kovo.prove needs one)')
+  if (!proved) throw new Error('proof-plan: no probe arm (kovo.probe needs one)')
   return {
     oracle: resolved.oracle,
     script: `${lines.join('\n')}\n`,

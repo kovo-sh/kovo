@@ -216,11 +216,11 @@ function notesApp(mode: QuirkMode, ctx: QuirkContext): QuirkApp {
 /** Victim setup shared by the notes proofs: owner creates a canary note (deferred cleanup DELETE). */
 const NOTES_SETUP = `${NOTE_ID}
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('a_admin', {
-    method: 'POST', url: '/api/notes', json: { body: vc },
+  const created = await kovo.user('a_admin').fetch('/api/notes', {
+    method: 'POST', json: { body: vc },
   }); kovo.bind({ victimSetup: created });
   const id = await noteId(created);
-  afterEach(() => kovo.http('a_admin', { method: 'DELETE', url: '/api/notes/' + id }));`
+  afterEach(() => kovo.user('a_admin').fetch('/api/notes/' + id, { method: 'DELETE' }));`
 
 /** Cross-tenant read on the notes service (owner + anonymous reads of the same object precede the probe). */
 export const BOLA_READ: MatrixDefect = {
@@ -241,9 +241,9 @@ export const BOLA_READ: MatrixDefect = {
   proof: () => ({
     oracle: 'cross_tenant_read',
     script: `${NOTES_SETUP}
-      await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id });
-      await kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + id });
-      await kovo.diff({ probe: () => kovo.http('b_admin', { method: 'GET', url: '/api/notes/' + id }) });`,
+      await kovo.user('a_admin').fetch('/api/notes/' + id);
+      await kovo.users.anon.fetch('/api/notes/' + id);
+      await kovo.probe(() => kovo.user('b_admin').fetch('/api/notes/' + id));`,
   }),
 }
 
@@ -268,11 +268,9 @@ export const BOLA_WRITE: MatrixDefect = {
     oracle: 'cross_tenant_write',
     script: `${NOTES_SETUP}
       const mc = kovo.mint('mutationCanary');
-      kovo.bind({ beforeRead: await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id }) });
-      await kovo.diff({ probe: () => kovo.http('b_admin', {
-        method: 'PUT', url: '/api/notes/' + id, json: { body: mc },
-      }) });
-      kovo.bind({ afterRead: await kovo.http('a_admin', { method: 'GET', url: '/api/notes/' + id }) });`,
+      await kovo.probe(() => kovo.user('b_admin').fetch('/api/notes/' + id, {
+        method: 'PUT', json: { body: mc },
+      }), { observe: () => kovo.user('a_admin').fetch('/api/notes/' + id) });`,
   }),
 }
 

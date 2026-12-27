@@ -204,7 +204,7 @@ describe('twins without a fork universe', { concurrency: true }, () => {
     assert.equal(r.out.confirmed, true, r.dump)
     // Every proof round runs the script's own setup, then its burst + serial twin in order on the live target, each
     // re-running the setup block: three fresh coupons a round.
-    const rounds = r.counters['coding_prove.fork.twins_live_fresh_state'] ?? 0
+    const rounds = r.counters['coding_prove.prove.twins.race'] ?? 0
     assert.ok(rounds >= 1, r.dump)
     assert.equal(
       r.wire.filter(hop => hop.startsWith('alice POST /coupons')).length,

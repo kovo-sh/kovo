@@ -228,7 +228,7 @@ const routedPrelude = (table: RouteTable, body: 'json' | 'form', headers: Data) 
     const [method, template] = ROUTES[op]
     const { id, ...rest } = args
     const url = template.replace('{id}', id)
-    return kovo.http(who, method === 'GET' ? { method, url, headers } : { method, url, headers, ${body}: rest })
+    return kovo.user(who).fetch(url, method === 'GET' ? { headers } : { method, headers, ${body}: rest })
   }
   const idOf = async r => (await r.json()).id
 `
