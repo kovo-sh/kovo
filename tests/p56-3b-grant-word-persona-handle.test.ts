@@ -50,6 +50,7 @@ describe('P56-3B own persona / tenant handle segments', () => {
   for (const [method, path, actor, over] of [
     ['GET', '/member_a/items/42', 'member_a', {}],
     ['GET', '/member_a/42', 'member_a', {}],
+    ['GET', '/member_a/items/3f2b8c1e-9d4a-4e6b-8a7c-1b2c3d4e5f60', 'member_a', {}],
     ['GET', '/u/member_a', 'member_a', {}],
     ['GET', '/u/Member_A/notes', 'member_a', {}],
     ['GET', '/member-org/notes', 'user_a', { actorTenant: 'member-org' }],
@@ -78,6 +79,10 @@ describe('P56-3B own persona / tenant handle segments', () => {
     ['PATCH', '/project_member/7', 'project_member', {}],
     ['PATCH', '/workspace-members/7', 'user_a', { actorTenant: 'workspace-members' }],
     ['GET', '/project_member/add/9', 'project_member', {}],
+    // A handle whose last token is a grant word is a collection noun: its read may redeem a membership link.
+    ['GET', '/project_member/Zk3Qx9Lw7Rt2Vb8N', 'project_member', {}],
+    ['GET', '/project_member/confirm/qwertyuiop', 'project_member', {}],
+    ['GET', '/workspace-members/K7QP2M', 'user_a', { actorTenant: 'workspace-members' }],
     ['GET', '/member_a/invite/tok', 'member_a', {}],
     ['GET', '/member_a/roles/7', 'member_a', {}],
     ['GET', '/u/member_a?_method=PUT', 'member_a', {}],

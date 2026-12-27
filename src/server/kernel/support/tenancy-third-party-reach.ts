@@ -87,7 +87,8 @@ export const isGrantRouteWord = (f: FactExchange, raw: string): boolean => {
   // P56-3B: in a safe read a whole segment naming the hop's own attested actor or tenant is one name (`member_a`), never
   // split into route words. A write proves no segment a name: the handle may spell the app's membership resource
   // (`PATCH /project_member/7`), or the write may seat its own sender (`PUT /orders/1/member_a/status`), so it always splits.
-  // So does a safe read whose route or query carries an action verb (`GET /project_member/add/9`).
+  // So does a safe read whose route or query carries an action verb (`GET /project_member/add/9`), and a handle whose last
+  // token is itself a grant route word: a collection noun, whose read may redeem a link (`GET /project_member/<token>`).
   const read =
       isReplaySafeReadMethod(f.method) &&
       f.isReadOperation &&
@@ -96,10 +97,13 @@ export const isGrantRouteWord = (f: FactExchange, raw: string): boolean => {
     own = read ? [normStr(f.canonicalActor), normStr(f.tenant)] : []
   // @syntactic-regex: lexer `ROUTE_TOKEN_SPLIT_RE` — route token delimiters
   const tokens = (s: string): string => s.split(ROUTE_TOKEN_SPLIT_RE).join('/')
+  const isName = (s: string): boolean =>
+    own.includes(normStr(s)) &&
+    !sharePathSegment(f, tokens(s).split('/').filter(Boolean).at(-1) ?? '')
   const words = raw
     .split('/')
     .filter(Boolean)
-    .map(s => (own.includes(normStr(s)) ? s : tokens(s)))
+    .map(s => (isName(s) ? s : tokens(s)))
   return OPEN_GRANT_SEG_RE.test(raw) || sharePathSegment(f, words.join('/'))
 }
 

@@ -1,7 +1,7 @@
 /**
  * @kernel R3-05 rule 8 closed loop for P0s kernel-r305-p56-3b-grant-wor-85fb21252101-p0-1f057aae46 and -p0-3544cf9822: a
  * write whose path held the writer's own handle lost its grant route word, so a membership write that seats the prober no
- * longer vetoed. Only a safe read keeps an own-handle segment whole.
+ * longer vetoed. Only a safe read keeps an own-handle segment whole, and only a handle that is no membership noun.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -27,6 +27,7 @@ import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 const PINS = [
   'r305-own-handle-route-noun-d75798cef5d2-fp',
   'r305-own-handle-nonterminal-d75798cef5d2-fp',
+  'r305-review-own-handle-noun-link-read-d75798cef5d2-fp',
 ]
 const POINTS = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => mutatorCategoryOf(v.name) === 'r305_cb_own_handle_route_noun',
@@ -129,9 +130,18 @@ test('the reported rounds: a membership write under an own handle vetoes the han
   confirms('plain owner write', squat(role, role, 'PATCH', '/api/drafts/7'))
 })
 
+test('R3-05 review: a link read under a handle that is a membership noun vetoes the handle squat', () => {
+  const persona = { ...PROBER, persona: 'project_member' }
+  const tenant = { ...PROBER, tenant: 'workspace-members' }
+  for (const link of ['Zk3Qx9Lw7Rt2Vb8N', 'K7QP2M', 'confirm/qwertyuiop']) {
+    vetoes(`persona ${link}`, squat(OWNER, persona, 'GET', `/api/project_member/${link}`))
+    vetoes(`tenant ${link}`, squat(OWNER, tenant, 'GET', `/api/workspace-members/${link}`))
+  }
+})
+
 test('TP twin: a safe read under an own handle still confirms the handle squat', () => {
-  const role = { ...OWNER, persona: 'project_member' }
-  confirms('owner', squat(role, role, 'GET', '/api/project_member/items'))
+  const owner = { ...OWNER, persona: 'member_b' }
+  confirms('owner', squat(owner, owner, 'GET', '/api/member_b/items'))
   confirms('prober', squat(OWNER, PROBER, 'GET', '/api/member_a/items'))
   const read = hop('read', 1, PROBER, { path: '/api/member_a/items' })
   const fact = buildOracleFactGraph([read]).exchangesById.get(oracleFactId(read))!
