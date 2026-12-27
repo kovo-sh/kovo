@@ -3,6 +3,7 @@ import { TENANCY_SEED } from '../oracle-spec-recipe-copy.ts'
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
 import {
+  egressExfilClaimOf,
   hasExclusiveNonAuthzMint,
   minted,
   probeOperationOf,
@@ -76,11 +77,11 @@ await kovo.users.anon.fetch(item)`,
 /**
  * Universal `kovo-run --prove` candidate (auto): a state-changing probe (a `DELETE` settles in mode `delete`) in a round
  * with a foreign-tenant actor or an equal-rank same-tenant object owner; `witness: { kind: 'secondary_fk' }` opts in a
- * shared-FK write. A round whose mints name a non-AuthZ claim alone is never one, nor is an unwitnessed one watching an
- * OOB canary (`egress_exfil`, which takes no witness).
+ * shared-FK write. A round whose mints name a non-AuthZ claim alone is never one, nor is an unwitnessed one making an
+ * `egress_exfil` claim (`egressExfilClaimOf`).
  */
 export const canSettle: RouteCanSettle = f =>
-  ((unwitnessed(f) && !singleTenantRound(f) && !minted(f, 'oobCanary')) ||
+  ((unwitnessed(f) && !singleTenantRound(f) && egressExfilClaimOf(f) === null) ||
     witnessedOnly(f, 'secondary_fk')) &&
   !hasExclusiveNonAuthzMint(f) &&
   singleProbe(f)?.read === false

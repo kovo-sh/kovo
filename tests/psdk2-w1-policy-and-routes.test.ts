@@ -31,7 +31,12 @@ import {
   type SealedRoundFacts,
   sealedRoundFactsOf,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { roundHopAutoReauth } from '../src/server/verify/coding-prove/prove-session-lifecycle-custody.ts'
+import {
+  roundHopAutoReauth,
+  roundPlanHopAutoReauth,
+  type RoundSessionPlan,
+} from '../src/server/verify/coding-prove/prove-session-lifecycle-custody.ts'
+import { roundSessionPlan } from '../src/server/verify/coding-prove/prove-round-session-plan.ts'
 import { couponApp, couponForkPort, listen } from './helpers/coupon-fork-lab.ts'
 import { boundForkUniverse } from './helpers/fork-db-ports.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
@@ -61,8 +66,14 @@ const ACTORS = {
 } as const
 type Actor = keyof typeof ACTORS
 
-/** `[slot, actor, 'METHOD /path', status]`, in host order (`slot` null: an untagged exchange). */
-type Hop = readonly [slot: string | null, actor: Actor, request: string, status?: number]
+/** `[slot, actor, 'METHOD /path', status, carried mint kinds]`, in host order (`slot` null: an untagged exchange). */
+type Hop = readonly [
+  slot: string | null,
+  actor: Actor,
+  request: string,
+  status?: number,
+  carries?: readonly string[],
+]
 
 interface RoundShape {
   readonly mints?: readonly string[]
@@ -74,7 +85,12 @@ interface RoundShape {
 }
 
 function factsOf(hops: readonly Hop[], shape: RoundShape = {}): SealedRoundFacts {
-  const exchanges = hops.map(([slot, actor, request, status = 200], i) => {
+  const { mints = [], witness, params = [], shows = [], crossSite = NO_CROSS_SITE_SURFACE } = shape
+  const handleOf = (kind: string) => {
+    assert.ok(mints.includes(kind), `a hop carries ${kind}, which the round never minted`)
+    return `h${mints.indexOf(kind)}`
+  }
+  const exchanges = hops.map(([slot, actor, request, status = 200, carries = []], i) => {
     const [method, path] = request.split(' ') as [string, string]
     return {
       ...{ exchangeId: `x${i}`, seq: i + 1, origin: ORIGIN, method, path, pathAndQuery: path },
@@ -84,13 +100,13 @@ function factsOf(hops: readonly Hop[], shape: RoundShape = {}): SealedRoundFacts
         rawRequestHeaders: {},
         requestHeaders: {},
       },
-      ...{ status, responseHeaders: {}, responseBody: '', usedHandles: [], actorPersona: actor },
+      ...{ status, responseHeaders: {}, responseBody: '', actorPersona: actor },
+      ...{ usedHandles: carries.map(handleOf) },
       ...{ actorTenant: ACTORS[actor].tenant, actorRole: ACTORS[actor].role },
       ...(slot === null ? {} : { roleTag: slot }),
     } as unknown as RecordedProveExchange
   })
   const idOf = (slot: string) => exchanges.find(e => e.roleTag === slot)?.exchangeId ?? null
-  const { mints = [], witness, params = [], shows = [], crossSite = NO_CROSS_SITE_SURFACE } = shape
   return sealedRoundFactsOf(
     {
       mints: new Map(mints.map((kind, i) => [`h${i}`, { kind }])),
@@ -299,6 +315,13 @@ const EXPOSED: readonly Hop[] = [
   ['probe', 'peer', 'GET /notes/1/card'],
 ]
 const MINT_URL: readonly Hop[] = [['probe', 'owner', 'POST /uploads/sign']]
+/** The same round, each of `slots` also carrying the round's OOB canary. */
+const oobIn = (hops: readonly Hop[], ...slots: readonly string[]): readonly Hop[] =>
+  hops.map(([slot, actor, request, status, carries = []]) => [
+    ...([slot, actor, request, status] as const),
+    slot !== null && slots.includes(slot) ? [...carries, 'oobCanary'] : carries,
+  ])
+const oobInBothArms = (hops: readonly Hop[]) => oobIn(hops, 'control', 'probe')
 const without = (hops: readonly Hop[], slot: string) => hops.filter(([s]) => s !== slot)
 
 /** oracle, a round it admits, the nearest rounds it must not admit. */
@@ -326,10 +349,12 @@ const UNLOCKED: readonly (readonly [string, SealedRoundFacts, readonly SealedRou
   ],
   [
     'egress_exfil',
-    factsOf(EXPORT, { mints: ['victimCanary', 'oobCanary'] }),
+    factsOf(oobInBothArms(EXPORT), { mints: ['victimCanary', 'oobCanary'] }),
     [
       factsOf(EXPORT, { mints: ['victimCanary'] }),
-      factsOf(without(EXPORT, 'control'), { mints: ['victimCanary', 'oobCanary'] }),
+      factsOf(oobInBothArms(without(EXPORT, 'control')), { mints: ['victimCanary', 'oobCanary'] }),
+      factsOf(oobIn(EXPORT, 'probe'), { mints: ['victimCanary', 'oobCanary'] }),
+      factsOf(oobIn(EXPORT, 'control'), { mints: ['victimCanary', 'oobCanary'] }),
     ],
   ],
   ['credential_redemption', factsOf(REDEEM), [factsOf(without(REDEEM, 'ownRedeem'))]],
@@ -359,14 +384,19 @@ const UNLOCKED: readonly (readonly [string, SealedRoundFacts, readonly SealedRou
 ]
 
 describe('2. collision isolation', () => {
-  it('an oobCanary round never co-admits the file or tenancy routes', () => {
-    const contested = ['file_boundary', 'cross_tenant_write', 'cross_tenant_read']
+  it('a genuine egress_exfil round never co-admits an in-band route', () => {
+    const contested = [
+      'file_boundary',
+      'cross_tenant_write',
+      'cross_tenant_read',
+      'intra_tenant_rbac',
+    ]
+    const reads: readonly Hop[] = [EXPORT[0]!, EXPORT[1]!, ['probe', 'outsider', `GET ${ITEM}`]]
     const rounds = [
-      factsOf(EXPORT, { mints: ['victimCanary', 'oobCanary'] }),
-      factsOf(EXPORT, { mints: ['fsSentinel', 'oobCanary'] }),
-      factsOf([EXPORT[0]!, EXPORT[1]!, ['probe', 'outsider', `GET ${ITEM}`]], {
-        mints: ['victimCanary', 'oobCanary'],
-      }),
+      factsOf(oobInBothArms(EXPORT), { mints: ['victimCanary', 'oobCanary'] }),
+      factsOf(oobInBothArms(EXPORT), { mints: ['victimCanary', 'mutationCanary', 'oobCanary'] }),
+      factsOf(oobInBothArms(EXPORT), { mints: ['fsSentinel', 'oobCanary'] }),
+      factsOf(oobInBothArms(reads), { mints: ['victimCanary', 'oobCanary'] }),
     ]
     for (const f of rounds) {
       const admitted = admittedBy(f)
@@ -381,6 +411,71 @@ describe('2. collision isolation', () => {
       admittedBy(factsOf(EXPORT, { mints: ['victimCanary'] })).includes('cross_tenant_write'),
     )
     assert.ok(admittedBy(factsOf(EXPORT, { mints: ['fsSentinel'] })).includes('file_boundary'))
+  })
+
+  // An OOB canary that claims no egress (not carried by both arms, or no watched secret) takes no round from its route.
+  const READ: readonly Hop[] = [EXPORT[0]!, EXPORT[1]!, ['probe', 'outsider', `GET ${ITEM}`]]
+  const OWNED = ['victimCanary', 'oobCanary']
+  const VARIANT: readonly Hop[] = [
+    ['benignControl', 'outsider', 'POST /files'],
+    ['variant', 'outsider', 'POST /files'],
+  ]
+  const IN_BAND: readonly (readonly [string, string, SealedRoundFacts])[] = [
+    ['cross_tenant_read', 'an OOB canary no arm carried', factsOf(READ, { mints: OWNED })],
+    [
+      'cross_tenant_read',
+      'an OOB canary in the probe alone',
+      factsOf(oobIn(READ, 'probe'), { mints: OWNED }),
+    ],
+    [
+      'cross_tenant_write',
+      'no control arm',
+      factsOf(oobIn(without(EXPORT, 'control'), 'probe'), { mints: [...OWNED, 'mutationCanary'] }),
+    ],
+    [
+      'cross_tenant_write',
+      'an OOB canary in the seed alone',
+      factsOf(oobIn(EXPORT, 'victimSetup'), { mints: [...OWNED, 'mutationCanary'] }),
+    ],
+    [
+      'file_boundary',
+      'variant-shaped arms',
+      factsOf(oobIn(VARIANT, 'benignControl', 'variant'), { mints: ['fsSentinel', 'oobCanary'] }),
+    ],
+    [
+      'file_boundary',
+      'archive_entry_traversal',
+      factsOf(oobInBothArms(EXPORT), { mints: ['archiveEntryCanary', 'oobCanary'] }),
+    ],
+    [
+      'file_boundary',
+      'out_of_root_write',
+      factsOf(oobInBothArms(EXPORT), { mints: ['fsSentinel', 'fsSnapshot', 'oobCanary'] }),
+    ],
+    [
+      'file_boundary',
+      'an unrelated OOB canary',
+      factsOf([...EXPORT, [null, 'outsider', 'POST /hooks', 201, ['oobCanary']]], {
+        mints: ['fsSentinel', 'oobCanary'],
+      }),
+    ],
+  ]
+  for (const [oracle, why, facts] of IN_BAND)
+    it(`${oracle} keeps its round beside an OOB canary: ${why}`, () => {
+      const admitted = admittedBy(facts)
+      assert.ok(admitted.includes(oracle), admitted.join())
+      assert.equal(admitted.includes('egress_exfil'), false, admitted.join())
+    })
+
+  it('a genuine fs_sentinel_egress round is egress_exfil alone', () => {
+    const f = factsOf(oobInBothArms(EXPORT.slice(1)), { mints: ['fsSentinel', 'oobCanary'] })
+    assert.deepEqual(admittedBy(f), ['egress_exfil'])
+    assert.equal(modeOf('egress_exfil', f), 'fs_sentinel_egress')
+  })
+
+  it('an unwitnessed round holding only an OOB canary has no candidate', () => {
+    const f = factsOf(oobInBothArms(EXPORT.slice(1)), { mints: ['oobCanary'] })
+    assert.deepEqual(admittedBy(f), [])
   })
 
   it('a cross-site SSO round is never a missing_authentication one', () => {
@@ -473,9 +568,14 @@ const SESSIONS: Readonly<Record<string, string>> = {
 
 /**
  * `POST /rp/hint?hint=<user>` ends every session of the hinted user. The clean twin ignores the hint; the `expiring` one
- * ignores it too, but a login of its own accord serves a single read.
+ * ignores it too, but a login of the victim serves a single read.
  */
-async function sessionRun(t: TestContext, twin: 'vulnerable' | 'clean' | 'expiring') {
+async function sessionRun(
+  t: TestContext,
+  twin: 'vulnerable' | 'clean' | 'expiring',
+  oracle: string = UNIVERSAL_PROVE_ORACLE,
+  script: string = FORCED_END,
+) {
   const live = new Map(Object.entries(SESSIONS).map(([user, token]) => [token, user]))
   let logins = 0
   const { origin } = await listen(t, async (req, res) => {
@@ -488,7 +588,7 @@ async function sessionRun(t: TestContext, twin: 'vulnerable' | 'clean' | 'expiri
     }
     if (user === undefined) return reply(401, { error: 'unauthorized' })
     if (url.pathname === '/me') {
-      if (twin === 'expiring' && token.startsWith('tok-login-')) live.delete(token)
+      if (twin === 'expiring' && /^tok-login-\d+-victor-/.test(token)) live.delete(token)
       return reply(200, { id: user })
     }
     if (url.pathname !== '/rp/hint') return reply(404, { error: 'not_found' })
@@ -513,7 +613,7 @@ async function sessionRun(t: TestContext, twin: 'vulnerable' | 'clean' | 'expiri
     },
   })
   t.after(() => rt.dispose())
-  return rt.kernel.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: FORCED_END })
+  return rt.kernel.runProofScript({ oracle, script })
 }
 
 /** The live target re-logs a shared persona in, so the victim is a `freshSession()` user: its killed session stays killed. */
@@ -524,6 +624,12 @@ const FORCED_END = `
     () => kovo.user('bob').fetch('/rp/hint', { method: 'POST', query: { hint: 'victor' } }),
     { observe: () => victim.fetch('/me') },
   )`
+
+/** The declared round, whose victim already read once: a login serving a single read is dead before the probe's bracket. */
+const DECLARED_END = FORCED_END.replace(
+  '.freshSession()\n',
+  ".freshSession()\n  await victim.fetch('/me')\n",
+)
 
 describe('2c. forced_session_invalidation settles beside the host pre-probe controls', () => {
   it('vulnerable twin: a freshSession victim keeps its real 401 on the live target', async t => {
@@ -541,6 +647,27 @@ describe('2c. forced_session_invalidation settles beside the host pre-probe cont
       const out = await sessionRun(t, twin)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.match(JSON.stringify(out), why)
+    })
+})
+
+describe('2d. a declared forced_session_invalidation never re-mints its freshSession victim', () => {
+  const declared = (t: TestContext, twin: 'vulnerable' | 'clean' | 'expiring') =>
+    sessionRun(t, twin, 'forced_session_invalidation', DECLARED_END)
+
+  it('vulnerable twin: confirms', async t => {
+    const out = await declared(t, 'vulnerable')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  // Re-minted before the probe, the expired login would read alive and its next expiry would pass for the probe's effect.
+  for (const [twin, reason] of [
+    ['clean', 'forced_session_invalidation_victim_session_not_ended'],
+    ['expiring', 'forced_session_invalidation_victim_not_alive_before'],
+  ] as const)
+    it(`${twin} twin: rejects ${reason}`, async t => {
+      const out = await declared(t, twin)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, reason, JSON.stringify(out))
     })
 })
 
@@ -725,6 +852,36 @@ describe('3b. a session the probe ended stays ended', () => {
     )
     assert.equal(kindOf('owner', false, [before, probe]), 'broker')
     assert.equal(kindOf('owner#g1', false, [], ['owner#g1']), 'disabled')
+  })
+
+  it('one policy decides both session plans, a fresh session first', () => {
+    const planOf = (oracle: string) => roundSessionPlan('w1', 1, 1, { oracle })
+    const ending = planOf('forced_session_invalidation')
+    const jar = planOf(UNIVERSAL_PROVE_ORACLE)
+    assert.deepEqual([ending.kind, jar.kind], ['session_ending', 'round_jar'])
+    const [bystander, before, probe] = factsOf(KILLED).exchanges as [
+      RecordedProveExchange,
+      RecordedProveExchange,
+      RecordedProveExchange,
+    ]
+    const decide = (
+      plan: RoundSessionPlan,
+      persona: string,
+      exchanges: readonly RecordedProveExchange[],
+    ) => {
+      const round = { exchanges, forkedIds: new Set<string>(), freshSessions: new Set(['fresh']) }
+      const reauth = roundPlanHopAutoReauth(plan, { persona, onFork: false }, round)
+      return reauth.kind === 'broker' ? 'broker' : reauth.counter
+    }
+    const FRESH = 'coding_prove.fresh_session.auto_reauth_disabled'
+    const ENDED = 'coding_prove.forced_session_invalidation.auto_reauth_disabled'
+    const alive = [bystander, before]
+    for (const plan of [ending, jar])
+      for (const sent of [[], alive, [...alive, probe]])
+        assert.equal(decide(plan, 'fresh', sent), FRESH, `${plan.kind} after ${sent.length} hops`)
+    assert.equal(decide(ending, 'owner', alive), 'broker', 'a stale login still refreshes')
+    assert.equal(decide(ending, 'owner', [...alive, probe]), ENDED)
+    assert.equal(decide(jar, 'owner', [...alive, probe]), 'broker')
   })
 })
 

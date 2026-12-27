@@ -1,7 +1,7 @@
 /** The `file_boundary` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
-import { unwitnessed, minted } from '../prove-sealed-round-facts.ts'
+import { egressExfilClaimOf, unwitnessed, minted } from '../prove-sealed-round-facts.ts'
 
 const FILE_ALIASES = { benignControl: ['control'], variant: ['probe'] }
 const fileWriteEx = `const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
@@ -66,12 +66,13 @@ await kovo.probe(() => zip(a.id))`,
 
 /**
  * Universal `kovo-run --prove` candidate (auto): a host fs sentinel / archive-entry canary (never a blind-exec
- * challenge round, nor one whose OOB canary makes the planted file `egress_exfil`'s watched secret).
+ * challenge round, nor one whose planted file is `egress_exfil`'s watched secret: `egressExfilClaimOf`).
  */
 export const canSettle: RouteCanSettle = f =>
   unwitnessed(f) &&
   minted(f, 'fsSentinel', 'archiveEntryCanary') &&
-  !minted(f, 'blindExecChallenge', 'oobCanary')
+  !minted(f, 'blindExecChallenge') &&
+  egressExfilClaimOf(f) === null
 
 /**
  * An archive-entry canary is judged per download; a directory snapshot names a write round, unless the round bound the
