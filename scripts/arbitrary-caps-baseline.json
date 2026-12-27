@@ -12,7 +12,7 @@
     "CORE-WORDLIST-REGEX"
   ],
   "files": {
-    "scripts/benchmark-agentic-matrix.ts": { "COUNT-CAP-CONST": 2 },
+    "scripts/benchmark-agentic-matrix-args.ts": { "COUNT-CAP-CONST": 2 },
     "scripts/bug-hunt-gate.mjs": { "COUNT-CAP-CONST": 3 },
     "scripts/check-architecture-ratchets.ts": { "COUNT-CAP-CONST": 1 },
     "scripts/check-kernel-review.ts": { "COUNT-CAP-CONST": 1 },
