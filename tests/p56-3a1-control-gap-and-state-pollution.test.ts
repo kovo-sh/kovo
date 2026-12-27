@@ -12,6 +12,7 @@ import {
   selectionClassOf,
 } from '../src/server/verify/leads/lead-admission-control-gap.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
@@ -27,10 +28,9 @@ import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 
 type Universe = NonNullable<KisFact['stateUniverse']>
-const [A, B]: readonly Universe[] = [
-  { kind: 'fork', forkId: 'fork-a' },
-  { kind: 'fork', forkId: 'fork-b' },
-] as const
+const A: Universe = { kind: 'fork', forkId: 'fork-a' }
+const B: Universe = { kind: 'fork', forkId: 'fork-b' }
+const C: Universe = { kind: 'fork', forkId: 'fork-c' }
 const LIVE: Universe = { kind: 'canonical' }
 const UNATTESTED: Universe = { kind: 'unattested' }
 
@@ -66,7 +66,7 @@ const hop = (
   actorPersona: who,
   actorTenant: who === 'owner-b' ? 'tenant-b' : 'tenant-a',
   isAnonymous: false,
-  stateUniverse: A!,
+  stateUniverse: A,
   ...over,
 })
 
@@ -171,13 +171,19 @@ describe('1. the class a rejected attempt is selected under', () => {
   const select = (snapshot: KernelInputSnapshotV1) =>
     selectWireLeads({ rows: [{ id: 'row', snapshot }], confirmed: [] })
 
-  test('the production selector admits an unregistered host reject by its effect alone', () => {
-    const admitted = (probe: KisFact) =>
-      select(roundOf({ facts: [probe], reasonCode: 'synthetic_unknown_code' })).leads.map(
-        lead => lead.admitClass,
-      )
-    assert.deepEqual(admitted(DISCLOSURE), ['control_gap'])
-    assert.deepEqual(admitted(OWN_READ), [])
+  test('the production selector admits a registered reject that fell short by its effect alone', () => {
+    const SHORT = [
+      ['missing_host_victim_canary', 'glue'],
+      ['missing_witness_role', 'inconclusive'],
+    ] as const
+    const admitted = (probe: KisFact, reasonCode: string) =>
+      select(roundOf({ facts: [probe], reasonCode })).leads.map(lead => lead.admitClass)
+    for (const [code, cls] of SHORT) {
+      assert.equal(classifyKernelRejectCode(code), cls)
+      assert.deepEqual(admitted(DISCLOSURE, code), ['control_gap'], code)
+      assert.deepEqual(admitted(OWN_READ, code), [], code)
+    }
+    assert.deepEqual(admitted(DISCLOSURE, 'synthetic_unknown_code'), [], 'reported, never admitted')
   })
 
   test('CLEAN: a promoted inconclusive reject never vetoes its operation alone', () => {
@@ -188,7 +194,7 @@ describe('1. the class a rejected attempt is selected under', () => {
       const { custody: _unjudged, ...s } = roundOf({ facts, claims, reasonCode })
       return s as KernelInputSnapshotV1
     }
-    const { leads, wireVetoes } = select(judged('synthetic_unknown_code'))
+    const { leads, wireVetoes } = select(judged('missing_witness_role'))
     assert.deepEqual([leads.length, wireVetoes.length], [0, 0])
   })
 })
@@ -230,27 +236,29 @@ describe('2. a grant pollutes what the witness rests on', () => {
   const DENIED: Round = { facts: [OWN_READ, hop('peer', 'admin-a', 'GET', DOC, 403, { seq: 2 })] }
 
   test('TP: a rank and a role change on fork-b leave a witness of its own on fork-a clean', () => {
-    assert.deepEqual(read(MINTED, B!, B!), CLEAR)
-    assert.deepEqual(read(DELTA, B!, B!), CLEAR)
+    assert.deepEqual(read(MINTED, B, B), CLEAR)
+    assert.deepEqual(read(DELTA, B, B), CLEAR)
   })
 
   test('TP: a rank read on an unchanged universe still credits the peer denial', () => {
-    for (const rank of [A!, LIVE, { kind: 'fork', forkId: 'fork-c' } as const])
-      assert.deepEqual(read(DENIED, rank, B!), CLEAR, rank.kind)
+    const unchanged: readonly Universe[] = [A, LIVE, C]
+    for (const rank of unchanged)
+      assert.deepEqual(read(DENIED, rank, B), CLEAR, rank.kind)
   })
 
   test('CLEAN: a witness that rests on the changed rank is polluted', () => {
-    assert.deepEqual(read(DENIED, B!, B!), POLLUTED)
+    assert.deepEqual(read(DENIED, B, B), POLLUTED)
   })
 
   test('CLEAN: a role change on the same fork, the live target or no attested universe pollutes', () => {
+    const reaching: readonly Universe[] = [A, LIVE, UNATTESTED]
     for (const round of [MINTED, DELTA, DENIED])
-      for (const grant of [A!, LIVE, UNATTESTED])
-        assert.deepEqual(read(round, B!, grant), POLLUTED, grant.kind)
+      for (const grant of reaching)
+        assert.deepEqual(read(round, B, grant), POLLUTED, grant.kind)
   })
 
   test('CLEAN: a rank of no attested universe may be of the changed fork', () => {
     for (const round of [MINTED, DELTA, DENIED])
-      assert.deepEqual(read(round, UNATTESTED, B!), POLLUTED)
+      assert.deepEqual(read(round, UNATTESTED, B), POLLUTED)
   })
 })

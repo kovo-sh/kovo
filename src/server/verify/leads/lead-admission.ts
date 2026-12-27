@@ -445,8 +445,10 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const latticeCls = classifyKernelRejectCode(code, witness)
   const stageE = stageEReadingOf(s, code)
   const refutes = refutationOf(s, latticeCls, code, stageE)
-  // A row that refutes its own object is never promoted: inconclusive evidence would become a veto that stands alone.
-  const cls = refutes.reach === 'none' ? selectionClassOf(s, probe, latticeCls) : latticeCls
+  // Never promoted: a row that refutes its own object (inconclusive evidence would become a veto that stands alone), and
+  // an unregistered code, which is dropped and reported as such.
+  const isPromotable = refutes.reach === 'none' && isClassifiedRejectCode(code)
+  const cls = isPromotable ? selectionClassOf(s, probe, latticeCls) : latticeCls
   const space = op.indexOf(' ')
   const target = exactTargetOf(s, probe)
   const scopedOut = [probe, ...sameOp]
