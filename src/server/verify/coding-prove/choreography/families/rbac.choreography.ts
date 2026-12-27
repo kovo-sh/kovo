@@ -27,7 +27,11 @@
 import { EFFECT_POLICY_OPEN } from '../../../../core/ports/reject-reason-codes.ts'
 import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
 import { reconfirmRefusal } from '../refusal-reconfirm.ts'
-import { isDenialWitness } from '../../../../core/auth/persona-rank.ts'
+import {
+  declaredPersonaRole,
+  isDenialWitness,
+  rankRole,
+} from '../../../../core/auth/persona-rank.ts'
 import type {
   ProofScriptInput,
   RbacPremiseQuery,
@@ -63,6 +67,7 @@ import {
   writeDenialFactsNote,
   writeDenialFactsOf,
 } from '../../prove-rbac-hints.ts'
+import { observedServedNote, superiorReadbackRecipe } from '../../prove-rbac-next-witness.ts'
 import { recordIntentReviewCell, type IntentReviewOutcome } from '../../prove-rbac-intent-sink.ts'
 import {
   ledgerWitnessesOf,
@@ -118,7 +123,8 @@ export const choreography: JudgedChoreography = {
     const pass = openJudgeBuffer(core)
     const standing = await settleTenantWideRbac(pass, core, state, input)
     const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-    return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun)
+    const recipe = () => readbackRecipeOf(rbacRunScopedDeps(core, state.fork), state.exchanges)
+    return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun, recipe)
   },
 }
 
@@ -321,6 +327,29 @@ function misorderedControlRejection(
 }
 
 /**
+ * {@link superiorReadbackRecipe} of the round's one tagged probe. The reader only words a hint, so a declared role above
+ * the prober's names one too: a write nobody was refused leaves no denial for the settlement's own order to read.
+ */
+function readbackRecipeOf(
+  deps: RbacPremiseQueryDeps,
+  exchanges: readonly RecordedProveExchange[],
+): string | null {
+  const slot = probeSlotOf(exchanges)
+  if (slot.kind !== 'one' || slot.probe.actorTenant === null) return null
+  const { probe } = slot
+  const order = settlementPersonaOrder(deps)
+  const rankOf = (p: TypedPersonaPrivilege): number => rankRole(declaredPersonaRole(p))
+  const own = rankOf(deps.personaInfoOf(probe.actorPersona))
+  const superiors = deps.personas.filter(
+    p =>
+      p.tenant === probe.actorTenant &&
+      ((own >= 0 && rankOf(p) > own) ||
+        order.outranks(p.id, probe.actorPersona, probe.actorTenant)),
+  )
+  return superiorReadbackRecipe(probe, exchanges, superiors)
+}
+
+/**
  * Send every control the tenant-wide RBAC round still needs, then seal its verdict (`retargetPeerTenancy` closes it into
  * the settlement outcome ADT). A verdict that decides whether the host sends more is judged on `buffer` first.
  */
@@ -431,7 +460,14 @@ export async function settleProveIntraTenantRbac(
       count('coding_prove.rbac.probe_denied_pre_settled')
       const why = 'the target refused the lower-role probe of an operation the control opened'
       const hint = rbacRejectHintHead(why, null, probe, template, served)
-      return rejectedSettlement(template, RBAC_PROBE_DENIED, hint + note)
+      const others = observedServedNote(
+        probe,
+        privControl,
+        recorded,
+        deps.personas,
+        deps.roleWitnesses,
+      )
+      return rejectedSettlement(template, RBAC_PROBE_DENIED, hint + others + note)
     }
     // A probe the target did not serve is no observed allow: it leaves no policy open and names no pivot.
     const isAllowed = served.served

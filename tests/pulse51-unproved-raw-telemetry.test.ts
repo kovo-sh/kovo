@@ -77,7 +77,7 @@ describe('unproved_* footer segments', () => {
     assert.deepEqual(unproved(), [])
   })
 
-  it('carry the counts alone; the coverage rows name the operations and the personas', () => {
+  it('carry the counts and the collection-403 DELETEs; the coverage rows name every operation and persona', () => {
     const { adapter, answer, unproved } = surface()
     adapter.declareSource([{ method: 'DELETE', pathTemplate: '/keys/{id}' }])
     for (const persona of ['alice', 'bob']) {
@@ -88,7 +88,7 @@ describe('unproved_* footer segments', () => {
     assert.deepEqual(unproved(), [
       'unproved_source_routes=1',
       'unproved_cross_persona_2xx=2 (reads=1 writes=1)',
-      'unproved_delete_beside_collection_403=1',
+      'unproved_delete_beside_collection_403=1 [DELETE /keys/:id]',
     ])
     const coverage = adapter.coverage()
     const personas = ['alice', 'bob']
