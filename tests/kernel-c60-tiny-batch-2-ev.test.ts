@@ -283,6 +283,7 @@ function binds(steps: readonly ImpactStep[]): boolean {
     steps: [...steps, PROBE],
     isVictim: a => a.handle === VICTIM.handle,
     isWrite: s => s.method === 'POST',
+    isUnread: () => false,
   })
   return objectFreeReadBindsVictim({
     probe: PROBE,
