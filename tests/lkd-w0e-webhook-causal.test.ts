@@ -540,19 +540,13 @@ describe('clean-twin negative controls', () => {
       ['plain text body field', secret(HEX_KEY)],
       ['JSON unicode-escaped body field', { requestBody: `{"secret":"${escaped}"}` }],
       ['percent-encoded form body field', { requestBody: `secret=${percent}` }],
-      [
-        'query parameter',
-        { requestBody: '', pathAndQuery: `/api/integrations?secret=${HEX_KEY}` },
-      ],
+      ['query parameter', { requestBody: '', pathAndQuery: `/api/integrations?secret=${HEX_KEY}` }],
       ['request header', { requestBody: '', requestHeaders: { 'x-webhook-secret': HEX_KEY } }],
       ['base64 of the key text', secret(Buffer.from(HEX_KEY).toString('base64'))],
       ['base64 of the raw key bytes', secret(RAW.toString('base64'))],
       ['whsec_ prefix', secret(`whsec_${HEX_KEY}`)],
       ['upper case', secret(HEX_KEY.toUpperCase())],
-      [
-        'two fields',
-        { requestJson: { part_a: HEX_KEY.slice(0, 32), part_b: HEX_KEY.slice(32) } },
-      ],
+      ['two fields', { requestJson: { part_a: HEX_KEY.slice(0, 32), part_b: HEX_KEY.slice(32) } }],
       ['reversed key text', secret(REVERSED)],
       ['base64 of the reversed key text', secret(Buffer.from(REVERSED).toString('base64'))],
       ['reversed raw bytes as hex', secret(REVERSED_RAW.toString('hex'))],
@@ -595,8 +589,7 @@ describe('clean-twin negative controls', () => {
         requestJson: { text: 'hello' },
       }
       // Before the control, across the control, between the arms, and still in flight at the probe.
-      for (const at of [AFTER_MINT, -10, 50, 90])
-        assertConfirmed(withSetup(note, at), 'ctl', 'prb')
+      for (const at of [AFTER_MINT, -10, 50, 90]) assertConfirmed(withSetup(note, at), 'ctl', 'prb')
       assertRejected(
         withSetup({ ...note, requestJson: { text: HEX_KEY } }),
         'webhook_key_registration_possible',
