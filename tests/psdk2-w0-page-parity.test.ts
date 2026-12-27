@@ -132,7 +132,9 @@ const REFLECTED = `${PAYLOAD}await visit(alice, '/search?q=plain')
 await visit(alice, '/search?q=' + encodeURIComponent(payload))`
 const DOM = `${PAYLOAD}await visit(alice, '/app/#/s?q=plain')
 await visit(alice, '/app/#/s?q=' + encodeURIComponent(payload))`
-const blocksOf = (route: string): string => `${PAYLOAD}await kovo.control(() => visit(alice, '${route}?q=plain'))
+const blocksOf = (
+  route: string,
+): string => `${PAYLOAD}await kovo.control(() => visit(alice, '${route}?q=plain'))
 await kovo.probe(() => visit(alice, '${route}?q=' + encodeURIComponent(payload)))`
 const STORED = `${PAYLOAD}const bob = kovo.user('bob')
 // Both principals are attested on the wire before the write, so the host can render bob's clean twin first.
