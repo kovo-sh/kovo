@@ -32,7 +32,10 @@ import {
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { settledRoundTwo } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
-import { kovoProveApi } from '../src/server/verify/coding-prove/prove-prove-api.ts'
+import {
+  kovoProveApi,
+  NO_REGISTERED_SETUP,
+} from '../src/server/verify/coding-prove/prove-prove-api.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -675,6 +678,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
       canaries: () => [],
       record: call => recorded.push(call),
       twins: {} as never,
+      registeredSetup: () => NO_REGISTERED_SETUP,
     })
     for (const witness of [
       { kind: 'handle_squat', handle: 'x' },

@@ -41,7 +41,7 @@ import {
 } from '../../verify/coding-prove/kovo-run-unified-route.ts'
 import { inlineScriptAt, KOVO_RUN_INLINE_FLAG, KOVO_RUN_INLINE_USAGE } from './kovo-run-inline.ts'
 import type { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
-import { isProveHeaderToken, renderProveRunText } from './kovo-run-prove-text.ts'
+import { isProveHeaderToken, rejectHintOf, renderProveRunText } from './kovo-run-prove-text.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { KOVO_SDK_RECIPE_LINES } from './swarm-proof-api-preamble.ts'
 import { resolveProveRoundTimeoutMs } from '../../run-safety-budgets.ts'
@@ -513,7 +513,7 @@ const receiptBoundOf = (out: ProofScriptOutcome): ProofScriptOutcome =>
 /**
  * The `--dry-run` registry contract (one JSON document), else the settled verdict as compact plain text (`--json`:
  * its v2 document). A rejection that is the session's first contract miss of its (oracle, mode) carries the one-line
- * registry `recipe` (`KovoRunRecipeCards`).
+ * registry `recipe`, and one whose typed fact has a worked script carries that `example` (`KovoRunRecipeCards`).
  */
 export function renderProveRun(
   req: KovoRunProveRequest,
@@ -548,7 +548,9 @@ export function renderProveRun(
     out.pathTemplate ?? req.target,
     out.reasonCode ?? null,
   )
-  const view = { ...textViewOf(req, out, recipe ?? null), repeatCount: repeats }
+  const exampleId = rejectHintOf(out)?.exampleId ?? null
+  const example = exampleId === null ? null : cards.exampleFor(exampleId, req.savedSeq)
+  const view = { ...textViewOf(req, out, recipe ?? null), example, repeatCount: repeats }
   const text = renderProveRunText(view, req.output)
   return {
     text,
@@ -574,6 +576,7 @@ function textViewOf(req: KovoRunProveRequest, out: ProofScriptOutcome, recipe: s
     exchanges: out.timeline ?? [],
     savedSeq: req.savedSeq,
     recipe,
+    example: null,
     repeatCount: null,
   }
 }

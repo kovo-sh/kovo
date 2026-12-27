@@ -106,6 +106,7 @@ function rejectedView(fact: RoundRejectFacts, reasonCode: string): ProveTextView
     })),
     savedSeq: 3,
     recipe: null,
+    example: null,
     repeatCount: null,
   }
 }

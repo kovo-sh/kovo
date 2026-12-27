@@ -102,6 +102,8 @@ export interface ProveTwinRun {
   readonly fresh: string
   /** What the whole setup thunk changed in the twin's own fork's databases (`race` twins on forks only). */
   readonly setupChange: SetupStateChange
+  /** Who picked the readbacks: the script's thunks, or the host's own `GET` of the raced target. */
+  readonly readbacks: 'script' | 'host'
   readonly before: string
   readonly prerequisite: string | null
   readonly arms: readonly string[]

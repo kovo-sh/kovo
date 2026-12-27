@@ -487,6 +487,7 @@ async function runOneTwin(
     universe,
     fresh: fresh.exchangeId,
     setupChange,
+    readbacks: readbacks.kind,
     before: before.exchangeId,
     prerequisite: arms.prerequisite?.exchangeId ?? null,
     arms: arms.arms.map(e => e.exchangeId),

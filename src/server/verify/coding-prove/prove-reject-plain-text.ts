@@ -1,0 +1,179 @@
+/**
+ * What a rejection's typed host fact means in plain words (`layer: verify`, presentation only: it reads a settled
+ * fact and never feeds a verdict back). {@link plainRejectHintOf} is keyed on `fact.kind` alone, never on a reject code:
+ * a fact names what the host observed, so its sentence is true whatever code the kernel rejected with. A kind whose
+ * settlement already prints its own hint has none here (`null`).
+ *
+ * A hint may name one worked script ({@link REJECT_EXAMPLES}). `kovo-run` prints it in full on its first hit in a
+ * conversation, then points back to it (`KovoRunRecipeCards.exampleFor`). Routes (`/fixture-*`) and user ids are
+ * placeholders; `tests/psdk2-w0-blocks-and-hints.test.ts` proves each script verbatim on a real loopback app.
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+import type {
+  CleanTwinFiredGapFacts,
+  ConservationGapFacts,
+  MathChallengeGapFacts,
+  RoundRejectFacts,
+  SlotVarianceGapFacts,
+  StoredTwinParityDrift,
+  TwinRequestFingerprint,
+} from './prove-reject-facts-types.ts'
+
+/** The worked script of each rejection family, in the phase blocks (`prove-fork-blocks.ts`). */
+export const REJECT_EXAMPLES = {
+  math_expression: `const m = kovo.mint('mathChallenge')
+const alice = kovo.user('alice')
+// One helper sends both requests, so they differ only in the expression.
+const render = text => alice.fetch('/fixture-a/preview', { method: 'POST', json: { name: 'fixture', text } })
+await kovo.control(() => render(m.benign))
+await kovo.probe(() => render(m.expr))
+// A page that stores the text and shows it later: end each block with the read, e.g.
+// await kovo.probe(async () => { await render(m.expr); return alice.fetch('/fixture-a/preview/latest') })`,
+  stored_script: `const nonce = kovo.mint('browserExecNonce')
+const alice = kovo.user('alice'), bob = kovo.user('bob')
+const save = async text =>
+  (await (await alice.fetch('/fixture-a/posts', { method: 'POST', json: { text } })).json()).id
+const open = async id => {
+  const page = await bob.newPage()
+  await page.goto('/fixture-a/posts/' + id)
+}
+// The control opens a harmless record of its own, never the record that holds the payload.
+const harmless = await kovo.setup(() => save('plain text'))
+await kovo.control(() => open(harmless))
+await kovo.probe(async () => {
+  await open(await save('<script>__kovoAttestExecution("' + nonce + '")</script>'))
+})`,
+  race_balance: `const alice = kovo.user('alice')
+// The host re-runs setup for the burst and again for its one-by-one replay, so each starts from a fresh wallet.
+await kovo.setup(async () => (await alice.fetch('/fixture-a/wallets', { method: 'POST', json: {} })).json())
+const withdraw = wallet => () =>
+  alice.fetch('/fixture-a/wallets/' + wallet.id + '/withdraw', { method: 'POST', json: { amount: 10 } })
+// No kovo.control: the one-by-one replay is the control.
+await kovo.probe(wallet => kovo.sync([withdraw(wallet), withdraw(wallet), withdraw(wallet)]), {
+  observe: wallet => alice.fetch('/fixture-a/wallets/' + wallet.id),
+})`,
+} as const
+
+export type RejectExampleId = keyof typeof REJECT_EXAMPLES
+
+export interface PlainRejectHint {
+  /** What the host saw and what to change, as one line. */
+  readonly diagnosis: string
+  /** The worked script to show with it (`null`: none fits). */
+  readonly exampleId: RejectExampleId | null
+}
+
+const shown = (value: string | null): string =>
+  value === null ? 'no such field' : JSON.stringify(value)
+
+function slotVarianceHint(f: SlotVarianceGapFacts): PlainRejectHint {
+  const rest = f.fields.filter(field => field !== f.field)
+  const also = rest.length === 0 ? '' : ` Also different: ${rest.join(', ')}.`
+  return {
+    diagnosis:
+      `The control and the probe may differ only in the math expression, but ${f.field} differs too: the control ` +
+      `sent ${shown(f.controlValue)}, the probe sent ${shown(f.probeValue)}.${also} Send the same value in both.`,
+    exampleId: 'math_expression',
+  }
+}
+
+function cleanTwinFiredHint(f: CleanTwinFiredGapFacts): PlainRejectHint {
+  const page = `The control page ${f.controlUrl} ran the payload too, so it cannot show what the probe changed.`
+  const why = f.sameRecord
+    ? ' It is the same record the probe opened: open a harmless record of its own in the control.'
+    : f.afterWrite
+      ? ' It loaded after the write that planted the payload: open the control page before that write.'
+      : ' Open a page in the control that never carries the payload.'
+  return { diagnosis: page + why, exampleId: 'stored_script' }
+}
+
+/** `null`: a challenge both minted and sent is no gap. */
+function mathChallengeHint(f: MathChallengeGapFacts): PlainRejectHint | null {
+  if (f.sent) return null
+  const diagnosis = f.minted
+    ? 'The math challenge was minted, but no recorded request carries m.expr: send m.expr in the probe.'
+    : "No math challenge was minted: call kovo.mint('mathChallenge'), send m.benign in the control and m.expr in the probe."
+  return { diagnosis, exampleId: 'math_expression' }
+}
+
+function conservationHint(f: ConservationGapFacts): PlainRejectHint {
+  const steps = [
+    ...(f.missingSync
+      ? ['fire the competing requests with kovo.sync([...]) inside kovo.probe']
+      : []),
+    ...(f.missingObserve
+      ? ['pass observe to kovo.probe, so the host reads the balance before and after']
+      : []),
+  ]
+  const fix = steps.length === 0 ? '' : ` To fix it, ${steps.join(', and ')}.`
+  return {
+    diagnosis: `The race could not be judged: ${f.detail}.${fix}`,
+    exampleId: 'race_balance',
+  }
+}
+
+const pageOf = ({ page }: TwinRequestFingerprint): string =>
+  page === null ? 'no single page' : page.origin + page.pathTemplate
+
+const keysOf = ({ queryKeys }: TwinRequestFingerprint): string =>
+  queryKeys === null ? 'an unreadable query' : `[${queryKeys.join(', ')}]`
+
+function twinDriftHint({ dimension, probe, twin }: StoredTwinParityDrift): PlainRejectHint {
+  const hint = (diagnosis: string): PlainRejectHint => ({ diagnosis, exampleId: 'stored_script' })
+  switch (dimension) {
+    case 'persona':
+      return hint(
+        `${twin.persona} opened the control page but ${probe.persona} opened the probe page: open both as one user.`,
+      )
+    case 'origin':
+    case 'route_template':
+      return hint(
+        `The control opened ${pageOf(twin)} but the probe opened ${pageOf(probe)}: open the same route in both, on ` +
+          'a different record.',
+      )
+    case 'query_shape':
+      return hint(
+        `The control page was requested with query keys ${keysOf(twin)}, the probe page with ${keysOf(probe)}: ` +
+          'request both with the same keys.',
+      )
+    default:
+      return assertNever(dimension, 'StoredTwinParityDrift dimension')
+  }
+}
+
+/** The plain-English reading of one typed host fact (`null`: its settlement hint already says it). */
+export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | null {
+  switch (fact.kind) {
+    case 'slot_variance_gap':
+      return slotVarianceHint(fact)
+    case 'clean_twin_fired_gap':
+      return cleanTwinFiredHint(fact)
+    case 'math_challenge_gap':
+      return mathChallengeHint(fact)
+    case 'conservation_gap':
+      return conservationHint(fact)
+    case 'stored_twin_parity_drift':
+      return twinDriftHint(fact)
+    case 'role_premise_gap':
+    case 'grant_veto':
+    case 'object_binding_gap':
+    case 'role_slot_gap':
+    case 'protocol_custody_gap':
+    case 'baseline_readback_unbound':
+    case 'readback_shape_diff':
+    case 'control_or_budget_gap':
+    case 'tenancy_topology_gap':
+    case 'field_scope_claim_gap':
+    case 'causal_transition_gap':
+    case 'causal_read_unarmed':
+    case 'private_read_custody_gap':
+    case 'public_veto':
+    case 'seed_custody_fact':
+    case 'stored_render_gap':
+    case 'false_arm_response':
+    case 'unwitnessed':
+      return null
+    default:
+      return assertNever(fact, 'RoundRejectFacts')
+  }
+}

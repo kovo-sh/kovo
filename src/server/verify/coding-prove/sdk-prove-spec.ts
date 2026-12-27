@@ -37,3 +37,34 @@ export const PROVE_MEMBER: SdkMemberSpec = {
   ],
   optional: false,
 }
+
+/** The phase blocks (`prove-fork-blocks.ts`): the same proof as `kovo.prove`, one awaited call per phase. */
+export const PHASE_BLOCK_MEMBERS: Readonly<Record<'setup' | 'control' | 'probe', SdkMemberSpec>> = {
+  setup: {
+    type: '<T>(fn: () => Promise<T> | T) => Promise<T>',
+    doc: [
+      'Runs first and returns what `fn` returned. A `kovo.sync` probe re-runs it for each twin, so assign ids to an outer',
+      '`let` inside `fn`, or take them as the argument of the `kovo.probe` thunks.',
+    ],
+    optional: false,
+  },
+  control: {
+    type: '{ (fn: () => unknown): Promise<KovoResponse>; (name: string, fn: () => unknown): Promise<KovoResponse> }',
+    doc: [
+      'The benign twin of the probe, run before it: one request, or (browser execution) one `newPage()` visit. Never send',
+      'the `browserExecNonce` here. Omit it when the probe calls `kovo.sync`: the host runs the serial twin itself.',
+    ],
+    optional: false,
+  },
+  probe: {
+    type:
+      "(fn: (setup: any) => unknown, opts?: Pick<KovoProveInput, 'observe' | 'witness' | 'params'>) => " +
+      'Promise<KovoProveResult>',
+    doc: [
+      'The ONE judged phase; a script calling it is a proof (plain `kovo-run`). `fn` sends one request, or',
+      '`kovo.sync([...])` for a race, or plants the `browserExecNonce` and opens the viewer page. `observe` is read right',
+      'before and after it.',
+    ],
+    optional: false,
+  },
+}
