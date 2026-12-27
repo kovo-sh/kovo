@@ -19,7 +19,6 @@ import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-r
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { ProveWitnessKind } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
@@ -136,10 +135,11 @@ async function notesApp(t: TestContext, twin: Twin, personas: readonly LoopbackP
         res.writeHead(status, { 'content-type': 'application/json', ...headers })
         res.end(JSON.stringify(body))
       }
-      serve(actor, `${req.method} ${req.url}`, JSON.parse(raw || '{}') as Record<string, unknown>).then(
-        reply,
-        (err: unknown) => reply([500, { error: String(err) }]),
-      )
+      serve(
+        actor,
+        `${req.method} ${req.url}`,
+        JSON.parse(raw || '{}') as Record<string, unknown>,
+      ).then(reply, (err: unknown) => reply([500, { error: String(err) }]))
     })
   })
   return { origin, exports }
@@ -232,7 +232,7 @@ function intentsOf(arms: readonly Arm[], probe: Arm, witness?: ProveWitnessKind)
   const personas = loopbackPersonaInfos([ALICE, BOB, CAROL])
   const core = {
     personaMap: new Map(personas.map(p => [p.id, p])),
-  } as unknown as ProveHostCore
+  }
   const url = new URL('/api/export', ORIGIN)
   const hop: PreProbeHop = {
     ...{ persona: probe.actor.handle, role: 'probe', method: 'POST', query: {} },

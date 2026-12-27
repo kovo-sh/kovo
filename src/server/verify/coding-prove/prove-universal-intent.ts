@@ -41,6 +41,10 @@ import {
 export const recordedProbeModeOf = (probe: RecordedProveExchange): TenancyHopMode =>
   operationModeOf(probe.method, decodedRequestOf(probe).isReadOperation)
 
+/** The round state a probe's intent is resolved from. */
+type UniversalRoundState = RoundMintSource &
+  Pick<RoundState, 'settlementIntent' | 'canaries' | 'exchanges' | 'proveCalls'>
+
 /** The principal of a probe, as the host attributes it. */
 interface Prober {
   readonly persona: string
@@ -50,7 +54,7 @@ interface Prober {
 }
 
 function resolveUniversal(
-  state: Pick<RoundState, 'canaries' | 'proveCalls'> & RoundMintSource,
+  state: UniversalRoundState,
   before: readonly RecordedProveExchange[],
   prober: Prober,
   probeUsedHandles: Iterable<string>,
@@ -84,8 +88,8 @@ function resolveUniversal(
 
 /** The settlement intent of `hop` before it reaches the wire: the round's declared one, or a universal round's own. */
 export function hopSettlementIntentOf(
-  core: ProveHostCore,
-  state: RoundState,
+  core: Pick<ProveHostCore, 'personaMap'>,
+  state: UniversalRoundState,
   hop: PreProbeHop,
 ): HopSettlementIntent {
   const intent = state.settlementIntent
@@ -114,8 +118,7 @@ export function hopSettlementIntentOf(
 
 /** The settlement intent of a recorded `probe`, read off its own host-stamped actor. */
 export function recordedProbeIntentOf(
-  state: Pick<RoundState, 'settlementIntent' | 'canaries' | 'exchanges' | 'proveCalls'> &
-    RoundMintSource,
+  state: UniversalRoundState,
   probe: RecordedProveExchange,
 ): HopSettlementIntent {
   const intent = state.settlementIntent
