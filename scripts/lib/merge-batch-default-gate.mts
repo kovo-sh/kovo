@@ -22,6 +22,7 @@ import { markScopedGatePass, recordGateUnitSkips } from './post-merge-full-sweep
 import {
   type ChildExit,
   INFRA_FAULT_EXIT,
+  NO_HEADLESS_NODE,
   gateVerdict,
   WORKER_GATE_EXITS,
   spawnSyncExit,
@@ -96,6 +97,8 @@ interface PlacementWaitOpts {
   readonly sleep?: ((ms: number) => Promise<void>) | undefined
   readonly now?: (() => number) | undefined
   readonly tag: string
+  /** Where the caller goes when nothing places; `none` waits out every reason. */
+  readonly fallback: 'local' | 'none'
 }
 const placement = (await import(new URL('./merge-gate-placement.mjs', import.meta.url).href)) as {
   parsePickDecision(stdout: unknown): PickDecision
@@ -600,7 +603,12 @@ export function makeDefaultGate(
       const pickOnce = () => pickPoolHost(pin)
       const pick = once
         ? await pickOnce()
-        : await pickWithBoundedWait(pickOnce, { sleep: io.sleep, now: io.now, tag: 'merge-batch' })
+        : await pickWithBoundedWait(pickOnce, {
+            sleep: io.sleep,
+            now: io.now,
+            tag: 'merge-batch',
+            fallback: remoteOnly ? 'none' : 'local',
+          })
       if (pick.leaseId) leases.add(pick.leaseId)
       return pick
     }
@@ -669,8 +677,7 @@ export function makeDefaultGate(
         header(pick.node || pick.host, pick.host, placedVia || pick.reason || 'placed', pick)
         return remoteFirstShard(pick)
       }
-      if (remoteOnly)
-        return { kind: 'unavailable', host: 'no-headless-node', rc: REMOTE_UNREACHABLE }
+      if (remoteOnly) return { kind: 'unavailable', host: NO_HEADLESS_NODE, rc: REMOTE_UNREACHABLE }
       const { unlease, reason } = await leaseLocal(pick, false)
       header('local', 'local', reason, pick)
       const release = () => {
@@ -732,7 +739,7 @@ export function makeDefaultGate(
         return {
           ok: false,
           unavailable: true,
-          host: 'no-headless-node',
+          host: NO_HEADLESS_NODE,
           rc: REMOTE_UNREACHABLE,
           logPath,
           ...unplacedFault,

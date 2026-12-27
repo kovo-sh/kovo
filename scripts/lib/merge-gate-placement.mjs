@@ -6,7 +6,8 @@
  *     (pool-headroom.mjs CAPACITY_WAIT_REASONS, the one list every pool caller shares) re-polls every
  *     KOVO_MERGE_GATE_PLACE_POLL_SEC (default 15) until KOVO_MERGE_GATE_PLACE_WAIT_SEC (default 120);
  *     a non-transient wait (`no_eligible_node`, unparsable pick output) gives up at once. The caller
- *     then falls back to its local gate. One stderr line per wait decision.
+ *     then falls back to its local gate. A remote-only gate has no fallback (`fallback: 'none'`): every wait
+ *     re-polls to the bound, which also paces its uncharged re-queues. One stderr line per wait decision.
  *   - Lease heartbeat: while a remote gate runs, renew its merge-gate placement lease every
  *     KOVO_MERGE_GATE_LEASE_RENEW_SEC (default 60). The lease TTL is 5 min but a remote merged-tree
  *     gate runs 10-20 min, so an unrenewed lease expires mid-gate and the node gets double-booked.
@@ -108,7 +109,8 @@ export function formatPlacementWait(tag, d, elapsedSec, maxSec) {
 /**
  * Bounded placement wait. `pickOnce()` (sync or async) returns a parsePickDecision() decision; transient
  * waits re-poll every `pollSec` while `elapsed + pollSec <= maxSec`. Resolves the final decision: a
- * placement, or the wait the caller falls back from. `sleep(ms)` / `now()` are injectable for tests.
+ * placement, or the wait the caller falls back from (`fallback: 'none'`: it has nothing to fall back to, so any wait
+ * re-polls). `sleep(ms)` / `now()` are injectable for tests.
  */
 export async function pickWithBoundedWait(pickOnce, opts = {}) {
   const t = placementTunables()
@@ -118,12 +120,13 @@ export async function pickWithBoundedWait(pickOnce, opts = {}) {
   const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)))
   const log = opts.log || (m => process.stderr.write(`${m}\n`))
   const tag = opts.tag || 'merge-gate'
+  const canWait = opts.fallback === 'none' ? () => true : isTransientWait
   const t0 = now()
   for (;;) {
     const d = await pickOnce()
     if (d.action === 'place') return d
     const elapsed = Math.round((now() - t0) / 1000)
-    const retry = isTransientWait(d) && elapsed + pollSec <= maxSec
+    const retry = canWait(d) && elapsed + pollSec <= maxSec
     const next = retry ? `re-polling in ${pollSec}s` : 'no remote placement'
     log(`${formatPlacementWait(tag, d, elapsed, maxSec)}; ${next}`)
     if (!retry) return d
