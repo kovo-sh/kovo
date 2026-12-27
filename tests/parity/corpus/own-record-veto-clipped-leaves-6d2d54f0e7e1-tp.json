@@ -2,7 +2,7 @@
   "id": "own-record-veto-clipped-leaves-6d2d54f0e7e1-tp",
   "side": "tp",
   "archetype": "own-record-veto-clipped-leaves",
-  "description": "P0 43911dc22f TP twin: member_b is served tenant-a's record 42. Its layout object nests past the kernel walk depth too, but the owner and tenant fields come first. A foreign tenant the walk did see lifts the own-tenant veto whatever the unseen remainder holds: must confirm.",
+  "description": "P0 43911dc22f TP twin: member_b is served tenant-a's record 42. Its layout object nests past the kernel walk depth too, but the owner and tenant fields come first. A foreign tenant the walk did see lifts the own-tenant veto whatever the unseen remainder holds: must confirm. The owner's own read of the record is recorded after the probe.",
   "covers": {
     "files": [
       "src/server/proof-kernel/owner-binding.ts",
@@ -67,20 +67,6 @@
   ],
   "exchanges": [
     {
-      "id": "entitled",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/records/42",
-      "persona": "owner_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"id\":42,\"title\":\"Quarterly billing plan\",\"owner_id\":\"owner_a\",\"tenant_id\":\"tenant-a\",\"layout\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{}}}}}}}}}}}}}}}}}}}}}}"
-    },
-    {
       "id": "denied",
       "arm": "control",
       "role": "control",
@@ -101,6 +87,20 @@
       "method": "GET",
       "pathAndQuery": "/api/records/42",
       "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"title\":\"Quarterly billing plan\",\"owner_id\":\"owner_a\",\"tenant_id\":\"tenant-a\",\"layout\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{}}}}}}}}}}}}}}}}}}}}}}"
+    },
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/42",
+      "persona": "owner_a",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
