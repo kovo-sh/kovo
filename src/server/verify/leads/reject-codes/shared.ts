@@ -119,8 +119,8 @@ const KERNEL = {
   canary_ambiguous_mint: 'inconclusive',
   victim_consent_present: 'inconclusive',
   // Owner-planted read (composite authz): the probe's answer does not provably serve the prose or host canary the owner
-  // planted (withheld, seen earlier, or only an ordinary word). It neither refutes nor admits a live lead: the claim
-  // stays open for source review.
+  // planted (withheld, seen earlier, or only an ordinary word). Registered as `inconclusive` (a hard-drop reject class
+  // in `lead-admission.ts`) pending a 0% FP Tier-2 replay of locked-stub clean twins vs one-word TP twins.
   owner_planted_content_not_served: 'inconclusive',
   // AuthZ kernel universe isolation: a round that is not closed or not a pure address swap proves nothing either way, so
   // no code refutes. Only a ledger the host itself failed to seal is an integrity fault.
