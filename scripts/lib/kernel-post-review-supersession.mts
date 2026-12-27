@@ -39,54 +39,55 @@ export function kernelManifestAt(rootDir: string, ref: string): ReadonlySet<stri
 
 export type Git = (args: readonly string[]) => { ok: boolean; out: string }
 
+/** `M^1..M` of the oldest first-parent merge M of `landing` among `after` (the commits that contain `pending`). */
+function parentLandingRange(
+  git: Git,
+  pending: string,
+  landing: string,
+  after: string,
+): { base: string; head: string } | string {
+  const firstParent = git(['rev-list', '--first-parent', landing])
+  if (!firstParent.ok) return `git rev-list --first-parent ${landing.slice(0, 12)} failed`
+  const containing = new Set(after.split('\n').filter(Boolean))
+  const head = firstParent.out.split('\n').findLast(c => containing.has(c))
+  if (head === undefined)
+    return `no stamped or first-parent commit of ${landing.slice(0, 12)} contains ${pending.slice(0, 12)}`
+  const base = git(['rev-parse', '--verify', `${head}^1`])
+  const second = git(['rev-parse', '--verify', '--quiet', `${head}^2`])
+  if (!base.ok || !second.ok)
+    return `landing commit ${head.slice(0, 12)} is not a merge of the pending branch`
+  return { base: base.out, head }
+}
+
 /**
- * The review range of the landing that brought `pending` onto `landing`'s first-parent line.
- *   - Merge landing: M = the OLDEST first-parent commit of `landing` that contains `pending` (the ancestry path
- *     without `--first-parent`, intersected with the first-parent line: `--first-parent --ancestry-path` prunes the
- *     merge's second-parent edge and lists nothing); the range is `M^1..M`.
- *   - Fast-forward landing (`pending` itself is on the first-parent line): the branch's own commits, from the newest
- *     first-parent ancestor of `pending` that was a main tip (it carries the `refs/notes/merge-gate` PASS stamp every
- *     main tip gets; .githooks/reference-transaction) to `pending`. A branch that synced main in reaches back to its
- *     fork point: the range only widens, never drops a branch commit.
- * Fails closed when neither shape is found.
+ * The review range of the landing that brought `pending` onto main: `<the main tip before it>..<the first main tip that
+ * contains it>`, as seen from the main tip `landing`. Every main tip carries the `refs/notes/merge-gate` PASS stamp
+ * (.githooks/reference-transaction) and contains the one before it, whatever its parents look like: a branch that had
+ * merged main in and landed as it was makes main's first-parent line the branch's own, so parents never name a landing.
+ * A checkout without the stamps (a pool node's bundle, a scratch repo) reads the oldest first-parent merge of `landing`
+ * that contains `pending` instead. Fails closed when neither names the landing.
  */
 export function landingRange(
   git: Git,
   pending: string,
   landing: string,
 ): { base: string; head: string } | string {
-  const span = `${pending.slice(0, 12)}..${landing.slice(0, 12)}`
-  const firstParent = git(['rev-list', '--first-parent', landing])
-  if (!firstParent.ok) return `git rev-list --first-parent ${landing.slice(0, 12)} failed`
-  const line = firstParent.out.split('\n').filter(Boolean)
-  const fullPending = git(['rev-parse', '--verify', `${pending}^{commit}`])
-  if (!fullPending.ok) return `cannot resolve pending commit ${pending.slice(0, 12)}`
-  const at = line.indexOf(fullPending.out)
-  if (at >= 0) {
-    const notes = git(['notes', `--ref=${MERGE_GATE_NOTES}`, 'list'])
-    if (!notes.ok) return `git notes --ref=${MERGE_GATE_NOTES} list failed`
-    const stamped = new Set(
-      notes.out
-        .split('\n')
-        .map(l => l.split(' ')[1])
-        .filter(Boolean),
-    )
-    const previous = line.slice(at + 1).find(c => stamped.has(c))
-    if (!previous)
-      return `fast-forward landing of ${pending.slice(0, 12)}: no earlier stamped main tip bounds the branch`
-    return { base: previous, head: fullPending.out }
-  }
-  const ancestry = git(['rev-list', '--ancestry-path', `${pending}..${landing}`])
-  if (!ancestry.ok) return `git rev-list --ancestry-path ${span} failed`
-  const descendants = new Set(ancestry.out.split('\n').filter(Boolean))
-  const head = line.filter(c => descendants.has(c)).at(-1)
-  if (!head)
-    return `no first-parent commit of ${landing.slice(0, 12)} contains ${pending.slice(0, 12)}`
-  const base = git(['rev-parse', '--verify', `${head}^1`])
-  const second = git(['rev-parse', '--verify', '--quiet', `${head}^2`])
-  if (!base.ok || !second.ok)
-    return `landing commit ${head.slice(0, 12)} is not a merge of the pending branch`
-  return { base: base.out, head }
+  const [at, to] = [pending.slice(0, 12), landing.slice(0, 12)]
+  const notes = git(['notes', `--ref=${MERGE_GATE_NOTES}`, 'list'])
+  if (!notes.ok) return `git notes --ref=${MERGE_GATE_NOTES} list failed`
+  const stamped = new Set(notes.out.split('\n').flatMap(l => l.split(' ')[1] ?? []))
+  const own = git(['rev-parse', '--verify', `${pending}^{commit}`])
+  if (!own.ok) return `cannot resolve pending commit ${at}`
+  const after = git(['rev-list', '--topo-order', '--ancestry-path', `${pending}..${landing}`])
+  if (!after.ok) return `git rev-list --ancestry-path ${at}..${to} failed`
+  const isTip = (sha: string) => stamped.has(sha)
+  const head = [...after.out.split('\n').filter(Boolean), own.out].findLast(isTip)
+  if (head === undefined) return parentLandingRange(git, own.out, landing, after.out)
+  const before = git(['rev-list', '--topo-order', head])
+  if (!before.ok) return `git rev-list ${head.slice(0, 12)} failed`
+  const base = before.out.split('\n').slice(1).find(isTip)
+  if (base === undefined) return `no earlier stamped main tip bounds the landing of ${at}`
+  return { base, head }
 }
 
 /** How one post-review obligation relates to a `Supersedes-post-review:` claim on it. */
