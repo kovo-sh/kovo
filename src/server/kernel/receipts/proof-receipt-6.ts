@@ -296,13 +296,14 @@ export function verifySignedUrlMintPair(input: {
     }
   }
 
-  // The kernel names the arm it read as the probe without `..` (`ablationBound`); any other cited control is ignored,
-  // and one bound arm that contradicts the escape outweighs every arm that supports it.
+  // The kernel names the arm that settles the probe without `..` (`ablationStanding`); any other cited control is
+  // ignored, also a plain arm whose answer says nothing (401, 404, `Retry-After`). One settled arm that contradicts the
+  // escape outweighs every arm that supports it; with no settled arm the round is judged without one.
   const sessions = {
     controlSessionId: input.controlSessionId ?? null,
     probeSessionId: input.probeSessionId ?? null,
   }
-  const ablated = (input.otherControls ?? [])
+  const settled = (input.otherControls ?? [])
     .map(({ exchange, sessionId }) =>
       assessSignedUrlMintDifferential({
         control,
@@ -312,10 +313,10 @@ export function verifySignedUrlMintPair(input: {
         ...sessions,
       }),
     )
-    .filter(a => a.evidence.ablationBound === true)
+    .filter(a => a.evidence.ablationStanding === 'settled')
   const assessment =
-    ablated.find(a => !a.confirmed) ??
-    ablated[0] ??
+    settled.find(a => !a.confirmed) ??
+    settled[0] ??
     assessSignedUrlMintDifferential({ control, probe, ...sessions })
   if (!assessment.confirmed) {
     return {

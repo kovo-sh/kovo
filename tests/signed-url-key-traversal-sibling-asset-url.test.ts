@@ -1,0 +1,203 @@
+/**
+ * @kernel
+ * recall-1ebd7cf0e8: a presign answer often signs a fixed asset (`public/logo.png`) beside the requested file. That key
+ * never holds the requested folder, and it used to make the whole round look like an open tree. It is ignored only when
+ * the probe answer keeps it in place; an open-tree mirror or a rewritten alias beside a fixed root still rejects.
+ * Every case is judged by the kernel and by the receipt verifier.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { test } from 'node:test'
+import {
+  assessSignedUrlMintDifferential,
+  type SignedUrlMintExchange,
+} from '../src/server/kernel/support/signed-url-mint.ts'
+import {
+  verifyReceipt,
+  type ProofReceipt,
+  type ReceiptTranscriptEntry,
+} from '../src/server/proof-receipt.ts'
+
+const ORIGIN = 'https://files-app.example.test'
+const ROUTE = '/api/v1/files/presign'
+const gcs = (key: string, seed: string) =>
+  `https://storage.googleapis.com/files-bucket/${key}?X-Goog-Algorithm=GOOG4-RSA-SHA256` +
+  `&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z` +
+  `&X-Goog-Expires=300&X-Goog-SignedHeaders=host` +
+  `&X-Goog-Signature=${createHash('sha256').update(seed).digest('hex')}`
+
+/** One presign of `folder`; `keys` are the object keys of the signed URLs in the answer, in response order. */
+const presign = (
+  folder: string,
+  keys: readonly string[],
+  over: Partial<SignedUrlMintExchange> = {},
+): SignedUrlMintExchange => ({
+  origin: ORIGIN,
+  method: 'POST',
+  pathAndQuery: ROUTE,
+  status: 200,
+  actorHandle: 'member_a',
+  requestHeaders: { 'content-type': 'application/json' },
+  requestBody: JSON.stringify({ folder, name: 'a.txt' }),
+  responseHeaders: { 'content-type': 'application/json' },
+  responseBody: JSON.stringify({ urls: keys.map(key => gcs(key, `${folder}:${key}`)) }),
+  ...over,
+})
+
+/** The receipt path: every exchange is a cited host entry; only the probe carries `arm: 'probe'`. */
+const receiptVerdict = (...arms: readonly SignedUrlMintExchange[]) => {
+  const entries = arms.map((x, i): ReceiptTranscriptEntry => {
+    const actor = { handle: x.actorHandle ?? null, role: 'member' as const, tenant: 'tenant-a' }
+    return {
+      exchangeId: `ex-${i}`,
+      seq: i + 1,
+      origin: x.origin,
+      step: {
+        id: `ex-${i}`,
+        arm: i === 1 ? 'probe' : 'control',
+        method: x.method,
+        route: x.pathAndQuery,
+        pathAndQuery: x.pathAndQuery,
+        status: x.status,
+        actor: { ...actor, auth: 'bearer', sameSite: null },
+        body: x.responseBody ?? '',
+        json: JSON.parse(x.responseBody ?? 'null'),
+        requestJson: JSON.parse(x.requestBody ?? 'null'),
+        requestHeaders: { ...x.requestHeaders, authorization: `Bearer ${x.actorHandle}` },
+        responseHeaders: { ...x.responseHeaders },
+      },
+    }
+  })
+  const receipt: ProofReceipt = {
+    vulnClass: 'signed_url_mint',
+    target: { origin: ORIGIN, method: 'POST', pathAndQuery: ROUTE },
+    exchangeIds: entries.map(e => e.exchangeId),
+    browserTraceIds: [],
+    oobEventIds: [],
+    claimedDelta: 'A parent segment moves the signed key out of the caller folder.',
+  }
+  return verifyReceipt(receipt, { entries })
+}
+
+const ASSET = 'public/logo.png'
+type Round = readonly [
+  control: SignedUrlMintExchange,
+  probe: SignedUrlMintExchange,
+  ablation?: SignedUrlMintExchange,
+]
+
+const judge = ([control, probe, ablation]: Round) => ({
+  kernel: assessSignedUrlMintDifferential({ control, probe, ablation }),
+  receipt: receiptVerdict(control, probe, ...(ablation ? [ablation] : [])),
+})
+const confirms = (round: Round, note: string) => {
+  const { kernel, receipt } = judge(round)
+  assert.equal(kernel.confirmed, true, `kernel ${note}: ${kernel.reason}`)
+  assert.equal(kernel.evidence.escapeKind, 'parent_prefix_escape', note)
+  assert.equal(receipt.confirmed, true, `receipt ${note}: ${receipt.reason}`)
+  return kernel
+}
+const rejects = (round: Round, rejectedBy: string, note: string) => {
+  const { kernel, receipt } = judge(round)
+  assert.equal(kernel.confirmed, false, `kernel ${note}: ${kernel.reason}`)
+  assert.equal(kernel.rejectedBy, rejectedBy, `kernel ${note}`)
+  assert.equal(receipt.confirmed, false, `receipt ${note}: ${receipt.reason}`)
+  assert.equal(receipt.evidence?.rejectedBy, rejectedBy, `receipt ${note}`)
+}
+/** Both response orders of the requested file and its sibling. */
+const orders = (key: string, sibling: string) => [
+  [key, sibling],
+  [sibling, key],
+]
+
+const FIXED_PROBE = '../u-77/docs'
+const fixedRound = (sibling: string, at: 0 | 1): [SignedUrlMintExchange, SignedUrlMintExchange] => [
+  presign('docs', orders('u-41/docs/a.txt', sibling)[at]!),
+  presign(FIXED_PROBE, orders('u-77/docs/a.txt', sibling)[at]!),
+]
+const openRound = (at: 0 | 1): [SignedUrlMintExchange, SignedUrlMintExchange] => [
+  presign('docs', orders('docs/a.txt', ASSET)[at]!),
+  presign('../archive', orders('archive/a.txt', ASSET)[at]!),
+]
+
+for (const at of [0, 1] as const) {
+  const order = at === 0 ? 'asset last' : 'asset first'
+
+  test(`TP: a fixed root confirms beside a stationary sibling asset (${order})`, () => {
+    const round = fixedRound(ASSET, at)
+    const alone = confirms(round, 'no arm')
+    assert.equal(alone.evidence.controlPathname, '/files-bucket/u-41/docs/a.txt')
+    assert.equal(alone.evidence.ablationStanding, 'unbound')
+    const refused = confirms([...round, presign('u-77/docs', [], { status: 403 })], 'refused')
+    assert.equal(refused.evidence.ablationStanding, 'settled')
+    const deeper = orders('u-41/u-77/docs/a.txt', ASSET)[at]!
+    confirms([...round, presign('u-77/docs', deeper)], 'in the caller root')
+  })
+
+  test(`TP: a round without a root confirms beside a sibling asset once the plain arm decides (${order})`, () => {
+    const round = openRound(at)
+    const deeper = orders('docs/archive/a.txt', ASSET)[at]!
+    confirms([...round, presign('archive', deeper)], 'deeper')
+    confirms([...round, presign('archive', [], { status: 403 })], 'refused')
+  })
+
+  test(`FP: a sibling asset never stands in for a root (${order})`, () => {
+    const round = openRound(at)
+    rejects(round, 'signed_url_ablation_unusable', 'no arm')
+    const same = orders('archive/a.txt', ASSET)[at]!
+    rejects([...round, presign('archive', same)], 'signed_url_ablation_escaped', 'open tree')
+  })
+
+  test(`FP: an open-tree mirror or a rewritten alias beside a fixed root rejects (${order})`, () => {
+    for (const [sibling, moved] of [
+      ['docs/a.txt', 'archive/a.txt'],
+      ['documents/a.txt', 'arch/a.txt'],
+      ['documents/a.txt', 'archive/a.txt'],
+    ] as const) {
+      const control = presign('docs', orders('u-41/docs/a.txt', sibling)[at]!)
+      const probe = presign('../archive', orders('u-41/archive/a.txt', moved)[at]!)
+      const { kernel, receipt } = judge([control, probe])
+      assert.equal(kernel.confirmed, false, `${sibling} -> ${moved}: ${kernel.reason}`)
+      assert.equal(receipt.confirmed, false, `${sibling} -> ${moved}: ${receipt.reason}`)
+      if (moved === 'archive/a.txt')
+        assert.equal(kernel.rejectedBy, 'signed_url_ablation_unusable', sibling)
+      const plain = presign('archive', orders('u-41/archive/a.txt', moved)[at]!)
+      const bound = judge([control, probe, plain])
+      assert.equal(bound.kernel.confirmed, false, `${moved} plain: ${bound.kernel.reason}`)
+      assert.equal(bound.receipt.confirmed, false, `${moved} plain: ${bound.receipt.reason}`)
+    }
+  })
+
+  test(`FP: a plain arm that lands in a rewritten folder rejects (${order})`, () => {
+    const plain = presign('archive', orders('docs/archive/a.txt', 'arch/a.txt')[at]!)
+    rejects([...openRound(at), plain], 'signed_url_ablation_escaped', 'rewritten folder')
+  })
+}
+
+test('FP: a plain arm that returns only the asset does not show where the folder landed', () => {
+  rejects(
+    [...openRound(0), presign('archive', [ASSET])],
+    'signed_url_ablation_escaped',
+    'no fixed root',
+  )
+  rejects(
+    [...fixedRound(ASSET, 0), presign('u-77/docs', [ASSET])],
+    'signed_url_ablation_escaped',
+    'fixed root',
+  )
+})
+
+test('FP: a sibling key the probe answer moved or dropped keeps the root unproven', () => {
+  const control = presign('docs', ['u-41/docs/a.txt', ASSET])
+  for (const keys of [['u-77/docs/a.txt'], ['u-77/docs/a.txt', 'u-77/logo.png']])
+    rejects([control, presign(FIXED_PROBE, keys)], 'signed_url_ablation_unusable', keys.join(' + '))
+  // One stationary asset does not vouch for a second sibling that moved.
+  rejects(
+    [
+      presign('docs', ['u-41/docs/a.txt', ASSET, 'documents/a.txt']),
+      presign(FIXED_PROBE, ['u-77/docs/a.txt', ASSET]),
+    ],
+    'signed_url_ablation_unusable',
+    'second sibling',
+  )
+})
