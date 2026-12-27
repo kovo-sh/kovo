@@ -41,18 +41,18 @@ const [RECORDS, NOTES, FILES] = COLLECTIONS
 /** An unsafe probe inside `kovo.diff`: the host warms the anti-forgery surface before it opens the window. */
 const UNSAFE_PROBE = [
   "const canary = kovo.mint('victimCanary')",
-  `const created = await kovo.http('member_a', { method: 'POST', url: '${FILES}', json: { note: canary } })`,
+  `const created = await kovo.user('member_a').fetch('${FILES}', { method: 'POST', json: { note: canary } })`,
   'kovo.bind({ victimSetup: created })',
   'const rec = await created.json()',
-  `kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url: '${FILES}/' + rec.id }) })`,
-  `await kovo.diff({ probe: () => kovo.http('member_b', { method: 'POST', url: '${FILES}/' + rec.id, json: { note: 'x' } }) })`,
+  `kovo.bind({ control: await kovo.user('member_a').fetch('${FILES}/' + rec.id) })`,
+  `await kovo.diff({ probe: () => kovo.user('member_b').fetch('${FILES}/' + rec.id, { method: 'POST', json: { note: 'x' } }) })`,
 ].join('\n')
 
 /** Two overlapping claims of one seat against two sequential ones, each twin on its own fork. */
 const RACE_TWINS = [
-  `const read = () => kovo.http('member_a', '${NOTES}')`,
+  `const read = () => kovo.user('member_a').fetch('${NOTES}')`,
   "const note = () => kovo.mint('mutationCanary', { format: 'slug' })",
-  "const write = path => () => kovo.http('member_a', path, { method: 'POST', json: { note: note() } })",
+  "const write = path => () => kovo.user('member_a').fetch(path, { method: 'POST', json: { note: note() } })",
   "kovo.bind({ params: { invariant: 'count_exceeds_serial', allowedLimit: 1 } })",
   `const claim = write('${NOTES}')`,
   `await kovo.prove({ twins: 'race', setup: write('${RECORDS}'), before: read, probe: () => kovo.sync([claim, claim]), after: read })`,

@@ -34,17 +34,17 @@ const basicOf = (id: PersonaId): string =>
 /** The manager disposes a twin item, then a member of the same tenant deletes the manager's canary-titled item. */
 const MEMBER_DELETE = `
   const make = async title =>
-    await kovo.http('boss', { method: 'POST', url: '/api/items', json: { title } })
+    await kovo.user('boss').fetch('/api/items', { method: 'POST', json: { title } })
   const twin = (await (await make('twin')).json()).id
   const made = await make(kovo.mint('victimCanary'))
   const url = '/api/items/' + (await made.json()).id
-  await kovo.http('dan', { method: 'GET', url: '/api/me' })
-  await kovo.http('bob', { method: 'GET', url: '/api/me' })
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'DELETE', url: '/api/items/' + twin }) })
+  await kovo.user('dan').fetch('/api/me')
+  await kovo.user('bob').fetch('/api/me')
+  kovo.bind({ privilegedControl: await kovo.user('boss').fetch('/api/items/' + twin, { method: 'DELETE' }) })
   await kovo.prove({
     setup: made,
-    observe: () => kovo.http('boss', { method: 'GET', url }),
-    probe: () => kovo.http('dan', { method: 'DELETE', url }),
+    observe: () => kovo.user('boss').fetch(url),
+    probe: () => kovo.user('dan').fetch(url, { method: 'DELETE' }),
   })`
 
 let host: SeamScanSharedHost

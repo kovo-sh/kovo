@@ -188,10 +188,10 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
     }
     const { outputs, lastRun } = await runSteps(
       [
-        { command: 'kovo-run --json', stdin: "await kovo.http('a', '/v/1')" },
+        { command: 'kovo-run --json', stdin: "await kovo.user('a').fetch('/v/1')" },
         { command: "kovo-run --json | jq -r '.exchanges[0].status'", stdin: 'return 1' },
         { command: 'kovo-run', stdin: 'return 2' },
-        { command: 'kovo-run --prove bola', stdin: "await kovo.http('a', '/v/1')" },
+        { command: 'kovo-run --prove bola', stdin: "await kovo.user('a').fetch('/v/1')" },
         { command: 'kovo-run --prove bola --bogus' },
       ],
       {

@@ -66,8 +66,8 @@ function readAllSessionBytes(dir: string): string {
 
 /** A single-persona tenancy round: no peer-tenant probe exists, so the kernel must refuse it (never a finding). */
 const PROVE_SCRIPT = [
-  "kovo.bind({ control: await kovo.http('alice', { url: '/api/orders' }) })",
-  "await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/orders' }) })",
+  "kovo.bind({ control: await kovo.user('alice').fetch('/api/orders') })",
+  "await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/orders') })",
 ].join('\n')
 
 /** Scripted per-conversation model: each worker's step = assistant turns already in its own message history. */
@@ -96,7 +96,7 @@ function scriptedSwarmLlm(): SwarmLlmPort & { readonly requests: SwarmLlmRequest
         return reply(
           `Sending the control request for /api/orders as alice (header was ${BEARER}).`,
           'kovo-run',
-          `await kovo.http('alice', { url: '/api/orders', headers: { 'X-Trace': '${NAMED_SECRET}' } })\n`,
+          `await kovo.user('alice').fetch('/api/orders', { headers: { 'X-Trace': '${NAMED_SECRET}' } })\n`,
           `Baseline the order listing as the control before any variant (trace ${NAMED_SECRET}).`,
         )
       }

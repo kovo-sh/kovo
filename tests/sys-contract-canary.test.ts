@@ -1740,7 +1740,7 @@ test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-str
         const opts = ${mintOpts}; // non-literal: the host mint parser, not the kovo.d.ts preflight, judges it
         const bp = kovo.mint('booleanPair', opts);
         for (const [h, role] of [[bp.base, 'baseline'], [bp.trueArm], [bp.falseArm]]) {
-          const res = await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(h) });
+          const res = await kovo.user('anonymous').fetch('/rows?id=' + encodeURIComponent(h));
           if (role) kovo.bind({ [role]: res });
         }
       `,
@@ -1830,13 +1830,13 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
     oracle: 'step_up_bypass',
     args: { effect: 'session_elevation', statePath: '/active' },
     script: `
-      kovo.bind({ enrollmentWitness: await kovo.http('alice', '/profile') })
-      kovo.bind({ wrongFactor: await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
-      kovo.bind({ wrongFactorReadback: await kovo.http('anonymous', '/profile') })
-      kovo.bind({ unauthControl: await kovo.http('anonymous', '/login', { method: 'POST', json: {} }) })
-      kovo.bind({ beforeRead: await kovo.http('anonymous', '/profile') })
-      await kovo.diff({ probe: () => kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice' } }) })
-      kovo.bind({ afterRead: await kovo.http('alice', '/profile') })
+      kovo.bind({ enrollmentWitness: await kovo.user('alice').fetch('/profile') })
+      kovo.bind({ wrongFactor: await kovo.user('anonymous').fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
+      kovo.bind({ wrongFactorReadback: await kovo.user('anonymous').fetch('/profile') })
+      kovo.bind({ unauthControl: await kovo.user('anonymous').fetch('/login', { method: 'POST', json: {} }) })
+      kovo.bind({ beforeRead: await kovo.user('anonymous').fetch('/profile') })
+      await kovo.diff({ probe: () => kovo.user('anonymous').fetch('/login', { method: 'POST', json: { user: 'alice' } }) })
+      kovo.bind({ afterRead: await kovo.user('alice').fetch('/profile') })
     `,
   })
   assert.equal(withoutJar.confirmed, false)
@@ -1844,7 +1844,7 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   assert.ok(withoutJar.hint?.includes('kovo.jar()'), JSON.stringify(withoutJar))
 
   const jarScript = `
-    kovo.bind({ enrollmentWitness: await kovo.http('alice', '/profile') })
+    kovo.bind({ enrollmentWitness: await kovo.user('alice').fetch('/profile') })
     const wrongJar = kovo.jar()
     kovo.bind({ wrongFactor: await wrongJar.fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
     kovo.bind({ wrongFactorReadback: await wrongJar.fetch('/profile') })

@@ -39,19 +39,19 @@ const OCTETS_B64 = OCTETS.toString('base64')
 /** Alice's document title rides a multipart upload; bob is refused it and a signed-out caller reads it. */
 const UPLOAD_READ = `
 const c = kovo.mint('victimCanary')
-const created = await kovo.http('alice', '/docs', { method: 'POST', multipart: [{ name: 'title', value: c }] })
+const created = await kovo.user('alice').fetch('/docs', { method: 'POST', multipart: [{ name: 'title', value: c }] })
 kovo.bind({ victimSetup: created })
 const { id } = await created.json()
-await kovo.http('anonymous', '/docs', { method: 'POST', multipart: [{ name: 'title', value: 'draft' }] })
-await kovo.http('bob', '/docs/' + id)
-await kovo.diff({ probe: () => kovo.http('anonymous', '/docs/' + id) })
+await kovo.user('anonymous').fetch('/docs', { method: 'POST', multipart: [{ name: 'title', value: 'draft' }] })
+await kovo.user('bob').fetch('/docs/' + id)
+await kovo.diff({ probe: () => kovo.user('anonymous').fetch('/docs/' + id) })
 `
 /** The same proof, whose round also sends a binary multipart file part and a raw binary body. */
 const BINARY_UPLOADS = `${UPLOAD_READ}
-await kovo.http('alice', '/scan', { method: 'POST', multipart: [
+await kovo.user('alice').fetch('/scan', { method: 'POST', multipart: [
   { name: 'file', filename: 'scan.png', contentType: 'image/png', contentBase64: '${OCTETS_B64}' },
 ] })
-await kovo.http('alice', '/avatar', { method: 'POST', bodyBase64: '${OCTETS_B64}' })
+await kovo.user('alice').fetch('/avatar', { method: 'POST', bodyBase64: '${OCTETS_B64}' })
 `
 
 interface ReceivedPart {

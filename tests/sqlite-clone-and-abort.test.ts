@@ -210,7 +210,7 @@ describe('an aborted checkout is recorded as aborted', () => {
       onCounter: name => void counters.push(name),
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
     })
-    await host.runExploreScript({ script: `await kovo.http('alice', '/a')` }, cancel)
+    await host.runExploreScript({ script: `await kovo.user('alice').fetch('/a')` }, cancel)
     const prefix = 'coding_prove.fork.explore_unavailable.'
     const tokens = counters.filter(c => c.startsWith(prefix)).map(c => c.slice(prefix.length))
     return { persisted, tokens }

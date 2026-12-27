@@ -293,12 +293,10 @@ const proof = (envelope: boolean) => ({
   mode: 'read',
   script: `
     const canary = kovo.mint('victimCanary');
-    const created = await kovo.http('owner_b', {
-      method: 'POST', url: '${DOCS}', json: { title: canary },
-    }); kovo.bind({ victimSetup: created });
+    const created = await kovo.user('owner_b').fetch('${DOCS}', { method: 'POST', json: { title: canary } }); kovo.bind({ victimSetup: created });
     const doc = (await created.json())${envelope ? '.data.doc' : ''};
-    kovo.bind({ control: await kovo.http('owner_b', { method: 'GET', url: '${DOCS}/' + doc.id }) });
-    await kovo.diff({ probe: () => kovo.http('owner_a', { method: 'GET', url: '${DOCS}/' + doc.id }) });
+    kovo.bind({ control: await kovo.user('owner_b').fetch('${DOCS}/' + doc.id) });
+    await kovo.diff({ probe: () => kovo.user('owner_a').fetch('${DOCS}/' + doc.id) });
   `,
 })
 
@@ -313,9 +311,7 @@ describe('RSR-W1 #12b real wire: two proof rounds in one shared workspace', () =
     const { sibling, prover } = runHosts(await startApp(t, 'clean', true))
     const grant = await sibling.runExploreScript({
       script: `
-        const r = await kovo.http('owner_b', {
-          method: 'POST', url: '/api/workspaces/${WS}/members', json: { user: 'owner_a' },
-        });
+        const r = await kovo.user('owner_b').fetch('/api/workspaces/${WS}/members', { method: 'POST', json: { user: 'owner_a' } });
         return { status: r.status };
       `,
     })

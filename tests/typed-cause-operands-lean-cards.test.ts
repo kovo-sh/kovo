@@ -75,33 +75,33 @@ function cleanTwin(secretOf: Readonly<Record<Who, string>>) {
 }
 
 const POLL = `const { job } = await ex.json()
-const s = await kovo.settle(() => kovo.http('owner', 'GET ' + job), {
+const s = await kovo.settle(() => kovo.user('owner').fetch(job), {
   windowMs: 5000,
   until: async res => (await res.json()).state === 'done',
 })
 const { file } = await s.reads.at(-1).value.json()`
-const PLANT = `{ json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }`
+const PLANT = `{ method: 'PUT', json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }`
 
 /** The declared round: every arm bound by its registry role. */
-const DECLARED = `kovo.bind({ plant: await kovo.http('owner', 'PUT ${REC}', ${PLANT}) })
-kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ${REC}') })
-const ex = await kovo.http('owner', 'POST ${REC}/export')
+const DECLARED = `kovo.bind({ plant: await kovo.user('owner').fetch('${REC}', ${PLANT}) })
+kovo.bind({ sourceReadBefore: await kovo.user('owner').fetch('${REC}') })
+const ex = await kovo.user('owner').fetch('${REC}/export', { method: 'POST' })
 kovo.bind({ exportTrigger: ex })
 ${POLL}
-kovo.bind({ sourceReadAfter: await kovo.http('owner', 'GET ${REC}') })
-kovo.bind({ probe: await kovo.http('outsider', 'GET ' + file) })
-await kovo.http('outsider', 'POST /api/records/77/export')
+kovo.bind({ sourceReadAfter: await kovo.user('owner').fetch('${REC}') })
+kovo.bind({ probe: await kovo.user('outsider').fetch(file) })
+await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 `
 
 /** The universal round: only `kovo.prove({ setup, probe })` marks its arms. */
-const UNIVERSAL = `const plant = await kovo.http('owner', 'PUT ${REC}', ${PLANT})
-await kovo.http('owner', 'GET ${REC}')
-const ex = await kovo.http('owner', 'POST ${REC}/export')
+const UNIVERSAL = `const plant = await kovo.user('owner').fetch('${REC}', ${PLANT})
+await kovo.user('owner').fetch('${REC}')
+const ex = await kovo.user('owner').fetch('${REC}/export', { method: 'POST' })
 ${POLL}
-await kovo.http('owner', 'GET ${REC}')
-const probe = await kovo.http('outsider', 'GET ' + file)
+await kovo.user('owner').fetch('${REC}')
+const probe = await kovo.user('outsider').fetch(file)
 await kovo.prove({ setup: plant, probe })
-await kovo.http('outsider', 'POST /api/records/77/export')
+await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 `
 
 async function rejected(t: TestContext, oracle: string, script: string) {

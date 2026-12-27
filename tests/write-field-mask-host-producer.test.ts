@@ -111,22 +111,22 @@ interface Script {
   /** `true`: the round mints a second (control) `mutationCanary` first and the privileged control writes it. */
   readonly controlMint?: boolean
 }
-const LISTING = `for (const p of ['boss', 'member']) await kovo.http(p, { method: 'GET', url: '/api/items' });`
+const LISTING = `for (const p of ['boss', 'member']) await kovo.user(p).fetch('/api/items');`
 const script = (o: Script = {}): string => {
   const field = o.field ?? 'payoutAccount'
   const back = o.readback ?? '/api/items'
   return `
   ${o.listing === false ? '' : LISTING}
-  await kovo.http('member', { method: 'GET', url: '/api/me' });
+  await kovo.user('member').fetch('/api/me');
   const url = '${ITEM}';
   ${o.controlMint === true ? "const ctl = kovo.mint('mutationCanary');" : ''}
-  kovo.bind({ privilegedControl: await kovo.http('boss', { method: 'PATCH', url, json: { ${field}: ${o.controlMint === true ? 'ctl' : "'boss-set'"} } }) });
+  kovo.bind({ privilegedControl: await kovo.user('boss').fetch(url, { method: 'PATCH', json: { ${field}: ${o.controlMint === true ? 'ctl' : "'boss-set'"} } }) });
   ${o.prelude ?? ''}
-  kovo.bind({ beforeRead: await kovo.http('boss', { method: 'GET', url: '${back}' }) });
+  kovo.bind({ beforeRead: await kovo.user('boss').fetch('${back}') });
   const mark = kovo.mint('mutationCanary');
-  const write = () => kovo.http('member', { method: 'PATCH', url, json: { ${field}: ${o.value ?? 'mark'} } });
+  const write = () => kovo.user('member').fetch(url, { method: 'PATCH', json: { ${field}: ${o.value ?? 'mark'} } });
   ${o.liveProbe === false ? 'kovo.bind({ probe: await write() });' : 'await kovo.diff({ probe: write });'}
-  kovo.bind({ afterRead: await kovo.http('boss', { method: 'GET', url: '${back}' }) });
+  kovo.bind({ afterRead: await kovo.user('boss').fetch('${back}') });
 `
 }
 

@@ -24,7 +24,7 @@ import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/p
 
 const CANARY = 'kovo_tc_a1b2c3d4e5f6a7b8c9d0'
 const SCRIPT =
-  "const r = await kovo.http('/api/orders/1', { persona: 'bob' })\nkovo.assert(r.status === 200)"
+  "const r = await kovo.user('bob').fetch('/api/orders/1')\nkovo.assert(r.status === 200)"
 
 function harness(t: { after(fn: () => void): void }, runId: string) {
   const hostDir = mkdtempSync(join(tmpdir(), 'kovo-receipt-capsules-'))

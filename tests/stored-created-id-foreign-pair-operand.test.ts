@@ -87,9 +87,9 @@ describe('created ids equal to another pair number, through the real prove host 
       mode: 'sqli_boolean',
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-        const store = v => kovo.http('anonymous', { method: 'POST', url: '/api/reports', json: { filter: v } });
+        const store = v => kovo.user('anonymous').fetch('/api/reports', { method: 'POST', json: { filter: v } });
         const run = async saved =>
-          kovo.http('anonymous', { method: 'GET', url: \`/api/reports/\${(await saved.json()).report.id}/run\` });
+          kovo.user('anonymous').fetch(\`/api/reports/\${(await saved.json()).report.id}/run\`);
         await store(bp.base);
         kovo.bind({ baseline: await store(bp.base) });
         await run(await store(bp.trueArm));

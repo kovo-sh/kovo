@@ -36,8 +36,8 @@ const PERSONAS = {
 const OOB_SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert } }) })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live } }) })
+  kovo.bind({ control: await kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.user('alice').fetch('/api/preview', { method: 'POST', json: { url: live } }) })
 `
 
 let broker: CanaryBroker

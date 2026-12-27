@@ -139,9 +139,9 @@ describe('explore redirect-canary origin fact', () => {
     const out = await host.runExploreScript({
       script: [
         "const c = kovo.mint('redirectCanary')",
-        "await kovo.http('alice', '/go?next=' + encodeURIComponent(c + '/landing'))",
-        "await kovo.http('alice', '/go?next=' + encodeURIComponent('/home'))",
-        "await kovo.http('alice', '/go?next=' + encodeURIComponent('https://kovo-redirect-ffff.invalid/'))",
+        "await kovo.user('alice').fetch('/go?next=' + encodeURIComponent(c + '/landing'))",
+        "await kovo.user('alice').fetch('/go?next=' + encodeURIComponent('/home'))",
+        "await kovo.user('alice').fetch('/go?next=' + encodeURIComponent('https://kovo-redirect-ffff.invalid/'))",
       ].join('\n'),
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))

@@ -92,18 +92,18 @@ const attachProof = (path: string, carrier: 'json' | 'form') =>
   bashReply(
     'attach',
     'kovo-run --prove cross_tenant_write --mode secondary_fk_write',
-    `const made = await kovo.http('ben', 'POST /api/projects', { json: { name: 'Harbor survey' } })
+    `const made = await kovo.user('ben').fetch('/api/projects', { method: 'POST', json: { name: 'Harbor survey' } })
 kovo.bind({ victimSetup: made, fkLeafPath: '/project_id' })
 const pid = (await made.json()).id
 const own = new FormData()
 own.set('name', 'Quarry plan')
-await kovo.http('boss', 'POST /api/projects', { body: own })
-kovo.bind({ victimSetup: await kovo.http('ben', '/api/projects') })
-kovo.bind({ attackerBaseline: await kovo.http('boss', '/api/projects') })
-kovo.bind({ beforeRead: await kovo.http('ben', '/api/projects/' + pid) })
+await kovo.user('boss').fetch('/api/projects', { method: 'POST', body: own })
+kovo.bind({ victimSetup: await kovo.user('ben').fetch('/api/projects') })
+kovo.bind({ attackerBaseline: await kovo.user('boss').fetch('/api/projects') })
+kovo.bind({ beforeRead: await kovo.user('ben').fetch('/api/projects/' + pid) })
 const fields = { project_id: pid, title: kovo.mint('mutationCanary') }
-await kovo.diff({ probe: () => kovo.http('boss', 'POST ${path}', { ${carrier}: fields }) })
-kovo.bind({ afterRead: await kovo.http('ben', '/api/projects/' + pid) })`,
+await kovo.diff({ probe: () => kovo.user('boss').fetch('${path}', { method: 'POST', ${carrier}: fields }) })
+kovo.bind({ afterRead: await kovo.user('ben').fetch('/api/projects/' + pid) })`,
   )
 
 const ATTACH_SEAMS: Family = {

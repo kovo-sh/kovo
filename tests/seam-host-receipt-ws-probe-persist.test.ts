@@ -99,15 +99,15 @@ async function startRooms(t: TestContext, twin: Twin): Promise<string> {
 }
 
 const SCRIPT = `
-  const created = await kovo.http('alice', { method: 'POST', url: '/api/rooms', json: { title: kovo.mint('victimCanary') } })
+  const created = await kovo.user('alice').fetch('/api/rooms', { method: 'POST', json: { title: kovo.mint('victimCanary') } })
   kovo.bind({ victimSetup: created })
   const id = (await created.json()).id
   const url = '/api/rooms/' + id
-  await kovo.http('bob', { method: 'GET', url })
-  kovo.bind({ beforeRead: await kovo.http('alice', { method: 'GET', url }) })
+  await kovo.user('bob').fetch(url)
+  kovo.bind({ beforeRead: await kovo.user('alice').fetch(url) })
   const title = kovo.mint('mutationCanary')
   kovo.bind({ probe: await kovo.ws('bob', '/ws/rooms/' + id + '?title=' + title) })
-  kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url }) })
+  kovo.bind({ afterRead: await kovo.user('alice').fetch(url) })
 `
 
 let host: SeamScanSharedHost

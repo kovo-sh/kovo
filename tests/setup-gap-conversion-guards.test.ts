@@ -270,7 +270,7 @@ describe('role-slot gaps name every slot at once', () => {
     ['sensitive_disclosure', ['exposure'], 'missing_witness_role', /plant.*lowBefore/],
   ] as const) {
     it(`${oracle}: the settlement rejects ${code}`, async t => {
-      const binds = arms.map(a => `kovo.bind({ ${a}: await kovo.http('owner', '/status') })`)
+      const binds = arms.map(a => `kovo.bind({ ${a}: await kovo.user('owner').fetch('/status') })`)
       const { out } = await prove(t, profileApp('clean'), binds.join('\n'), oracle)
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, code, JSON.stringify(out))

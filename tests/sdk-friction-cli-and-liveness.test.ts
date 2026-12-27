@@ -255,8 +255,8 @@ describe('kovo-run --prove --json prints the JSON verdict', () => {
     const llm = scriptedLlm(i =>
       i === 0
         ? reply([
-            bash('kovo-run --prove bola --json', 'await kovo.http("alice", "/v/1")'),
-            bash('kovo-run --prove bola', 'await kovo.http("alice", "/v/1")'),
+            bash('kovo-run --prove bola --json', 'await kovo.user("alice").fetch("/v/1")'),
+            bash('kovo-run --prove bola', 'await kovo.user("alice").fetch("/v/1")'),
           ])
         : reply([]),
     )
@@ -508,7 +508,7 @@ describe('coding-swarm engine fails fast when the target origin dies', () => {
     const runId = 'run-engine-dead-origin'
     const llm = scriptedLlm(i =>
       i === 0
-        ? reply([bash('kovo-run --prove bola', 'await kovo.http("alice", "/v/1")')])
+        ? reply([bash('kovo-run --prove bola', 'await kovo.user("alice").fetch("/v/1")')])
         : finishScan(),
     )
     const dead = (n: number): BrokerLoadEvent => ({

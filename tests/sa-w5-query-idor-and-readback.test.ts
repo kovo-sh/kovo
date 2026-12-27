@@ -73,21 +73,21 @@ function recordsApp(twin: Twin, named: Named, wire: string[]) {
 
 const CREATE = `
   const c = kovo.mint('victimCanary');
-  const r = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { title: c } });
+  const r = await kovo.user('owner').fetch('/api/records', { method: 'POST', json: { title: c } });
   kovo.bind({ victimSetup: r });
   const loc = r.headers.get('location');
   const id = loc ? loc.split('/').pop() : String((await r.json()).id);
-  const before = await kovo.http('owner', { method: 'GET', url: '/api/records/' + id });
+  const before = await kovo.user('owner').fetch('/api/records/' + id);
 `
 const SCRIPT = {
   read: `${CREATE}
-    await kovo.http('peer', { method: 'GET', url: '/api/records/' + id });
-    await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/clone?src=' + id }) });`,
+    await kovo.user('peer').fetch('/api/records/' + id);
+    await kovo.diff({ probe: () => kovo.user('peer').fetch('/api/clone?src=' + id) });`,
   write: `${CREATE}
     kovo.bind({ beforeRead: before });
     const m = kovo.mint('mutationCanary');
     await kovo.diff({ probe: () =>
-      kovo.http('peer', { method: 'POST', url: '/api/clone?src=' + id, json: { title: m } }) });`,
+      kovo.user('peer').fetch('/api/clone?src=' + id, { method: 'POST', json: { title: m } }) });`,
 } as const
 
 async function prove(
@@ -178,7 +178,7 @@ describe('untagged owner afterRead of a write', () => {
 
   it('a stray owner read after the probe no longer costs the proof (now an open policy, Tier 2)', async t => {
     const stray = `${SCRIPT.write}
-      await kovo.http('owner', { method: 'GET', url: '/api/records/' + id + '?view=full' });`
+      await kovo.user('owner').fetch('/api/records/' + id + '?view=full');`
     const { out } = await prove(t, 'write', 'missing_check', 'json', stray)
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     const clean = await prove(t, 'write', 'enforced', 'json', stray)
@@ -224,7 +224,7 @@ describe('host-gap capsule', () => {
     const kernelSnapshots = loopbackKisCapture(origin, PERSONAS).port
     const { host } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots })
     const script = `${CREATE} ${controls}
-      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/clone?src=' + id }) });`
+      await kovo.diff({ probe: () => kovo.user('peer').fetch('/api/clone?src=' + id) });`
     const { outcome, hostGap } = await host.runProofScriptDecisive({
       oracle: 'tenancy_canary',
       mode: 'read',
@@ -241,8 +241,8 @@ describe('host-gap capsule', () => {
   it('cites the recorded control and privilegedControl arms', async t => {
     const { claims, paths } = await gapOf(
       t,
-      `kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'GET', url: '/api/records/' + id + '/priv' }) });
-       kovo.bind({ control: await kovo.http('peer', { method: 'GET', url: '/api/records/0' }) });`,
+      `kovo.bind({ privilegedControl: await kovo.user('owner').fetch('/api/records/' + id + '/priv') });
+       kovo.bind({ control: await kovo.user('peer').fetch('/api/records/0') });`,
     )
     assert.ok(typeof claims.privilegedControl === 'string')
     assert.deepEqual(paths([claims.privilegedControl]), [`/api/records/${FIRST_ID}/priv`])
@@ -262,7 +262,7 @@ describe('host-gap capsule', () => {
     const { outcome, hostGap } = await host.runProofScriptDecisive({
       oracle: 'compute_expr',
       script: `${CREATE}
-        await kovo.http('peer', '/api/clone?src=' + id);`,
+        await kovo.user('peer').fetch('/api/clone?src=' + id);`,
     })
     assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
     assert.ok(hostGap !== null && hostGap.facts.length > 0)

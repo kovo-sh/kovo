@@ -108,7 +108,7 @@ const CASES: readonly Case[] = [
     args: { webRoot: WEB_ROOT, rel: relative(WEB_ROOT, '/') },
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-      const read = file => kovo.http('anonymous', kovo.args.base + '/read?file=' + encodeURIComponent(file))
+      const read = file => kovo.user('anonymous').fetch(kovo.args.base + '/read?file=' + encodeURIComponent(file))
       kovo.bind({ baseline: await read('index.txt') })
       kovo.bind({ benignControl: await read('notes.txt') })
       kovo.bind({ variant: await read(kovo.args.rel + s.path) })
@@ -121,7 +121,7 @@ const CASES: readonly Case[] = [
     args: { webRoot: WEB_ROOT },
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-      const save = json => kovo.http('anonymous', kovo.args.base + '/upload', { method: 'POST', json })
+      const save = json => kovo.user('anonymous').fetch(kovo.args.base + '/upload', { method: 'POST', json })
       kovo.mint('fsSnapshot')
       kovo.bind({ benignControl: await save({ dest: 'safe.txt', content: 'benign-payload' }) })
       kovo.mint('fsSnapshot')
@@ -135,7 +135,7 @@ const CASES: readonly Case[] = [
     args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
     script: `
       const mint = { method: 'POST', json: { filename: 'report.bin' } }
-      await kovo.diff({ probe: () => kovo.http('member', kovo.args.base + '/presign', mint) })
+      await kovo.diff({ probe: () => kovo.user('member').fetch(kovo.args.base + '/presign', mint) })
     `,
   },
 ]

@@ -62,14 +62,14 @@ async function runtimeFor(t: TestContext, handler: Handler) {
 const storedScript = (board: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
   const n = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-  const read = id => kovo.http('anonymous', '/${board}/render?signature=' + id).then(x => (kovo.bind({ afterRead: x }), x))
+  const read = id => kovo.user('anonymous').fetch('/${board}/render?signature=' + id).then(x => (kovo.bind({ afterRead: x }), x))
   const render = async id => {
     const s = await kovo.settle(() => read(id), { windowMs: 3000 })
     return Promise.all(s.reads.map(r => r.value.status))
   }
   const series = [await render(0)]
   for (const v of [m.benign, m.expr, n.expr]) {
-    const { id } = (await (await kovo.http('anonymous', '/${board}/notes', { method: 'POST', json: { body: v } })).json())
+    const { id } = (await (await kovo.user('anonymous').fetch('/${board}/notes', { method: 'POST', json: { body: v } })).json())
     series.push(await render(id))
   }
   return JSON.stringify(series)

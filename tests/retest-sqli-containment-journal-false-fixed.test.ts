@@ -22,7 +22,7 @@ const MISS = JSON.stringify({ items: [], total: 0 })
 const SCRIPT = `
   const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })
   for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
-    kovo.bind({ [role]: await kovo.http('anonymous', '/notes', { query: { q: v } }) })
+    kovo.bind({ [role]: await kovo.user('anonymous').fetch('/notes', { query: { q: v } }) })
 `
 
 function pgRow(message: string, detail = '', location = 'exec_simple_query, postgres.c:1'): string {

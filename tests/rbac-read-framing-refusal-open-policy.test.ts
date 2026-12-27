@@ -70,13 +70,13 @@ async function serveReports(check: Check): Promise<AppCopy> {
 /** `full`: the request arguments that ask one report for its full view. `refused`: Mia asks the plain view as well. */
 const script = (full: string, refused = true): string => `
 const make = async (title, restricted) =>
-  (await (await kovo.http('olga', '/api/reports', { method: 'POST', json: { title, restricted } })).json()).id
-await kovo.http('olga', '/api/audit')
-await kovo.http('mia', '/api/audit')
+  (await (await kovo.user('olga').fetch('/api/reports', { method: 'POST', json: { title, restricted } })).json()).id
+await kovo.user('olga').fetch('/api/audit')
+await kovo.user('mia').fetch('/api/audit')
 const open = await make('offsite', false)
 const id = await make(String(kovo.mint('victimCanary')), true)
-const plain = (who, report) => kovo.http(who, '/api/reports/' + report)
-const full = who => kovo.http(who, ${full})
+const plain = (who, report) => kovo.user(who).fetch('/api/reports/' + report)
+const full = who => kovo.user(who).fetch(${full})
 await plain('olga', id)
 ${refused ? "await plain('mia', id)" : ''}
 await plain('mia', open)

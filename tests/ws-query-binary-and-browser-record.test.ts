@@ -171,7 +171,7 @@ test('kovo.ws query params open the upgrade and a { binaryBase64 } frame round-t
         messages: [{ binaryBase64: '${BINARY.toString('base64')}' }, 'hello'],
         timeoutMs: 3000,
       })
-      await kovo.http('alice', { method: 'POST', url: '/report', json: {
+      await kovo.user('alice').fetch('/report', { method: 'POST', json: {
         connected: r.connected,
         status: r.upgradeStatus,
         frames: r.frames.map(f => [f.direction, f.opcode, f.data]),
@@ -210,7 +210,7 @@ test('kovo.ws without the connect token (or a wrong one) is refused at the upgra
           messages: [{ binaryBase64: 'AAE=' }], timeoutMs: 2000 })
         out.push({ connected: r.connected, status: r.upgradeStatus, frames: r.frames.length })
       }
-      await kovo.http('alice', { method: 'POST', url: '/report', json: { out } })`,
+      await kovo.user('alice').fetch('/report', { method: 'POST', json: { out } })`,
     )
     assert.deepEqual(report.out, [
       { connected: false, status: 403, frames: 0 },

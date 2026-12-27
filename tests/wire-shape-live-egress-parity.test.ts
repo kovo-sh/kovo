@@ -407,10 +407,10 @@ describe('case 1: form-urlencoded tab/space template handle through prove-handle
   const script = (path: string): string => `
     const form = (v) => ({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'v=' + v })
     const m = kovo.mint('mathChallenge', { template: ${JSON.stringify(TEMPLATE)} })
-    await kovo.http('anonymous', '${path}', form(m.benign))
-    await kovo.http('anonymous', '${path}', form(m.expr))
+    await kovo.user('anonymous').fetch('${path}', form(m.benign))
+    await kovo.user('anonymous').fetch('${path}', form(m.expr))
     const n = kovo.mint('mathChallenge', { template: ${JSON.stringify(TEMPLATE)} })
-    await kovo.http('anonymous', '${path}', form(n.expr))
+    await kovo.user('anonymous').fetch('${path}', form(n.expr))
   `
   const run = async (path: string) => {
     const rt = await createSeamScanRuntime({ target: origin })

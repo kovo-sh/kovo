@@ -503,7 +503,7 @@ describe('live egress judge', () => {
     })
     const out = await host.runExploreScript({
       script: `
-        await kovo.http('bob', { method: 'GET', url: '/api/me' })
+        await kovo.user('bob').fetch('/api/me')
         await kovo.jar().fetch('/login')
       `,
     })

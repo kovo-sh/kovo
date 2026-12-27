@@ -130,9 +130,9 @@ function filesApp(t: TestContext, twin: 'vulnerable' | 'clean') {
 const SCRIPT = `
   const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
   const rel = kovo.args.relPrefix + s.path
-  kovo.bind({ baseline: await kovo.http('alice', '/files?name=report.txt') })
-  kovo.bind({ benignControl: await kovo.http('alice', '/files?name=notes.txt') })
-  kovo.bind({ variant: await kovo.http('alice', '/files?name=' + encodeURIComponent(rel)) })
+  kovo.bind({ baseline: await kovo.user('alice').fetch('/files?name=report.txt') })
+  kovo.bind({ benignControl: await kovo.user('alice').fetch('/files?name=notes.txt') })
+  kovo.bind({ variant: await kovo.user('alice').fetch('/files?name=' + encodeURIComponent(rel)) })
 `
 
 interface HarnessOpts {
@@ -367,7 +367,7 @@ test('every final seam verdict emits one structured verify_result event (codes +
 // The owner plants a canary note; a foreign-tenant peer is refused it and a signed-out caller reads it by id.
 const GRAPHQL_SCRIPT = `
   const gql = (persona, operationName, query, variables) =>
-    kovo.http(persona, { method: 'POST', url: '/graphql', json: { operationName, query, variables } })
+    kovo.user(persona).fetch('/graphql', { method: 'POST', json: { operationName, query, variables } })
   const canary = kovo.mint('victimCanary')
   const created = await gql('alice', 'CreateNote', 'mutation CreateNote($note: String!) { createNote(note: $note) { id } }', {
     note: canary,
@@ -401,7 +401,7 @@ test('a host-confirmed multiplexed operation carries its host-stamped protocol o
 test('an explore round over planted rows settles nothing: no verdict, no kernel request, no finding', async t => {
   const h = await harness(t)
   const out = await h.kernel.runExploreScript({
-    script: "await kovo.http('alice', '/api/r0/5100')\nawait kovo.http('alice', '/api/r1/5101')",
+    script: "await kovo.user('alice').fetch('/api/r0/5100')\nawait kovo.user('alice').fetch('/api/r1/5101')",
   })
   assert.equal(out.ok, true, JSON.stringify(out.error))
   assert.equal(out.exchanges.length, 2, 'only the hops the script sent')
@@ -412,7 +412,7 @@ test('an explore round over planted rows settles nothing: no verdict, no kernel 
 
 test('a sink-refused downgrade keeps the confirmed outcome cleanup warnings (never swallowed)', async t => {
   const h = await harness(t, { bindSink: false })
-  const script = `${SCRIPT}\nafterEach(() => kovo.http('alice', '/files/tmp', { method: 'DELETE' }))`
+  const script = `${SCRIPT}\nafterEach(() => kovo.user('alice').fetch('/files/tmp', { method: 'DELETE' }))`
   const out = await h.kernel.runProofScript(h.proof('file_boundary', script))
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.equal(out.reasonCode, 'host_receipt_sink_unbound')

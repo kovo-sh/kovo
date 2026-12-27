@@ -14,11 +14,11 @@ const NOTE = "const note = String(kovo.mint('victimCanary'))"
 /** Mia is refused the report at its slug, then asks for it in another spelling of that address. */
 const slugScript = (mints: readonly string[]): string => `
 ${mints.join('\n')}
-await kovo.http('olga', '/api/reports', { method: 'POST', json: { slug, note } })
-await kovo.http('mia', '/api/reports/' + slug)
+await kovo.user('olga').fetch('/api/reports', { method: 'POST', json: { slug, note } })
+await kovo.user('mia').fetch('/api/reports/' + slug)
 await kovo.diff({
-  control: () => kovo.http('olga', '/api/reports/' + slug),
-  probe: () => kovo.http('mia', '/api/%72eports/' + slug),
+  control: () => kovo.user('olga').fetch('/api/reports/' + slug),
+  probe: () => kovo.user('mia').fetch('/api/%72eports/' + slug),
 })
 `
 

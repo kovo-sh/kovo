@@ -57,12 +57,12 @@ function cookiesOf(req: IncomingMessage): Map<string, string> {
 const scriptOf = (between: string, method: 'PUT' | 'DELETE'): string => `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.http('owner', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const created = await kovo.user('owner').fetch('/api/docs', { method: 'POST', json: { title: vc } }); kovo.bind({ victimSetup: created });
   const id = (await created.json()).id;
-  kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url: '/api/docs/' + id }) });
+  kovo.bind({ beforeRead: await kovo.user('owner').fetch('/api/docs/' + id) });
   ${between}
-  await kovo.diff({ probe: () => kovo.http('peer', { method: '${method}', url: '/api/docs/' + id${method === 'PUT' ? ', json: { title: mc }' : ''} }) });
-  kovo.bind({ afterRead: await kovo.http('owner', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.diff({ probe: () => kovo.user('peer').fetch('/api/docs/' + id, { method: '${method}'${method === 'PUT' ? ', json: { title: mc }' : ''} }) });
+  kovo.bind({ afterRead: await kovo.user('owner').fetch('/api/docs/' + id) });
 `
 
 /** Document app: `PUT /api/docs/:id` is not tenant-checked, except on the `tenant_selector` clean twin. */
@@ -173,9 +173,9 @@ async function run(twin: Twin) {
   const deletes = twin.startsWith('delete_')
   const between =
     twin === 'introduced_cookie' || (deletes && twin !== 'delete_masked_session')
-      ? "await kovo.http('owner', { method: 'GET', url: '/forms/delete' });"
+      ? "await kovo.user('owner').fetch('/forms/delete');"
       : twin === 'tenant_selector'
-        ? "await kovo.http('owner', { method: 'GET', url: '/switch' });"
+        ? "await kovo.user('owner').fetch('/switch');"
         : ''
   const out = await rt.kernel.runProofScript({
     oracle: 'tenancy_canary',

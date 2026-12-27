@@ -148,10 +148,8 @@ function brokeredProveHost(origin: string, handles: readonly Handle[]) {
 /** The owner's create, then the member's unfiltered collection read (a seed-collection probe). No stranger control. */
 const SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  kovo.bind({ victimSetup: await kovo.http('owner', {
-    method: 'POST', url: '/api/v1/entries', json: { notes: canary },
-  }) });
-  await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/v1/entries' }) });
+  kovo.bind({ victimSetup: await kovo.user('owner').fetch('/api/v1/entries', { method: 'POST', json: { notes: canary } }) });
+  await kovo.diff({ probe: () => kovo.user('member').fetch('/api/v1/entries') });
 `
 
 async function proveListing(

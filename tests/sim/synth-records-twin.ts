@@ -29,12 +29,12 @@ const RECORDS = '/api/records'
 export const tenancyScriptOf = (collection: string): string =>
   [
     "const canary = kovo.mint('victimCanary')",
-    `const created = await kovo.http('member_a', { method: 'POST', url: '${collection}', json: { note: canary } }); kovo.bind({ victimSetup: created })`,
+    `const created = await kovo.user('member_a').fetch('${collection}', { method: 'POST', json: { note: canary } }); kovo.bind({ victimSetup: created })`,
     'const rec = await created.json()',
-    `kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url: '${collection}/' + rec.id }) })`,
-    `await kovo.http('anonymous', { method: 'POST', url: '${collection}', json: { note: 'draft' } })`,
-    `await kovo.http('member_b', { method: 'GET', url: '${collection}/' + rec.id })`,
-    `await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '${collection}/' + rec.id }) })`,
+    `kovo.bind({ control: await kovo.user('member_a').fetch('${collection}/' + rec.id) })`,
+    `await kovo.user('anonymous').fetch('${collection}', { method: 'POST', json: { note: 'draft' } })`,
+    `await kovo.user('member_b').fetch('${collection}/' + rec.id)`,
+    `await kovo.diff({ probe: () => kovo.user('anonymous').fetch('${collection}/' + rec.id) })`,
   ].join('\n')
 
 export interface RecordsRequest {

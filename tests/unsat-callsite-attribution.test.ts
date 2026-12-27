@@ -36,10 +36,10 @@ describe('unsat call-site table', () => {
       recorded.push(ex)
     }
     // One wrapper line before the author's script, as the prove host compiles it.
-    const code = '"use strict";\nconst a = 1\n  kovo.http()\nkovo.http()\n'
-    new Script(code, { filename: file }).runInContext(createContext({ kovo: { http: get } }))
-    assert.deepEqual(scriptFrameOf(recorded[0]!), { kind: 'script_call', line: 2, col: 8 })
-    assert.deepEqual(scriptFrameOf(recorded[1]!), { kind: 'script_call', line: 3, col: 6 })
+    const code = '"use strict";\nconst a = 1\n  owner.fetch()\nowner.fetch()\n'
+    new Script(code, { filename: file }).runInContext(createContext({ owner: { fetch: get } }))
+    assert.deepEqual(scriptFrameOf(recorded[0]!), { kind: 'script_call', line: 2, col: 9 })
+    assert.deepEqual(scriptFrameOf(recorded[1]!), { kind: 'script_call', line: 3, col: 7 })
   })
 
   it('a host-recorded exchange is unstamped; a stamped call outside the script names its callee', () => {
@@ -67,22 +67,22 @@ describe('unsat call-site table', () => {
       }),
     })
     const script = [
-      "kovo.bind({ victimSetup: await kovo.http('alice', { method: 'POST', url: '/notes', json: { t: 1 } }) })",
-      "const r = (await kovo.diff({ probe: () => kovo.http('bob', '/notes/7') })).probe",
+      "kovo.bind({ victimSetup: await kovo.user('alice').fetch('/notes', { method: 'POST', json: { t: 1 } }) })",
+      "const r = (await kovo.diff({ probe: () => kovo.user('bob').fetch('/notes/7') })).probe",
     ].join('\n')
     const out = await host.runProofScript({ oracle: 'tenancy_canary', script })
     assert.equal(out.confirmed, false)
     const d = out.unsatDiagnostic
     assert.ok(d, 'a settled rejection carries the caret diagnostic')
     assert.equal(d.span?.line, 2)
-    assert.equal(d.span?.col, script.split('\n')[1]!.indexOf('http(') + 1)
+    assert.equal(d.span?.col, script.split('\n')[1]!.indexOf('fetch(') + 1)
     // The worker-facing verdict carets the probe's call site in its code frame (never dropped by the renderer).
     const req = proveReq('tenancy_canary', { script })
     const lines = renderProveRun(req, out, new KovoRunRecipeCards()).text.split('\n')
     const at = lines.indexOf('frame:')
     assert.ok(at > 0, lines.join('\n'))
     assert.equal(lines[at + 1], `  2 | ${script.split('\n')[1]}`)
-    assert.equal(lines[at + 2], `    | ${' '.repeat(d.span!.col! - 1)}${'^'.repeat('http'.length)}`)
+    assert.equal(lines[at + 2], `    | ${' '.repeat(d.span!.col! - 1)}${'^'.repeat('fetch'.length)}`)
     assert.ok(lines.includes('timeline:'))
   })
 })

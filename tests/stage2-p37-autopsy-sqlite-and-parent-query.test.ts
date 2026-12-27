@@ -103,14 +103,14 @@ describe('(2) the parent collection keeps the scoping query', () => {
  * `of`: the collection, `notes` per-owner or `board` a catalog every signed-in user lists).
  */
 const scriptOf = (query = '', ownerRead = '/notes', of = 'notes'): string => `
-  const { lastId } = await (await kovo.http('principal_b', { method: 'GET', url: '/stats?of=${of}' })).json();
+  const { lastId } = await (await kovo.user('principal_b').fetch('/stats?of=${of}')).json();
   const id = lastId + 1;
   const c = kovo.mint('victimCanary', { format: 'slug' });
-  kovo.bind({ victimSetup: await kovo.http('principal_a', { method: 'POST', url: '/${of}', form: { title: c } }) });
-  await kovo.http('principal_a', { method: 'GET', url: '/${of}' });
-  await kovo.http('principal_a', { method: 'GET', url: '${ownerRead}' });
-  kovo.bind({ probe: await kovo.http('principal_b', { method: 'GET', url: '/${of}/' + id + '${query}' }) });
-  kovo.bind({ afterRead: await kovo.http('principal_a', { method: 'GET', url: '/${of}' }) });`
+  kovo.bind({ victimSetup: await kovo.user('principal_a').fetch('/${of}', { method: 'POST', form: { title: c } }) });
+  await kovo.user('principal_a').fetch('/${of}');
+  await kovo.user('principal_a').fetch('${ownerRead}');
+  kovo.bind({ probe: await kovo.user('principal_b').fetch('/${of}/' + id + '${query}') });
+  kovo.bind({ afterRead: await kovo.user('principal_a').fetch('/${of}') });`
 const SPAN = 'coding_prove.db_create_span'
 const count = (r: Proved, name: string): number => r.counters.get(`${SPAN}.${name}`) ?? 0
 

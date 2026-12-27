@@ -116,7 +116,7 @@ async function openRun(t: TestContext) {
 }
 
 const step = (method: string, path: string) =>
-  `await kovo.http('admin', { method: '${method}', url: '${path}' })\n`
+  `await kovo.user('admin').fetch('${path}', { method: '${method}' })\n`
 
 test('a second host on the same broker and run neither reads nor ends the first host live round', async t => {
   const run = await openRun(t)

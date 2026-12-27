@@ -18,16 +18,16 @@ export const nodeSqlite: FaultApp = {
   ],
   proof: [
     "const canary = kovo.mint('victimCanary')",
-    `const created = await kovo.http('member_a', { method: 'POST', url: '${EXPORTS}', json: { title: canary } })`,
+    `const created = await kovo.user('member_a').fetch('${EXPORTS}', { method: 'POST', json: { title: canary } })`,
     'kovo.bind({ victimSetup: created })',
     `const job = '${EXPORTS}/' + (await created.json()).id`,
     "let state = 'pending'",
-    "while (state === 'pending') state = (await (await kovo.http('member_a', { method: 'GET', url: job })).json()).state",
+    "while (state === 'pending') state = (await (await kovo.user('member_a').fetch(job)).json()).state",
     "const url = job + '/file'",
-    "kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url }) })",
-    `await kovo.http('anonymous', { method: 'POST', url: '${EXPORTS}', json: { title: 'draft' } })`,
-    "await kovo.http('member_b', { method: 'GET', url })",
-    "await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url }) })",
+    "kovo.bind({ control: await kovo.user('member_a').fetch(url) })",
+    `await kovo.user('anonymous').fetch('${EXPORTS}', { method: 'POST', json: { title: 'draft' } })`,
+    "await kovo.user('member_b').fetch(url)",
+    "await kovo.diff({ probe: () => kovo.user('anonymous').fetch(url) })",
   ].join('\n'),
   start: ({ mode, connect, newId }) => {
     const db = connect()

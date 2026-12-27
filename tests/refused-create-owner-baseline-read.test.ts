@@ -16,17 +16,17 @@ const committed = (reply: string): string => `{ title: 'first', reply: '${reply}
 
 /** bob's create attempts in order; alice then archives the record the last one made. No owner read precedes the probe. */
 const round = (bodies: readonly string[]): string => `
-  const mine = await kovo.http('carol', { method: 'POST', url: '/api/records', json: { title: 'own' } });
+  const mine = await kovo.user('carol').fetch('/api/records', { method: 'POST', json: { title: 'own' } });
   const own = '/api/records/' + (await mine.json()).id;
-  await kovo.http('carol', { method: 'PATCH', url: own, json: { archived: true } });
+  await kovo.user('carol').fetch(own, { method: 'PATCH', json: { archived: true } });
   let created;
   for (const json of [${bodies.join(', ')}]) {
-    created = await kovo.http('bob', { method: 'POST', url: '/api/records', json });
+    created = await kovo.user('bob').fetch('/api/records', { method: 'POST', json });
     kovo.bind({ victimSetup: created });
   }
   const url = '/api/records/' + ((await created.json()).id ?? 'none');
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: { archived: true } }) });
-  kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url }) });`
+  await kovo.diff({ probe: () => kovo.user('alice').fetch(url, { method: 'PATCH', json: { archived: true } }) });
+  kovo.bind({ afterRead: await kovo.user('bob').fetch(url) });`
 
 const armedSet = (r: Outcome) => ({
   baselineReads: count(r, 'coding_prove.control_first.baseline_read'),

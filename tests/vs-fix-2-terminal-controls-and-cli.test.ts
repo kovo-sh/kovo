@@ -96,7 +96,7 @@ describe('VS fix 2: terminal controls honour the declared role at any status', (
 
 describe('VS fix 2: --from replays a kovo.state explore script', () => {
   it('a kovo.state explore script reaches the proof round via --prove --from r1 (no explore-only refusal)', async () => {
-    const exploreScript = "kovo.state.set('k', 1)\nawait kovo.http('a', '/')"
+    const exploreScript = "kovo.state.set('k', 1)\nawait kovo.user('a').fetch('/')"
     const scripted = [
       { command: 'kovo-run', stdin: exploreScript },
       { command: 'kovo-run --prove bola --from r1' },

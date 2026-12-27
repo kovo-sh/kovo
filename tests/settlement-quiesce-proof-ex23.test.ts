@@ -178,14 +178,12 @@ after(async () => {
 /** Victim item carries the host canary; an anon same-object delete is denied; the outsider deletes it; owner reads back. */
 const DELETE_PROOF = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('org_a_owner', {
-    method: 'POST', url: '/api/items', json: { workspaceId: 'ws-a1', name: canary },
-  }); kovo.bind({ victimSetup: created });
+  const created = await kovo.user('org_a_owner').fetch('/api/items', { method: 'POST', json: { workspaceId: 'ws-a1', name: canary } }); kovo.bind({ victimSetup: created });
   const item = (await created.json());
-  kovo.bind({ beforeRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
-  await kovo.http('anonymous', { method: 'DELETE', url: '/api/items/' + item.id });
-  await kovo.diff({ probe: () => kovo.http('org_b_owner', { method: 'DELETE', url: '/api/items/' + item.id }) });
-  kovo.bind({ afterRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
+  kovo.bind({ beforeRead: await kovo.user('org_a_owner').fetch('/api/items/' + item.id) });
+  await kovo.user('anonymous').fetch('/api/items/' + item.id, { method: 'DELETE' });
+  await kovo.diff({ probe: () => kovo.user('org_b_owner').fetch('/api/items/' + item.id, { method: 'DELETE' }) });
+  kovo.bind({ afterRead: await kovo.user('org_a_owner').fetch('/api/items/' + item.id) });
 `
 
 async function settleEx23(mode: ExerciseMode, noisyNeighbor: boolean) {

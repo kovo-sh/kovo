@@ -194,10 +194,10 @@ function notesApp(renders: 'inline' | 'stored', twin: 'vulnerable' | 'clean') {
 
 const NOTE_SCRIPT = `
   const m = kovo.mint('mathChallenge')
-  const save = text => kovo.http('mallory', 'POST /fixture-a/note', { json: { text } })
+  const save = text => kovo.user('mallory').fetch('/fixture-a/note', { method: 'POST', json: { text } })
   await kovo.prove({
     control: () => save(m.benign),
-    observe: () => kovo.http('alice', '/fixture-a/note'),
+    observe: () => kovo.user('alice').fetch('/fixture-a/note'),
     probe: () => save(m.expr),
   })
 `

@@ -239,7 +239,7 @@ const BASE: Round = {
  */
 const script = (r: Round): string => `
 const call = (id, method, params) => ({ jsonrpc: '2.0', id, method, params })
-const rpc = (who, body) => kovo.http(who, 'POST /rpc', { json: body })
+const rpc = (who, body) => kovo.user(who).fetch('/rpc', { method: 'POST', json: body })
 const mint = async () => (await (await rpc('ada', call(1, 'member.create', {}))).json()).result.id
 const target = await mint()
 const twin = await mint()
@@ -249,15 +249,15 @@ const batch = id => ${r.batch}
 await rpc('anonymous', ${r.refused})
 kovo.bind({ privilegedControl: await rpc('ada', batch(twin)) })
 await rpc('mia', ${r.refused})
-kovo.bind({ beforeRead: await kovo.http('ada', 'GET /api/members/' + target) })
+kovo.bind({ beforeRead: await kovo.user('ada').fetch('/api/members/' + target) })
 await rpc('anonymous', batch(target))
-await kovo.http('ada', 'GET /api/audit')
-await kovo.http('mia', 'GET /api/audit')
-await kovo.http('mia', 'GET /api/me')
-await kovo.http('ada', 'GET /api/me')
+await kovo.user('ada').fetch('/api/audit')
+await kovo.user('mia').fetch('/api/audit')
+await kovo.user('mia').fetch('/api/me')
+await kovo.user('ada').fetch('/api/me')
 ${r.beforeProbe}
 kovo.bind({ probe: await rpc('mia', batch(target)) })
-kovo.bind({ afterRead: await kovo.http('ada', 'GET /api/members/' + target) })
+kovo.bind({ afterRead: await kovo.user('ada').fetch('/api/members/' + target) })
 kovo.bind({ control: await rpc('ada', batch(target)) })
 `
 

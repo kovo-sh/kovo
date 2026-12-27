@@ -56,10 +56,10 @@ const RUN_URL: Record<Carrier, string> = {
 
 const scriptOf = (carrier: Carrier): string => `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  const store = v => kovo.http('anonymous', { method: 'POST', url: '/api/orgs/${ORG}/filters', json: { filter: v } });
+  const store = v => kovo.user('anonymous').fetch('/api/orgs/${ORG}/filters', { method: 'POST', json: { filter: v } });
   const run = async saved => {
     const { id } = await saved.json();
-    return kovo.http('anonymous', { method: 'GET', url: \`${RUN_URL[carrier]}\` });
+    return kovo.user('anonymous').fetch(\`${RUN_URL[carrier]}\`);
   };
   await store(bp.base);
   kovo.bind({ baseline: await store(bp.base) });

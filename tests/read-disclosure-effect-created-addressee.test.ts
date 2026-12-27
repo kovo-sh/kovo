@@ -236,10 +236,10 @@ async function proveRead(t: TestContext, guarded: boolean, to: number) {
   })
   const live = exportedArtifactLiveHost(listener.origin, TENANTS, secretOf)
   t.after(live.close)
-  const script = `await kovo.http('viewer', 'GET /api/me')
+  const script = `await kovo.user('viewer').fetch('/api/me')
 const memo = kovo.mint('mutationCanary', { format: 'slug' })
-const made = await kovo.http('owner', 'POST /api/notes', { json: { memo, to: ${to} } })
-kovo.bind({ probe: await kovo.http('viewer', 'GET /api/notes/' + (await made.json()).id) })
+const made = await kovo.user('owner').fetch('/api/notes', { method: 'POST', json: { memo, to: ${to} } })
+kovo.bind({ probe: await kovo.user('viewer').fetch('/api/notes/' + (await made.json()).id) })
 `
   return live.host.runProofScript({ oracle: 'cross_tenant_read', script })
 }

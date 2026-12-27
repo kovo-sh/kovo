@@ -10,12 +10,12 @@ import { describe, it, type TestContext } from 'node:test'
 import { mediaUploadProveHost, type MediaUploadVariant } from './helpers/media-upload-prove-host.ts'
 
 const scriptOf = (arm: 'untagged' | 'tagged'): string => `
-const upload = who => kovo.http(who, { method: 'POST', url: '/api/w/w1/media/upload', multipart: [
+const upload = who => kovo.user(who).fetch('/api/w/w1/media/upload', { method: 'POST', multipart: [
   { name: 'file', filename: 'scan.txt', contentType: 'text/plain', value: 'page one of two' },
 ] })
 await upload('owner')
-await kovo.http('anonymous', 'POST /api/w/w1/media/folders', { json: { name: 'inbox' } })
-await kovo.http('owner', '/api/w/w1/media')
+await kovo.user('anonymous').fetch('/api/w/w1/media/folders', { method: 'POST', json: { name: 'inbox' } })
+await kovo.user('owner').fetch('/api/w/w1/media')
 ${arm === 'tagged' ? "await kovo.diff({ probe: () => upload('anonymous') })" : "await upload('anonymous')"}
 `
 
