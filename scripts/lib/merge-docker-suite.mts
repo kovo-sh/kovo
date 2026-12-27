@@ -10,6 +10,10 @@
  * `--require-kvm` (the suite's header carries `@landing-requires-kvm`, read by the caller): it boots real guests, so it runs
  * with `KOVO_REQUIRE_KVM_TESTS=1`, and a node without a usable `/dev/kvm` is no verdict (its cases would skip and pass).
  *
+ * `--require-podman` (header tag `@landing-requires-podman`): it drives the node's own rootless Podman, so only a node with
+ * the `podman` capability is picked, and one whose Podman is not rootless, does not answer or lacks an image in its own
+ * store is no verdict.
+ *
  * The image `kovo-worker:tree` is the worker image of the tree under test, handed to the suite as `KOVO_WORKER_IMAGE`: the
  * node's `kovo-worker:v4` when its source hash is this tree's `worker/`, else one built here under a tag of its own.
  * `kovo-worker:v4` serves the node's live jobs and is never retagged from an unlanded tree. A failed build is no verdict.
@@ -21,11 +25,12 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { runRowTool, toolFail } from './merge-train-manifest-conflict.mts'
+import type { RowTool } from './merge-train-regen-registry.mts'
 
 const TREE_IMAGE = 'kovo-worker:tree'
 const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
 
-/** `$1` the suite, `$2` whether it needs KVM (0 / 1), `$3..` its images. */
+/** `$1` the suite, `$2` / `$3` whether it needs KVM / Podman (0 / 1), `$4..` its images. */
 const RUN_SUITE = [
   'worker_image() {',
   '  local want tag',
@@ -49,11 +54,19 @@ const RUN_SUITE = [
   '    case "$old" in "$1") ;; kovo-worker:src-*) docker image rm "$old" >&2 || true ;; esac',
   '  done',
   '}',
-  'suite="$1" kvm="$2"; shift 2',
+  'suite="$1" kvm="$2" podman="$3"; shift 3',
   `docker info >/dev/null 2>&1 || { echo "no Docker daemon on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   'if [ "$kvm" = 1 ]; then',
   `  { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || { echo "no usable /dev/kvm on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   '  export KOVO_REQUIRE_KVM_TESTS=1',
+  'fi',
+  'if [ "$podman" = 1 ]; then',
+  `  [ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" = true ] ||`,
+  `    { echo "no usable rootless Podman on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
+  '  for image in "$@"; do',
+  `    [ "$image" = ${TREE_IMAGE} ] || podman image exists "$image" ||`,
+  `      { echo "image $image is missing from Podman on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
+  '  done',
   'fi',
   'for image in "$@"; do',
   `  if [ "$image" = ${TREE_IMAGE} ]; then`,
@@ -79,20 +92,28 @@ function main(argv: readonly string[]): number {
       root: { type: 'string' },
       images: { type: 'string' },
       'require-kvm': { type: 'boolean', default: false },
+      'require-podman': { type: 'boolean', default: false },
       test: { type: 'string' },
     },
   })
   const { root, images, test } = values
   if (!root || !images || !test)
     throw new Error(
-      'usage: merge-docker-suite.mts --root <worktree> --images "<ref> ..." [--require-kvm] --test <file>',
+      'usage: merge-docker-suite.mts --root <worktree> --images "<ref> ..." [--require-kvm] [--require-podman] --test <file>',
     )
   const refs = images.split(' ').filter(Boolean)
-  const kvm = values['require-kvm'] ? '1' : '0'
-  const tool = {
+  const [kvm, podman] = [values['require-kvm'], values['require-podman']].map(on =>
+    on ? '1' : '0',
+  )
+  const tool: RowTool = {
     envKey: 'KOVO_MERGE_DOCKER_SUITE_CMD',
-    argv: ['bash', '-c', RUN_SUITE, 'merge-docker-suite', test, kvm, ...refs],
-    host: { label: 'merge-docker-suite', jobKind: 'merge-train-check', writes: [] },
+    argv: ['bash', '-c', RUN_SUITE, 'merge-docker-suite', test, kvm!, podman!, ...refs],
+    host: {
+      label: 'merge-docker-suite',
+      jobKind: 'merge-train-check',
+      requiredCap: values['require-podman'] ? 'podman' : null,
+      writes: [],
+    },
   }
   const fail = toolFail(runRowTool(tool, resolve(root), process.env))
   if (fail === null) return 0

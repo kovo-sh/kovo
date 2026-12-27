@@ -14,6 +14,7 @@
  * dispatch-codex and kovo-steer spawn (`$KOVO_DISPATCH_CODEX_BIN`, the mise command wrapper, the mise shim, or `codex` on PATH).
  * `kvm` needs `/dev/kvm` readable AND writable by the probing user AND `qemu-system-x86_64` on PATH (a root-only
  * device node or a host without qemu cannot run a VM gauntlet): `localKvmAvailable` / REMOTE_KVM_PROBE_SH.
+ * `podman` is the binary on PATH. The job checks its own runtime (rootless, images) and reports a fault, not a failure.
  *
  * `agy` is NOT a scheduler capability flag: agy placement is the agy-node-registry (scripts/lib/agy-node-registry.mts),
  * fed by agyProbeScript / parseAgyProbe below (version + signed-in + masked account, never token files).
@@ -36,6 +37,7 @@ const NODE_CAPABILITY_FLAGS = Object.freeze({
   codex: 'hasCodex',
   docker: 'hasDocker',
   kvm: 'hasKvm',
+  podman: 'hasPodman',
 } as const)
 export type NodeCapability = keyof typeof NODE_CAPABILITY_FLAGS
 

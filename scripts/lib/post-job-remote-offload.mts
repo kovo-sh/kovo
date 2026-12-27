@@ -33,6 +33,7 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
+import type { NodeCapability } from './pool-capabilities.mts'
 import { envLayoutPath, loadPoolConfig } from './pool-registry.mts'
 import { PRIORITY_YIELD_REASON } from './pool-scheduler-priority.mts'
 
@@ -99,6 +100,8 @@ export interface OffloadedPostJobCommand {
   readonly writes: readonly string[]
   /** pool-profiles job kind the remote pick is billed as. */
   readonly jobKind: string
+  /** What the picked node must have beyond that job kind's own needs (`pick --require-cap`); null: nothing. */
+  readonly requiredCap: NodeCapability | null
   readonly timeoutMs: number
   readonly env: Env
   readonly runLocal: LocalRunner
@@ -246,6 +249,7 @@ function pickRemote(o: PoolCommandAtRef): PoolPlacement {
     o.jobKind,
     '--exclude-node',
     'local',
+    ...(o.requiredCap === null ? [] : ['--require-cap', o.requiredCap]),
     '--lease-pid',
     String(process.pid),
     '--json',

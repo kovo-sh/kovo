@@ -183,6 +183,7 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
       cwd: s.cwd,
       writes: [],
       jobKind: KERNEL_CHECK_JOB_KIND,
+      requiredCap: null,
       timeoutMs: s.timeoutMs,
       env: s.env,
       runLocal: runHere,

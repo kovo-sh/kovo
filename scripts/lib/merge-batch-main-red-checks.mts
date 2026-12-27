@@ -348,6 +348,7 @@ async function runOnPoolNode(
     const run = { label, cwd: repo, baseRef: baseSha, argv: ['bash', '-c', cmd], writes: [] }
     const via = {
       jobKind: 'merge-gate',
+      requiredCap: null,
       timeoutMs,
       env: ensureKovoTmpEnv(),
       scheduler,

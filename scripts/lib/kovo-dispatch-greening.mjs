@@ -290,6 +290,7 @@ export async function runOffloadedRatchet(name, deps = {}) {
     argv: [process.execPath, ...step.argv],
     writes: step.writes,
     jobKind: step.jobKind,
+    requiredCap: null,
     timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
     env,
     runLocal: deps.runLocal ?? spawnLocal,

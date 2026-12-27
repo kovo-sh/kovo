@@ -95,6 +95,8 @@ const MYSQL_IMAGES = 'mariadb:11.4 mysql:8.4.2'
 /** A tagged suite, run only through the node shim. */
 const guest = (images: string): string =>
   `/**\n * @landing-docker-images ${images}\n * @landing-requires-kvm\n */\n`
+const podmanGuest = (images: string): string =>
+  guest(images).replace('\n */', '\n * @landing-requires-podman\n */')
 const tagged = (images: string): string => `/**\n * @landing-docker-images ${images}\n */\n`
 put(join(repo, WARM_SUITE), tagged(PG_IMAGES))
 put(join(repo, MYSQL_SUITE), tagged(MYSQL_IMAGES))
@@ -159,6 +161,16 @@ exit 0
   0o755,
 )
 
+const podmanBin = join(tmp, 'podman-bin')
+put(
+  join(podmanBin, 'podman'),
+  `#!/usr/bin/env bash
+[[ "$1" == info ]] && { [[ "$PODMAN" == rootful ]] && echo false || echo true; exit 0; }
+[[ "$1 $2" == 'image exists' && "$PODMAN" != no_image ]]
+`,
+  0o755,
+)
+
 interface Host {
   docker: 'up' | 'down' | 'absent'
   /** The kovo-worker image. */
@@ -167,6 +179,8 @@ interface Host {
   engines: 'present' | 'missing'
   /** Whether the stand-in for `/dev/kvm` can be opened. */
   kvm: 'usable' | 'absent'
+  /** This host's own Podman: usable, not rootless, or without the images in its store. */
+  podman: 'rootless' | 'rootful' | 'no_image' | 'absent'
   warmRc: number
   mysqlRc: number
   poolRc: number
@@ -177,6 +191,7 @@ const HOST: Host = {
   image: 'missing',
   engines: 'present',
   kvm: 'usable',
+  podman: 'absent',
   warmRc: 0,
   mysqlRc: 0,
   poolRc: 0,
@@ -210,7 +225,12 @@ echo "rc=$rc"
   const r = spawnSync(join(tools, 'bash'), ['-c', script], {
     encoding: 'utf8',
     env: {
-      PATH: h.docker === 'absent' ? tools : `${dockerBin}${delimiter}${tools}`,
+      PATH: [
+        ...(h.docker === 'absent' ? [] : [dockerBin]),
+        ...(h.podman === 'absent' ? [] : [podmanBin]),
+        tools,
+      ].join(delimiter),
+      PODMAN: h.podman,
       NODE_TEST_CONTEXT: 'child-v8',
       SCRIPT_DIR: scriptDir,
       CALLS: calls,
@@ -477,6 +497,53 @@ test('a suite tagged for KVM is told to require it here, and goes to a pool node
   assert.equal(nowhere.rc, 75, nowhere.err)
   assert.match(nowhere.err, /no usable \S+ for tests\/guest-clone-docker\.test\.ts/)
   assert.ok(!nowhere.suites.some(run => run.includes(GUEST_SUITE)), 'never a run that would skip')
+})
+
+test('a suite tagged for Podman runs here only on a usable rootless Podman, else on a pool node that must have it', () => {
+  const added = { [GUEST_SUITE]: podmanGuest('postgres:16-alpine') }
+  const here = gate([WARM_FILES[0]!], { podman: 'rootless' }, [], added)
+  assert.equal(here.rc, 0, here.err)
+  assert.ok(here.suites.includes(`node require=1 context=unset --test ${GUEST_SUITE} kvm=1`))
+  const args = `--root ${repo} --images postgres:16-alpine --require-kvm --require-podman --test ${GUEST_SUITE}`
+  for (const podman of ['absent', 'rootful', 'no_image'] as const) {
+    const away = gate([WARM_FILES[0]!], { podman }, [], added)
+    assert.equal(away.rc, 0, away.err)
+    const handed = away.suites.filter(run => run.includes(RUNNER))
+    assert.equal(handed.length, 1, `${podman}: ${away.suites.join('\n')}`)
+    assert.ok(handed[0]!.endsWith(` ${RUNNER} ${args}`), handed[0])
+  }
+})
+
+test('the pool runner gives no verdict on a node whose Podman is absent, not rootless or lacks an image', () => {
+  git('checkout', '-q', '--detach', base)
+  const run = (podman: Host['podman']) => {
+    writeFileSync(calls, '')
+    const argv = ['--root', repo, '--images', 'postgres:16-alpine', '--require-podman']
+    const r = spawnSync(process.execPath, [SUITE_RUNNER, ...argv, '--test', WARM_SUITE], {
+      encoding: 'utf8',
+      env: {
+        ...{ ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
+        PATH: [dockerBin, ...(podman === 'absent' ? [] : [podmanBin]), tools].join(delimiter),
+        ...{ HOME: tmp, KOVO_STATE_DIR: join(tmp, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
+        ...{ INFO_RC: '0', IMAGE: 'stale', WARM_RC: '0', FIDELITY_RC: '0', PODMAN: podman },
+      },
+    })
+    const suites = readFileSync(calls, 'utf8')
+      .split('\n')
+      .filter(l => l.startsWith('node '))
+    return { rc: r.status, suites, err: r.stderr }
+  }
+  const usable = run('rootless')
+  assert.deepEqual([usable.rc, usable.suites], [0, [WARM_RUN]], usable.err)
+  for (const [podman, why] of [
+    ['absent', /no usable rootless Podman/],
+    ['rootful', /no usable rootless Podman/],
+    ['no_image', /image postgres:16-alpine is missing from Podman/],
+  ] as const) {
+    const got = run(podman)
+    assert.deepEqual([got.rc, got.suites], [75, []], got.err)
+    assert.match(got.err, why)
+  }
 })
 
 test('a diff that drops the KVM tag of a suite still runs its guests', () => {

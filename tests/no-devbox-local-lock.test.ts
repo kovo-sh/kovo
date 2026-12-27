@@ -116,6 +116,7 @@ test('KOVO_POOL_OFF=1 keeps batch, dispatcher, post-job placement and offload lo
     argv: ['true'],
     writes: [],
     jobKind: 'static-check',
+    requiredCap: null,
     timeoutMs: 1_000,
     env: off,
     runLocal: () => ({ status: 0, stdout: '', stderr: '' }),

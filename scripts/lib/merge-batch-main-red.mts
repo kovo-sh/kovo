@@ -165,7 +165,13 @@ async function rerunOnPoolNode(
     const timeoutMs = remoteRerunBudgetMs(present, LANDING_GIT_TIMEOUT_MS)
     const [scheduler, gate] = [await io.scheduler(), await io.gate()]
     const place = gatePlacement(gate, { label: 'base-rerun', budgetMs: timeoutMs, say: io.say })
-    const run = { label: 'base-rerun', cwd: req.repo, baseRef: req.baseSha, jobKind: 'merge-gate' }
+    const run = {
+      label: 'base-rerun',
+      cwd: req.repo,
+      baseRef: req.baseSha,
+      jobKind: 'merge-gate',
+      requiredCap: null,
+    }
     const argv = ['bash', '-c', remoteRerunCmd(present)]
     const via = { scheduler, env: ensureKovoTmpEnv(), say: io.say }
     out = await runOnPlacedPoolNodeAtRef({ ...run, ...via, argv, writes: [], timeoutMs }, place)

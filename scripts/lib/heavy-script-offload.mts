@@ -98,6 +98,7 @@ export function runHeavyScript(o: HeavyScriptRun): HeavyScriptOutcome {
     argv: framedRemoteArgv(nodeShellCommand(o.args)),
     writes: o.writes,
     jobKind: o.jobKind,
+    requiredCap: null,
     timeoutMs: o.timeoutMs,
     env: o.env,
     scheduler: o.scheduler,
