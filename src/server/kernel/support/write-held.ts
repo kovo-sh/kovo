@@ -110,6 +110,9 @@ const isOtherRequest = (f: FactExchange, reads: readonly FactExchange[]): boolea
 const segmentsOf = (f: FactExchange): readonly string[] =>
   (f.pathAndQuery.split('?', 1)[0] ?? '').split('/').filter(Boolean)
 
+const isPrefix = (prefix: readonly string[], path: readonly string[]): boolean =>
+  prefix.every((segment, i) => path[i] === segment)
+
 /** Every raw spelling under which a scalar leaf of `root` is `id` by the identity fold (`null`: the walk was cut). */
 function leafSpellings(root: unknown, id: string): ReadonlySet<string> | null {
   const want = foldIdentityText(id)
@@ -193,16 +196,33 @@ function deletesCreatedRow(
   const item = at.at(-1)
   const directlyBelow = [readback, probe].some(f => {
     const base = segmentsOf(f)
-    return at.length === base.length + 1 && base.every((segment, i) => at[i] === segment)
+    return at.length === base.length + 1 && isPrefix(base, at)
   })
   return directlyBelow && item !== undefined && createdRowId(probe, before, readback) === item
 }
 
 /**
+ * The path prefix, strictly below the readback's own path, that names the item `target`: where the probe's path carries
+ * the id, else directly below the readback. The same id deeper down (`/clients/7/notes/12` beside `/clients/12`) is
+ * another record's. `null`: the readback's own path already names the target, so nothing below it is the target.
+ */
+function itemPathOf(
+  target: string,
+  readback: FactExchange,
+  probe: FactExchange,
+): readonly string[] | null {
+  const [base, own] = [segmentsOf(readback), segmentsOf(probe)]
+  if (base.includes(target)) return null
+  const at = own.lastIndexOf(target)
+  return at >= base.length && isPrefix(base, own) ? own.slice(0, at + 1) : [...base, target]
+}
+
+/**
  * `w` is an accepted write naming `readback`'s object: the readback's own REST path, an item path below it that the
- * probe wrote or that names the target's id there (never a sub-resource of the object itself), a `DELETE` of the row the
- * probe created, or that id as an argument of the probe's own operation or of a non-REST call (one endpoint names
- * every object). The id is `targetId` as the wire spells it ({@link wireTargetId}).
+ * probe wrote or that names the target's id there ({@link itemPathOf}; never a sub-resource of the object itself), a
+ * `DELETE` of the row the probe created, or that id as an argument of the probe's own operation or of a non-REST call
+ * (one endpoint names every object). The id is `targetId` as the wire spells it ({@link wireTargetId}). A write that adds
+ * another row beside the target never names it: the create the probe ran, run again, or a `POST` to the item's collection.
  */
 function writesReadbackTarget(
   w: FactExchange,
@@ -214,16 +234,20 @@ function writesReadbackTarget(
   if (w.isReadOperation || w.origin !== readback.origin || w.transport !== readback.transport)
     return false
   if (writeAccepted(w).kind === 'not_accepted' || w.hasTypedDenialError) return false
+  const probesOperation = bindEvidence([operationRequirement(probe, w)]).bound
+  if (probesOperation && createdRowId(probe, before, readback) !== null) return false
   const target = wireTargetId(targetId, probe, readback)
   if (w.transport === 'rest') {
-    if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) return true
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
-    const below = base.every((segment, i) => at[i] === segment)
-    if (below && sameBasePath(w.pathAndQuery, probe.pathAndQuery)) return true
-    if (below && target !== null && at.slice(base.length).includes(target)) return true
+    const item = target === null ? null : itemPathOf(target, readback, probe)
+    if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) {
+      const listsItem = item?.length === base.length + 1 && isPrefix(item, segmentsOf(probe))
+      return !(w.method === 'POST' && listsItem)
+    }
+    if (isPrefix(base, at) && sameBasePath(w.pathAndQuery, probe.pathAndQuery)) return true
+    if (item !== null && isPrefix(item, at)) return true
     if (deletesCreatedRow(w, readback, probe, before)) return true
   }
-  const probesOperation = bindEvidence([operationRequirement(probe, w)]).bound
   const byArgument = w.transport !== 'rest' || probesOperation
   if (!byArgument || target === null || !w.decodeSucceeded) return false
   return leafSpellings(w.args, target)?.has(target) === true
