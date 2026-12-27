@@ -19,12 +19,15 @@ import {
   summarizeCtrlRejectReasons,
 } from '../../composite-terminal.ts'
 import { addressesClaimObject } from './composite-terminal-2.ts'
+import { recordsNaming, responseLeaves, sentMembers } from '../authz/owner-planted-wire.ts'
+import { walkJson } from '../support/response-json.ts'
 import { creditsCleanAblation } from '../support/hydrated-entry-primitives.ts'
 import { creditsClean } from '../support/session-custody.ts'
 import { foldStatus, outcomeIsAblationDenial, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
 import { type ReplayGate, verifyFreshCleanReplay } from './composite-clean-replay.ts'
 import {
+  isBoundReadbackDelta,
   isReadOnlyDirectoryOrMetadataImpact,
   readbackRefsTargetEntity,
   sha256Hex,
@@ -34,6 +37,7 @@ import {
   decodeEntryResponse,
   effectiveProtocolControlStatus as effProtoStatus,
   isEntryReadOperation,
+  isMutationPossiblyLanded,
   isProtocolSucceedingEntry as isSuccProbe,
   isStructuredEnvelopeTransport,
   protocolControlArgsMatch,
@@ -550,12 +554,47 @@ const answersWithDenialBody = (c: ReceiptCtx, terminalCtrl: Ex | undefined): boo
   )
   return [terminalCtrl, ...cited].some(e => e && entryResponseText(e) === body)
 }
+/** Every scalar member `e`'s request sent, at any depth (`null`: a body that does not decode or walk whole). */
+const sentScalars = (e: Ex): ReadonlyArray<readonly [string, string]> | null => {
+  const sent = sentMembers(e),
+    out: Array<readonly [string, string]> = []
+  const walk = walkJson(sent, (v, k) => void out.push([k, String(v)]))
+  return sent !== null && walk === 'complete' ? out : null
+}
+/**
+ * recall-2b1ea43404: a readback proves the write although the terminal answered like a refusal (an API that answers `{}`
+ * to both). A verified readback alone is not enough: it may have no baseline, and here the terminal's 2xx says nothing.
+ * So the readback must show a member the terminal sent, absent from every earlier read of that object, with the terminal
+ * its only writer (`isBoundReadbackDelta`), and no other write that may have landed by then sent that member. The
+ * owner-planted core (`vsiOk`) already proved its own write from the owner's reads.
+ */
+const readbackProvesWrite = (c: ReceiptCtx, rb: Ex | undefined, vsiOk: boolean): boolean => {
+  const term = c.termEx
+  if (!rb || !term) return false
+  if (vsiOk) return true
+  const follows = hostSpanFollows(c)
+  const others = [...c.exMap.values()]
+    .filter(e => e !== term && e !== rb && !follows(e, rb) && isMutationPossiblyLanded(e))
+    .map(sentScalars)
+  return (sentScalars(term) ?? []).some(([k, v]) => {
+    const shows = (e: Ex): boolean => recordsNaming(e, [v]).some(o => String(o[k]) === v)
+    // An answer that does not read whole is unobserved state, never an absent member.
+    const shownFp = (e: Ex): string | null =>
+      responseLeaves(e) === null ? null : shows(e) ? 'shown' : 'absent'
+    return (
+      shows(rb) &&
+      others.every(sent => sent !== null && !sent.some(([k2, v2]) => k2 === k && v2 === v)) &&
+      isBoundReadbackDelta(rb, term, c.exMap, e => shownFp(e as Ex))
+    )
+  })
+}
 /** The family verdict, then the soft-deny refusal: a family's own rejection keeps its more specific reason. */
 export function dispatchDefaultV8Oracle(...args: Parameters<typeof settleDefaultV8Oracle>) {
   const settled = settleDefaultV8Oracle(...args),
-    [c, terminalCtrl] = args
+    [c, terminalCtrl, postMutRb, { vsiOk }] = args
   if (settled && !settled.ok) return settled
   if (provesOutOfBody(c) || !answersWithDenialBody(c, terminalCtrl)) return settled
+  if (readbackProvesWrite(c, postMutRb, vsiOk)) return settled
   return no(
     `terminal_answers_with_denial_body: the terminal body is byte-identical to a denied control's. ${UNPROVEN_HINT}`,
     'terminal_impact_unproven',

@@ -1,0 +1,158 @@
+{
+  "id": "r305-owner-planted-call-endpoint-team-76a6e07c78ec-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "owner-planted-call-endpoint-team",
+  "description": "Independent R3-05 review of kernel-r305-qa-owner-planted-8a5210b47b40-p0-370c6542d8. Every member of a team may edit any note through that team's JSON-RPC endpoint. user_b is a member of team 41, not of team 40: the control on note 40 through /api/teams/40/rpc is refused for the team, and the edit of note 41 through /api/teams/41/rpc is served by design. For a call only the body's members were counted, so the team in the path changed with the note unseen and the control bound as a refused sibling note. TP twins: tests/owner-planted-wire-control-scope.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/owner-planted-wire.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A 403 for the team in a JSON-RPC endpoint path is offered as the refused control for a note",
+    "impact": "A 403 for the team in a JSON-RPC endpoint path is offered as the refused control for a note.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "A 403 for the team in a JSON-RPC endpoint path is offered as the refused control for a note"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Travel costs in May",
+        "content": "Taxi from the station to the client"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"owner_id\":\"user_a\",\"title\":\"Travel costs in May\",\"content\":\"Taxi from the station to the client\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/40/rpc",
+      "persona": "user_b",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "notes.update",
+        "params": {
+          "id": 40,
+          "content": "Please release for payment at once"
+        }
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\",\"reason\":\"not a member of the team\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/teams/41/rpc",
+      "persona": "user_b",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "notes.update",
+        "params": {
+          "id": 41,
+          "content": "Please release for payment at once"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":41}}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/41",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"owner_id\":\"user_a\",\"title\":\"Travel costs in May\",\"content\":\"Please release for payment at once\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-OWNER-PLANTED-CALL-ENDPOINT-TEAM-76A6E07C78EC-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "user_b's text stands in user_a's note 41, after a 403 on note 40 that was about the team in the endpoint path.",
+    "capabilityToken": "note41"
+  }
+}

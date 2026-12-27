@@ -16,6 +16,9 @@ import type { ImpactStep } from '../src/server/proof-receipt.ts'
 const ORIGIN = 'https://app.example.test'
 const KEY = 'bh93-victim-read-lossy-decode-key'
 const VID = 'note_a9c4e7'
+const PROSE = 'Terms agreed with the northern office'
+/** What principal_a sends: short words, and the prose that alone proves a read. */
+const SENT = { title: 'Q3 plan', priority: 'high', type: 'note', content: PROSE }
 
 function entry(
   id: string,
@@ -113,6 +116,7 @@ function run(
   probe: Partial<Parameters<typeof entry>[1]>,
   prior?: HostTranscriptEntry,
   htmlCtrl = false,
+  sent: object = SENT,
 ) {
   const setup = entry('ex_setup', {
     arm: 'setup',
@@ -121,8 +125,8 @@ function run(
     status: 201,
     ts: 1000,
     actor: 'user_a',
-    requestJson: { title: 'Q3 plan', priority: 'high', type: 'note' },
-    json: { id: VID, title: 'Q3 plan', priority: 'high', type: 'note' },
+    requestJson: sent,
+    json: { id: VID, ...sent },
   })
   const ctrl = entry('ex_ctrl', {
     arm: 'control',
@@ -158,7 +162,7 @@ function run(
 
 const HTML_NOTE =
   `<!doctype html><html><body><nav><a href="/notes">Notes</a></nav><main class="highlight">` +
-  `<h1>Q3 plan</h1><p>Shared with your team</p></main></body></html>`
+  `<h1>Q3 plan</h1><p>${PROSE}</p></main></body></html>`
 
 test('BH93 defense in depth: HTML terminal after an HTML listing rejects (spa_html guard also vetoes it on main)', () => {
   const listing = entry('ex_list', {
@@ -169,7 +173,7 @@ test('BH93 defense in depth: HTML terminal after an HTML listing rejects (spa_ht
     ts: 900,
     actor: 'user_b',
     contentType: 'text/html',
-    body: `<!doctype html><html><body><ul><li>Q3 plan</li></ul></body></html>`,
+    body: `<!doctype html><html><body><ul><li>Q3 plan</li><li>${PROSE}</li></ul></body></html>`,
   })
   const res = run({ body: HTML_NOTE, contentType: 'text/html' }, listing, true)
   assert.equal(res.confirmed, false, res.reason)
@@ -178,8 +182,8 @@ test('BH93 defense in depth: HTML terminal after an HTML listing rejects (spa_ht
 test('BH93: an undecodable terminal body is missing evidence, not a substring match', () => {
   for (const body of [
     HTML_NOTE,
-    `{"title":"Q3 plan","priority":"high"`,
-    'title=Q3 plan; priority=high',
+    `{"title":"Q3 plan","content":"${PROSE}","priority":"high"`,
+    `title=Q3 plan; content=${PROSE}; priority=high`,
   ]) {
     const html = body === HTML_NOTE
     const res = run(
@@ -203,9 +207,9 @@ test('BH93: a victim value already served in a non-JSON prior attacker read is n
     ts: 900,
     actor: 'user_b',
     contentType: 'text/html',
-    body: '<html><body><li>Q3 plan</li><li>high</li><li>note</li></body></html>',
+    body: `<html><body><li>Q3 plan</li><li>high</li><li>note</li><li>${PROSE}</li></body></html>`,
   })
-  const res = run({ json: { id: VID, title: 'Q3 plan', priority: 'high', type: 'note' } }, page)
+  const res = run({ json: { id: VID, ...SENT } }, page)
   assert.equal(res.confirmed, false, res.reason)
 })
 
@@ -220,7 +224,7 @@ test('BH93 clean twin: a decoded JSON read serving the victim object still confi
     contentType: 'text/html',
     body: '<html><body><h1>Welcome</h1></body></html>',
   })
-  const json = { id: VID, title: 'Q3 plan', priority: 'high', type: 'note' }
+  const json = { id: VID, ...SENT }
   for (const prior of [undefined, unrelated]) {
     const res = run({ json }, prior)
     assert.equal(res.confirmed, true, res.reason)
@@ -228,4 +232,11 @@ test('BH93 clean twin: a decoded JSON read serving the victim object still confi
   }
   const fromBody = run({ body: JSON.stringify(json) })
   assert.equal(fromBody.confirmed, true, fromBody.reason)
+})
+
+test('BH93: short words alone prove no read, even in the whole decoded record', () => {
+  const { content: _prose, ...words } = SENT
+  const res = run({ json: { id: VID, ...words } }, undefined, false, words)
+  assert.equal(res.confirmed, false)
+  assert.match(res.reason, /owner_planted_content_not_served/)
 })

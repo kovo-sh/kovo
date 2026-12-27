@@ -118,6 +118,10 @@ const KERNEL = {
   // Emitted but unregistered until the kernel emitter was typed: pinned at the runtime default (unknown -> inconclusive).
   canary_ambiguous_mint: 'inconclusive',
   victim_consent_present: 'inconclusive',
+  // Owner-planted read (composite authz): the probe's answer does not provably serve the prose or host canary the owner
+  // planted (withheld, seen earlier, or only an ordinary word). It neither refutes nor admits a live lead: the claim
+  // stays open for source review.
+  owner_planted_content_not_served: 'inconclusive',
   // AuthZ kernel universe isolation: a round that is not closed or not a pure address swap proves nothing either way, so
   // no code refutes. Only a ledger the host itself failed to seal is an integrity fault.
   round_ledger_unsealed: 'script_defect',
