@@ -352,23 +352,49 @@ function asyncReadbackOf(
   }
 }
 
+type DropListing = FsSentinelRecord['snapshots'][number]
+
 /**
  * Which listing of a window the kernel reads. `first_non_empty_else_last`: any entry ever listed counts, even one
- * cleaned up later (the control window: contamination must veto). `last_settled`: the window's final state (the probe
- * window: an async write lands after the first listing, and a partial file is complete only once flushed).
+ * cleaned up later (both veto windows: contamination must veto). `strongest_witness_else_last`: the latest listing of the
+ * highest `witnessRank` (the probe window: an async write lands after the first listing, a partial file is complete only
+ * once flushed, and a target may reap the file again before the last listing).
  */
-type WindowListingPick = 'first_non_empty_else_last' | 'last_settled'
+type WindowListingPick = 'first_non_empty_else_last' | 'strongest_witness_else_last'
 
-/** The listing `pick` selects from one window in host seq order (`undefined`: the window holds none). */
+/** Whether the host's content scan found the write nonce in one entry. */
+function entryCarriesNonce({ nonceCarriage }: DropListing['entries'][number]): boolean {
+  switch (nonceCarriage.kind) {
+    case 'exact':
+    case 'contains':
+      return true
+    case 'absent':
+    case 'unscanned':
+      return false
+    default:
+      return assertNever(nonceCarriage, 'NonceCarriage')
+  }
+}
+
+/** What one listing witnesses: 2 = an entry carrying the nonce, 1 = entries without it, 0 = an empty drop dir. */
+function witnessRank({ entries }: DropListing): 0 | 1 | 2 {
+  if (entries.some(entryCarriesNonce)) return 2
+  return entries.length > 0 ? 1 : 0
+}
+
+/** The recorded listing `pick` selects, unmodified, from one window in host seq order (`undefined`: it holds none). */
 function settledListing(
-  window: FsSentinelRecord['snapshots'],
+  window: readonly DropListing[],
   pick: WindowListingPick,
-): FsSentinelRecord['snapshots'][number] | undefined {
+): DropListing | undefined {
   switch (pick) {
     case 'first_non_empty_else_last':
       return window.find(s => s.entries.length > 0) ?? window.at(-1)
-    case 'last_settled':
-      return window.at(-1)
+    case 'strongest_witness_else_last':
+      return window.reduce<DropListing | undefined>(
+        (best, s) => (best === undefined || witnessRank(s) >= witnessRank(best) ? s : best),
+        undefined,
+      )
     default:
       return assertNever(pick, 'WindowListingPick')
   }
@@ -390,16 +416,19 @@ function writeModeCustody(
   benignControl: RecordedRoundExchange,
   variant: RecordedRoundExchange,
 ): FileBoundaryCustody {
-  const snapBefore = rec.snapshots.filter(s => s.seq < benignControl.seq).at(-1)
+  const beforeControl = rec.snapshots.filter(s => s.seq < benignControl.seq)
+  const snapBefore = settledListing(beforeControl, 'first_non_empty_else_last')
+  // The control chain opens at the last listing before the control, whichever listing the veto reads.
+  const controlOpening = beforeControl.at(-1)
   const snapAfterCtl = settledListing(
     rec.snapshots.filter(s => s.seq > benignControl.seq && s.seq < variant.seq),
     'first_non_empty_else_last',
   )
   const snapAfterProbe = settledListing(
     rec.snapshots.filter(s => s.seq > variant.seq),
-    'last_settled',
+    'strongest_witness_else_last',
   )
-  if (!snapBefore || !snapAfterCtl || !snapAfterProbe) {
+  if (!snapBefore || !controlOpening || !snapAfterCtl || !snapAfterProbe) {
     const why =
       'Call kovo.mint("fsSnapshot") before the benignControl slot, between benignControl and variant, and after variant.'
     const path = normalizePathTemplate(variant.path)
@@ -410,13 +439,13 @@ function writeModeCustody(
   }
   // Upload-then-process rounds: each bound arm is the last stage of its chain, opened by the listing before it. A request
   // after a bound arm is no stage (the kernel admits only exact variant replicas there); unequal chains stay single.
-  const controlChain = chainEndingAt(state, snapBefore, benignControl)
+  const controlChain = chainEndingAt(state, controlOpening, benignControl)
   const variantChain = chainEndingAt(state, snapAfterCtl, variant)
   const staged = controlChain.length > 1 && controlChain.length === variantChain.length
   const stages = staged ? [...controlChain, ...variantChain] : [benignControl, variant]
   const seal = (x: RecordedRoundExchange) => sealRoundExchange(core, state, x)
   const { runId } = core
-  const attestSnap = ({ seq, entries }: (typeof rec.snapshots)[number]) =>
+  const attestSnap = ({ seq, entries }: DropListing) =>
     attestFileBoundaryDirSnapshot({ runId, dir: rec.dir, seq, entries })
   const custody: FileBoundaryInput = {
     mode,
