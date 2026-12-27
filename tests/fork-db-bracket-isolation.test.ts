@@ -337,7 +337,13 @@ async function checkout(...answers: Answer[]) {
       onCounter: name => void counters.push(name),
     },
     {
-      ...{ explore: false, round: 1, mints: new Map(), fork: newSharedRoundForkLedger() },
+      ...{
+        explore: false,
+        round: 1,
+        mints: new Map(),
+        oobMints: [],
+        fork: newSharedRoundForkLedger(),
+      },
       ...{ signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
     },
   )

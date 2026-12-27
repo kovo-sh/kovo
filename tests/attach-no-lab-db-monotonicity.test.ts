@@ -46,7 +46,7 @@ function roundsOn(t: TestContext, topology: ShimTopology) {
     signal: t.signal,
     clock: new ProveRoundClock(liveHostRuntime),
     explore: false,
-    ...{ round: 1 as const, mints: new Map(), fork: newSharedRoundForkLedger() },
+    ...{ round: 1 as const, mints: new Map(), oobMints: [], fork: newSharedRoundForkLedger() },
   })
   return {
     stack,

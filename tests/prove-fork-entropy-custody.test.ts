@@ -262,12 +262,23 @@ describe('a round that needs a host-bound sensor', () => {
 
   it('needs an independent boot, as Round 2 always does', () => {
     const fork = { boot: 'by_need' } as const
-    assert.deepEqual(forkNeedOf({ round: 1, mints: mints('victimCanary'), fork }), FRESH)
+    assert.deepEqual(
+      forkNeedOf({ round: 1, mints: mints('victimCanary'), oobMints: [], fork }),
+      FRESH,
+    )
     for (const kind of ['fsSentinel', 'blindExecChallenge'] as const)
-      assert.deepEqual(forkNeedOf({ round: 1, mints: mints(kind), fork }), HOST_BOUND)
+      assert.deepEqual(forkNeedOf({ round: 1, mints: mints(kind), oobMints: [], fork }), HOST_BOUND)
     const replay = { boot: 'independent_only' } as const
-    assert.deepEqual(forkNeedOf({ round: 1, mints: new Map(), fork: replay }), HOST_BOUND)
-    assert.deepEqual(forkNeedOf({ round: 2, mints: new Map(), fork }), ROUND_TWO)
+    assert.deepEqual(
+      forkNeedOf({ round: 1, mints: new Map(), oobMints: [], fork: replay }),
+      HOST_BOUND,
+    )
+    // An explicit `kovo.fork()` round that minted an `oobCanary`: the auto-fork route never sees it.
+    assert.deepEqual(
+      forkNeedOf({ round: 1, mints: new Map(), oobMints: [{} as never], fork }),
+      HOST_BOUND,
+    )
+    assert.deepEqual(forkNeedOf({ round: 2, mints: new Map(), oobMints: [], fork }), ROUND_TWO)
   })
 
   it('no sensor is assumed to see into a guest, declared or not', () => {

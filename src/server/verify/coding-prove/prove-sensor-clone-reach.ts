@@ -54,14 +54,17 @@ function mintSensorOf(kind: RoundMintKind): RoundSensor | null {
 }
 
 /** The round facts a {@link ForkNeed} is derived from. */
-export type ForkNeedRound = Pick<RoundState, 'round' | 'mints'> & {
+export type ForkNeedRound = Pick<RoundState, 'round' | 'mints' | 'oobMints'> & {
   readonly fork: Pick<RoundState['fork'], 'boot'>
 }
 
-/** What the round needs of its fork now; a later mint may raise it, nothing lowers it. */
-export function forkNeedOf({ round, mints, fork }: ForkNeedRound): ForkNeed {
+/**
+ * What the round needs of its fork now; a later mint may raise it, nothing lowers it. An `oobCanary` keeps a round off the
+ * auto-fork, but an explicit `kovo.fork()` still checks one out: no clone serves it.
+ */
+export function forkNeedOf({ round, mints, oobMints, fork }: ForkNeedRound): ForkNeed {
   if (round === 2) return { kind: 'independent_boot', why: 'round_two' }
-  return fork.boot === 'independent_only' || mintsNeedHost(mints)
+  return fork.boot === 'independent_only' || oobMints.length > 0 || mintsNeedHost(mints)
     ? { kind: 'independent_boot', why: 'host_bound_sensor_or_fs_sentinel' }
     : { kind: 'fresh_state' }
 }
