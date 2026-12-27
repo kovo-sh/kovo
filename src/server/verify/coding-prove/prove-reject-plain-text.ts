@@ -156,15 +156,12 @@ function tenancyTopologyHint(f: TenancyTopologyGapFacts): PlainRejectHint | null
   }
 }
 
-const MINT_FREE_LANES: Readonly<Record<MintFreeWriteMissFacts['lane'], string>> = {
-  db_row_diff: 'the database row diff around it',
-  causal_transition: "the owner's reads around it",
-}
-
 function mintFreeWriteMissHint(f: MintFreeWriteMissFacts): PlainRejectHint {
+  const judgedOn =
+    f.lane === 'db_row_diff' ? 'the database row diff around it' : "the owner's reads around it"
   return {
     diagnosis:
-      `The probe (step ${f.probeStep}) carries no mutation canary, so the host judged it on ${MINT_FREE_LANES[f.lane]}, ` +
+      `The probe (step ${f.probeStep}) carries no mutation canary, so the host judged it on ${judgedOn}, ` +
       `and that missed: ${f.reason}. A numeric, enum or command body needs no kovo.mint('mutationCanary'); this miss is ` +
       `what kept it unconfirmed. Host detail: ${f.detail}`,
     exampleId: null,

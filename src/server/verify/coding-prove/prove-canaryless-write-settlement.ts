@@ -267,8 +267,7 @@ export function mintFreeWriteMissOf(
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange,
 ): MintFreeWriteMissFacts {
-  const reason =
-    miss.facts?.kind === 'causal_transition_gap' ? miss.facts.reason : miss.reasonCode
+  const reason = miss.facts?.kind === 'causal_transition_gap' ? miss.facts.reason : miss.reasonCode
   return {
     kind: 'mint_free_write_miss',
     lane,

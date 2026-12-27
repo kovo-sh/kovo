@@ -180,7 +180,9 @@ export function standingTenancyResult(
 ): RoundExecutionResult {
   const reason = HOST_CODES.has(code) ? code : machineCode('tenancy_canary_rejected', code)
   const missed =
-    miss === null ? '' : `judged with no mint on ${miss.lane}, missed ${miss.reason}: ${miss.detail}; `
+    miss === null
+      ? ''
+      : `judged with no mint on ${miss.lane}, missed ${miss.reason}: ${miss.detail}; `
   const result = rejectedSettlement(pathTemplate, reason, `${code}: ${missed}${EVIDENCE_LINE}`)
   if (code !== 'missing_after_readback') return result
   const unsat = missingControlUnsat(code, ['persistence_readback'], [probe.exchangeId])

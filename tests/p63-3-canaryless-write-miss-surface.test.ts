@@ -33,22 +33,26 @@ const PERSONAS = ['alice', 'bob', 'carol'].map((handle): LoopbackPersona => ({
 /** Orders with a numeric `amount`; with no lab DB, only the owner's reads can witness a write. */
 async function proveOnReads(t: TestContext, write: string) {
   const orders = new Map<string, { id: string; tenant: string; title: string; amount: number }>()
-  const origin = await startJsonFixture(t, PERSONAS, ({ actor, method, url, json }): FixtureReply => {
-    if (actor === null) return [401, { error: 'unauthorized' }]
-    const tenant = `tenant-${actor}`
-    if (method === 'POST') {
-      const made = { id: randomUUID(), tenant, title: String(json['title']), amount: 10 }
-      orders.set(made.id, made)
-      return [201, made]
-    }
-    const order = orders.get(url.pathname.split('/').pop()!)
-    if (order === undefined) return [404, { error: 'not_found' }]
-    if (order.tenant !== tenant && (method === 'GET' || actor === 'carol'))
-      return [403, { error: 'forbidden' }]
-    if (method === 'GET') return [200, order]
-    if (typeof json['amount'] === 'number') order.amount = json['amount']
-    return [200, { ok: true }]
-  })
+  const origin = await startJsonFixture(
+    t,
+    PERSONAS,
+    ({ actor, method, url, json }): FixtureReply => {
+      if (actor === null) return [401, { error: 'unauthorized' }]
+      const tenant = `tenant-${actor}`
+      if (method === 'POST') {
+        const made = { id: randomUUID(), tenant, title: String(json['title']), amount: 10 }
+        orders.set(made.id, made)
+        return [201, made]
+      }
+      const order = orders.get(url.pathname.split('/').pop()!)
+      if (order === undefined) return [404, { error: 'not_found' }]
+      if (order.tenant !== tenant && (method === 'GET' || actor === 'carol'))
+        return [403, { error: 'forbidden' }]
+      if (method === 'GET') return [200, order]
+      if (typeof json['amount'] === 'number') order.amount = json['amount']
+      return [200, { ok: true }]
+    },
+  )
   const { host, counters } = loopbackProveHost(t, origin, PERSONAS)
   const script = [CREATED, readAs('beforeRead'), write, readAs('afterRead')].join('\n')
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })
