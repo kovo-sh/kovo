@@ -17,6 +17,7 @@ import {
   evaluateForcedSessionInvalidation,
   type ForcedSessionInvalidationInput,
 } from '../src/server/kernel/oracles/protocol-state-reauth.ts'
+import { wireResponseContinuedFrom } from '../src/server/kernel/support/wire-continuity.ts'
 
 const CASE_ID = 'r305-fsi-noise-masked-session-end-e6cb51bf5ea9-fp'
 const ENDED = 'forced_session_invalidation_control_session_ended'
@@ -62,6 +63,16 @@ test('TP twin: a live page read twice that repeats every value, or whose feed on
   ) as ForcedSessionInvalidationInput
   const v = evaluateForcedSessionInvalidation(grown)
   assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+})
+
+test('TP twin: the replay continues two reads that repeat beside a growing feed, not beside a moving value', () => {
+  const read = (response: unknown) => ({ response, responseText: JSON.stringify(response) })
+  const page = (seen: number, ...ids: number[]) =>
+    read({ viewer: 'Ada', seen, feed: ids.map(id => ({ id })) })
+  const [first, second] = [page(1, 1), page(1, 2, 1)]
+  const baseline = { kind: 'repeated', first, second } as const
+  assert.equal(wireResponseContinuedFrom(baseline, page(1, 3, 2, 1)), true)
+  assert.equal(wireResponseContinuedFrom(baseline, page(2, 3, 2, 1)), false)
 })
 
 test('family r305_ck_noise_masked_session_end: every mutant of a confirming round rejects', () => {
