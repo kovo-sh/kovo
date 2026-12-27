@@ -65,7 +65,13 @@ const WRITE = `${setup('httpsUrl')}
   kovo.bind({ beforeRead: before, probe, afterRead: after });
 `
 
-async function run(t: TestContext, twin: Twin, mode: 'read' | 'write', script: string, esc: string) {
+async function run(
+  t: TestContext,
+  twin: Twin,
+  mode: 'read' | 'write',
+  script: string,
+  esc: string,
+) {
   const target = await startApp(t, twin, esc)
   const rt = await createSeamScanRuntime({ target, personas: PERSONAS })
   t.after(() => rt.dispose())
@@ -89,10 +95,7 @@ describe('a JSON-escaped URL mint is on the wire', () => {
     )
   })
   it('write: the owner readback shows the escaped mutation mint; a no-op write never does', async t => {
-    assert.match(
-      await run(t, 'vulnerable', 'write', WRITE, ESCAPES.slash),
-      /^effect_policy_open/,
-    )
+    assert.match(await run(t, 'vulnerable', 'write', WRITE, ESCAPES.slash), /^effect_policy_open/)
     assert.match(
       await run(t, 'noop', 'write', WRITE, ESCAPES.slash),
       /mutation_canary_not_in_bound_object/,

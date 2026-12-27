@@ -27,7 +27,8 @@ async function startApp(t: TestContext, anon: AnonAnswer) {
     const json = (v: unknown, status = 200) => send('application/json', JSON.stringify(v), status)
     const url = req.url ?? '/'
     const who = Object.entries(TOKENS).find(([, tok]) => tok === req.headers['x-session'])?.[0]
-    if (url === '/api/orders') return who ? json({ orders: who === 'bob' ? [order] : [] }) : json({}, 401)
+    if (url === '/api/orders')
+      return who ? json({ orders: who === 'bob' ? [order] : [] }) : json({}, 401)
     if (url !== `/api/orders/${order.id}`) return json({ error: 'none' }, 404)
     if (who) return json({ ...order, viewer: who })
     switch (anon) {

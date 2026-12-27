@@ -161,7 +161,9 @@ describe('secondary_fk_write settles from explicit bindings only', () => {
 
   it('a served write with no minted value, or a readback that never shows it, is no open lead', async () => {
     const { prove } = await harness()
-    const unminted = await prove(SECONDARY_FK_SCRIPT.replace("kovo.mint('mutationCanary')", "'plain'"))
+    const unminted = await prove(
+      SECONDARY_FK_SCRIPT.replace("kovo.mint('mutationCanary')", "'plain'"),
+    )
     assert.equal(unminted.reasonCode, 'missing_mutation_canary', JSON.stringify(unminted))
     const elsewhere = await prove(
       SECONDARY_FK_SCRIPT.replace(
