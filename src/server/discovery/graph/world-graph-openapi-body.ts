@@ -9,6 +9,7 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   asRecord,
+  type Located,
   type RefResolver,
   type SpecDocument,
   wireName,
@@ -110,13 +111,17 @@ function swaggerConsumes(
   return declared.length > 0 ? declared : ['application/json']
 }
 
-/** Request bodies of `op`, which `doc` declares; `root` is the entry document (its `consumes` is the default). */
+/**
+ * Request bodies of `operation`: its `requestBody`, and every Swagger 2 `in: body` entry of `parameters` (its effective
+ * list, path item's included). `root` is the entry document (its `consumes` is the default).
+ */
 export function declaredOperationBodies(
   refs: RefResolver,
   root: Record<string, unknown>,
-  doc: SpecDocument,
-  op: Record<string, unknown>,
+  operation: Located,
+  parameters: readonly Located[],
 ): readonly DeclaredOperationBodyMedia[] {
+  const { doc, node: op } = operation
   const out: DeclaredOperationBodyMedia[] = []
   const add = (location: BodyParamLocation, at: SpecDocument, schema: unknown): void => {
     for (const shape of declaredBodyShapes(refs, at, schema)) out.push({ location, shape })
@@ -125,9 +130,8 @@ export function declaredOperationBodies(
   for (const [mediaType, media] of Object.entries(asRecord(body?.node.content) ?? {})) {
     if (body) add(bodyParamLocationOfMediaType(mediaType), body.doc, asRecord(media)?.schema)
   }
-  for (const item of Array.isArray(op.parameters) ? op.parameters : []) {
-    const param = refs.resolve(doc, item)
-    if (param?.node.in !== 'body') continue
+  for (const param of parameters) {
+    if (param.node.in !== 'body') continue
     const locations = new Set(swaggerConsumes(root, op).map(bodyParamLocationOfMediaType))
     for (const location of locations) add(location, param.doc, param.node.schema)
   }

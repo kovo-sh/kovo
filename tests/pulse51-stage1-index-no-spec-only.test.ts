@@ -84,6 +84,7 @@ async function seed(
     text,
     routes: rows.filter(r => r.kind === 'route'),
     specs: rows.filter(r => r.kind === 'spec'),
+    planeRows: planeOpenapiRoutesOf(plane),
     planeOps: planeOpenapiRoutesOf(plane).map(r => r.opKey),
     counts: [
       counters['surface.structural_index.routes'],
@@ -152,6 +153,44 @@ describe('structural index over runtime route rows', () => {
     const got = await seed(SPECLESS, rows)
     assert.deepEqual(got.counts, [1, 1])
     assert.deepEqual(got.planeOps, ['http:GET /items'])
+  })
+})
+
+describe('structural index over placed repo routes', () => {
+  const multiServer = (paths: Readonly<Record<string, unknown>>): string =>
+    JSON.stringify({ openapi: '3.0.0', servers: [{ url: '/v1' }, { url: '/v2' }], paths })
+
+  it('lists a repo operation on every server, exactly as openapi-routes.jsonl does', async () => {
+    const spec = multiServer({ '/items': { get: {} } })
+    const got = await seed(
+      { 'openapi.json': spec },
+      servedRows(specOf('/v2', { '/items': ['get'] })),
+    )
+    assert.deepEqual(
+      got.routes.map(r => [r.opKey, r.declaredAt]),
+      [
+        ['http:GET /v1/items', 'openapi.json:1'],
+        ['http:GET /v2/items', 'openapi.json:1'],
+      ],
+      'the served copy of a placed route is not a second row',
+    )
+    assert.deepEqual(got.planeOps.sort(), ['http:GET /v1/items', 'http:GET /v2/items'])
+    assert.deepEqual(got.counts, [2, 1])
+  })
+
+  it('two minified keys placed on one route are one row holding both parameter sets', async () => {
+    const op = (name: string) => ({ get: { parameters: [{ in: 'query', name }] } })
+    const spec = multiServer({ '/items': op('page'), '/v2/items': op('owner') })
+    const got = await seed({ 'openapi.json': spec }, [])
+    const shared = got.routes.filter(r => r.opKey === 'http:GET /v2/items')
+    assert.deepEqual(
+      shared.map(r => r.params.map(p => p.name).sort()),
+      [['owner', 'page']],
+    )
+    assert.deepEqual(
+      got.planeRows.map(r => [r.opKey, r.paramSlots]).sort(),
+      got.routes.map(r => [r.opKey, r.params]).sort(),
+    )
   })
 })
 

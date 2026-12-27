@@ -126,6 +126,76 @@ describe('declared request bodies', () => {
       { name: 'id', location: 'xml' },
     ])
   })
+
+  const swagger2 = (pathItem: Record<string, unknown>) => ({
+    swagger: '2.0',
+    paths: { '/x/{id}': pathItem },
+  })
+  const bodyParam = (name: string, schema: unknown) => ({ in: 'body', name, schema })
+
+  test('a Swagger 2 body declared on the path item reaches every operation', () => {
+    const parameters = [bodyParam('payload', objectOf('ownerId')), { in: 'path', name: 'id' }]
+    const { operations } = readDeclaredSpecDocument(
+      swagger2({ parameters, post: {}, put: { parameters: [{ in: 'query', name: 'dry' }] } }),
+      single,
+    )
+    const shape = { kind: 'object', keys: ['ownerId'], complete: true }
+    assert.deepEqual(
+      operations.map(o => [o.method, o.bodies, o.params.map(p => p.name)]),
+      [
+        ['POST', [{ location: 'json', shape }], ['id']],
+        ['PUT', [{ location: 'json', shape }], ['id', 'dry']],
+      ],
+    )
+  })
+
+  test('an unreadable path-item body is counted, never dropped', () => {
+    const parameters = [bodyParam('payload', { $ref: '#/missing' })]
+    const read = readDeclaredSpecDocument(swagger2({ parameters, post: {} }), single)
+    assert.equal(read.incompleteBodies, 1)
+  })
+
+  test('an operation parameter replaces its path-item twin, each read against its own file', () => {
+    // Both files spell `#/definitions/Payload`: only the declaring document tells the two apart.
+    const files: Record<string, unknown> = {
+      'item.json': {
+        definitions: { Payload: objectOf('fromItem') },
+        parameters: [
+          bodyParam('payload', { $ref: '#/definitions/Payload' }),
+          { in: 'path', name: 'id' },
+          { in: 'query', name: 'id' },
+        ],
+        get: {},
+        post: { $ref: 'op.json#/post' },
+      },
+      'op.json': {
+        definitions: { Payload: objectOf('fromOperation') },
+        // A body is replaced whatever its name; `path` id is replaced, `query` id is another parameter.
+        post: {
+          parameters: [
+            bodyParam('other', { $ref: '#/definitions/Payload' }),
+            { in: 'path', name: 'id' },
+          ],
+        },
+      },
+    }
+    const { operations, unresolvedPathRefs } = readDeclaredSpecDocument(
+      swagger2({ $ref: 'item.json' }),
+      { kind: 'repo_file', path: 'swagger.json', load: path => files[path] ?? null },
+    )
+    assert.equal(unresolvedPathRefs, 0)
+    assert.deepEqual(
+      operations.map(o => [o.method, declaredBodySlots(o.bodies).map(s => s.name)]),
+      [
+        ['GET', ['fromItem']],
+        ['POST', ['fromOperation']],
+      ],
+    )
+    assert.deepEqual(operations[1]?.params.map(p => `${p.location}:${p.name}`).sort(), [
+      'path:id',
+      'query:id',
+    ])
+  })
 })
 
 describe('declared server mounts', () => {
