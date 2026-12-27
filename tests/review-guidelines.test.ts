@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 import { validateCorpusCase } from '../scripts/add-parity-pin.mts'
 import { buildReviewerPrompt } from '../scripts/lib/kernel-review-prompts.mts'
+import { TEST_ASSERTION_DILUTION_RULE_TEXT } from '../scripts/lib/opus-review-rules.mts'
 import {
   NET_DELETION_SAFE_HARBOR_TEXT,
   OVER_VETO_SCOPE_DIRS,
@@ -16,7 +17,6 @@ import {
 } from '../scripts/lib/seam-rules-contract.mts'
 import {
   REVIEW_CONTRACT_VERSION,
-  TEST_ASSERTION_DILUTION_RULE_TEXT,
   buildPrompt,
   parseReviewOutput,
   // @ts-expect-error untyped script module
