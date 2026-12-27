@@ -57,8 +57,8 @@ import { assertNever, blameVerdict, faultOutcome, foldInfraVerdict, gateResultOu
   from './lib/merge-infra-verdict.mts'
 import { createRunState } from './lib/merge-batch-run-state.mts'
 import { settlePreflightViolation } from './lib/merge-batch-preflight-review.mts'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { readRedLock } from './lib/main-red-lock-ownership.mts'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createRedWaiver, isWaivedRedLock } from './lib/merge-batch-red-waiver.mts'
 import { clearProvenRedLock } from './lib/main-red-lock-proof.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
@@ -67,7 +67,7 @@ import { pathToFileURL } from 'node:url'
 import { loadPoolConfig, probePool, runRemoteJob } from './pool-scheduler.mjs'
 import { createPoolBusy, POOL_HAS_ROOM } from './lib/merge-train-pool-busy.mts'
 import { verifyPremergeReview } from './lib/merge-train-git-facts.mts'
-import { claimableTickets, criticalClaimable, dequeueReadyBatch, describeRedLock } from './lib/merge-train-queue.mjs'
+import { claimableTickets, criticalClaimable, dequeueReadyBatch } from './lib/merge-train-queue.mjs'
 import { queuePath, readQueue, withQueue } from './lib/merge-train-queue-store.mts'
 import { applyBatchResults, markFailed, markLanded, releaseClaims } from './lib/merge-train-settlement.mts'
 import { rebaseConflictSiblings } from './lib/merge-train-sibling-rebase.mts'
@@ -119,6 +119,7 @@ import { findUnlandedUpstreams, formatUnlandedUpstream } from './lib/unlanded-up
 import { blameBranchDefect } from './lib/merge-batch-defect-blame.mts'
 import { defaultBisectHosts, defaultSoloFanoutHosts, localGateState, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
 export { DEFAULT_GATE_CMD, USAGE, buildReusable, fastForward, formatTable, parseArgs, runPostLandingHooks }
+export { isWaivedRedLock, snapshotRedLock } from './lib/merge-batch-red-waiver.mts'
 // Default gate + its pool placement: lib/merge-batch-default-gate.mts (re-exported: one public surface).
 export { HEADLESS_RESCUE_MIN_RATIO, REMOTE_UNREACHABLE, defaultBisectHosts, defaultSoloFanoutHosts, makeDefaultGate,
   localGateState, pickBisectNodes, pickPoolHost, pickSoloFanoutNodes, placeHeadlessRescue, releasePoolLease,
@@ -160,21 +161,6 @@ export function defaultKernelReview({ worktree, base }, cli = TRAIN_KERNEL_REVIE
 /** Solo fan-out pool picker. Injected gates (tests) never probe the real pool unless a picker is injected too. */
 const soloHostPicker = (deps, remoteGate) => deps.pickSoloFanoutHosts
   || (deps.gate || process.env.KOVO_MERGE_BATCH_GATE_CMD || remoteGate === 'off' ? async () => null : defaultSoloFanoutHosts)
-
-/** Snapshot of an existing red lock (inode + exact content), or null when absent / unreadable. */
-export function snapshotRedLock(lockFile) {
-  try {
-    const st = statSync(lockFile, { bigint: true })
-    return { ino: st.ino.toString(), content: readFileSync(lockFile, 'utf8') }
-  } catch { return null }
-}
-
-/** BH20-02: a --clear-red-lock waiver covers ONLY the exact lock observed at preflight; a new/rewritten lock is not waived. */
-export function isWaivedRedLock(lockFile, waived) {
-  if (!waived) return false
-  const cur = snapshotRedLock(lockFile)
-  return !!cur && cur.ino === waived.ino && cur.content === waived.content
-}
 
 export { MERGE_HOOK_ENV_KEYS } // one list: lib/merge-batch-ticket-landing.mts
 /** Resolve the push (`push`: the run's own flag) and the farm-sync opt-in once, then delete them so no gate / child test inherits them. */
@@ -279,34 +265,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
 
   // --- Step 1: preflight ------------------------------------------------------------------------
   const lockFile = join(opts.stateDir, 'main-red.lock')
-  const redWhy = () => describeRedLock(lockFile) // reason + structured failed_jobs / failed_tests
-  const blockRed = (group, ctx) => {
-    const note = `${ctx} (${redWhy()}); ${opts.base} not moved — fix base and re-run with --clear-red-lock`
-    for (const b of group) set(b.name, 'BLOCKED_RED_MAIN', b.sha, note)
-  }
-  // BH20-02: --clear-red-lock waives only this exact snapshot (null when no lock existed: any later lock blocks).
-  const waivedRedLock = opts.clearRedLock ? snapshotRedLock(lockFile) : null
-  // --clear-red-lock-if: the caller (red-revert) validated one lock id (main-red-lock-ownership.mts): a same-writer
-  // rewrite keeps the id and stays waived; any other / no lock is never waived.
-  const seenId = opts.clearRedLockIf ? readRedLock(lockFile)?.token ?? null : null
-  /** The waiver in force now: the preflight snapshot, or the on-disk lock while it still carries the validated id. */
-  const waiverNow = () => {
-    if (!opts.clearRedLockIf) return waivedRedLock
-    const cur = readRedLock(lockFile)
-    return cur && cur.token === opts.clearRedLockIf ? { ino: cur.ino, content: cur.text } : null
-  }
-  if (opts.clearRedLockIf && seenId !== opts.clearRedLockIf) {
-    const lock = seenId ? `foreign main-red.lock id=${seenId.slice(0, 12)} (${redWhy()})` : 'no main-red.lock'
-    const note = `--clear-red-lock-if ${opts.clearRedLockIf.slice(0, 12)}: ${lock} is not the validated lock; ` +
-      `lock kept, ${opts.base} not moved`
-    for (const n of state.order) set(n, 'BLOCKED_RED_MAIN', '', note)
-    return summary()
-  }
-  if (existsSync(lockFile) && !opts.clearRedLock && !opts.clearRedLockIf) {
-    const why = redWhy()
-    for (const n of state.order) set(n, 'BLOCKED_RED_MAIN', '', `main is locked red (${why}); fix base and re-run with --clear-red-lock`)
-    return summary()
-  }
+  const { blockRed, waivedRedLock, waiverNow, refuseEarly } = createRedWaiver({ state, opts, lockFile, set, summary })
+  const refused = refuseEarly()
+  if (refused) return refused
   const startBase = revParse(repo, opts.base)
   if (!startBase) throw new Error(`base ref '${opts.base}' does not resolve to a commit`)
   // Superseded-content reverts (stale-revert-guard.mts) and code of an unlanded upstream (unlanded-upstream-guard.mts):
