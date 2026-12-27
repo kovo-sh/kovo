@@ -51,6 +51,8 @@ export type RaceShapeGap =
   | { readonly kind: 'fresh_state_unbound'; readonly gap: string }
   | { readonly kind: 'witness_unbound'; readonly gap: string }
   | { readonly kind: 'param_malformed'; readonly gap: string }
+  /** A twin's `after` readback and its settled tail re-read disagree: a lagging replica or an async commit. */
+  | { readonly kind: 'after_read_unsettled'; readonly gap: string }
 
 export type RaceShape =
   | {
@@ -336,23 +338,87 @@ function numberLeavesOf(json: unknown): ReadonlyMap<string, NumberLeaf> {
   return out
 }
 
+/** Whether two reads of one surface serve exactly the same numbers at the same paths (no tolerance). */
+function sameNumbers(a: unknown, b: unknown): boolean {
+  const [x, y] = [numberLeavesOf(a), numberLeavesOf(b)]
+  return x.size === y.size && [...x].every(([key, leaf]) => y.get(key)?.value === leaf.value)
+}
+
 /**
  * The conserved-state path of a host-run race that named none: the ONE number the serial twin's arms moved between its
- * own readbacks. None or several read as no path (the host never picks among candidates), so the kernel refuses the
- * round as `missing_state_readback`.
+ * own readbacks. None or several read as no path (the host never picks among candidates), and so does an `after` its
+ * settled tail re-read (`afterConfirm`) disagrees with, so the host never derives a path from an unsettled read.
  */
 export function movedStatePathOf(state: RoundState): readonly string[] {
   const serial = roundTwinsOf(state.proveCalls)?.runs.find(r => r.role === 'serial')
   if (serial === undefined) return []
-  const read = (id: string): ReadonlyMap<string, NumberLeaf> =>
-    numberLeavesOf(state.exchanges.find(e => e.exchangeId === id)?.responseJson)
-  const after = read(serial.after)
-  const moved = [...read(serial.before)].flatMap(([key, { path, value }]) => {
+  const read = (id: string): unknown => state.exchanges.find(e => e.exchangeId === id)?.responseJson
+  if (serial.afterConfirm !== null && !sameNumbers(read(serial.after), read(serial.afterConfirm)))
+    return []
+  const after = numberLeavesOf(read(serial.after))
+  const moved = [...numberLeavesOf(read(serial.before))].flatMap(([key, { path, value }]) => {
     const settled = after.get(key)
     return settled === undefined || settled.value === value ? [] : [path]
   })
   return moved.length === 1 ? moved[0]! : []
 }
+
+/** A twin's settled tail re-read; `unrecorded`: its twin run names one the round holds no exchange of. */
+type SettledTail =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unrecorded'; readonly exchangeId: string }
+  | { readonly kind: 'read'; readonly exchange: RecordedRoundExchange }
+
+/**
+ * The settled tail of one `after` readback: its host twin run's `afterConfirm`, else (script-tagged twins) the next
+ * role-tagged exchange when it is an `afterRead` repeating the same read. Any other tagged exchange belongs to the next
+ * twin or to another surface, so it confirms nothing.
+ */
+function settledTailOf(state: RoundState, after: RecordedRoundExchange): SettledTail {
+  const xs = state.exchanges
+  const run = roundTwinsOf(state.proveCalls)?.runs.find(r => r.after === after.exchangeId)
+  if (run !== undefined) {
+    const id = run.afterConfirm
+    if (id === null) return { kind: 'none' }
+    const exchange = xs.find(e => e.exchangeId === id)
+    return exchange ? { kind: 'read', exchange } : { kind: 'unrecorded', exchangeId: id }
+  }
+  const next = xs.find(e => e.seq > after.seq && e.roleTag !== undefined)
+  const repeats =
+    next?.roleTag === 'afterRead' &&
+    next.origin === after.origin &&
+    next.method === after.method &&
+    next.pathAndQuery === after.pathAndQuery &&
+    next.actorPersona === after.actorPersona
+  return repeats ? { kind: 'read', exchange: next } : { kind: 'none' }
+}
+
+/** Why `side`'s `after` readback is unsettled (`null`: its settled tail agrees, or it has none). */
+function unsettledAfterOf(
+  state: RoundState,
+  side: 'parallel' | 'serial',
+  after: RecordedRoundExchange | undefined,
+): string | null {
+  if (after === undefined) return null
+  const tail = settledTailOf(state, after)
+  switch (tail.kind) {
+    case 'none':
+      return null
+    case 'unrecorded':
+      return `the ${side} twin's settled tail re-read ${tail.exchangeId} was not recorded`
+    case 'read':
+      return sameNumbers(after.responseJson, tail.exchange.responseJson)
+        ? null
+        : `the ${side} twin's after readback ${after.exchangeId} and its re-read ` +
+            `${tail.exchange.exchangeId} serve different numbers`
+    default:
+      return assertNever(tail)
+  }
+}
+
+const SETTLED_READ_FIX =
+  'a lagging replica or an async commit is no race effect: read back a surface whose numbers have settled once the ' +
+  'probe has answered and change only with the raced operation'
 
 /** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */
 export function shapeSerialTwinRace(
@@ -401,6 +467,12 @@ export function shapeSerialTwinRace(
   })
   if (unbound.length > 0)
     return { kind: 'fresh_state_unbound', gap: `${unbound.join('; ')}: ${FRESH_STATE_FIX}` }
+  const unsettled = [
+    unsettledAfterOf(state, 'parallel', p.after),
+    unsettledAfterOf(state, 'serial', s.after),
+  ].filter(why => why !== null)
+  if (unsettled.length > 0)
+    return { kind: 'after_read_unsettled', gap: `${unsettled.join('; ')}: ${SETTLED_READ_FIX}` }
   const request = serialTwinRaceCustodyRequest({
     transcript,
     batchId: `${core.runId}:r${state.round}:race`,

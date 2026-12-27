@@ -346,6 +346,9 @@ export function raceOutcome(r: RaceShape): ShapeOutcome {
       return { gap: r.gap, reasonCode: 'race_burst_missing', subGap: null }
     case 'fresh_state_unbound':
       return { gap: r.gap, reasonCode: 'race_fresh_state_unbound', subGap: null }
+    case 'after_read_unsettled':
+      // The live conservation kernel's code for the same twins' settled tail (`reject-codes/conservation.ts`).
+      return { gap: r.gap, reasonCode: 'after_read_unsettled', subGap: null }
     case 'witness_unbound':
       return { gap: r.gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
     case 'param_malformed': {
