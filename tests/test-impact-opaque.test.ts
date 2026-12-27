@@ -4,14 +4,22 @@
  * an opaque repo wildcard), the reviewed dynamic-import registry narrows run-static-checks (to the gate registry's
  * static_check sites) / serve edges, and the real
  * selector CLI keeps a non-kernel fixture edit on the spine (live-repo bounds: test-impact-kernel-closure.test.ts).
+ * Also `.test.mjs` files (scripts/lib/mjs-suite-shards.mts): every one belongs to exactly one shard, one that fails, crashes
+ * or runs no case fails it, and a change to one or to anything it imports selects its shard.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import {
+  MJS_SHARD_COUNT,
+  mjsShardIndex,
+  mjsSuites,
+  mjsSuitesOfShard,
+} from '../scripts/lib/mjs-suite-shards.mts'
 import { buildImportGraph } from '../scripts/lib/test-impact-graph.ts'
 import {
   directObserverTests,
@@ -19,6 +27,7 @@ import {
   type ReachScope,
 } from '../scripts/lib/test-impact-opaque.mts'
 import { resolveUrlAndBarrelEdges } from '../scripts/lib/test-impact-url-barrel.mts'
+import { assertMjsSuitePassed, runMjsSuite } from './helpers/mjs-suite-run.ts'
 import { ALWAYS_ON, makeFixture, T, write } from './helpers/test-impact-fixture.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -208,5 +217,71 @@ test('real process: the selector CLI keeps a non-kernel edit on the spine and a 
     out.opaqueTests.includes('tests/launch.test.ts'),
     false,
     'a mkdtemp(tmpdir()) loader is external',
+  )
+})
+
+const shardFile = (k: number) => `tests/mjs-suites-shard-${k}.test.ts`
+
+test('the shard files are exactly 0..count-1, and together own every file once', () => {
+  const present = readdirSync(import.meta.dirname).flatMap(f => mjsShardIndex(`tests/${f}`) ?? [])
+  const all = Array.from({ length: MJS_SHARD_COUNT }, (_, k) => k)
+  assert.deepEqual(
+    present.toSorted((a, b) => a - b),
+    all,
+  )
+  const owned = all.map(k => mjsSuitesOfShard(ROOT, shardFile(k)))
+  assert.ok(owned.every(files => files.length > 0))
+  assert.deepEqual(owned.flat().sort(), mjsSuites(ROOT))
+  assert.deepEqual(mjsSuitesOfShard(ROOT, 'tests/test-impact-opaque.test.ts'), [])
+})
+
+test('the test selector reaches a shard from its files and from what they import', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mjs-graph-'))
+  try {
+    mkdirSync(join(root, 'tests'))
+    mkdirSync(join(root, 'src'))
+    writeFileSync(join(root, 'src/dep.ts'), 'export const x = 1\n')
+    writeFileSync(join(root, 'tests/a.test.mjs'), "import { x } from '../src/dep.ts'\nx\n")
+    const shards = Array.from({ length: MJS_SHARD_COUNT }, (_, k) => shardFile(k))
+    for (const f of shards) writeFileSync(join(root, f), '')
+    const { forward } = buildImportGraph(root, shards)
+    const owner = shards.filter(f => forward.get(f)?.get('tests/a.test.mjs') === 'import')
+    assert.equal(owner.length, 1)
+    assert.equal(forward.get('tests/a.test.mjs')?.get('src/dep.ts'), 'import')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a new file is found and fails its shard when it fails, crashes or runs nothing', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'mjs-suites-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'tests/deep/er'), { recursive: true })
+  const head = "import { test } from 'node:test'\n"
+  const files = {
+    'tests/crash.test.mjs': "throw new Error('boom')\n",
+    'tests/deep/er/red.test.mjs': `${head}test('x', () => { throw new Error('red') })\n`,
+    'tests/empty.test.mjs': head,
+    'tests/green.test.mjs': `${head}test('x', () => {})\n`,
+    'tests/skipped.test.mjs': `${head}test('x', { skip: true }, () => {})\n`,
+  }
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(root, file), text)
+  assert.deepEqual(mjsSuites(root), Object.keys(files).sort())
+  const failed: string[] = []
+  await Promise.all(
+    mjsSuites(root).map(async file => {
+      const r = await runMjsSuite(t, file, root)
+      try {
+        assertMjsSuitePassed(file, r)
+      } catch {
+        failed.push(file)
+      }
+    }),
+  )
+  assert.deepEqual(
+    failed.sort(),
+    Object.keys(files)
+      .filter(f => f !== 'tests/green.test.mjs')
+      .sort(),
   )
 })

@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { posix, resolve } from 'node:path'
+import { mjsSuitesOfShard } from './mjs-suite-shards.mts'
 import type { RepoGuardScan } from './test-impact-repo-guards.mts'
 import { PathLiteralSites } from './test-impact-literal-use.mts'
 import { dynamicImportResolution, registryScripts } from './test-impact-opaque.mts'
@@ -642,6 +643,8 @@ export function buildImportGraph(
         sites.add(target, []) // a repo-guard read / spawn: a real sink
       }
     }
+    // A shard runs these files in child processes it names at run time: their dependencies are its own.
+    for (const suite of mjsSuitesOfShard(root, file)) addEdge(suite, 'import', false)
     let mask: Uint8Array | null = null
     let maskUpTo = -1
     const isCode = (index: number): boolean => {
