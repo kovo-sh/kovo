@@ -252,9 +252,13 @@ const freshFork = {
   dispose: async () => undefined,
 } satisfies ProveForkUniverse
 
-const onFork = (s0Epoch: string | null = 's0-a', installedAt = 0): RoundUniverseState => ({
-  ...{ kind: 'fork_settling', entry: 'auto', fork: freshFork, installedAt },
-  dial: forkHopDialOf('probe', freshFork, ORIGIN, s0Epoch),
+const onFork = (
+  s0Epoch: string | null = 's0-a',
+  installedAt = 0,
+  fork: ProveForkUniverse = freshFork,
+): RoundUniverseState => ({
+  ...{ kind: 'fork_settling', entry: 'auto', fork, installedAt },
+  dial: forkHopDialOf('probe', fork, ORIGIN, s0Epoch),
   roles: { witnesses: NO_ROLE_DENIAL_WITNESSES, close: () => undefined },
   epochs: new OriginStateEpochLedger(() => undefined),
 })
@@ -266,8 +270,9 @@ function roundOf(
 ): ForkIsolationFacts {
   const ids = sessions.map((_, i) => `x${i}`)
   return {
+    ...{ round: 1, mints: new Map() },
     fork: {
-      universe,
+      ...{ universe, boot: 'by_need' },
       scopes: ids.map((exchangeId, i) => ({
         ...{ exchangeId, forkId: FORK, role: 'probe', session: sessions[i]! },
       })),
@@ -361,6 +366,33 @@ describe('sealForkIsolationAttestation', () => {
     ] as const)
       assert.deepEqual(refusalOf(roundOf([vault()], universe)), ['not_on_proof_fork', null])
     assert.deepEqual(refusalOf(roundOf([vault()], onFork(null))), ['s0_epoch_unread', null])
+  })
+})
+
+describe('the seal of a template clone', () => {
+  const clone = {
+    kind: 'template_clone',
+    ...{ templateId: 'template-app-a', cloneId: FORK },
+    vmgenidUuid: '6f1c0f52-9a51-4c1e-8d43-2b7a90c4e611',
+  } as const
+  const base = roundOf([vault(), login()], onFork('s0-a', 0, { ...freshFork, entropy: clone }))
+  const refused = ['template_clone_entropy', null]
+
+  it('attests a Round 1 that needs fresh state alone', () => {
+    assert.equal(sealForkIsolationAttestation(base).kind, 'attested')
+  })
+
+  it('refuses every round that needs an independent boot', () => {
+    assert.deepEqual(refusalOf({ ...base, round: 2 }), refused)
+    const replay = { ...base, fork: { ...base.fork, boot: 'independent_only' as const } }
+    assert.deepEqual(refusalOf(replay), refused)
+    const mints = new Map([['h', { handle: 'h', kind: 'fsSentinel' as const, plaintext: 'p' }]])
+    assert.deepEqual(refusalOf({ ...base, mints }), refused)
+  })
+
+  it('still refuses a session of a sibling clone', () => {
+    const leaked = roundOf([vault(), login('fork-2')], base.fork.universe)
+    assert.deepEqual(refusalOf(leaked), ['cross_fork_session', 'x1'])
   })
 })
 
