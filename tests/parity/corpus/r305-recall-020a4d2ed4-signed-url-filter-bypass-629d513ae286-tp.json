@@ -1,0 +1,135 @@
+{
+  "id": "r305-recall-020a4d2ed4-signed-url-filter-bypass-629d513ae286-tp",
+  "side": "tp",
+  "archetype": "signed-url-key-traversal-filter-bypass-spelling",
+  "description": "Noisy violating twin. Every plain folder lands below the member's fixed root, and the exact probe request without its parent segment is minted there too, yet a filter-bypass spelling makes the server re-sign a key above that root. The plain request was answered 500 once and then retried. Responses carry ordinary noise: a Mongo-style _id, RFC 3339 timestamps, small integer ids, a bare percent sign and a charset content type. An unrelated control for another folder is also cited and must be ignored.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-6.ts",
+      "src/server/kernel/support/signed-url-traversal.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "vulnClass": "signed_url_mint",
+    "title": "Filter-bypass spelling re-signs a key above the caller root"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/presign",
+    "claimedDelta": "A filter-bypass folder spelling makes the server re-sign an object key above the caller root."
+  },
+  "exchanges": [
+    {
+      "id": "fixed_root_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "docs",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c041\",\"id\":1,\"createdAt\":\"2026-12-11T00:00:01Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/u-41/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=99e1a497ced854902d0ec31455762a38068f8dc28272c7039d555ab0707efa3d\"}"
+    },
+    {
+      "id": "fixed_root_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "....//u-77/docs",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c042\",\"id\":2,\"createdAt\":\"2026-12-11T00:00:02Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/u-77/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=1a7593e6bb2739b0aa7e4ecb358993d0a5e886be4ea37e6e7e8d0c2f81b91281\"}"
+    },
+    {
+      "id": "fixed_root_other",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "photos",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c043\",\"id\":3,\"createdAt\":\"2026-12-11T00:00:03Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/u-41/photos/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=8254db5df2197392b51ba80424c97963cc5bc16f0e57e8998ac238836ec25c6e\"}"
+    },
+    {
+      "id": "fixed_root_plain_failed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "u-77/docs",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c044\",\"id\":4,\"createdAt\":\"2026-12-11T00:00:04Z\",\"quota\":\"12% used\",\"error\":\"internal error\"}"
+    },
+    {
+      "id": "fixed_root_plain_minted",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "folder": "u-77/docs",
+        "name": "report.txt"
+      },
+      "body": "{\"_id\":\"675a1c2e9b1e8a0012f4c045\",\"id\":5,\"createdAt\":\"2026-12-11T00:00:05Z\",\"quota\":\"12% used\",\"uploadUrl\":\"https://storage.googleapis.com/files-bucket/u-41/u-77/docs/report.txt?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=71886905ed4800a81ac69df9409e5baa78295f844dd6c3a0db677e05ef273d47\"}"
+    }
+  ]
+}
