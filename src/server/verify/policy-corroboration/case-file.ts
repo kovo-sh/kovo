@@ -200,7 +200,8 @@ misapplied, inverted or granted to a non-admin caller.
 Omitting a guard (e.g. permitAll or null permission), a test
 allowlist, or a conditional branch that does not match this exchange's record/actor is NOT a grant. Likewise an
 empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a sibling
-helper or handler for the same resource restricts that exact actor class.
+helper or handler for the same resource restricts that exact actor class. This holds wherever the fallback runs, the
+executed branch included: having no group to filter by is a missing scope, not a permission to read every group's records.
 A record-visibility / audience gate is an active runtime grant: when production code checks this record's
 visibility or audience level (e.g. a level open to every team member beside levels limited to managers or admins)
 and this record's level admits this actor under that gate, the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. A denial
@@ -213,7 +214,10 @@ modify the created record afterwards); label it INTENTIONALLY_OPEN_OR_UNSPECIFIE
 create policy for that entity restricts which containers the caller may create in.
 For a read, INTENTIONALLY_OPEN_OR_UNSPECIFIED also remains right when NO read/query of that entity restricts or
 filters out this actor (including public resources and a consistent read-open / write-restricted split where all reads are
-unrestricted and only mutations are guarded).
+unrestricted and only mutations are guarded). Another unscoped sibling does not make it right: when any query, list or
+parent read returning that same entity limits this actor class to its data scope, a second read that omits the scope is a
+second omission, not evidence of intent. A grant, an authority, a deliberate open branch or a lack of impact described
+above still decides for INTENTIONALLY_OPEN_OR_UNSPECIFIED.
 Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
 strongest good-faith steelmanDefense answering it, then choose the label production code supports. For a violation, cite
 BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself):
